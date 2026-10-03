@@ -1,0 +1,497 @@
+"""In-process mock drive and transport: same frames as a real drive, no hardware.
+
+The mock is not a physics model. A MIT command sets the reported pos/vel/tau directly, and the
+mock replies to every MIT frame; whether a real drive replies to enter/exit or while disabled is
+not documented (see docs/ACCEPTANCE.md).
+"""
+
+import queue
+import threading
+import time
+
+from .. import mit
+from ..frame import Frame
+from ..params import DEFAULT_BASE, EEP_BASE, MAX_BASE, MIN_BASE, RAM_BASE
+from ..sdo import RX_BASE, TX_BASE
+
+# Values from the MIT v7 §6 defaults and the node 6 capture; everything else starts at 0.
+_DATA_OBJECTS = (0x3033, 0x3046, 0x3047, 0x3048, 0x3049, 0x304A)  # history and monitor pages, sub 1..32
+_MAINTENANCE = 0x300A
+_NET_IO_X, _NET_IO_Y = 0x3014, 0x301E
+_RPDO_DEFAULT = ([0x30510108, 0x30510210, 0x30510310], [], [0x30140010, 0x303F0110], [0x305B0108, 0x305B0210])
+_TPDO_DEFAULT = (
+    [0x30460108, 0x30460208, 0x30460510, 0x30461610, 0x30461710],
+    [],
+    [0x30460910, 0x30460A10],
+    [0x30460810, 0x30460608, 0x30461208, 0x30460E10],
+)  # CANopen v8 §16.1, parameter 09-26 = 0
+_DEFAULTS = {(1, 11): 6, (1, 29): 9, (1, 30): 1, (1, 31): 1000, (3, 5): 100, (5, 30): 1}
+
+
+def _clamp(x: float, limit: float) -> float:
+    return max(-limit, min(limit, x))
+
+
+class MockDrive:
+    """One simulated drive answering SDO and MIT frames addressed to `node`."""
+
+    def __init__(
+        self,
+        node: int = 6,
+        *,
+        device_name: str = "01-OMS2C-N015RE",
+        hardware_version: str = "02",
+        firmware_version: str = "OMS2MD1V100b 2026070210T11",
+    ):
+        self.node = node
+        self.strings = {0x1008: device_name, 0x1009: hardware_version, 0x100A: firmware_version}
+        self.eep = {(g, i): 0 for g in range(1, 10) for i in range(1, 33)}
+        self.eep.update(_DEFAULTS)
+        self.eep[(9, 19)] = node
+        self.ram = dict(self.eep)
+        self.default = dict(self.eep)
+        self.max = {key: 0xFFFF for key in self.eep}
+        self.min = {key: 0 for key in self.eep}
+        self.dynamic_pages: dict[int, list[int]] = {}
+        self.od = {(index, sub): 0 for index in _DATA_OBJECTS for sub in range(1, 33)}
+        self.od[(_NET_IO_X, 0)] = 0
+        self.od[(_NET_IO_Y, 0)] = 0
+        self.maintenance: list[int] = []
+        self.nmt_state = 0x7F  # pre-operational after power-on (§7.1)
+        self.od_size: dict[tuple[int, int], int] = {}  # bytes per object; default 2
+        for key, size in (((0x1001, 0), 1), ((0x1003, 0), 1), ((0x1017, 0), 2)):
+            self.od[key] = 0
+            self.od_size[key] = size
+        for sub in range(1, 17):
+            self.od[(0x1003, sub)] = 0
+            self.od_size[(0x1003, sub)] = 4
+        self.enabled = False
+        self.pos = self.vel = self.tau = 0.0
+        self.error_code = 0
+        self.inject: str | None = None
+        self.mit_frames: list[bytes] = []
+        self._upload: bytes | None = None
+        self._toggle = 0
+        self.rpdo_log: list[tuple[int, dict]] = []
+        self._init_pdo()
+        self._init_cia402()
+
+    def power_cycle(self) -> None:
+        self.ram = dict(self.eep)
+        self.enabled = False
+        if hasattr(self, "od"):
+            self.od[(0x1017, 0)] = self.eep[(9, 29)]  # 1017h is loaded from 09-29 at power-on (§14.1)
+            self._init_pdo()  # PDO settings are rebuilt at power-on (§16)
+
+    def _init_pdo(self) -> None:
+        self.od_writable = {(_NET_IO_X, 0), (0x1017, 0), (0x1003, 0)}
+        self._sync_count = 0
+        for kind, comm, mapping, defaults, cob in (
+            ("rpdo", 0x1400, 0x1600, _RPDO_DEFAULT, (0x200, 0x300, 0x400, 0x500)),
+            ("tpdo", 0x1800, 0x1A00, _TPDO_DEFAULT, (0x180, 0x280, 0x380, 0x480)),
+        ):
+            for n in range(4):
+                c, m = comm + n, mapping + n
+                for sub, value, size, writable in (
+                    (0, 6, 1, False),
+                    (1, cob[n] + self.node, 4, False),
+                    (2, 0xFE, 1, True),
+                    (3, 0x0A, 2, True),
+                    (4, 0, 1, False),
+                    (5, 0x0A, 2, True),
+                    (6, 0, 1, True),
+                ):
+                    self.od[(c, sub)], self.od_size[(c, sub)] = value, size
+                    if writable:
+                        self.od_writable.add((c, sub))
+                entries = defaults[n]
+                self.od[(m, 0)], self.od_size[(m, 0)] = len(entries), 1
+                self.od_writable.add((m, 0))
+                for sub in range(1, 9):
+                    self.od[(m, sub)] = entries[sub - 1] if sub <= len(entries) else 0
+                    self.od_size[(m, sub)] = 4
+                    self.od_writable.add((m, sub))
+        for index, subs in ((0x3051, (1, 2, 3)), (0x305B, (1, 2))):
+            for sub in subs:
+                self.od[(index, sub)] = 0
+                self.od_writable.add((index, sub))
+
+    def _init_cia402(self) -> None:
+        """CiA 402 objects (§17) with a small state machine; only to check SDK sequencing, not drive physics."""
+        from ..cia402 import OBJECTS
+
+        read_only = {0x6041, 0x6061, 0x6062, 0x6064, 0x606C, 0x6077, 0x6078, 0x60CB, 0x60F4, 0x60FD}
+        for index, (size, _) in OBJECTS.items():
+            subs = (1, 2) if index in (0x608F, 0x6091, 0x6092, 0x6096, 0x6097, 0x6099) else (0,)
+            for sub in subs:
+                self.od[(index, sub)] = 1 if sub else 0
+                self.od_size[(index, sub)] = size
+                if index not in read_only:
+                    self.od_writable.add((index, sub))
+        self.od[(0x6041, 0)] = 0x0240  # switch on disabled, remote
+        self.controlwords: list[int] = []
+        self.cia_frozen = False  # True: ignore controlwords (to test SDK timeouts)
+        self._last_cw = 0
+
+    @staticmethod
+    def _signed(raw: int, bits: int) -> int:
+        return raw - (1 << bits) if raw & (1 << (bits - 1)) else raw
+
+    def _cia402_write(self, index: int, value: int) -> None:
+        from ..cia402 import decode_state
+
+        if index == 0x6060:
+            self.od[(0x6061, 0)] = value
+            return
+        state = decode_state(self.od[(0x6041, 0)])
+        mode = self._signed(self.od[(0x6061, 0)], 8)
+        if index == 0x60FF and state == "operation_enabled" and mode == 3:
+            self.od[(0x606C, 0)] = value
+            return
+        if index != 0x6040:
+            return
+        previous, self._last_cw = self._last_cw, value
+        self.controlwords.append(value)
+        if self.cia_frozen:
+            return
+        sw = self.od[(0x6041, 0)]
+        extra = sw & 0x1400  # bits 10 and 12 (target reached, set-point acknowledge / homing attained)
+
+        def go(base: int, keep: int = extra) -> None:
+            self.od[(0x6041, 0)] = base | 0x0200 | keep
+
+        if state == "fault":
+            if value & 0x80 and not previous & 0x80:
+                go(0x40, 0)
+            return
+        if not value & 0x02:  # disable voltage
+            go(0x40, 0)
+        elif not value & 0x04:  # quick stop
+            go(0x07 if state == "operation_enabled" else 0x40, 0)
+        elif value & 0x0F == 0x06 and state != "quick_stop_active":  # transitions 2, 6, 8 only (§17.1.4.1)
+            go(0x21, 0)
+        elif value & 0x0F == 0x07 and state in ("ready_to_switch_on", "switched_on", "operation_enabled"):
+            go(0x23, 0)
+        elif value & 0x0F == 0x0F and state in ("ready_to_switch_on", "switched_on", "operation_enabled"):
+            rising = value & 0x10 and not previous & 0x10
+            if state == "operation_enabled" and mode == 1:  # PP: new set-point handshake (§17.3.6)
+                if rising:
+                    target = self._signed(self.od[(0x607A, 0)], 32)
+                    current = self._signed(self.od[(0x6064, 0)], 32)
+                    self.od[(0x6064, 0)] = (current + target if value & 0x40 else target) & 0xFFFFFFFF
+                    extra = 0x1400
+                elif not value & 0x10:
+                    extra &= ~0x1000
+            elif state == "operation_enabled" and mode == 6 and rising:  # HM: homing attained (§17.6.4)
+                self.od[(0x6064, 0)] = 0
+                extra = 0x1400
+            go(0x27, extra)
+
+    def on_rpdo(self, n: int, values: dict) -> None:
+        """Minimal Multi-Drive / Lite effect on the TPDO1 fields (3046h): enough to check packing and flow.
+        Not a model of the drive: states follow the .ddi2 Data01 list (0 Stop, 2 Running, 3 Breaking,
+        4 Freeing, 6 Servo Off, 7 Moving)."""
+        if (0x3051, 1) in values:
+            cmd, data1, data2 = values[(0x3051, 1)], values[(0x3051, 2)], values[(0x3051, 3)]
+            jog = 10
+        elif (0x305B, 1) in values:
+            cmd, data1, data2 = values[(0x305B, 1)], 0, values[(0x305B, 2)]
+            jog = 1
+        else:
+            return
+        cmd %= 100  # NoEcho codes act like their Echo codes
+        state, speed = self.od[(0x3046, 1)], self.od[(0x3046, 5)]
+        if cmd == jog:
+            state, speed = (2, data2) if data2 else (0, 0)
+        elif cmd in (0, 6):  # ISTOP, SVON
+            state, speed = 0, 0
+        elif cmd == 5:  # FREE
+            state, speed = 4, 0
+        elif cmd == 7:  # SVOFF
+            state, speed = 6, 0
+        elif cmd == 9:  # BRAKE
+            state, speed = 3, 0
+        elif cmd == 8:  # ALM-RST
+            self.od[(0x3046, 2)] = 0
+        elif cmd in (11, 15, 16):  # IMR, CMR, CMA
+            state = 7
+            self.od[(0x3046, 0x17)] = (data1 << 16 | data2) & 0xFFFF
+        self.od[(0x3046, 1)], self.od[(0x3046, 5)] = state, speed & 0xFFFF
+
+    def _mapping(self, base: int, n: int) -> list[tuple[int, int, int]]:
+        m = base + n - 1
+        return [
+            (raw >> 16, (raw >> 8) & 0xFF, raw & 0xFF)
+            for raw in (self.od[(m, s)] for s in range(1, self.od[(m, 0)] + 1))
+        ]
+
+    def _tpdo_frame(self, n: int) -> Frame:
+        data = bytearray()
+        for index, sub, bits in self._mapping(0x1A00, n):
+            found = self._object(index, sub)
+            value = found[0][found[1]] if found else 0
+            data += (value & ((1 << bits) - 1)).to_bytes(bits // 8, "little")
+        return Frame((0x180, 0x280, 0x380, 0x480)[n - 1] + self.node, bytes(data))
+
+    def _rpdo(self, n: int, data: bytes) -> list[Frame]:
+        values, pos = {}, 0
+        for index, sub, bits in self._mapping(0x1600, n):
+            raw = int.from_bytes(data[pos : pos + bits // 8], "little")
+            pos += bits // 8
+            values[(index, sub)] = raw
+            found = self._object(index, sub)
+            if found:
+                found[0][found[1]] = raw
+        self.rpdo_log.append((n, values))
+        self.on_rpdo(n, values)
+        if self.od[(0x1800 + n - 1, 2)] == 0xFE:
+            return [self._tpdo_frame(n)]
+        return []
+
+    def _sync(self) -> list[Frame]:
+        self._sync_count += 1
+        out = []
+        for n in range(1, 5):
+            t = self.od[(0x1800 + n - 1, 2)]
+            if t == 0 or (1 <= t <= 240 and self._sync_count % t == 0):
+                out.append(self._tpdo_frame(n))
+        return out
+
+    def limits(self) -> mit.MitLimits:
+        return mit.MitLimits.from_raw(self.ram[(7, 23)], self.ram[(7, 24)], self.ram[(7, 25)])
+
+    def handle(self, frame: Frame) -> list[Frame]:
+        if frame.can_id == 0x000 and len(frame.data) == 2 and frame.data[1] in (0, self.node):
+            return self._nmt(frame.data[0])
+        if self.nmt_state == 0x05:  # PDO only in Operational (§7.1)
+            if frame.can_id == 0x080:
+                return self._sync()
+            for n, base in enumerate((0x200, 0x300, 0x400, 0x500), 1):
+                if frame.can_id == base + self.node:
+                    return self._rpdo(n, frame.data)
+        if frame.can_id == TX_BASE + self.node:
+            return self._sdo(frame.data)
+        if frame.can_id == self.node:
+            return self._mit(frame.data)
+        return []
+
+    def _take(self, kind: str) -> bool:
+        if self.inject == kind:
+            self.inject = None
+            return True
+        return False
+
+    # SDO server
+    def _sdo(self, req: bytes) -> list[Frame]:
+        if self.nmt_state == 0x04:
+            return []  # stopped: only NMT and heartbeat (§7.1)
+        if self._take("sdo_timeout"):
+            return []
+        index, sub = req[1] | req[2] << 8, req[3]
+        if self._take("sdo_abort"):
+            return [self._reply(self._abort(index, sub, 0x08000000))]
+        ccs = req[0] >> 5
+        if ccs == 2:
+            data = self._upload_initiate(index, sub)
+        elif ccs == 3:
+            data = self._upload_segment(req[0] >> 4 & 1)
+        elif ccs == 1:
+            data = self._download(req, index, sub)
+        else:
+            data = self._abort(index, sub, 0x05040001)
+        return [self._reply(data)]
+
+    def _reply(self, data: bytes) -> Frame:
+        return Frame(RX_BASE + self.node, data)
+
+    @staticmethod
+    def _abort(index: int, sub: int, code: int) -> bytes:
+        return bytes([0x80, index & 0xFF, index >> 8, sub]) + code.to_bytes(4, "little")
+
+    def _object(self, index: int, sub: int):
+        """(store, key, writable) for an object this drive has, or None."""
+        tables = (
+            (RAM_BASE, self.ram, True),
+            (EEP_BASE, self.eep, True),
+            (DEFAULT_BASE, self.default, False),
+            (MAX_BASE, self.max, False),
+            (MIN_BASE, self.min, False),
+        )
+        for base, store, writable in tables:
+            if base + 1 <= index <= base + 9 and 1 <= sub <= 32:
+                return store, (index - base, sub), writable
+        if index == 0x3000 and 1 <= sub <= 32:
+            page = self.dynamic_pages.setdefault(self.ram[(9, 17)], [0] * 32)
+            return page, sub - 1, False
+        if (index, sub) in self.od:
+            return self.od, (index, sub), (index, sub) in self.od_writable
+        return None
+
+    def _upload_initiate(self, index: int, sub: int) -> bytes:
+        mux = bytes([index & 0xFF, index >> 8, sub])
+        if index in self.strings and sub == 0:
+            payload = self.strings[index].encode("ascii")
+            if len(payload) <= 4:
+                return bytes([0x43 | (4 - len(payload)) << 2]) + mux + payload.ljust(4, b"\0")
+            self._upload, self._toggle = payload, 0
+            return b"\x41" + mux + len(payload).to_bytes(4, "little")
+        found = self._object(index, sub)
+        if found is None:
+            return self._abort(index, sub, 0x06020000)
+        store, key, _ = found
+        size = self.od_size.get(key, 2) if store is self.od else 2
+        return bytes([0x43 | (4 - size) << 2]) + mux + store[key].to_bytes(size, "little").ljust(4, b"\0")
+
+    def _upload_segment(self, toggle: int) -> bytes:
+        if self._upload is None:
+            return self._abort(0, 0, 0x05040001)
+        if toggle != self._toggle:
+            self._upload = None
+            return self._abort(0, 0, 0x05030000)
+        chunk, rest = self._upload[:7], self._upload[7:]
+        self._upload = rest or None
+        self._toggle ^= 1
+        return bytes([toggle << 4 | (7 - len(chunk)) << 1 | (not rest)]) + chunk.ljust(7, b"\0")
+
+    def _download(self, req: bytes, index: int, sub: int) -> bytes:
+        size = {0x2F: 1, 0x2B: 2, 0x23: 4}.get(req[0])
+        if size is None:
+            return self._abort(index, sub, 0x06070010)
+        value = int.from_bytes(req[4 : 4 + size], "little")
+        if index == _MAINTENANCE and sub == 0:
+            self._maintenance(value)
+            return b"\x60" + req[1:4] + bytes(4)
+        found = self._object(index, sub)
+        if found is None:
+            return self._abort(index, sub, 0x06020000)
+        store, key, writable = found
+        if not writable:
+            return self._abort(index, sub, 0x06010002)
+        if size != (self.od_size.get(key, 2) if store is self.od else 2):
+            return self._abort(index, sub, 0x06070010)
+        if 0x1600 <= index <= 0x1603 or 0x1A00 <= index <= 0x1A03:
+            if sub == 0 and value > 8:
+                return self._abort(index, sub, 0x06090031)
+            if sub != 0 and self.od[(index, 0)] != 0:
+                return self._abort(index, sub, 0x08000022)  # §16: set sub 00h to 0 before editing entries
+        if not self._take("readback_mismatch"):
+            store[key] = value
+            if 0x6040 <= index <= 0x60FF and store is self.od:
+                self._cia402_write(index, value)
+            if key == (0x1003, 0) and value == 0:  # writing 0 clears the error history (§14.1)
+                for s in range(1, 17):
+                    self.od[(0x1003, s)] = 0
+        return b"\x60" + req[1:4] + bytes(4)
+
+    def _maintenance(self, code: int) -> None:
+        """300Ah effects as documented in CANopen v8 §14.3; Configure (0027h) is only recorded."""
+        self.maintenance.append(code)
+        if code == 0x0000:
+            self.error_code = 0
+        elif code == 0x0022:
+            for sub in range(1, 33):
+                self.od[(0x3033, sub)] = 0
+        elif code == 0x0026:
+            for sub in range(1, 33):
+                self.od[(0x3048, sub)] = 0
+
+    def _nmt(self, command: int) -> list[Frame]:
+        if command == 0x01:
+            self.nmt_state = 0x05
+        elif command == 0x02:
+            self.nmt_state = 0x04
+        elif command == 0x80:
+            self.nmt_state = 0x7F
+        elif command in (0x81, 0x82):
+            if command == 0x81:
+                self.power_cycle()
+            self.nmt_state = 0x7F
+            return [Frame(0x700 + self.node, b"\x00")]  # boot-up (§7.2)
+        return []
+
+    def emcy_frame(self, code: int, register: int, m1: int, m2: int) -> Frame:
+        return Frame(0x80 + self.node, bytes([code & 0xFF, code >> 8, register, 0, 0, 0, m1, m2]))
+
+    def heartbeat_frame(self) -> Frame:
+        return Frame(0x700 + self.node, bytes([self.nmt_state]))
+
+    # MIT
+    def _mit(self, data: bytes) -> list[Frame]:
+        self.mit_frames.append(data)
+        lim = self.limits()
+        if data == mit.ENTER_MOTOR_MODE:
+            self.enabled = True
+        elif data == mit.EXIT_MOTOR_MODE:
+            self.enabled = False
+        elif data == mit.SET_ZERO:
+            self.pos = 0.0
+        else:
+            self.pos, self.vel, _kp, _kd, self.tau = mit.decode_command(data, lim)
+        if self._take("no_feedback"):
+            return []
+        body = mit.encode_feedback(
+            self.node,
+            self.error_code,
+            _clamp(self.pos, lim.p_max),
+            _clamp(self.vel, lim.v_max),
+            _clamp(self.tau, lim.t_max),
+            30,
+            31,
+            lim,
+        )
+        return [Frame(mit.feedback_id(self.node), body)]
+
+
+class MockTransport:
+    """Transport that hands each sent frame to in-process MockDrive objects."""
+
+    def __init__(self, drives: list[MockDrive] | None = None):
+        self.drives = {d.node: d for d in (drives or [MockDrive()])}
+        self.sent: list[Frame] = []
+        self.rx_broken = False  # recv raises OSError, like an unplugged adapter
+        self.fail_send = False  # send raises OSError
+        self.closed = False
+        self._rx: queue.Queue[Frame] = queue.Queue()
+        self._last_beat: dict[int, float] = {}
+
+    def send(self, frame: Frame) -> None:
+        if self.closed or self.fail_send:
+            raise OSError("mock transport cannot send")
+        self.sent.append(frame)
+        for drive in self.drives.values():
+            for reply in drive.handle(frame):
+                self._rx.put(reply)
+
+    def recv(self, timeout: float) -> Frame | None:
+        if self.rx_broken:
+            raise OSError("mock RX failure")
+        self._heartbeats()
+        try:
+            return self._rx.get(timeout=timeout)
+        except queue.Empty:
+            return None
+
+    def _heartbeats(self) -> None:
+        """Producer heartbeat: each drive with 1017h > 0 sends its NMT state every 1017h ms (§7.3)."""
+        now = time.monotonic()
+        for drive in self.drives.values():
+            period = drive.od.get((0x1017, 0), 0) / 1000
+            if period and now - self._last_beat.get(drive.node, 0.0) >= period:
+                self._last_beat[drive.node] = now
+                self._rx.put(drive.heartbeat_frame())
+
+    def inject_rx(self, frame: Frame) -> None:
+        """Deliver an unsolicited frame (late replies, stray feedback) in tests."""
+        self._rx.put(frame)
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def serve(drive: MockDrive, transport, stop: threading.Event) -> None:
+    """Answer frames from `transport` with `drive` until `stop` is set. Used by vcan tests."""
+    while not stop.is_set():
+        frame = transport.recv(0.05)
+        if frame is not None:
+            for reply in drive.handle(frame):
+                transport.send(reply)

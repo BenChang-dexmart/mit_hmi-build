@@ -1,0 +1,23 @@
+{
+  "params": [
+    {"id": "01-11", "name": "Control mode",
+     "enum": {"0": "Speed", "1": "Duty", "2": "Position", "4": "CIA402_ECat", "5": "CIA402_CAN", "6": "MIT_Mode"},
+     "source": "OMX MIT Mode v7 §6"},
+    {"id": "01-29", "name": "Gear ratio numerator", "raw_max": 65535,
+     "source": "OMX MIT Mode v7 §6 (0 with 01-30 means ratio 1)"},
+    {"id": "01-30", "name": "Gear ratio denominator", "raw_max": 65535, "source": "OMX MIT Mode v7 §6"},
+    {"id": "01-31", "name": "KT constant (after gearbox)", "unit": "Nm/A", "scale": 0.001, "zero_means": 1.0,
+     "raw_max": 65535, "source": "OMX MIT Mode v7 §6"},
+    {"id": "03-05", "name": "M1 digital duty segment 0", "unit": "%", "scale": 0.1,
+     "source": "OMX MIT Mode v7 §6 (limits output duty in MIT mode)"},
+    {"id": "05-30", "name": "MIT mode protection", "writable_mask": 1, "raw_max": 1,
+     "source": "OMX MIT Mode v7 §6 (bit0 = PMax position protection; other bits reserved)"},
+    {"id": "07-23", "name": "MIT_PMax", "unit": "rad", "scale": 0.1, "zero_means": 12.5, "raw_max": 65535,
+     "source": "OMX MIT Mode v7 §6"},
+    {"id": "07-24", "name": "MIT_VMax", "unit": "rad/s", "scale": 0.1, "zero_means": 65.0, "raw_max": 65535,
+     "source": "OMX MIT Mode v7 §6"},
+    {"id": "07-25", "name": "MIT_TMax", "unit": "Nm", "scale": 0.1, "zero_means": 18.0, "raw_max": 65535,
+     "source": "OMX MIT Mode v7 §6 (encoding range only, not an output torque limit)"},
+    {"id": "09-19", "name": "RS485/CAN node id", "source": "OMX MIT Mode v7 §1.4"}
+  ]
+}

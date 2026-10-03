@@ -1,0 +1,132 @@
+"""Owns the transport and the only RX thread; routes SDO replies and MIT feedback by CAN id."""
+
+import logging
+import queue
+import threading
+from collections.abc import Callable
+
+from .errors import SdoTimeoutError, SessionClosedError, TransportError
+from .frame import Frame
+from .sdo import RX_BASE, TX_BASE
+
+log = logging.getLogger(__name__)
+_RX_FAILED = object()
+_CLOSED = object()
+
+
+class Session:
+    """One CAN link. At most one SDO transaction runs on the bus at a time."""
+
+    def __init__(self, transport, *, sdo_timeout: float = 1.0, poll: float = 0.05):
+        self.transport = transport
+        self.sdo_timeout = sdo_timeout
+        self.failure: BaseException | None = None
+        self.dropped = 0
+        self._poll = poll
+        self._sdo_lock = threading.Lock()
+        self._sdo_replies: queue.Queue = queue.Queue()
+        self._sdo_expect: int | None = None
+        self._handlers: dict[int, Callable[[Frame], None]] = {}
+        self._node_locks: dict[int, threading.RLock] = {}
+        self._node_locks_guard = threading.Lock()
+        self._close_lock = threading.Lock()
+        self._closed = threading.Event()
+        self._control_stopped = threading.Event()
+        self._control_lock = threading.Lock()  # makes the stop check and the send one step
+        self._thread = threading.Thread(target=self._rx_loop, name="dexmart-rx", daemon=True)
+        self._thread.start()
+
+    def node_lock(self, node: int) -> threading.RLock:
+        """Lock that keeps one multi-frame SDO transfer per node atomic (shared by all clients of the node)."""
+        with self._node_locks_guard:
+            return self._node_locks.setdefault(node, threading.RLock())
+
+    def subscribe(self, can_id: int, handler: Callable[[Frame], None]) -> None:
+        """Call `handler(frame)` on the RX thread for every frame with `can_id`."""
+        self._handlers[can_id] = handler
+
+    def _rx_loop(self) -> None:
+        while not self._closed.is_set():
+            try:
+                frame = self.transport.recv(self._poll)
+            except Exception as exc:  # any receive failure ends the session
+                if not self._closed.is_set():
+                    self.failure = exc
+                    log.error("CAN receive failed: %s", exc)
+                    self._sdo_replies.put(_RX_FAILED)
+                return
+            if frame is None:
+                continue
+            if frame.can_id == self._sdo_expect:
+                self._sdo_replies.put(frame.data)
+            elif (handler := self._handlers.get(frame.can_id)) is not None:
+                try:
+                    handler(frame)
+                except Exception:
+                    log.exception("handler for CAN id 0x%X failed", frame.can_id)
+            else:
+                self.dropped += 1
+
+    def _check_open(self) -> None:
+        if self._closed.is_set():
+            raise SessionClosedError("session is closed")
+        if self.failure is not None:
+            raise TransportError(f"CAN receive failed: {self.failure}")
+
+    def _send(self, frame: Frame) -> None:
+        try:
+            self.transport.send(frame)
+        except OSError as exc:
+            raise TransportError(f"CAN send failed: {exc}") from exc
+
+    def stop_control(self) -> None:
+        """Refuse further send() calls; send_best_effort (disable) still works until close().
+
+        Returns only after any send() already in flight has finished.
+        """
+        with self._control_lock:
+            self._control_stopped.set()
+
+    def send(self, frame: Frame) -> None:
+        with self._control_lock:
+            self._check_open()
+            if self._control_stopped.is_set():
+                raise SessionClosedError("session is closing; control frames are refused")
+            self._send(frame)
+
+    def send_best_effort(self, frame: Frame) -> None:
+        """Send even after an RX failure (used for disable). Refused once closed."""
+        if self._closed.is_set():
+            raise SessionClosedError("session is closed")
+        self._send(frame)
+
+    def sdo_exchange(self, node: int, request: bytes) -> bytes:
+        with self._sdo_lock:
+            self._check_open()
+            while not self._sdo_replies.empty():  # drop replies that arrived after an earlier timeout
+                self._sdo_replies.get_nowait()
+            self._check_open()  # the drain may have discarded an RX-failure or close sentinel
+            self._sdo_expect = RX_BASE + node
+            try:
+                self._send(Frame(TX_BASE + node, request))
+                try:
+                    reply = self._sdo_replies.get(timeout=self.sdo_timeout)
+                except queue.Empty:
+                    raise SdoTimeoutError(f"node {node}: no SDO reply in {self.sdo_timeout}s") from None
+            finally:
+                self._sdo_expect = None
+        if reply is _RX_FAILED:
+            raise TransportError(f"CAN receive failed: {self.failure}")
+        if reply is _CLOSED:
+            raise SessionClosedError("session closed while waiting for an SDO reply")
+        return reply
+
+    def close(self) -> None:
+        """Idempotent. A second caller waits until the first has closed the transport."""
+        with self._close_lock:
+            if self._closed.is_set():
+                return
+            self._closed.set()
+            self._sdo_replies.put(_CLOSED)
+            self._thread.join(timeout=1.0)
+            self.transport.close()

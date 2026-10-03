@@ -1,0 +1,130 @@
+# dexmart：Dexmart 馬達 SDK
+
+純 Python（只用標準函式庫）的 Dexmart 關節模組 SDK，提供 OMX MIT 控制與 CANopen SDO 參數讀寫。支援 PJI57（CAN 版）、PJI78、PJI106。需要 Python 3.11 以上與 Linux SocketCAN。
+
+## 快速開始（模擬，不需硬體）
+
+```python
+from dexmart import Controller, ModelSpec
+
+model = ModelSpec(name="SIM", peak_torque_nm=10.0, verified_firmware=("OMS2MD1V100b 2026070210T11",))
+with Controller.mock() as bus:
+    m = bus.add_motor(6, model)
+    print(m.identity)
+    m.prepare()
+    m.enable()
+    seq = m.wait_state(1.0).seq
+    m.send_mit(pos=0.5, vel=0.0, kp=10.0, kd=1.0, tau=0.0)
+    print(m.wait_state(1.0, after_seq=seq))
+```
+
+## 接真實 CAN
+
+介面要先由操作員設定好，SDK 不會更改 bitrate：
+
+```bash
+sudo ip link set can0 type can bitrate 1000000
+sudo ip link set can0 up
+```
+
+```python
+with Controller.socketcan("can0") as bus:
+    m = bus.add_motor(6, "PJI106")
+    print(m.identity, m.read_param("07-23", "ram"))
+```
+
+型號的 `verified_firmware` 還沒填時，只能讀取。在 `src/dexmart/data/models.json` 填入實機讀到的精確韌體字串後，才允許寫入與控制。實機步驟見 [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md)。
+
+## 參數與監控（A_HMI 對等功能）
+
+SDK 依驅動器韌體自動選用 A_HMI 參數檔（OMS2 → PJI106、OMS1 → PJI78、OMJ1 → PJI57），讀寫時一律指定 `"ram"` 或 `"eep"`。
+
+```python
+m.param_info("01-04")                 # 名稱、說明、Max/Min、Apply、Lv
+m.read_param("01-04", "ram")
+m.write_raw("01-04", 4000, "ram")     # 依參數檔 Max/Min 檢查，寫後讀回
+snap = m.read_all("eep")              # 01～09 組 288 項
+m.write_many(snap.writable_values(), "eep", confirm=True)
+save_pelb("backup.PELB", m.read_pelb_columns())
+m.read_monitor(); m.read_alarm_history(); m.read_dynamic(0); m.read_diagnosis()
+m.alarm_reset(); m.configure(confirm=True)
+```
+
+- 參數檔內的參數都可寫，範圍依檔案 Max／Min，與 A_HMI 相同；標「保留」的列只能寫 0。MIT 相關參數（07-23～25 等）以 MIT v7 為準。
+- 韌體沒有相符的參數檔時，只能用 `read_raw()` 讀取，但 MIT 控制照常可用。
+- `read_dynamic()` 會寫 RAM 09-17 選頁，但不會清除 `prepare()`。
+- PELB 的 value／Ram 欄對應 EEP／RAM 是依欄名推定，尚未實機核對（見 `docs/ACCEPTANCE.md` A.7）。核對前不要把 PELB 整批寫回驅動器。
+
+## NMT、EMCY、心跳
+
+```python
+m.last_emcy; m.wait_emcy(1.0); m.heartbeat; m.wait_heartbeat(1.0)
+m.read_error_register(); m.read_error_history(); m.read_heartbeat_time()
+m.set_heartbeat_time(100, confirm=True); m.clear_error_history(confirm=True)
+bus.nmt_start(6, confirm=True)      # node 0 = 全部；reset_node 會讓驅動器重開機
+```
+
+EMCY 與心跳只做記錄，SDK 不據此自動送出任何封包。
+
+## PDO
+
+```python
+m.read_all_pdo()                                   # 讀取通訊參數與 mapping（唯讀）
+m.set_pdo_mapping("tpdo", 2, [MapEntry(0x3046, 5, 16)], confirm=True)
+m.set_tpdo_timing(2, 0xFF, event_time=10, confirm=True)
+bus.nmt_start(6, confirm=True)
+m.send_rpdo(1, [99, 0, 0], confirm=True)           # 依本 session 讀到的 mapping 打包
+m.wait_tpdo(1, 1.0).values                         # {(index, sub): value}
+bus.send_sync(confirm=True)
+```
+
+- RPDO 只用本 session 讀到或寫入的 mapping 打包。
+- 重開機後 mapping 快取會清除，要重新 `read_pdo()`。
+
+## Multi-Drive 與 CiA 402
+
+```python
+md = m.multidrive(); md.prepare()          # 需要 01-11 = 0/1/2，RPDO 為 §16.1 預設 mapping
+bus.nmt_start(6, confirm=True)
+md.svon(confirm=True); md.jog(60, confirm=True); md.wait_echo(0.5); md.istop(); md.free()
+
+c = m.cia402(); c.prepare()                 # 需要 01-11 = 5（CIA402_CAN）
+c.set_mode(cia402.PROFILE_VELOCITY, confirm=True)
+c.enable_operation(confirm=True); c.set_velocity(100, confirm=True); c.disable_voltage()
+```
+
+- 停止類指令一律不經任何閘門，寫入被封鎖或 `close()` 期間也送得出去：Multi-Drive 的 FREE、ISTOP、SVOFF、BRAKE，以及 CiA 402 的 Disable voltage、Quick stop、Halt。
+- `close()` 會對曾送過運轉指令的物件送 FREE 或 Disable voltage。
+
+## 安全規則
+
+| 動作 | 規則 |
+|---|---|
+| 讀參數、讀身分、聽回饋、disable | 直接允許 |
+| enable、send_mit、set_zero | 必須先 `prepare()`：確認韌體、RAM 01-11 = 6，並讀取 07-23～25 的範圍 |
+| 寫 RAM | 依 A_HMI 參數檔 Max／Min 檢查（與 A_HMI 相同），寫後讀回核對 |
+| 寫 EEP、set_zero | 必須傳 `confirm=True` |
+| Configure、清除履歷、寫 Net IO、NMT 命令、1017h／1003h 寫入、PDO 設定、RPDO、SYNC | 必須傳 `confirm=True` |
+| SDO 寫入逾時 | 結果未知，之後封鎖寫入；需建立新的 Controller 並重新讀取 |
+| tau | 超過型號峰值轉矩直接拒絕 |
+
+- 每次呼叫只送一個封包，SDK 不會在背景重送。控制迴圈由呼叫端負責。
+- `disable()` 不是硬體急停，也沒有確認回覆。
+- `stale` 只代表主機沒有收到新回饋，不代表馬達已停止。
+- 參數寫入後必須重新 `prepare()`。在那之前，回饋不會被解碼。
+
+## 擴充
+
+- **新型號**：在 `src/dexmart/data/models.json` 加一筆。
+- **新參數**：在 `src/dexmart/data/params.json` 加一筆，只限 01～09 組。
+- **新傳輸**：實作 `dexmart.transport.Transport` 的 `send`、`recv`、`close`。
+- **新協定**（PDO、CiA 402）：新增與 `mit.py`、`sdo.py` 同層的純編解碼模組，再由 `Motor` 使用。
+
+## 測試
+
+```bash
+bash scripts/check.sh          # ruff + pytest（mock）
+bash scripts/check-vcan.sh     # 在獨立 namespace 的 vcan0 上跑真實 SocketCAN 路徑
+```
+
+mock 與 vcan 測試通過，不代表實機已驗證。

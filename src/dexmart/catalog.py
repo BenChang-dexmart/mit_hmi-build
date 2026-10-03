@@ -1,0 +1,97 @@
+"""Effective parameter definitions: a DRIVERLIST file merged with the MIT overlay (spec A §4)."""
+
+import math
+from dataclasses import dataclass
+
+from .driverlist import DriverFile
+from .errors import ConfigError
+from .params import ParamSpec
+
+
+@dataclass(frozen=True)
+class Entry:
+    """What the SDK enforces for one parameter. Engineering value = raw * scale."""
+
+    id: str
+    name: str
+    description: str
+    default: int
+    raw_min: int
+    raw_max: int
+    apply: str
+    lv: str
+    eep_modbus: int
+    unit: str | None = None
+    scale: float = 1.0
+    zero_means: float | None = None
+    enum: dict[int, str] | None = None
+    writable_mask: int = 0xFFFF
+    note: str = ""
+
+    def to_value(self, raw: int) -> float | int:
+        if raw == 0 and self.zero_means is not None:
+            return self.zero_means
+        return raw if self.scale == 1 else raw * self.scale
+
+    def check_raw(self, raw: int) -> int:
+        """Validate a raw register value. With a partial mask only the masked bits are range-checked."""
+        if isinstance(raw, bool) or not isinstance(raw, int):
+            raise ConfigError(f"{self.id}: raw value must be an int, got {raw!r}")
+        if not 0 <= raw <= 0xFFFF:
+            raise ConfigError(f"{self.id}: raw {raw} outside 0..65535")
+        if self.enum is not None:
+            if raw not in self.enum:
+                raise ConfigError(f"{self.id}: {raw} not in {sorted(self.enum)}")
+            return raw
+        checked = raw & self.writable_mask
+        if not self.raw_min <= checked <= self.raw_max:
+            raise ConfigError(f"{self.id}: raw {checked} outside {self.raw_min}..{self.raw_max}")
+        return raw
+
+    def to_raw(self, value: float) -> int:
+        if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
+            raise ConfigError(f"{self.id}: {value!r} is not a finite number")
+        raw = round(value / self.scale)
+        if not math.isclose(raw * self.scale, value, rel_tol=0, abs_tol=self.scale * 1e-6):
+            raise ConfigError(
+                f"{self.id}: {value} is not a multiple of {self.scale} {self.unit or ''}".rstrip()
+            )
+        return self.check_raw(raw)
+
+
+# Files for MIT firmware (spec A §4). OMS2/OMJ1 V0100 predate MIT in their text, so their reserved MIT rows
+# take the overlay range and 01-11 takes the MIT enum. OMS1 V0101 is already MIT. OMS1 V0100 is pre-MIT:
+# no MIT overrides there.
+MIT_FILES = frozenset({("OMS2", "MD1", 100), ("OMJ1", "MD1", 100), ("OMS1", "MD1", 101)})
+
+
+def build_catalog(driver: DriverFile, overlay: dict[str, ParamSpec]) -> dict[str, Entry]:
+    mit_file = (driver.model, driver.fw, driver.version) in MIT_FILES
+    catalog = {}
+    for pid, p in driver.params.items():
+        o = overlay.get(pid)
+        name, description, raw_min, raw_max, note = p.name, p.description, p.min, p.max, ""
+        enum = o.enum if o else None
+        if enum is not None and not mit_file:
+            enum = {k: v for k, v in enum.items() if p.min <= k <= p.max}
+        if mit_file and o is not None and p.reserved and o.raw_max is not None:
+            name, description, raw_min, raw_max = o.name, o.source, o.raw_min, o.raw_max
+            note = f"{driver.model} V{driver.version:04d} file marks {pid} reserved; range from params.json"
+        catalog[pid] = Entry(
+            id=pid,
+            name=name,
+            description=description,
+            default=p.default,
+            raw_min=raw_min,
+            raw_max=raw_max,
+            apply=p.apply,
+            lv=p.lv,
+            eep_modbus=p.eep_modbus,
+            unit=o.unit if o else None,
+            scale=o.scale if o else 1.0,
+            zero_means=o.zero_means if o else None,
+            enum=enum,
+            writable_mask=o.writable_mask if o else 0xFFFF,
+            note=note,
+        )
+    return catalog

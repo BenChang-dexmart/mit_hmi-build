@@ -1,0 +1,396 @@
+"""CiA 402 drive profile over SDO (DEXMART CANopen v8 §17). Needs control mode 01-11 = 5 (CIA402_CAN).
+
+Synchronous modes (CSP/CSV/CST) use the PDO engine directly: read the §16.3 mappings with Motor.read_pdo,
+then Motor.send_rpdo and Controller.send_sync. Stops (disable voltage, quick stop, halt) use a direct SDO write
+that no write gate blocks, the same idea as disable() for MIT.
+"""
+
+import logging
+import threading
+import time
+
+from .errors import ConfigError, SafetyError, SessionClosedError, StaleStateError
+from .frame import Frame
+from .sdo import TX_BASE, download_u16_request
+
+log = logging.getLogger(__name__)
+
+PROFILE_POSITION, PROFILE_VELOCITY, PROFILE_TORQUE, HOMING, CSP, CSV, CST = 1, 3, 4, 6, 8, 9, 10
+MODES = {
+    1: "profile position",
+    3: "profile velocity",
+    4: "profile torque",
+    6: "homing",
+    8: "CSP",
+    9: "CSV",
+    10: "CST",
+}
+
+# §17.1.4.1 command words (bits 0..3, 7)
+SHUTDOWN, SWITCH_ON, ENABLE_OPERATION, DISABLE_VOLTAGE, QUICK_STOP, FAULT_RESET = (
+    0x06,
+    0x07,
+    0x0F,
+    0x00,
+    0x02,
+    0x80,
+)
+NEW_SET_POINT, CHANGE_IMMEDIATELY, RELATIVE, HALT = 1 << 4, 1 << 5, 1 << 6, 1 << 8
+HOMING_START = 1 << 4
+
+_STATES = (  # (mask, value, name), §17.1.4.2
+    (0x4F, 0x00, "not_ready_to_switch_on"),
+    (0x4F, 0x40, "switch_on_disabled"),
+    (0x6F, 0x21, "ready_to_switch_on"),
+    (0x6F, 0x23, "switched_on"),
+    (0x6F, 0x27, "operation_enabled"),
+    (0x6F, 0x07, "quick_stop_active"),
+    (0x4F, 0x0F, "fault_reaction_active"),
+    (0x4F, 0x08, "fault"),
+)
+
+# index -> (bytes, signed), from the §17 object tables. 6071h is listed as u16 in §17.9 and i16 in §17.10: i16.
+OBJECTS = {
+    0x6040: (2, False),
+    0x6041: (2, False),
+    0x6060: (1, True),
+    0x6061: (1, True),
+    0x6062: (4, True),
+    0x6064: (4, True),
+    0x606C: (4, True),
+    0x6071: (2, True),
+    0x6072: (2, False),
+    0x6077: (2, True),
+    0x6078: (2, True),
+    0x607A: (4, True),
+    0x607C: (4, True),
+    0x6081: (4, False),
+    0x6083: (4, False),
+    0x6084: (4, False),
+    0x6085: (4, False),
+    0x6087: (4, False),
+    0x608F: (4, False),
+    0x6091: (4, False),
+    0x6092: (4, False),
+    0x6096: (4, False),
+    0x6097: (4, False),
+    0x6098: (1, True),
+    0x6099: (4, False),
+    0x609A: (4, False),
+    0x60CB: (4, True),
+    0x60E0: (2, False),
+    0x60E1: (2, False),
+    0x60F4: (4, True),
+    0x60FD: (4, False),
+    0x60FF: (4, True),
+}
+FACTORS = ((0x608F, 1), (0x608F, 2), (0x6091, 1), (0x6091, 2), (0x6092, 1), (0x6092, 2), (0x6096, 1), (0x6096, 2),
+           (0x6097, 1), (0x6097, 2))  # fmt: skip
+
+
+def decode_state(statusword: int) -> str:
+    for mask, value, name in _STATES:
+        if statusword & mask == value:
+            return name
+    return "unknown"
+
+
+def _spec(index: int) -> tuple[int, bool]:
+    if index not in OBJECTS:
+        raise ConfigError(f"object {index:04X}h is unknown to the SDK's CiA 402 table")
+    return OBJECTS[index]
+
+
+def to_raw(value: int, index: int) -> int:
+    size, signed = _spec(index)
+    bits = 8 * size
+    low, high = (-(1 << (bits - 1)), (1 << (bits - 1)) - 1) if signed else (0, (1 << bits) - 1)
+    if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+        raise ConfigError(f"{index:04X}h value {value!r} outside {low}..{high}")
+    return value & ((1 << bits) - 1)
+
+
+def from_raw(raw: int, index: int) -> int:
+    size, signed = _spec(index)
+    bits = 8 * size
+    return raw - (1 << bits) if signed and raw & (1 << (bits - 1)) else raw
+
+
+def homing_status(statusword: int) -> str:
+    """§17.6.4: bits 13, 12, 10."""
+    bits = ((statusword >> 13) & 1, (statusword >> 12) & 1, (statusword >> 10) & 1)
+    return {
+        (0, 0, 0): "in_progress",
+        (0, 0, 1): "interrupted_or_not_started",
+        (0, 1, 0): "attained_target_not_reached",
+        (0, 1, 1): "attained",
+        (1, 0, 0): "error_moving",
+        (1, 0, 1): "error_stopped",
+    }.get(bits, "reserved")
+
+
+class Cia402:
+    """Create through Motor.cia402(). Every call that can energize or move the motor needs confirm=True."""
+
+    def __init__(self, motor):
+        self._motor = motor
+        self.prepared = False
+        self.enabled = False
+        self._stopped = False  # a stop was sent: motion writes stay refused until enable_operation()
+        self._last_stop: int | None = None
+        self._strong_stop = False  # quick stop / disable voltage sent: a halt word must not follow it
+        self._stop_lock = threading.Lock()  # one stop frame at a time; stops never take _op_lock
+
+    # objects
+    def read_object(self, index: int, sub: int = 0) -> int:
+        size, _ = _spec(index)
+        sdo = self._motor._sdo
+        raw = {1: sdo.read_u8, 2: sdo.read_u16, 4: sdo.read_u32}[size](index, sub)
+        return from_raw(raw, index)
+
+    def _write(self, index: int, sub: int, value: int, what: str, *, motion: bool = False) -> None:
+        size, _ = _spec(index)
+        raw = to_raw(value, index)
+        m = self._motor
+        with m._op_lock:
+            if m._session._control_stopped.is_set():
+                raise SessionClosedError("session is closing; SDO writes are refused")
+            if motion and self._stopped:
+                raise SafetyError("a stop was sent: call enable_operation(confirm=True) to move again")
+            m._check_writable()
+            try:
+                m._download(index, sub, raw, what, size=size)
+            finally:
+                if motion and self._stopped and self._last_stop is not None:
+                    # a stop landed after the check above: this write may have followed it on the bus
+                    # (controlword 0x0F re-enables from quick stop, clears halt), so send the stop again
+                    try:
+                        self._stop_word(self._last_stop)
+                    except Exception as exc:
+                        log.warning("node %d: stop resend after a racing write failed: %s", m.node, exc)
+
+    def _stop_word(self, word: int) -> None:
+        """Ungated controlword write for stops: works when writes are blocked or close() is running.
+
+        If the SDO exchange fails (RX dead, no reply) the same expedited download goes out unacknowledged.
+        """
+        m = self._motor
+        with self._stop_lock:
+            halt_word = bool(word & HALT)
+            if halt_word and self._strong_stop:
+                return  # stops only escalate: 0x10F after quick stop would re-enable (transition 16)
+            self._last_stop = word
+            self._strong_stop = self._strong_stop or not halt_word
+            try:
+                m._sdo.write_u16(0x6040, 0, word)
+            except Exception:
+                m._session.send_best_effort(Frame(TX_BASE + m.node, download_u16_request(0x6040, 0, word)))
+
+    # state
+    def prepare(self) -> str:
+        m = self._motor
+        m._require_verified()
+        mode = m.read_raw("01-11", "ram")
+        if mode != 5:
+            raise SafetyError(f"node {m.node}: RAM 01-11 = {mode}; CiA 402 over CAN needs 5 (CIA402_CAN)")
+        self.prepared = True
+        m._register_stop(self._stop_on_close)
+        return self.state()
+
+    def _require_prepared(self) -> None:
+        if not self.prepared:
+            raise SafetyError("call prepare() first")
+
+    def statusword(self) -> int:
+        return self.read_object(0x6041)
+
+    def state(self) -> str:
+        return decode_state(self.statusword())
+
+    def _wait_state(self, wanted: str, timeout: float) -> None:
+        deadline = time.monotonic() + timeout
+        while (state := self.state()) != wanted:
+            if time.monotonic() > deadline:
+                raise StaleStateError(
+                    f"CiA 402 state stayed {state!r}; expected {wanted!r} within {timeout}s"
+                )
+            time.sleep(0.01)
+
+    def _control(self, word: int, what: str, *, motion: bool = False) -> None:
+        self._require_prepared()
+        self._write(0x6040, 0, word, what, motion=motion)
+
+    def shutdown(self) -> None:
+        self._control(SHUTDOWN, "controlword shutdown")
+
+    def switch_on(self) -> None:
+        self._control(SWITCH_ON, "controlword switch on")
+
+    def disable_operation(self) -> None:
+        self._control(SWITCH_ON, "controlword disable operation")
+
+    def fault_reset(self) -> None:
+        """Rising edge on bit 7 (§17.1.4.1). Does not enable anything."""
+        self._control(DISABLE_VOLTAGE, "controlword fault reset (low)")
+        self._control(FAULT_RESET, "controlword fault reset (high)")
+
+    def disable_voltage(self) -> None:
+        self._stopped = True
+        self._stop_word(DISABLE_VOLTAGE)
+        self.enabled = False
+
+    def quick_stop(self) -> None:
+        self._stopped = True
+        self.enabled = True  # may be energized by someone else: close() must disable voltage
+        self._stop_word(QUICK_STOP)
+
+    def halt(self) -> None:
+        """Halt bit only while operating: 0x0F is "switch on + enable operation" (§17.1.4.1) and can
+        energize a drive that is ready or switched on, so anywhere else (or when the state cannot be read)
+        this sends quick stop instead. A halt word is never sent after a quick stop or disable voltage."""
+        self._stopped = True
+        self.enabled = True
+        try:
+            operating = self.state() == "operation_enabled"
+        except Exception:
+            operating = False
+        if operating:
+            self._stop_word(ENABLE_OPERATION | HALT)
+        else:
+            self._stop_word(QUICK_STOP)
+
+    def enable_operation(self, *, confirm: bool = False, timeout: float = 1.0) -> None:
+        """Walk shutdown -> switch on -> enable operation, checking the statusword after each step."""
+        if not confirm:
+            raise SafetyError("enable_operation energizes the motor: pass confirm=True")
+        self._require_prepared()
+        # Clear the stop record before the first read: a stop landing later is then seen by every step of
+        # the walk (motion=True refuses the next write; a write racing the stop re-sends it).
+        with self._stop_lock:
+            self._stopped = False
+            self._last_stop = None  # an older stop word must never be re-sent after this point
+            self._strong_stop = False
+        state = self.state()
+        if state in ("fault", "fault_reaction_active"):
+            raise SafetyError(f"drive is in {state}; call fault_reset() first")
+        self.enabled = True  # set before the first frame: the outcome may be unknown
+        if state == "quick_stop_active":  # Shutdown is not legal here; Disable voltage is (transition 12)
+            self._control(DISABLE_VOLTAGE, "controlword disable voltage", motion=True)
+            self._wait_state("switch_on_disabled", timeout)
+            state = "switch_on_disabled"
+        if state in ("switch_on_disabled", "not_ready_to_switch_on"):
+            self._control(SHUTDOWN, "controlword shutdown", motion=True)
+            self._wait_state("ready_to_switch_on", timeout)
+        if self.state() == "ready_to_switch_on":
+            self._control(SWITCH_ON, "controlword switch on", motion=True)
+            self._wait_state("switched_on", timeout)
+        self._control(ENABLE_OPERATION, "controlword enable operation", motion=True)
+        self._wait_state("operation_enabled", timeout)
+
+    def _stop_on_close(self) -> None:
+        if self.enabled:
+            self._stopped = True  # a motion write already past its checks gets disable voltage re-sent
+            self._stop_word(DISABLE_VOLTAGE)
+
+    # modes and set-points
+    def set_mode(self, mode: int, *, confirm: bool = False) -> None:
+        if not confirm:
+            raise SafetyError("set_mode changes how the drive moves: pass confirm=True")
+        if mode not in MODES:
+            raise ConfigError(f"mode {mode} not in {sorted(MODES)}")
+        self._require_prepared()
+        self._write(0x6060, 0, mode, f"modes of operation = {mode}")
+
+    def mode_display(self) -> int:
+        return self.read_object(0x6061)
+
+    def _require(self, mode: int, confirm: bool) -> None:
+        if not confirm:
+            raise SafetyError("this set-point can move the motor: pass confirm=True")
+        self._require_prepared()
+        shown = self.mode_display()
+        if shown != mode:
+            raise SafetyError(f"mode display is {shown}; this needs mode {mode} ({MODES[mode]})")
+        if self.state() != "operation_enabled":
+            raise SafetyError("drive is not in operation_enabled")
+        self.enabled = True  # enabled elsewhere or not: close() must disable voltage
+
+    def set_profile(
+        self, *, velocity=None, acceleration=None, deceleration=None, confirm: bool = False
+    ) -> None:
+        if not confirm:
+            raise SafetyError("set_profile needs confirm=True")
+        self._require_prepared()
+        for index, value in ((0x6081, velocity), (0x6083, acceleration), (0x6084, deceleration)):
+            if value is not None:
+                self._write(index, 0, value, f"{index:04X}h = {value}")
+
+    def move_to(
+        self, position: int, *, relative: bool = False, immediate: bool = True, timeout: float = 1.0,
+        confirm: bool = False,
+    ) -> None:  # fmt: skip
+        """PP: write 607Ah, raise bit 4 (new set-point), wait for set-point acknowledge (bit 12), clear bit 4."""
+        self._require(PROFILE_POSITION, confirm)
+        self._write(0x607A, 0, position, f"target position {position}", motion=True)
+        base = ENABLE_OPERATION | (CHANGE_IMMEDIATELY if immediate else 0) | (RELATIVE if relative else 0)
+        self._write(0x6040, 0, base, "controlword PP base", motion=True)
+        self._write(0x6040, 0, base | NEW_SET_POINT, "controlword PP new set-point", motion=True)
+        deadline = time.monotonic() + timeout
+        try:
+            while not self.statusword() & (1 << 12):
+                if time.monotonic() > deadline:
+                    raise StaleStateError(f"no set-point acknowledge within {timeout}s")
+                time.sleep(0.01)
+        except BaseException:
+            try:  # a failed clear must not hide the original error
+                self._write(0x6040, 0, base, "controlword PP clear new set-point", motion=True)
+            except Exception:
+                pass
+            raise
+        self._write(0x6040, 0, base, "controlword PP clear new set-point", motion=True)
+
+    def target_reached(self) -> bool:
+        return bool(self.statusword() & (1 << 10))
+
+    def set_velocity(self, velocity: int, *, confirm: bool = False) -> None:
+        self._require(PROFILE_VELOCITY, confirm)
+        self._write(0x60FF, 0, velocity, f"target velocity {velocity}", motion=True)
+
+    def set_torque(self, torque: int, *, confirm: bool = False) -> None:
+        """6071h, per mille of rated current (§17.9)."""
+        self._require(PROFILE_TORQUE, confirm)
+        self._write(0x6071, 0, torque, f"target torque {torque}", motion=True)
+
+    def start_homing(self, method: int | None = None, *, confirm: bool = False) -> None:
+        self._require(HOMING, confirm)
+        if method is not None:
+            self._write(0x6098, 0, method, f"homing method {method}")
+        self._write(0x6040, 0, ENABLE_OPERATION, "controlword homing base", motion=True)
+        self._write(0x6040, 0, ENABLE_OPERATION | HOMING_START, "controlword homing start", motion=True)
+
+    def homing_status(self) -> str:
+        return homing_status(self.statusword())
+
+    # actual values and factors
+    def position(self) -> int:
+        return self.read_object(0x6064)
+
+    def velocity(self) -> int:
+        return self.read_object(0x606C)
+
+    def torque(self) -> int:
+        return self.read_object(0x6077)
+
+    def following_error(self) -> int:
+        return self.read_object(0x60F4)
+
+    def read_factors(self) -> dict[str, int]:
+        return {f"{i:04X}h:{s:02X}h": self.read_object(i, s) for i, s in FACTORS}
+
+    def write_factor(self, index: int, sub: int, value: int, *, confirm: bool = False) -> None:
+        if (index, sub) not in FACTORS:
+            raise ConfigError(f"{index:04X}h:{sub:02X}h is not a factor-group object")
+        if not confirm:
+            raise SafetyError("write_factor changes unit scaling: pass confirm=True")
+        self._require_prepared()
+        self._write(index, sub, value, f"factor {index:04X}h:{sub:02X}h = {value}")

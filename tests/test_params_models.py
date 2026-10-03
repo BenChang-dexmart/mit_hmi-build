@@ -1,0 +1,71 @@
+import pytest
+
+from dexmart.errors import ConfigError
+from dexmart.models import get_model, load_models, load_params
+from dexmart.params import ParamId
+
+
+def test_param_id_addresses():
+    pid = ParamId.parse("07-23")
+    assert str(pid) == "07-23"
+    assert pid.address("ram") == (0x3043, 23)  # 303Dh = group 01
+    assert pid.address("eep") == (0x3007, 23)
+    assert pid.address("default") == (0x3011, 23)  # 300Bh = group 01 (CANopen v8 §8.2)
+    assert pid.address("max") == (0x301B, 23)  # 3015h = group 01
+    assert pid.address("min") == (0x3025, 23)  # 301Fh = group 01
+    assert ParamId.parse("01-01").address("ram") == (0x303D, 1)
+    assert ParamId.parse("09-32").address("eep") == (0x3009, 32)
+
+
+@pytest.mark.parametrize(
+    "text, match",
+    [
+        ("10-01", "no CAN mapping"),
+        ("00-01", "no CAN mapping"),
+        ("07-33", "01..32"),
+        ("07-00", "01..32"),
+        ("7-23", "07-23"),
+        ("07_23", "07-23"),
+    ],
+)
+def test_param_id_rejects(text, match):
+    with pytest.raises(ConfigError, match=match):
+        ParamId.parse(text)
+
+
+def test_param_id_rejects_bad_target():
+    with pytest.raises(ConfigError, match="target"):
+        ParamId.parse("07-23").address("flash")
+
+
+def test_maintenance_and_net_io_indices_are_unreachable():
+    every = {
+        ParamId(g, i).address(t)[0]
+        for g in range(1, 10)
+        for i in (1, 32)
+        for t in ("ram", "eep", "default", "max", "min")
+    }
+    assert not {0x300A, 0x3014, 0x301E} & every
+
+
+def test_models_match_datasheets():
+    models = load_models()
+    assert sorted(models) == ["PJI106", "PJI57", "PJI78"]
+    assert (models["PJI57"].peak_torque_nm, models["PJI57"].gear_ratio) == (14, 10)
+    assert (models["PJI78"].peak_torque_nm, models["PJI78"].gear_ratio) == (18, 7.75)
+    assert (models["PJI106"].peak_torque_nm, models["PJI106"].gear_ratio) == (60, None)
+    for spec in models.values():
+        assert spec.verified_firmware == ()  # nothing commissioned yet: read-only until filled in
+
+
+def test_get_model_unknown():
+    with pytest.raises(ConfigError, match="PJI106"):
+        get_model("PJI999")
+
+
+def test_overlay_json():
+    params = load_params()
+    assert params["07-23"].zero_means == 12.5 and params["07-23"].raw_max == 65535
+    assert params["01-11"].enum[6] == "MIT_Mode"
+    assert (params["05-30"].writable_mask, params["05-30"].raw_max) == (1, 1)
+    assert params["09-19"].raw_max is None  # file range applies

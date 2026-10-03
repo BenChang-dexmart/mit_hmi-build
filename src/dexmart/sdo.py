@@ -1,0 +1,169 @@
+"""CANopen SDO client per DEXMART CANopen v8 §4: expedited download, expedited and segmented upload."""
+
+import struct
+import threading
+from collections.abc import Callable
+
+from .errors import ConfigError, SdoAbortError, SdoProtocolError
+
+TX_BASE = 0x600  # client -> server (§4.1)
+RX_BASE = 0x580  # server -> client
+MAX_UPLOAD = 256  # bytes; guards against a corrupt size field
+
+ABORT_CODES = {  # §4.4
+    0x05030000: "Toggle bit not alternated.",
+    0x05040000: "SDO protocol timed out.",
+    0x05040001: "Client/server command specifier not valid or unknown.",
+    0x05040005: "Out of memory.",
+    0x06010000: "Unsupported access to an object.",
+    0x06010001: "Attempt to read a write only object.",
+    0x06010002: "Attempt to write a read only object.",
+    0x06020000: "Object does not exist in the object dictionary.",
+    0x06040043: "General parameter incompatibility reason.",
+    0x06040047: "General internal incompatibility in the device.",
+    0x06060000: "Access failed due to an hardware error.",
+    0x06070010: "Data type does not match, length of service parameter does not match",
+    0x06070012: "Data type does not match, length of service parameter too high",
+    0x06070013: "Data type does not match, length of service parameter too low",
+    0x06090011: "Sub-index does not exist.",
+    0x06090030: "Invalid value for parameter (download only).",
+    0x06090031: "Value of parameter written too high (download only).",
+    0x06090032: "Value of parameter written too low (download only).",
+    0x06090036: "Maximum value is less than minimum value.",
+    0x060A0023: "Resource not available: SDO connection",
+    0x08000000: "General error",
+    0x08000020: "Data cannot be transferred or stored to the application.",
+    0x08000021: "Data cannot be transferred or stored to the application because of local control.",
+    0x08000022: "Data cannot be transferred or stored to the application because of the present device state.",
+    0x08000023: "Object dictionary dynamic generation fails or no object dictionary is present.",
+    0x08000024: "No data available",
+}
+
+Exchange = Callable[[int, bytes], bytes]
+
+
+def _mux(index: int, sub: int) -> bytes:
+    if not (0 <= index <= 0xFFFF and 0 <= sub <= 0xFF):
+        raise ConfigError(f"bad SDO address 0x{index:X}:0x{sub:X}")
+    return struct.pack("<HB", index, sub)
+
+
+def upload_request(index: int, sub: int) -> bytes:
+    return b"\x40" + _mux(index, sub) + bytes(4)  # ccs=2
+
+
+def segment_request(toggle: int) -> bytes:
+    return bytes([0x60 | toggle << 4]) + bytes(7)  # ccs=3
+
+
+def _pack(value: int, size: int) -> bytes:
+    if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value < 1 << (8 * size):
+        raise ConfigError(f"u{8 * size} value {value!r} out of range")
+    return value.to_bytes(size, "little")
+
+
+def download_request(index: int, sub: int, data: bytes) -> bytes:
+    """Expedited download (§4.2) of 1, 2 or 4 bytes: ccs=1, e=1, s=1, n = 4 - len(data)."""
+    if len(data) not in (1, 2, 4):
+        raise ConfigError(f"expedited download needs 1, 2 or 4 bytes, not {len(data)}")
+    return bytes([0x23 | (4 - len(data)) << 2]) + _mux(index, sub) + data.ljust(4, b"\0")
+
+
+def download_u16_request(index: int, sub: int, value: int) -> bytes:
+    return download_request(index, sub, _pack(value, 2))
+
+
+class SdoClient:
+    """SDO client for one node. `exchange` sends one request and returns the matching 8-byte reply."""
+
+    def __init__(self, exchange: Exchange, node: int, lock=None):
+        self._exchange = exchange
+        self.node = node
+        # One transfer at a time per node: segments of two uploads must never interleave.
+        self._lock = lock if lock is not None else threading.RLock()
+
+    def _call(self, index: int, sub: int, request: bytes) -> bytes:
+        reply = self._exchange(self.node, request)
+        if len(reply) != 8:
+            raise SdoProtocolError(f"node {self.node}: SDO reply length {len(reply)}")
+        if reply[0] >> 5 == 4:
+            # Abort. The mux is not compared: the v8 §4.4 example answers 3000h:21h with 3200h:21h.
+            code = struct.unpack_from("<I", reply, 4)[0]
+            raise SdoAbortError(self.node, index, sub, code, ABORT_CODES.get(code, "unknown abort code"))
+        return reply
+
+    def _check_initiate(self, index: int, sub: int, reply: bytes, scs: int) -> None:
+        if reply[0] >> 5 != scs:
+            raise SdoProtocolError(f"node {self.node}: unexpected SDO command byte 0x{reply[0]:02X}")
+        if reply[1:4] != _mux(index, sub):
+            raise SdoProtocolError(
+                f"node {self.node}: SDO reply is for another object ({reply[1:4].hex(' ')})"
+            )
+
+    def upload(self, index: int, sub: int) -> bytes:
+        with self._lock:
+            return self._upload(index, sub)
+
+    def _upload(self, index: int, sub: int) -> bytes:
+        reply = self._call(index, sub, upload_request(index, sub))
+        self._check_initiate(index, sub, reply, scs=2)
+        cmd = reply[0]
+        expedited, sized = bool(cmd & 0x02), bool(cmd & 0x01)
+        if expedited:
+            return reply[4 : 8 - ((cmd >> 2) & 0x3)] if sized else reply[4:8]
+        size = struct.unpack_from("<I", reply, 4)[0] if sized else None
+        if size is not None and size > MAX_UPLOAD:
+            raise SdoProtocolError(f"node {self.node}: upload size {size} exceeds {MAX_UPLOAD}")
+        data, toggle = bytearray(), 0
+        while True:
+            seg = self._call(index, sub, segment_request(toggle))
+            if seg[0] >> 5 != 0:
+                raise SdoProtocolError(f"node {self.node}: unexpected SDO command byte 0x{seg[0]:02X}")
+            if (seg[0] >> 4) & 1 != toggle:
+                raise SdoProtocolError(f"node {self.node}: segment toggle bit not alternated")
+            data += seg[1 : 8 - ((seg[0] >> 1) & 0x7)]
+            if len(data) > MAX_UPLOAD:
+                raise SdoProtocolError(f"node {self.node}: upload exceeds {MAX_UPLOAD} bytes")
+            if seg[0] & 0x01:
+                break
+            toggle ^= 1
+        if size is not None and len(data) != size:
+            raise SdoProtocolError(f"node {self.node}: upload size {len(data)} != announced {size}")
+        return bytes(data)
+
+    def read_u16(self, index: int, sub: int) -> int:
+        data = self.upload(index, sub)
+        if len(data) == 2 or (len(data) == 4 and data[2:] == b"\0\0"):
+            return struct.unpack_from("<H", data)[0]
+        raise SdoProtocolError(f"node {self.node} {index:04X}h:{sub:02X}h: expected u16, got {data.hex(' ')}")
+
+    def read_string(self, index: int, sub: int) -> str:
+        """ASCII string with trailing NUL and space padding removed."""
+        return self.upload(index, sub).decode("ascii", errors="replace").strip("\x00 ")
+
+    def read_u8(self, index: int, sub: int) -> int:
+        data = self.upload(index, sub)
+        if len(data) == 1 or (len(data) == 4 and data[1:] == b"\0\0\0"):
+            return data[0]
+        raise SdoProtocolError(f"node {self.node} {index:04X}h:{sub:02X}h: expected u8, got {data.hex(' ')}")
+
+    def read_u32(self, index: int, sub: int) -> int:
+        data = self.upload(index, sub)
+        if len(data) == 4:
+            return struct.unpack("<I", data)[0]
+        raise SdoProtocolError(f"node {self.node} {index:04X}h:{sub:02X}h: expected u32, got {data.hex(' ')}")
+
+    def write_u8(self, index: int, sub: int, value: int) -> None:
+        self._download(index, sub, _pack(value, 1))
+
+    def write_u16(self, index: int, sub: int, value: int) -> None:
+        self._download(index, sub, _pack(value, 2))
+
+    def write_u32(self, index: int, sub: int, value: int) -> None:
+        self._download(index, sub, _pack(value, 4))
+
+    def _download(self, index: int, sub: int, data: bytes) -> None:
+        request = download_request(index, sub, data)
+        with self._lock:
+            reply = self._call(index, sub, request)
+            self._check_initiate(index, sub, reply, scs=3)

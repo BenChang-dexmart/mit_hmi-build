@@ -1,0 +1,40 @@
+{
+  "models": [
+    {
+      "name": "PJI57",
+      "rated_voltage_v": 48,
+      "rated_torque_nm": 5,
+      "peak_torque_nm": 14,
+      "rated_current_a": 4.7,
+      "peak_current_a": 15.5,
+      "gear_ratio": 10,
+      "device_names": [],
+      "verified_firmware": [],
+      "source": "PJI57-T5R10N-DE-NB-EC-A0_20260507 (EtherCAT sheet; user states the CAN variant is identical). CAN device name and firmware UNKNOWN."
+    },
+    {
+      "name": "PJI78",
+      "rated_voltage_v": 48,
+      "rated_torque_nm": 6,
+      "peak_torque_nm": 18,
+      "rated_current_a": 2.5,
+      "peak_current_a": 20,
+      "gear_ratio": 7.75,
+      "device_names": [],
+      "verified_firmware": [],
+      "source": "PJI78-T6R7N-DE-NB-CN-FS-A0_20260507"
+    },
+    {
+      "name": "PJI106",
+      "rated_voltage_v": 48,
+      "rated_torque_nm": 10,
+      "peak_torque_nm": 60,
+      "rated_current_a": 5.2,
+      "peak_current_a": 45,
+      "gear_ratio": null,
+      "device_names": [],
+      "verified_firmware": [],
+      "source": "PJI106-T10R9N-DE-NB-CN-FS-A0_20260507 (sheet has no gear ratio row)"
+    }
+  ]
+}

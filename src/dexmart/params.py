@@ -1,0 +1,61 @@
+"""Drive parameter addressing (CANopen v8 §8.2, §14.3) and the MIT overlay record."""
+
+import re
+from dataclasses import dataclass
+
+from .errors import ConfigError
+
+EEP_BASE = 0x3000  # 3001h..3009h = EEP groups 01..09
+DEFAULT_BASE = 0x300A  # 300Bh..3013h = default values (read-only here)
+MAX_BASE = 0x3014  # 3015h..301Dh = maximum values (read-only here)
+MIN_BASE = 0x301E  # 301Fh..3027h = minimum values (read-only here)
+RAM_BASE = 0x303C  # 303Dh..3045h = RAM groups 01..09
+_BASES = {"ram": RAM_BASE, "eep": EEP_BASE, "default": DEFAULT_BASE, "max": MAX_BASE, "min": MIN_BASE}
+READ_TARGETS = tuple(_BASES)
+WRITE_TARGETS = ("ram", "eep")
+_ID = re.compile(r"(\d{2})-(\d{2})")
+
+
+@dataclass(frozen=True)
+class ParamId:
+    """Parameter 'GG-II'. Only groups 01..09 have a CAN mapping; 300Ah (maintenance) is never produced."""
+
+    group: int
+    item: int
+
+    @classmethod
+    def parse(cls, text: str) -> "ParamId":
+        m = _ID.fullmatch(text)
+        if not m:
+            raise ConfigError(f"parameter id {text!r} must look like '07-23'")
+        group, item = int(m[1]), int(m[2])
+        if not 1 <= group <= 9:
+            raise ConfigError(f"group {group:02d} has no CAN mapping (only 01..09)")
+        if not 1 <= item <= 32:
+            raise ConfigError(f"item {item:02d} outside 01..32")
+        return cls(group, item)
+
+    def __str__(self) -> str:
+        return f"{self.group:02d}-{self.item:02d}"
+
+    def address(self, target: str) -> tuple[int, int]:
+        """(index, sub-index) for a target in READ_TARGETS. Sub-index equals the item number."""
+        if target not in _BASES:
+            raise ConfigError(f"target must be one of {', '.join(READ_TARGETS)}, not {target!r}")
+        return _BASES[target] + self.group, self.item
+
+
+@dataclass(frozen=True)
+class ParamSpec:
+    """MIT overlay row from params.json: conversion data plus the range used when the file says reserved."""
+
+    id: str
+    name: str
+    unit: str | None = None
+    scale: float = 1.0
+    zero_means: float | None = None
+    writable_mask: int = 0xFFFF  # bits the SDK may change; other bits must keep their current value
+    enum: dict[int, str] | None = None
+    raw_min: int = 0
+    raw_max: int | None = None  # used only for rows the DRIVERLIST file marks reserved
+    source: str = ""

@@ -1,0 +1,308 @@
+import math
+import threading
+import time
+from dataclasses import replace
+
+import pytest
+
+from dexmart import mit
+from dexmart.errors import (
+    ConfigError,
+    MotorFaultError,
+    ReadbackMismatchError,
+    SafetyError,
+    SdoAbortError,
+    SdoProtocolError,
+    SdoTimeoutError,
+    StaleStateError,
+)
+from dexmart.frame import Frame
+from dexmart.models import get_model, load_params
+from dexmart.motor import Motor
+
+
+def test_identity(bench):
+    motor, *_ = bench
+    ident = motor.identity
+    assert (ident.device_name, ident.hardware_version) == ("01-OMS2C-N015RE", "02")
+    assert ident.firmware_version.startswith("OMS2MD1V100b")
+
+
+def test_invalid_motor_id(bench):
+    _, _, _, session = bench
+    for node in (0x00, 0x10, 0x20, 0x70):
+        with pytest.raises(ConfigError, match="motor_id"):
+            Motor(session, node, get_model("PJI106"), load_params())
+
+
+def test_unverified_firmware_is_read_only(bench):
+    _, drive, _, session = bench
+    motor = Motor(session, 6, get_model("PJI106"), load_params())  # empty verified_firmware
+    assert motor.read_param("07-23", "ram") == 12.5
+    with pytest.raises(SafetyError, match="verified_firmware"):
+        motor.prepare()
+    with pytest.raises(SafetyError, match="verified_firmware"):
+        motor.write_param("07-23", 3.3, "ram")
+    assert drive.ram[(7, 23)] == 0
+
+
+def test_device_name_mismatch_is_refused(bench, verified_model):
+    _, _, _, session = bench
+    model = replace(verified_model, device_names=("01-OMS1C-N010RE",))
+    with pytest.raises(SafetyError, match="device"):
+        Motor(session, 6, model, load_params()).prepare()
+
+
+def test_read_param_and_raw(bench):
+    motor, drive, *_ = bench
+    drive.ram[(7, 25)] = 50
+    assert motor.read_param("07-25", "ram") == pytest.approx(5.0)
+    assert motor.read_param("01-11", "ram") == 6
+    assert motor.read_raw("02-01", "ram") == 0
+    assert motor.read_param("02-01", "ram") == 0  # every DRIVERLIST row is readable by id
+    assert motor.param_info("01-04").name == "M1: 無載全轉速"
+
+
+def test_write_ram_then_eep(bench):
+    motor, drive, *_ = bench
+    assert motor.write_param("07-23", 3.3, "ram") == 33
+    assert (drive.ram[(7, 23)], drive.eep[(7, 23)]) == (33, 0)
+    with pytest.raises(SafetyError, match="confirm"):
+        motor.write_param("07-23", 3.3, "eep")
+    motor.write_param("07-23", 3.3, "eep", confirm=True)
+    assert drive.eep[(7, 23)] == 33
+
+
+@pytest.mark.parametrize(
+    "pid, value, target, error, match",
+    [
+        ("09-19", 33, "ram", ConfigError, "outside 0..32"),
+        ("03-05", 100.1, "ram", ConfigError, "outside 0..1000"),
+        ("07-23", 3.33, "ram", ConfigError, "multiple"),
+        ("07-23", math.nan, "ram", ConfigError, "finite"),
+        ("01-11", 3, "ram", ConfigError, "not in"),
+        ("10-01", 1, "ram", ConfigError, "no CAN mapping"),
+        ("07-23", 3.3, "eep", SafetyError, "confirm"),
+        ("07-23", 3.3, "max", ConfigError, "writes go to"),
+    ],
+)
+def test_write_rejections_send_nothing(bench, pid, value, target, error, match):
+    motor, drive, transport, _ = bench
+    with pytest.raises(error, match=match):
+        motor.write_param(pid, value, target)
+    assert not [f for f in transport.sent if f.data[:1] == b"\x2b"]  # no SDO download was sent
+    assert drive.ram[(7, 23)] == 0
+
+
+def test_reserved_bits_are_protected(bench):
+    motor, drive, *_ = bench
+    drive.ram[(5, 30)] = 0b101  # bit2 reserved but set on the drive
+    with pytest.raises(SafetyError, match="only bits"):
+        motor.write_param("05-30", 0, "ram")
+    motor.write_param("05-30", 0b100, "ram")
+    assert drive.ram[(5, 30)] == 0b100
+
+
+def test_readback_mismatch(bench):
+    motor, drive, *_ = bench
+    motor.identity  # cache identity first so the injection hits the write
+    drive.inject = "readback_mismatch"
+    with pytest.raises(ReadbackMismatchError):
+        motor.write_param("07-23", 3.3, "ram")
+
+
+def test_write_timeout_blocks_further_writes(bench):
+    motor, drive, *_ = bench
+    motor.identity
+    drive.inject = "sdo_timeout"
+    with pytest.raises(SdoTimeoutError, match="result unknown"):
+        motor.write_param("07-23", 3.3, "ram")
+    with pytest.raises(SafetyError, match="result unknown"):
+        motor.write_param("07-24", 1.0, "ram")
+    assert motor.read_param("07-23", "ram") == 12.5  # reads still allowed; the mock dropped the write
+
+
+def test_prepare_reads_mode_and_ranges(bench):
+    motor, drive, *_ = bench
+    drive.ram[(7, 23)] = 33
+    limits = motor.prepare()
+    assert (limits.p_max, limits.v_max, limits.t_max) == (3.3, 65.0, 18.0)
+    drive.ram[(1, 11)] = 2
+    with pytest.raises(SafetyError, match="01-11"):
+        motor.prepare()
+
+
+def test_control_requires_prepare_and_write_resets_it(bench):
+    motor, *_ = bench
+    for call in (motor.enable, lambda: motor.send_mit(0, 0, 0, 0, 0), lambda: motor.set_zero(confirm=True)):
+        with pytest.raises(SafetyError, match="prepare"):
+            call()
+    motor.prepare()
+    motor.write_param("07-25", 5.0, "ram")
+    with pytest.raises(SafetyError, match="prepare"):
+        motor.send_mit(0, 0, 0, 0, 0)
+
+
+def test_tau_limits_send_nothing(bench):
+    motor, drive, *_ = bench
+    motor.prepare()
+    with pytest.raises(SafetyError, match="peak torque"):
+        motor.send_mit(0, 0, 0, 0, 11.0)  # inside ±18 encoding range, above 10 Nm peak
+    with pytest.raises(SafetyError, match="peak torque"):
+        motor.send_mit(0, 0, 0, 0, -11.0)
+    for bad in (math.nan, math.inf):
+        with pytest.raises(ConfigError, match="tau"):
+            motor.send_mit(0, 0, 0, 0, bad)
+    with pytest.raises(ConfigError, match="pos"):
+        motor.send_mit(13.0, 0, 0, 0, 0)
+    assert drive.mit_frames == []
+    assert not motor.enable_attempted
+
+
+def test_enable_mit_feedback(bench):
+    motor, drive, *_ = bench
+    motor.prepare()
+    motor.enable()
+    assert drive.enabled and motor.enable_attempted
+    seq = motor.wait_state(1.0).seq
+    motor.send_mit(pos=1.0, vel=0.0, kp=20.0, kd=1.0, tau=0.5)
+    state = motor.wait_state(1.0, after_seq=seq)
+    assert abs(state.pos - 1.0) <= 25 / 65535 * 2
+    assert abs(state.tau - 0.5) <= 36 / 4095 * 2
+    assert state.age < 1.0
+    assert motor.fresh_state(1.0) is state
+    motor.disable()
+    assert not drive.enabled
+
+
+def test_set_zero_needs_confirm(bench):
+    motor, drive, *_ = bench
+    motor.prepare()
+    with pytest.raises(SafetyError, match="confirm"):
+        motor.set_zero()
+    motor.set_zero(confirm=True)
+    assert drive.mit_frames[-1] == mit.SET_ZERO
+
+
+def test_fault_and_stale(bench):
+    motor, drive, *_ = bench
+    motor.prepare()
+    drive.error_code = 0xA
+    motor.send_mit(0, 0, 0, 0, 0)
+    motor.wait_state(1.0)
+    with pytest.raises(MotorFaultError, match="overcurrent"):
+        motor.fresh_state(1.0)
+    time.sleep(0.06)
+    with pytest.raises(StaleStateError):
+        motor.fresh_state(0.05)
+
+
+def test_wait_state_timeout(bench):
+    motor, drive, *_ = bench
+    motor.prepare()
+    drive.inject = "no_feedback"
+    motor.send_mit(0, 0, 0, 0, 0)
+    with pytest.raises(StaleStateError):
+        motor.wait_state(0.1)
+
+
+def test_feedback_ignored_before_prepare_and_after_write(bench):
+    motor, _, transport, _ = bench
+    frame = Frame(0x16, mit.encode_feedback(6, 0, 1.0, 0, 0, 30, 31, mit.MitLimits()))
+    transport.inject_rx(frame)
+    time.sleep(0.1)
+    assert motor.state is None
+    motor.prepare()
+    motor.write_param("07-23", 3.3, "ram")  # ranges changed; decoding must stop until prepare()
+    transport.inject_rx(frame)
+    time.sleep(0.1)
+    assert motor.state is None
+
+
+def test_disable_works_after_rx_failure(bench):
+    motor, drive, transport, session = bench
+    transport.rx_broken = True
+    deadline = time.monotonic() + 1
+    while session.failure is None and time.monotonic() < deadline:
+        time.sleep(0.005)
+    motor.disable()
+    assert drive.mit_frames[-1] == mit.EXIT_MOTOR_MODE
+
+
+def test_send_mit_refuses_frames_that_look_like_commands(bench, verified_model):
+    _, drive, _, session = bench
+    motor = Motor(session, 6, replace(verified_model, peak_torque_nm=60.0), load_params())
+    motor.prepare()
+    for tau in (17.995, 17.98, 17.99):  # encode to FF×7 FE / FC / FD with default ranges
+        with pytest.raises(SafetyError, match="command"):
+            motor.send_mit(12.5, 65.0, 500.0, 5.0, tau)
+    assert drive.mit_frames == []
+
+
+def test_write_protocol_error_blocks_further_writes(bench, monkeypatch):
+    motor, *_ = bench
+
+    def broken(index, sub, value):
+        raise SdoProtocolError("late reply")
+
+    monkeypatch.setattr(motor._sdo, "write_u16", broken)
+    with pytest.raises(SdoProtocolError):
+        motor.write_param("07-23", 3.3, "ram")
+    with pytest.raises(SafetyError, match="result unknown"):
+        motor.write_param("07-24", 1.0, "ram")
+
+
+def test_write_abort_does_not_block(bench):
+    motor, drive, *_ = bench
+    motor.identity
+    drive.inject = "sdo_abort"
+    with pytest.raises(SdoAbortError):
+        motor.write_param("07-23", 3.3, "ram")
+    assert motor.write_param("07-23", 3.3, "ram") == 33
+
+
+def test_prepare_cannot_interleave_with_write(bench, monkeypatch):
+    motor, drive, *_ = bench
+    motor.prepare()
+    original = motor._sdo.write_u16
+    racer = threading.Thread(target=motor.prepare)
+
+    def slow_write(index, sub, value):
+        racer.start()  # a concurrent prepare() must wait for this write to finish
+        time.sleep(0.1)
+        original(index, sub, value)
+
+    monkeypatch.setattr(motor._sdo, "write_u16", slow_write)
+    motor.write_param("07-25", 5.0, "ram")
+    racer.join(2.0)
+    assert motor.limits is not None and motor.limits.t_max == 5.0
+
+
+def test_reserved_row_accepts_only_zero(bench):
+    motor, drive, transport, _ = bench
+    pid = next(p for p, e in motor.catalog.items() if e.description == "保留" and e.raw_max == 0)
+    with pytest.raises(ConfigError, match="outside 0..0"):
+        motor.write_raw(pid, 1, "ram")
+    assert motor.write_raw(pid, 0, "ram") == 0
+
+
+def test_any_file_parameter_is_writable_within_range(bench):
+    motor, drive, *_ = bench
+    assert motor.write_raw("01-04", 4000, "ram") == 4000
+    assert drive.ram[(1, 4)] == 4000
+
+
+def test_firmware_without_driver_file_is_raw_only(bench, verified_model):
+    _, _, _, session = bench
+    from dexmart.transport.mock import MockDrive
+
+    other = MockDrive(7, firmware_version="OMS2MD1V0200b")
+    session.transport.drives[7] = other
+    motor = Motor(session, 7, replace(verified_model, verified_firmware=("OMS2MD1V0200b",)), load_params())
+    assert motor.driver is None and motor.catalog is None
+    assert motor.read_raw("07-23", "ram") == 0
+    assert motor.prepare().p_max == 12.5  # MIT control does not need the file
+    with pytest.raises(ConfigError, match="no DRIVERLIST file"):
+        motor.read_param("07-23", "ram")
+    with pytest.raises(ConfigError, match="no DRIVERLIST file"):
+        motor.write_param("07-23", 3.3, "ram")

@@ -1,0 +1,196 @@
+"""Multi-Drive and Multi-Drive Lite commands (DEXMART CANopen v8 §15) sent over RPDO (§16.1).
+
+Commands go out in one RPDO frame so CMD and data arrive together; when SDO writes to 3051h would take
+effect is not documented. The drive answers on the TPDO with the same number when its transmission type
+is FEh (§5.2.3). Stop commands (FREE, ISTOP, SVOFF, BRAKE) use a best-effort path that no write gate can
+block, the same way disable() works for MIT.
+"""
+
+from .errors import ConfigError, SafetyError
+from .frame import Frame
+from .pdo import MapEntry, PdoMapping, default_cob_id
+
+MULTI_DRIVE = {  # §15.1, Echo codes
+    "ISTOP": 0,
+    "FREE": 5,
+    "SVON": 6,
+    "SVOFF": 7,
+    "ALM_RST": 8,
+    "BRAKE": 9,
+    "JG": 10,
+    "IMR": 11,
+    "CS": 14,
+    "CMR": 15,
+    "CMA": 16,
+    "NET_IO": 20,
+    "SO": 30,  # OMS1 only (§15.1)
+    "NULL": 99,
+}
+NOECHO_OFFSET = 100
+LITE = {
+    "ISTOP": 0,
+    "JG": 1,
+    "FREE": 5,
+    "SVON": 6,
+    "SVOFF": 7,
+    "ALM_RST": 8,
+    "BRAKE": 9,
+    "NET_IO": 0x14,
+    "NULL": 0x63,
+}
+STOPS = frozenset({"ISTOP", "FREE", "SVOFF", "BRAKE"})
+MOTION = frozenset({"SVON", "JG", "IMR", "CS", "CMR", "CMA", "NET_IO", "SO"})
+
+MULTI_DRIVE_MAPPING = PdoMapping((MapEntry(0x3051, 1, 8), MapEntry(0x3051, 2, 16), MapEntry(0x3051, 3, 16)))
+LITE_MAPPING = PdoMapping((MapEntry(0x305B, 1, 8), MapEntry(0x305B, 2, 16)))
+
+
+def code(name: str, echo: bool = True, lite: bool = False) -> int:
+    table = LITE if lite else MULTI_DRIVE
+    if name not in table:
+        raise ConfigError(f"{name} is not a Multi-Drive{' Lite' if lite else ''} command")
+    if echo:
+        return table[name]
+    if lite:
+        raise ConfigError("Multi-Drive Lite has no NoEcho codes (§15.2)")
+    return table[name] + NOECHO_OFFSET
+
+
+def _int16(value: int, what: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or not -0x8000 <= value <= 0x7FFF:
+        raise ConfigError(f"{what} {value!r} does not fit 16 bits")
+    return value
+
+
+def split32(value: int) -> tuple[int, int]:
+    """Signed 32-bit position as (upper, lower) signed 16-bit words, the DATA1/DATA2 order of §15.1."""
+    if isinstance(value, bool) or not isinstance(value, int) or not -(1 << 31) <= value < 1 << 31:
+        raise ConfigError(f"position {value!r} is not a signed 32-bit value")
+    raw = value & 0xFFFFFFFF
+    hi, lo = raw >> 16, raw & 0xFFFF
+    return (hi - 0x10000 if hi & 0x8000 else hi), (lo - 0x10000 if lo & 0x8000 else lo)
+
+
+class MultiDrive:
+    """Create through Motor.multidrive() or Motor.multidrive_lite(). Call prepare() first."""
+
+    def __init__(self, motor, *, lite: bool = False):
+        self._motor = motor
+        self.lite = lite
+        self.rpdo: int | None = None
+        self.motion_sent = False
+        self._mapping = LITE_MAPPING if lite else MULTI_DRIVE_MAPPING
+
+    def prepare(self) -> int:
+        """Check firmware and control mode, find the RPDO that carries this command set. Returns its number."""
+        m = self._motor
+        m._require_verified()
+        mode = m.read_raw("01-11", "ram")
+        if mode not in (0, 1, 2):
+            raise SafetyError(
+                f"node {m.node}: RAM 01-11 = {mode}; Multi-Drive PDO mapping needs 0, 1 or 2 (§16)"
+            )
+        for n in range(1, 5):
+            if m.read_pdo("rpdo", n).mapping == self._mapping:
+                m.read_pdo("tpdo", n)  # the echo arrives on the TPDO with the same number (§5.2.3)
+                self.rpdo = n
+                m._register_stop(self._stop_on_close)
+                return n
+        name = "Multi-Drive Lite" if self.lite else "Multi-Drive"
+        raise SafetyError(f"node {m.node}: no RPDO carries the {name} mapping of §16.1; check 09-26")
+
+    def _values(self, name: str, echo: bool, data1: int, data2: int) -> list[int]:
+        cmd = code(name, echo, self.lite)
+        return (
+            [cmd, _int16(data2, "data")]
+            if self.lite
+            else [cmd, _int16(data1, "data1"), _int16(data2, "data2")]
+        )
+
+    def _require_prepared(self) -> int:
+        if self.rpdo is None:
+            raise SafetyError("call prepare() first")
+        return self.rpdo
+
+    def _send(self, name: str, data1: int = 0, data2: int = 0, *, echo: bool = True) -> None:
+        n = self._require_prepared()
+        values = self._values(name, echo, data1, data2)
+        if name in MOTION:
+            self.motion_sent = True
+        self._motor.send_rpdo(n, values, confirm=True, expect_mapping=self._mapping)
+
+    def _stop(self, name: str, echo: bool = True) -> None:
+        """Stop commands bypass confirm and write gates: they must work when everything else is refused."""
+        n = self._require_prepared()
+        data = self._mapping.pack(self._values(name, echo, 0, 0))
+        m = self._motor
+        m._session.send_best_effort(Frame(default_cob_id("rpdo", n, m.node), data))
+
+    def _stop_on_close(self) -> None:
+        if self.motion_sent and self.rpdo is not None:
+            self._stop("FREE")
+
+    @staticmethod
+    def _need(confirm: bool, name: str) -> None:
+        if not confirm:
+            raise SafetyError(f"{name} can move the motor: pass confirm=True")
+
+    # commands that do not start motion
+    def null(self, *, echo: bool = True) -> None:
+        self._send("NULL", echo=echo)
+
+    def alarm_reset(self, *, echo: bool = True) -> None:
+        self._send("ALM_RST", echo=echo)
+
+    def free(self, *, echo: bool = True) -> None:
+        self._stop("FREE", echo)
+
+    def istop(self, *, echo: bool = True) -> None:
+        self._stop("ISTOP", echo)
+
+    def svoff(self, *, echo: bool = True) -> None:
+        self._stop("SVOFF", echo)
+
+    def brake(self, *, echo: bool = True) -> None:
+        self._stop("BRAKE", echo)
+
+    # commands that can start motion or move the position reference
+    def svon(self, *, confirm: bool = False, echo: bool = True) -> None:
+        self._need(confirm, "SVON")
+        self._send("SVON", echo=echo)
+
+    def jog(self, rpm: int, *, confirm: bool = False, echo: bool = True) -> None:
+        """JG: speed in r/min (Lite in Duty mode: 0.1 %). Positive = CW, 0 = stop (§15)."""
+        self._need(confirm, "JG")
+        self._send("JG", 0, rpm, echo=echo)
+
+    def net_io(self, bits: int, *, confirm: bool = False, echo: bool = True) -> None:
+        self._need(confirm, "NET-IO")
+        if isinstance(bits, bool) or not isinstance(bits, int) or not 0 <= bits <= 0xFFFF:
+            raise ConfigError(f"net io bits {bits!r} do not fit 16 bits")
+        self._send("NET_IO", 0, bits - 0x10000 if bits & 0x8000 else bits, echo=echo)  # DATA2 is signed16
+
+    def _position(self, name: str, value: int, confirm: bool, echo: bool) -> None:
+        if self.lite:
+            raise ConfigError(f"{name} is not a Multi-Drive Lite command (§15.2)")
+        self._need(confirm, name)
+        self._send(name, *split32(value), echo=echo)
+
+    def move_absolute(self, position: int, *, confirm: bool = False, echo: bool = True) -> None:
+        self._position("CMA", position, confirm, echo)
+
+    def move_relative(self, distance: int, *, confirm: bool = False, echo: bool = True) -> None:
+        self._position("CMR", distance, confirm, echo)
+
+    def interrupt_move(self, distance: int, *, confirm: bool = False, echo: bool = True) -> None:
+        self._position("IMR", distance, confirm, echo)
+
+    def set_position(self, position: int, *, confirm: bool = False, echo: bool = True) -> None:
+        self._position("CS", position, confirm, echo)
+
+    def set_origin(self, position: int, *, confirm: bool = False, echo: bool = True) -> None:
+        """SO: like CS but kept across power cycles; OMS1 only (§15.1)."""
+        self._position("SO", position, confirm, echo)
+
+    def wait_echo(self, timeout: float, after_seq: int = 0):
+        return self._motor.wait_tpdo(self._require_prepared(), timeout, after_seq)

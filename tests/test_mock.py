@@ -1,0 +1,140 @@
+from dexmart import mit
+from dexmart.frame import Frame
+from dexmart.sdo import SdoClient
+from dexmart.transport.mock import MockDrive, MockTransport
+
+
+def client(drive):
+    def exchange(node, request):
+        (reply,) = drive.handle(Frame(0x600 + node, request))
+        return reply.data
+
+    return SdoClient(exchange, drive.node)
+
+
+def test_mock_identity_matches_real_capture_strings():
+    c = client(MockDrive(6))
+    assert c.read_string(0x1008, 0) == "01-OMS2C-N015RE"
+    assert c.read_string(0x1009, 0) == "02"
+    assert c.read_string(0x100A, 0) == "OMS2MD1V100b 2026070210T11"
+
+
+def test_mock_ram_and_eep_are_separate_and_power_cycle_restores_ram():
+    drive = MockDrive(6)
+    c = client(drive)
+    assert c.read_u16(0x303D, 11) == 6  # RAM 01-11 MIT mode
+    assert c.read_u16(0x3009, 19) == 6  # EEP 09-19 node id
+    c.write_u16(0x3043, 23, 33)  # RAM 07-23
+    assert (c.read_u16(0x3043, 23), c.read_u16(0x3007, 23)) == (33, 0)
+    drive.power_cycle()
+    assert c.read_u16(0x3043, 23) == 0
+
+
+def test_mock_unknown_object_aborts():
+    reply = MockDrive(6).handle(Frame(0x606, bytes.fromhex("40 0A 30 00 00 00 00 00")))[0]
+    assert reply.can_id == 0x586 and reply.data[0] == 0x80
+    assert reply.data[4:] == (0x06020000).to_bytes(4, "little")
+
+
+def test_mock_injections_fire_once():
+    drive = MockDrive(6)
+    request = Frame(0x606, bytes.fromhex("40 43 30 17 00 00 00 00"))
+    drive.inject = "sdo_timeout"
+    assert drive.handle(request) == []
+    assert drive.handle(request)[0].data[0] == 0x4B
+    drive.inject = "readback_mismatch"
+    drive.handle(Frame(0x606, bytes.fromhex("2B 43 30 17 21 00 00 00")))
+    assert drive.ram[(7, 23)] == 0
+
+
+def test_mock_mit_enable_command_feedback():
+    drive = MockDrive(6)
+    (reply,) = drive.handle(Frame(6, mit.ENTER_MOTOR_MODE))
+    assert drive.enabled and reply.can_id == 0x16
+    (reply,) = drive.handle(Frame(6, mit.encode_command(1.0, 0.5, 10, 1, 2.0, mit.MitLimits())))
+    fb = mit.decode_feedback(reply.data, mit.MitLimits())
+    assert abs(fb.pos - 1.0) < 0.001 and abs(fb.tau - 2.0) < 0.02
+    drive.handle(Frame(6, mit.EXIT_MOTOR_MODE))
+    assert not drive.enabled
+
+
+def test_mock_ignores_other_nodes():
+    assert MockDrive(6).handle(Frame(7, mit.ENTER_MOTOR_MODE)) == []
+
+
+def test_transport_routes_replies_and_records_frames():
+    t = MockTransport([MockDrive(6), MockDrive(7)])
+    t.send(Frame(0x607, bytes.fromhex("40 09 30 13 00 00 00 00")))
+    assert t.recv(0.1).data[4] == 7
+    assert t.recv(0.01) is None
+    assert len(t.sent) == 1
+
+
+def test_mock_limits_dynamic_monitor_and_net_io():
+    drive = MockDrive(6)
+    c = client(drive)
+    assert c.read_u16(0x301B, 23) == 65535  # max 07-23
+    assert c.read_u16(0x3025, 23) == 0  # min 07-23
+    assert c.read_u16(0x300B, 11) == 6  # default 01-11 (300Bh = group 01) = EEP default
+    drive.dynamic_pages[2] = list(range(100, 132))
+    drive.ram[(9, 17)] = 2
+    assert c.read_u16(0x3000, 3) == 102
+    drive.od[(0x3046, 5)] = 0xFFF6
+    assert c.read_u16(0x3046, 5) == 0xFFF6
+    drive.od[(0x301E, 0)] = 5
+    assert c.read_u16(0x301E, 0) == 5
+    c.write_u16(0x3014, 0, 3)
+    assert drive.od[(0x3014, 0)] == 3
+
+
+def test_mock_read_only_objects_abort_writes():
+    drive = MockDrive(6)
+    for index, sub in ((0x301B, 23), (0x3046, 1), (0x301E, 0)):
+        (reply,) = drive.handle(Frame(0x606, bytes([0x2B, index & 0xFF, index >> 8, sub, 1, 0, 0, 0])))
+        assert reply.data[0] == 0x80 and reply.data[4:] == (0x06010002).to_bytes(4, "little")
+
+
+def test_mock_maintenance_commands():
+    drive = MockDrive(6)
+    c = client(drive)
+    drive.error_code = 0xA
+    drive.od[(0x3033, 1)] = 4
+    drive.od[(0x3048, 1)] = 0x85
+    for code in (0x0000, 0x0022, 0x0026, 0x0027):
+        c.write_u16(0x300A, 0, code)
+    assert drive.maintenance == [0x0000, 0x0022, 0x0026, 0x0027]
+    assert (drive.error_code, drive.od[(0x3033, 1)], drive.od[(0x3048, 1)]) == (0, 0, 0)
+
+
+def test_mock_pdo_defaults_and_mapping_rules():
+    drive = MockDrive(6)
+    c = client(drive)
+    assert c.read_u32(0x1800, 1) == 0x186 and c.read_u8(0x1800, 2) == 0xFE
+    assert c.read_u8(0x1A00, 0) == 5 and c.read_u32(0x1A00, 3) == 0x30460510
+    assert c.read_u8(0x1600, 0) == 3 and c.read_u32(0x1600, 1) == 0x30510108
+    reply = drive.handle(Frame(0x606, bytes.fromhex("23 00 1A 01 10 01 46 30")))[0]
+    assert reply.data[0] == 0x80  # entry write while count != 0
+    c.write_u8(0x1A00, 0, 0)
+    c.write_u32(0x1A00, 1, 0x30460110)
+    c.write_u8(0x1A00, 0, 1)
+    assert c.read_u32(0x1A00, 1) == 0x30460110
+
+
+def test_mock_rpdo_echoes_tpdo_only_when_operational():
+    drive = MockDrive(6)
+    drive.od[(0x3046, 1)] = 2
+    rpdo1 = Frame(0x206, bytes([99, 0, 0, 0, 0]))
+    assert drive.handle(rpdo1) == []  # pre-operational: PDO not processed (§7.1)
+    drive.handle(Frame(0x000, bytes([0x01, 6])))
+    (tpdo,) = drive.handle(rpdo1)
+    assert tpdo.can_id == 0x186 and tpdo.data[0] == 2 and len(tpdo.data) == 8
+    assert drive.rpdo_log == [(1, {(0x3051, 1): 99, (0x3051, 2): 0, (0x3051, 3): 0})]
+
+
+def test_mock_sync_sends_synchronous_tpdos():
+    drive = MockDrive(6)
+    c = client(drive)
+    c.write_u8(0x1802, 2, 1)  # TPDO3 cyclic every SYNC
+    drive.handle(Frame(0x000, bytes([0x01, 6])))
+    frames = drive.handle(Frame(0x080, b""))
+    assert [f.can_id for f in frames] == [0x386]

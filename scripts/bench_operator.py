@@ -74,8 +74,10 @@ def s_enable_zero(m, log, args):
     )
     m.send_mit(pos, 0.0, 0.0, 0.0, 0.0)
     log["after_mit"] = _feedback(m, seq, 0.3)
+    if isinstance(log["after_mit"], dict) and "seq" in log["after_mit"]:
+        seq = log["after_mit"]["seq"]
     m.disable()
-    log["after_disable"] = _feedback(m, 0, 0.3)
+    log["after_disable"] = _feedback(m, seq, 0.3)  # wait for the reply to FD, not the cached MIT reply
 
 
 @step(
@@ -130,14 +132,223 @@ def s_comm_timeout(m, log, args):
     log["alarm_polls"] = polls  # Data02 = M1 alarm state (OMS2 .ddi2)
 
 
-@step("ram-write", "B8: write RAM 07-23 to its current value + 1, read back, then restore the original.")
+def _health(m):
+    """Zero-gain MIT frame while disabled (the drive answers it, bench 2026-10-05) for the feedback error code,
+    then FD, then the monitor's motor status and alarm word. Data02 has no comm-timeout code; only 0xD names it."""
+    m.prepare()
+    seq = m.state.seq if m.state else 0
+    m.send_mit(0.0, 0.0, 0.0, 0.0, 0.0)  # kp = kd = tau = 0: no torque whatever the position
+    fb = _feedback(m, seq, 0.3)
+    m.disable()
+    mon = m.read_monitor()
+    return {"error_code": fb.get("error_code"), "status": mon["Data01"].value, "alarm": mon["Data02"].value}
+
+
+def _clean(health):
+    return health["error_code"] == 0 and health["alarm"] == 0
+
+
+def _timeout_probe(m, out, silence, poll_sdo):
+    """Fill `out` as it goes, so a failure keeps what was measured. Enable, one zero-gain MIT frame, then
+    `silence` seconds without MIT (SDO monitor polls only if poll_sdo), read the monitor, one more zero-gain
+    frame, disable, health check."""
+    out["silence_s"] = silence
+    out["before"] = _health(m)
+    if not _clean(out["before"]):
+        raise Refused(f"drive reports an error before the probe: {out['before']}")
+    emcy_seq = m.last_emcy.seq if m.last_emcy else 0
+    last_mit = None
+    seq0 = m.state.seq if m.state else 0  # _health left its own replies in m.state
+    m.enable()
+    try:
+        out["after_enable"] = _feedback(m, seq0, 0.3)
+        pos = out["after_enable"].get("pos", 0.0)  # kp = 0: the position never produces torque
+        seq = m.state.seq if m.state else 0
+        m.send_mit(pos, 0.0, 0.0, 0.0, 0.0)
+        last_mit = time.monotonic()
+        out["first_mit"] = _feedback(m, seq, 0.3)
+        out["enabled_status"] = m.read_monitor()["Data01"].value  # SDO read, inside the silence window
+        out["enabled_status_t"] = round(time.monotonic() - last_mit, 3)
+        out["polls"] = polls = []
+        while time.monotonic() - last_mit < silence:
+            if poll_sdo:
+                polls.append([round(time.monotonic() - last_mit, 3), m.read_monitor()["Data02"].value])
+            time.sleep(0.05)
+        mon = m.read_monitor()
+        last = m.state
+        out["end_of_silence"] = {
+            "t": round(time.monotonic() - last_mit, 3),
+            "status": mon["Data01"].value,
+            "alarm": mon["Data02"].value,
+            "last_feedback_t": round(last.received_at - last_mit, 3) if last else None,
+            "last_feedback": asdict(last) if last else None,
+        }
+        seq = last.seq if last else 0
+        m.send_mit(pos, 0.0, 0.0, 0.0, 0.0)
+        out["feedback_after"] = fb = _feedback(m, seq, 0.3)
+        if "received_at" in fb:
+            fb["t"] = round(fb["received_at"] - last_mit, 3)
+    finally:
+        m.disable()
+        out["emcy"] = [
+            [
+                round(e.received_at - last_mit, 3) if last_mit else None,
+                f"{e.error_code:04X}h",
+                e.m1_alarm,
+                e.raw,
+            ]
+            for e in m.emcy_events
+            if e.seq > emcy_seq
+        ]
+    out["after"] = _health(m)
+    end = out["end_of_silence"]
+    out["triggered"] = bool(
+        out["emcy"]
+        or end["alarm"]
+        # Fault / Servo Off (ddi2 Data01) after an enabled status: left motor mode, maybe without an alarm.
+        # Data01 while enabled in MIT mode is UNKNOWN, so a drive that reports 6 even then is not counted.
+        or (end["status"] in (5, 6) and out["enabled_status"] not in (5, 6))
+        or fb.get("error_code")
+        or "no_feedback" in fb
+        or not _clean(out["after"])
+    )
+
+
+def _reset_if_triggered(m, probe):
+    if probe.get("triggered"):
+        m.alarm_reset()
+        time.sleep(0.2)
+        probe["after_alarm_reset"] = _health(m)
+
+
+@step(
+    "timeout-chain",
+    "B7b: RAM 05-23 (CAN timeout) = --timeout-ms; silence test without and with Configure, SDO-poll test, "
+    "Alarm Reset after each trigger; restore RAM 05-23 (and Configure again if used), NMT reset node if the "
+    "drive is left in alarm. EEP is not written.",
+)
+def s_timeout_chain(m, log, args):
+    if not 1 <= args.timeout_ms <= 10000:
+        raise Refused("--timeout-ms must be 1..10000 (05-23 unit ms; 0 turns the timeout off)")
+    _require_ram_equals_eep(m, log, allowed=())
+    silence = 3 * args.timeout_ms / 1000
+    log["baseline"] = _health(m)
+    if not _clean(log["baseline"]):
+        raise Refused(f"drive reports an error before anything is written: {log['baseline']}")
+    original = m.read_raw("05-23", "ram")
+    log["original_ram"] = original
+    configured = False
+    try:
+        log["written"] = m.write_raw("05-23", args.timeout_ms, "ram")
+        log["ram_only"] = probe = {}
+        _timeout_probe(m, probe, silence, poll_sdo=False)
+        _reset_if_triggered(m, probe)
+        if not probe["triggered"]:
+            m.configure(confirm=True)
+            configured = True
+            time.sleep(0.5)
+            log["after_configure_05_23"] = {t: m.read_raw("05-23", t) for t in ("ram", "eep")}
+            log["after_configure"] = probe = {}
+            _timeout_probe(m, probe, silence, poll_sdo=False)
+            _reset_if_triggered(m, probe)
+        if not probe["triggered"]:
+            log["sdo_polling"] = "skipped: the timeout never fired"
+        elif not _clean(probe["after_alarm_reset"]):
+            log["sdo_polling"] = (
+                "skipped: Alarm Reset did not clear the error, so the poll test would be confounded"
+            )
+        else:  # does SDO traffic alone keep the CAN timeout from firing?
+            log["sdo_polling"] = probe = {}
+            _timeout_probe(m, probe, silence, poll_sdo=True)
+            _reset_if_triggered(m, probe)
+    finally:
+        _restore_timeout(m, log, original, configured, args.controller)
+    _check_restored(log, original)
+
+
+def _restore_timeout(m, log, original, configured, controller):
+    """Restore RAM 05-23 (Configure again if it was used). Alarm Reset does not clear the timeout alarm
+    (bench 2026-10-05), so reset the node if the drive is not clean afterwards. Never raises: it runs in a
+    finally; the caller runs _check_restored after it."""
+    restore = log["restore"] = {}
+    for what, action in (
+        ("disable", m.disable),
+        ("ram", lambda: m.write_raw("05-23", original, "ram")),
+        ("configure", lambda: (m.configure(confirm=True), "ok")[1] if configured else "not needed"),
+        ("readback", lambda: {t: m.read_raw("05-23", t) for t in ("ram", "eep")}),
+        ("health", lambda: _health(m)),
+    ):
+        try:
+            restore[what] = action()
+        except Exception as exc:  # recorded, never masks the step's own error
+            restore[what] = f"{type(exc).__name__}: {exc}"
+    health = restore["health"]
+    if controller is not None and isinstance(health, dict) and not _clean(health):
+        try:
+            restore["reset_node_boot_up"] = _reset_node(m, controller)
+            time.sleep(0.5)
+            restore["health_after_reset"] = health = _health(m)
+            restore["readback"] = {t: m.read_raw("05-23", t) for t in ("ram", "eep")}  # RAM reloaded from EEP
+        except Exception as exc:
+            restore["reset_node"] = f"{type(exc).__name__}: {exc}"
+    if not isinstance(health, dict) or not _clean(health):
+        print(f"WARNING: drive not clean after the step: {health}. Check the alarm before going on.")
+    if restore["readback"] != {"ram": original, "eep": original}:
+        print(
+            f"WARNING: 05-23 not restored to {original}: {restore['readback']}. Fix it before anything else."
+        )
+
+
+def _check_restored(log, original):
+    if log["restore"]["readback"] != {"ram": original, "eep": original}:
+        raise RuntimeError(f"05-23 not restored: {log['restore']['readback']}")
+
+
+@step(
+    "timeout-poll",
+    "B7c: RAM 05-23 = --timeout-ms + Configure; enable, one zero-gain MIT, SDO monitor polls only for 3x timeout. "
+    "If that does not trip, a passive silence as positive control. Restore 05-23 + Configure; NMT reset node "
+    "if the drive is left in alarm. EEP is not written.",
+)
+def s_timeout_poll(m, log, args):
+    if not 1 <= args.timeout_ms <= 10000:
+        raise Refused("--timeout-ms must be 1..10000 (05-23 unit ms; 0 turns the timeout off)")
+    _require_ram_equals_eep(m, log, allowed=())
+    silence = 3 * args.timeout_ms / 1000
+    log["baseline"] = _health(m)
+    if not _clean(log["baseline"]):
+        raise Refused(f"drive reports an error before anything is written: {log['baseline']}")
+    original = m.read_raw("05-23", "ram")
+    log["original_ram"] = original
+    configured = False
+    try:
+        log["written"] = m.write_raw("05-23", args.timeout_ms, "ram")
+        m.configure(confirm=True)  # Apply C: RAM alone does not take effect (bench 2026-10-05)
+        configured = True
+        time.sleep(0.5)
+        log["after_configure_05_23"] = {t: m.read_raw("05-23", t) for t in ("ram", "eep")}
+        log["sdo_polling"] = probe = {}
+        _timeout_probe(m, probe, silence, poll_sdo=True)
+        if not probe["triggered"]:  # SDO kept it alive, or the timeout is not active: tell them apart
+            log["passive_control"] = probe = {}
+            _timeout_probe(m, probe, silence, poll_sdo=False)
+    finally:
+        _restore_timeout(m, log, original, configured, args.controller)
+    _check_restored(log, original)
+
+
+@step(
+    "ram-write",
+    "B8: write RAM 09-17 (dynamic page select) to another value, read back, then restore the original. "
+    "07-23 is fixed 0..0 on OMS2 V0100 (bench 2026-10-05).",
+)
 def s_ram_write(m, log, args):
-    original = m.read_raw("07-23", "ram")
+    original = m.read_raw("09-17", "ram")
     log["original"] = original
-    log["written"] = m.write_raw("07-23", original + 1, "ram")
-    log["readback"] = m.read_raw("07-23", "ram")
-    log["eep_unchanged"] = m.read_raw("07-23", "eep")
-    log["restored"] = m.write_raw("07-23", original, "ram")
+    log["written"] = m.write_raw("09-17", 1 if original != 1 else 0, "ram")
+    log["readback"] = m.read_raw("09-17", "ram")
+    log["eep_unchanged"] = m.read_raw("09-17", "eep")
+    log["restored"] = m.write_raw("09-17", original, "ram")
 
 
 class Refused(Exception):
@@ -232,12 +443,80 @@ def s_nmt_cycle(m, log, args):
 
 
 @step(
+    "preop-mit",
+    "B16b: 1017h = 100 ms; NMT pre-op (refused unless the heartbeat shows 7F); zero-gain MIT while disabled, "
+    "enable, zero-gain MIT at the current position, disable; Data01 after each; return to the starting NMT "
+    "state; restore 1017h.",
+)
+def s_preop_mit(m, log, args):
+    controller = args.controller
+    original_hb = m.read_heartbeat_time()
+    log["heartbeat_time_before"] = original_hb
+    m.set_heartbeat_time(100, confirm=True)  # 1017h is 0 on the bench drive: heartbeats show the NMT state
+    start_state = None
+    try:
+        first = m.wait_heartbeat(1.0)
+        start_state = first.state
+        log["state_start"] = first.name
+        seq_hb = first.seq
+        controller.nmt_pre_operational(m.node, confirm=True)
+        time.sleep(0.25)  # let a heartbeat sent before the command go by
+        hb = m.wait_heartbeat(1.0, after_seq=seq_hb)
+        hb = m.wait_heartbeat(1.0, after_seq=hb.seq)
+        log["state_after_pre_op"] = hb.name
+        if hb.state != 0x7F:
+            raise Refused(f"drive reports {hb.name} after NMT pre-operational; the test would mean nothing")
+        log["limits"] = m.prepare()  # the NMT command cleared them; SDO works in pre-operational
+        pos = 0.0
+        for name, action, status in (
+            ("disabled_mit", lambda: m.send_mit(pos, 0.0, 0.0, 0.0, 0.0), False),  # kp = kd = tau = 0
+            ("enable", m.enable, True),
+            ("enabled_mit", lambda: m.send_mit(pos, 0.0, 0.0, 0.0, 0.0), True),
+            ("disable", m.disable, True),
+        ):
+            seq = m.state.seq if m.state else 0
+            action()
+            log[name] = fb = _feedback(m, seq, 0.3)
+            if "pos" in fb and name in ("disabled_mit", "enable") and pos == 0.0:
+                pos = fb["pos"]  # later frames at the current position, as in enable-zero
+            if status:  # Data01: 7 enabled, 6 disabled (timeout-poll, bench 2026-10-05)
+                log[name + "_status"] = m.read_monitor()["Data01"].value
+        log["alarm"] = m.read_monitor()["Data02"].value
+    finally:
+        restore = log["restore"] = {}
+        start_command = {
+            0x05: controller.nmt_start,
+            0x7F: controller.nmt_pre_operational,
+            0x04: controller.nmt_stop,
+        }.get(start_state)  # None: no heartbeat seen, so no NMT command was sent either
+        for what, action in (
+            ("disable", m.disable),
+            ("nmt_back_to_start", lambda: start_command and start_command(m.node, confirm=True)),
+            ("heartbeat_time", lambda: m.set_heartbeat_time(original_hb, confirm=True)),
+        ):
+            try:
+                action()
+                restore[what] = "ok"
+            except Exception as exc:  # recorded, never masks the step's own error
+                restore[what] = f"{type(exc).__name__}: {exc}"
+        if any(v != "ok" for v in restore.values()):
+            print(f"WARNING: restore incomplete: {restore}")
+
+
+@step(
     "reset-node", "B17: NMT reset node (drive restarts, torque released), wait for the boot-up message (00h)."
 )
 def s_reset_node(m, log, args):
+    seen = _reset_node(m, args.controller)
+    log["heartbeats_after_reset"] = seen
+    log["boot_up_seen"] = any(state == 0x00 for state, _ in seen)
+
+
+def _reset_node(m, controller):
+    """NMT reset node, then collect heartbeats for up to 5 s or until the boot-up message (00h)."""
     before = m.heartbeat
     seq = before.seq if before else 0
-    args.controller.nmt_reset_node(m.node, confirm=True)
+    controller.nmt_reset_node(m.node, confirm=True)
     deadline = time.monotonic() + 5.0
     seen = []
     while time.monotonic() < deadline:
@@ -249,13 +528,64 @@ def s_reset_node(m, log, args):
         seq = hb.seq
         if hb.state == 0x00:
             break
-    log["heartbeats_after_reset"] = seen
-    log["boot_up_seen"] = any(state == 0x00 for state, _ in seen)
+    return seen
+
+
+@step(
+    "mode-set",
+    "C/D/E prep: FD, RAM 01-11 = --mode (0 Speed, 1 Duty, 2 Position, 5 CiA402, 6 MIT) and Configure; EEP is not "
+    "written. NMT reset node (step reset-node) reloads the EEP mode.",
+)
+def s_mode_set(m, log, args):
+    if args.mode not in (0, 1, 2, 5, 6):
+        raise Refused("--mode must be 0, 1, 2, 5 or 6")
+    _require_ram_equals_eep(m, log, allowed=("01-11",))  # 01-11 may already differ from an earlier mode-set
+    log["before"] = before = {t: m.read_raw("01-11", t) for t in ("ram", "eep")}
+    if before["eep"] != 6:
+        raise Refused(f"EEP 01-11 = {before['eep']}, not 6: reset-node would not bring MIT back")
+    log["monitor_before"] = mon = _monitor(m)
+    if mon["alarm"] != 0 or mon["status"] not in (4, 6):  # 4 Freeing, 6 Servo Off
+        raise Refused(f"drive must be servo-off without alarm before a mode change: {mon}")
+    m.disable()
+    log["written"] = m.write_raw("01-11", args.mode, "ram")
+    m.configure(confirm=True)  # Apply C: RAM alone does not take effect (05-23, bench 2026-10-05)
+    time.sleep(0.5)
+    log["after"] = after = {t: m.read_raw("01-11", t) for t in ("ram", "eep")}
+    log["monitor_after"] = mon = _monitor(m)
+    if after["eep"] != before["eep"]:
+        print(
+            f"WARNING: EEP 01-11 changed to {after['eep']}. reset-node will NOT restore MIT; write EEP 01-11 = 6."
+        )
+        raise RuntimeError(f"EEP 01-11 changed: {after}")
+    if after["ram"] != args.mode or mon["alarm"] != 0:
+        print(f"WARNING: 01-11 {after}, monitor {mon}. Run reset-node to reload MIT from EEP.")
+        raise RuntimeError(f"mode-set did not end clean: 01-11 {after}, monitor {mon}")
+
+
+def _monitor(m):
+    """Data01 status, Data02 alarm, Data04 target and Data05 current speed (RPM, signed) from the OMS2 ddi2."""
+    mon = m.read_monitor()  # read_items already applies the ddi2 Signed type
+    return {
+        "status": mon["Data01"].value,
+        "alarm": mon["Data02"].value,
+        "target_rpm": mon["Data04"].value,
+        "speed_rpm": mon["Data05"].value,
+    }
+
+
+def _tpdo_count(m, number, seconds):
+    """TPDO frames that arrive in `seconds` without sending anything (mode 0 may run TPDO1 on its event timer)."""
+    first = m.tpdo(number)
+    seq0 = first.seq if first else 0
+    time.sleep(seconds)
+    last = m.tpdo(number)
+    return (last.seq - seq0) if last else 0
 
 
 @step(
     "pdo-echo",
-    "C (optional, needs 01-11 = 0/1/2): read RPDO1/TPDO1, NMT start, Multi-Drive NULL, record TPDO1, pre-op.",
+    "C (needs RAM 01-11 = 0/1/2): read RPDO1/TPDO1, NMT start, count TPDO1 for 0.3 s with nothing sent, "
+    "Multi-Drive NULL, record TPDO1. The drive stays operational (it boots operational).",
 )
 def s_pdo_echo(m, log, args):
     from dexmart.multidrive import MULTI_DRIVE_MAPPING
@@ -269,54 +599,92 @@ def s_pdo_echo(m, log, args):
     log["tpdo1"] = m.read_pdo("tpdo", 1)
     if log["rpdo1"].mapping != MULTI_DRIVE_MAPPING:
         raise Refused("RPDO1 is not the §16.1 Multi-Drive mapping; value 99 could land in another object")
+    controller.nmt_start(m.node, confirm=True)
+    log["tpdo1_frames_in_0_3s_idle"] = idle = _tpdo_count(m, 1, 0.3)
     before = m.tpdo(1)
-    try:
-        controller.nmt_start(m.node, confirm=True)
-        m.send_rpdo(1, [99, 0, 0], confirm=True)  # NULL: no action, asks for the echo (§15.1)
-        log["echo"] = m.wait_tpdo(1, 1.0, after_seq=before.seq if before else 0)
-    finally:
-        try:
-            controller.nmt_pre_operational(m.node, confirm=True)
-            log["final_pre_op"] = "ok"
-        except Exception as exc:  # recorded, never masks the step's own error
-            log["final_pre_op"] = f"{type(exc).__name__}: {exc}"
+    m.send_rpdo(1, [99, 0, 0], confirm=True)  # NULL: no action, asks for the echo (§15.1)
+    log["echo"] = m.wait_tpdo(1, 1.0, after_seq=before.seq if before else 0)
+    if idle:
+        log["note"] = "TPDO1 runs periodically: this frame cannot be told apart from an echo"
 
 
 @step(
     "multidrive-jog",
-    "D (optional, needs 01-11 = 0/2): NMT start, NULL, SVON, JG +/-60 r/min 1 s each, ISTOP, FREE.",
+    "D (needs RAM 01-11 = 0 or 2; motor turns): NMT start, NULL, SVON (refused to jog unless Data01 leaves "
+    "Servo Off), JG +60 then -60 r/min 1 s each with speed readings, ISTOP, FREE until servo-off. The drive "
+    "stays operational.",
 )
 def s_multidrive_jog(m, log, args):
     controller = args.controller
+    mode = m.read_raw("01-11", "ram")
+    log["control_mode"] = mode
+    if mode not in (0, 2):
+        raise Refused(f"01-11 = {mode}: JG is tested in mode 0 or 2 only (mode 1 JG unit is UNKNOWN)")
     md = m.multidrive()
     log["rpdo"] = md.prepare()
+    log["echoes"] = echoes = []
+    log["speeds"] = speeds = []
     controller.nmt_start(m.node, confirm=True)
-    echoes = []
+    log["tpdo_frames_in_0_3s_idle"] = _tpdo_count(m, md.rpdo, 0.3)
+
+    def run(label, action):
+        tp = m.tpdo(md.rpdo)
+        action()
+        try:
+            echoes.append([label, _plain(md.wait_echo(0.5, after_seq=tp.seq if tp else 0))])
+        except Exception as exc:
+            echoes.append([label, f"{type(exc).__name__}: {exc}"])
+            raise
+
     try:
-        for label, action in (
-            ("null", lambda: md.null()),
-            ("svon", lambda: md.svon(confirm=True)),
-            ("jog+60", lambda: md.jog(60, confirm=True)),
-            ("jog-60", lambda: md.jog(-60, confirm=True)),
-            ("istop", lambda: md.istop()),
-        ):
-            seq = m.tpdo(md.rpdo).seq if m.tpdo(md.rpdo) else 0
-            action()
-            try:
-                echoes.append([label, _plain(md.wait_echo(0.5, after_seq=seq))])
-            except Exception as exc:
-                echoes.append([label, f"{type(exc).__name__}: {exc}"])
-            if label.startswith("jog"):
-                time.sleep(1.0)
+        run("null", lambda: md.null())
+        run("svon", lambda: md.svon(confirm=True))
+        time.sleep(0.3)
+        log["after_svon"] = mon = _monitor(m)
+        if mon["alarm"] != 0 or mon["status"] not in (0, 1, 2, 7):  # Stop/Starting/Running/Moving
+            raise Refused(f"SVON did not take effect, no jog sent: {mon}")
+        for rpm in (60, -60):
+            run(f"jog{rpm:+d}", lambda rpm=rpm: md.jog(rpm, confirm=True))
+            for _ in range(2):
+                time.sleep(0.5)
+                speeds.append([rpm, _monitor(m)])
+        run("istop", lambda: md.istop())
     finally:
-        md.free()
-        controller.nmt_pre_operational(m.node, confirm=True)
-        log["echoes"] = echoes
+        stops = log["stops"] = []
+        for attempt in range(3):
+            try:
+                md.free()
+                time.sleep(0.3)
+                mon = _monitor(m)
+            except Exception as exc:  # recorded, never masks the step's own error
+                stops.append([attempt, f"{type(exc).__name__}: {exc}"])
+                continue
+            stops.append([attempt, mon])
+            if mon["status"] in (4, 6):
+                break
+            try:
+                md.svoff()
+            except Exception as exc:
+                stops.append([attempt, f"svoff {type(exc).__name__}: {exc}"])
+        else:
+            try:
+                stops.append(["final", _monitor(m)])  # the last SVOFF is checked too
+            except Exception as exc:
+                stops.append(["final", f"{type(exc).__name__}: {exc}"])
+            last = stops[-1][1]
+            if not (isinstance(last, dict) and last["status"] in (4, 6)):
+                print(
+                    f"WARNING: drive not servo-off after FREE/SVOFF: {stops}. Cut power if the motor holds."
+                )
+                log["not_servo_off"] = True
+    if log.get("not_servo_off"):
+        raise RuntimeError("drive not servo-off after FREE/SVOFF")
 
 
 @step(
     "cia402-velocity",
-    "E (optional, needs 01-11 = 5): PV mode, enable, +v then -v for 1 s each (--velocity, drive units), 0, disable.",
+    "E (needs RAM 01-11 = 5; motor turns): PV mode, refuse unless 6061h = 3 and 60FFh = 0, enable, +v then -v "
+    "for 1 s each (--velocity, drive units) with 6064h and RPM readings, 0, disable voltage.",
 )
 def s_cia402_velocity(m, log, args):
     if args.velocity is None:
@@ -327,17 +695,36 @@ def s_cia402_velocity(m, log, args):
     log["state_before"] = c.prepare()
     log["factors"] = c.read_factors()
     c.set_mode(3, confirm=True)
-    samples = []
+    log["mode_display"] = c.read_object(0x6061)
+    log["target_velocity_before"] = c.read_object(0x60FF)
+    log["accel_decel"] = [c.read_object(0x6083), c.read_object(0x6084)]
+    if log["mode_display"] != 3 or log["target_velocity_before"] != 0:
+        raise Refused(f"6061h = {log['mode_display']}, 60FFh = {log['target_velocity_before']}; need 3 and 0")
+    log["samples"] = samples = []
     try:
         c.enable_operation(confirm=True)
         for v in (args.velocity, -args.velocity, 0):
+            t0, p0 = time.monotonic(), c.position()
             c.set_velocity(v, confirm=True)
             time.sleep(1.0 if v else 0.3)
-            samples.append([v, c.velocity(), c.state()])
+            p1, t1 = c.position(), time.monotonic()
+            samples.append(
+                {
+                    "v": v,
+                    "pos_before": p0,
+                    "pos_after": p1,
+                    "dt_s": round(t1 - t0, 3),
+                    "606Ch": c.velocity(),
+                    "monitor": _monitor(m),
+                    "state": c.state(),
+                }
+            )
     finally:
         c.disable_voltage()
-        log["state_after"] = c.state()
-        log["samples"] = samples
+        try:
+            log["state_after"] = c.state()
+        except Exception as exc:  # recorded, never masks the step's own error
+            log["state_after"] = f"{type(exc).__name__}: {exc}"
 
 
 def _current_state(m):
@@ -366,6 +753,8 @@ def main(argv=None) -> int:
     ap.add_argument("--kd", type=float, default=0.5)
     ap.add_argument("--rate", type=float, default=100.0)
     ap.add_argument("--seconds", type=float, default=2.0)
+    ap.add_argument("--mode", type=int, default=None, help="mode-set only: RAM 01-11 value")
+    ap.add_argument("--timeout-ms", type=int, default=500, help="timeout-chain only: RAM 05-23 value (ms)")
     ap.add_argument(
         "--velocity", type=int, default=None, help="cia402-velocity only: PV target in drive units"
     )

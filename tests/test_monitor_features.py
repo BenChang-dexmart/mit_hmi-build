@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import pytest
 
 from dexmart.errors import ConfigError, SafetyError, SdoAbortError, SdoTimeoutError
@@ -27,7 +29,7 @@ def test_configure_clears_prepare(bench):
 
 def test_maintenance_needs_verified_firmware(bench):
     _, drive, transport, session = bench
-    motor = Motor(session, 6, get_model("PJI106"), load_params())
+    motor = Motor(session, 6, replace(get_model("PJI106"), verified_firmware=()), load_params())
     with pytest.raises(SafetyError, match="verified_firmware"):
         motor.alarm_reset()
     with pytest.raises(SafetyError, match="verified_firmware"):
@@ -132,7 +134,7 @@ def test_parameter_timeout_blocks_configure(bench):
     motor.identity
     drive.inject = "sdo_timeout"
     with pytest.raises(SdoTimeoutError):
-        motor.write_param("07-23", 3.3, "ram")
+        motor.write_param("05-23", 500, "ram")
     with pytest.raises(SafetyError, match="result unknown"):
         motor.configure(confirm=True)
 
@@ -179,3 +181,57 @@ def test_dynamic_select_and_read_are_atomic(bench, monkeypatch):
         t.join(5)
     assert {r.raw for r in results[0].values()} == {0}
     assert {r.raw for r in results[1].values()} == {1}
+
+
+def test_alarm_reset_leaves_comm_timeout_reset_node_clears(rig):
+    controller, motor, drive = rig
+    drive.error_code = 0xD  # CAN communication timeout
+    motor.alarm_reset()
+    assert drive.error_code == 0xD
+    controller.nmt_reset_node(6, confirm=True)
+    assert drive.error_code == 0
+
+
+def test_drive_range_refuses_before_sending(bench):
+    motor, drive, transport, _ = bench
+    assert motor.param_info("07-23").check_drive_range  # OMS2 V0100 file marks it reserved
+    drive.max[(7, 23)] = 0  # what the bench drive reports (2026-10-05)
+    with pytest.raises(ConfigError, match="drive's own range is 0..0"):
+        motor.write_param("07-23", 3.3, "ram")
+    assert drive.ram[(7, 23)] == 0
+    motor.write_param("07-23", 0, "ram")  # refused before sending, so writes are not blocked
+    assert not motor.param_info("05-23").check_drive_range
+
+
+def test_drive_range_read_timeout_does_not_block(bench):
+    motor, drive, *_ = bench
+    motor.identity
+    drive.inject = "sdo_timeout"  # hits the Min read, before any download
+    with pytest.raises(SdoTimeoutError):
+        motor.write_param("07-23", 3.3, "ram")
+    assert motor.write_param("07-23", 3.3, "ram") == 33
+
+
+def test_engineer_monitor_missing_object(bench):
+    motor, drive, *_ = bench
+    for sub in range(1, 33):
+        del drive.od[(0x3049, sub)]  # OMS2 V0100 aborts 3049h (bench 2026-10-05)
+    with pytest.raises(ConfigError, match="no engineer monitor object"):
+        motor.read_monitor_engineer()
+
+
+def test_write_many_checks_drive_range_before_any_write(bench):
+    motor, drive, transport, _ = bench
+    drive.max[(7, 23)] = 0
+    with pytest.raises(ConfigError, match="drive's own range"):
+        motor.write_many({"05-23": 500, "07-23": 33}, "ram")
+    assert not [f for f in transport.sent if f.data[:1] == b"\x2b"]
+
+
+def test_drive_range_compares_the_whole_word(bench):
+    motor, drive, *_ = bench
+    drive.max[(5, 30)] = 1  # bench table for 05-30 (mask 0x1)
+    drive.ram[(5, 30)] = 0b100  # reserved bit2 set
+    with pytest.raises(ConfigError, match="drive's own range is 0..1"):
+        motor.write_param("05-30", 0b101, "ram")
+    assert drive.ram[(5, 30)] == 0b100

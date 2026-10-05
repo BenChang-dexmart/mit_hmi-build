@@ -27,6 +27,7 @@ class Entry:
     enum: dict[int, str] | None = None
     writable_mask: int = 0xFFFF
     note: str = ""
+    check_drive_range: bool = False  # range came from params.json: also enforce the drive's own Max/Min
 
     def to_value(self, raw: int) -> float | int:
         if raw == 0 and self.zero_means is not None:
@@ -71,12 +72,14 @@ def build_catalog(driver: DriverFile, overlay: dict[str, ParamSpec]) -> dict[str
     for pid, p in driver.params.items():
         o = overlay.get(pid)
         name, description, raw_min, raw_max, note = p.name, p.description, p.min, p.max, ""
+        check_drive_range = False
         enum = o.enum if o else None
         if enum is not None and not mit_file:
             enum = {k: v for k, v in enum.items() if p.min <= k <= p.max}
         if mit_file and o is not None and p.reserved and o.raw_max is not None:
             name, description, raw_min, raw_max = o.name, o.source, o.raw_min, o.raw_max
             note = f"{driver.model} V{driver.version:04d} file marks {pid} reserved; range from params.json"
+            check_drive_range = True
         catalog[pid] = Entry(
             id=pid,
             name=name,
@@ -93,5 +96,6 @@ def build_catalog(driver: DriverFile, overlay: dict[str, ParamSpec]) -> dict[str
             enum=enum,
             writable_mask=o.writable_mask if o else 0xFFFF,
             note=note,
+            check_drive_range=check_drive_range,
         )
     return catalog

@@ -1,0 +1,13 @@
+{
+  "step": "alarm-reset",
+  "node": 6,
+  "started": "2026-10-05T16:55:07",
+  "identity": {
+    "device_name": "01-OMS2C-N015RE",
+    "hardware_version": "02",
+    "firmware_version": "OMS2MD1V100b 2026070210T11"
+  },
+  "before": 21,
+  "after": 21,
+  "result": "completed"
+}

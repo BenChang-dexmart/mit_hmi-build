@@ -50,7 +50,9 @@ m.read_monitor(); m.read_alarm_history(); m.read_dynamic(0); m.read_diagnosis()
 m.alarm_reset(); m.configure(confirm=True)
 ```
 
-- 參數檔內的參數都可寫，範圍依檔案 Max／Min，與 A_HMI 相同；標「保留」的列只能寫 0。MIT 相關參數（07-23～25 等）以 MIT v7 為準。
+- 參數檔內的參數都可寫，範圍依檔案 Max／Min，與 A_HMI 相同；標「保留」的列只能寫 0。MIT 相關參數（07-23～25 等）的範圍取自 MIT v7，但寫入前會再讀驅動器自己的 Max／Min，超出就不送出。PJI106 韌體 `OMS2MD1V100b 2026070210T11` 的 07-23～25 是 0..0，所以 MIT 範圍固定為 12.5 / 65 / 18（2026-10-05 實機）。
+- `configure(confirm=True)` 讓 Apply 為 C 的 RAM 值生效，不會把 RAM 存進 EEP（2026-10-05 實機，05-23）。
+- `read_monitor_engineer()`：上述韌體沒有 3049h，會丟 `ConfigError`。
 - 韌體沒有相符的參數檔時，只能用 `read_raw()` 讀取，但 MIT 控制照常可用。
 - `read_dynamic()` 會寫 RAM 09-17 選頁，但不會清除 `prepare()`。
 - PELB 的 value／Ram 欄對應 EEP／RAM 是依欄名推定，尚未實機核對（見 `docs/ACCEPTANCE.md` A.7）。核對前不要把 PELB 整批寫回驅動器。
@@ -64,7 +66,16 @@ m.set_heartbeat_time(100, confirm=True); m.clear_error_history(confirm=True)
 bus.nmt_start(6, confirm=True)      # node 0 = 全部；reset_node 會讓驅動器重開機
 ```
 
-EMCY 與心跳只做記錄，SDK 不據此自動送出任何封包。
+EMCY 與心跳只做記錄，SDK 不據此自動送出任何封包。驅動器上電後直接進入 operational，不需要 `nmt_start`（2026-10-05 實機）。
+
+### CAN 通訊逾時（05-23）
+
+2026-10-05 在 PJI106（`OMS2MD1V100b 2026070210T11`）實測：
+
+- 預設 0 = 不作動。寫 RAM 後要 `configure(confirm=True)` 才生效；寫 EEP 則重新上電後生效。
+- 計時從這個 node 最後一筆 CAN 通訊算起，**SDO 也算**。控制迴圈停了但還有 SDO 監控在跑時，不會觸發；呼叫端要自己做看門狗。
+- 觸發時：EMCY 8100h、alarm 21，馬達進入 Fault，之後的 MIT 回饋 error = 0xD。
+- `alarm_reset()` 清不掉；用 `bus.nmt_reset_node(node, confirm=True)` 或斷電。
 
 ## PDO
 

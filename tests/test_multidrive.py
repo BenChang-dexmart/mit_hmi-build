@@ -60,7 +60,7 @@ def test_command_flow_and_echo(md_rig):
     m.prepare()
     m.null()
     echo = m.wait_echo(1.0)
-    assert echo.values[(0x3046, 1)] == 0
+    assert echo.values[(0x3046, 1)] == 6  # servo off until SVON
     with pytest.raises(SafetyError, match="confirm"):
         m.svon()
     m.svon(confirm=True)

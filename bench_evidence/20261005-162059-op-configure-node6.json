@@ -1,0 +1,25 @@
+{
+  "step": "configure",
+  "node": 6,
+  "started": "2026-10-05T16:20:57",
+  "identity": {
+    "device_name": "01-OMS2C-N015RE",
+    "hardware_version": "02",
+    "firmware_version": "OMS2MD1V100b 2026070210T11"
+  },
+  "ram_eep_differences": [],
+  "before": {
+    "ram": 0,
+    "eep": 0
+  },
+  "after_ram_write": {
+    "ram": 1,
+    "eep": 0
+  },
+  "after_configure": {
+    "ram": 1,
+    "eep": 0
+  },
+  "restored_ram": 0,
+  "result": "completed"
+}

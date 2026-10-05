@@ -229,11 +229,23 @@ class Motor:
             if (raw ^ current) & ~mask & 0xFFFF:
                 raise SafetyError(f"{pid}: only bits 0x{mask:04X} may change (current 0x{current:04X})")
 
+    def _check_drive_range(self, pid: str, raw: int) -> None:
+        """For rows whose range comes from params.json, the drive's own Max/Min table can be narrower
+        (OMS2 V0100: 07-23..25 are 0..0 and the drive aborts other values, bench 2026-10-05). Compares the
+        whole word, also for masked rows (05-30): fail-closed, since how the drive treats reserved bits is
+        UNKNOWN."""
+        p = ParamId.parse(pid)
+        lo, hi = (self._sdo.read_u16(*p.address(t)) for t in ("min", "max"))
+        if not lo <= raw <= hi:
+            raise ConfigError(f"node {self.node} {pid}: the drive's own range is {lo}..{hi}; {raw} not sent")
+
     def _write_locked(
         self, pid: str, mask: int, index: int, sub: int, raw: int, target: str, invalidate: bool
     ) -> int:
         self._check_writable()
         self._check_mask(pid, mask, index, sub, raw)
+        if self._catalog[pid].check_drive_range:
+            self._check_drive_range(pid, raw)
         if invalidate:
             with self._cond:
                 self._limits = None  # a write may change the MIT ranges or the mode: prepare() again
@@ -271,10 +283,13 @@ class Motor:
             self._download(MAINTENANCE_INDEX, 0, code, f"maintenance command {code:04X}h")
 
     def alarm_reset(self) -> None:
+        """Send Alarm Reset (300Ah). It does not clear the CAN communication timeout alarm (alarm 21, MIT
+        error 0xD) on OMS2 V0100; Controller.nmt_reset_node or a power cycle does (bench 2026-10-05)."""
         self._maintenance(ALARM_RESET)
 
     def configure(self, *, confirm: bool = False) -> None:
-        """Send Configure (0027h). Its exact effect on RAM/EEP is UNKNOWN; prepare() is cleared."""
+        """Send Configure (0027h): makes RAM values of Apply-C parameters take effect (05-23 on OMS2 V0100,
+        bench 2026-10-05). It does not copy RAM to EEP or EEP to RAM. prepare() is cleared."""
         if not confirm:
             raise SafetyError("configure needs confirm=True")
         self._maintenance(CONFIGURE, invalidate=True)
@@ -309,7 +324,15 @@ class Motor:
         return _monitor.read_items(self._sdo, self._require_driver().monitor_user)
 
     def read_monitor_engineer(self) -> dict[str, "_monitor.Reading"]:
-        return _monitor.read_items(self._sdo, self._require_driver().monitor_engineer)
+        try:
+            return _monitor.read_items(self._sdo, self._require_driver().monitor_engineer)
+        except SdoAbortError as exc:
+            if exc.code != 0x06020000:
+                raise
+            raise ConfigError(  # OMS2 V0100 aborts 3049h and 304Ah (bench 2026-10-05)
+                f"node {self.node}: firmware {self.identity.firmware_version!r} has no engineer monitor "
+                f"object ({exc.index:04X}h) over CANopen"
+            ) from exc
 
     def read_alarm_history(self) -> dict[str, "_monitor.Reading"]:
         return _monitor.read_items(self._sdo, self._require_driver().alarm_history)
@@ -624,6 +647,8 @@ class Motor:
             for pid, raw in plan:
                 index, sub = ParamId.parse(pid).address(target)
                 self._check_mask(pid, self._catalog[pid].writable_mask, index, sub, raw)
+                if self._catalog[pid].check_drive_range:
+                    self._check_drive_range(pid, raw)
         results: list[WriteResult] = []
         for n, (pid, raw) in enumerate(plan):
             try:

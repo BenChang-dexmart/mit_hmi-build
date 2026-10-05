@@ -1,0 +1,714 @@
+{
+  "step": "dynamic",
+  "node": 6,
+  "started": "2026-10-05T16:22:44",
+  "identity": {
+    "device_name": "01-OMS2C-N015RE",
+    "hardware_version": "02",
+    "firmware_version": "OMS2MD1V100b 2026070210T11"
+  },
+  "pages": {
+    "0": {
+      "Data01": {
+        "key": "Data01",
+        "name": "M1: 馬達狀態",
+        "raw": 6,
+        "value": 6,
+        "description": "0 = Stop, 1 = Starting, 2 = Running, 3 = Breaking, 4 = Freeing, 5 = Fault, 6 = Servo Off, 7 = Moving, 8 = SPK, 9 = STO"
+      },
+      "Data02": {
+        "key": "Data02",
+        "name": "M1: 過載Flag",
+        "raw": 0,
+        "value": 0,
+        "description": "0 = 正常, 1 = 過載"
+      },
+      "Data03": {
+        "key": "Data03",
+        "name": "M1: 當前轉速",
+        "raw": 0,
+        "value": 0,
+        "description": "單位: RPM"
+      },
+      "Data04": {
+        "key": "Data04",
+        "name": "M1: 報警狀態",
+        "raw": 0,
+        "value": 0,
+        "description": "0 = 正常, 1=過電流, 2=過載, 3=Hall, 4=過電壓, 5=低電壓, 6=Mos OT, 7=啟動不良, 8=EEP, 9=RGN OT, 10=Motor OT, 12=過速, 13=Encoder Error, 14=PWR ON RUN, 15=EXT Error, 16=PowLoss(MotorNFault), 20=Hall序列, 21=指令, 22=參數(EEP), 其他=保留"
+      },
+      "Data05": {
+        "key": "Data05",
+        "name": "M1: 當前轉向",
+        "raw": 0,
+        "value": 0,
+        "description": "0 = CW, 1 = CCW"
+      },
+      "Data06": {
+        "key": "Data06",
+        "name": "M1: 目標轉速",
+        "raw": 0,
+        "value": 0,
+        "description": "單位: RPM"
+      },
+      "Data07": {
+        "key": "Data07",
+        "name": "M1: 當前目標轉速",
+        "raw": 0,
+        "value": 0,
+        "description": "單位: RPM"
+      },
+      "Data08": {
+        "key": "Data08",
+        "name": "M1: 輸出功率",
+        "raw": 0,
+        "value": 0,
+        "description": "單位: W"
+      },
+      "Data09": {
+        "key": "Data09",
+        "name": "實體I/O輸入狀態L",
+        "raw": 11111,
+        "value": 11111,
+        "description": "每個位數表示一個輸入狀態；例如：10010表示 X4 = 1, X3 = 0, X2 = 0, X1 = 1, X0 = 0 ( 1 = 作動, 0 = 不作動 )"
+      },
+      "Data10": {
+        "key": "Data10",
+        "name": "M1: 驅動電壓",
+        "raw": 4757,
+        "value": 4757,
+        "description": "單位: 0.01V"
+      },
+      "Data11": {
+        "key": "Data11",
+        "name": "M1: 輸出電流",
+        "raw": 80,
+        "value": 80,
+        "description": "單位: 0.01A"
+      },
+      "Data12": {
+        "key": "Data12",
+        "name": "M1: 輸出Duty",
+        "raw": 0,
+        "value": 0,
+        "description": "單位: 0.1%"
+      },
+      "Data13": {
+        "key": "Data13",
+        "name": "M1: 輸出平均電流",
+        "raw": 59,
+        "value": 59,
+        "description": "單位: 0.01A"
+      },
+      "Data14": {
+        "key": "Data14",
+        "name": "M1: 扭矩限制",
+        "raw": 4500,
+        "value": 4500,
+        "description": "單位: 0.01A"
+      },
+      "Data15": {
+        "key": "Data15",
+        "name": "M1: 限制狀態",
+        "raw": 1,
+        "value": 1,
+        "description": "每個位數表示一種限制狀態；xxxx從左到右分別表示扭力限制、功率限制、軟體限流與硬體限流。例如：1110表示 扭力 = 1, 功率 = 1, 軟體限流 = 1, 硬體限流 = 0 (1 = 作動, 0 = 不作動, 但硬體限流剛好相反)"
+      },
+      "Data16": {
+        "key": "Data16",
+        "name": "M1: 轉速輸入訊號等效電壓",
+        "raw": 0,
+        "value": 0,
+        "description": "單位：0.01V"
+      },
+      "Data17": {
+        "key": "Data17",
+        "name": "--",
+        "raw": 0,
+        "value": 0,
+        "description": "保留"
+      },
+      "Data18": {
+        "key": "Data18",
+        "name": "--",
+        "raw": 0,
+        "value": 0,
+        "description": "保留"
+      },
+      "Data19": {
+        "key": "Data19",
+        "name": "M2: 當前轉速",
+        "raw": 0,
+        "value": 0,
+        "description": "單位: RPM"
+      },
+      "Data20": {
+        "key": "Data20",
+        "name": "--",
+        "raw": 0,
+        "value": 0,
+        "description": "保留"
+      },
+      "Data21": {
+        "key": "Data21",
+        "name": "M2: 當前轉向",
+        "raw": 0,
+        "value": 0,
+        "description": "0 = CW, 1 = CCW"
+      },
+      "Data22": {
+        "key": "Data22",
+        "name": "--",
+        "raw": 0,
+        "value": 0,
+        "description": "保留"
+      },
+      "Data23": {
+        "key": "Data23",
+        "name": "--",
+        "raw": 0,
+        "value": 0,
+        "description": "保留"
+      },
+      "Data24": {
+        "key": "Data24",
+        "name": "--",
+        "raw": 0,
+        "value": 0,
+        "description": "保留"
+      },
+      "Data25": {
+        "key": "Data25",
+        "name": "實體I/O輸入狀態H",
+        "raw": 11111,
+        "value": 11111,
+        "description": "每個位數表示一個輸入狀態；例如：10010表示 X9 = 1, X8 = 0, X7 = 0, X6 = 1, X5 = 0 ( 1 = 作動, 0 = 不作動 )"
+      },
+      "Data26": {
+        "key": "Data26",
+        "name": "--",
+        "raw": 0,
+        "value": 0,
+        "description": "保留"
+      },
+      "Data27": {
+        "key": "Data27",
+        "name": "--",
+        "raw": 0,
+        "value": 0,
+        "description": "保留"
+      },
+      "Data28": {
+        "key": "Data28",
+        "name": "--",
+        "raw": 0,
+        "value": 0,
+        "description": "保留"
+      },
+      "Data29": {
+        "key": "Data29",
+        "name": "--",
+        "raw": 0,
+        "value": 0,
+        "description": "保留"
+      },
+      "Data30": {
+        "key": "Data30",
+        "name": "--",
+        "raw": 0,
+        "value": 0,
+        "description": "保留"
+      },
+      "Data31": {
+        "key": "Data31",
+        "name": "--",
+        "raw": 3,
+        "value": 3,
+        "description": "保留"
+      },
+      "Data32": {
+        "key": "Data32",
+        "name": "--",
+        "raw": 0,
+        "value": 0,
+        "description": "保留"
+      }
+    },
+    "1": {
+      "Data02": {
+        "key": "Data02",
+        "name": "M1: 實際準向是否與目標準像一致",
+        "raw": 1,
+        "value": 1,
+        "description": "0 = 不一致, 1 = 一致"
+      },
+      "Data09": {
+        "key": "Data09",
+        "name": "實體I/O輸出狀態L",
+        "raw": 1,
+        "value": 1,
+        "description": "每個位數表示一個輸出狀態；例如：10010表示 Y4 = 1, Y3 = 0, Y2 = 0, Y1 = 1, Y0 = 0 ( 1 = 作動, 0 = 不作動 )"
+      },
+      "Data10": {
+        "key": "Data10",
+        "name": "M1: 加速度時間",
+        "raw": 0,
+        "value": 0,
+        "description": "單位：0.1s"
+      },
+      "Data11": {
+        "key": "Data11",
+        "name": "M1: 減速度時間",
+        "raw": 0,
+        "value": 0,
+        "description": "單位：0.1s"
+      },
+      "Data12": {
+        "key": "Data12",
+        "name": "--",
+        "raw": 0,
+        "value": 0,
+        "description": "保留"
+      },
+      "Data13": {
+        "key": "Data13",
+        "name": "--",
+        "raw": 0,
+        "value": 0,
+        "description": "保留"
+      },
+      "Data14": {
+        "key": "Data14",
+        "name": "--",
+        "raw": 0,
+        "value": 0,
+        "description": "保留"
+      },
+      "Data15": {
+        "key": "Data15",
+        "name": "--",
+        "raw": 0,
+        "value": 0,
+        "description": "保留"
+      },
+      "Data18": {
+        "key": "Data18",
+        "name": "--",
+        "raw": 0,
+        "value": 0,
+        "description": "保留"
+      },
+      "Data25": {
+        "key": "Data25",
+        "name": "實體I/O輸出狀態H",
+        "raw": 0,
+        "value": 0,
+        "description": "每個位數表示一個輸出狀態；例如：10010表示 Y9 = 1, Y8 = 0, Y7 = 0, Y6 = 1, Y5 = 0 ( 1 = 作動, 0 = 不作動 )"
+      },
+      "Data26": {
+        "key": "Data26",
+        "name": "--",
+        "raw": 0,
+        "value": 0,
+        "description": "保留"
+      },
+      "Data27": {
+        "key": "Data27",
+        "name": "--",
+        "raw": 0,
+        "value": 0,
+        "description": "保留"
+      },
+      "Data28": {
+        "key": "Data28",
+        "name": "--",
+        "raw": 0,
+        "value": 0,
+        "description": "保留"
+      },
+      "Data29": {
+        "key": "Data29",
+        "name": "--",
+        "raw": 0,
+        "value": 0,
+        "description": "保留"
+      },
+      "Data30": {
+        "key": "Data30",
+        "name": "--",
+        "raw": 0,
+        "value": 0,
+        "description": "保留"
+      },
+      "Data31": {
+        "key": "Data31",
+        "name": "--",
+        "raw": 0,
+        "value": 0,
+        "description": "保留"
+      },
+      "Data32": {
+        "key": "Data32",
+        "name": "--",
+        "raw": 0,
+        "value": 0,
+        "description": "保留"
+      }
+    },
+    "2": {
+      "Data02": {
+        "key": "Data02",
+        "name": "--",
+        "raw": 0,
+        "value": 0,
+        "description": "保留"
+      },
+      "Data09": {
+        "key": "Data09",
+        "name": "--",
+        "raw": 0,
+        "value": 0,
+        "description": "保留"
+      },
+      "Data10": {
+        "key": "Data10",
+        "name": "--",
+        "raw": 0,
+        "value": 0,
+        "description": "保留"
+      },
+      "Data11": {
+        "key": "Data11",
+        "name": "M1: 目標位置Index",
+        "raw": 2,
+        "value": 2,
+        "description": "當參數02-14 = 0時: index表示圈數, 此數值為16 bit int, 因此65535 = -1; 當參數02-14 = 1時, 此為位置高位Reg"
+      },
+      "Data12": {
+        "key": "Data12",
+        "name": "M1: 目標位置Pos",
+        "raw": 20957,
+        "value": 20957,
+        "description": "當參數02-14 = 0時: 0 ~ 4 x Encoder解析度, 此數值為16 bit unsigned int; 當參數02-14 = 1時, 此為位置低位Reg"
+      },
+      "Data13": {
+        "key": "Data13",
+        "name": "M1: 當前目標位置Index",
+        "raw": 2,
+        "value": 2,
+        "description": "當參數02-14 = 0時: index表示圈數, 此數值為16 bit int, 因此65535 = -1; 當參數02-14 = 1時, 此為位置高位Reg"
+      },
+      "Data14": {
+        "key": "Data14",
+        "name": "M1: 當前目標位置Pos",
+        "raw": 20957,
+        "value": 20957,
+        "description": "當參數02-14 = 0時: 0 ~ 4 x Encoder解析度, 此數值為16 bit unsigned int; 當參數02-14 = 1時, 此為位置低位Reg"
+      },
+      "Data15": {
+        "key": "Data15",
+        "name": "M1: 當前位置Index",
+        "raw": 2,
+        "value": 2,
+        "description": "當參數02-14 = 0時: index表示圈數, 此數值為16 bit int, 因此65535 = -1; 當參數02-14 = 1時, 此為位置高位Reg"
+      },
+      "Data16": {
+        "key": "Data16",
+        "name": "M1: 當前位置Pos",
+        "raw": 21211,
+        "value": 21211,
+        "description": "當參數02-14 = 0時: 0 ~ 4 x Encoder解析度, 此數值為16 bit unsigned int; 當參數02-14 = 1時, 此為位置低位Reg"
+      },
+      "Data18": {
+        "key": "Data18",
+        "name": "--",
+        "raw": 0,
+        "value": 0,
+        "description": "保留"
+      },
+      "Data25": {
+        "key": "Data25",
+        "name": "--",
+        "raw": 0,
+        "value": 0,
+        "description": "保留"
+      },
+      "Data26": {
+        "key": "Data26",
+        "name": "--",
+        "raw": 0,
+        "value": 0,
+        "description": "保留"
+      },
+      "Data27": {
+        "key": "Data27",
+        "name": "--",
+        "raw": 0,
+        "value": 0,
+        "description": "保留"
+      },
+      "Data28": {
+        "key": "Data28",
+        "name": "--",
+        "raw": 0,
+        "value": 0,
+        "description": "保留"
+      },
+      "Data29": {
+        "key": "Data29",
+        "name": "--",
+        "raw": 0,
+        "value": 0,
+        "description": "保留"
+      },
+      "Data30": {
+        "key": "Data30",
+        "name": "--",
+        "raw": 0,
+        "value": 0,
+        "description": "保留"
+      },
+      "Data31": {
+        "key": "Data31",
+        "name": "--",
+        "raw": 0,
+        "value": 0,
+        "description": "保留"
+      },
+      "Data32": {
+        "key": "Data32",
+        "name": "--",
+        "raw": 0,
+        "value": 0,
+        "description": "保留"
+      }
+    },
+    "3": {
+      "Data01": {
+        "key": "Data01",
+        "name": "M1: 馬達狀態",
+        "raw": 6,
+        "value": 6,
+        "description": "0 = Stop, 1 = Starting, 2 = Running, 3 = Breaking, 4 = Freeing, 5 = Fault, 6 = Servo Off, 7 = Moving, 8 = SPK, 9 = STO"
+      },
+      "Data02": {
+        "key": "Data02",
+        "name": "M1: 目標轉速",
+        "raw": 0,
+        "value": 0,
+        "description": "單位: RPM"
+      },
+      "Data03": {
+        "key": "Data03",
+        "name": "M1: 當前轉速",
+        "raw": 0,
+        "value": 0,
+        "description": "單位: RPM"
+      },
+      "Data04": {
+        "key": "Data04",
+        "name": "M1: 報警狀態",
+        "raw": 0,
+        "value": 0,
+        "description": "0 = 正常, 1=過電流, 2=過載, 3=Hall, 4=過電壓, 5=低電壓, 6=Mos OT, 7=啟動不良, 8=EEP, 9=RGN OT, 10=Motor OT, 12=過速, 13=Encoder Error, 14=PWR ON RUN, 15=EXT Error, 20=Hall序列, 21=指令, 22=參數(EEP), 其他=保留"
+      },
+      "Data05": {
+        "key": "Data05",
+        "name": "M1: 當前轉向",
+        "raw": 0,
+        "value": 0,
+        "description": "0 = CW, 1 = CCW"
+      },
+      "Data06": {
+        "key": "Data06",
+        "name": "M1: 運轉段數",
+        "raw": 0,
+        "value": 0,
+        "description": "M2 x 4 + M1 x 2 + M0"
+      },
+      "Data07": {
+        "key": "Data07",
+        "name": "M1: Hall Cnt",
+        "raw": 0,
+        "value": 0,
+        "description": "Hall Sensor Cnt"
+      },
+      "Data08": {
+        "key": "Data08",
+        "name": "M1: 輸出功率",
+        "raw": 0,
+        "value": 0,
+        "description": "單位: W"
+      },
+      "Data09": {
+        "key": "Data09",
+        "name": "實體I/O輸入狀態",
+        "raw": 65535,
+        "value": 65535,
+        "description": "將此數值轉換至二進制後，Bit 0~14表示X0~X14的狀態"
+      },
+      "Data10": {
+        "key": "Data10",
+        "name": "M1: 驅動電壓",
+        "raw": 4757,
+        "value": 4757,
+        "description": "單位: 0.01V"
+      },
+      "Data11": {
+        "key": "Data11",
+        "name": "M1: 輸出平均電流",
+        "raw": 57,
+        "value": 57,
+        "description": "單位: 0.01A"
+      },
+      "Data12": {
+        "key": "Data12",
+        "name": "M1: 輸出Duty",
+        "raw": 0,
+        "value": 0,
+        "description": "單位: 0.1%"
+      },
+      "Data13": {
+        "key": "Data13",
+        "name": "M1: 目標位置Index",
+        "raw": 2,
+        "value": 2,
+        "description": "當參數02-14 = 0時: index表示圈數, 此數值為16 bit int, 因此65535 = -1; 當參數02-14 = 1時, 此為位置高位Reg"
+      },
+      "Data14": {
+        "key": "Data14",
+        "name": "M1: 目標位置Pos",
+        "raw": 20957,
+        "value": 20957,
+        "description": "當參數02-14 = 0時: 0 ~ 4 x Encoder解析度, 此數值為16 bit unsigned int; 當參數02-14 = 1時, 此為位置低位Reg"
+      },
+      "Data15": {
+        "key": "Data15",
+        "name": "M1: 當前位置Index",
+        "raw": 2,
+        "value": 2,
+        "description": "當參數02-14 = 0時: index表示圈數, 此數值為16 bit int, 因此65535 = -1; 當參數02-14 = 1時, 此為位置高位Reg"
+      },
+      "Data16": {
+        "key": "Data16",
+        "name": "M1: 當前位置Pos",
+        "raw": 21211,
+        "value": 21211,
+        "description": "當參數02-14 = 0時: 0 ~ 4 x Encoder解析度, 此數值為16 bit unsigned int; 當參數02-14 = 1時, 此為位置低位Reg"
+      },
+      "Data17": {
+        "key": "Data17",
+        "name": "--",
+        "raw": 0,
+        "value": 0,
+        "description": "保留"
+      },
+      "Data18": {
+        "key": "Data18",
+        "name": "--",
+        "raw": 0,
+        "value": 0,
+        "description": "保留"
+      },
+      "Data19": {
+        "key": "Data19",
+        "name": "--",
+        "raw": 0,
+        "value": 0,
+        "description": "保留"
+      },
+      "Data20": {
+        "key": "Data20",
+        "name": "--",
+        "raw": 0,
+        "value": 0,
+        "description": "保留"
+      },
+      "Data21": {
+        "key": "Data21",
+        "name": "--",
+        "raw": 0,
+        "value": 0,
+        "description": "保留"
+      },
+      "Data22": {
+        "key": "Data22",
+        "name": "--",
+        "raw": 0,
+        "value": 0,
+        "description": "保留"
+      },
+      "Data23": {
+        "key": "Data23",
+        "name": "--",
+        "raw": 0,
+        "value": 0,
+        "description": "保留"
+      },
+      "Data24": {
+        "key": "Data24",
+        "name": "--",
+        "raw": 0,
+        "value": 0,
+        "description": "保留"
+      },
+      "Data25": {
+        "key": "Data25",
+        "name": "實體I/O輸出狀態",
+        "raw": 1,
+        "value": 1,
+        "description": "將此數值轉換至二進制後，Bit 0~14 表示Y0~Y14的狀態"
+      },
+      "Data26": {
+        "key": "Data26",
+        "name": "--",
+        "raw": 0,
+        "value": 0,
+        "description": "保留"
+      },
+      "Data27": {
+        "key": "Data27",
+        "name": "--",
+        "raw": 0,
+        "value": 0,
+        "description": "保留"
+      },
+      "Data28": {
+        "key": "Data28",
+        "name": "--",
+        "raw": 0,
+        "value": 0,
+        "description": "保留"
+      },
+      "Data29": {
+        "key": "Data29",
+        "name": "--",
+        "raw": 0,
+        "value": 0,
+        "description": "保留"
+      },
+      "Data30": {
+        "key": "Data30",
+        "name": "--",
+        "raw": 0,
+        "value": 0,
+        "description": "保留"
+      },
+      "Data31": {
+        "key": "Data31",
+        "name": "--",
+        "raw": 0,
+        "value": 0,
+        "description": "保留"
+      },
+      "Data32": {
+        "key": "Data32",
+        "name": "--",
+        "raw": 0,
+        "value": 0,
+        "description": "保留"
+      }
+    }
+  },
+  "result": "completed"
+}

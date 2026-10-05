@@ -1,0 +1,22 @@
+{
+  "step": "disabled-mit",
+  "node": 6,
+  "started": "2026-10-05T16:11:49",
+  "identity": {
+    "device_name": "01-OMS2C-N015RE",
+    "hardware_version": "02",
+    "firmware_version": "OMS2MD1V100b 2026070210T11"
+  },
+  "feedback": {
+    "pos": 2.160486762798506,
+    "vel": -0.015873015873012264,
+    "tau": 0.5054945054945037,
+    "error_code": 0,
+    "error_name": "ok",
+    "mos_temp_raw": 35,
+    "motor_temp_raw": 31,
+    "received_at": 117949.688703476,
+    "seq": 1
+  },
+  "result": "completed"
+}

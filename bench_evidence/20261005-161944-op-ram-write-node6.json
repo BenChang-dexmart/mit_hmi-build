@@ -1,0 +1,12 @@
+{
+  "step": "ram-write",
+  "node": 6,
+  "started": "2026-10-05T16:19:44",
+  "identity": {
+    "device_name": "01-OMS2C-N015RE",
+    "hardware_version": "02",
+    "firmware_version": "OMS2MD1V100b 2026070210T11"
+  },
+  "original": 0,
+  "result": "SdoAbortError: node 6 3043h:17h SDO abort 0x06090030: Invalid value for parameter (download only)."
+}

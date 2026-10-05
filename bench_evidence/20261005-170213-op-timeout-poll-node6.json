@@ -1,0 +1,266 @@
+{
+  "step": "timeout-poll",
+  "node": 6,
+  "started": "2026-10-05T17:02:06",
+  "identity": {
+    "device_name": "01-OMS2C-N015RE",
+    "hardware_version": "02",
+    "firmware_version": "OMS2MD1V100b 2026070210T11"
+  },
+  "ram_eep_differences": [],
+  "baseline": {
+    "error_code": 0,
+    "status": 6,
+    "alarm": 0
+  },
+  "original_ram": 0,
+  "written": 500,
+  "after_configure_05_23": {
+    "ram": 500,
+    "eep": 0
+  },
+  "sdo_polling": {
+    "silence_s": 1.5,
+    "before": {
+      "error_code": 0,
+      "status": 6,
+      "alarm": 0
+    },
+    "after_enable": {
+      "pos": 2.179179064621959,
+      "vel": -0.015873015873012264,
+      "tau": 0.3560439560439548,
+      "error_code": 0,
+      "error_name": "ok",
+      "mos_temp_raw": 37,
+      "motor_temp_raw": 32,
+      "received_at": 120968.008506039,
+      "seq": 5
+    },
+    "first_mit": {
+      "pos": 2.179179064621959,
+      "vel": -0.015873015873012264,
+      "tau": 0.14505494505494454,
+      "error_code": 0,
+      "error_name": "ok",
+      "mos_temp_raw": 37,
+      "motor_temp_raw": 32,
+      "received_at": 120968.009662595,
+      "seq": 6
+    },
+    "enabled_status": 7,
+    "enabled_status_t": 0.033,
+    "polls": [
+      [
+        0.033,
+        0
+      ],
+      [
+        0.116,
+        0
+      ],
+      [
+        0.206,
+        0
+      ],
+      [
+        0.288,
+        0
+      ],
+      [
+        0.37,
+        0
+      ],
+      [
+        0.454,
+        0
+      ],
+      [
+        0.546,
+        0
+      ],
+      [
+        0.628,
+        0
+      ],
+      [
+        0.715,
+        0
+      ],
+      [
+        0.801,
+        0
+      ],
+      [
+        0.894,
+        0
+      ],
+      [
+        0.977,
+        0
+      ],
+      [
+        1.062,
+        0
+      ],
+      [
+        1.152,
+        0
+      ],
+      [
+        1.241,
+        0
+      ],
+      [
+        1.323,
+        0
+      ],
+      [
+        1.407,
+        0
+      ],
+      [
+        1.492,
+        0
+      ]
+    ],
+    "end_of_silence": {
+      "t": 1.616,
+      "status": 7,
+      "alarm": 0,
+      "last_feedback_t": 0.001,
+      "last_feedback": {
+        "pos": 2.179179064621959,
+        "vel": -0.015873015873012264,
+        "tau": 0.14505494505494454,
+        "error_code": 0,
+        "error_name": "ok",
+        "mos_temp_raw": 37,
+        "motor_temp_raw": 32,
+        "received_at": 120968.009662595,
+        "seq": 6
+      }
+    },
+    "feedback_after": {
+      "pos": 2.178416113527124,
+      "vel": -0.015873015873012264,
+      "tau": 0.23296703296703214,
+      "error_code": 0,
+      "error_name": "ok",
+      "mos_temp_raw": 37,
+      "motor_temp_raw": 32,
+      "received_at": 120969.625770646,
+      "seq": 7,
+      "t": 1.617
+    },
+    "emcy": [],
+    "after": {
+      "error_code": 0,
+      "status": 6,
+      "alarm": 0
+    },
+    "triggered": false
+  },
+  "passive_control": {
+    "silence_s": 1.5,
+    "before": {
+      "error_code": 0,
+      "status": 6,
+      "alarm": 0
+    },
+    "after_enable": {
+      "pos": 2.179179064621959,
+      "vel": -0.015873015873012264,
+      "tau": 0.5054945054945037,
+      "error_code": 0,
+      "error_name": "ok",
+      "mos_temp_raw": 37,
+      "motor_temp_raw": 32,
+      "received_at": 120969.703335454,
+      "seq": 13
+    },
+    "first_mit": {
+      "pos": 2.179179064621959,
+      "vel": -0.015873015873012264,
+      "tau": 0.5054945054945037,
+      "error_code": 0,
+      "error_name": "ok",
+      "mos_temp_raw": 37,
+      "motor_temp_raw": 32,
+      "received_at": 120969.704195659,
+      "seq": 14
+    },
+    "enabled_status": 7,
+    "enabled_status_t": 0.034,
+    "polls": [],
+    "end_of_silence": {
+      "t": 1.564,
+      "status": 5,
+      "alarm": 21,
+      "last_feedback_t": 0.001,
+      "last_feedback": {
+        "pos": 2.179179064621959,
+        "vel": -0.015873015873012264,
+        "tau": 0.5054945054945037,
+        "error_code": 0,
+        "error_name": "ok",
+        "mos_temp_raw": 37,
+        "motor_temp_raw": 32,
+        "received_at": 120969.704195659,
+        "seq": 14
+      }
+    },
+    "feedback_after": {
+      "pos": 2.179179064621959,
+      "vel": -0.015873015873012264,
+      "tau": 0.3560439560439548,
+      "error_code": 13,
+      "error_name": "communication timeout",
+      "mos_temp_raw": 37,
+      "motor_temp_raw": 32,
+      "received_at": 120971.268668128,
+      "seq": 15,
+      "t": 1.565
+    },
+    "emcy": [
+      [
+        0.556,
+        "8100h",
+        21,
+        "00 81 10 00 00 00 15 00"
+      ]
+    ],
+    "after": {
+      "error_code": 13,
+      "status": 6,
+      "alarm": 21
+    },
+    "triggered": true
+  },
+  "restore": {
+    "disable": null,
+    "ram": 0,
+    "configure": "ok",
+    "readback": {
+      "ram": 0,
+      "eep": 0
+    },
+    "health": {
+      "error_code": 13,
+      "status": 6,
+      "alarm": 21
+    },
+    "reset_node_boot_up": [
+      [
+        0,
+        1
+      ]
+    ],
+    "health_after_reset": {
+      "error_code": 0,
+      "status": 6,
+      "alarm": 0
+    }
+  },
+  "result": "completed"
+}

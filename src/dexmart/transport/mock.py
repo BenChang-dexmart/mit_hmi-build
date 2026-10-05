@@ -54,6 +54,7 @@ class MockDrive:
         self.min = {key: 0 for key in self.eep}
         self.dynamic_pages: dict[int, list[int]] = {}
         self.od = {(index, sub): 0 for index in _DATA_OBJECTS for sub in range(1, 33)}
+        self.od[(0x3046, 1)] = 6  # Data01 Servo Off at power-on (bench 2026-10-05)
         self.od[(_NET_IO_X, 0)] = 0
         self.od[(_NET_IO_Y, 0)] = 0
         self.maintenance: list[int] = []
@@ -79,7 +80,9 @@ class MockDrive:
     def power_cycle(self) -> None:
         self.ram = dict(self.eep)
         self.enabled = False
+        self.error_code = 0
         if hasattr(self, "od"):
+            self.od[(0x3046, 1)] = 6  # Data01 Servo Off after power-on or reset node
             self.od[(0x1017, 0)] = self.eep[(9, 29)]  # 1017h is loaded from 09-29 at power-on (§14.1)
             self._init_pdo()  # PDO settings are rebuilt at power-on (§16)
 
@@ -386,7 +389,7 @@ class MockDrive:
     def _maintenance(self, code: int) -> None:
         """300Ah effects as documented in CANopen v8 §14.3; Configure (0027h) is only recorded."""
         self.maintenance.append(code)
-        if code == 0x0000:
+        if code == 0x0000 and self.error_code != 0xD:  # 0xD survives Alarm Reset (bench 2026-10-05)
             self.error_code = 0
         elif code == 0x0022:
             for sub in range(1, 33):
@@ -421,8 +424,10 @@ class MockDrive:
         lim = self.limits()
         if data == mit.ENTER_MOTOR_MODE:
             self.enabled = True
+            self.od[(0x3046, 1)] = 7  # Data01 Moving while enabled in MIT (bench 2026-10-05)
         elif data == mit.EXIT_MOTOR_MODE:
             self.enabled = False
+            self.od[(0x3046, 1)] = 6  # Servo Off
         elif data == mit.SET_ZERO:
             self.pos = 0.0
         else:

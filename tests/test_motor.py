@@ -37,7 +37,7 @@ def test_invalid_motor_id(bench):
 
 def test_unverified_firmware_is_read_only(bench):
     _, drive, _, session = bench
-    motor = Motor(session, 6, get_model("PJI106"), load_params())  # empty verified_firmware
+    motor = Motor(session, 6, replace(get_model("PJI106"), verified_firmware=()), load_params())
     assert motor.read_param("07-23", "ram") == 12.5
     with pytest.raises(SafetyError, match="verified_firmware"):
         motor.prepare()
@@ -114,12 +114,12 @@ def test_readback_mismatch(bench):
 def test_write_timeout_blocks_further_writes(bench):
     motor, drive, *_ = bench
     motor.identity
-    drive.inject = "sdo_timeout"
+    drive.inject = "sdo_timeout"  # 05-23 has a file range: the first SDO is the download itself
     with pytest.raises(SdoTimeoutError, match="result unknown"):
-        motor.write_param("07-23", 3.3, "ram")
+        motor.write_param("05-23", 500, "ram")
     with pytest.raises(SafetyError, match="result unknown"):
-        motor.write_param("07-24", 1.0, "ram")
-    assert motor.read_param("07-23", "ram") == 12.5  # reads still allowed; the mock dropped the write
+        motor.write_param("09-17", 1, "ram")
+    assert motor.read_param("05-23", "ram") == 0  # reads still allowed; the mock dropped the write
 
 
 def test_prepare_reads_mode_and_ranges(bench):
@@ -255,10 +255,10 @@ def test_write_protocol_error_blocks_further_writes(bench, monkeypatch):
 def test_write_abort_does_not_block(bench):
     motor, drive, *_ = bench
     motor.identity
-    drive.inject = "sdo_abort"
+    drive.inject = "sdo_abort"  # 05-23 has a file range: the first SDO is the download itself
     with pytest.raises(SdoAbortError):
-        motor.write_param("07-23", 3.3, "ram")
-    assert motor.write_param("07-23", 3.3, "ram") == 33
+        motor.write_param("05-23", 500, "ram")
+    assert motor.write_param("05-23", 500, "ram") == 500
 
 
 def test_prepare_cannot_interleave_with_write(bench, monkeypatch):

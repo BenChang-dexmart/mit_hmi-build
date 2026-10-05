@@ -1,0 +1,36 @@
+{
+  "step": "nmt-cycle",
+  "node": 6,
+  "started": "2026-10-05T16:24:29",
+  "identity": {
+    "device_name": "01-OMS2C-N015RE",
+    "hardware_version": "02",
+    "firmware_version": "OMS2MD1V100b 2026070210T11"
+  },
+  "heartbeat_time_before": 0,
+  "heartbeats": [
+    [
+      "initial",
+      "operational",
+      1
+    ],
+    [
+      "pre-op",
+      "pre-operational",
+      4
+    ],
+    [
+      "start",
+      "operational",
+      7
+    ],
+    [
+      "pre-op",
+      "pre-operational",
+      10
+    ]
+  ],
+  "final_pre_op": "ok",
+  "restore_1017h": "ok",
+  "result": "completed"
+}

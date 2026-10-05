@@ -58,10 +58,10 @@ def test_write_many_stops_at_first_failure(bench):
     motor, drive, *_ = bench
     motor.identity
     drive.inject = "sdo_abort"  # hits the first read of the current value
-    results = motor.write_many({"01-04": 4000, "07-23": 33}, "ram")
-    assert [(r.id, r.status) for r in results] == [("01-04", "failed"), ("07-23", "not_run")]
+    results = motor.write_many({"01-04": 4000, "05-23": 500}, "ram")
+    assert [(r.id, r.status) for r in results] == [("01-04", "failed"), ("05-23", "not_run")]
     assert "abort" in results[0].error
-    assert drive.ram[(7, 23)] == 0
+    assert drive.ram[(5, 23)] == 0
 
 
 PELB_SAMPLE = (

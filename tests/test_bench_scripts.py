@@ -26,10 +26,35 @@ def test_readonly_survey_on_mock(tmp_path):
 
 @pytest.mark.parametrize(
     "step",
-    ["prepare", "enable-zero", "hold", "ram-write", "configure", "alarm-reset", "nmt-cycle", "reset-node"],
+    [
+        "prepare",
+        "enable-zero",
+        "hold",
+        "ram-write",
+        "configure",
+        "alarm-reset",
+        "nmt-cycle",
+        "reset-node",
+        "timeout-chain",
+        "timeout-poll",
+        "preop-mit",
+        "mode-set",
+    ],
 )
 def test_operator_steps_rehearse_on_mock(tmp_path, step):
-    args = ["--mock", "--yes", "--seconds", "0.2", "--out", str(tmp_path), step]
+    args = [
+        "--mock",
+        "--yes",
+        "--seconds",
+        "0.2",
+        "--timeout-ms",
+        "50",
+        "--mode",
+        "0",
+        "--out",
+        str(tmp_path),
+        step,
+    ]
     assert _load("bench_operator").main(args) == 0
 
 
@@ -87,7 +112,8 @@ def test_pdo_echo_rehearses_in_position_mode(tmp_path, monkeypatch):
     assert _load("bench_operator").main(["--mock", "--yes", "--out", str(tmp_path), "pdo-echo"]) == 0
     (log,) = tmp_path.iterdir()
     report = json.loads(log.read_text(encoding="utf-8"))
-    assert report["final_pre_op"] == "ok" and report["echo"]["values"]["3046h:01h"] == 0
+    assert report["echo"]["values"]["3046h:01h"] == 6  # servo off
+    assert report["tpdo1_frames_in_0_3s_idle"] == 0 and "note" not in report  # mock TPDO only answers RPDO
 
 
 def test_cia402_velocity_needs_explicit_velocity(tmp_path):
@@ -108,9 +134,9 @@ def test_cia402_velocity_rehearses_in_cia402_mode(tmp_path, monkeypatch):
     assert _load("bench_operator").main(args) == 0
     (log,) = tmp_path.iterdir()
     report = json.loads(log.read_text(encoding="utf-8"))
-    assert [s[1] for s in report["samples"]] == [100, -100, 0] and report[
-        "state_after"
-    ] == "switch_on_disabled"
+    assert [s["v"] for s in report["samples"]] == [100, -100, 0]
+    assert report["mode_display"] == 3 and report["target_velocity_before"] == 0
+    assert report["state_after"] == "switch_on_disabled"
 
 
 def test_reset_node_records_boot_up(tmp_path):

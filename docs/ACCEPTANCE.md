@@ -21,6 +21,17 @@
 8. 讀 1001h（Error register）、1003h（錯誤歷史）、1017h（心跳時間）；被動監聽 2 秒，記錄是否收到 EMCY（`0x80+node`）或心跳（`0x700+node`）。1017h 的上電值取自參數 09-29（§14.1），0 代表不送心跳；實機值待讀（唯讀檢查會一併讀 09-29）。
 9. `read_all_pdo()`：記錄 RPDO1～4、TPDO1～4 的 COB-ID、傳輸型態、Inhibit、Event timer、mapping，與 §16 的預設表比對。MIT 模式（01-11 = 6）下的預設 mapping 未定義。
 
+### A 部分實機結果（2026-10-05，PJI106，node 6，can0 1 Mbps）
+
+證據：`bench_evidence/20261005-160446-node6/`（`readonly.json`、`current.PELB`）與同時間的 `*-readonly-candump.log`。
+
+- 身分：1008h `01-OMS2C-N015RE`、1009h `02`、100Ah `OMS2MD1V100b 2026070210T11`；對應檔 `OMS2MD1_V0100`。已依使用者授權登記到 `models.json`。
+- 1000h = `0x00020192`。
+- 01-11 RAM/EEP = 6；07-23/24/25 = 0（用預設 12.5 / 65 / 18）；09-29 = 0，2 秒監聽沒有心跳也沒有 EMCY。
+- 22 段中 21 段 ok。`read_monitor_engineer()` 失敗：讀 3049h:01h 回 SDO abort `0x06020000`（物件不存在）。工程監控的 Modbus 對應在 CAN 上不存在，或對應方式不同：UNKNOWN，待查。
+- 監控 Data01（馬達狀態）= 6（Servo Off）、Data02（報警）= 0。Alarm 履歷第 1 筆 = 4（過電壓）。
+- 未做：與 A_HMI 同時讀值比對、A_HMI 開啟 PELB。
+
 ## B. 只由操作員執行
 
 開始前確認三件事：馬達沒有承載負荷、周圍淨空、已準備硬體斷電手段。
@@ -45,6 +56,51 @@
 18. （選做，01-11 ∈ {0, 1, 2}）`pdo-echo`：RPDO1 送 NULL，確認 TPDO1 echo 的內容與 §16.1 mapping 相符。
 19. （選做，01-11 ∈ {0, 2}）`multidrive-jog`：確認 SVON、JG、ISTOP、FREE 的 echo 內容，以及作動條件不滿足時驅動器在 CAN 上如何回應（UNKNOWN）。
 20. （選做，01-11 = 5）`cia402-velocity`：確認狀態機轉換、PV 實際速度、Disable voltage；記錄 Factor group 的預設值。
+
+### B 部分實機結果（2026-10-05，PJI106，node 6，操作員執行）
+
+證據：`bench_evidence/20261005-1611*-op-*-node6.json`、`20261005-161224-op-hold-node6.json`、`20261005-161047-operator-candump.log`。
+
+- B1 `prepare`：範圍 12.5 / 65 / 18，kp 500、kd 5，與 A 部分一致。
+- `disabled-mit`：沒有 enable 時送零增益 MIT 幀，驅動器仍然回覆 `0x16` 回饋，error 0。
+- B2：FC（enable）與 FD（disable）都會回覆一筆回饋。腳本的 disable 會送兩次 FD，兩次都有回覆。
+- 零增益時回饋的 tau 是 0.5～0.87 Nm（原始值約 0x839～0x862，中點為 0x800），不是 0。是感測偏移還是真的有力矩：UNKNOWN。
+- `enable-zero` 的 `after_disable` 記到的是 MIT 的舊回覆（seq 2）；candump 顯示 FD 確實有回覆。腳本已修正為等待新的 seq（mock 驗證：seq 1/2/3）。
+- `hold`（kp 5、kd 0.5、2 秒、100 Hz）：193 筆，error 全為 0。位置從 2.16049 漂到 2.16773 rad 後停住，最大偏差 0.0072 rad（約 0.41°）。tau −0.004～0.87 Nm。MIT 幀編碼 kp raw 0x028、kd raw 0x199，與預期相符。操作員手感：有保持力。
+- `comm-timeout`（2 秒，`20261005-161653-op-comm-timeout-node6.json`）：Data02 一直是 0，沒有觸發 0xD。原因：參數 05-23「CAN 通訊逾時」的 RAM 與 EEP 都是 0（不作動）。另外，這一步在等待期間用 SDO 輪詢監控，SDO 流量是否也會重置逾時計時：UNKNOWN。要測逾時保護，需要先把 05-23 設成非 0（Apply 為 C），並改成只被動監聽回饋與 EMCY。
+- `ram-write`（`20261005-161944-op-ram-write-node6.json`）：寫 RAM 07-23 = 1 被驅動器拒絕，SDO abort `0x06090030`（數值無效）。驅動器自己的 Max/Min 表中，07-23/24/25 的 max 與 min 都是 0，與 A_HMI 檔標為「保留」一致。所以這版韌體（`OMS2MD1V100b 2026070210T11`）不能改 MIT 範圍，固定為 12.5 / 65 / 18。這與 MIT v7 §6 的說明不符。沒有任何值被改到。SDK 的 overlay 範圍（0～65535）對這版韌體不適用：待決定是否改成以驅動器的 Max/Min 為準。
+- `configure`（`20261005-162059-op-configure-node6.json`）：RAM 與 EEP 原本沒有差異。RAM 09-17 寫 1 後讀回 1（RAM 寫入與讀回成立），EEP 仍為 0。Configure 後 0.5 秒：RAM 1、EEP 0，也就是 Configure **不會**把 RAM 存進 EEP。RAM 已還原為 0。Configure 是否讓 Apply C 的 RAM 值生效：這一步看不出來，UNKNOWN。
+- `eep-readback`（`20261005-162132-op-eep-readback-node6.json`）：EEP 09-17 寫 1，驅動器約 21 ms 後回 download 確認（`586#60…`），立即讀回即為 1，0.5 秒後仍為 1。還原寫 0，candump 顯示讀回 0。EEP 寫入後立即讀回會反映新值。
+- `dynamic`（`20261005-162244-op-dynamic-node6.json`）：分頁 0～3 都讀到（32／17／18／32 項），沒有錯誤。例：驅動電壓 47.57 V、馬達狀態 6（Servo Off）、報警 0。RAM 09-17 已還原為 0，candump 讀回 0。與 A_HMI 同時比對數值：未做。
+- `alarm-reset`（`20261005-162334-op-alarm-reset-node6.json`）：送 `606#2B0A300000000000`，驅動器回 `586#600A3000…` 接受。前後 Data02 都是 0：當時沒有 alarm，所以 Alarm Reset 能否清除 alarm 未驗證。
+- `nmt-cycle`（`20261005-162430-op-nmt-cycle-node6.json`）：1017h 原為 0。設 100 ms 後，心跳間隔實測 100 ms。第一筆心跳是 `05`（operational）：驅動器在沒收到 NMT start 的情況下就已是 operational。pre-op（`000#8006`）→ `7F`、start（`000#0106`）→ `05`、pre-op → `7F`，每次在下一筆心跳就反映。還原 1017h = 0 後不再有心跳。步驟結束時驅動器停在 pre-operational；pre-op 下 MIT 是否可用：UNKNOWN（第 12 步 reset-node 會讓它重開）。
+- `reset-node`（`20261005-162807-op-reset-node-node6.json`）：送 `000#8106`，約 1.84 秒後收到上線報文 `706#00`。之後沒有心跳（09-29 = 0，1017h 回到 0）。
+- 追加唯讀探測（Claude，2026-10-05 16:33，cansend SDO 讀取與 FD）：
+  - 3049h:00h、3049h:01h、304Ah:00h 都回 abort `0x06020000`（物件不存在）；3046h:00h = 0x20。CANopen v8 表中列有 3049h「Monitor Data2」，但這版韌體沒有。工程監控（Modbus 49xxh，AL1）在 CAN 上讀不到。
+  - 1F80h（NMT startup）回 abort `0x06020000`。上電直接進 operational 是韌體固定行為。
+  - Servo Off 時連送 3 次 FD，回饋 tau 原始值 0x828／0x831／0x820（0.36／0.44／0.29 Nm）；同時讀 3046h:0Ah（4609h 輸出電流）= 0.41／0.30／0.43 A。停機時電流量測就不是 0，tau 偏移可能來自電流量測：假設，未證實。
+- `timeout-chain --timeout-ms 500`（`20261005-165324-op-timeout-chain-node6.json`，RAM 05-23 = 500，EEP 不動）：
+  - 只寫 RAM、不 Configure：1.5 秒靜默**沒有**觸發（Data01 維持 7）。Apply C 參數只寫 RAM 不會生效。
+  - Configure 後（RAM 500、EEP 0，Configure 不寫 EEP）：最後一筆 MIT 後 0.563 秒收到 EMCY `086#0081100000001500`（error code 8100h、M1 alarm 21「指令」）。Data01 = 5（Fault）、Data02 = 21；之後的 MIT 回饋 error = 0xD（通訊逾時），回饋第 0 byte 由 `06` 變 `D6`。
+  - Enable 中 Data01 = 7（Moving），停用時 6（Servo Off）。
+  - Alarm Reset（`606#2B0A3000…`，驅動器回 `586#600A…` 接受）**沒有**清除：0.2 秒後仍是 0xD、alarm 21。當時 05-23 = 500 仍有效。SDO 輪詢測試因此略過。
+  - 還原：RAM 05-23 = 0、再 Configure、讀回 RAM 0 / EEP 0。但還原後驅動器仍在 alarm 21 / 0xD。
+  - 清除方法：UNKNOWN，待測（05-23 = 0 生效後的 Alarm Reset、NMT reset node、斷電重開）。
+  - 清除測試 1：05-23 = 0 已生效後再做 Alarm Reset（`alarm-reset` 步驟）：before 21、after 21，**沒有清除**。之後 FD 回饋仍為 `D6…`（0xD）、Data01 = 6、Data02 = 21。
+  - 清除測試 2：NMT reset node（`reset-node` 步驟，收到上線報文）後**已清除**：FD 回饋 `06…`（error 0）、Data01 = 6、Data02 = 0；RAM／EEP 05-23 = 0。結論：這版韌體的通訊逾時 alarm（21／0xD）Alarm Reset 清不掉，要 NMT reset node（或斷電）。SDO 輪詢是否會重置逾時計時：見下一項 `timeout-poll`。
+- `timeout-poll --timeout-ms 500`（`20261005-170213-op-timeout-poll-node6.json`，RAM 05-23 = 500 + Configure，EEP 不動）：
+  - SDO 輪詢（約每 85 ms 讀一次監控）、1.6 秒不送 MIT：**沒有**觸發，Data02 全程 0，最後 MIT 回饋 error 0。
+  - 對照組（完全靜默）：觸發。EMCY 8100h／alarm 21 在最後一筆 MIT 後 0.556 秒、最後一筆 SDO（0.034 秒）後約 0.522 秒；之後 MIT 回饋 0xD。
+  - 結論：**SDO 流量會重置 CAN 通訊逾時計時**。計時是從該 node 最後一筆 CAN 通訊算起，不只算 MIT。控制迴圈停了但還有 SDO 監控在跑時，這個保護不會觸發。
+  - 還原：RAM 05-23 = 0 + Configure，讀回 0/0；驅動器停在 alarm 21，自動 NMT reset node 後清除（error 0、Data02 0）。
+
+- tau 偏移追加量測（Claude，2026-10-05 17:3x，canplayer：FD 與 3046h:0Ah 讀取交替各 50 次，馬達已 disable、無負載）：回饋 tau 平均 0.338 Nm（SD 0.133，0.145～0.655）；輸出電流平均 0.347 A（SD 0.078）。逐筆相關係數 −0.15。馬達 disable 時不可能出力，所以這是量測偏移，不是實際力矩。`hold`（kp 5）時 tau 約 0～0.2 Nm。偏移來源（電流感測零點？）：UNKNOWN。使用回饋 tau 時要考慮約 ±0.5 Nm 的誤差。
+- EMCY byte 6：`timeout-chain`／`timeout-poll` 的 EMCY `00 81 10 00 00 00 15 00` 第 6 byte = 0x15 = 21，與同時讀到的 Data02（M1 報警）= 21 相同。OMS2 的 EMCY byte 6 = M1 alarm code 成立（byte 7 未觀察到非 0 值）。
+
+### 待查（2026-10-05 SDK 修改後）
+
+- 05-30 這類有遮罩的保留列，驅動器檢查 Max／Min 時是比較整個 word 還是只比較有效位元：UNKNOWN。SDK 目前比較整個 word（fail-closed）。
+- SDO 讀取逾時後才到的遲到回覆，若是 abort，會被下一個 download 當成「寫入被拒」而不封鎖寫入（既有設計，`sdo.py` abort 不比對 mux）。實機是否會出現遲到回覆：UNKNOWN。
 
 ## 已知文件疑點
 

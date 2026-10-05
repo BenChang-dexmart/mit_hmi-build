@@ -1,0 +1,44 @@
+{
+  "step": "enable-zero",
+  "node": 6,
+  "started": "2026-10-05T16:12:06",
+  "identity": {
+    "device_name": "01-OMS2C-N015RE",
+    "hardware_version": "02",
+    "firmware_version": "OMS2MD1V100b 2026070210T11"
+  },
+  "after_enable": {
+    "pos": 2.160486762798506,
+    "vel": -0.015873015873012264,
+    "tau": 0.5758241758241773,
+    "error_code": 0,
+    "error_name": "ok",
+    "mos_temp_raw": 35,
+    "motor_temp_raw": 31,
+    "received_at": 117966.368965065,
+    "seq": 1
+  },
+  "after_mit": {
+    "pos": 2.160486762798506,
+    "vel": -0.015873015873012264,
+    "tau": 0.8659340659340664,
+    "error_code": 0,
+    "error_name": "ok",
+    "mos_temp_raw": 35,
+    "motor_temp_raw": 31,
+    "received_at": 117966.370148252,
+    "seq": 2
+  },
+  "after_disable": {
+    "pos": 2.160486762798506,
+    "vel": -0.015873015873012264,
+    "tau": 0.8659340659340664,
+    "error_code": 0,
+    "error_name": "ok",
+    "mos_temp_raw": 35,
+    "motor_temp_raw": 31,
+    "received_at": 117966.370148252,
+    "seq": 2
+  },
+  "result": "completed"
+}

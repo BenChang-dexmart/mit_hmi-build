@@ -1,0 +1,15 @@
+{
+  "step": "eep-readback",
+  "node": 6,
+  "started": "2026-10-05T16:21:31",
+  "identity": {
+    "device_name": "01-OMS2C-N015RE",
+    "hardware_version": "02",
+    "firmware_version": "OMS2MD1V100b 2026070210T11"
+  },
+  "ram_eep_differences": [],
+  "original": 0,
+  "written": 1,
+  "readback_after_0_5s": 1,
+  "result": "completed"
+}

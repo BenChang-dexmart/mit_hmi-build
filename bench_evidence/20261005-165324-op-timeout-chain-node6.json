@@ -1,0 +1,185 @@
+{
+  "step": "timeout-chain",
+  "node": 6,
+  "started": "2026-10-05T16:53:19",
+  "identity": {
+    "device_name": "01-OMS2C-N015RE",
+    "hardware_version": "02",
+    "firmware_version": "OMS2MD1V100b 2026070210T11"
+  },
+  "ram_eep_differences": [],
+  "baseline": {
+    "error_code": 0,
+    "status": 6,
+    "alarm": 0
+  },
+  "original_ram": 0,
+  "written": 500,
+  "ram_only": {
+    "silence_s": 1.5,
+    "before": {
+      "error_code": 0,
+      "status": 6,
+      "alarm": 0
+    },
+    "after_enable": {
+      "pos": 2.173838406958115,
+      "vel": -0.015873015873012264,
+      "tau": 0.2857142857142847,
+      "error_code": 0,
+      "error_name": "ok",
+      "mos_temp_raw": 36,
+      "motor_temp_raw": 32,
+      "received_at": 120440.153724319,
+      "seq": 5
+    },
+    "first_mit": {
+      "pos": 2.173838406958115,
+      "vel": -0.015873015873012264,
+      "tau": 0.36483516483516354,
+      "error_code": 0,
+      "error_name": "ok",
+      "mos_temp_raw": 36,
+      "motor_temp_raw": 32,
+      "received_at": 120440.156839442,
+      "seq": 6
+    },
+    "enabled_status": 7,
+    "polls": [],
+    "end_of_silence": {
+      "t": 1.578,
+      "status": 7,
+      "alarm": 0,
+      "last_feedback_t": 0.001,
+      "last_feedback": {
+        "pos": 2.173838406958115,
+        "vel": -0.015873015873012264,
+        "tau": 0.36483516483516354,
+        "error_code": 0,
+        "error_name": "ok",
+        "mos_temp_raw": 36,
+        "motor_temp_raw": 32,
+        "received_at": 120440.156839442,
+        "seq": 6
+      }
+    },
+    "feedback_after": {
+      "pos": 2.178416113527124,
+      "vel": -0.015873015873012264,
+      "tau": 0.16263736263736206,
+      "error_code": 0,
+      "error_name": "ok",
+      "mos_temp_raw": 36,
+      "motor_temp_raw": 32,
+      "received_at": 120441.735592462,
+      "seq": 7,
+      "t": 1.579
+    },
+    "emcy": [],
+    "after": {
+      "error_code": 0,
+      "status": 6,
+      "alarm": 0
+    },
+    "triggered": false
+  },
+  "after_configure_05_23": {
+    "ram": 500,
+    "eep": 0
+  },
+  "after_configure": {
+    "silence_s": 1.5,
+    "before": {
+      "error_code": 0,
+      "status": 6,
+      "alarm": 0
+    },
+    "after_enable": {
+      "pos": 2.179179064621959,
+      "vel": -0.015873015873012264,
+      "tau": 0.3560439560439548,
+      "error_code": 0,
+      "error_name": "ok",
+      "mos_temp_raw": 37,
+      "motor_temp_raw": 32,
+      "received_at": 120442.316558445,
+      "seq": 13
+    },
+    "first_mit": {
+      "pos": 2.179179064621959,
+      "vel": -0.015873015873012264,
+      "tau": 0.2857142857142847,
+      "error_code": 0,
+      "error_name": "ok",
+      "mos_temp_raw": 37,
+      "motor_temp_raw": 32,
+      "received_at": 120442.31777811,
+      "seq": 14
+    },
+    "enabled_status": 7,
+    "polls": [],
+    "end_of_silence": {
+      "t": 1.577,
+      "status": 5,
+      "alarm": 21,
+      "last_feedback_t": 0.001,
+      "last_feedback": {
+        "pos": 2.179179064621959,
+        "vel": -0.015873015873012264,
+        "tau": 0.2857142857142847,
+        "error_code": 0,
+        "error_name": "ok",
+        "mos_temp_raw": 37,
+        "motor_temp_raw": 32,
+        "received_at": 120442.31777811,
+        "seq": 14
+      }
+    },
+    "feedback_after": {
+      "pos": 2.179179064621959,
+      "vel": -0.015873015873012264,
+      "tau": 0.4351648351648336,
+      "error_code": 13,
+      "error_name": "communication timeout",
+      "mos_temp_raw": 37,
+      "motor_temp_raw": 32,
+      "received_at": 120443.89491298,
+      "seq": 15,
+      "t": 1.578
+    },
+    "emcy": [
+      [
+        0.563,
+        "8100h",
+        21,
+        "00 81 10 00 00 00 15 00"
+      ]
+    ],
+    "after": {
+      "error_code": 13,
+      "status": 6,
+      "alarm": 21
+    },
+    "triggered": true,
+    "after_alarm_reset": {
+      "error_code": 13,
+      "status": 6,
+      "alarm": 21
+    }
+  },
+  "sdo_polling": "skipped: Alarm Reset did not clear the error, so the poll test would be confounded",
+  "restore": {
+    "ram": 0,
+    "configure": "ok",
+    "readback": {
+      "ram": 0,
+      "eep": 0
+    },
+    "health": {
+      "error_code": 13,
+      "status": 6,
+      "alarm": 21
+    }
+  },
+  "result": "completed"
+}

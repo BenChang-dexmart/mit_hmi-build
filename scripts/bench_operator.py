@@ -6,7 +6,8 @@ Usage:
     env -u PYTHONPATH .venv/bin/python scripts/bench_operator.py --mock --yes <step>   # offline rehearsal
 
 Run `candump -L can0 > bench_evidence/<name>.log` in another terminal during every step.
-Each step prints what it will send and waits for "YES" (unless --yes). Results go to bench_evidence/.
+Each step prints what it will send and waits for "YES". --yes skips that and is accepted only with --mock.
+Results go to bench_evidence/.
 
 The model's verified_firmware in src/dexmart/data/models.json must list the drive's exact firmware first;
 otherwise every step stops with SafetyError before anything is sent.
@@ -16,6 +17,7 @@ import argparse
 import json
 import sys
 import time
+from contextlib import contextmanager
 from dataclasses import asdict, is_dataclass
 from datetime import datetime
 from pathlib import Path
@@ -57,27 +59,43 @@ def s_prepare(m, log, args):
     log["limits"] = m.prepare()
 
 
+# Data01 (ddi2 motor status) after an MIT disable, in operational and pre-operational (bench 2026-10-05)
+SERVO_OFF = 6
+
+
+def _verify_stopped(m, log):
+    """After disable, Data01 must read 6 (Servo Off). Otherwise warn and raise."""
+    status = log["status_after_disable"] = m.read_monitor()["Data01"].value
+    if status != SERVO_OFF:
+        print(f"WARNING: Data01 = {status} after disable, not 6 (Servo Off). Cut power if the motor holds.")
+        raise RuntimeError(f"drive not servo-off after disable: Data01 = {status}")
+
+
+@contextmanager
+def _disabled_after(m, log):
+    """Disable and verify on the way out, also after an error; the step's own error stays in the log."""
+    try:
+        yield
+    except Exception as exc:
+        log["step_error"] = f"{type(exc).__name__}: {exc}"
+        raise
+    finally:
+        m.disable()
+        _verify_stopped(m, log)
+
+
 @step("enable-zero", "B2/B5: enable, one MIT frame with kp=kd=tau=0 at the current position, then disable.")
 def s_enable_zero(m, log, args):
     m.prepare()
-    m.enable()
-    log["after_enable"] = _feedback(m, 0, 0.3)
-    seq = (
-        log["after_enable"]["seq"]
-        if isinstance(log["after_enable"], dict) and "seq" in log["after_enable"]
-        else 0
-    )
-    pos = (
-        log["after_enable"]["pos"]
-        if isinstance(log["after_enable"], dict) and "pos" in log["after_enable"]
-        else 0.0
-    )
-    m.send_mit(pos, 0.0, 0.0, 0.0, 0.0)
-    log["after_mit"] = _feedback(m, seq, 0.3)
-    if isinstance(log["after_mit"], dict) and "seq" in log["after_mit"]:
-        seq = log["after_mit"]["seq"]
-    m.disable()
-    log["after_disable"] = _feedback(m, seq, 0.3)  # wait for the reply to FD, not the cached MIT reply
+    seq = 0
+    with _disabled_after(m, log):
+        m.enable()
+        log["after_enable"] = fb = _feedback(m, 0, 0.3)
+        seq = fb.get("seq", 0)
+        m.send_mit(fb.get("pos", 0.0), 0.0, 0.0, 0.0, 0.0)
+        log["after_mit"] = fb = _feedback(m, seq, 0.3)
+        seq = fb.get("seq", seq)
+    log["after_disable"] = _feedback(m, seq, 0.3)  # the reply to FD, not the cached MIT reply
 
 
 @step(
@@ -96,11 +114,13 @@ def s_disabled_mit(m, log, args):
 )
 def s_hold(m, log, args):
     m.prepare()
-    m.enable()
-    first = _current_state(m)
-    target, seq, samples = first.pos, first.seq, []
+    log["samples"] = samples = []
     period = 1.0 / args.rate
-    try:
+    with _disabled_after(m, log):
+        m.enable()
+        first = _current_state(m)
+        log["target"] = target = first.pos
+        seq = first.seq
         end = time.monotonic() + args.seconds
         while time.monotonic() < end:
             m.send_mit(target, 0.0, args.kp, args.kd, 0.0)
@@ -108,29 +128,14 @@ def s_hold(m, log, args):
             seq = state.seq
             samples.append([round(state.pos, 5), round(state.vel, 4), round(state.tau, 4), state.error_code])
             time.sleep(max(0.0, period - 0.001))
-    finally:
-        m.disable()
-    log["target"] = target
-    log["samples"] = samples
 
 
-@step(
-    "comm-timeout", "B7: enable, one zero-gain MIT frame, then silence; poll monitor and EMCY for error 0xD."
-)
+@step("comm-timeout", "B7 (retired): refuses; use timeout-chain or timeout-poll.")
 def s_comm_timeout(m, log, args):
-    m.set_watchdog(None)  # silence is the point of this step
-    m.prepare()
-    m.enable()
-    m.send_mit(_current_state(m).pos, 0.0, 0.0, 0.0, 0.0)
-    t0 = time.monotonic()
-    polls = []
-    try:
-        while time.monotonic() - t0 < args.seconds:
-            polls.append([round(time.monotonic() - t0, 3), m.read_monitor()["Data02"].value])
-            time.sleep(0.05)
-    finally:
-        m.disable()
-    log["alarm_polls"] = polls  # Data02 = M1 alarm state (OMS2 .ddi2)
+    # Its SDO polls reset the 05-23 timer, so it could never trip (timeout-poll, bench 2026-10-05).
+    raise Refused(
+        "comm-timeout is retired: SDO polling resets the CAN timeout; run timeout-chain or timeout-poll"
+    )
 
 
 def _health(m):
@@ -226,7 +231,7 @@ def _timeout_probe_body(m, out, silence, poll_sdo):
 
 def _reset_if_triggered(m, probe):
     if probe.get("triggered"):
-        m.alarm_reset()
+        m.alarm_reset(confirm=True)
         time.sleep(0.2)
         probe["after_alarm_reset"] = _health(m)
 
@@ -256,7 +261,7 @@ def s_timeout_chain(m, log, args):
         if not probe["triggered"]:
             m.configure(confirm=True)
             configured = True
-            time.sleep(0.5)
+            time.sleep(min(0.5, args.timeout_ms / 2000))  # settle, but stay inside the new timeout
             log["after_configure_05_23"] = {t: m.read_raw("05-23", t) for t in ("ram", "eep")}
             log["after_configure"] = probe = {}
             _timeout_probe(m, probe, silence, poll_sdo=False)
@@ -310,8 +315,12 @@ def _restore_timeout(m, log, original, configured, controller):
 
 
 def _check_restored(log, original):
-    if log["restore"]["readback"] != {"ram": original, "eep": original}:
-        raise RuntimeError(f"05-23 not restored: {log['restore']['readback']}")
+    restore = log["restore"]
+    if restore["readback"] != {"ram": original, "eep": original}:
+        raise RuntimeError(f"05-23 not restored: {restore['readback']}")
+    health = restore.get("health_after_reset", restore["health"])
+    if not isinstance(health, dict) or not _clean(health) or health["status"] != SERVO_OFF:
+        raise RuntimeError(f"drive left in alarm or not servo-off after the step: {health}")
 
 
 @step(
@@ -335,7 +344,7 @@ def s_timeout_poll(m, log, args):
         log["written"] = m.write_raw("05-23", args.timeout_ms, "ram")
         m.configure(confirm=True)  # Apply C: RAM alone does not take effect (bench 2026-10-05)
         configured = True
-        time.sleep(0.5)
+        time.sleep(min(0.5, args.timeout_ms / 2000))  # settle, but stay inside the new timeout
         log["after_configure_05_23"] = {t: m.read_raw("05-23", t) for t in ("ram", "eep")}
         log["sdo_polling"] = probe = {}
         _timeout_probe(m, probe, silence, poll_sdo=True)
@@ -410,7 +419,7 @@ def s_dynamic(m, log, args):
 @step("alarm-reset", "B14: alarm_reset() and read the monitor alarm word before and after.")
 def s_alarm_reset(m, log, args):
     log["before"] = m.read_monitor()["Data02"].value
-    m.alarm_reset()
+    m.alarm_reset(confirm=True)
     time.sleep(0.2)
     log["after"] = m.read_monitor()["Data02"].value
 
@@ -492,6 +501,7 @@ def s_preop_mit(m, log, args):
             if status:  # Data01: 7 enabled, 6 disabled (timeout-poll, bench 2026-10-05)
                 log[name + "_status"] = m.read_monitor()["Data01"].value
         log["alarm"] = m.read_monitor()["Data02"].value
+        _verify_stopped(m, log)
     finally:
         restore = log["restore"] = {}
         start_command = {
@@ -520,6 +530,8 @@ def s_reset_node(m, log, args):
     seen = _reset_node(m, args.controller)
     log["heartbeats_after_reset"] = seen
     log["boot_up_seen"] = any(state == 0x00 for state, _ in seen)
+    if not log["boot_up_seen"]:
+        raise RuntimeError("no boot-up message (00h) within 5 s after NMT reset node")
 
 
 def _reset_node(m, controller):
@@ -570,6 +582,17 @@ def s_mode_set(m, log, args):
     if after["ram"] != args.mode or mon["alarm"] != 0:
         print(f"WARNING: 01-11 {after}, monitor {mon}. Run reset-node to reload MIT from EEP.")
         raise RuntimeError(f"mode-set did not end clean: 01-11 {after}, monitor {mon}")
+    if args.mode == 1:
+        print("NOTE: mode 1 was never observed on the bench; Data01 cannot show whether it took effect.")
+    expected = EFFECTIVE_STATUS.get(args.mode, (4, SERVO_OFF))  # bench: 0 -> 0, 2 -> 7, 5 -> 6
+    if mon["status"] not in expected:
+        print(f"WARNING: Data01 = {mon['status']} after Configure, expected {expected}. Run reset-node.")
+        raise RuntimeError(f"mode {args.mode} not shown in effect: monitor {mon}")
+    if mon["status"] not in (4, SERVO_OFF):
+        print(
+            f"NOTE: Data01 = {mon['status']} (bench value for mode {args.mode}); whether it holds torque is UNKNOWN. "
+            "Send Multi-Drive FREE (multidrive-jog ends with it) or run reset-node before leaving the bench."
+        )
 
 
 def _monitor(m):
@@ -581,6 +604,25 @@ def _monitor(m):
         "target_rpm": mon["Data04"].value,
         "speed_rpm": mon["Data05"].value,
     }
+
+
+# Data01 once RAM 01-11 had taken effect through Configure (bench 2026-10-05, rounds 2-3): mode 0 reads 0,
+# mode 2 reads 7 (4 after FREE). MIT and CiA 402 at rest read 6, so a RAM value that never took effect is
+# refused. Mode 1 was not observed: refused. Not covered: RAM 2 without Configure while MIT is enabled (7).
+EFFECTIVE_STATUS = {0: (0,), 2: (4, 7)}
+
+
+def _require_mode(m, log, modes, why):
+    """RAM 01-11 must be one of `modes` and Data01 must show that it is in effect."""
+    mode = log["control_mode"] = m.read_raw("01-11", "ram")
+    if mode not in modes:
+        raise Refused(f"01-11 = {mode}: {why}")
+    log["monitor_before"] = mon = _monitor(m)
+    if mon["alarm"] != 0 or mon["status"] not in EFFECTIVE_STATUS.get(mode, ()):
+        raise Refused(
+            f"Data01 = {mon['status']}, alarm {mon['alarm']}: 01-11 = {mode} not shown in effect "
+            "(RAM 01-11 needs Configure: run mode-set)"
+        )
 
 
 def _tpdo_count(m, number, seconds):
@@ -601,10 +643,7 @@ def s_pdo_echo(m, log, args):
     from dexmart.multidrive import MULTI_DRIVE_MAPPING
 
     controller = args.controller
-    mode = m.read_raw("01-11", "ram")
-    log["control_mode"] = mode
-    if mode not in (0, 1, 2):
-        raise Refused(f"01-11 = {mode}: the MultiCMD PDO mapping applies to modes 0/1/2 only (§16)")
+    _require_mode(m, log, (0, 1, 2), "the MultiCMD PDO mapping applies to modes 0/1/2 only (§16)")
     log["rpdo1"] = m.read_pdo("rpdo", 1)
     log["tpdo1"] = m.read_pdo("tpdo", 1)
     if log["rpdo1"].mapping != MULTI_DRIVE_MAPPING:
@@ -618,19 +657,21 @@ def s_pdo_echo(m, log, args):
         log["note"] = "TPDO1 runs periodically: this frame cannot be told apart from an echo"
 
 
+JOG_RPM = 60
+
+
 @step(
     "multidrive-jog",
-    "D (needs RAM 01-11 = 2; motor turns): NMT start, NULL, SVON (refused to jog unless Data01 leaves "
-    "Servo Off), JG +60 then -60 r/min 1 s each with speed readings, ISTOP, FREE until servo-off. The drive "
-    "stays operational.",
+    "D (needs RAM 01-11 = 2; motor turns): NMT start, NULL, FREE (needs Data01 4), SVON (needs Data01 7), "
+    "JG +60 then -60 r/min 1 s each with speed readings, ISTOP, FREE until servo-off. The drive stays "
+    "operational.",
 )
 def s_multidrive_jog(m, log, args):
     controller = args.controller
-    mode = m.read_raw("01-11", "ram")
-    log["control_mode"] = mode
-    if mode != 2:  # §15.1 conditions say position mode; mode 0 echoed JG but did not turn (bench 2026-10-05)
-        raise Refused(f"01-11 = {mode}: Multi-Drive JG on an encoder motor needs 2 (§10.3, §15.1)")
+    # §15.1 conditions say position mode; mode 0 echoed JG but did not turn (bench 2026-10-05)
+    _require_mode(m, log, (2,), "Multi-Drive JG on an encoder motor needs 2 (§10.3, §15.1)")
     md = m.multidrive()
+    md.set_speed_limit(JOG_RPM)  # the step's own fixed speed
     log["rpdo"] = md.prepare()
     log["echoes"] = echoes = []
     log["speeds"] = speeds = []
@@ -648,12 +689,18 @@ def s_multidrive_jog(m, log, args):
 
     try:
         run("null", lambda: md.null())
+        # Mode 2 already reads 7 after Configure, so free first (bench: Data01 4) to see SVON change it to 7.
+        run("free_before_svon", lambda: md.free())
+        time.sleep(0.3)
+        log["before_svon"] = mon = _monitor(m)
+        if mon["alarm"] != 0 or mon["status"] != 4:
+            raise Refused(f"FREE did not read 4 (Freeing), no SVON sent: {mon}")
         run("svon", lambda: md.svon(confirm=True))
         time.sleep(0.3)
         log["after_svon"] = mon = _monitor(m)
-        if mon["alarm"] != 0 or mon["status"] not in (0, 1, 2, 7):  # Stop/Starting/Running/Moving
-            raise Refused(f"SVON did not take effect, no jog sent: {mon}")
-        for rpm in (60, -60):
+        if mon["alarm"] != 0 or mon["status"] != 7:  # servo on in mode 2 reads 7 (bench 2026-10-05)
+            raise Refused(f"SVON did not take effect (Data01 4 -> 7), no jog sent: {mon}")
+        for rpm in (JOG_RPM, -JOG_RPM):
             run(f"jog{rpm:+d}", lambda rpm=rpm: md.jog(rpm, confirm=True))
             for _ in range(2):
                 time.sleep(0.5)
@@ -694,15 +741,18 @@ def s_multidrive_jog(m, log, args):
 @step(
     "cia402-velocity",
     "E (needs RAM 01-11 = 5; motor turns): PV mode, refuse unless 6061h = 3 and 60FFh = 0, enable, +v then -v "
-    "for 1 s each (--velocity, drive units) with 6064h and RPM readings, 0, disable voltage.",
+    "for 1 s each (--velocity, capped by --max-velocity, drive units) with 6064h and RPM readings, 0, disable "
+    "voltage.",
 )
 def s_cia402_velocity(m, log, args):
-    if args.velocity is None:
+    if args.velocity is None or args.max_velocity is None:
         raise Refused(
-            "pass --velocity explicitly: PV units depend on the factor group (6096h), not known yet"
+            "pass --velocity and --max-velocity explicitly: drive units (inc/s on the bench PJI106, ~333 per rpm)"
         )
+    if abs(args.velocity) > args.max_velocity:
+        raise Refused(f"|--velocity| {abs(args.velocity)} exceeds --max-velocity {args.max_velocity}")
     c = m.cia402()
-    c.set_velocity_limit(abs(args.velocity))
+    c.set_velocity_limit(args.max_velocity)
     log["state_before"] = c.prepare()
     log["factors"] = c.read_factors()
     c.set_mode(3, confirm=True)
@@ -744,9 +794,9 @@ def s_cia402_velocity(m, log, args):
             log["state_after"] = f"{type(exc).__name__}: {exc}"
     if stop_error is not None:  # the steps passed but the drive may still be energized
         raise RuntimeError("disable voltage failed after the velocity steps") from stop_error
-    if log["state_after"] == "operation_enabled":
-        print("WARNING: still operation_enabled after disable voltage. Cut power if the motor holds.")
-        raise RuntimeError("drive still operation_enabled after disable voltage")
+    if log["state_after"] != "switch_on_disabled" or c.enabled:  # bench: switch_on_disabled both times
+        print(f"WARNING: {log['state_after']} after disable voltage. Cut power if the motor holds.")
+        raise RuntimeError(f"drive not switch_on_disabled after disable voltage: {log['state_after']}")
 
 
 def _current_state(m):
@@ -786,10 +836,18 @@ def main(argv=None) -> int:
     ap.add_argument(
         "--velocity", type=int, default=None, help="cia402-velocity only: PV target in drive units"
     )
+    ap.add_argument(
+        "--max-velocity",
+        type=int,
+        default=None,
+        help="cia402-velocity only, required: cap for |--velocity| in drive units (no default)",
+    )
     ap.add_argument("--out", type=Path, default=Path(__file__).resolve().parents[1] / "bench_evidence")
     ap.add_argument("--mock", action="store_true", help="rehearse against the in-process mock drive")
-    ap.add_argument("--yes", action="store_true", help="skip the YES prompt (rehearsal only)")
+    ap.add_argument("--yes", action="store_true", help="skip the YES prompt; only with --mock")
     args = ap.parse_args(argv)
+    if args.yes and not args.mock:
+        ap.error("--yes is accepted only with --mock: on hardware every step asks for YES")
     fn, summary = STEPS[args.step]
 
     print(f"step {args.step}: {summary}")
@@ -798,29 +856,29 @@ def main(argv=None) -> int:
         print("cancelled; nothing sent")
         return 2
 
-    if args.mock:
-        from dexmart import MockDrive, ModelSpec
-
-        drive = MockDrive(args.node)
-        controller = Controller.mock(drive)
-        model = ModelSpec(name="MOCK", peak_torque_nm=10.0, verified_firmware=(drive.strings[0x100A],))
-    else:
-        controller = Controller.socketcan(args.channel)
-        model = args.model
     log: dict = {
         "step": args.step,
         "node": args.node,
         "started": datetime.now().isoformat(timespec="seconds"),
     }
-    with controller:
-        m = controller.add_motor(args.node, model, watchdog=args.watchdog)
-        args.controller = controller
-        log["identity"] = asdict(m.identity)
-        try:
+    try:  # evidence is written also for Ctrl-C and failures before the step (connect, identity)
+        if args.mock:
+            from dexmart import MockDrive, ModelSpec
+
+            drive = MockDrive(args.node)
+            controller = Controller.mock(drive)
+            model = ModelSpec(name="MOCK", peak_torque_nm=10.0, verified_firmware=(drive.strings[0x100A],))
+        else:
+            controller = Controller.socketcan(args.channel)
+            model = args.model
+        with controller:  # close() sends FD before the error is recorded
+            m = controller.add_motor(args.node, model, watchdog=args.watchdog)
+            args.controller = controller
+            log["identity"] = asdict(m.identity)
             fn(m, log, args)
             log["result"] = "completed"
-        except Exception as exc:
-            log["result"] = f"{type(exc).__name__}: {exc}"
+    except (Exception, KeyboardInterrupt) as exc:
+        log["result"] = f"{type(exc).__name__}: {exc}"
     args.out.mkdir(parents=True, exist_ok=True)
     path = (
         args.out

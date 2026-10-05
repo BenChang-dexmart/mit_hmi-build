@@ -28,12 +28,22 @@ def _read(name: str) -> dict:
     return json.loads(files("dexmart").joinpath("data", name).read_text(encoding="utf-8"))
 
 
+def _entries(name: str, key: str, build) -> list:
+    """Build every entry of data/<name>; a malformed file raises ConfigError, not KeyError/TypeError."""
+    try:
+        return [build(entry) for entry in _read(name)[key]]
+    except ConfigError:
+        raise
+    except (ValueError, TypeError, KeyError, AttributeError) as exc:
+        raise ConfigError(f"data/{name}: malformed entry: {type(exc).__name__}: {exc}") from None
+
+
+def _model(entry: dict) -> ModelSpec:
+    return ModelSpec(**{k: tuple(v) if isinstance(v, list) else v for k, v in entry.items()})
+
+
 def load_models() -> dict[str, ModelSpec]:
-    models = {}
-    for entry in _read("models.json")["models"]:
-        entry = {k: tuple(v) if isinstance(v, list) else v for k, v in entry.items()}
-        models[entry["name"]] = ModelSpec(**entry)
-    return models
+    return {m.name: m for m in _entries("models.json", "models", _model)}
 
 
 def get_model(name: str) -> ModelSpec:
@@ -43,11 +53,12 @@ def get_model(name: str) -> ModelSpec:
     return models[name]
 
 
+def _param(entry: dict) -> ParamSpec:
+    ParamId.parse(entry["id"])  # reject ids without a CAN mapping
+    if "enum" in entry:
+        entry["enum"] = {int(k): v for k, v in entry["enum"].items()}
+    return ParamSpec(**entry)
+
+
 def load_params() -> dict[str, ParamSpec]:
-    params = {}
-    for entry in _read("params.json")["params"]:
-        ParamId.parse(entry["id"])  # reject ids without a CAN mapping
-        if "enum" in entry:
-            entry["enum"] = {int(k): v for k, v in entry["enum"].items()}
-        params[entry["id"]] = ParamSpec(**entry)
-    return params
+    return {p.id: p for p in _entries("params.json", "params", _param)}

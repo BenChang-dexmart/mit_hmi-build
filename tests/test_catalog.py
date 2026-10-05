@@ -24,11 +24,11 @@ def test_reserved_mit_rows_use_overlay_range(oms2):
     assert e.to_raw(3.3) == 33 and e.to_value(0) == 12.5
 
 
-def test_reserved_row_without_overlay_accepts_only_zero(oms2):
-    pid = next(p for p, e in oms2.items() if e.description == "保留" and e.raw_max == 0)
-    assert oms2[pid].check_raw(0) == 0
-    with pytest.raises(ConfigError, match="outside 0..0"):
-        oms2[pid].check_raw(1)
+def test_reserved_row_without_overlay_defers_to_the_drive_range(oms2):
+    e = oms2["06-27"]  # file: reserved 0..0; PJI106 drive: 50, Max 99
+    assert (e.raw_min, e.raw_max, e.check_drive_range) == (0, 65535, True)
+    assert e.check_raw(50) == 50 and "drive's own Max/Min" in e.note
+    assert not oms2["09-19"].check_drive_range  # rows with a real file range keep it
 
 
 def test_file_ranges_apply(oms2):

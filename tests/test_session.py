@@ -148,3 +148,15 @@ def test_transport_close_error_does_not_escape():
     session.close()  # logged, not raised: it would mask the caller's own exception
     with pytest.raises(SessionClosedError):
         session.send(Frame(6, bytes(8)))
+
+
+def test_gated_exchange_is_refused_after_stop_control(setup):
+    session, transport, _ = setup
+    assert not session.control_stopped
+    session.stop_control()
+    assert session.control_stopped
+    n = len(transport.sent)
+    with pytest.raises(SessionClosedError, match="closing"):
+        session.sdo_exchange(6, READ_PMAX, gated=True)
+    assert len(transport.sent) == n
+    assert session.sdo_exchange(6, READ_PMAX)[:4] == bytes.fromhex("4B 43 30 17")  # reads still work

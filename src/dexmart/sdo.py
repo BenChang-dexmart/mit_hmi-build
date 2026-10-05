@@ -19,6 +19,8 @@ ABORT_CODES = {  # §4.4
     0x06010001: "Attempt to read a write only object.",
     0x06010002: "Attempt to write a read only object.",
     0x06020000: "Object does not exist in the object dictionary.",
+    0x06040041: "Object cannot be mapped to the PDO.",
+    0x06040042: "The number and length of the objects to be mapped would exceed PDO length.",
     0x06040043: "General parameter incompatibility reason.",
     0x06040047: "General internal incompatibility in the device.",
     0x06060000: "Access failed due to an hardware error.",
@@ -40,6 +42,10 @@ ABORT_CODES = {  # §4.4
 }
 
 Exchange = Callable[[int, bytes], bytes]
+
+
+class _ToggleError(SdoProtocolError):
+    """Segment toggle bit not alternated; the client abort then carries 05030000h."""
 
 
 def _mux(index: int, sub: int) -> bytes:
@@ -95,8 +101,13 @@ class SdoClient:
         if len(reply) != 8:
             raise SdoProtocolError(f"node {self.node}: SDO reply length {len(reply)}")
         if reply[0] >> 5 == 4:
-            # Abort. The mux is not compared: the v8 §4.4 example answers 3000h:21h with 3200h:21h.
             code = struct.unpack_from("<I", reply, 4)[0]
+            if reply[1:4] != _mux(index, sub):
+                # Real aborts echo the request mux (bench candump 2026-10-05; the v8 §4.4 example does not).
+                # A late or foreign abort must not pass for "refused", since the write may have happened.
+                raise SdoProtocolError(
+                    f"node {self.node}: SDO abort 0x{code:08X} is for another object ({reply[1:4].hex(' ')})"
+                )
             raise SdoAbortError(self.node, index, sub, code, ABORT_CODES.get(code, "unknown abort code"))
         return reply
 
@@ -136,7 +147,7 @@ class SdoClient:
             0x05040000  # SDO protocol timed out
             if isinstance(exc, SdoTimeoutError)
             else 0x05030000  # toggle bit not alternated
-            if "toggle" in str(exc)
+            if isinstance(exc, _ToggleError)
             else 0x08000000  # general error
         )
         try:
@@ -151,7 +162,7 @@ class SdoClient:
             if seg[0] >> 5 != 0:
                 raise SdoProtocolError(f"node {self.node}: unexpected SDO command byte 0x{seg[0]:02X}")
             if (seg[0] >> 4) & 1 != toggle:
-                raise SdoProtocolError(f"node {self.node}: segment toggle bit not alternated")
+                raise _ToggleError(f"node {self.node}: segment toggle bit not alternated")
             data += seg[1 : 8 - ((seg[0] >> 1) & 0x7)]
             if len(data) > MAX_UPLOAD:
                 raise SdoProtocolError(f"node {self.node}: upload exceeds {MAX_UPLOAD} bytes")

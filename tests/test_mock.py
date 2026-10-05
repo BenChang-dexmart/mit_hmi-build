@@ -143,3 +143,50 @@ def test_mock_sync_sends_synchronous_tpdos():
     drive.handle(Frame(0x000, bytes([0x01, 6])))
     frames = drive.handle(Frame(0x080, b""))
     assert [f.can_id for f in frames] == [0x386]
+
+
+def test_mock_data01_follows_01_11_applied_by_configure():
+    drive = MockDrive(6)
+    c = client(drive)
+    assert c.read_u16(0x3046, 1) == 6  # MIT mode at power-on: Servo Off
+    c.write_u16(0x303D, 11, 0)  # RAM 01-11 = 0: Apply C, no effect yet
+    assert c.read_u16(0x3046, 1) == 6
+    c.write_u16(0x300A, 0, 0x0027)  # Configure (bench round 2: 6 -> 0)
+    assert drive.mode == 0 and c.read_u16(0x3046, 1) == 0
+    c.write_u16(0x303D, 11, 2)
+    c.write_u16(0x300A, 0, 0x0027)  # bench round 3: 7
+    assert c.read_u16(0x3046, 1) == 7
+    drive.handle(Frame(0x000, bytes([0x81, 6])))  # reset node reloads EEP 01-11 = 6
+    assert drive.mode == 6 and c.read_u16(0x3046, 1) == 6
+
+
+def test_mock_multidrive_echo_carries_the_state_before_the_command():
+    drive = MockDrive(6)
+    drive.handle(Frame(0x000, bytes([0x01, 6])))
+    (echo,) = drive.handle(Frame(0x206, bytes([10, 0, 0, 60, 0])))  # JG +60 (bench: 206#0A00003C00)
+    assert echo.data[2:4] == b"\x00\x00" and drive.od[(0x3046, 5)] == 60
+    (echo,) = drive.handle(Frame(0x206, bytes([0, 0, 0, 0, 0])))  # ISTOP echoes the jog speed
+    assert echo.data[2:4] == b"\x3c\x00"  # Data05 (3046h:05h), bytes 2-3 of TPDO1
+
+
+def test_mock_can_timeout_needs_configure_trips_and_only_reset_node_clears():
+    drive = MockDrive(6)
+    c = client(drive)
+    drive.handle(Frame(6, mit.ENTER_MOTOR_MODE))  # the bench trips were all while enabled
+    c.write_u16(0x3041, 23, 500)  # RAM 05-23 = 500 ms, Apply C
+    t0 = drive._last_frame
+    assert drive.tick(t0 + 1.0) == []  # not applied without Configure (bench timeout-chain)
+    c.write_u16(0x300A, 0, 0x0027)
+    t0 = drive._last_frame
+    drive.handle(Frame(0x606, bytes.fromhex("40 46 30 01 00 00 00 00")), now=t0 + 0.4)  # SDO resets the timer
+    assert drive.tick(t0 + 0.8) == []
+    (emcy,) = drive.tick(t0 + 0.91)
+    assert emcy.can_id == 0x86 and emcy.data == bytes.fromhex("0081100000001500")  # bench capture
+    assert drive.tick(t0 + 2.0) == []  # latched: one EMCY
+    assert (drive.od[(0x3046, 1)], drive.od[(0x3046, 2)]) == (5, 21)
+    (fb,) = drive.handle(Frame(6, mit.EXIT_MOTOR_MODE), now=t0 + 2.0)
+    assert fb.data[0] == 0xD6  # MIT error 0xD in the high nibble (bench: 06 -> D6)
+    c.write_u16(0x300A, 0, 0x0000)  # Alarm Reset does not clear it
+    assert drive.error_code == 0xD and drive.od[(0x3046, 2)] == 21
+    drive.handle(Frame(0x000, bytes([0x81, 6])))
+    assert (drive.error_code, drive.od[(0x3046, 2)], drive.timed_out) == (0, 0, False)

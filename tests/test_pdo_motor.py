@@ -1,6 +1,6 @@
 import pytest
 
-from dexmart import pdo
+from dexmart import cia402, pdo
 from dexmart.errors import ConfigError, SafetyError, StaleStateError
 from dexmart.frame import Frame
 
@@ -169,3 +169,133 @@ def test_non_default_cob_id_mapping_is_not_used(rig):
     assert config.cob_id == 0x306 and config.mapping is not None
     with pytest.raises(SafetyError, match="mapping unknown"):
         motor.send_rpdo(1, [99, 0, 0], confirm=True)
+
+
+def test_configure_drops_cached_pdo_mappings(rig):
+    controller, motor, drive = rig
+    motor.read_pdo("rpdo", 1)
+    motor.configure(confirm=True)  # whether Configure rebuilds the mappings is UNKNOWN
+    with pytest.raises(SafetyError, match="mapping unknown"):
+        motor.send_rpdo(1, [99, 0, 0], confirm=True)
+
+
+def test_tpdo_decodes_signed_cia402_objects(rig):
+    controller, motor, drive = rig
+    motor.set_pdo_mapping("tpdo", 2, [pdo.MapEntry(0x6064, 0, 32)], confirm=True)
+    controller.transport.inject_rx(Frame(0x286, bytes.fromhex("ff ff ff ff")))
+    assert motor.wait_tpdo(2, 1.0).values[(0x6064, 0)] == -1
+
+
+def test_rpdo_with_cia402_commands_needs_cia402_prepare(rig):
+    controller, motor, drive = rig
+    drive.ram[(1, 11)] = 5
+    entries = [pdo.MapEntry(0x6040, 0, 16), pdo.MapEntry(0x60FF, 0, 32)]
+    motor.set_pdo_mapping("rpdo", 2, entries, confirm=True)
+    with pytest.raises(SafetyError, match="cia402"):
+        motor.send_rpdo(2, [0x0F, 100], confirm=True)
+    motor.cia402().prepare()
+    motor.send_rpdo(2, [0x0F, 100], confirm=True)
+    controller.close()
+    assert drive.controlwords[-1] == 0  # close() sent disable voltage
+
+
+def test_rpdo_with_cia402_commands_refused_after_a_stop(rig):
+    controller, motor, drive = rig
+    drive.ram[(1, 11)] = 5
+    motor.set_pdo_mapping("rpdo", 2, [pdo.MapEntry(0x6040, 0, 16)], confirm=True)
+    cia = motor.cia402()
+    cia.prepare()
+    cia.quick_stop()
+    with pytest.raises(SafetyError, match="after a stop"):
+        motor.send_rpdo(2, [0x0F], confirm=True)  # 0x0F would re-enable from quick stop (transition 16)
+
+
+def test_unreadable_cob_id_does_not_cache_the_mapping(rig):
+    controller, motor, drive = rig
+    motor.driver
+    drive.inject = "sdo_abort"  # the first SDO of read_pdo is the COB-ID (1400h:01h)
+    cfg = motor.read_pdo("rpdo", 1)
+    assert cfg.cob_id is None and cfg.mapping is not None
+    with pytest.raises(SafetyError, match="mapping unknown"):
+        motor.send_rpdo(1, [99, 0, 0], confirm=True)
+
+
+def test_stop_landing_during_a_cia402_rpdo_is_resent(rig):
+    controller, motor, drive = rig
+    drive.ram[(1, 11)] = 5
+    motor.set_pdo_mapping("rpdo", 2, [pdo.MapEntry(0x6040, 0, 16)], confirm=True)
+    controller.nmt_start(6, confirm=True)
+    cia = motor.cia402()
+    cia.prepare()
+    real = motor._register_stop
+
+    def register(action):  # after send_rpdo's stop check, before its send: another thread's quick stop
+        cia.quick_stop()
+        real(action)
+
+    motor._register_stop = register
+    motor.send_rpdo(2, [0x0F], confirm=True)
+    motor._register_stop = real
+    assert controller.transport.sent[-1].data[:5] == bytes([0x2B, 0x40, 0x60, 0x00, 0x02])  # quick stop again
+
+
+def test_halt_racing_an_rpdo_is_not_resent_as_0x10f_from_a_lower_state(rig):
+    controller, motor, drive = rig
+    drive.ram[(1, 11)] = 5
+    motor.set_pdo_mapping("rpdo", 2, [pdo.MapEntry(0x6040, 0, 16)], confirm=True)
+    controller.nmt_start(6, confirm=True)
+    cia = motor.cia402()
+    cia.prepare()
+    cia.set_mode(cia402.PROFILE_VELOCITY, confirm=True)
+    cia.enable_operation(confirm=True)
+    drive.on_rpdo = lambda n, values: drive._cia402_write(0x6040, values[(0x6040, 0)])  # mock: apply it
+    real = motor._register_stop
+
+    def register(action):  # another thread's halt lands after the check; the RPDO then switches off (0x07)
+        cia.halt()
+        real(action)
+
+    motor._register_stop = register
+    motor.send_rpdo(2, [0x07], confirm=True)
+    motor._register_stop = real
+    assert cia.state() != "operation_enabled"  # resent as quick stop, not 0x10F (transition 4)
+    assert drive.controlwords[-1] == cia402.QUICK_STOP
+
+
+def test_disable_operation_racing_an_rpdo_is_resent_without_trusting_a_stale_state(rig):
+    controller, motor, drive = rig
+    drive.ram[(1, 11)] = 5
+    motor.set_pdo_mapping("rpdo", 2, [pdo.MapEntry(0x6040, 0, 16)], confirm=True)
+    controller.nmt_start(6, confirm=True)
+    cia = motor.cia402()
+    cia.prepare()
+    cia.set_mode(cia402.PROFILE_VELOCITY, confirm=True)
+    cia.enable_operation(confirm=True)
+    drive.on_rpdo = lambda n, values: drive._cia402_write(0x6040, values[(0x6040, 0)])  # mock: apply it
+    real = motor._register_stop
+
+    def register(action):  # another thread's 0x07 lands first; the RPDO 0x0F then re-enables (transition 4)
+        cia.disable_operation()
+        cia.state = lambda: "switched_on"  # 6041h has not caught up with the RPDO yet
+        real(action)
+
+    motor._register_stop = register
+    motor.send_rpdo(2, [0x0F], confirm=True)
+    motor._register_stop = real
+    del cia.state
+    assert drive.controlwords[-1] == cia402.QUICK_STOP
+    assert cia.state() != "operation_enabled"
+
+
+def test_rpdo_after_stop_and_enable_sends_no_extra_stop(rig):
+    controller, motor, drive = rig
+    drive.ram[(1, 11)] = 5
+    motor.set_pdo_mapping("rpdo", 2, [pdo.MapEntry(0x6040, 0, 16)], confirm=True)
+    controller.nmt_start(6, confirm=True)
+    cia = motor.cia402()
+    cia.prepare()
+    cia.quick_stop()
+    cia.enable_operation(confirm=True)
+    before = len(controller.transport.sent)
+    motor.send_rpdo(2, [0x0F], confirm=True)
+    assert [f.can_id for f in controller.transport.sent[before:]] == [0x306]  # the RPDO only

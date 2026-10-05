@@ -96,10 +96,14 @@ def test_velocity_torque_and_wrong_mode(cia):
     c.enable_operation(confirm=True)
     with pytest.raises(SafetyError, match="mode"):
         c.set_velocity(100, confirm=True)  # mode is still 0
+    c.disable_voltage()
     c.set_mode(cia402.PROFILE_VELOCITY, confirm=True)
+    c.enable_operation(confirm=True)
     c.set_velocity(-100, confirm=True)
     assert c.velocity() == -100
+    c.disable_voltage()
     c.set_mode(cia402.PROFILE_TORQUE, confirm=True)
+    c.enable_operation(confirm=True)
     c.set_torque(-50, confirm=True)
     assert c.read_object(0x6071) == -50
 
@@ -117,7 +121,7 @@ def test_stops_bypass_write_gates_and_close_disables(cia):
     c.enable_operation(confirm=True)
     motor._write_blocked = True
     with pytest.raises(SafetyError, match="result unknown"):
-        c.set_mode(cia402.PROFILE_VELOCITY, confirm=True)
+        c.set_profile(acceleration=10, confirm=True)
     c.quick_stop()
     assert c.state() == "quick_stop_active" or c.state() == "switch_on_disabled"
     motor._write_blocked = False
@@ -381,14 +385,145 @@ def test_mode_write_or_configure_clears_prepared(cia):
     assert not c.prepared
     with pytest.raises(SafetyError, match="prepare"):
         c.set_mode(cia402.PROFILE_VELOCITY, confirm=True)
+    with pytest.raises(SafetyError, match="not applied"):
+        c.prepare()  # RAM 01-11 written but not applied yet (C2)
+    motor.configure(confirm=True)
     c.prepare()
     motor.configure(confirm=True)
     assert not c.prepared
 
 
-def test_shutdown_from_a_lower_state_sends_nothing(cia):
+def test_shutdown_from_a_lower_state_sends_disable_voltage(cia):
     controller, motor, drive, c = cia
-    before = list(drive.controlwords)
     c.shutdown()  # switch_on_disabled: 0x06 would advance to ready_to_switch_on
     c.disable_operation()
-    assert drive.controlwords == before and c.state() == "switch_on_disabled"
+    assert drive.controlwords[-2:] == [cia402.DISABLE_VOLTAGE] * 2 and c.state() == "switch_on_disabled"
+
+
+def test_stop_down_reading_a_stale_lower_state_after_an_enable_still_stops(cia):
+    controller, motor, drive, c = cia
+    c.set_mode(cia402.PROFILE_VELOCITY, confirm=True)
+    real = c._control
+
+    def control(word, what, *, motion=False):
+        real(word, what, motion=motion)
+        if word == cia402.ENABLE_OPERATION:  # after the write and its resend check: another thread's stop
+            c.state = lambda: "switched_on"  # 6041h has not caught up with the 0x0F
+            c.disable_operation()
+            del c.state
+
+    c._control = control
+    with pytest.raises(StaleStateError):  # the stop wins: operation enabled is never reached
+        c.enable_operation(confirm=True, timeout=0.2)
+    assert drive.controlwords[-1] == cia402.DISABLE_VOLTAGE and c.state() != "operation_enabled"
+
+
+def test_a_stop_racing_enable_operation_still_refuses_motion(cia):
+    controller, motor, drive, c = cia
+    c.set_mode(cia402.PROFILE_VELOCITY, confirm=True)
+    c.enable_operation(confirm=True)
+    real = c.state
+
+    def state():  # enable_operation() clears its stop record while halt() reads the state (R2)
+        with c._stop_lock:
+            c._stopped, c._last_stop, c._strong_stop = False, None, False
+        return real()
+
+    c.state = state
+    c.halt()
+    c.state = real
+    assert drive.controlwords[-1] == 0x10F
+    with pytest.raises(SafetyError, match="stop"):
+        c.set_velocity(10, confirm=True)
+
+
+def test_close_disables_voltage_after_a_stop_without_prepare(rig):
+    controller, motor, drive = rig
+    drive.ram[(1, 11)] = 5
+    c = motor.cia402()
+    c.quick_stop()
+    controller.close()
+    assert drive.controlwords[-1] == 0x00
+
+
+def test_switch_on_needs_confirm_and_marks_the_drive_for_close(cia):
+    controller, motor, drive, c = cia
+    drive.od[(0x6041, 0)] = 0x0221  # ready_to_switch_on
+    with pytest.raises(SafetyError, match="confirm"):
+        c.switch_on()
+    c.switch_on(confirm=True)
+    assert c.enabled and c.state() == "switched_on"
+    controller.close()
+    assert drive.controlwords[-1] == 0x00
+
+
+def test_stop_down_with_unreadable_state_disables_voltage(cia):
+    controller, motor, drive, c = cia
+
+    def broken():
+        raise StaleStateError("no reply")
+
+    c.state = broken
+    c.disable_operation()  # 0x07 could be transition 3 from ready_to_switch_on
+    assert drive.controlwords[-1] == 0x00
+
+
+def test_move_to_and_homing_check_the_drive_speed_against_the_limit(cia):
+    controller, motor, drive, c = cia
+    c.set_mode(cia402.PROFILE_POSITION, confirm=True)
+    c.enable_operation(confirm=True)
+    drive.od[(0x6081, 0)] = 1001  # profile velocity above the 1000 cap
+    with pytest.raises(SafetyError, match="6081h"):
+        c.move_to(10, confirm=True)
+    c.disable_voltage()
+    c.set_mode(cia402.HOMING, confirm=True)
+    c.enable_operation(confirm=True)
+    drive.od[(0x6099, 2)] = 1001
+    with pytest.raises(SafetyError, match="6099h:02h"):
+        c.start_homing(confirm=True)
+    assert 0x1F not in drive.controlwords  # homing start never sent
+
+
+def test_enable_zeroes_an_old_target_and_set_mode_refuses_while_operating(cia):
+    controller, motor, drive, c = cia
+    c.set_mode(cia402.PROFILE_VELOCITY, confirm=True)
+    drive.od[(0x60FF, 0)] = 500  # left over from an earlier session
+    c.enable_operation(confirm=True)
+    assert c.read_object(0x60FF) == 0
+    with pytest.raises(SafetyError, match="operation is enabled"):
+        c.set_mode(cia402.PROFILE_TORQUE, confirm=True)
+
+
+def test_stop_down_in_a_lower_state_still_stops_a_racing_enable(cia):
+    controller, motor, drive, c = cia
+    c.set_mode(cia402.PROFILE_VELOCITY, confirm=True)
+    real, fired = motor._download, []
+
+    def hooked(index, sub, value, what, size=2):
+        if index == 0x6040 and value == 0x0F and not fired:
+            fired.append(1)
+            c.disable_operation()  # another thread's stop reads switched_on: nothing to send yet
+        return real(index, sub, value, what, size=size)
+
+    motor._download = hooked
+    with pytest.raises(StaleStateError):  # the stop wins: enable_operation() never reaches operation enabled
+        c.enable_operation(confirm=True)
+    assert drive.controlwords[-1] == cia402.DISABLE_VOLTAGE and c.state() == "switch_on_disabled"
+
+
+def test_cyclic_modes_clear_old_targets_before_enable(cia):
+    controller, motor, drive, c = cia
+    c.set_mode(9, confirm=True)  # CSV
+    drive.od[(0x60FF, 0)] = 500
+    c.enable_operation(confirm=True)
+    assert c.read_object(0x60FF) == 0
+    c.disable_voltage()
+    c.set_mode(8, confirm=True)  # CSP
+    drive.od[(0x607A, 0)] = 123456
+    c.enable_operation(confirm=True)
+    assert c.read_object(0x607A) == c.position()
+    c.disable_voltage()
+    c.set_mode(10, confirm=True)  # CST
+    drive.od[(0x6071, 0)] = 300
+    c.enable_operation(confirm=True)
+    assert c.read_object(0x6071) == 0

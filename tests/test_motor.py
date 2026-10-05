@@ -215,7 +215,7 @@ def test_feedback_ignored_before_prepare_and_after_write(bench):
     drive.max.update(dict.fromkeys(((7, 23), (7, 24), (7, 25)), 0xFFFF))  # firmware with writable MIT ranges
     frame = Frame(0x16, mit.encode_feedback(6, 0, 1.0, 0, 0, 30, 31, mit.MitLimits()))
     transport.inject_rx(frame)
-    time.sleep(0.1)
+    motor.read_raw("01-11", "ram")  # its reply comes through the RX thread after the injected frame
     assert motor.state is None
     motor.prepare()
     transport.inject_rx(frame)  # positive control: after prepare() the same frame is decoded
@@ -223,7 +223,7 @@ def test_feedback_ignored_before_prepare_and_after_write(bench):
     assert decoded.pos == pytest.approx(1.0, abs=0.001)
     motor.write_param("07-23", 3.3, "ram")  # ranges changed; decoding must stop until prepare()
     transport.inject_rx(frame)
-    time.sleep(0.1)
+    motor.read_raw("01-11", "ram")  # RX thread has handled the frame by now
     assert motor.state.seq == decoded.seq  # the new frame was not decoded
 
 
@@ -254,7 +254,7 @@ def test_write_protocol_error_blocks_further_writes(bench, monkeypatch):
     def broken(index, sub, value):
         raise SdoProtocolError("late reply")
 
-    monkeypatch.setattr(motor._sdo, "write_u16", broken)
+    monkeypatch.setattr(motor._sdo_gated, "write_u16", broken)
     with pytest.raises(SdoProtocolError):
         motor.write_param("07-23", 3.3, "ram")
     with pytest.raises(SafetyError, match="result unknown"):
@@ -274,7 +274,7 @@ def test_prepare_cannot_interleave_with_write(bench, monkeypatch):
     motor, drive, *_ = bench
     drive.max.update(dict.fromkeys(((7, 23), (7, 24), (7, 25)), 0xFFFF))  # firmware with writable MIT ranges
     motor.prepare()
-    original = motor._sdo.write_u16
+    original = motor._sdo_gated.write_u16
     racer = threading.Thread(target=motor.prepare)
 
     def slow_write(index, sub, value):
@@ -282,16 +282,18 @@ def test_prepare_cannot_interleave_with_write(bench, monkeypatch):
         time.sleep(0.1)
         original(index, sub, value)
 
-    monkeypatch.setattr(motor._sdo, "write_u16", slow_write)
+    monkeypatch.setattr(motor._sdo_gated, "write_u16", slow_write)
     motor.write_param("07-25", 5.0, "ram")
     racer.join(2.0)
     assert motor.limits is not None and motor.limits.t_max == 5.0
 
 
-def test_reserved_row_accepts_only_zero(bench):
+def test_reserved_row_takes_the_drive_range(bench):
     motor, drive, transport, _ = bench
-    pid = next(p for p, e in motor.catalog.items() if e.description == "保留" and e.raw_max == 0)
-    with pytest.raises(ConfigError, match="outside 0..0"):
+    pid = next(p for p, e in motor.catalog.items() if e.description == "保留" and e.check_drive_range)
+    key = tuple(int(x) for x in pid.split("-"))
+    drive.max[key] = 0
+    with pytest.raises(ConfigError, match="drive's own range"):
         motor.write_raw(pid, 1, "ram")
     assert motor.write_raw(pid, 0, "ram") == 0
 
@@ -453,8 +455,8 @@ def test_disable_clears_the_trip_and_set_watchdog_rearms(bench):
     motor.disable()
     motor.send_mit(0.0, 0.0, 0.0, 0.0, 0.0)  # zero-gain while disabled is allowed again
     motor.disable()
+    motor.set_watchdog(2.0)  # longer window first: a slow machine must not trip between the two calls
     motor.enable()
-    motor.set_watchdog(2.0)  # re-arm with a longer window while armed
     time.sleep(0.25)
     assert drive.enabled and not motor.watchdog_tripped
     motor.disable()
@@ -465,3 +467,233 @@ def test_add_motor_passes_the_watchdog(rig):
     assert motor.watchdog == 0.1
     other = controller.add_motor(7, motor.model, watchdog=None)
     assert other.watchdog is None
+
+
+def test_disable_between_arm_and_fc_leaves_the_watchdog_armed(bench):
+    motor, drive, *_ = bench
+    motor.prepare()
+    real = motor._arm_watchdog
+
+    def arm_then_disable(**kw):
+        previous = real(**kw)
+        if kw.get("enabling"):
+            motor.disable()  # another thread's disable() lands after the arm, before the FC
+        return previous
+
+    motor._arm_watchdog = arm_then_disable
+    motor.enable()
+    time.sleep(0.3)
+    assert not drive.enabled and motor.watchdog_tripped
+
+
+def test_mode_write_needs_configure_before_prepare(bench):
+    motor, drive, *_ = bench
+    motor.write_raw("01-11", 6, "ram")
+    with pytest.raises(SafetyError, match="not applied"):
+        motor.prepare()
+    motor.configure(confirm=True)
+    assert motor.prepare() is not None
+
+
+def test_mode_write_reaching_prepare_midway_is_refused(bench):
+    import threading
+
+    motor, drive, *_ = bench
+    drive.ram[(1, 11)] = drive.eep[(1, 11)] = 5
+    cia = motor.cia402()
+    real_pending, result = motor._set_mode_pending, {}
+
+    def pending():  # a cia402 prepare() completes between the 01-11 invalidation and the pending flag
+        if not result:
+            t = threading.Thread(target=lambda: result.setdefault("r", _try(cia.prepare)))
+            t.start()
+            t.join()
+        real_pending()
+
+    motor._set_mode_pending = pending
+    motor.write_raw("01-11", 5, "ram")
+    assert not cia.prepared and motor._mode_pending
+
+
+def _try(fn):
+    try:
+        return fn()
+    except Exception as exc:
+        return exc
+
+
+def test_reset_communication_keeps_a_pending_mode_write(rig):
+    controller, motor, drive = rig
+    motor.write_raw("01-11", 6, "ram")
+    seq = motor._hb_seq
+    controller.nmt_reset_communication(6, confirm=True)
+    motor.wait_heartbeat(1.0, after_seq=seq)  # boot-up after reset communication
+    with pytest.raises(SafetyError, match="not applied"):
+        motor.prepare()
+    seq = motor._hb_seq
+    controller.nmt_reset_node(6, confirm=True)
+    motor.wait_heartbeat(1.0, after_seq=seq)
+    assert motor.prepare() is not None
+
+
+def test_configure_clears_prepared_before_the_download(bench):
+    motor, drive, *_ = bench
+    md = motor.multidrive()
+    md.prepared = True
+    owned = []
+
+    class Probe:  # records whether _invalidate_modes holds _cond while it clears prepared
+        def __setattr__(self, name, value):
+            owned.append(motor._cond._is_owned())
+
+    motor._cia402 = Probe()
+    seen = []
+    real = motor._download
+
+    def download(*args, **kwargs):
+        seen.append(md.prepared)
+        return real(*args, **kwargs)
+
+    motor._download = download
+    motor.configure(confirm=True)
+    assert seen == [False] and owned == [True]
+
+
+def test_failed_mit_send_does_not_feed_the_watchdog(bench):
+    from dexmart.errors import TransportError
+
+    motor, drive, transport, _ = bench
+    motor.set_watchdog(2.0)
+    motor.prepare()
+    motor.enable()
+    deadline = motor._wd_deadline
+    time.sleep(0.01)
+    transport.fail_send = True
+    with pytest.raises(TransportError):
+        motor.send_mit(0.0, 0.0, 0.0, 0.0, 0.0)
+    transport.fail_send = False
+    assert motor._wd_deadline == deadline
+    motor.disable()
+
+
+def test_enable_between_trip_and_first_fd_gets_no_fd(bench, monkeypatch):
+    import dexmart.motor as motor_module
+
+    motor, drive, *_ = bench
+    motor.prepare()
+
+    class Log:
+        def warning(self, msg, *args):
+            if "watchdog sends" in msg:  # the watchdog tripped and is about to send FD
+                motor.set_watchdog(None)
+                motor.enable()
+
+        def __getattr__(self, name):
+            return lambda *a, **k: None
+
+    monkeypatch.setattr(motor_module, "log", Log())
+    motor.enable()
+    time.sleep(0.3)
+    assert drive.enabled and _exits(drive) == 0
+
+
+def test_malformed_mit_feedback_is_counted_and_warned_once(bench, caplog):
+    motor, drive, transport, _ = bench
+    motor.prepare()
+    for _ in range(3):
+        transport.inject_rx(Frame(mit.feedback_id(6), bytes(3)))
+    transport.inject_rx(drive.heartbeat_frame())
+    motor.wait_heartbeat(1.0)
+    assert motor.malformed_frames == 3
+    assert sum("malformed" in r.getMessage() for r in caplog.records) == 1
+
+
+def test_frames_during_construction_are_safe(bench, verified_model):
+    _, _, _, session = bench
+
+    class Eager:  # delivers a boot-up as soon as the heartbeat handler is subscribed
+        def __getattr__(self, name):
+            return getattr(session, name)
+
+        def subscribe(self, can_id, handler):
+            session.subscribe(can_id, handler)
+            if can_id == 0x707:
+                handler(Frame(can_id, b"\x00"))
+
+    Motor(Eager(), 7, verified_model, load_params())
+
+
+def _gated_calls():
+    from dexmart import pdo
+
+    return [
+        lambda m: m.write_raw("09-17", 1, "ram"),
+        lambda m: m.write_many({"09-17": 1}, "ram"),
+        lambda m: m.configure(confirm=True),
+        lambda m: m.alarm_reset(confirm=True),
+        lambda m: m.clear_alarm_history(confirm=True),
+        lambda m: m.clear_com_error_history(confirm=True),
+        lambda m: m.write_net_io(1, confirm=True),
+        lambda m: m.clear_error_history(confirm=True),
+        lambda m: m.set_heartbeat_time(100, confirm=True),
+        lambda m: m.set_pdo_mapping("tpdo", 2, [pdo.MapEntry(0x3046, 1, 8)], confirm=True),
+        lambda m: m.set_tpdo_timing(2, 0xFF, confirm=True),
+        lambda m: m.send_rpdo(1, [99, 0, 0], confirm=True),
+    ]
+
+
+@pytest.mark.parametrize("call", _gated_calls())
+def test_unverified_firmware_refuses_every_gated_call(bench, call):
+    _, drive, transport, session = bench
+    motor = Motor(session, 6, replace(get_model("PJI106"), verified_firmware=()), load_params())
+    motor.read_pdo("rpdo", 1)  # so send_rpdo reaches its gate
+    n = len(transport.sent)
+    with pytest.raises(SafetyError, match="verified_firmware"):
+        call(motor)
+    assert [f for f in transport.sent[n:] if f.can_id == 0x606 and f.data[0] >> 5 == 1] == []  # no download
+    assert [f for f in transport.sent[n:] if f.can_id == 0x206] == []
+
+
+def test_page_select_write_waits_for_read_dynamic(bench, monkeypatch):
+    import dexmart.motor as motor_module
+
+    motor, drive, *_ = bench
+    pages = sorted(motor.driver.dynamic)
+    started, release = threading.Event(), threading.Event()
+    real = motor_module._monitor.read_items
+
+    def slow(sdo, items):
+        started.set()
+        release.wait(2.0)
+        return real(sdo, items)
+
+    monkeypatch.setattr(motor_module._monitor, "read_items", slow)
+    reader = threading.Thread(target=motor.read_dynamic, args=(pages[1],))
+    reader.start()
+    assert started.wait(2.0)
+    writer = threading.Thread(target=motor.write_raw, args=("09-17", pages[0], "ram"))
+    writer.start()
+    writer.join(0.2)
+    assert writer.is_alive()  # the page select waits until the page has been read
+    release.set()
+    reader.join(2.0)
+    writer.join(2.0)
+    assert drive.ram[(9, 17)] == pages[0]
+
+
+def test_boot_up_before_reset_communication_returns_keeps_the_pending_write(rig):
+    controller, motor, drive = rig
+    motor.write_raw("01-11", 6, "ram")
+    real = controller.transport.send
+
+    def send(frame):
+        real(frame)
+        if frame.can_id == 0:
+            time.sleep(0.05)  # the RX thread handles the boot-up before nmt() continues
+
+    controller.transport.send = send
+    seq = motor._hb_seq
+    controller.nmt_reset_communication(6, confirm=True)
+    motor.wait_heartbeat(1.0, after_seq=seq)
+    with pytest.raises(SafetyError, match="not applied"):
+        motor.prepare()

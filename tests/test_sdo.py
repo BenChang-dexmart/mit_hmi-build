@@ -74,13 +74,19 @@ def test_write_u16_rejects_out_of_range_before_sending():
         sdo.SdoClient(Script(), 6).write_u16(0x3043, 0x17, 0x10000)
 
 
-def test_abort_is_reported_even_when_mux_differs():
-    # v8 §4.4 example: request 3000h:21h, abort reply mux shows 3200h:21h
-    ex = Script(("40 00 30 21 00 00 00 00", "80 00 32 21 00 00 02 06"))
-    with pytest.raises(SdoAbortError) as info:
-        sdo.SdoClient(ex, 6).upload(0x3000, 0x21)
-    assert info.value.code == 0x06020000
-    assert "does not exist" in str(info.value)
+def test_abort_for_another_object_is_a_protocol_error():
+    # v8 §4.4 example (3000h:21h answered as 3200h:21h); real aborts echo the request mux. A foreign or
+    # late abort must not pass for "refused": SdoProtocolError blocks further writes.
+    ex = Script(("2B 00 30 21 01 00 00 00", "80 00 32 21 00 00 02 06"))
+    with pytest.raises(SdoProtocolError, match="another object"):
+        sdo.SdoClient(ex, 6).write_u16(0x3000, 0x21, 1)
+
+
+def test_abort_with_matching_mux_and_pdo_codes():
+    ex = Script(("40 00 16 01 00 00 00 00", "80 00 16 01 41 00 04 06"))
+    with pytest.raises(SdoAbortError, match="cannot be mapped") as info:
+        sdo.SdoClient(ex, 6).upload(0x1600, 1)
+    assert info.value.code == 0x06040041
 
 
 def test_reply_for_another_object_is_rejected():

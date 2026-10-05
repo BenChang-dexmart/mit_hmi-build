@@ -7,6 +7,21 @@ dynamic page select takes effect (at once), and TPDO event timers (none: the ben
 TPDO1 in modes 0 and 2 although 1800h:05h was 10 ms). The mock powers on in pre-operational, but the bench
 drive boots straight into operational; with the CiA 301 rule below (mapping edits refused in Operational,
 drive: UNKNOWN) a real drive may refuse mapping edits after power-on. See docs/ACCEPTANCE.md.
+
+Apply-C parameters (01-11, 05-23) take effect at Configure or power-on, not on the RAM write (bench).
+Data01 follows the effective 01-11: 0 -> 0 (Stop), 2 -> 7 (Moving), anything else -> 6 (Servo Off); set
+when the mode changes (bench: mode 0 and 2 after Configure; mode 5 showed 6, other modes UNKNOWN). The
+Multi-Drive TPDO echo carries the state from before the command is processed (bench round 3).
+
+CAN timeout (05-23 > 0 and applied, MIT enabled): `tick()` latches it once 05-23 ms pass without a frame
+addressed to this node (MIT, SDO, NMT, RPDO): EMCY 8100h with M1 alarm 21, Data01 5 (Fault), Data02 21, MIT
+error 0xD. Alarm Reset (300Ah or ALM-RST) does not clear it; NMT reset node and power_cycle() do.
+MockTransport.recv ticks every drive; serve() (vcan) ticks only when a frame arrives. The bench drive
+tripped only while enabled; whether the timer runs while MIT is disabled is UNKNOWN (here it does not).
+
+Known differences from the bench drive: Multi-Drive JG turns the mock in any mode (the bench drive ignored
+it in mode 0); reset node does not reset the CiA 402 objects (6041h, 6061h, ...); FD/FC set Data01 6/7 in
+every mode (bench: mode 6 only); the CiA 402 state machine runs in any 01-11 mode.
 """
 
 import queue
@@ -60,7 +75,6 @@ class MockDrive:
         self.min = {key: 0 for key in self.eep}
         self.dynamic_pages: dict[int, list[int]] = {}
         self.od = {(index, sub): 0 for index in _DATA_OBJECTS for sub in range(1, 33)}
-        self.od[(0x3046, 1)] = 6  # Data01 Servo Off at power-on (bench 2026-10-05)
         self.od[(_NET_IO_X, 0)] = 0
         self.od[(_NET_IO_Y, 0)] = 0
         self.maintenance: list[int] = []
@@ -81,6 +95,11 @@ class MockDrive:
         self._toggle = 0
         self.rpdo_log: list[tuple[int, dict]] = []
         self.rpdo_errors: list[tuple[int, bytes]] = []  # RPDOs whose length did not match the mapping
+        self.timed_out = False  # 05-23 CAN timeout latched
+        self._timer_lock = threading.Lock()
+        self._last_frame = time.monotonic()
+        self.mode = None  # effective 01-11 (Apply C)
+        self._apply()
         self._init_pdo()
         self._init_cia402()
 
@@ -88,10 +107,34 @@ class MockDrive:
         self.ram = dict(self.eep)
         self.enabled = False
         self.error_code = 0
-        if hasattr(self, "od"):
-            self.od[(0x3046, 1)] = 6  # Data01 Servo Off after power-on or reset node
-            self.od[(0x1017, 0)] = self.eep[(9, 29)]  # 1017h is loaded from 09-29 at power-on (§14.1)
-            self._init_pdo()  # PDO settings are rebuilt at power-on (§16)
+        self.timed_out = False
+        self.mode = None
+        self._apply()
+        self.od[(0x3046, 2)] = 0  # Data02 alarm cleared by reset node (bench 2026-10-05)
+        self.od[(0x1017, 0)] = self.eep[(9, 29)]  # 1017h is loaded from 09-29 at power-on (§14.1)
+        self._init_pdo()  # PDO settings are rebuilt at power-on (§16)
+
+    def _apply(self) -> None:
+        """Make the RAM values of Apply-C parameters effective (Configure, power-on)."""
+        self.timeout_ms = self.ram[(5, 23)]
+        self._last_frame = time.monotonic()
+        mode = self.ram[(1, 11)]
+        if mode != self.mode:
+            self.mode = mode
+            self.od[(0x3046, 1)] = {0: 0, 2: 7}.get(mode, 6)
+
+    def tick(self, now: float | None = None) -> list[Frame]:
+        """CAN timeout check (see the module docstring). Returns the EMCY frame when it trips."""
+        now = time.monotonic() if now is None else now
+        with self._timer_lock:
+            if self.timed_out or not self.enabled or not self.timeout_ms:
+                return []
+            if now - self._last_frame < self.timeout_ms / 1000:
+                return []
+            self.timed_out = True
+        self.error_code = 0xD
+        self.od[(0x3046, 1)], self.od[(0x3046, 2)] = 5, 21
+        return [self.emcy_frame(0x8100, 0x10, 21, 0)]
 
     def _init_pdo(self) -> None:
         self.od_writable = {(_NET_IO_X, 0), (0x1017, 0), (0x1003, 0)}
@@ -213,15 +256,17 @@ class MockDrive:
         state, speed = self.od[(0x3046, 1)], self.od[(0x3046, 5)]
         if cmd == jog:
             state, speed = (2, data2) if data2 else (0, 0)
-        elif cmd in (0, 6):  # ISTOP, SVON
+        elif cmd == 0:  # ISTOP
             state, speed = 0, 0
+        elif cmd == 6:  # SVON: servo on reads 7 (bench 2026-10-05, mode 2)
+            state, speed = 7, 0
         elif cmd == 5:  # FREE
             state, speed = 4, 0
         elif cmd == 7:  # SVOFF
             state, speed = 6, 0
         elif cmd == 9:  # BRAKE
             state, speed = 3, 0
-        elif cmd == 8:  # ALM-RST
+        elif cmd == 8 and not self.timed_out:  # ALM-RST; the CAN timeout alarm stays (bench, 300Ah)
             self.od[(0x3046, 2)] = 0
         elif cmd in (11, 15, 16):  # IMR, CMR, CMA
             state = 7
@@ -256,10 +301,9 @@ class MockDrive:
             if found:
                 found[0][found[1]] = raw
         self.rpdo_log.append((n, values))
+        echo = self._tpdo_frame(n)  # state before the command is processed (bench 2026-10-05, round 3)
         self.on_rpdo(n, values)
-        if self.od[(0x1800 + n - 1, 2)] == 0xFE:
-            return [self._tpdo_frame(n)]
-        return []
+        return [echo] if self.od[(0x1800 + n - 1, 2)] == 0xFE else []
 
     def _sync(self) -> list[Frame]:
         self._sync_count += 1
@@ -273,7 +317,21 @@ class MockDrive:
     def limits(self) -> mit.MitLimits:
         return mit.MitLimits.from_raw(self.ram[(7, 23)], self.ram[(7, 24)], self.ram[(7, 25)])
 
-    def handle(self, frame: Frame) -> list[Frame]:
+    def handle(self, frame: Frame, now: float | None = None) -> list[Frame]:
+        now = time.monotonic() if now is None else now
+        out = self.tick(now)
+        replies = self._route(frame)
+        if self._addressed(frame):
+            self._last_frame = now
+        return out + replies
+
+    def _addressed(self, frame: Frame) -> bool:
+        if frame.can_id == 0x000:
+            return len(frame.data) == 2 and frame.data[1] in (0, self.node)
+        return frame.can_id in (self.node, TX_BASE + self.node, 0x200 + self.node, 0x300 + self.node,
+                                0x400 + self.node, 0x500 + self.node)  # fmt: skip
+
+    def _route(self, frame: Frame) -> list[Frame]:
         if frame.can_id == 0x000 and len(frame.data) == 2 and frame.data[1] in (0, self.node):
             return self._nmt(frame.data[0])
         if self.nmt_state == 0x05:  # PDO only in Operational (§7.1)
@@ -346,7 +404,7 @@ class MockDrive:
             payload = self.strings[index].encode("ascii")
             if len(payload) <= 4:
                 return bytes([0x43 | (4 - len(payload)) << 2]) + mux + payload.ljust(4, b"\0")
-            self._upload, self._toggle = payload, 0
+            self._upload, self._toggle, self._upload_mux = payload, 0, (index, sub)
             return b"\x41" + mux + len(payload).to_bytes(4, "little")
         found = self._object(index, sub)
         if found is None:
@@ -356,11 +414,12 @@ class MockDrive:
         return bytes([0x43 | (4 - size) << 2]) + mux + store[key].to_bytes(size, "little").ljust(4, b"\0")
 
     def _upload_segment(self, toggle: int) -> bytes:
+        mux = getattr(self, "_upload_mux", (0, 0))  # segment aborts carry the transfer's mux (CiA 301)
         if self._upload is None:
-            return self._abort(0, 0, 0x05040001)
+            return self._abort(*mux, 0x05040001)
         if toggle != self._toggle:
             self._upload = None
-            return self._abort(0, 0, 0x05030000)
+            return self._abort(*mux, 0x05030000)
         chunk, rest = self._upload[:7], self._upload[7:]
         self._upload = rest or None
         self._toggle ^= 1
@@ -403,7 +462,7 @@ class MockDrive:
         return b"\x60" + req[1:4] + bytes(4)
 
     def _maintenance(self, code: int) -> None:
-        """300Ah effects as documented in CANopen v8 §14.3; Configure (0027h) is only recorded."""
+        """300Ah effects as documented in CANopen v8 §14.3; Configure (0027h) applies Apply-C RAM values."""
         self.maintenance.append(code)
         if code == 0x0000 and self.error_code != 0xD:  # 0xD survives Alarm Reset (bench 2026-10-05)
             self.error_code = 0
@@ -413,6 +472,8 @@ class MockDrive:
         elif code == 0x0026:
             for sub in range(1, 33):
                 self.od[(0x3048, sub)] = 0
+        elif code == 0x0027:
+            self._apply()
 
     def _nmt(self, command: int) -> list[Frame]:
         if command == 0x01:
@@ -493,9 +554,12 @@ class MockTransport:
             return None
 
     def _heartbeats(self) -> None:
-        """Producer heartbeat: each drive with 1017h > 0 sends its NMT state every 1017h ms (§7.3)."""
+        """Producer heartbeat: each drive with 1017h > 0 sends its NMT state every 1017h ms (§7.3).
+        Also ticks each drive's CAN timeout."""
         now = time.monotonic()
         for drive in self.drives.values():
+            for frame in drive.tick(now):
+                self._rx.put(frame)
             period = drive.od.get((0x1017, 0), 0) / 1000
             if period and now - self._last_beat.get(drive.node, 0.0) >= period:
                 self._last_beat[drive.node] = now

@@ -7,8 +7,11 @@ import pytest
 from dexmart import Controller, mit
 from dexmart.transport.mock import MockDrive, serve
 
-CHANNEL = os.environ.get("DEXMART_TEST_VCAN")
-pytestmark = pytest.mark.skipif(not CHANNEL, reason="run scripts/check-vcan.sh (sets DEXMART_TEST_VCAN)")
+CHANNEL = os.environ.get("DEXMART_TEST_VCAN", "")
+# Only a vcan: this test sends FC and an MIT frame with kp = 10, which must never reach a real can0.
+pytestmark = pytest.mark.skipif(
+    not CHANNEL.startswith("vcan"), reason="run scripts/check-vcan.sh (sets DEXMART_TEST_VCAN=vcan*)"
+)
 
 
 def test_identity_prepare_mit_and_close_over_vcan(verified_model):

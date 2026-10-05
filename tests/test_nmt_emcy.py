@@ -130,6 +130,7 @@ def test_nmt_reset_clears_prepare_and_blocks_control(rig):
     assert motor.limits is None and motor.state is None
     with pytest.raises(SafetyError, match="prepare"):
         motor.send_mit(4.0, 0, 0, 0, 0)
+    motor.wait_heartbeat(1.0)  # a prepare() racing the boot-up is refused
     assert motor.prepare().p_max == 12.5
 
 

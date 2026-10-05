@@ -190,6 +190,8 @@ def load_driver_file(model: str, fw: str, version: int) -> DriverFile | None:
 
 
 def driver_file_for(firmware: str) -> DriverFile | None:
-    """Exact match only: no fallback to a nearby version (spec A §4)."""
+    """Exact model, FW and version only, with no fallback to a nearby version (spec A §4). The revision letter
+    and build stamp after the version ('b 2026070210T11') are ignored here: the files carry none. The
+    verified_firmware gate in models.json compares the full string."""
     parsed = parse_firmware(firmware)
     return load_driver_file(*parsed) if parsed else None

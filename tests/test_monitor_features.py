@@ -10,7 +10,7 @@ from dexmart.motor import Motor
 def test_alarm_reset_and_history_clears(bench):
     motor, drive, *_ = bench
     drive.error_code = 0xA
-    motor.alarm_reset()
+    motor.alarm_reset(confirm=True)
     assert drive.maintenance == [0x0000] and drive.error_code == 0
     for call in (motor.clear_alarm_history, motor.clear_com_error_history, motor.configure):
         with pytest.raises(SafetyError, match="confirm"):
@@ -31,7 +31,7 @@ def test_maintenance_needs_verified_firmware(bench):
     _, drive, transport, session = bench
     motor = Motor(session, 6, replace(get_model("PJI106"), verified_firmware=()), load_params())
     with pytest.raises(SafetyError, match="verified_firmware"):
-        motor.alarm_reset()
+        motor.alarm_reset(confirm=True)
     with pytest.raises(SafetyError, match="verified_firmware"):
         motor.write_net_io(1, confirm=True)
     assert drive.maintenance == [] and drive.od[(0x3014, 0)] == 0
@@ -120,7 +120,7 @@ def test_maintenance_and_net_io_follow_the_unknown_result_block(bench):
     with pytest.raises(SdoTimeoutError):
         motor.write_net_io(1, confirm=True)
     for call in (
-        motor.alarm_reset,
+        lambda: motor.alarm_reset(confirm=True),
         lambda: motor.configure(confirm=True),
         lambda: motor.write_net_io(0, confirm=True),
     ):
@@ -144,8 +144,8 @@ def test_maintenance_abort_does_not_block(bench):
     motor.identity
     drive.inject = "sdo_abort"
     with pytest.raises(SdoAbortError):
-        motor.alarm_reset()
-    motor.alarm_reset()
+        motor.alarm_reset(confirm=True)
+    motor.alarm_reset(confirm=True)
     assert drive.maintenance == [0x0000]
 
 
@@ -186,7 +186,7 @@ def test_dynamic_select_and_read_are_atomic(bench, monkeypatch):
 def test_alarm_reset_leaves_comm_timeout_reset_node_clears(rig):
     controller, motor, drive = rig
     drive.error_code = 0xD  # CAN communication timeout
-    motor.alarm_reset()
+    motor.alarm_reset(confirm=True)
     assert drive.error_code == 0xD
     controller.nmt_reset_node(6, confirm=True)
     assert drive.error_code == 0
@@ -236,3 +236,12 @@ def test_drive_range_compares_the_whole_word(bench):
     with pytest.raises(ConfigError, match="drive's own range is 0..1"):
         motor.write_param("05-30", 0b101, "ram")
     assert drive.ram[(5, 30)] == 0b100
+
+
+def test_alarm_reset_needs_confirm(bench):
+    motor, drive, transport, _ = bench
+    motor.driver
+    sent = len(transport.sent)
+    with pytest.raises(SafetyError, match="confirm"):
+        motor.alarm_reset()
+    assert len(transport.sent) == sent

@@ -115,3 +115,93 @@ def test_stop_control_refuses_sdo_downloads_but_not_reads(rig):
     with pytest.raises(SessionClosedError, match="closing"):
         motor.write_raw("09-17", 1, "ram")
     assert motor.read_raw("09-17", "ram") == 0
+
+
+def test_gated_download_cannot_follow_the_close_fd(rig):
+    controller, motor, drive = rig
+    motor.write_raw("09-17", 0, "ram")  # identity and catalog loaded
+    real = motor._check_mask
+
+    def racing(*args):
+        controller.session.stop_control()  # close() starts between the gate check and the download
+        motor.disable()
+        return real(*args)
+
+    motor._check_mask = racing
+    with pytest.raises(SessionClosedError):
+        motor.write_raw("09-17", 1, "ram")
+    assert drive.ram[(9, 17)] == 0
+
+
+def test_nmt_sends_multidrive_free_first(rig):
+    controller, motor, drive = rig
+    md = motor.multidrive()
+    md.rpdo, md.prepared, md.motion_sent = 1, True, True
+    controller.nmt_pre_operational(6, confirm=True)
+    free, nmt = controller.transport.sent[-2:]
+    assert (free.can_id, free.data[0], nmt.can_id) == (0x206, 5, 0x000)
+
+
+def test_close_sends_every_fd_before_the_stop_actions():
+    d6, d7 = MockDrive(6), MockDrive(7)
+    controller = Controller.mock(d6, d7, sdo_timeout=0.2)
+    m6, m7 = controller.add_motor(6, "PJI106"), controller.add_motor(7, "PJI106")
+    m6.enable_attempted = m7.enable_attempted = True
+    seen = []
+    m6._register_stop(lambda: seen.append(mit.EXIT_MOTOR_MODE in d7.mit_frames))  # e.g. a slow SDO stop
+    controller.close()
+    assert seen == [True]
+
+
+def test_close_sends_free_before_a_cia402_sdo_stop():
+    d6, d7 = MockDrive(6), MockDrive(7)
+    controller = Controller.mock(d6, d7, sdo_timeout=0.2)
+    m6, m7 = controller.add_motor(6, "PJI106"), controller.add_motor(7, "PJI106")
+    m6.cia402().enabled = True
+    md = m7.multidrive()
+    md.rpdo, md.prepared, md.motion_sent = 1, True, True
+    m7._register_stop(md._stop_on_close)  # what prepare() registers
+    controller.close()
+    sent = controller.transport.sent
+    free = next(i for i, f in enumerate(sent) if f.can_id == 0x207 and f.data[0] == 5)
+    dv = next(i for i, f in enumerate(sent) if f.can_id == 0x606 and f.data[1:3] == b"\x40\x60")
+    assert free < dv
+
+
+def test_nmt_stop_disables_cia402_voltage_first(rig):
+    controller, motor, drive = rig
+    motor.cia402().enabled = True
+    controller.nmt_stop(6, confirm=True)
+    *_, dv, nmt = controller.transport.sent
+    assert dv.data[1:3] == b"\x40\x60" and dv.data[4] == 0 and nmt.data == bytes([0x02, 6])
+
+
+def test_close_reaches_every_motor_after_a_non_dexmart_error():
+    d6, d7 = MockDrive(6), MockDrive(7)
+    controller = Controller.mock(d6, d7, sdo_timeout=0.2)
+    for node in (6, 7):
+        controller.add_motor(node, "PJI106").enable_attempted = True
+    real = controller.transport.send
+
+    def send(frame):
+        if frame.can_id == 6:
+            raise RuntimeError("driver bug")
+        real(frame)
+
+    controller.transport.send = send
+    controller.close()
+    assert d7.mit_frames == [mit.EXIT_MOTOR_MODE]
+
+
+def test_params_error_closes_the_transport(monkeypatch):
+    from dexmart import controller as controller_module
+    from dexmart.transport.mock import MockTransport
+
+    def broken():
+        raise ValueError("bad params.json")
+
+    monkeypatch.setattr(controller_module, "load_params", broken)
+    transport = MockTransport()
+    with pytest.raises(ValueError):
+        Controller(transport)
+    assert transport.closed

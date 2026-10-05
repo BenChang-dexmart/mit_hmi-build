@@ -71,3 +71,14 @@ def test_overlay_json():
     assert params["01-11"].enum[6] == "MIT_Mode"
     assert (params["05-30"].writable_mask, params["05-30"].raw_max) == (1, 1)
     assert params["09-19"].raw_max is None  # file range applies
+
+
+def test_malformed_data_file_raises_config_error(monkeypatch):
+    from dexmart import models
+
+    monkeypatch.setattr(models, "_read", lambda name: {"models": [{"name": "X", "typo_field": 1}]})
+    with pytest.raises(ConfigError, match="malformed"):
+        load_models()
+    monkeypatch.setattr(models, "_read", lambda name: {"params": [{"name": "no id"}]})
+    with pytest.raises(ConfigError, match="malformed"):
+        load_params()

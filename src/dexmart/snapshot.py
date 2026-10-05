@@ -7,6 +7,8 @@ from pathlib import Path
 
 from .errors import ConfigError
 
+_PID = re.compile(r"\d\d-\d\d")
+
 
 @dataclass
 class Snapshot:
@@ -35,7 +37,17 @@ class Snapshot:
 
     @classmethod
     def load_json(cls, path) -> "Snapshot":
-        return cls(**json.loads(Path(path).read_text(encoding="utf-8")))
+        try:
+            snap = cls(**json.loads(Path(path).read_text(encoding="utf-8")))
+        except (ValueError, TypeError) as exc:  # bad JSON or unknown/missing fields
+            raise ConfigError(f"{path}: not a snapshot file: {exc}") from None
+        values = snap.values
+        if not isinstance(snap.target, str) or not isinstance(values, dict):
+            raise ConfigError(f"{path}: not a snapshot file")
+        for pid, raw in values.items():
+            if not _PID.fullmatch(pid) or isinstance(raw, bool) or not isinstance(raw, int):
+                raise ConfigError(f"{path}: bad entry {pid!r}: {raw!r}")
+        return snap
 
 
 # File columns value/def/max/min/Ram. 'value' is taken as EEP and 'Ram' as RAM (spec A §6; UNKNOWN until checked).

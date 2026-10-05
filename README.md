@@ -35,7 +35,7 @@ with Controller.socketcan("can0") as bus:
 
 ### 看門狗（預設開啟）
 
-`enable()` 之後，超過 0.1 秒沒有呼叫 `send_mit`，SDK 會自動送 FD（Exit Motor Mode）；送失敗會重試到送出為止。之後 `send_mit` 會被拒絕，直到再呼叫 `enable()`，或 `disable()` 成功送出 FD（`disable()` 送失敗時看門狗保持 arm）。控制迴圈較慢時用 `add_motor(node, model, watchdog=0.5)` 調整，或 `watchdog=None` 關閉。驅動器自己的通訊逾時預設關閉，而且會被 SDO 流量重置（見下文），所以不要只靠它。
+`enable()` 之後，超過 0.1 秒沒有呼叫 `send_mit`，SDK 會自動送 FD（Exit Motor Mode）；送失敗會重試到送出為止。之後 `send_mit` 會被拒絕，直到再呼叫 `enable()`，或 `disable()` 成功送出 FD（`disable()` 送失敗時看門狗保持 arm）。`send_mit` 送失敗不算餵狗。寫參數、`prepare()`、`read_pdo()` 期間 `send_mit` 會等待，SDO 逾時可能觸發看門狗：控制迴圈執行時不要在其他執行緒做這些事。控制迴圈較慢時用 `add_motor(node, model, watchdog=0.5)` 調整，或 `watchdog=None` 關閉。驅動器自己的通訊逾時預設關閉，而且會被 SDO 流量重置（見下文），所以不要只靠它。
 
 型號的 `verified_firmware` 還沒填時，只能讀取。在 `src/dexmart/data/models.json` 填入實機讀到的精確韌體字串後，才允許寫入與控制。實機步驟見 [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md)。
 
@@ -51,7 +51,7 @@ snap = m.read_all("eep")              # 01～09 組 288 項
 m.write_many(snap.writable_values(), "eep", confirm=True)
 save_pelb("backup.PELB", m.read_pelb_columns())
 m.read_monitor(); m.read_alarm_history(); m.read_dynamic(0); m.read_diagnosis()
-m.alarm_reset(); m.configure(confirm=True)
+m.alarm_reset(confirm=True); m.configure(confirm=True)
 ```
 
 - 參數檔內的參數都可寫，範圍依檔案 Max／Min，與 A_HMI 相同；標「保留」的列只能寫 0。MIT 相關參數（07-23～25 等）的範圍取自 MIT v7，但寫入前會再讀驅動器自己的 Max／Min，超出就不送出。PJI106 韌體 `OMS2MD1V100b 2026070210T11` 的 07-23～25 是 0..0，所以 MIT 範圍固定為 12.5 / 65 / 18（2026-10-05 實機）。
@@ -101,6 +101,7 @@ bus.send_sync(confirm=True)
 ```python
 md = m.multidrive(); md.prepare()          # 需要 01-11 = 0/1/2，RPDO 為 §16.1 預設 mapping 與預設 COB-ID
 bus.nmt_start(6, confirm=True)
+md.set_speed_limit(60)                     # 必填，沒有預設值（rpm）
 md.svon(confirm=True); md.jog(60, confirm=True); md.wait_echo(0.5); md.istop(); md.free()
 
 c = m.cia402(); c.prepare()                 # 需要 01-11 = 5（CIA402_CAN）
@@ -114,11 +115,13 @@ c.enable_operation(confirm=True); c.set_velocity(2000, confirm=True); c.disable_
 - Encoder 馬達的 Multi-Drive JG 要 01-11 = **2**。模式 0 會回 echo 但不轉，也不回例外應答。
 - echo 反映的是處理指令**之前**的狀態，要看下一筆 echo 才看得到指令效果。
 - CiA 402 PV 的速度單位是 inc/s：2000 = 6 rpm。
-- 01-11 只改 RAM 再 `configure()` 就會生效；`reset_node` 會回到 EEP 的值。寫 01-11、`configure()`、重開機後，Multi-Drive 與 CiA 402 物件都要重新 `prepare()`（停止指令不受影響）。
+- 01-11 只改 RAM 再 `configure()` 就會生效；`reset_node` 會回到 EEP 的值。寫 RAM 01-11 後，在 `configure()`、NMT reset node 或重開機之前，所有 `prepare()` 都會拒絕（reset communication 不算）。其他工具或先前的 Controller 寫的 RAM 01-11 偵測不到。寫 01-11、`configure()`、重開機後，Multi-Drive 與 CiA 402 物件都要重新 `prepare()`，PDO mapping 也要重新 `read_pdo()`（停止指令不受影響）。
+- CiA 402：`move_to` 與歸原會先讀驅動器的 6081h／6099h，超過 `set_velocity_limit` 就拒絕；PV／PT／CSV／CST 模式 `enable_operation` 前先把 60FFh／6071h 寫 0，CSP 把 607Ah 設成目前位置；operation enabled 時不能 `set_mode`；`switch_on` 要 `confirm=True`。
+- Multi-Drive：ALM_RST 要 `confirm=True`；NMT pre-op／stop／reset 前，SDK 會先對送過運轉指令的 Multi-Drive 送 FREE、對已啟用的 CiA 402 送 Disable voltage。
 - `set_torque` 的上限是型號的峰值電流／額定電流（‰）；驅動器換算 6071h 的基準電流是否就是型錄的額定電流：UNKNOWN。
 
-- 停止類指令一律不經任何閘門，寫入被封鎖或 `close()` 期間也送得出去：Multi-Drive 的 FREE、ISTOP、SVOFF、BRAKE，以及 CiA 402 的 Disable voltage、Quick stop、Halt、Shutdown、Disable operation（後兩者在較低狀態時不送）。
-- `close()` 會對曾送過運轉指令的物件送 FREE 或 Disable voltage。
+- 停止類指令一律不經任何閘門，寫入被封鎖或 `close()` 期間也送得出去：Multi-Drive 的 FREE、ISTOP、SVOFF、BRAKE，以及 CiA 402 的 Disable voltage、Quick stop、Halt、Shutdown、Disable operation（後兩者在較低狀態時改送 Disable voltage，避免把狀態機往上推）。
+- `close()` 先對所有馬達送 FD，再送 Multi-Drive FREE，最後送需要 SDO 的 CiA 402 Disable voltage。
 
 ## 安全規則
 
@@ -128,11 +131,13 @@ c.enable_operation(confirm=True); c.set_velocity(2000, confirm=True); c.disable_
 | enable、send_mit、set_zero | 必須先 `prepare()`：確認韌體、RAM 01-11 = 6，並讀取 07-23～25 的範圍 |
 | 寫 RAM | 依 A_HMI 參數檔 Max／Min 檢查（與 A_HMI 相同），寫後讀回核對 |
 | 寫 EEP、set_zero | 必須傳 `confirm=True` |
-| Configure、清除履歷、寫 Net IO、NMT 命令、1017h／1003h 寫入、PDO 設定、RPDO、SYNC | 必須傳 `confirm=True` |
+| Alarm Reset、Configure、清除履歷、寫 Net IO、NMT 命令、1017h／1003h 寫入、PDO 設定、RPDO、SYNC | 必須傳 `confirm=True` |
 | SDO 寫入逾時 | 結果未知，之後封鎖寫入；需建立新的 Controller 並重新讀取 |
-| tau | 超過型號峰值轉矩直接拒絕 |
+| tau | 前饋 tau 超過型號峰值轉矩直接拒絕（Kp、Kd 產生的力矩不受限） |
 | MIT 控制迴圈中斷 | 看門狗預設 0.1 秒後送 FD |
 | CiA 402 速度／力矩 | 速度要先 `set_velocity_limit()`；力矩上限為峰值／額定電流 |
+| Multi-Drive JG | 要先 `set_speed_limit()` |
+| 寫 RAM 01-11 | `configure()` 或重開機前，`prepare()` 一律拒絕 |
 
 - SDK 不會在背景重送控制命令，控制迴圈由呼叫端負責。背景只會送看門狗的 FD。
 - `disable()` 不是硬體急停，也沒有確認回覆。

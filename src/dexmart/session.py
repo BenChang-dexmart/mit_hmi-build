@@ -80,10 +80,16 @@ class Session:
         except OSError as exc:
             raise TransportError(f"CAN send failed: {exc}") from exc
 
-    def stop_control(self) -> None:
-        """Refuse further send() calls; send_best_effort (disable) still works until close().
+    @property
+    def control_stopped(self) -> bool:
+        """True once stop_control() ran: control frames and gated SDO downloads are refused."""
+        return self._control_stopped.is_set()
 
-        Returns only after any send() already in flight has finished.
+    def stop_control(self) -> None:
+        """Refuse further send() calls and gated SDO downloads; send_best_effort (disable) still works until
+        close().
+
+        Returns only after any send() or gated download request already in flight has gone out.
         """
         with self._control_lock:
             self._control_stopped.set()
@@ -105,7 +111,9 @@ class Session:
         """One SDO request without waiting for a reply (client abort). Best effort, like disable."""
         self.send_best_effort(Frame(TX_BASE + node, request))
 
-    def sdo_exchange(self, node: int, request: bytes) -> bytes:
+    def sdo_exchange(self, node: int, request: bytes, *, gated: bool = False) -> bytes:
+        """gated: the stop_control() check and the request send are one step (under the control lock), so a
+        gated download never goes out after close() has started sending disables. The reply wait is not."""
         with self._sdo_lock:
             self._check_open()
             while not self._sdo_replies.empty():  # drop replies that arrived after an earlier timeout
@@ -113,7 +121,13 @@ class Session:
             self._check_open()  # the drain may have discarded an RX-failure or close sentinel
             self._sdo_expect = RX_BASE + node
             try:
-                self._send(Frame(TX_BASE + node, request))
+                if gated:
+                    with self._control_lock:
+                        if self._control_stopped.is_set():
+                            raise SessionClosedError("session is closing; SDO writes are refused")
+                        self._send(Frame(TX_BASE + node, request))
+                else:
+                    self._send(Frame(TX_BASE + node, request))
                 try:
                     reply = self._sdo_replies.get(timeout=self.sdo_timeout)
                 except queue.Empty:

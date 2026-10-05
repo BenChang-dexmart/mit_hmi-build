@@ -89,3 +89,4 @@ def test_no_fallback_to_other_versions():
     assert driver_file_for("OMS2MD1V0200b") is None
     assert driver_file_for("OMS3MD1V0100") is None
     assert driver_file_for("garbage") is None
+    assert driver_file_for("OMS2MD1V100c 2099").version == 100  # revision letter and stamp are not matched

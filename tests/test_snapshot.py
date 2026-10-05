@@ -193,3 +193,33 @@ def test_write_many_timeout_on_second_item(bench):
     assert [r.status for r in results] == ["written", "failed", "not_run"]
     with pytest.raises(SafetyError, match="result unknown"):
         motor.write_raw("07-25", 50, "ram")
+
+
+def test_real_snapshot_reserved_rows_write_back_within_the_drive_range(bench):
+    motor, drive, *_ = bench
+    snap = load_pelb(REAL_PELB)["ram"]
+    values = {pid: snap.values[pid] for pid in ("06-27", "09-25")}  # 50 and 8736; file marks both reserved
+    drive.max[(6, 27)], drive.max[(9, 25)] = 99, 65535  # the bench drive's own Max (106.PELB)
+    results = motor.write_many(values, "ram")
+    assert [r.status for r in results] == ["written", "written"]
+    assert (drive.ram[(6, 27)], drive.ram[(9, 25)]) == (50, 8736)
+    drive.max[(6, 27)] = 49
+    with pytest.raises(ConfigError, match="drive's own range is 0..49"):
+        motor.write_many({"06-27": 60, "09-25": 1}, "ram")
+    assert (drive.ram[(6, 27)], drive.ram[(9, 25)]) == (50, 8736)  # refused before the first frame
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "{not json",
+        '{"target": "ram"}',
+        '{"target": "ram", "values": {"07-23": "33"}}',
+        '{"target": "ram", "values": {"x": 1}}',
+    ],
+)
+def test_load_json_rejects_bad_files_with_config_error(tmp_path, text):
+    path = tmp_path / "s.json"
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(ConfigError):
+        Snapshot.load_json(path)

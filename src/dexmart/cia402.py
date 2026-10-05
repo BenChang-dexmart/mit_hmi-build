@@ -84,6 +84,12 @@ OBJECTS = {
     0x60FD: (4, False),
     0x60FF: (4, True),
 }
+_ZERO_TARGET = {
+    PROFILE_VELOCITY: 0x60FF,
+    PROFILE_TORQUE: 0x6071,
+    9: 0x60FF,
+    10: 0x6071,
+}  # cleared before enable
 FACTORS = ((0x608F, 1), (0x608F, 2), (0x6091, 1), (0x6091, 2), (0x6092, 1), (0x6092, 2), (0x6096, 1), (0x6096, 2),
            (0x6097, 1), (0x6097, 2))  # fmt: skip
 
@@ -141,6 +147,7 @@ class Cia402:
         self._last_stop: int | None = None
         self._strong_stop = False  # quick stop / disable voltage sent: a halt word must not follow it
         self._stop_lock = threading.Lock()  # one stop frame at a time; stops never take _op_lock
+        motor._register_stop(self._stop_on_close)  # also covers a stop or switch_on() without prepare()
 
     # objects
     def read_object(self, index: int, sub: int = 0) -> int:
@@ -154,21 +161,29 @@ class Cia402:
         raw = to_raw(value, index)
         m = self._motor
         with m._op_lock:
-            if m._session._control_stopped.is_set():
+            if m._session.control_stopped:
                 raise SessionClosedError("session is closing; SDO writes are refused")
+            self._require_prepared()  # under _op_lock: an SDK 01-11 write or configure() cannot slip in
             if motion and self._stopped:
                 raise SafetyError("a stop was sent: call enable_operation(confirm=True) to move again")
             m._check_writable()
             try:
                 m._download(index, sub, raw, what, size=size)
             finally:
-                if motion and self._stopped and self._last_stop is not None:
+                last = self._last_stop
+                if motion and self._stopped and last is not None:
                     # a stop landed after the check above: this write may have followed it on the bus
                     # (controlword 0x0F re-enables from quick stop, clears halt), so send the stop again
                     try:
-                        self._stop_word(self._last_stop)
+                        self._resend_stop(last)
                     except Exception as exc:
                         log.warning("node %d: stop resend after a racing write failed: %s", m.node, exc)
+
+    def _resend_stop(self, word: int) -> None:
+        """Resend a stop after a racing write without reading the state: 6041h may not show that write yet,
+        and 0x10F, 0x06 and 0x07 advance the state machine from a lower state. Shutdown goes out as disable
+        voltage (both cut power), halt and disable operation as quick stop; neither ever energizes."""
+        self._stop_word(DISABLE_VOLTAGE if word in (DISABLE_VOLTAGE, SHUTDOWN) else QUICK_STOP)
 
     def _stop_word(self, word: int) -> None:
         """Ungated controlword write for stops: works when writes are blocked or close() is running.
@@ -180,10 +195,15 @@ class Cia402:
             halt_word = bool(word & HALT)
             if halt_word and self._strong_stop:
                 return  # stops only escalate: 0x10F after quick stop would re-enable (transition 16)
+            self._stopped = (
+                True  # with the word, under the lock: enable_operation() cannot clear it in between
+            )
             self._last_stop = word
             self._strong_stop = self._strong_stop or not halt_word
             try:
                 m._sdo.write_u16(0x6040, 0, word)
+                if word == DISABLE_VOLTAGE:
+                    self.enabled = False  # acknowledged; unacknowledged keeps enabled so close() retries
             except Exception:
                 m._session.send_best_effort(Frame(TX_BASE + m.node, download_u16_request(0x6040, 0, word)))
 
@@ -192,13 +212,14 @@ class Cia402:
         m = self._motor
         m._require_verified()
         generation = m._mode_generation()
+        m._require_mode_applied()
         mode = m.read_raw("01-11", "ram")
         if mode != 5:
             raise SafetyError(f"node {m.node}: RAM 01-11 = {mode}; CiA 402 over CAN needs 5 (CIA402_CAN)")
-        if m._mode_generation() != generation:
-            raise SafetyError(f"node {m.node}: 01-11 may have changed during prepare(); call it again")
-        self.prepared = True
-        m._register_stop(self._stop_on_close)
+        with m._cond:  # compare and set as one step against _invalidate_modes
+            if m._mode_gen != generation:
+                raise SafetyError(f"node {m.node}: 01-11 may have changed during prepare(); call it again")
+            self.prepared = True
         return self.state()
 
     def _require_prepared(self) -> None:
@@ -221,29 +242,36 @@ class Cia402:
             time.sleep(0.01)
 
     def _control(self, word: int, what: str, *, motion: bool = False) -> None:
-        self._require_prepared()
         self._write(0x6040, 0, word, what, motion=motion)
 
     def _stop_down(self, word: int) -> None:
         """Ungated stop word, but never from a lower state where it would advance the state machine
-        (0x06 from switch_on_disabled, 0x07 from ready_to_switch_on). Unreadable state: send it anyway."""
-        self._stopped = True
+        (0x06 from switch_on_disabled, 0x07 from ready_to_switch_on). Unreadable state: disable voltage."""
         try:
             state = self.state()
         except Exception:
-            state = None
+            self._stop_word(DISABLE_VOLTAGE)  # 0x06/0x07 could be transition 2 or 3 from a lower state
+            return
         lower = {
             SHUTDOWN: ("switch_on_disabled", "not_ready_to_switch_on", "ready_to_switch_on"),
             SWITCH_ON: ("switch_on_disabled", "not_ready_to_switch_on", "ready_to_switch_on", "switched_on"),
         }
-        if state not in lower[word]:
+        if state in lower[word]:
+            # 6041h may lag a write that just re-enabled the drive: disable voltage never advances
+            self._stop_word(DISABLE_VOLTAGE)
+        else:
             self._stop_word(word)
 
     def shutdown(self) -> None:
         """Stop-like (operation enabled -> ready to switch on): ungated, like disable_voltage()."""
         self._stop_down(SHUTDOWN)
 
-    def switch_on(self) -> None:
+    def switch_on(self, *, confirm: bool = False) -> None:
+        """Transition 3 switches the power stage on (§17.1.4.1)."""
+        if not confirm:
+            raise SafetyError("switch_on energizes the power stage: pass confirm=True")
+        self._require_prepared()
+        self.enabled = True  # set before the frame: close() must disable voltage
         self._control(SWITCH_ON, "controlword switch on")
 
     def disable_operation(self) -> None:
@@ -256,12 +284,9 @@ class Cia402:
         self._control(FAULT_RESET, "controlword fault reset (high)")
 
     def disable_voltage(self) -> None:
-        self._stopped = True
         self._stop_word(DISABLE_VOLTAGE)
-        self.enabled = False
 
     def quick_stop(self) -> None:
-        self._stopped = True
         self.enabled = True  # may be energized by someone else: close() must disable voltage
         self._stop_word(QUICK_STOP)
 
@@ -269,7 +294,6 @@ class Cia402:
         """Halt bit only while operating: 0x0F is "switch on + enable operation" (§17.1.4.1) and can
         energize a drive that is ready or switched on, so anywhere else (or when the state cannot be read)
         this sends quick stop instead. A halt word is never sent after a quick stop or disable voltage."""
-        self._stopped = True
         self.enabled = True
         try:
             operating = self.state() == "operation_enabled"
@@ -305,13 +329,18 @@ class Cia402:
         if self.state() == "ready_to_switch_on":
             self._control(SWITCH_ON, "controlword switch on", motion=True)
             self._wait_state("switched_on", timeout)
+        mode = self.mode_display()
+        target = _ZERO_TARGET.get(mode)
+        if target is not None:  # an old set-point must not act the moment operation is enabled
+            self._write(target, 0, 0, f"{target:04X}h = 0 before enable operation", motion=True)
+        elif mode == 8:  # CSP: an old 607Ah would be a step to it; hold the present position instead
+            self._write(0x607A, 0, self.position(), "607Ah = 6064h before enable operation", motion=True)
         self._control(ENABLE_OPERATION, "controlword enable operation", motion=True)
         self._wait_state("operation_enabled", timeout)
 
     def _stop_on_close(self) -> None:
         if self.enabled:
-            self._stopped = True  # a motion write already past its checks gets disable voltage re-sent
-            self._stop_word(DISABLE_VOLTAGE)
+            self._stop_word(DISABLE_VOLTAGE)  # sets _stopped: a racing motion write gets it re-sent
 
     # modes and set-points
     def set_mode(self, mode: int, *, confirm: bool = False) -> None:
@@ -320,6 +349,8 @@ class Cia402:
         if mode not in MODES:
             raise ConfigError(f"mode {mode} not in {sorted(MODES)}")
         self._require_prepared()
+        if self.state() == "operation_enabled":
+            raise SafetyError("set_mode while operation is enabled: disable operation first")
         self._write(0x6060, 0, mode, f"modes of operation = {mode}")
 
     def mode_display(self) -> int:
@@ -349,6 +380,13 @@ class Cia402:
         if isinstance(velocity, int) and not isinstance(velocity, bool) and abs(velocity) > self.max_velocity:
             raise SafetyError(f"velocity {velocity} exceeds the limit {self.max_velocity}")
 
+    def _check_drive_velocity(self, index: int, sub: int = 0) -> None:
+        """The profile/homing speed the drive will use, as it is set now, must be within the caller's cap."""
+        self._check_velocity(0)
+        value = self.read_object(index, sub)
+        if value > self.max_velocity:
+            raise SafetyError(f"{index:04X}h:{sub:02X}h = {value} exceeds the limit {self.max_velocity}")
+
     def torque_limit(self) -> int | None:
         """6071h cap in per mille of rated current: the model's peak/rated current, or None if UNKNOWN."""
         spec = self._motor.model
@@ -374,6 +412,7 @@ class Cia402:
     ) -> None:  # fmt: skip
         """PP: write 607Ah, raise bit 4 (new set-point), wait for set-point acknowledge (bit 12), clear bit 4."""
         self._require(PROFILE_POSITION, confirm)
+        self._check_drive_velocity(0x6081)
         self._write(0x607A, 0, position, f"target position {position}", motion=True)
         base = ENABLE_OPERATION | (CHANGE_IMMEDIATELY if immediate else 0) | (RELATIVE if relative else 0)
         self._write(0x6040, 0, base, "controlword PP base", motion=True)
@@ -412,6 +451,8 @@ class Cia402:
 
     def start_homing(self, method: int | None = None, *, confirm: bool = False) -> None:
         self._require(HOMING, confirm)
+        self._check_drive_velocity(0x6099, 1)
+        self._check_drive_velocity(0x6099, 2)
         if method is not None:
             self._write(0x6098, 0, method, f"homing method {method}")
         self._write(0x6040, 0, ENABLE_OPERATION, "controlword homing base", motion=True)

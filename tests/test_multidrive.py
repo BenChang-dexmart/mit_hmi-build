@@ -61,6 +61,7 @@ def test_command_flow_and_echo(md_rig):
     controller, motor, drive = md_rig
     m = motor.multidrive()
     m.prepare()
+    m.set_speed_limit(100)
     m.null()
     echo = m.wait_echo(1.0)
     assert echo.values[(0x3046, 1)] == 6  # servo off until SVON
@@ -68,11 +69,12 @@ def test_command_flow_and_echo(md_rig):
         m.svon()
     m.svon(confirm=True)
     m.jog(60, confirm=True)
-    echo = m.wait_echo(1.0, after_seq=echo.seq + 1)
-    assert echo.values[(0x3046, 5)] == 60 and echo.values[(0x3046, 1)] == 2
+    echo = m.wait_echo(1.0, after_seq=echo.seq + 1)  # the echo shows the state before JG (bench round 3)
+    assert echo.values[(0x3046, 5)] == 0 and echo.values[(0x3046, 1)] == 7  # servo on (SVON took effect)
     m.istop()
-    assert m.wait_echo(1.0, after_seq=echo.seq).values[(0x3046, 5)] == 0
-    assert drive.rpdo_log[-1][1][(0x3051, 1)] == 0
+    echo = m.wait_echo(1.0, after_seq=echo.seq)
+    assert echo.values[(0x3046, 5)] == 60 and echo.values[(0x3046, 1)] == 2  # JG took effect
+    assert drive.rpdo_log[-1][1][(0x3051, 1)] == 0 and drive.od[(0x3046, 5)] == 0
 
 
 def test_position_commands_split_32_bits(md_rig):
@@ -89,6 +91,7 @@ def test_lite(md_rig):
     controller, motor, drive = md_rig
     lite = motor.multidrive_lite()
     lite.prepare()
+    lite.set_speed_limit(100)
     lite.jog(-100, confirm=True)
     assert drive.rpdo_log[-1] == (4, {(0x305B, 1): 1, (0x305B, 2): 0xFF9C})
     with pytest.raises(ConfigError):
@@ -99,6 +102,7 @@ def test_stops_work_when_writes_are_blocked(md_rig):
     controller, motor, drive = md_rig
     m = motor.multidrive()
     m.prepare()
+    m.set_speed_limit(100)
     m.svon(confirm=True)
     motor._write_blocked = True  # e.g. after a timed-out parameter write
     with pytest.raises(SafetyError, match="result unknown"):
@@ -111,6 +115,7 @@ def test_close_sends_free_after_motion(md_rig):
     controller, motor, drive = md_rig
     m = motor.multidrive()
     m.prepare()
+    m.set_speed_limit(100)
     m.jog(60, confirm=True)
     controller.close()
     assert drive.rpdo_log[-1][1][(0x3051, 1)] == 5
@@ -126,6 +131,7 @@ def test_data_words_are_signed_16(md_rig):
     controller, motor, drive = md_rig
     m = motor.multidrive()
     m.prepare()
+    m.set_speed_limit(0x8000)
     with pytest.raises(ConfigError):
         m.jog(40000, confirm=True)  # would go out as -25536 r/min (§9.4: signed16)
     m.jog(-0x8000, confirm=True)
@@ -146,6 +152,7 @@ def test_motion_refused_when_the_rpdo_mapping_changed_after_prepare(md_rig):
     controller, motor, drive = md_rig
     m = motor.multidrive()
     m.prepare()
+    m.set_speed_limit(100)
     motor._pdo_maps[("rpdo", 1)] = (pdo.PdoMapping((pdo.MapEntry(0x3051, 1, 8),)), frozenset())
     with pytest.raises(SafetyError, match="mapping"):
         m.jog(60, confirm=True)
@@ -165,12 +172,16 @@ def test_01_11_write_and_reset_clear_prepared_but_stops_still_work(md_rig):
     controller, motor, drive = md_rig
     m = motor.multidrive()
     m.prepare()
+    m.set_speed_limit(100)
     m.svon(confirm=True)
     motor.write_raw("01-11", 2, "ram")  # same value, still a mode write
     with pytest.raises(SafetyError, match="prepare"):
         m.jog(10, confirm=True)
     m.free()  # stops keep the RPDO found by prepare()
     assert drive.rpdo_log[-1][1][(0x3051, 1)] == 5
+    with pytest.raises(SafetyError, match="not applied"):
+        m.prepare()  # RAM 01-11 written but not applied yet (C2)
+    motor.configure(confirm=True)
     m.prepare()
     controller.nmt_reset_node(6, confirm=True)
     assert not m.prepared
@@ -180,7 +191,100 @@ def test_alarm_reset_counts_as_motion_for_close(md_rig):
     controller, motor, drive = md_rig
     m = motor.multidrive()
     m.prepare()
-    m.alarm_reset()
+    with pytest.raises(SafetyError, match="confirm"):
+        m.alarm_reset()  # whether the drive resumes after ALM-RST is UNKNOWN (g18)
+    m.alarm_reset(confirm=True)
     assert m.motion_sent
     controller.close()
     assert drive.rpdo_log[-1][1][(0x3051, 1)] == 5  # FREE on close
+
+
+def test_jog_needs_a_caller_speed_limit(md_rig):
+    controller, motor, drive = md_rig
+    m = motor.multidrive()
+    m.prepare()
+    with pytest.raises(SafetyError, match="set_speed_limit"):
+        m.jog(60, confirm=True)
+    for bad in (0, -5, 1.5, True):
+        with pytest.raises(ConfigError):
+            m.set_speed_limit(bad)
+    m.set_speed_limit(60)
+    with pytest.raises(SafetyError, match="exceeds"):
+        m.jog(-61, confirm=True)
+    m.jog(-60, confirm=True)
+    assert drive.rpdo_log[-1][1][(0x3051, 3)] == 0xFFC4
+
+
+def test_lite_duty_mode_caps_jog_at_100_percent(md_rig):
+    controller, motor, drive = md_rig
+    drive.ram[(1, 11)] = 1  # Duty mode (§16): Lite JG DATA is 0.1 % (§15.2)
+    lite = motor.multidrive_lite()
+    lite.prepare()
+    lite.set_speed_limit(2000)
+    with pytest.raises(SafetyError, match="duty"):
+        lite.jog(1001, confirm=True)
+    lite.jog(1000, confirm=True)
+
+
+def test_lite_speed_mode_counts_small_jogs_as_60_rpm(md_rig):
+    controller, motor, drive = md_rig
+    drive.ram[(1, 11)] = 0  # Speed mode: any |DATA| < 60 runs at 60 r/min (§15.2)
+    lite = motor.multidrive_lite()
+    lite.prepare()
+    lite.set_speed_limit(30)
+    with pytest.raises(SafetyError, match="exceeds"):
+        lite.jog(10, confirm=True)
+    lite.jog(0, confirm=True)  # stop is always allowed
+
+
+def test_jog_rechecks_prepared_under_the_op_lock(md_rig):
+    import threading
+
+    controller, motor, drive = md_rig
+    m = motor.multidrive()
+    m.prepare()
+    m.set_speed_limit(100)
+    sent = len(drive.rpdo_log)
+    errors, waiting, real = [], threading.Event(), motor._op_lock
+
+    class Probe:  # signals when jog() reaches the lock, past its early checks
+        def __enter__(self):
+            waiting.set()
+            return real.__enter__()
+
+        def __exit__(self, *exc):
+            return real.__exit__(*exc)
+
+    def jog():
+        try:
+            m.jog(60, confirm=True)
+        except SafetyError as exc:
+            errors.append(exc)
+
+    with real:  # a configure() holds the lock while it changes the mode (N4)
+        motor._op_lock = Probe()
+        t = threading.Thread(target=jog)
+        t.start()
+        assert waiting.wait(2)
+        m.prepared = False  # what _invalidate_modes() does to this object
+    t.join(2)
+    motor._op_lock = real
+    assert errors and "prepare" in str(errors[0]) and len(drive.rpdo_log) == sent
+
+
+def test_free_landing_during_a_jog_is_resent(md_rig):
+    controller, motor, drive = md_rig
+    m = motor.multidrive()
+    m.prepare()
+    m.set_speed_limit(100)
+    real = motor.send_rpdo
+
+    def send_rpdo(*a, **k):  # another thread's FREE lands after jog's checks, before its RPDO
+        if not getattr(send_rpdo, "done", False):
+            send_rpdo.done = True
+            m.free()
+        return real(*a, **k)
+
+    motor.send_rpdo = send_rpdo
+    m.jog(60, confirm=True)
+    assert [v[(0x3051, 1)] for _, v in drive.rpdo_log[-3:]] == [5, 10, 5]  # FREE, JG, FREE again

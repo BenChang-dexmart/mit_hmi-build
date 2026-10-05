@@ -51,7 +51,7 @@ SDK 的 MIT 看門狗預設 0.1 秒（2026-10-05 加入）：手動逐行執行 
 11. 寫一個 Apply = D 的參數，確認是否立即生效。
 12. 寫 EEP 後立即讀回，確認是否反映；若不反映，記錄需要 Configure 或重新上電。
 13. `read_dynamic(0..3)`：確認選頁是否需要 Configure（09-17 的 Apply 為 C）。
-14. `alarm_reset()`：製造一個可恢復的 alarm 後執行，確認已清除。
+14. `alarm_reset(confirm=True)`：製造一個可恢復的 alarm 後執行，確認已清除。
 15. `write_net_io()`：只在確認 09-01～15 沒有設成會讓馬達動作的功能時執行。
 16. `nmt-cycle`：開啟 100 ms 心跳，NMT pre-op → start → pre-op，確認心跳狀態依序為 7Fh → 05h → 7Fh。另外觀察 MIT 封包在各 NMT 狀態下是否仍有效（UNKNOWN）。
 17. `reset-node`：驅動器重開機，馬達失去出力；確認是否送出上線報文（00h）。
@@ -128,13 +128,25 @@ SDK 的 MIT 看門狗預設 0.1 秒（2026-10-05 加入）：手動逐行執行 
 - 05-30 這類有遮罩的保留列，驅動器檢查 Max／Min 時是比較整個 word 還是只比較有效位元：UNKNOWN。SDK 目前比較整個 word（fail-closed）。
 - Multi-Drive CMD（3051h:01h，signed16）只映射 8 bit：NoEcho SO（130）與 NULL（199）放不進有號 8 bit，驅動器會不會把 8 bit 值符號延伸：UNKNOWN。SDK 目前拒送這兩個碼（fail-closed）。
 - 驅動器開機直接進 operational；PDO 對應在 operational 下能否修改（CiA 301 規定不行）：UNKNOWN。mock 依 CiA 301 回 08000022，但 mock 開機在 pre-op。
-- SDO 讀取逾時後才到的遲到回覆，若是 abort，會被下一個 download 當成「寫入被拒」而不封鎖寫入（既有設計，`sdo.py` abort 不比對 mux）。實機是否會出現遲到回覆：UNKNOWN。
+- SDO 讀取逾時後才到的遲到回覆：實機是否會出現 UNKNOWN。2026-10-05 審查後 SDK 比對 abort 的 mux（實機 6 筆 abort 都原樣帶回請求 mux），不符時當成協定錯誤並封鎖寫入。
+- 以下為 2026-10-05 全面審查後新增的 UNKNOWN（SDK 目前都採 fail-closed）：
+  - 模式 1、5 在 Configure 後的 Data01 值（mock：模式 1 未定、模式 5 為 6）。
+  - 05-23 計時在 MIT disable 時是否也在跑（mock 只在 enable 時計時；實機每次觸發都在 enable 中）。
+  - switched_on 狀態下寫 60FFh／6071h = 0 是否被接受（SDK 在 PV／PT `enable_operation` 前會寫 0；被 abort 時 enable 失敗）。
+  - NMT reset communication 是否讓 RAM 01-11 生效（SDK 視為未生效：reset communication 與其後的 boot-up 不解除 pending）。
+  - Configure 是否重建 PDO mapping（SDK 在 01-11 寫入與 Configure 後丟掉 mapping 快取）。
+  - NMT pre-op／stop 後是否仍處理 RPDO（mock 不處理；SDK 在 NMT 前先送 Multi-Drive FREE）。
+  - 605Ah（quick stop option code）的值；若為 5～8，quick stop 後驅動器會停在 quick_stop_active 並保持激磁；SDK 對 halt／disable operation 的競態重送用 quick stop，量到 5～8 時要改成 disable voltage（見 `docs/REVIEW.md` 已知限制）。
+  - Alarm Reset／ALM_RST 後，Net IO 或 Multi-Drive 運轉指令是否恢復（SDK：ALM_RST 要 confirm）。
+  - CSP／CSV／CST 模式的舊目標值（607Ah／60FFh／6071h）在 enable 時是否生效（SDK 在 CSV／CST 清零、CSP 設成目前位置）。
+  - NMT Stopped 下 SDO 與 MIT FD 是否仍被處理（CiA 301：SDO 不處理；SDK 在 NMT 前先對已啟用的 CiA 402 送 Disable voltage）。
+  - 模式 2 下 SVON 後 Data01 是否一定由 4 變 7（`multidrive-jog` 先送 FREE 確認讀到 4，SVON 後要求 7）。
 
 ## 已知文件疑點
 
 - MIT v7 §2.4 範例 2 的 Data 行，與文件自己算出的 uint 不符。SDK 以 uint 打包結果為準。
 - CANopen v8 §4.5 範例的 segmented upload 回覆少一個 `00`。實機 capture 證實 size 位於 byte 4～7（`robot_dog/docs/evidence/2026-09-29_preflight_id6.jsonl`）。
-- CANopen v8 §4.4 的 abort 範例中，mux 與請求不符。SDK 解析 abort 時不比對 mux。
+- CANopen v8 §4.4 的 abort 範例中，mux 與請求不符。實機（OMS2MD1V100b）的 abort 都帶回請求 mux，所以這是文件錯誤；SDK 比對 mux，不符時當成協定錯誤。
 - OMS2 與 OMJ1 的參數檔早於 MIT 韌體：01-29～31、05-30、07-23～25 標「保留」，01-11 Max 為 5，與實機不符。
 - 09-19 Node ID：參數檔 Max 為 32，MIT v7 的 motor_id 可到 0x6F。
 - 09-17 頁數：mdi2 Max 為 3，ddi2 有 11 頁。

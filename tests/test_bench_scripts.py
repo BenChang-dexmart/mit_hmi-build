@@ -24,21 +24,48 @@ def test_readonly_survey_on_mock(tmp_path):
     assert len(report["all_max"]) == 288 and (run / "current.PELB").is_file()
 
 
+def test_readonly_sends_only_sdo_uploads_and_survives_missing_3049h(tmp_path, monkeypatch):
+    from dexmart.transport import mock
+
+    sent = []
+    real_send, real_init = mock.MockTransport.send, mock.MockDrive.__init__
+
+    def record(self, frame):
+        sent.append(frame)
+        real_send(self, frame)
+
+    def bench_like(self, *a, **k):
+        real_init(self, *a, **k)
+        for sub in range(1, 33):
+            del self.od[(0x3049, sub)]  # the bench drive has no 3049h (abort 06020000h)
+
+    monkeypatch.setattr(mock.MockTransport, "send", record)
+    monkeypatch.setattr(mock.MockDrive, "__init__", bench_like)
+    assert _load("bench_readonly").main(["--mock", "--out", str(tmp_path)]) == 1
+    (run,) = tmp_path.iterdir()
+    report = json.loads((run / "readonly.json").read_text(encoding="utf-8"))
+    errors = [k for k, v in report.items() if isinstance(v, dict) and "error" in v]
+    assert errors == ["read_monitor_engineer"] and "3049h" in report["read_monitor_engineer"]["error"]
+    assert sent and all(f.can_id == 0x606 and f.data[0] in (0x40, 0x60, 0x70) for f in sent)
+
+
 @pytest.mark.parametrize(
     "step",
     [
         "prepare",
         "enable-zero",
+        "disabled-mit",
         "hold",
         "ram-write",
         "configure",
+        "eep-readback",
+        "dynamic",
         "alarm-reset",
         "nmt-cycle",
         "reset-node",
         "timeout-chain",
         "timeout-poll",
         "preop-mit",
-        "mode-set",
     ],
 )
 def test_operator_steps_rehearse_on_mock(tmp_path, step):
@@ -49,8 +76,6 @@ def test_operator_steps_rehearse_on_mock(tmp_path, step):
         "0.2",
         "--timeout-ms",
         "50",
-        "--mode",
-        "0",
         "--out",
         str(tmp_path),
         step,
@@ -82,42 +107,59 @@ def test_pdo_echo_refuses_in_mit_mode(tmp_path):
     assert "modes 0/1/2" in json.loads(log.read_text(encoding="utf-8"))["result"]
 
 
+def _position_mode(drive, svon_status=7):
+    """RAM 01-11 = 2 in effect as on the bench (Data01 7 after Configure); SVON leaves Data01 = svon_status."""
+    drive.ram[(1, 11)] = 2
+    drive.od[(0x3046, 1)] = 7
+    original = drive.on_rpdo
+
+    def on_rpdo(n, values):
+        original(n, values)
+        if values.get((0x3051, 1), 0) % 100 == 6:  # SVON
+            drive.od[(0x3046, 1)] = svon_status
+
+    drive.on_rpdo = on_rpdo
+
+
 def test_multidrive_jog_rehearses_in_position_mode(tmp_path, monkeypatch):
-    from dexmart.transport import mock
-
-    original_init = mock.MockDrive.__init__
-
-    def position_mode(self, *a, **k):
-        original_init(self, *a, **k)
-        self.ram[(1, 11)] = self.eep[(1, 11)] = 2
-
-    monkeypatch.setattr(mock.MockDrive, "__init__", position_mode)
-    assert _load("bench_operator").main(["--mock", "--yes", "--out", str(tmp_path), "multidrive-jog"]) == 0
-    (log,) = tmp_path.iterdir()
-    echoes = json.loads(log.read_text(encoding="utf-8"))["echoes"]
-    assert [e[0] for e in echoes] == ["null", "svon", "jog+60", "jog-60", "istop"]
+    code, report = _run(tmp_path, monkeypatch, _position_mode, "multidrive-jog")
+    assert code == 0
+    echoes = report["echoes"]
+    assert [e[0] for e in echoes] == ["null", "free_before_svon", "svon", "jog+60", "jog-60", "istop"]
     assert all(isinstance(e[1], dict) for e in echoes)
+    assert report["before_svon"]["status"] == 4 and report["after_svon"]["status"] == 7
 
 
 def test_pdo_echo_rehearses_in_position_mode(tmp_path, monkeypatch):
-    from dexmart.transport import mock
-
-    original_init = mock.MockDrive.__init__
-
-    def position_mode(self, *a, **k):
-        original_init(self, *a, **k)
-        self.ram[(1, 11)] = self.eep[(1, 11)] = 2
-
-    monkeypatch.setattr(mock.MockDrive, "__init__", position_mode)
-    assert _load("bench_operator").main(["--mock", "--yes", "--out", str(tmp_path), "pdo-echo"]) == 0
-    (log,) = tmp_path.iterdir()
-    report = json.loads(log.read_text(encoding="utf-8"))
-    assert report["echo"]["values"]["3046h:01h"] == 6  # servo off
+    code, report = _run(tmp_path, monkeypatch, _position_mode, "pdo-echo")
+    assert code == 0
+    assert report["echo"]["values"]["3046h:01h"] == 7
     assert report["tpdo1_frames_in_0_3s_idle"] == 0 and "note" not in report  # mock TPDO only answers RPDO
+
+
+def test_jog_refused_when_ram_mode_is_not_in_effect(tmp_path, monkeypatch):
+    def setup(drive):
+        drive.ram[(1, 11)] = 2  # written, but no Configure: still MIT at rest
+        drive.od[(0x3046, 1)] = 6
+
+    code, report = _run(tmp_path, monkeypatch, setup, "multidrive-jog")
+    assert code == 1 and "needs Configure" in report["result"] and "echoes" not in report
 
 
 def test_cia402_velocity_needs_explicit_velocity(tmp_path):
     assert _load("bench_operator").main(["--mock", "--yes", "--out", str(tmp_path), "cia402-velocity"]) == 1
+    args = ["--mock", "--yes", "--velocity", "100", "--out", str(tmp_path / "b"), "cia402-velocity"]
+    assert _load("bench_operator").main(args) == 1  # --max-velocity has no default
+
+
+def test_cia402_velocity_refuses_above_max_velocity(tmp_path, monkeypatch):
+    def setup(drive):
+        drive.ram[(1, 11)] = drive.eep[(1, 11)] = 5
+
+    code, report = _run(
+        tmp_path, monkeypatch, setup, "--velocity", "-2000", "--max-velocity", "200", "cia402-velocity"
+    )
+    assert code == 1 and "exceeds --max-velocity" in report["result"] and "state_before" not in report
 
 
 def test_cia402_velocity_rehearses_in_cia402_mode(tmp_path, monkeypatch):
@@ -130,8 +172,8 @@ def test_cia402_velocity_rehearses_in_cia402_mode(tmp_path, monkeypatch):
         self.ram[(1, 11)] = self.eep[(1, 11)] = 5
 
     monkeypatch.setattr(mock.MockDrive, "__init__", cia_mode)
-    args = ["--mock", "--yes", "--velocity", "100", "--out", str(tmp_path), "cia402-velocity"]
-    assert _load("bench_operator").main(args) == 0
+    args = ["--mock", "--yes", "--velocity", "100", "--max-velocity", "100", "--out", str(tmp_path)]
+    assert _load("bench_operator").main([*args, "cia402-velocity"]) == 0
     (log,) = tmp_path.iterdir()
     report = json.loads(log.read_text(encoding="utf-8"))
     assert [s["v"] for s in report["samples"]] == [100, -100, 0]
@@ -149,7 +191,9 @@ def test_cia402_velocity_fails_when_disable_voltage_fails(tmp_path, monkeypatch,
         raise OSError("ENOBUFS")
 
     monkeypatch.setattr(Cia402, "disable_voltage", broken)
-    code, report = _run(tmp_path, monkeypatch, setup, "--velocity", "100", "cia402-velocity")
+    code, report = _run(
+        tmp_path, monkeypatch, setup, "--velocity", "100", "--max-velocity", "100", "cia402-velocity"
+    )
     assert code == 1 and "ENOBUFS" in report["disable_voltage"]
     assert [s["v"] for s in report["samples"]] == [100, -100, 0]
     assert "Cut power" in capsys.readouterr().out
@@ -212,20 +256,39 @@ def test_mode_set_fails_loudly_if_configure_changes_eep(tmp_path, monkeypatch, c
 
 def test_jog_refused_when_svon_has_no_effect(tmp_path, monkeypatch):
     def setup(drive):
-        drive.ram[(1, 11)] = 2
-        drive.on_rpdo = lambda n, values: None  # the drive echoes but never leaves Servo Off
+        _position_mode(drive)
+        drive.od[(0x3046, 1)] = 4  # Freeing, after an earlier FREE
+        drive.on_rpdo = lambda n, values: None  # the drive echoes but stays Freeing
 
     code, report = _run(tmp_path, monkeypatch, setup, "multidrive-jog")
     assert code == 1 and "SVON did not take effect" in report["result"]
-    assert [e[0] for e in report["echoes"]] == ["null", "svon"]  # no JG went out
+    assert [e[0] for e in report["echoes"]] == ["null", "free_before_svon", "svon"]  # no JG went out
+
+
+def test_jog_refused_when_svon_reads_stop(tmp_path, monkeypatch):
+    # Data01 0 was accepted before; on the bench it meant mode 0, where JG echoed but never turned.
+    code, report = _run(tmp_path, monkeypatch, lambda d: _position_mode(d, svon_status=0), "multidrive-jog")
+    assert code == 1 and "SVON did not take effect" in report["result"]
+    assert report["before_svon"]["status"] == 4 and report["after_svon"]["status"] == 0
+    assert [e[0] for e in report["echoes"]] == ["null", "free_before_svon", "svon"]
+
+
+def test_jog_refused_when_free_does_not_read_freeing(tmp_path, monkeypatch):
+    def setup(drive):
+        _position_mode(drive)
+        drive.on_rpdo = lambda n, values: None  # stays 7: SVON could not be told apart from it
+
+    code, report = _run(tmp_path, monkeypatch, setup, "multidrive-jog")
+    assert code == 1 and "FREE did not read 4" in report["result"]
+    assert [e[0] for e in report["echoes"]] == ["null", "free_before_svon"]  # no SVON went out
 
 
 def test_jog_fails_loudly_when_free_does_not_stop(tmp_path, monkeypatch, capsys):
     def setup(drive):
-        drive.ram[(1, 11)] = 2
+        _position_mode(drive)
 
         def stuck(n, values):
-            drive.od[(0x3046, 1)] = 2  # Running, whatever the command
+            drive.od[(0x3046, 1)] = 7 if values.get((0x3051, 1)) == 6 else 2  # never leaves servo-on
 
         drive.on_rpdo = stuck
 
@@ -233,3 +296,134 @@ def test_jog_fails_loudly_when_free_does_not_stop(tmp_path, monkeypatch, capsys)
     assert code == 1 and report["not_servo_off"] is True
     assert len(report["stops"]) == 4  # three FREE/SVOFF rounds and the final check
     assert "Cut power" in capsys.readouterr().out
+
+
+def _status_after_configure(monkeypatch, status):
+    """Data01 after Configure (0027h), set explicitly: bench mode 5 -> 6, mode 0 -> 0, mode 2 -> 7."""
+    from dexmart.transport import mock
+
+    real = mock.MockDrive._maintenance
+
+    def maintenance(self, code):
+        real(self, code)
+        if code == 0x0027:
+            self.od[(0x3046, 1)] = status
+
+    monkeypatch.setattr(mock.MockDrive, "_maintenance", maintenance)
+
+
+def test_mode_set_rehearses_when_drive_ends_servo_off(tmp_path, monkeypatch):
+    _status_after_configure(monkeypatch, 6)
+    code, report = _run(tmp_path, monkeypatch, lambda drive: None, "--mode", "5", "mode-set")
+    assert code == 0 and report["after"] == {"ram": 5, "eep": 6}
+
+
+def test_mode_set_accepts_the_bench_status_and_flags_it(tmp_path, monkeypatch, capsys):
+    _status_after_configure(monkeypatch, 7)  # bench: mode 2 reads 7 right after Configure
+    code, report = _run(tmp_path, monkeypatch, lambda drive: None, "--mode", "2", "mode-set")
+    assert code == 0 and report["monitor_after"]["status"] == 7
+    assert "FREE" in capsys.readouterr().out
+
+
+def test_mode_set_fails_when_the_mode_is_not_shown_in_effect(tmp_path, monkeypatch, capsys):
+    _status_after_configure(monkeypatch, 6)  # mode 2 should read 7: RAM 01-11 did not take effect
+    code, report = _run(tmp_path, monkeypatch, lambda drive: None, "--mode", "2", "mode-set")
+    assert code == 1 and "not shown in effect" in report["result"]
+    assert "reset-node" in capsys.readouterr().out
+
+
+def test_comm_timeout_is_retired(tmp_path, monkeypatch):
+    code, report = _run(tmp_path, monkeypatch, lambda drive: None, "comm-timeout")
+    assert code == 1 and "timeout-chain" in report["result"] and "timeout-poll" in report["result"]
+
+
+def test_enable_zero_fails_when_disable_leaves_servo_on(tmp_path, monkeypatch, capsys):
+    from dexmart import mit
+    from dexmart.transport import mock
+
+    real = mock.MockDrive._mit
+
+    def stays_on(self, data):
+        replies = real(self, data)
+        self.od[(0x3046, 1)] = 7  # Moving, even after FD
+        return replies
+
+    monkeypatch.setattr(mock.MockDrive, "_mit", stays_on)
+    sent = []
+    monkeypatch.setattr(mock.MockDrive, "handle", _recording(mock.MockDrive.handle, sent))
+    code, report = _run(tmp_path, monkeypatch, lambda drive: None, "enable-zero")
+    assert code == 1 and report["status_after_disable"] == 7 and "not servo-off" in report["result"]
+    assert mit.EXIT_MOTOR_MODE in [f.data for f in sent if f.can_id == 6]
+    assert "Cut power" in capsys.readouterr().out
+
+
+def _recording(handle, sent):
+    def wrapped(self, frame):
+        sent.append(frame)
+        return handle(self, frame)
+
+    return wrapped
+
+
+# These two rely on the mock's 05-23 model: Configure applies it, Alarm Reset keeps it, reset node clears it.
+def test_timeout_chain_trips_after_configure_and_restores_by_reset_node(tmp_path, monkeypatch):
+    code, report = _run(tmp_path, monkeypatch, lambda drive: None, "--timeout-ms", "50", "timeout-chain")
+    assert code == 0, report["result"]
+    assert not report["ram_only"]["triggered"] and report["after_configure"]["triggered"]
+    assert report["after_configure"]["after_alarm_reset"]["error_code"] == 0xD
+    assert report["sdo_polling"].startswith("skipped: Alarm Reset")
+    restore = report["restore"]
+    assert any(state == 0 for state, _ in restore["reset_node_boot_up"])
+    assert restore["health_after_reset"] == {"error_code": 0, "status": 6, "alarm": 0}
+
+
+def test_timeout_chain_fails_when_reset_node_leaves_the_alarm(tmp_path, monkeypatch, capsys):
+    from dexmart.transport import mock
+
+    real = mock.MockDrive.power_cycle
+
+    def keeps_alarm(self):
+        alarm = self.od.get((0x3046, 2), 0) if hasattr(self, "od") else 0
+        real(self)
+        if alarm:
+            self.error_code, self.od[(0x3046, 2)] = 0xD, alarm
+
+    monkeypatch.setattr(mock.MockDrive, "power_cycle", keeps_alarm)
+    code, report = _run(tmp_path, monkeypatch, lambda drive: None, "--timeout-ms", "50", "timeout-chain")
+    assert code == 1 and "left in alarm" in report["result"]
+    assert "not clean" in capsys.readouterr().out
+
+
+def test_reset_node_without_boot_up_fails(tmp_path, monkeypatch):
+    from dexmart.transport import mock
+
+    real = mock.MockDrive._nmt
+    monkeypatch.setattr(mock.MockDrive, "_nmt", lambda self, command: (real(self, command), [])[1])
+    code, report = _run(tmp_path, monkeypatch, lambda drive: None, "reset-node")
+    assert code == 1 and report["boot_up_seen"] is False and "boot-up" in report["result"]
+
+
+def test_yes_needs_mock(monkeypatch):
+    module = _load("bench_operator")
+
+    def no_hardware(*a, **k):
+        raise AssertionError("must not open CAN")
+
+    monkeypatch.setattr(module.Controller, "socketcan", no_hardware)
+    with pytest.raises(SystemExit) as info:
+        module.main(["--yes", "prepare"])
+    assert info.value.code == 2
+
+
+def test_evidence_written_on_ctrl_c(tmp_path):
+    module = _load("bench_operator")
+
+    def interrupted(m, log, args):
+        log["partial"] = 1
+        raise KeyboardInterrupt
+
+    module.STEPS["prepare"] = (interrupted, "test")
+    assert module.main(["--mock", "--yes", "--out", str(tmp_path), "prepare"]) == 1
+    (log,) = tmp_path.iterdir()
+    report = json.loads(log.read_text(encoding="utf-8"))
+    assert report["result"].startswith("KeyboardInterrupt") and report["partial"] == 1

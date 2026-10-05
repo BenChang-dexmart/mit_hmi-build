@@ -10,7 +10,10 @@ from .params import ParamSpec
 
 @dataclass(frozen=True)
 class Entry:
-    """What the SDK enforces for one parameter. Engineering value = raw * scale."""
+    """What the SDK enforces for one parameter. Engineering value = raw * scale.
+
+    `default` is the DRIVERLIST file's default, not the drive's own default table (they differ on the
+    PJI106 bench drive); read_all("default") gives the drive's."""
 
     id: str
     name: str
@@ -61,7 +64,7 @@ class Entry:
 
 
 # Files for MIT firmware (spec A §4). OMS2/OMJ1 V0100 predate MIT in their text, so their reserved MIT rows
-# take the overlay range and 01-11 takes the MIT enum. OMS1 V0101 is already MIT. OMS1 V0100 is pre-MIT:
+# take the overlay range and 01-11 takes the MIT enum. Other reserved rows take the drive's own Max/Min. OMS1 V0101 is already MIT. OMS1 V0100 is pre-MIT:
 # no MIT overrides there.
 MIT_FILES = frozenset({("OMS2", "MD1", 100), ("OMJ1", "MD1", 100), ("OMS1", "MD1", 101)})
 
@@ -79,6 +82,11 @@ def build_catalog(driver: DriverFile, overlay: dict[str, ParamSpec]) -> dict[str
         if mit_file and o is not None and p.reserved and o.raw_max is not None:
             name, description, raw_min, raw_max = o.name, o.source, o.raw_min, o.raw_max
             note = f"{driver.model} V{driver.version:04d} file marks {pid} reserved; range from params.json"
+            check_drive_range = True
+        elif p.reserved and (o is None or o.raw_max is None):
+            # 0..0 in the file, yet the drive holds real values (PJI106: 06-27 = 50, 09-25 = 8736)
+            raw_min, raw_max = 0, 0xFFFF
+            note = f"{driver.model} V{driver.version:04d} file marks {pid} reserved; the drive's own Max/Min apply"
             check_drive_range = True
         catalog[pid] = Entry(
             id=pid,

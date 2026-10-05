@@ -3,7 +3,7 @@
 import contextlib
 import logging
 
-from .errors import ConfigError, DexmartError, SafetyError, SessionClosedError
+from .errors import ConfigError, SafetyError, SessionClosedError
 from .frame import Frame
 from .models import ModelSpec, get_model, load_params
 from .motor import WATCHDOG_DEFAULT, Motor
@@ -18,7 +18,11 @@ class Controller:
     """Use as a context manager. close() sends one disable to every motor that was sent enable or MIT."""
 
     def __init__(self, transport, *, sdo_timeout: float = 1.0):
-        self._params = load_params()  # before the Session: a JSON error must not leak a running RX thread
+        try:  # before the Session: a JSON error must not leak a running RX thread
+            self._params = load_params()
+        except BaseException:
+            transport.close()
+            raise
         self._session = Session(transport, sdo_timeout=sdo_timeout)
         self._motors: dict[int, Motor] = {}
         self._closed = False
@@ -71,17 +75,35 @@ class Controller:
         if isinstance(node, bool) or not isinstance(node, int) or not 0 <= node <= 127:
             raise ConfigError(f"NMT node {node!r} outside 0..127")
         affected = [m for n, m in sorted(self._motors.items()) if node in (0, n)]
+        reset = command in (NmtCommand.RESET_NODE, NmtCommand.RESET_COMMUNICATION)
         with contextlib.ExitStack() as stack:
             for motor in affected:  # node order, so two callers never lock in opposite orders
                 stack.enter_context(motor._op_lock)
+            if command != NmtCommand.START:
+                # Multi-Drive has no stop but the RPDO FREE, and RPDOs are not processed outside Operational
+                # (mock; hardware UNKNOWN): stop first. A failed stop raises and no NMT is sent. Frames for
+                # every motor first, then SDO stops, which can wait sdo_timeout each (as in close()).
+                for motor in affected:
+                    for md in (motor._multidrive, motor._multidrive_lite):
+                        if md is not None and md.motion_sent:
+                            md.free()
+                for motor in affected:
+                    if motor._cia402 is not None and motor._cia402.enabled:
+                        motor._cia402.disable_voltage()  # SDO: not processed in Stopped (CiA 301)
+            comm = command == NmtCommand.RESET_COMMUNICATION
+            if comm:  # before the send: the boot-up may be handled before send() returns
+                for motor in affected:
+                    with motor._cond:
+                        motor._comm_reset = True
+            sent = False
             try:
                 self._session.send(Frame(NMT_ID, bytes([command, node])))
+                sent = True
             finally:  # a failed send may still have reached the bus: forget either way
                 for motor in affected:
                     # A reset reloads RAM from EEP and rebuilds PDO mappings; other transitions are UNKNOWN.
-                    motor._forget_drive_state(
-                        reset=command in (NmtCommand.RESET_NODE, NmtCommand.RESET_COMMUNICATION)
-                    )
+                    # Reset communication may leave RAM 01-11 unapplied (UNKNOWN): keep a pending write.
+                    motor._forget_drive_state(reset=reset, applied=sent and not comm)
 
     def nmt_start(self, node: int, *, confirm: bool = False) -> None:
         self.nmt(NmtCommand.START, node, confirm=confirm)
@@ -108,16 +130,20 @@ class Controller:
         if self._closed:
             return
         self._closed = True
-        self._session.stop_control()  # no enable/MIT can slip in after the disables below
+        self._session.stop_control()  # no enable/MIT/gated download can slip in after the disables below
+        motors = list(self._motors.values())
         try:
-            for motor in self._motors.values():
+            # Single frames for every motor first; then SDO stops, which can wait sdo_timeout per motor.
+            for motor in motors:
                 if motor.enable_attempted:
                     try:
                         motor.disable()
-                    except DexmartError as exc:
+                    except Exception as exc:  # cleanup must reach every motor
                         log.warning("disable of node %d failed during close: %s", motor.node, exc)
-                for error in motor.run_stop_actions():
-                    log.warning("stop action of node %d failed during close: %s", motor.node, error)
+            for sdo in (False, True):
+                for motor in motors:
+                    for error in motor.run_stop_actions(sdo=sdo):
+                        log.warning("stop action of node %d failed during close: %s", motor.node, error)
         finally:
             self._session.close()
 

@@ -1,6 +1,8 @@
 """One drive on the bus: identity, parameters, MIT control. All SDK safety rules live here."""
 
 import collections
+import contextlib
+import functools
 import logging
 import threading
 import time
@@ -38,6 +40,8 @@ WATCHDOG_DEFAULT = 0.1  # s without send_mit after enable before the SDK sends F
 MAINTENANCE_INDEX = 0x300A  # CANopen v8 §14.3, write-only, sub 00h
 ALARM_RESET, CLEAR_ALARM_HISTORY, CLEAR_COM_ERROR_HISTORY, CONFIGURE = 0x0000, 0x0022, 0x0026, 0x0027
 NET_IO_X, NET_IO_Y = 0x3014, 0x301E  # VAR objects, sub 00h
+# controlword, targets, offsets (§17)
+_CIA402_COMMANDS = frozenset({0x6040, 0x60FF, 0x6071, 0x607A, 0x60B0, 0x60B1, 0x60B2})
 _UNSET = object()
 
 
@@ -106,6 +110,13 @@ class Motor:
         self._session = session
         self._params = params
         self._sdo = SdoClient(session.sdo_exchange, node, session.node_lock(node), send=session.sdo_send)
+        # Every gated download (_download) goes through this client: refused atomically once close() starts.
+        self._sdo_gated = SdoClient(
+            functools.partial(session.sdo_exchange, gated=True),
+            node,
+            session.node_lock(node),
+            send=session.sdo_send,
+        )
         self._identity: Identity | None = None
         self._driver = _UNSET  # DriverFile | None once the identity is known
         self._catalog: dict[str, Entry] | None = None
@@ -119,20 +130,21 @@ class Motor:
         self._wd_thread: threading.Thread | None = None
         self.watchdog_tripped = False
         self._enable_gen = 0  # bumped by enable(): disable() does not disarm an enable() that followed its FD
-        self.malformed_frames = 0  # EMCY/heartbeat frames dropped as malformed
+        self.malformed_frames = 0  # EMCY/heartbeat/MIT feedback frames dropped as malformed
         self._mode_gen = 0  # bumped whenever RAM 01-11 may have changed (see _invalidate_modes)
+        self._mode_pending = False  # RAM 01-11 written, not yet applied by Configure, reset or boot-up
+        self._comm_reset = False  # the next boot-up follows a reset communication: RAM 01-11 may be unapplied
         self.set_watchdog(watchdog)
         # Serializes prepare/write_param/enable/set_zero/send_mit so a control frame is never encoded
         # with ranges that a concurrent write has made stale. disable() stays lock-free.
         self._op_lock = threading.RLock()
-        self._dynamic_lock = threading.Lock()  # page select + page read as one step
-        session.subscribe(mit.feedback_id(node), self._on_feedback)
+        self._dynamic_lock = (
+            threading.RLock()
+        )  # page select + page read as one step; also held by 09-17 writes
         self._emcy: collections.deque = collections.deque(maxlen=64)
         self._emcy_seq = 0
         self._heartbeat: _nmt.Heartbeat | None = None
         self._hb_seq = 0
-        session.subscribe(_nmt.EMCY_BASE + node, self._on_emcy)
-        session.subscribe(_nmt.HEARTBEAT_BASE + node, self._on_heartbeat)
         self._stop_actions: list = []  # best-effort stops run by Controller.close (Multi-Drive, CiA 402)
         self._multidrive = None
         self._cia402 = None
@@ -141,6 +153,10 @@ class Motor:
         self._pdo_gen = 0  # bumped by every reset and mapping change; stale reads must not be cached
         self._tpdo: dict[int, _pdo.TpdoSample] = {}
         self._tpdo_seq = {1: 0, 2: 0, 3: 0, 4: 0}
+        # Subscribe last: handlers run on the RX thread and use every field above.
+        session.subscribe(mit.feedback_id(node), self._on_feedback)
+        session.subscribe(_nmt.EMCY_BASE + node, self._on_emcy)
+        session.subscribe(_nmt.HEARTBEAT_BASE + node, self._on_heartbeat)
         for n in range(1, 5):
             session.subscribe(_pdo.default_cob_id("tpdo", n, node), lambda f, n=n: self._on_tpdo(n, f))
 
@@ -216,13 +232,15 @@ class Motor:
             raise SafetyError("EEPROM write needs confirm=True")
         index, sub = ParamId.parse(pid).address(target)
         mask = self._catalog[pid].writable_mask
-        with self._op_lock:
+        # 09-17 selects the dynamic page: never between read_dynamic()'s select and read
+        page_lock = self._dynamic_lock if pid == "09-17" else contextlib.nullcontext()
+        with page_lock, self._op_lock:
             return self._write_locked(pid, mask, index, sub, raw, target, invalidate)
 
     def _check_writable(self) -> None:
         """Gates shared by every gated SDO download: session not closing, no earlier unknown result,
         verified firmware. Stop paths (CiA 402 stop words) do not come through here."""
-        if self._session._control_stopped.is_set():
+        if self._session.control_stopped:
             raise SessionClosedError("session is closing; SDO writes are refused")
         if self._write_blocked:
             raise SafetyError(
@@ -232,8 +250,10 @@ class Motor:
         self._require_verified()
 
     def _download(self, index: int, sub: int, value: int, what: str, size: int = 2) -> None:
-        """SDO download. Any failure except an SDO abort leaves the result unknown and blocks writes."""
-        write = {1: self._sdo.write_u8, 2: self._sdo.write_u16, 4: self._sdo.write_u32}[size]
+        """Gated SDO download: refused once close() has started, as one step with the send (see
+        Session.sdo_exchange). Any failure except an SDO abort leaves the result unknown and blocks writes."""
+        sdo = self._sdo_gated
+        write = {1: sdo.write_u8, 2: sdo.write_u16, 4: sdo.write_u32}[size]
         try:
             write(index, sub, value)
         except SdoAbortError:
@@ -270,12 +290,19 @@ class Motor:
         self._check_mask(pid, mask, index, sub, raw)
         if self._catalog[pid].check_drive_range:
             self._check_drive_range(pid, raw)
+        mode_write = pid == "01-11" and target == "ram"
         if pid == "01-11":
             self._invalidate_modes()
         if invalidate:
             with self._cond:
                 self._limits = None  # a write may change the MIT ranges or the mode: prepare() again
-        self._download(index, sub, raw, f"write {pid}={raw} to {target}")
+        try:
+            if mode_write:
+                self._set_mode_pending()
+            self._download(index, sub, raw, f"write {pid}={raw} to {target}")
+        finally:
+            if mode_write:  # again: a boot-up seen during the download must not clear it
+                self._set_mode_pending()
         back = self._sdo.read_u16(index, sub)
         if back != raw:
             raise ReadbackMismatchError(f"node {self.node} {pid} {target}: wrote {raw}, read back {back}")
@@ -300,17 +327,17 @@ class Motor:
         return {target: self.read_all(target) for target in PELB_COLUMNS}
 
     # maintenance (300Ah) and Net IO
-    def _maintenance(self, code: int, *, invalidate: bool = False) -> None:
+    def _maintenance(self, code: int) -> None:
         with self._op_lock:
             self._check_writable()
-            if invalidate:
-                with self._cond:
-                    self._limits = None
             self._download(MAINTENANCE_INDEX, 0, code, f"maintenance command {code:04X}h")
 
-    def alarm_reset(self) -> None:
+    def alarm_reset(self, *, confirm: bool = False) -> None:
         """Send Alarm Reset (300Ah). It does not clear the CAN communication timeout alarm (alarm 21, MIT
-        error 0xD) on OMS2 V0100; Controller.nmt_reset_node or a power cycle does (bench 2026-10-05)."""
+        error 0xD) on OMS2 V0100; Controller.nmt_reset_node or a power cycle does (bench 2026-10-05).
+        Whether a Net IO or Multi-Drive run command resumes after it is UNKNOWN, so it needs confirm=True."""
+        if not confirm:
+            raise SafetyError("alarm_reset needs confirm=True (a pending run command may resume: UNKNOWN)")
         self._maintenance(ALARM_RESET)
 
     def configure(self, *, confirm: bool = False) -> None:
@@ -318,8 +345,14 @@ class Motor:
         bench 2026-10-05). It does not copy RAM to EEP or EEP to RAM. prepare() is cleared."""
         if not confirm:
             raise SafetyError("configure needs confirm=True")
-        self._maintenance(CONFIGURE, invalidate=True)
-        self._invalidate_modes()  # a pending RAM 01-11 (Apply C) takes effect now
+        with self._op_lock:
+            self._check_writable()
+            with self._cond:
+                self._limits = None
+            self._invalidate_modes()  # before the download: a pending RAM 01-11 (Apply C) takes effect now
+            self._download(MAINTENANCE_INDEX, 0, CONFIGURE, f"maintenance command {CONFIGURE:04X}h")
+            with self._cond:
+                self._mode_pending = False
 
     def clear_alarm_history(self, *, confirm: bool = False) -> None:
         if not confirm:
@@ -408,26 +441,47 @@ class Motor:
             self._emcy.append(event)
             self._cond.notify_all()
 
-    def _forget_drive_state(self, *, reset: bool) -> None:
+    def _forget_drive_state(self, *, reset: bool, applied: bool = True) -> None:
         """NMT state changed: cached MIT ranges and feedback no longer hold. After a reset the drive also
-        rebuilds its PDO mappings from 01-11 and 09-26 (§16), so cached mappings are dropped too."""
+        rebuilds its PDO mappings from 01-11 and 09-26 (§16), so cached mappings are dropped too.
+        applied: the reset certainly happened (boot-up seen, or the NMT frame was sent), so RAM holds the EEP
+        values and no RAM 01-11 write is pending any more."""
         with self._cond:
             self._limits = None
             self._state = None
-            if reset:
-                self._pdo_maps.clear()
-                self._pdo_gen += 1
+            if reset and applied:
+                self._mode_pending = False
         if reset:
             self._invalidate_modes()
 
     def _invalidate_modes(self) -> None:
-        """RAM 01-11 may have changed (reset reloads EEP, or it was written): Multi-Drive and CiA 402 objects
-        need prepare() again before motion. Their stop paths keep working."""
-        with self._cond:
+        """RAM 01-11 may have changed (reset reloads EEP, Configure applied it, or it was written): Multi-Drive
+        and CiA 402 objects need prepare() again before motion; their stop paths keep working. Cached PDO
+        mappings are dropped too, since whether Configure rebuilds them is UNKNOWN (fail-closed)."""
+        with self._cond:  # one step with prepare()'s compare-and-set under _cond
             self._mode_gen += 1  # a prepare() that read 01-11 before this must not set prepared
-        for obj in (self._multidrive, self._multidrive_lite, self._cia402):
-            if obj is not None:
-                obj.prepared = False
+            for obj in (self._multidrive, self._multidrive_lite, self._cia402):
+                if obj is not None:
+                    obj.prepared = False
+            self._pdo_maps.clear()
+            self._pdo_gen += 1
+
+    def _set_mode_pending(self) -> None:
+        with self._cond:  # with the invalidation, so no prepare() between the two sees an old generation
+            self._mode_pending = True
+            self._invalidate_modes()
+
+    def _require_mode_applied(self) -> None:
+        """Refuse when RAM 01-11 was written in this session and no configure(), NMT reset or boot-up has
+        happened since: the drive may still run the old mode (RAM 01-11 is Apply C, ACCEPTANCE rounds 2-4).
+        Not seen here: a RAM write by another tool (A_HMI) or by an earlier Controller (e.g. one whose write
+        timed out) without Configure. A reset communication does not clear it (whether it applies RAM: UNKNOWN)."""
+        with self._cond:
+            if self._mode_pending:
+                raise SafetyError(
+                    f"node {self.node}: RAM 01-11 was written but not applied; call configure(confirm=True) "
+                    "or reset the node, then prepare() again"
+                )
 
     def _mode_generation(self) -> int:
         with self._cond:
@@ -438,8 +492,10 @@ class Motor:
             self._malformed("heartbeat", ValueError(f"needs 1 byte, got {len(frame.data)}"))
             return
         state = frame.data[0]
-        if state == 0x00:  # boot-up: RAM was reloaded from EEP
-            self._forget_drive_state(reset=True)
+        if state == 0x00:  # boot-up: RAM was reloaded from EEP, unless it follows a reset communication
+            with self._cond:
+                comm_reset, self._comm_reset = self._comm_reset, False
+            self._forget_drive_state(reset=True, applied=not comm_reset)
         with self._cond:
             self._hb_seq += 1
             self._heartbeat = _nmt.Heartbeat(
@@ -524,10 +580,14 @@ class Motor:
             return self._pdo_gen
 
     def _remember_mapping(self, kind: str, n: int, mapping: "_pdo.PdoMapping", generation: int) -> None:
-        """Cache a mapping only if no reset or mapping change happened since `generation` was taken."""
-        signed = frozenset()
+        """Cache a mapping only if no reset or mapping change happened since `generation` was taken.
+        Signed fields: the .ddi2 monitor registers and the signed CiA 402 objects (6064h, 60FFh, ...)."""
+        from .cia402 import OBJECTS
+
+        signed = {(e.index, e.sub) for e in mapping.entries if OBJECTS.get(e.index, (0, False))[1]}
         if self._driver is not _UNSET and self._driver is not None:
-            signed = frozenset(_monitor_signed(self._driver))
+            signed.update(_monitor_signed(self._driver))
+        signed = frozenset(signed)
         with self._cond:
             if self._pdo_gen == generation:
                 self._pdo_maps[(kind, n)] = (mapping, signed)
@@ -560,11 +620,13 @@ class Motor:
                     self._pdo_maps.pop((kind, n), None)
                 raise
             default = _pdo.default_cob_id(kind, n, self.node)
-            if cob_id is not None and cob_id & 0x1FFFFFFF != default:
+            if cob_id is None or cob_id & 0x1FFFFFFF != default:
                 # The SDK sends RPDOs and listens for TPDOs on the default COB-ID only: never use this mapping
-                log.warning(
-                    "node %d: %s%d COB-ID %#x is not the default %#x", self.node, kind, n, cob_id, default
-                )
+                # (also when the COB-ID could not be read)
+                if cob_id is not None:
+                    log.warning(
+                        "node %d: %s%d COB-ID %#x is not the default %#x", self.node, kind, n, cob_id, default
+                    )
                 with self._cond:
                     self._pdo_maps.pop((kind, n), None)
             elif mapping is not None:
@@ -664,7 +726,9 @@ class Motor:
     def send_rpdo(self, n: int, values, *, confirm: bool = False, expect_mapping=None, signed=None) -> None:
         """Pack with the mapping read or written in this session and send once. Operator-only on hardware.
         close() sends MIT FD to motors that sent RPDOs; whether FD stops RPDO-commanded motion is UNKNOWN,
-        so Multi-Drive and CiA 402 objects register their own stop for close()."""
+        so Multi-Drive and CiA 402 objects register their own stop for close(). A mapping with a CiA 402
+        controlword or target (6040h, 60FFh, 6071h, 607Ah) needs cia402().prepare() first and makes close()
+        send disable voltage. The SDK does not range-check those values (no velocity or torque cap here)."""
         if not confirm:
             raise SafetyError("send_rpdo needs confirm=True: an RPDO can carry motion commands")
         _pdo.check("rpdo", n)
@@ -679,8 +743,32 @@ class Motor:
                 raise SafetyError(f"RPDO{n} mapping changed since prepare(): call prepare() again")
             data = known[0].pack(values, signed)
             self._check_writable()
+            cia = None
+            if any(e.index in _CIA402_COMMANDS for e in known[0].entries):
+                cia = self.cia402()
+                if not cia.prepared:
+                    raise SafetyError(
+                        f"RPDO{n} carries CiA 402 commands: call cia402().prepare() first (01-11 = 5)"
+                    )
+                if cia._stopped:
+                    raise SafetyError(
+                        f"RPDO{n} carries CiA 402 commands after a stop: enable_operation() first"
+                    )
             self.enable_attempted = True
-            self._session.send(Frame(_pdo.default_cob_id("rpdo", n, self.node), data))
+            if cia is not None:
+                cia.enabled = True  # the RPDO can energize the drive: close() sends disable voltage
+                self._register_stop(cia._stop_on_close)
+            try:
+                self._session.send(Frame(_pdo.default_cob_id("rpdo", n, self.node), data))
+            finally:
+                last = cia._last_stop if cia is not None else None
+                if cia is not None and cia._stopped and last is not None:
+                    # a stop landed after the check above (stops do not take _op_lock): resend it, as
+                    # Cia402._write does, so this RPDO cannot undo it
+                    try:
+                        cia._resend_stop(last)
+                    except Exception as exc:
+                        log.warning("node %d: stop resend after a racing RPDO failed: %s", self.node, exc)
 
     # Multi-Drive (CANopen v8 §15)
     def multidrive(self):
@@ -708,10 +796,14 @@ class Motor:
         if action not in self._stop_actions:
             self._stop_actions.append(action)
 
-    def run_stop_actions(self) -> list[str]:
-        """Best-effort stops registered by Multi-Drive / CiA 402 objects. Returns the errors, never raises."""
+    def run_stop_actions(self, *, sdo: bool | None = None) -> list[str]:
+        """Best-effort stops registered by Multi-Drive / CiA 402 objects. Returns the errors, never raises.
+        sdo=False runs only the single-frame stops (Multi-Drive FREE), sdo=True only the SDO ones (CiA 402,
+        which can wait for a reply), None all of them."""
         errors = []
         for action in list(self._stop_actions):
+            if sdo is not None and (getattr(action, "__self__", None) is self._cia402) != sdo:
+                continue
             try:
                 action()
             except Exception as exc:  # cleanup must try every action
@@ -760,6 +852,8 @@ class Motor:
 
     def _prepare_locked(self) -> mit.MitLimits:
         self._require_verified()
+        generation = self._mode_generation()
+        self._require_mode_applied()
         mode = self.read_raw("01-11", "ram")
         if mode != mit.MIT_CONTROL_MODE:
             raise SafetyError(
@@ -767,6 +861,8 @@ class Motor:
             )
         limits = mit.MitLimits.from_raw(*(self.read_raw(pid, "ram") for pid in LIMIT_PARAMS))
         with self._cond:
+            if self._mode_gen != generation:  # e.g. a boot-up arrived during the reads
+                raise SafetyError(f"node {self.node}: 01-11 may have changed during prepare(); call it again")
             self._limits = limits
             self._state = None
         return limits
@@ -784,11 +880,13 @@ class Motor:
             self.enable_attempted = True  # set before sending: the outcome may be unknown
             self._arm_watchdog(enabling=True)
             self._session.send(Frame(self.node, mit.ENTER_MOTOR_MODE))
+            with self._cond:  # a disable() between the arm and the FC disarmed it: the FC is out now, re-arm
+                self._start_countdown()
 
     def disable(self) -> None:
         """Send Exit Motor Mode once, even after an RX failure. Not a hardware stop; not acknowledged."""
-        # Send first: if it raises, the armed watchdog or its retry loop keeps trying to send FD. Lock-free, so
-        # an enable() whose FC goes out after this FD but armed before it is left disarmed (inherent, as before).
+        # Send first: if it raises, the armed watchdog or its retry loop keeps trying to send FD. An enable()
+        # racing this keeps its watchdog: enable() re-arms after its FC.
         with self._cond:
             gen = self._enable_gen
         self._session.send_best_effort(Frame(self.node, mit.EXIT_MOTOR_MODE))
@@ -817,25 +915,33 @@ class Motor:
                 self._wd_deadline = time.monotonic() + seconds
             self._cond.notify_all()
 
-    def _arm_watchdog(self, *, enabling: bool) -> None:
+    def _arm_watchdog(self, *, enabling: bool) -> float | None:
         """Check the trip latch, then (re)start the countdown, as one step under _cond. enable() clears the
-        latch; send_mit is refused while it is set."""
+        latch; send_mit is refused while it is set. Returns the deadline before this call."""
         with self._cond:
             if enabling:
                 self._enable_gen += 1
                 self.watchdog_tripped = False
             elif self.watchdog_tripped:
-                raise SafetyError(f"node {self.node}: the watchdog sent Exit Motor Mode; call enable() again")
-            if self._watchdog is None:
-                return
-            self._wd_deadline = time.monotonic() + self._watchdog
-            if self._wd_thread is None:
-                thread = threading.Thread(
-                    target=self._watchdog_loop, name=f"dexmart-watchdog-{self.node}", daemon=True
+                raise SafetyError(
+                    f"node {self.node}: the watchdog sent Exit Motor Mode; call enable() to continue, "
+                    "or disable() to send zero-gain MIT frames while disabled"
                 )
-                thread.start()  # if this raises, _wd_thread stays None and the next arm tries again
-                self._wd_thread = thread
-            self._cond.notify_all()
+            previous = self._wd_deadline
+            self._start_countdown()
+            return previous
+
+    def _start_countdown(self) -> None:  # under _cond
+        if self._watchdog is None:
+            return
+        self._wd_deadline = time.monotonic() + self._watchdog
+        if self._wd_thread is None:
+            thread = threading.Thread(
+                target=self._watchdog_loop, name=f"dexmart-watchdog-{self.node}", daemon=True
+            )
+            thread.start()  # if this raises, _wd_thread stays None and the next arm tries again
+            self._wd_thread = thread
+        self._cond.notify_all()
 
     def _watchdog_loop(self) -> None:
         with self._cond:
@@ -855,8 +961,8 @@ class Motor:
         delay, failures = 0.01, 0
         while True:
             with self._cond:
-                if failures and not self.watchdog_tripped:
-                    return  # disable() or enable() took over during the wait
+                if not self.watchdog_tripped:
+                    return  # disable() or enable() took over (also before the first FD)
             try:
                 self._session.send_best_effort(Frame(self.node, mit.EXIT_MOTOR_MODE))
                 if failures:
@@ -867,7 +973,7 @@ class Motor:
             except SessionClosedError:
                 log.warning("node %d: session closed before the watchdog Exit Motor Mode went out", self.node)
                 return  # Controller.close() sent its own FD unless that failed too (then logged there)
-            except DexmartError as exc:  # e.g. ENOBUFS: the motor still holds its last command, so retry
+            except Exception as exc:  # e.g. ENOBUFS: the motor still holds its last command, so retry
                 if failures % 50 == 0:  # first failure, then about every 5 s
                     log.warning("node %d: watchdog Exit Motor Mode not sent (%s); retrying", self.node, exc)
                 failures += 1
@@ -885,7 +991,13 @@ class Motor:
             self._session.send(Frame(self.node, mit.SET_ZERO))
 
     def send_mit(self, pos: float, vel: float, kp: float, kd: float, tau: float) -> None:
-        """Send one MIT frame. No repeat: the caller's loop sets the rate."""
+        """Send one MIT frame. No repeat: the caller's loop sets the rate.
+
+        tau is capped at the model's peak torque, but that caps only the feed-forward term: the drive adds
+        kp*(pos - p) + kd*(vel - v), which this SDK does not limit. send_mit waits for _op_lock, which
+        parameter writes, prepare(), read_pdo() and the other SDO calls of this motor hold for their whole
+        exchange: an SDO timeout there (sdo_timeout, 1 s default) can outlast the watchdog, which then sends FD.
+        Do not mix those calls into a MIT loop on the same motor."""
         with self._op_lock:
             limits = self._require_prepared()
             data = mit.encode_command(pos, vel, kp, kd, tau, limits)  # rejects NaN, Inf, out of range
@@ -896,9 +1008,17 @@ class Motor:
             if data[:7] == mit.COMMAND_PREFIX:
                 # FF×7 FC/FD/FE are enter/exit/set-zero; other endings are undocumented. Never send them.
                 raise SafetyError(f"MIT values encode to a command frame {data.hex(' ')}; refused")
-            self._arm_watchdog(enabling=False)  # refuses after a trip until enable() or disable()
-            self.enable_attempted = True  # a MIT frame can act on a drive enabled elsewhere
-            self._session.send(Frame(self.node, data))
+            # Armed even without enable(): a MIT frame can act on a drive enabled elsewhere.
+            previous = self._arm_watchdog(enabling=False)  # refuses after a trip until enable() or disable()
+            self.enable_attempted = True
+            try:
+                self._session.send(Frame(self.node, data))
+            except BaseException:
+                with self._cond:  # a frame that was not sent does not feed the watchdog
+                    if previous is not None and self._wd_deadline is not None:
+                        self._wd_deadline = min(self._wd_deadline, previous)
+                        self._cond.notify_all()
+                raise
 
     # feedback
     def _on_feedback(self, frame: Frame) -> None:  # RX thread
@@ -906,7 +1026,11 @@ class Motor:
             limits = self._limits
             if limits is None:
                 return  # ranges unknown: decoding would give wrong numbers
-            fb = mit.decode_feedback(frame.data, limits)
+            try:
+                fb = mit.decode_feedback(frame.data, limits)
+            except ConfigError as exc:
+                self._malformed("MIT feedback", exc)
+                return
             self._seq += 1
             self._state = MotorState(
                 fb.pos,

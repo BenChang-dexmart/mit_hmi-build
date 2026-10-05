@@ -41,12 +41,12 @@
 
 ## 待使用者決定
 
-- 今天的修改要不要 commit；`bench_evidence/` 要不要進 git。
+- （無）
 
 ## 紀錄位置
 
 - spec：`docs/superpowers/specs/`
 - plan：`docs/superpowers/plans/`
 - 每個子專案的 ruling 與延後處理的 Minor：`docs/superpowers/ledgers/`
-- git：已 commit 到 `50029ae`；2026-10-05 的修改尚未 commit。
+- git：2026-10-05 的修改與 `bench_evidence/` 已 commit（`bd56e49`），未 push。
 

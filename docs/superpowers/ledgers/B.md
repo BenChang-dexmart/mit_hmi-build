@@ -16,3 +16,4 @@ Final: minor (deferred): set_heartbeat_time does not read back 1017h
 Final: minor (deferred): mock answers MIT while NMT Stopped and accepts non-zero 1003h:00 writes
 Final: minor (deferred): malformed heartbeat frames log a full traceback each time (log spam)
 Final: minor (deferred): NMT range test does not assert that no frame was sent (now covered by test_nmt_node_is_required)
+Resolved 2026-10-05 (offline): wait_emcy returns the first event after after_seq; set_heartbeat_time reads 1017h back; malformed EMCY/heartbeat frames are counted (Motor.malformed_frames) and warned once; mock rejects non-zero 1003h:00 writes; MIT while Stopped documented as UNKNOWN in the mock; NMT range test already asserts no frame (test_nmt_node_is_required).

@@ -118,6 +118,7 @@ def s_hold(m, log, args):
     "comm-timeout", "B7: enable, one zero-gain MIT frame, then silence; poll monitor and EMCY for error 0xD."
 )
 def s_comm_timeout(m, log, args):
+    m.set_watchdog(None)  # silence is the point of this step
     m.prepare()
     m.enable()
     m.send_mit(_current_state(m).pos, 0.0, 0.0, 0.0, 0.0)
@@ -153,6 +154,15 @@ def _timeout_probe(m, out, silence, poll_sdo):
     `silence` seconds without MIT (SDO monitor polls only if poll_sdo), read the monitor, one more zero-gain
     frame, disable, health check."""
     out["silence_s"] = silence
+    watchdog = m.watchdog
+    m.set_watchdog(None)  # this probe stops sending MIT on purpose; the drive's own timeout is under test
+    try:
+        _timeout_probe_body(m, out, silence, poll_sdo)
+    finally:
+        m.set_watchdog(watchdog)
+
+
+def _timeout_probe_body(m, out, silence, poll_sdo):
     out["before"] = _health(m)
     if not _clean(out["before"]):
         raise Refused(f"drive reports an error before the probe: {out['before']}")
@@ -692,6 +702,7 @@ def s_cia402_velocity(m, log, args):
             "pass --velocity explicitly: PV units depend on the factor group (6096h), not known yet"
         )
     c = m.cia402()
+    c.set_velocity_limit(abs(args.velocity))
     log["state_before"] = c.prepare()
     log["factors"] = c.read_factors()
     c.set_mode(3, confirm=True)
@@ -701,6 +712,7 @@ def s_cia402_velocity(m, log, args):
     if log["mode_display"] != 3 or log["target_velocity_before"] != 0:
         raise Refused(f"6061h = {log['mode_display']}, 60FFh = {log['target_velocity_before']}; need 3 and 0")
     log["samples"] = samples = []
+    stop_error = None
     try:
         c.enable_operation(confirm=True)
         for v in (args.velocity, -args.velocity, 0):
@@ -720,11 +732,21 @@ def s_cia402_velocity(m, log, args):
                 }
             )
     finally:
-        c.disable_voltage()
+        try:
+            c.disable_voltage()
+        except Exception as exc:  # recorded, never masks the step's own error
+            stop_error = exc
+            log["disable_voltage"] = f"{type(exc).__name__}: {exc}"
+            print(f"WARNING: disable voltage failed: {exc}. Cut power if the motor holds.")
         try:
             log["state_after"] = c.state()
         except Exception as exc:  # recorded, never masks the step's own error
             log["state_after"] = f"{type(exc).__name__}: {exc}"
+    if stop_error is not None:  # the steps passed but the drive may still be energized
+        raise RuntimeError("disable voltage failed after the velocity steps") from stop_error
+    if log["state_after"] == "operation_enabled":
+        print("WARNING: still operation_enabled after disable voltage. Cut power if the motor holds.")
+        raise RuntimeError("drive still operation_enabled after disable voltage")
 
 
 def _current_state(m):
@@ -753,6 +775,12 @@ def main(argv=None) -> int:
     ap.add_argument("--kd", type=float, default=0.5)
     ap.add_argument("--rate", type=float, default=100.0)
     ap.add_argument("--seconds", type=float, default=2.0)
+    ap.add_argument(
+        "--watchdog",
+        type=float,
+        default=1.0,
+        help="s without MIT before the SDK sends FD (steps pace slowly)",
+    )
     ap.add_argument("--mode", type=int, default=None, help="mode-set only: RAM 01-11 value")
     ap.add_argument("--timeout-ms", type=int, default=500, help="timeout-chain only: RAM 05-23 value (ms)")
     ap.add_argument(
@@ -785,7 +813,7 @@ def main(argv=None) -> int:
         "started": datetime.now().isoformat(timespec="seconds"),
     }
     with controller:
-        m = controller.add_motor(args.node, model)
+        m = controller.add_motor(args.node, model, watchdog=args.watchdog)
         args.controller = controller
         log["identity"] = asdict(m.identity)
         try:

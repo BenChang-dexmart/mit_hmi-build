@@ -10,3 +10,4 @@ Review: declined _stop() fallback to default RPDO when never prepared — a stop
 Review: minor (deferred): prepare() does not check RPDO COB-ID is default / valid bit clear (a disabled RPDO makes stops silently ineffective).
 Review: minor (deferred): prepared/rpdo not invalidated on boot-up or a 01-11 write (MIT limits are).
 Review: minor (deferred): ALM_RST does not set motion_sent; whether the drive resumes after alarm reset is UNKNOWN.
+Resolved 2026-10-05 (offline): prepare() refuses an invalid or non-default RPDO COB-ID; `prepared` is cleared by reset, boot-up, configure and 01-11 writes (stops keep the RPDO); ALM_RST sets motion_sent. Bench: JG needs 01-11 = 2 on the encoder motor; echo shows the state before the command.

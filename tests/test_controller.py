@@ -89,3 +89,29 @@ def test_close_refuses_new_control_frames_once_started(rig):
     controller.transport.send = send
     controller.close()
     assert refused and drive.mit_frames[-1] == mit.EXIT_MOTOR_MODE
+
+
+def test_nmt_forgets_drive_state_even_when_the_send_fails(rig):
+    from dexmart.errors import TransportError
+
+    controller, motor, drive = rig
+    motor.prepare()
+    assert motor.limits is not None
+
+    def failing_send(frame):
+        raise TransportError("CAN send failed")
+
+    controller._session.send = failing_send
+    with pytest.raises(TransportError):
+        controller.nmt_pre_operational(6, confirm=True)
+    assert motor.limits is None  # the frame may have reached the bus
+
+
+def test_stop_control_refuses_sdo_downloads_but_not_reads(rig):
+    from dexmart.errors import SessionClosedError
+
+    controller, motor, drive = rig
+    controller._session.stop_control()
+    with pytest.raises(SessionClosedError, match="closing"):
+        motor.write_raw("09-17", 1, "ram")
+    assert motor.read_raw("09-17", "ram") == 0

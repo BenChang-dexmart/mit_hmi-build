@@ -39,6 +39,7 @@ def cia(rig):
     drive.ram[(1, 11)] = 5  # CIA402_CAN
     c = motor.cia402()
     c.prepare()
+    c.set_velocity_limit(1000)
     return controller, motor, drive, c
 
 
@@ -322,3 +323,72 @@ def test_halt_never_follows_a_stronger_stop(cia):
     drive.od[(0x6041, 0)] = 0x0227  # reads as operating again
     c.halt()
     assert 0x10F not in drive.controlwords  # halt word re-enables from quick stop (transition 16)
+
+
+def test_velocity_needs_a_limit_and_respects_it(rig):
+    controller, motor, drive = rig
+    drive.ram[(1, 11)] = 5
+    c = motor.cia402()
+    c.prepare()
+    c.set_mode(cia402.PROFILE_VELOCITY, confirm=True)
+    c.enable_operation(confirm=True)
+    with pytest.raises(SafetyError, match="set_velocity_limit"):
+        c.set_velocity(10, confirm=True)
+    for bad in (0, -5, 1.5, True):
+        with pytest.raises(ConfigError):
+            c.set_velocity_limit(bad)
+    c.set_velocity_limit(100)
+    with pytest.raises(SafetyError, match="exceeds"):
+        c.set_velocity(-101, confirm=True)
+    with pytest.raises(SafetyError, match="exceeds"):
+        c.set_profile(velocity=101, confirm=True)
+    c.set_velocity(-100, confirm=True)
+    assert c.read_object(0x60FF) == -100
+
+
+def test_torque_capped_at_peak_over_rated_current(cia):
+    controller, motor, drive, c = cia
+    limit = c.torque_limit()
+    assert limit == int(motor.model.peak_current_a / motor.model.rated_current_a * 1000)
+    c.set_mode(cia402.PROFILE_TORQUE, confirm=True)
+    c.enable_operation(confirm=True)
+    with pytest.raises(SafetyError, match="peak current cap"):
+        c.set_torque(limit + 1, confirm=True)
+    c.set_torque(-limit, confirm=True)
+
+
+def test_shutdown_and_disable_operation_are_ungated_stops(cia):
+    controller, motor, drive, c = cia
+    c.set_mode(cia402.PROFILE_VELOCITY, confirm=True)
+    c.enable_operation(confirm=True)
+    motor._write_blocked = True  # an earlier unknown write result blocks gated writes
+    c.disable_operation()
+    assert drive.controlwords[-1] == 0x07
+    c.shutdown()
+    assert drive.controlwords[-1] == 0x06 and c._stopped  # motion stays refused until enable_operation
+
+
+def test_write_factor_refused_while_operating(cia):
+    controller, motor, drive, c = cia
+    c.enable_operation(confirm=True)
+    with pytest.raises(SafetyError, match="disable voltage first"):
+        c.write_factor(0x6091, 1, 2, confirm=True)
+
+
+def test_mode_write_or_configure_clears_prepared(cia):
+    controller, motor, drive, c = cia
+    motor.write_raw("01-11", 5, "ram")
+    assert not c.prepared
+    with pytest.raises(SafetyError, match="prepare"):
+        c.set_mode(cia402.PROFILE_VELOCITY, confirm=True)
+    c.prepare()
+    motor.configure(confirm=True)
+    assert not c.prepared
+
+
+def test_shutdown_from_a_lower_state_sends_nothing(cia):
+    controller, motor, drive, c = cia
+    before = list(drive.controlwords)
+    c.shutdown()  # switch_on_disabled: 0x06 would advance to ready_to_switch_on
+    c.disable_operation()
+    assert drive.controlwords == before and c.state() == "switch_on_disabled"

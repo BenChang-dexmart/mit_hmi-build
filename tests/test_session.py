@@ -134,3 +134,17 @@ def test_concurrent_segmented_uploads_on_one_node_do_not_interleave():
     session.close()
     assert not errors
     assert set(names) == {"OMS2MD1V100b 2026070210T11"} and len(names) == 60
+
+
+def test_transport_close_error_does_not_escape():
+    drive = MockDrive(6)
+    transport = MockTransport([drive])
+
+    def broken_close():
+        raise OSError("adapter gone")
+
+    transport.close = broken_close
+    session = Session(transport)
+    session.close()  # logged, not raised: it would mask the caller's own exception
+    with pytest.raises(SessionClosedError):
+        session.send(Frame(6, bytes(8)))

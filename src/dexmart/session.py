@@ -15,7 +15,8 @@ _CLOSED = object()
 
 
 class Session:
-    """One CAN link. At most one SDO transaction runs on the bus at a time."""
+    """One CAN link. At most one SDO request/reply exchange runs at a time; a multi-frame transfer releases
+    the bus between segments and is kept atomic per node by node_lock()."""
 
     def __init__(self, transport, *, sdo_timeout: float = 1.0, poll: float = 0.05):
         self.transport = transport
@@ -100,6 +101,10 @@ class Session:
             raise SessionClosedError("session is closed")
         self._send(frame)
 
+    def sdo_send(self, node: int, request: bytes) -> None:
+        """One SDO request without waiting for a reply (client abort). Best effort, like disable."""
+        self.send_best_effort(Frame(TX_BASE + node, request))
+
     def sdo_exchange(self, node: int, request: bytes) -> bytes:
         with self._sdo_lock:
             self._check_open()
@@ -129,4 +134,7 @@ class Session:
             self._closed.set()
             self._sdo_replies.put(_CLOSED)
             self._thread.join(timeout=1.0)
-            self.transport.close()
+            try:
+                self.transport.close()
+            except Exception:  # never mask the caller's own exception in a with-block or finally
+                log.exception("closing the CAN transport failed")

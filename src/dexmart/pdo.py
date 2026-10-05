@@ -60,14 +60,22 @@ class PdoMapping:
     def length(self) -> int:
         return sum(e.bits for e in self.entries) // 8
 
-    def pack(self, values) -> bytes:
+    def pack(self, values, signed=None) -> bytes:
+        """`signed`: the (index, sub) keys that are signed; the others are unsigned. None = signedness
+        UNKNOWN, so any value that fits the width either way is accepted."""
         values = list(values)
         if len(values) != len(self.entries):
             raise ConfigError(f"PDO needs {len(self.entries)} values, got {len(values)}")
         out = bytearray()
         for e, v in zip(self.entries, values):
-            if isinstance(v, bool) or not isinstance(v, int) or not -(1 << (e.bits - 1)) <= v < 1 << e.bits:
-                raise ConfigError(f"{e.index:04X}h:{e.sub:02X}h value {v!r} does not fit {e.bits} bits")
+            if signed is None:
+                low, high = -(1 << (e.bits - 1)), (1 << e.bits) - 1
+            elif (e.index, e.sub) in signed:
+                low, high = -(1 << (e.bits - 1)), (1 << (e.bits - 1)) - 1
+            else:
+                low, high = 0, (1 << e.bits) - 1
+            if isinstance(v, bool) or not isinstance(v, int) or not low <= v <= high:
+                raise ConfigError(f"{e.index:04X}h:{e.sub:02X}h value {v!r} outside {low}..{high}")
             out += (v & ((1 << e.bits) - 1)).to_bytes(e.bits // 8, "little")
         return bytes(out)
 

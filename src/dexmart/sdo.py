@@ -4,7 +4,7 @@ import struct
 import threading
 from collections.abc import Callable
 
-from .errors import ConfigError, SdoAbortError, SdoProtocolError
+from .errors import ConfigError, SdoAbortError, SdoProtocolError, SdoTimeoutError
 
 TX_BASE = 0x600  # client -> server (§4.1)
 RX_BASE = 0x580  # server -> client
@@ -52,6 +52,11 @@ def upload_request(index: int, sub: int) -> bytes:
     return b"\x40" + _mux(index, sub) + bytes(4)  # ccs=2
 
 
+def abort_request(index: int, sub: int, code: int) -> bytes:
+    """Client abort (ccs=4, §4.4): sent when this client gives up a segmented transfer."""
+    return bytes([0x80]) + _mux(index, sub) + struct.pack("<I", code)
+
+
 def segment_request(toggle: int) -> bytes:
     return bytes([0x60 | toggle << 4]) + bytes(7)  # ccs=3
 
@@ -76,8 +81,11 @@ def download_u16_request(index: int, sub: int, value: int) -> bytes:
 class SdoClient:
     """SDO client for one node. `exchange` sends one request and returns the matching 8-byte reply."""
 
-    def __init__(self, exchange: Exchange, node: int, lock=None):
+    def __init__(
+        self, exchange: Exchange, node: int, lock=None, send: Callable[[int, bytes], None] | None = None
+    ):
         self._exchange = exchange
+        self._send = send  # one request without waiting for a reply (client abort); None = never sent
         self.node = node
         # One transfer at a time per node: segments of two uploads must never interleave.
         self._lock = lock if lock is not None else threading.RLock()
@@ -112,8 +120,31 @@ class SdoClient:
         if expedited:
             return reply[4 : 8 - ((cmd >> 2) & 0x3)] if sized else reply[4:8]
         size = struct.unpack_from("<I", reply, 4)[0] if sized else None
-        if size is not None and size > MAX_UPLOAD:
-            raise SdoProtocolError(f"node {self.node}: upload size {size} exceeds {MAX_UPLOAD}")
+        try:
+            if size is not None and size > MAX_UPLOAD:  # the server opened the transfer: abort it too
+                raise SdoProtocolError(f"node {self.node}: upload size {size} exceeds {MAX_UPLOAD}")
+            return self._segments(index, sub, size)
+        except (SdoProtocolError, SdoTimeoutError) as exc:
+            self._abort(index, sub, exc)
+            raise
+
+    def _abort(self, index: int, sub: int, exc: Exception) -> None:
+        """Tell the drive this client gave up, so its segmented transfer does not stay open (§4.4)."""
+        if self._send is None:
+            return
+        code = (
+            0x05040000  # SDO protocol timed out
+            if isinstance(exc, SdoTimeoutError)
+            else 0x05030000  # toggle bit not alternated
+            if "toggle" in str(exc)
+            else 0x08000000  # general error
+        )
+        try:
+            self._send(self.node, abort_request(index, sub, code))
+        except Exception:
+            pass  # best effort: the original error is what the caller needs
+
+    def _segments(self, index: int, sub: int, size: int | None) -> bytes:
         data, toggle = bytearray(), 0
         while True:
             seg = self._call(index, sub, segment_request(toggle))

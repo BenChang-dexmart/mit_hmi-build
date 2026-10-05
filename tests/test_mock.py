@@ -1,4 +1,7 @@
+import pytest
+
 from dexmart import mit
+from dexmart.errors import SdoAbortError
 from dexmart.frame import Frame
 from dexmart.sdo import SdoClient
 from dexmart.transport.mock import MockDrive, MockTransport
@@ -24,10 +27,10 @@ def test_mock_ram_and_eep_are_separate_and_power_cycle_restores_ram():
     c = client(drive)
     assert c.read_u16(0x303D, 11) == 6  # RAM 01-11 MIT mode
     assert c.read_u16(0x3009, 19) == 6  # EEP 09-19 node id
-    c.write_u16(0x3043, 23, 33)  # RAM 07-23
-    assert (c.read_u16(0x3043, 23), c.read_u16(0x3007, 23)) == (33, 0)
+    c.write_u16(0x3041, 23, 500)  # RAM 05-23
+    assert (c.read_u16(0x3041, 23), c.read_u16(0x3005, 23)) == (500, 0)
     drive.power_cycle()
-    assert c.read_u16(0x3043, 23) == 0
+    assert c.read_u16(0x3041, 23) == 0
 
 
 def test_mock_unknown_object_aborts():
@@ -73,8 +76,10 @@ def test_transport_routes_replies_and_records_frames():
 def test_mock_limits_dynamic_monitor_and_net_io():
     drive = MockDrive(6)
     c = client(drive)
-    assert c.read_u16(0x301B, 23) == 65535  # max 07-23
+    assert c.read_u16(0x301B, 23) == 0  # max 07-23: fixed on OMS2MD1V100b (bench 2026-10-05)
     assert c.read_u16(0x3025, 23) == 0  # min 07-23
+    with pytest.raises(SdoAbortError, match="06090030"):
+        c.write_u16(0x3043, 23, 1)  # the drive checks its own Max/Min
     assert c.read_u16(0x300B, 11) == 6  # default 01-11 (300Bh = group 01) = EEP default
     drive.dynamic_pages[2] = list(range(100, 132))
     drive.ram[(9, 17)] = 2

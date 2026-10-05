@@ -27,3 +27,4 @@ Final: minor (deferred): no client SDO abort sent when a segmented upload fails 
 Final: minor (deferred): test_feedback_ignored_before_prepare_and_after_write lacks a positive control
 Final: minor (deferred): Controller builds Session before load_params(); a JSON error leaks the transport
 Final: minor (deferred): transport.close() raising inside Session.close can mask the user's exception
+Resolved 2026-10-05 (offline): Session docstring corrected (node_lock keeps segmented transfers atomic); client SDO abort sent when a segmented upload fails or is oversize; the feedback test has a positive control; Controller loads params before building the Session; Session.close logs a transport.close error instead of raising. Added: MIT watchdog, default 0.1 s (user decision).

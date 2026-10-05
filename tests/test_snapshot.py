@@ -25,7 +25,7 @@ def test_read_all_every_target(bench):
     ram = motor.read_all("ram")
     assert len(ram.values) == 288 and ram.values["01-04"] == 4000 and ram.target == "ram"
     assert ram.firmware == motor.identity.firmware_version and ram.taken_at
-    assert motor.read_all("max").values["07-23"] == 65535
+    assert motor.read_all("max").values["07-23"] == 0  # MIT ranges fixed on this firmware (bench 2026-10-05)
     assert motor.read_all("eep").diff(ram) == [
         ("01-04", 0, 4000)
     ]  # mock EEP starts at 0, not the file default
@@ -33,6 +33,7 @@ def test_read_all_every_target(bench):
 
 def test_write_many_writes_and_skips_unchanged(bench):
     motor, drive, *_ = bench
+    drive.max.update(dict.fromkeys(((7, 23), (7, 24), (7, 25)), 0xFFFF))  # firmware with writable MIT ranges
     results = motor.write_many({"07-23": 33, "01-04": 4000}, "ram")
     assert [(r.id, r.status) for r in results] == [("01-04", "written"), ("07-23", "written")]
     assert (drive.ram[(1, 4)], drive.ram[(7, 23)]) == (4000, 33)
@@ -70,18 +71,44 @@ PELB_SAMPLE = (
     "01-11:\t0\t\t6\t\t6\t\t0\t\t0\r\n"
     "\tvalue\t\tdef\t\tmax\t\tmin\t\tRam\r\n"
     "10-01:\t4\t\t0\t\t0\t\t0\t\t0\r\n"
-)  # rows copied from 中研院機器狗/docs/evidence/106.PELB
-REAL_PELB = Path("/home/ben.chang@dexmart.local/桌面/Dexmart/中研院機器狗/docs/evidence/106.PELB")
+)  # rows copied from robot_dog/docs/evidence/106.PELB
+REAL_PELB = Path(__file__).parent / "data" / "106.PELB"  # copy of robot_dog/docs/evidence/106.PELB
+
+
+def _full_pelb(extra: str = "") -> str:
+    """Groups 01..09 in full (A_HMI always writes them), the sample rows first, then `extra`."""
+    rows = PELB_SAMPLE
+    for g in range(1, 10):
+        for i in range(1, 33):
+            pid = f"{g:02d}-{i:02d}"
+            if f"{pid}:" not in rows:
+                rows += f"{pid}:\t0\t\t0\t\t0\t\t0\t\t0\r\n"
+    return rows + extra
 
 
 def test_load_pelb_sample(tmp_path):
     path = tmp_path / "a.PELB"
-    path.write_bytes(PELB_SAMPLE.encode("ascii"))
+    path.write_bytes(_full_pelb().encode("ascii"))
     snaps = load_pelb(path)
     assert set(snaps) == set(PELB_COLUMNS)
-    assert snaps["eep"].values == {"01-01": 28, "01-11": 0, "10-01": 4}
+    assert len(snaps["eep"].values) == 289  # 288 + 10-01
+    assert (snaps["eep"].values["01-01"], snaps["eep"].values["01-11"], snaps["eep"].values["10-01"]) == (
+        28,
+        0,
+        4,
+    )
     assert (snaps["default"].values["01-11"], snaps["max"].values["01-11"]) == (6, 6)
-    assert snaps["ram"].writable_values() == {"01-01": 28, "01-11": 0}
+    assert len(snaps["ram"].writable_values()) == 288  # group 10 is never written back
+
+
+def test_load_pelb_rejects_truncated_and_non_ascii(tmp_path):
+    path = tmp_path / "short.PELB"
+    path.write_bytes(PELB_SAMPLE.encode("ascii"))
+    with pytest.raises(ConfigError, match="truncated.*first 01-02"):
+        load_pelb(path)
+    path.write_bytes("01-01:\t28\t\t28\t\t65535\t\t0\t\t28 備註\r\n".encode())
+    with pytest.raises(ConfigError, match="non-ASCII"):
+        load_pelb(path)
 
 
 @pytest.mark.parametrize(
@@ -100,7 +127,6 @@ def test_load_pelb_rejects_bad_files(tmp_path, bad, match):
         load_pelb(path)
 
 
-@pytest.mark.skipif(not REAL_PELB.is_file(), reason="evidence file not on this machine")
 def test_load_real_106_pelb():
     snaps = load_pelb(REAL_PELB)
     assert len(snaps["eep"].values) == 384
@@ -148,6 +174,7 @@ def test_write_many_checks_firmware_and_block_before_any_write(bench, verified_m
 
 def test_write_many_timeout_on_second_item(bench):
     motor, drive, *_ = bench
+    drive.max.update(dict.fromkeys(((7, 23), (7, 24), (7, 25)), 0xFFFF))  # firmware with writable MIT ranges
     motor.identity
     results_first = motor.write_many({"01-04": 4000}, "ram")
     assert results_first[0].status == "written"

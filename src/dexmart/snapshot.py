@@ -47,7 +47,10 @@ _PELB_ROW = re.compile(r"(\d\d)-(\d\d):")
 def load_pelb(path) -> dict[str, Snapshot]:
     """Read an A_HMI .PELB file into one Snapshot per column. Rows of groups 10..12 are kept."""
     columns: dict[str, dict[str, int]] = {name: {} for name in PELB_COLUMNS}
-    text = Path(path).read_bytes().decode("ascii")
+    try:
+        text = Path(path).read_bytes().decode("ascii")
+    except UnicodeDecodeError as exc:
+        raise ConfigError(f"{path}: not an A_HMI PELB file (non-ASCII byte at {exc.start})") from None
     for number, line in enumerate(text.splitlines(), 1):
         if not line.strip() or line.split() == ["value", "def", "max", "min", "Ram"]:
             continue
@@ -61,6 +64,12 @@ def load_pelb(path) -> dict[str, Snapshot]:
             raise ConfigError(f"{path}:{number}: duplicate {pid}")
         for name, field in zip(PELB_COLUMNS, fields):
             columns[name][pid] = int(field)
+    missing = [f"{g:02d}-{i:02d}" for g in range(1, 10) for i in range(1, 33)]
+    missing = [pid for pid in missing if pid not in columns["eep"]]
+    if missing:  # A_HMI always writes groups 01..09 in full: a short file was cut off
+        raise ConfigError(
+            f"{path}: truncated, {len(missing)} rows of groups 01..09 missing (first {missing[0]})"
+        )
     return {name: Snapshot(name, values) for name, values in columns.items()}
 
 

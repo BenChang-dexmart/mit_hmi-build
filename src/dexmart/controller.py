@@ -6,7 +6,7 @@ import logging
 from .errors import ConfigError, DexmartError, SafetyError, SessionClosedError
 from .frame import Frame
 from .models import ModelSpec, get_model, load_params
-from .motor import Motor
+from .motor import WATCHDOG_DEFAULT, Motor
 from .nmt import NMT_ID, NmtCommand
 from .pdo import SYNC_ID
 from .session import Session
@@ -18,8 +18,8 @@ class Controller:
     """Use as a context manager. close() sends one disable to every motor that was sent enable or MIT."""
 
     def __init__(self, transport, *, sdo_timeout: float = 1.0):
+        self._params = load_params()  # before the Session: a JSON error must not leak a running RX thread
         self._session = Session(transport, sdo_timeout=sdo_timeout)
-        self._params = load_params()
         self._motors: dict[int, Motor] = {}
         self._closed = False
 
@@ -49,13 +49,16 @@ class Controller:
     def motors(self) -> dict[int, Motor]:
         return dict(self._motors)
 
-    def add_motor(self, node: int, model: str | ModelSpec) -> Motor:
+    def add_motor(
+        self, node: int, model: str | ModelSpec, *, watchdog: float | None = WATCHDOG_DEFAULT
+    ) -> Motor:
+        """watchdog: seconds without send_mit after enable before the SDK sends FD; None turns it off."""
         if self._closed:
             raise SessionClosedError("controller is closed")
         if node in self._motors:
             raise ConfigError(f"node {node} already added")
         spec = model if isinstance(model, ModelSpec) else get_model(model)
-        motor = Motor(self._session, node, spec, self._params)
+        motor = Motor(self._session, node, spec, self._params, watchdog=watchdog)
         self._motors[node] = motor
         return motor
 
@@ -71,12 +74,14 @@ class Controller:
         with contextlib.ExitStack() as stack:
             for motor in affected:  # node order, so two callers never lock in opposite orders
                 stack.enter_context(motor._op_lock)
-            self._session.send(Frame(NMT_ID, bytes([command, node])))
-            for motor in affected:
-                # A reset reloads RAM from EEP and rebuilds PDO mappings; other transitions are UNKNOWN for MIT.
-                motor._forget_drive_state(
-                    reset=command in (NmtCommand.RESET_NODE, NmtCommand.RESET_COMMUNICATION)
-                )
+            try:
+                self._session.send(Frame(NMT_ID, bytes([command, node])))
+            finally:  # a failed send may still have reached the bus: forget either way
+                for motor in affected:
+                    # A reset reloads RAM from EEP and rebuilds PDO mappings; other transitions are UNKNOWN.
+                    motor._forget_drive_state(
+                        reset=command in (NmtCommand.RESET_NODE, NmtCommand.RESET_COMMUNICATION)
+                    )
 
     def nmt_start(self, node: int, *, confirm: bool = False) -> None:
         self.nmt(NmtCommand.START, node, confirm=confirm)

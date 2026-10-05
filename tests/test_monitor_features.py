@@ -205,6 +205,7 @@ def test_drive_range_refuses_before_sending(bench):
 
 def test_drive_range_read_timeout_does_not_block(bench):
     motor, drive, *_ = bench
+    drive.max.update(dict.fromkeys(((7, 23), (7, 24), (7, 25)), 0xFFFF))  # firmware with writable MIT ranges
     motor.identity
     drive.inject = "sdo_timeout"  # hits the Min read, before any download
     with pytest.raises(SdoTimeoutError):

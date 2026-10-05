@@ -10,8 +10,10 @@ FW = "OMS2MD1V100b 2026070210T11"
 
 @pytest.fixture
 def verified_model():
-    """A model whose firmware list matches the mock drive, peak torque 10 Nm."""
-    return ModelSpec(name="TEST106", peak_torque_nm=10.0, verified_firmware=(FW,))
+    """A model whose firmware list matches the mock drive, peak torque 10 Nm, PJI106 currents."""
+    return ModelSpec(
+        name="TEST106", peak_torque_nm=10.0, rated_current_a=5.2, peak_current_a=45.0, verified_firmware=(FW,)
+    )
 
 
 @pytest.fixture

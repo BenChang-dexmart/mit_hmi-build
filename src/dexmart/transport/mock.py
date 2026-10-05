@@ -1,8 +1,12 @@
 """In-process mock drive and transport: same frames as a real drive, no hardware.
 
 The mock is not a physics model. A MIT command sets the reported pos/vel/tau directly, and the
-mock replies to every MIT frame; whether a real drive replies to enter/exit or while disabled is
-not documented (see docs/ACCEPTANCE.md).
+mock replies to every MIT frame (the PJI106 bench drive also answers FC/FD and MIT while disabled and in
+pre-operational, 2026-10-05). Still UNKNOWN and modelled simply: MIT while NMT Stopped (answered), when a
+dynamic page select takes effect (at once), and TPDO event timers (none: the bench drive sent no periodic
+TPDO1 in modes 0 and 2 although 1800h:05h was 10 ms). The mock powers on in pre-operational, but the bench
+drive boots straight into operational; with the CiA 301 rule below (mapping edits refused in Operational,
+drive: UNKNOWN) a real drive may refuse mapping edits after power-on. See docs/ACCEPTANCE.md.
 """
 
 import queue
@@ -26,6 +30,7 @@ _TPDO_DEFAULT = (
     [0x30460810, 0x30460608, 0x30461208, 0x30460E10],
 )  # CANopen v8 §16.1, parameter 09-26 = 0
 _DEFAULTS = {(1, 11): 6, (1, 29): 9, (1, 30): 1, (1, 31): 1000, (3, 5): 100, (5, 30): 1}
+_FIXED = ((7, 23), (7, 24), (7, 25))  # MIT ranges: Max/Min 0..0 on OMS2MD1V100b (bench 2026-10-05)
 
 
 def _clamp(x: float, limit: float) -> float:
@@ -51,6 +56,7 @@ class MockDrive:
         self.ram = dict(self.eep)
         self.default = dict(self.eep)
         self.max = {key: 0xFFFF for key in self.eep}
+        self.max.update(dict.fromkeys(_FIXED, 0))
         self.min = {key: 0 for key in self.eep}
         self.dynamic_pages: dict[int, list[int]] = {}
         self.od = {(index, sub): 0 for index in _DATA_OBJECTS for sub in range(1, 33)}
@@ -74,6 +80,7 @@ class MockDrive:
         self._upload: bytes | None = None
         self._toggle = 0
         self.rpdo_log: list[tuple[int, dict]] = []
+        self.rpdo_errors: list[tuple[int, bytes]] = []  # RPDOs whose length did not match the mapping
         self._init_pdo()
         self._init_cia402()
 
@@ -237,6 +244,9 @@ class MockDrive:
         return Frame((0x180, 0x280, 0x380, 0x480)[n - 1] + self.node, bytes(data))
 
     def _rpdo(self, n: int, data: bytes) -> list[Frame]:
+        if len(data) != sum(bits for _, _, bits in self._mapping(0x1600, n)) // 8:
+            self.rpdo_errors.append((n, data))  # CiA 301 PDO length error: not applied (drive: UNKNOWN)
+            return []
         values, pos = {}, 0
         for index, sub, bits in self._mapping(0x1600, n):
             raw = int.from_bytes(data[pos : pos + bits // 8], "little")
@@ -372,7 +382,13 @@ class MockDrive:
             return self._abort(index, sub, 0x06010002)
         if size != (self.od_size.get(key, 2) if store is self.od else 2):
             return self._abort(index, sub, 0x06070010)
+        if (store is self.ram or store is self.eep) and not self.min[key] <= value <= self.max[key]:
+            return self._abort(index, sub, 0x06090030)  # the drive checks its own Max/Min (bench 07-23)
+        if key == (0x1003, 0) and value != 0:
+            return self._abort(index, sub, 0x06090030)  # only 0 (clear) may be written (§14.1)
         if 0x1600 <= index <= 0x1603 or 0x1A00 <= index <= 0x1A03:
+            if self.nmt_state == 0x05:  # CiA 301: mapping edits only outside Operational (drive: UNKNOWN)
+                return self._abort(index, sub, 0x08000022)
             if sub == 0 and value > 8:
                 return self._abort(index, sub, 0x06090031)
             if sub != 0 and self.od[(index, 0)] != 0:

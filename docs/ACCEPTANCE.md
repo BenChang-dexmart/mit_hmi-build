@@ -1,6 +1,6 @@
 # 實機驗收清單
 
-依操作員政策（`中研院機器狗/docs/PROJECT_MEMORY.md`，2026-09-30）分成兩部分：
+依操作員政策（`robot_dog/docs/PROJECT_MEMORY.md`，2026-09-30）分成兩部分：
 
 - **A 部分**只讀，Claude 可以執行。
 - **B 部分**會讓馬達運轉或出力，只能由操作員在自己的終端機執行。
@@ -36,13 +36,15 @@
 
 開始前確認三件事：馬達沒有承載負荷、周圍淨空、已準備硬體斷電手段。
 
+SDK 的 MIT 看門狗預設 0.1 秒（2026-10-05 加入）：手動逐行執行 2、3 步時，兩步之間超過 0.1 秒就會被 SDK 送 FD，`send_mit` 也會被拒絕。手動操作請用 `add_motor(node, model, watchdog=None)` 或較大的值；`scripts/bench_operator.py` 預設 `--watchdog 1.0`，通訊逾時步驟會自動關閉看門狗。
+
 1. 執行 `prepare()`，確認回傳的範圍與 A.3 讀到的值一致。
 2. 執行 `enable()`，用 candump 記錄驅動器是否回覆（文件未定義；mock 會回覆）。
 3. 送一次 `send_mit(pos=目前位置, vel=0, kp=小, kd=小, tau=0)`，確認回饋的 pos、vel、tau 與錯誤碼。
 4. 驗證失能狀態下送 MIT 幀時，驅動器是否回覆、是否動作（文件未定義）。
 5. 執行 `disable()`，用回饋或 candump 確認已退出。
 6. 驗證 Kp、Kd 範圍是否固定為 0～500、0～5（MIT v7 §2.1 只列預設值）。
-7. 驗證通訊逾時保護（錯誤碼 0xD）的觸發時間。SDK 不會在背景重送，所以控制迴圈停止時就會觸發。
+7. 驗證通訊逾時保護（錯誤碼 0xD）的觸發時間。SDK 不會在背景重送控制命令；但看門狗預設會先送 FD，測驅動器自己的逾時時要關閉看門狗（`timeout-chain`／`timeout-poll` 已處理）。
 8. 寫一個 RAM 參數（例如 07-23）並讀回；斷電重開後，確認 RAM 回到 EEP 的值。
 9. `set_zero(confirm=True)` 與 EEP 寫入只在確定需要時執行。
 10. 寫一個 Apply = C 的參數到 RAM，觀察不按 Configure 是否已生效；接著執行 `configure(confirm=True)`，再讀 RAM 與 EEP，確認 Configure 是存 EEP、套用 RAM，還是兩者都做。
@@ -121,13 +123,17 @@
 
 ### 待查（2026-10-05 SDK 修改後）
 
+- CiA 402 6071h（目標力矩，‰）的基準電流：SDK 以型錄峰值／額定電流（PJI106 45／5.2 A）當上限，驅動器實際用 6075h 或自己的參數換算：UNKNOWN。可讀 6075h 比對。
+
 - 05-30 這類有遮罩的保留列，驅動器檢查 Max／Min 時是比較整個 word 還是只比較有效位元：UNKNOWN。SDK 目前比較整個 word（fail-closed）。
+- Multi-Drive CMD（3051h:01h，signed16）只映射 8 bit：NoEcho SO（130）與 NULL（199）放不進有號 8 bit，驅動器會不會把 8 bit 值符號延伸：UNKNOWN。SDK 目前拒送這兩個碼（fail-closed）。
+- 驅動器開機直接進 operational；PDO 對應在 operational 下能否修改（CiA 301 規定不行）：UNKNOWN。mock 依 CiA 301 回 08000022，但 mock 開機在 pre-op。
 - SDO 讀取逾時後才到的遲到回覆，若是 abort，會被下一個 download 當成「寫入被拒」而不封鎖寫入（既有設計，`sdo.py` abort 不比對 mux）。實機是否會出現遲到回覆：UNKNOWN。
 
 ## 已知文件疑點
 
 - MIT v7 §2.4 範例 2 的 Data 行，與文件自己算出的 uint 不符。SDK 以 uint 打包結果為準。
-- CANopen v8 §4.5 範例的 segmented upload 回覆少一個 `00`。實機 capture 證實 size 位於 byte 4～7（`中研院機器狗/docs/evidence/2026-09-29_preflight_id6.jsonl`）。
+- CANopen v8 §4.5 範例的 segmented upload 回覆少一個 `00`。實機 capture 證實 size 位於 byte 4～7（`robot_dog/docs/evidence/2026-09-29_preflight_id6.jsonl`）。
 - CANopen v8 §4.4 的 abort 範例中，mux 與請求不符。SDK 解析 abort 時不比對 mux。
 - OMS2 與 OMJ1 的參數檔早於 MIT 韌體：01-29～31、05-30、07-23～25 標「保留」，01-11 Max 為 5，與實機不符。
 - 09-19 Node ID：參數檔 Max 為 32，MIT v7 的 motor_id 可到 0x6F。

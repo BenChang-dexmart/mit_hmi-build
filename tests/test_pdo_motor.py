@@ -119,3 +119,53 @@ def test_reset_during_read_pdo_does_not_resurrect_old_mapping(rig, monkeypatch):
     motor.read_pdo("rpdo", 1)
     with pytest.raises(SafetyError, match="mapping"):
         motor.send_rpdo(1, [99, 0, 0], confirm=True)
+
+
+def test_pack_checks_signedness_when_known():
+    m = pdo.PdoMapping((pdo.MapEntry(0x3051, 1, 8), pdo.MapEntry(0x3051, 2, 16)))
+    assert m.pack([99, -1]) == bytes([99, 0xFF, 0xFF])  # signedness UNKNOWN: either range
+    assert m.pack([99, 0xFFFF]) == bytes([99, 0xFF, 0xFF])
+    with pytest.raises(ConfigError, match="outside -32768..32767"):
+        m.pack([99, 0xFFFF], signed={(0x3051, 1), (0x3051, 2)})
+    with pytest.raises(ConfigError, match="outside 0..255"):
+        m.pack([-1, 0], signed=set())
+
+
+def test_set_mapping_failure_says_the_pdo_is_disabled(rig):
+    from dexmart.errors import SdoAbortError
+
+    controller, motor, drive = rig
+    real = motor._download
+    calls = []
+
+    def download(index, sub, value, what, size=2):
+        calls.append(sub)
+        if len(calls) == 2:  # the first entry, after count = 0
+            raise SdoAbortError(6, index, sub, 0x06040041, "cannot be mapped")
+        real(index, sub, value, what, size=size)
+
+    motor._download = download
+    with pytest.raises(SdoAbortError) as info:
+        motor.set_pdo_mapping("tpdo", 2, [pdo.MapEntry(0x3046, 1, 16)], confirm=True)
+    assert any("disabled until set again" in note for note in info.value.__notes__)
+
+
+def test_read_pdo_failure_drops_the_cached_mapping(rig):
+    controller, motor, drive = rig
+    motor.read_pdo("rpdo", 1)
+    assert ("rpdo", 1) in motor._pdo_maps
+    drive.inject = "sdo_timeout"
+    with pytest.raises(Exception):
+        motor.read_pdo("rpdo", 1)
+    assert ("rpdo", 1) not in motor._pdo_maps
+    with pytest.raises(SafetyError, match="mapping unknown"):
+        motor.send_rpdo(1, [99, 0, 0], confirm=True)
+
+
+def test_non_default_cob_id_mapping_is_not_used(rig):
+    controller, motor, drive = rig
+    drive.od[(0x1400, 1)] = 0x306  # RPDO1 moved off 206h
+    config = motor.read_pdo("rpdo", 1)
+    assert config.cob_id == 0x306 and config.mapping is not None
+    with pytest.raises(SafetyError, match="mapping unknown"):
+        motor.send_rpdo(1, [99, 0, 0], confirm=True)

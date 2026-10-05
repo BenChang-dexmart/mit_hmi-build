@@ -12,6 +12,9 @@ def test_command_codes():
     assert md.code("JG", lite=True) == 1 and md.code("NET_IO", lite=True) == 0x14
     with pytest.raises(ConfigError):
         md.code("JG", echo=False, lite=True)  # §15.2 lists no NoEcho codes
+    for name in ("SO", "NULL"):  # 130 and 199 do not fit the 8-bit signed CMD mapping
+        with pytest.raises(ConfigError, match="8-bit"):
+            md.code(name, echo=False)
     with pytest.raises(ConfigError):
         md.code("CMA", lite=True)
 
@@ -146,3 +149,38 @@ def test_motion_refused_when_the_rpdo_mapping_changed_after_prepare(md_rig):
     motor._pdo_maps[("rpdo", 1)] = (pdo.PdoMapping((pdo.MapEntry(0x3051, 1, 8),)), frozenset())
     with pytest.raises(SafetyError, match="mapping"):
         m.jog(60, confirm=True)
+
+
+def test_prepare_refuses_a_disabled_or_moved_rpdo(md_rig):
+    controller, motor, drive = md_rig
+    drive.od[(0x1400, 1)] = 0x80000206  # valid bit set: RPDO1 disabled
+    with pytest.raises(SafetyError, match="disabled or not the default"):
+        motor.multidrive().prepare()
+    drive.od[(0x1400, 1)] = 0x306  # moved to another COB-ID
+    with pytest.raises(SafetyError, match="disabled or not the default"):
+        motor.multidrive().prepare()
+
+
+def test_01_11_write_and_reset_clear_prepared_but_stops_still_work(md_rig):
+    controller, motor, drive = md_rig
+    m = motor.multidrive()
+    m.prepare()
+    m.svon(confirm=True)
+    motor.write_raw("01-11", 2, "ram")  # same value, still a mode write
+    with pytest.raises(SafetyError, match="prepare"):
+        m.jog(10, confirm=True)
+    m.free()  # stops keep the RPDO found by prepare()
+    assert drive.rpdo_log[-1][1][(0x3051, 1)] == 5
+    m.prepare()
+    controller.nmt_reset_node(6, confirm=True)
+    assert not m.prepared
+
+
+def test_alarm_reset_counts_as_motion_for_close(md_rig):
+    controller, motor, drive = md_rig
+    m = motor.multidrive()
+    m.prepare()
+    m.alarm_reset()
+    assert m.motion_sent
+    controller.close()
+    assert drive.rpdo_log[-1][1][(0x3051, 1)] == 5  # FREE on close

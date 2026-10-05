@@ -139,8 +139,97 @@ def test_cia402_velocity_rehearses_in_cia402_mode(tmp_path, monkeypatch):
     assert report["state_after"] == "switch_on_disabled"
 
 
+def test_cia402_velocity_fails_when_disable_voltage_fails(tmp_path, monkeypatch, capsys):
+    from dexmart.cia402 import Cia402
+
+    def setup(drive):
+        drive.ram[(1, 11)] = drive.eep[(1, 11)] = 5
+
+    def broken(self):
+        raise OSError("ENOBUFS")
+
+    monkeypatch.setattr(Cia402, "disable_voltage", broken)
+    code, report = _run(tmp_path, monkeypatch, setup, "--velocity", "100", "cia402-velocity")
+    assert code == 1 and "ENOBUFS" in report["disable_voltage"]
+    assert [s["v"] for s in report["samples"]] == [100, -100, 0]
+    assert "Cut power" in capsys.readouterr().out
+
+
 def test_reset_node_records_boot_up(tmp_path):
     assert _load("bench_operator").main(["--mock", "--yes", "--out", str(tmp_path), "reset-node"]) == 0
     (log,) = tmp_path.iterdir()
     report = json.loads(log.read_text(encoding="utf-8"))
     assert report["boot_up_seen"] is True and report["heartbeats_after_reset"][-1][0] == 0
+
+
+def _run(tmp_path, monkeypatch, setup, *argv):
+    """Run one operator step on a mock drive prepared by `setup(drive)`; return (exit code, report)."""
+    from dexmart.transport import mock
+
+    original_init = mock.MockDrive.__init__
+
+    def patched(self, *a, **k):
+        original_init(self, *a, **k)
+        setup(self)
+
+    monkeypatch.setattr(mock.MockDrive, "__init__", patched)
+    code = _load("bench_operator").main(["--mock", "--yes", "--out", str(tmp_path), *argv])
+    (log,) = tmp_path.iterdir()
+    return code, json.loads(log.read_text(encoding="utf-8"))
+
+
+def test_mode_set_refuses_when_eep_is_not_mit(tmp_path, monkeypatch):
+    def setup(drive):
+        drive.eep[(1, 11)] = drive.ram[(1, 11)] = 2
+
+    code, report = _run(tmp_path, monkeypatch, setup, "--mode", "0", "mode-set")
+    assert code == 1 and report["result"].startswith("Refused: EEP 01-11 = 2")
+
+
+def test_mode_set_refuses_unless_servo_off(tmp_path, monkeypatch):
+    def setup(drive):
+        drive.od[(0x3046, 1)] = 2  # Running
+
+    code, report = _run(tmp_path, monkeypatch, setup, "--mode", "0", "mode-set")
+    assert code == 1 and "servo-off" in report["result"] and "written" not in report
+
+
+def test_mode_set_fails_loudly_if_configure_changes_eep(tmp_path, monkeypatch, capsys):
+    from dexmart.transport import mock
+
+    real = mock.MockDrive._maintenance
+
+    def copies_ram_to_eep(self, code):
+        real(self, code)
+        if code == 0x0027:
+            self.eep[(1, 11)] = self.ram[(1, 11)]
+
+    monkeypatch.setattr(mock.MockDrive, "_maintenance", copies_ram_to_eep)
+    code, report = _run(tmp_path, monkeypatch, lambda drive: None, "--mode", "0", "mode-set")
+    assert code == 1 and "EEP 01-11 changed" in report["result"]
+    assert "reset-node will NOT restore MIT" in capsys.readouterr().out
+
+
+def test_jog_refused_when_svon_has_no_effect(tmp_path, monkeypatch):
+    def setup(drive):
+        drive.ram[(1, 11)] = 2
+        drive.on_rpdo = lambda n, values: None  # the drive echoes but never leaves Servo Off
+
+    code, report = _run(tmp_path, monkeypatch, setup, "multidrive-jog")
+    assert code == 1 and "SVON did not take effect" in report["result"]
+    assert [e[0] for e in report["echoes"]] == ["null", "svon"]  # no JG went out
+
+
+def test_jog_fails_loudly_when_free_does_not_stop(tmp_path, monkeypatch, capsys):
+    def setup(drive):
+        drive.ram[(1, 11)] = 2
+
+        def stuck(n, values):
+            drive.od[(0x3046, 1)] = 2  # Running, whatever the command
+
+        drive.on_rpdo = stuck
+
+    code, report = _run(tmp_path, monkeypatch, setup, "multidrive-jog")
+    assert code == 1 and report["not_servo_off"] is True
+    assert len(report["stops"]) == 4  # three FREE/SVOFF rounds and the final check
+    assert "Cut power" in capsys.readouterr().out

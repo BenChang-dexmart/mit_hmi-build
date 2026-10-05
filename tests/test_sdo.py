@@ -17,7 +17,7 @@ class Script:
         return reply
 
 
-# Real captures: ../中研院機器狗/docs/evidence/2026-09-29_preflight_id6.jsonl (node 6, 2026-09-29)
+# Real captures: ../robot_dog/docs/evidence/2026-09-29_preflight_id6.jsonl (node 6, 2026-09-29)
 def test_read_device_name_segmented_real_capture():
     ex = Script(
         ("40 08 10 00 00 00 00 00", "41 08 10 00 1C 00 00 00"),
@@ -123,3 +123,50 @@ def test_short_reply_is_rejected():
     ex = Script(("40 43 30 17 00 00 00 00", "4B 43 30"))
     with pytest.raises(SdoProtocolError, match="length"):
         sdo.SdoClient(ex, 6).upload(0x3043, 0x17)
+
+
+def test_client_abort_sent_when_a_segmented_upload_fails():
+    from dexmart.errors import SdoTimeoutError
+
+    sent = []
+
+    def exchange(node, request):
+        if request[0] == 0x40:
+            return bytes.fromhex("41 08 10 00 1C 00 00 00")
+        raise SdoTimeoutError("no reply")
+
+    client = sdo.SdoClient(exchange, 6, send=lambda node, data: sent.append((node, data.hex(" "))))
+    with pytest.raises(SdoTimeoutError):
+        client.read_string(0x1008, 0)
+    assert sent == [(6, "80 08 10 00 00 00 04 05")]  # 05040000h: SDO protocol timed out
+
+
+def test_client_abort_on_toggle_error_and_none_for_server_abort():
+    sent = []
+    ex = Script(
+        ("40 08 10 00 00 00 00 00", "41 08 10 00 1C 00 00 00"),
+        ("60 00 00 00 00 00 00 00", "10 30 31 2D 4F 4D 53 32"),  # toggle 1 where 0 was due
+    )
+    client = sdo.SdoClient(ex, 6, send=lambda node, data: sent.append(data.hex(" ")))
+    with pytest.raises(SdoProtocolError, match="toggle"):
+        client.read_string(0x1008, 0)
+    assert sent == ["80 08 10 00 00 00 03 05"]
+    ex = Script(("40 08 10 00 00 00 00 00", "80 08 10 00 00 00 02 06"))
+    with pytest.raises(SdoAbortError):
+        sdo.SdoClient(ex, 6, send=lambda node, data: sent.append(data)).read_string(0x1008, 0)
+    assert len(sent) == 1  # the drive aborted: nothing to tell it
+
+
+def test_no_client_abort_for_a_server_abort_during_segments_but_one_for_oversize():
+    sent = []
+    ex = Script(
+        ("40 08 10 00 00 00 00 00", "41 08 10 00 1C 00 00 00"),
+        ("60 00 00 00 00 00 00 00", "80 08 10 00 00 00 04 05"),  # server aborts mid-transfer
+    )
+    with pytest.raises(SdoAbortError):
+        sdo.SdoClient(ex, 6, send=lambda node, data: sent.append(data)).read_string(0x1008, 0)
+    assert sent == []
+    ex = Script(("40 08 10 00 00 00 00 00", "41 08 10 00 FF FF 00 00"))  # 65535 bytes announced
+    with pytest.raises(SdoProtocolError, match="exceeds"):
+        sdo.SdoClient(ex, 6, send=lambda node, data: sent.append(data.hex(" "))).read_string(0x1008, 0)
+    assert sent == ["80 08 10 00 00 00 00 08"]

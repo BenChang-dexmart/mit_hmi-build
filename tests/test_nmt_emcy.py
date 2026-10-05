@@ -167,3 +167,28 @@ def test_power_cycle_loads_heartbeat_time_from_09_29(rig):
     drive.eep[(9, 29)] = 200
     controller.nmt_reset_node(6, confirm=True)
     assert motor.read_heartbeat_time() == 200
+
+
+def test_wait_emcy_returns_events_in_order(bench):
+    motor, drive, transport, _ = bench
+    for code in (0x2310, 0x3210, 0x4210):
+        transport.inject_rx(drive.emcy_frame(code, 0x01, 0, 0))
+    deadline = time.monotonic() + 1.0
+    while len(motor.emcy_events) < 3 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    seq, codes = 0, []
+    for _ in range(3):
+        event = motor.wait_emcy(1.0, after_seq=seq)
+        codes.append(event.error_code)
+        seq = event.seq
+    assert codes == [0x2310, 0x3210, 0x4210]
+
+
+def test_malformed_frames_are_counted_and_warned_once(bench, caplog):
+    motor, drive, transport, _ = bench
+    for _ in range(5):
+        transport.inject_rx(Frame(0x706, bytes(2)))
+    transport.inject_rx(drive.heartbeat_frame())
+    motor.wait_heartbeat(1.0)
+    assert motor.malformed_frames == 5
+    assert sum("malformed" in r.message for r in caplog.records) == 1

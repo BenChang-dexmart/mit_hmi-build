@@ -16,3 +16,4 @@ Final: minor (deferred): non-default (29-bit) COB-IDs read back are not compared
 Final: minor (deferred): Controller.nmt does not forget drive state when send raises
 Final: minor (deferred): bench configure only restores RAM 09-17 (EEP may change if Configure is RAM->EEP)
 Final: minor (deferred): mock does not check RPDO length, allows mapping edits in Operational, has no event-timer TPDOs
+Resolved 2026-10-05 (offline): set_pdo_mapping failure adds a note that the PDO may be left disabled; PdoMapping.pack checks signedness when the caller passes it (Multi-Drive does); a failed read_pdo drops the cached mapping; a non-default COB-ID is logged and never cached; Controller.nmt forgets drive state even when the send raises; the bench configure step is moot (Configure does not write EEP, bench 2026-10-05); mock checks RPDO length (rpdo_errors), refuses mapping edits in Operational, and has no event-timer TPDOs (matches the bench).

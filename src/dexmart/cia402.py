@@ -137,6 +137,7 @@ class Cia402:
         self.prepared = False
         self.enabled = False
         self._stopped = False  # a stop was sent: motion writes stay refused until enable_operation()
+        self.max_velocity: int | None = None  # |60FFh| and 6081h cap in drive units; None refuses both
         self._last_stop: int | None = None
         self._strong_stop = False  # quick stop / disable voltage sent: a halt word must not follow it
         self._stop_lock = threading.Lock()  # one stop frame at a time; stops never take _op_lock
@@ -190,9 +191,12 @@ class Cia402:
     def prepare(self) -> str:
         m = self._motor
         m._require_verified()
+        generation = m._mode_generation()
         mode = m.read_raw("01-11", "ram")
         if mode != 5:
             raise SafetyError(f"node {m.node}: RAM 01-11 = {mode}; CiA 402 over CAN needs 5 (CIA402_CAN)")
+        if m._mode_generation() != generation:
+            raise SafetyError(f"node {m.node}: 01-11 may have changed during prepare(); call it again")
         self.prepared = True
         m._register_stop(self._stop_on_close)
         return self.state()
@@ -220,14 +224,31 @@ class Cia402:
         self._require_prepared()
         self._write(0x6040, 0, word, what, motion=motion)
 
+    def _stop_down(self, word: int) -> None:
+        """Ungated stop word, but never from a lower state where it would advance the state machine
+        (0x06 from switch_on_disabled, 0x07 from ready_to_switch_on). Unreadable state: send it anyway."""
+        self._stopped = True
+        try:
+            state = self.state()
+        except Exception:
+            state = None
+        lower = {
+            SHUTDOWN: ("switch_on_disabled", "not_ready_to_switch_on", "ready_to_switch_on"),
+            SWITCH_ON: ("switch_on_disabled", "not_ready_to_switch_on", "ready_to_switch_on", "switched_on"),
+        }
+        if state not in lower[word]:
+            self._stop_word(word)
+
     def shutdown(self) -> None:
-        self._control(SHUTDOWN, "controlword shutdown")
+        """Stop-like (operation enabled -> ready to switch on): ungated, like disable_voltage()."""
+        self._stop_down(SHUTDOWN)
 
     def switch_on(self) -> None:
         self._control(SWITCH_ON, "controlword switch on")
 
     def disable_operation(self) -> None:
-        self._control(SWITCH_ON, "controlword disable operation")
+        """Stop-like (operation enabled -> switched on): ungated, like disable_voltage()."""
+        self._stop_down(SWITCH_ON)
 
     def fault_reset(self) -> None:
         """Rising edge on bit 7 (§17.1.4.1). Does not enable anything."""
@@ -315,12 +336,34 @@ class Cia402:
             raise SafetyError("drive is not in operation_enabled")
         self.enabled = True  # enabled elsewhere or not: close() must disable voltage
 
+    def set_velocity_limit(self, max_abs: int) -> None:
+        """Cap for set_velocity and the 6081h profile velocity, in drive units (inc/s with the PJI106
+        factor group, 20000 inc/rev; bench 2026-10-05). The SDK does not guess units, so there is no default."""
+        if isinstance(max_abs, bool) or not isinstance(max_abs, int) or max_abs <= 0:
+            raise ConfigError(f"velocity limit must be a positive int, not {max_abs!r}")
+        self.max_velocity = max_abs
+
+    def _check_velocity(self, velocity: int) -> None:
+        if self.max_velocity is None:
+            raise SafetyError("call set_velocity_limit() first: the SDK has no default velocity cap")
+        if isinstance(velocity, int) and not isinstance(velocity, bool) and abs(velocity) > self.max_velocity:
+            raise SafetyError(f"velocity {velocity} exceeds the limit {self.max_velocity}")
+
+    def torque_limit(self) -> int | None:
+        """6071h cap in per mille of rated current: the model's peak/rated current, or None if UNKNOWN."""
+        spec = self._motor.model
+        if not spec.peak_current_a or not spec.rated_current_a:
+            return None
+        return int(spec.peak_current_a / spec.rated_current_a * 1000)
+
     def set_profile(
         self, *, velocity=None, acceleration=None, deceleration=None, confirm: bool = False
     ) -> None:
         if not confirm:
             raise SafetyError("set_profile needs confirm=True")
         self._require_prepared()
+        if velocity is not None:
+            self._check_velocity(velocity)
         for index, value in ((0x6081, velocity), (0x6083, acceleration), (0x6084, deceleration)):
             if value is not None:
                 self._write(index, 0, value, f"{index:04X}h = {value}")
@@ -353,11 +396,17 @@ class Cia402:
         return bool(self.statusword() & (1 << 10))
 
     def set_velocity(self, velocity: int, *, confirm: bool = False) -> None:
+        self._check_velocity(velocity)
         self._require(PROFILE_VELOCITY, confirm)
         self._write(0x60FF, 0, velocity, f"target velocity {velocity}", motion=True)
 
     def set_torque(self, torque: int, *, confirm: bool = False) -> None:
-        """6071h, per mille of rated current (§17.9)."""
+        """6071h, per mille of rated current (§17.9), capped at the model's peak/rated current."""
+        limit = self.torque_limit()
+        if limit is None:
+            raise SafetyError(f"{self._motor.model.name}: peak or rated current UNKNOWN, no torque cap")
+        if isinstance(torque, int) and not isinstance(torque, bool) and abs(torque) > limit:
+            raise SafetyError(f"torque {torque} per mille exceeds the peak current cap {limit}")
         self._require(PROFILE_TORQUE, confirm)
         self._write(0x6071, 0, torque, f"target torque {torque}", motion=True)
 
@@ -393,4 +442,9 @@ class Cia402:
         if not confirm:
             raise SafetyError("write_factor changes unit scaling: pass confirm=True")
         self._require_prepared()
+        state = self.state()
+        if self.enabled or state not in ("switch_on_disabled", "ready_to_switch_on", "switched_on"):
+            raise SafetyError(
+                f"write_factor changes the meaning of set-points; drive is {state}: disable voltage first"
+            )
         self._write(index, sub, value, f"factor {index:04X}h:{sub:02X}h = {value}")

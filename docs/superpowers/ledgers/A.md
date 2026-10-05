@@ -27,3 +27,4 @@ Final: minor (deferred): load_pelb raises UnicodeDecodeError (not ConfigError) o
 Final: minor (deferred): load_pelb accepts truncated files without flagging missing rows
 Final: minor (deferred): mock Max/Min tables (0xFFFF/0) differ from real drive (106.PELB shows max 0 for 07-23..25); mock never aborts on its own Max/Min; mock switches dynamic page immediately
 Final: minor (deferred): stop_control() does not block SDO downloads during the close() window
+Resolved 2026-10-05 (offline): load_pelb raises ConfigError on non-ASCII and on files missing any 01..09 row; mock Max/Min follow the bench (07-23..25 = 0) and the mock aborts writes outside its own Max/Min (0x06090030); dynamic page timing documented as UNKNOWN in the mock docstring; stop_control() now refuses gated SDO downloads (Motor._check_writable).

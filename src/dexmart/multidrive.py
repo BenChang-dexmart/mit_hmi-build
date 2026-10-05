@@ -43,6 +43,7 @@ MOTION = frozenset({"SVON", "JG", "IMR", "CS", "CMR", "CMA", "NET_IO", "SO"})
 
 MULTI_DRIVE_MAPPING = PdoMapping((MapEntry(0x3051, 1, 8), MapEntry(0x3051, 2, 16), MapEntry(0x3051, 3, 16)))
 LITE_MAPPING = PdoMapping((MapEntry(0x305B, 1, 8), MapEntry(0x305B, 2, 16)))
+SIGNED = frozenset({(0x3051, 1), (0x3051, 2), (0x3051, 3), (0x305B, 1), (0x305B, 2)})  # signed16 (§14.2)
 
 
 def code(name: str, echo: bool = True, lite: bool = False) -> int:
@@ -53,7 +54,12 @@ def code(name: str, echo: bool = True, lite: bool = False) -> int:
         return table[name]
     if lite:
         raise ConfigError("Multi-Drive Lite has no NoEcho codes (§15.2)")
-    return table[name] + NOECHO_OFFSET
+    value = table[name] + NOECHO_OFFSET
+    if (
+        value > 0x7F
+    ):  # CMD is mapped as 8 bits of a signed16 object: whether the drive sees 130/199 is UNKNOWN
+        raise ConfigError(f"NoEcho {name} ({value}) does not fit the 8-bit signed CMD mapping; use echo=True")
+    return value
 
 
 def _int16(value: int, what: str) -> int:
@@ -77,7 +83,8 @@ class MultiDrive:
     def __init__(self, motor, *, lite: bool = False):
         self._motor = motor
         self.lite = lite
-        self.rpdo: int | None = None
+        self.rpdo: int | None = None  # kept for stops even after prepared is cleared
+        self.prepared = False  # cleared by a reset, boot-up or 01-11 write: motion needs prepare() again
         self.motion_sent = False
         self._mapping = LITE_MAPPING if lite else MULTI_DRIVE_MAPPING
 
@@ -85,15 +92,28 @@ class MultiDrive:
         """Check firmware and control mode, find the RPDO that carries this command set. Returns its number."""
         m = self._motor
         m._require_verified()
+        generation = m._mode_generation()
         mode = m.read_raw("01-11", "ram")
         if mode not in (0, 1, 2):
             raise SafetyError(
                 f"node {m.node}: RAM 01-11 = {mode}; Multi-Drive PDO mapping needs 0, 1 or 2 (§16)"
             )
         for n in range(1, 5):
-            if m.read_pdo("rpdo", n).mapping == self._mapping:
+            config = m.read_pdo("rpdo", n)
+            if config.mapping == self._mapping:
+                cob = default_cob_id("rpdo", n, m.node)
+                if not config.valid or config.cob_id is None or config.cob_id & 0x1FFFFFFF != cob:
+                    raise SafetyError(
+                        f"node {m.node}: RPDO{n} COB-ID {config.cob_id!r} is disabled or not the default "
+                        f"{cob:03X}h; the SDK sends commands and stops to {cob:03X}h"
+                    )
                 m.read_pdo("tpdo", n)  # the echo arrives on the TPDO with the same number (§5.2.3)
                 self.rpdo = n
+                if m._mode_generation() != generation:
+                    raise SafetyError(
+                        f"node {m.node}: 01-11 may have changed during prepare(); call it again"
+                    )
+                self.prepared = True
                 m._register_stop(self._stop_on_close)
                 return n
         name = "Multi-Drive Lite" if self.lite else "Multi-Drive"
@@ -108,21 +128,24 @@ class MultiDrive:
         )
 
     def _require_prepared(self) -> int:
-        if self.rpdo is None:
+        if self.rpdo is None or not self.prepared:
             raise SafetyError("call prepare() first")
         return self.rpdo
 
     def _send(self, name: str, data1: int = 0, data2: int = 0, *, echo: bool = True) -> None:
         n = self._require_prepared()
         values = self._values(name, echo, data1, data2)
-        if name in MOTION:
+        if name in MOTION or name == "ALM_RST":  # whether the drive resumes after ALM-RST is UNKNOWN
             self.motion_sent = True
-        self._motor.send_rpdo(n, values, confirm=True, expect_mapping=self._mapping)
+        self._motor.send_rpdo(n, values, confirm=True, expect_mapping=self._mapping, signed=SIGNED)
 
     def _stop(self, name: str, echo: bool = True) -> None:
-        """Stop commands bypass confirm and write gates: they must work when everything else is refused."""
-        n = self._require_prepared()
-        data = self._mapping.pack(self._values(name, echo, 0, 0))
+        """Stop commands bypass confirm and write gates: they must work when everything else is refused,
+        also after prepared was cleared (the RPDO number found by prepare() is kept)."""
+        n = self.rpdo
+        if n is None:
+            raise SafetyError("call prepare() first: no RPDO is known for this command set")
+        data = self._mapping.pack(self._values(name, echo, 0, 0), SIGNED)
         m = self._motor
         m._session.send_best_effort(Frame(default_cob_id("rpdo", n, m.node), data))
 
@@ -193,4 +216,6 @@ class MultiDrive:
         self._position("SO", position, confirm, echo)
 
     def wait_echo(self, timeout: float, after_seq: int = 0):
-        return self._motor.wait_tpdo(self._require_prepared(), timeout, after_seq)
+        if self.rpdo is None:
+            raise SafetyError("call prepare() first")
+        return self._motor.wait_tpdo(self.rpdo, timeout, after_seq)

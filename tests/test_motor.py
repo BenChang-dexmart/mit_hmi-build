@@ -65,6 +65,7 @@ def test_read_param_and_raw(bench):
 
 def test_write_ram_then_eep(bench):
     motor, drive, *_ = bench
+    drive.max.update(dict.fromkeys(((7, 23), (7, 24), (7, 25)), 0xFFFF))  # firmware with writable MIT ranges
     assert motor.write_param("07-23", 3.3, "ram") == 33
     assert (drive.ram[(7, 23)], drive.eep[(7, 23)]) == (33, 0)
     with pytest.raises(SafetyError, match="confirm"):
@@ -105,6 +106,7 @@ def test_reserved_bits_are_protected(bench):
 
 def test_readback_mismatch(bench):
     motor, drive, *_ = bench
+    drive.max.update(dict.fromkeys(((7, 23), (7, 24), (7, 25)), 0xFFFF))  # firmware with writable MIT ranges
     motor.identity  # cache identity first so the injection hits the write
     drive.inject = "readback_mismatch"
     with pytest.raises(ReadbackMismatchError):
@@ -133,7 +135,8 @@ def test_prepare_reads_mode_and_ranges(bench):
 
 
 def test_control_requires_prepare_and_write_resets_it(bench):
-    motor, *_ = bench
+    motor, drive, *_ = bench
+    drive.max.update(dict.fromkeys(((7, 23), (7, 24), (7, 25)), 0xFFFF))  # firmware with writable MIT ranges
     for call in (motor.enable, lambda: motor.send_mit(0, 0, 0, 0, 0), lambda: motor.set_zero(confirm=True)):
         with pytest.raises(SafetyError, match="prepare"):
             call()
@@ -199,6 +202,7 @@ def test_fault_and_stale(bench):
 
 def test_wait_state_timeout(bench):
     motor, drive, *_ = bench
+    motor.set_watchdog(None)  # its FD at 0.1 s would draw a feedback frame
     motor.prepare()
     drive.inject = "no_feedback"
     motor.send_mit(0, 0, 0, 0, 0)
@@ -207,16 +211,20 @@ def test_wait_state_timeout(bench):
 
 
 def test_feedback_ignored_before_prepare_and_after_write(bench):
-    motor, _, transport, _ = bench
+    motor, drive, transport, _ = bench
+    drive.max.update(dict.fromkeys(((7, 23), (7, 24), (7, 25)), 0xFFFF))  # firmware with writable MIT ranges
     frame = Frame(0x16, mit.encode_feedback(6, 0, 1.0, 0, 0, 30, 31, mit.MitLimits()))
     transport.inject_rx(frame)
     time.sleep(0.1)
     assert motor.state is None
     motor.prepare()
+    transport.inject_rx(frame)  # positive control: after prepare() the same frame is decoded
+    decoded = motor.wait_state(1.0)
+    assert decoded.pos == pytest.approx(1.0, abs=0.001)
     motor.write_param("07-23", 3.3, "ram")  # ranges changed; decoding must stop until prepare()
     transport.inject_rx(frame)
     time.sleep(0.1)
-    assert motor.state is None
+    assert motor.state.seq == decoded.seq  # the new frame was not decoded
 
 
 def test_disable_works_after_rx_failure(bench):
@@ -240,7 +248,8 @@ def test_send_mit_refuses_frames_that_look_like_commands(bench, verified_model):
 
 
 def test_write_protocol_error_blocks_further_writes(bench, monkeypatch):
-    motor, *_ = bench
+    motor, drive, *_ = bench
+    drive.max.update(dict.fromkeys(((7, 23), (7, 24), (7, 25)), 0xFFFF))  # firmware with writable MIT ranges
 
     def broken(index, sub, value):
         raise SdoProtocolError("late reply")
@@ -263,6 +272,7 @@ def test_write_abort_does_not_block(bench):
 
 def test_prepare_cannot_interleave_with_write(bench, monkeypatch):
     motor, drive, *_ = bench
+    drive.max.update(dict.fromkeys(((7, 23), (7, 24), (7, 25)), 0xFFFF))  # firmware with writable MIT ranges
     motor.prepare()
     original = motor._sdo.write_u16
     racer = threading.Thread(target=motor.prepare)
@@ -306,3 +316,152 @@ def test_firmware_without_driver_file_is_raw_only(bench, verified_model):
         motor.read_param("07-23", "ram")
     with pytest.raises(ConfigError, match="no DRIVERLIST file"):
         motor.write_param("07-23", 3.3, "ram")
+
+
+def _exits(drive):
+    return sum(1 for f in drive.mit_frames if f == mit.EXIT_MOTOR_MODE)
+
+
+def test_watchdog_sends_fd_when_mit_stops(bench):
+    motor, drive, *_ = bench
+    assert motor.watchdog == 0.1  # on by default
+    motor.prepare()
+    motor.enable()
+    time.sleep(0.3)
+    assert not drive.enabled and _exits(drive) == 1 and motor.watchdog_tripped
+    with pytest.raises(SafetyError, match="watchdog"):
+        motor.send_mit(0.0, 0.0, 0.0, 0.0, 0.0)
+    motor.enable()  # re-arms and clears the trip
+    assert drive.enabled and not motor.watchdog_tripped
+    motor.disable()
+
+
+def test_watchdog_fed_by_send_mit_and_disarmed_by_disable(bench):
+    motor, drive, *_ = bench
+    motor.set_watchdog(0.3)  # wide margin against a loaded CI machine
+    motor.prepare()
+    motor.enable()
+    end = time.monotonic() + 0.7
+    while time.monotonic() < end:
+        motor.send_mit(0.0, 0.0, 0.0, 0.0, 0.0)
+        time.sleep(0.02)
+    assert drive.enabled and _exits(drive) == 0
+    motor.disable()
+    time.sleep(0.45)
+    assert _exits(drive) == 1 and not motor.watchdog_tripped  # only the explicit disable
+
+
+def test_watchdog_off_and_validation(bench):
+    motor, drive, *_ = bench
+    motor.set_watchdog(None)
+    motor.prepare()
+    motor.enable()
+    time.sleep(0.25)
+    assert drive.enabled and _exits(drive) == 0
+    for bad in (0, -1, 11, True, "1"):
+        with pytest.raises(ConfigError, match="watchdog"):
+            motor.set_watchdog(bad)
+    motor.disable()
+
+
+def test_watchdog_retries_a_failed_fd_until_it_goes_out(bench):
+    from dexmart.errors import TransportError
+
+    motor, drive, transport, session = bench
+    motor.prepare()
+    motor.enable()
+    real, failures = session.send_best_effort, []
+
+    def flaky(frame):
+        if frame.data == mit.EXIT_MOTOR_MODE and len(failures) < 2:
+            failures.append(1)
+            raise TransportError("ENOBUFS")
+        real(frame)
+
+    session.send_best_effort = flaky
+    time.sleep(0.4)
+    assert len(failures) == 2 and _exits(drive) == 1 and not drive.enabled
+
+
+def test_failed_disable_leaves_the_watchdog_armed(bench):
+    from dexmart.errors import TransportError
+
+    motor, drive, transport, session = bench
+    motor.prepare()
+    motor.enable()
+    real, failures = session.send_best_effort, []
+
+    def flaky(frame):
+        if frame.data == mit.EXIT_MOTOR_MODE and not failures:
+            failures.append(1)
+            raise TransportError("ENOBUFS")
+        real(frame)
+
+    session.send_best_effort = flaky
+    with pytest.raises(TransportError):
+        motor.disable()
+    time.sleep(0.3)  # the watchdog still fires and sends the FD that disable() could not
+    assert failures and _exits(drive) == 1 and not drive.enabled and motor.watchdog_tripped
+
+
+def test_enable_during_watchdog_retry_gets_no_stray_fd(bench):
+    from dexmart.errors import TransportError
+
+    motor, drive, transport, session = bench
+    motor.prepare()
+    motor.enable()
+    real = session.send_best_effort
+
+    def down(frame):
+        if frame.data == mit.EXIT_MOTOR_MODE:
+            raise TransportError("ENOBUFS")
+        real(frame)
+
+    session.send_best_effort = down
+    time.sleep(0.3)
+    assert motor.watchdog_tripped
+    motor.set_watchdog(2.0)
+    motor.enable()
+    session.send_best_effort = real
+    time.sleep(0.3)  # the retry loop wakes, sees enable() took over and sends nothing
+    assert drive.enabled
+
+
+def test_disable_does_not_disarm_a_later_enable(bench):
+    motor, drive, transport, session = bench
+    motor.prepare()
+    real = session.send_best_effort
+
+    def enable_after_fd(frame):
+        real(frame)
+        if frame.data == mit.EXIT_MOTOR_MODE:
+            session.send_best_effort = real
+            motor.enable()  # another thread's enable() lands between disable()'s FD and its disarm
+
+    session.send_best_effort = enable_after_fd
+    motor.disable()
+    time.sleep(0.3)
+    assert motor.watchdog_tripped and not drive.enabled  # the watchdog still guards that enable()
+
+
+def test_disable_clears_the_trip_and_set_watchdog_rearms(bench):
+    motor, drive, *_ = bench
+    motor.prepare()
+    motor.enable()
+    time.sleep(0.25)
+    assert motor.watchdog_tripped
+    motor.disable()
+    motor.send_mit(0.0, 0.0, 0.0, 0.0, 0.0)  # zero-gain while disabled is allowed again
+    motor.disable()
+    motor.enable()
+    motor.set_watchdog(2.0)  # re-arm with a longer window while armed
+    time.sleep(0.25)
+    assert drive.enabled and not motor.watchdog_tripped
+    motor.disable()
+
+
+def test_add_motor_passes_the_watchdog(rig):
+    controller, motor, drive = rig
+    assert motor.watchdog == 0.1
+    other = controller.add_motor(7, motor.model, watchdog=None)
+    assert other.watchdog is None

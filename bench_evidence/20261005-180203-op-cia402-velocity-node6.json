@@ -1,0 +1,75 @@
+{
+  "step": "cia402-velocity",
+  "node": 6,
+  "started": "2026-10-05T18:02:00",
+  "identity": {
+    "device_name": "01-OMS2C-N015RE",
+    "hardware_version": "02",
+    "firmware_version": "OMS2MD1V100b 2026070210T11"
+  },
+  "state_before": "switch_on_disabled",
+  "factors": {
+    "608Fh:01h": 20000,
+    "608Fh:02h": 1,
+    "6091h:01h": 1,
+    "6091h:02h": 1,
+    "6092h:01h": 20000,
+    "6092h:02h": 1,
+    "6096h:01h": 1,
+    "6096h:02h": 1,
+    "6097h:01h": 1,
+    "6097h:02h": 1
+  },
+  "mode_display": 3,
+  "target_velocity_before": 0,
+  "accel_decel": [
+    500000,
+    500000
+  ],
+  "samples": [
+    {
+      "v": 2000,
+      "pos_before": 155743,
+      "pos_after": 157464,
+      "dt_s": 1.006,
+      "606Ch": 1666,
+      "monitor": {
+        "status": 2,
+        "alarm": 0,
+        "target_rpm": 6,
+        "speed_rpm": 5
+      },
+      "state": "operation_enabled"
+    },
+    {
+      "v": -2000,
+      "pos_before": 157563,
+      "pos_after": 156152,
+      "dt_s": 1.006,
+      "606Ch": -2000,
+      "monitor": {
+        "status": 2,
+        "alarm": 0,
+        "target_rpm": -6,
+        "speed_rpm": -6
+      },
+      "state": "operation_enabled"
+    },
+    {
+      "v": 0,
+      "pos_before": 156074,
+      "pos_after": 156080,
+      "dt_s": 0.306,
+      "606Ch": 0,
+      "monitor": {
+        "status": 7,
+        "alarm": 0,
+        "target_rpm": 0,
+        "speed_rpm": 0
+      },
+      "state": "operation_enabled"
+    }
+  ],
+  "state_after": "switch_on_disabled",
+  "result": "completed"
+}

@@ -1,0 +1,156 @@
+{
+  "step": "multidrive-jog",
+  "node": 6,
+  "started": "2026-10-05T18:00:14",
+  "identity": {
+    "device_name": "01-OMS2C-N015RE",
+    "hardware_version": "02",
+    "firmware_version": "OMS2MD1V100b 2026070210T11"
+  },
+  "control_mode": 2,
+  "rpdo": 1,
+  "echoes": [
+    [
+      "null",
+      {
+        "number": 1,
+        "values": {
+          "3046h:01h": 7,
+          "3046h:02h": 0,
+          "3046h:05h": 0,
+          "3046h:16h": 2,
+          "3046h:17h": 21355
+        },
+        "raw": "07 00 00 00 02 00 6b 53",
+        "received_at": 124455.079386269,
+        "seq": 1,
+        "note": ""
+      }
+    ],
+    [
+      "svon",
+      {
+        "number": 1,
+        "values": {
+          "3046h:01h": 7,
+          "3046h:02h": 0,
+          "3046h:05h": 0,
+          "3046h:16h": 2,
+          "3046h:17h": 21355
+        },
+        "raw": "07 00 00 00 02 00 6b 53",
+        "received_at": 124455.080971828,
+        "seq": 2,
+        "note": ""
+      }
+    ],
+    [
+      "jog+60",
+      {
+        "number": 1,
+        "values": {
+          "3046h:01h": 7,
+          "3046h:02h": 0,
+          "3046h:05h": 0,
+          "3046h:16h": 2,
+          "3046h:17h": 21356
+        },
+        "raw": "07 00 00 00 02 00 6c 53",
+        "received_at": 124455.413036601,
+        "seq": 3,
+        "note": ""
+      }
+    ],
+    [
+      "jog-60",
+      {
+        "number": 1,
+        "values": {
+          "3046h:01h": 2,
+          "3046h:02h": 0,
+          "3046h:05h": 60,
+          "3046h:16h": 2,
+          "3046h:17h": 39816
+        },
+        "raw": "02 00 3c 00 02 00 88 9b",
+        "received_at": 124456.477804059,
+        "seq": 4,
+        "note": ""
+      }
+    ],
+    [
+      "istop",
+      {
+        "number": 1,
+        "values": {
+          "3046h:01h": 2,
+          "3046h:02h": 0,
+          "3046h:05h": -59,
+          "3046h:16h": 2,
+          "3046h:17h": 25015
+        },
+        "raw": "02 00 c5 ff 02 00 b7 61",
+        "received_at": 124457.541890921,
+        "seq": 5,
+        "note": ""
+      }
+    ]
+  ],
+  "speeds": [
+    [
+      60,
+      {
+        "status": 2,
+        "alarm": 0,
+        "target_rpm": 60,
+        "speed_rpm": 58
+      }
+    ],
+    [
+      60,
+      {
+        "status": 2,
+        "alarm": 0,
+        "target_rpm": 60,
+        "speed_rpm": 60
+      }
+    ],
+    [
+      -60,
+      {
+        "status": 2,
+        "alarm": 0,
+        "target_rpm": -60,
+        "speed_rpm": -51
+      }
+    ],
+    [
+      -60,
+      {
+        "status": 2,
+        "alarm": 0,
+        "target_rpm": -60,
+        "speed_rpm": -59
+      }
+    ]
+  ],
+  "tpdo_frames_in_0_3s_idle": 0,
+  "after_svon": {
+    "status": 7,
+    "alarm": 0,
+    "target_rpm": 0,
+    "speed_rpm": 0
+  },
+  "stops": [
+    [
+      0,
+      {
+        "status": 4,
+        "alarm": 0,
+        "target_rpm": 0,
+        "speed_rpm": 0
+      }
+    ]
+  ],
+  "result": "completed"
+}

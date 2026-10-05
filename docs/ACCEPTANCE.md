@@ -97,6 +97,28 @@
 - tau 偏移追加量測（Claude，2026-10-05 17:3x，canplayer：FD 與 3046h:0Ah 讀取交替各 50 次，馬達已 disable、無負載）：回饋 tau 平均 0.338 Nm（SD 0.133，0.145～0.655）；輸出電流平均 0.347 A（SD 0.078）。逐筆相關係數 −0.15。馬達 disable 時不可能出力，所以這是量測偏移，不是實際力矩。`hold`（kp 5）時 tau 約 0～0.2 Nm。偏移來源（電流感測零點？）：UNKNOWN。使用回饋 tau 時要考慮約 ±0.5 Nm 的誤差。
 - EMCY byte 6：`timeout-chain`／`timeout-poll` 的 EMCY `00 81 10 00 00 00 15 00` 第 6 byte = 0x15 = 21，與同時讀到的 Data02（M1 報警）= 21 相同。OMS2 的 EMCY byte 6 = M1 alarm code 成立（byte 7 未觀察到非 0 值）。
 
+- 第二輪（操作員 17:56，鏈式執行；證據 `bench_evidence/20261005-1756*-op-*.json` 與 candump）：
+  - `preop-mit`：起始 operational，切 pre-op 後心跳 7F。pre-op 下 disabled MIT、FC、MIT、FD 都有回饋（error 0），Data01 enable 後 7、disable 後 6。**MIT 在 pre-operational 下可用**。結束回到 operational、1017h 還原 0。
+  - `mode-set --mode 0`：RAM 01-11 = 0、EEP 6；Configure 後 Data01 由 6 變 0。**Configure 讓 01-11 的 RAM 值生效**，不寫 EEP。
+  - `pdo-echo`（模式 0）：NMT start 後 0.3 秒內沒有 TPDO1（event timer 10 ms 但不週期送）。RPDO1 NULL 後收到 TPDO1 echo `186#0000000002007153`。RPDO→TPDO echo 成立。
+  - `multidrive-jog`（模式 0）：NULL、SVON、JG +60（`206#0A00003C00`）、JG −60、ISTOP 都有 echo，但 Data01 一直 0、目標與實際轉速 0：**馬達沒有轉**。FREE／SVOFF 後 Data01 仍 0，步驟依設計判定未 servo-off 而失敗，鏈在此停止（CiA 402 未執行）。
+    - 原因（文件）：CANopen v8 §15.1 指令表的作動條件欄寫「位置控制模式」，§10.3「Encoder 馬達 1 速度控制」範例要求 01-11 = 2。模式 0 對 Encoder 馬達不執行 Multi-Drive 運轉指令，且不回例外應答（FC 67h）。下次用模式 2 重測。
+  - `reset-node`：上線報文後 Claude 讀取 RAM／EEP 01-11 = 6／6、Data01 = 6、Data02 = 0。
+
+- 第三輪（操作員 18:00；證據 `bench_evidence/20261005-1800*-op-*.json`）：
+  - `mode-set --mode 2`：RAM 2、EEP 6；Configure 後 Data01 = 7。
+  - `multidrive-jog`（模式 2）：**馬達有轉**。JG +60 時 Data04 目標 60、Data05 實際 58→60 rpm；JG −60 時 −51→−59 rpm。ISTOP 後 FREE，Data01 = 4（Freeing），一次就停。TPDO 不週期送。
+    - echo 反映的是**處理指令前**的狀態：JG +60 的 echo 轉速 0，JG −60 的 echo 才是 +60（`3c 00`），ISTOP 的 echo 是 −59（`c5 ff`）。用 echo 判斷指令效果要看下一筆。
+    - 結論：Encoder 馬達的 Multi-Drive JG 要 01-11 = 2；模式 0 會回 echo 但不執行。
+  - `mode-set --mode 5`：Data01 4 → 6，RAM 5、EEP 6。
+  - `cia402-velocity --velocity 10`：6061h = 3、60FFh = 0、6083h／6084h = 500000。enable_operation 到 operation_enabled，+10／−10 各 1 秒：6064h 變化 0 與 +3、606Ch = 0、Data04 = 0 rpm。最後 disable voltage → switch_on_disabled。CiA 402 PV 狀態機在實機可用；速度單位比 1 rpm 小很多（10 單位 < 1 rpm），與 inc/s 一致但未確定。
+  - `reset-node` 後 Claude 讀取：RAM／EEP 01-11 = 6／6、Data01 = 6、Data02 = 0。
+
+- 第四輪（操作員 18:02，`mode-set --mode 5`、`cia402-velocity --velocity 2000`、`reset-node`；證據 `20261005-1801*`／`1802*`）：
+  - +2000：Data04 目標 6 rpm、Data05 實際 5 rpm、606Ch = 1666（仍在加速）、6064h 1 秒內 +1721。−2000：目標 −6、實際 −6 rpm、606Ch = −2000、6064h −1411。
+  - **PV 速度單位 = inc/s**，`608Fh` = 20000 inc/rev、`6096h` = 1/1：2000 inc/s = 0.1 rev/s = 6 rpm，與 Data04 完全一致。1 rpm ≈ 333 單位。6064h 單位為 inc（20000/rev）。Data04／Data05 的 rpm 與 Multi-Drive JG 同一軸側。
+  - 結束 switch_on_disabled；reset 後 Claude 讀取 01-11 = 6／6、Data01 = 6、Data02 = 0。
+
 ### 待查（2026-10-05 SDK 修改後）
 
 - 05-30 這類有遮罩的保留列，驅動器檢查 Max／Min 時是比較整個 word 還是只比較有效位元：UNKNOWN。SDK 目前比較整個 word（fail-closed）。

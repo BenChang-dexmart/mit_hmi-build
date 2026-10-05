@@ -1,0 +1,184 @@
+{
+  "step": "multidrive-jog",
+  "node": 6,
+  "started": "2026-10-05T17:56:40",
+  "identity": {
+    "device_name": "01-OMS2C-N015RE",
+    "hardware_version": "02",
+    "firmware_version": "OMS2MD1V100b 2026070210T11"
+  },
+  "control_mode": 0,
+  "rpdo": 1,
+  "echoes": [
+    [
+      "null",
+      {
+        "number": 1,
+        "values": {
+          "3046h:01h": 0,
+          "3046h:02h": 0,
+          "3046h:05h": 0,
+          "3046h:16h": 2,
+          "3046h:17h": 21361
+        },
+        "raw": "00 00 00 00 02 00 71 53",
+        "received_at": 124240.906059351,
+        "seq": 1,
+        "note": ""
+      }
+    ],
+    [
+      "svon",
+      {
+        "number": 1,
+        "values": {
+          "3046h:01h": 0,
+          "3046h:02h": 0,
+          "3046h:05h": 0,
+          "3046h:16h": 2,
+          "3046h:17h": 21361
+        },
+        "raw": "00 00 00 00 02 00 71 53",
+        "received_at": 124240.907640574,
+        "seq": 2,
+        "note": ""
+      }
+    ],
+    [
+      "jog+60",
+      {
+        "number": 1,
+        "values": {
+          "3046h:01h": 0,
+          "3046h:02h": 0,
+          "3046h:05h": 0,
+          "3046h:16h": 2,
+          "3046h:17h": 21361
+        },
+        "raw": "00 00 00 00 02 00 71 53",
+        "received_at": 124241.241983942,
+        "seq": 3,
+        "note": ""
+      }
+    ],
+    [
+      "jog-60",
+      {
+        "number": 1,
+        "values": {
+          "3046h:01h": 0,
+          "3046h:02h": 0,
+          "3046h:05h": 0,
+          "3046h:16h": 2,
+          "3046h:17h": 21361
+        },
+        "raw": "00 00 00 00 02 00 71 53",
+        "received_at": 124242.309839268,
+        "seq": 4,
+        "note": ""
+      }
+    ],
+    [
+      "istop",
+      {
+        "number": 1,
+        "values": {
+          "3046h:01h": 0,
+          "3046h:02h": 0,
+          "3046h:05h": 0,
+          "3046h:16h": 2,
+          "3046h:17h": 21361
+        },
+        "raw": "00 00 00 00 02 00 71 53",
+        "received_at": 124243.380056905,
+        "seq": 5,
+        "note": ""
+      }
+    ]
+  ],
+  "speeds": [
+    [
+      60,
+      {
+        "status": 0,
+        "alarm": 0,
+        "target_rpm": 0,
+        "speed_rpm": 0
+      }
+    ],
+    [
+      60,
+      {
+        "status": 0,
+        "alarm": 0,
+        "target_rpm": 0,
+        "speed_rpm": 0
+      }
+    ],
+    [
+      -60,
+      {
+        "status": 0,
+        "alarm": 0,
+        "target_rpm": 0,
+        "speed_rpm": 0
+      }
+    ],
+    [
+      -60,
+      {
+        "status": 0,
+        "alarm": 0,
+        "target_rpm": 0,
+        "speed_rpm": 0
+      }
+    ]
+  ],
+  "tpdo_frames_in_0_3s_idle": 0,
+  "after_svon": {
+    "status": 0,
+    "alarm": 0,
+    "target_rpm": 0,
+    "speed_rpm": 0
+  },
+  "stops": [
+    [
+      0,
+      {
+        "status": 0,
+        "alarm": 0,
+        "target_rpm": 0,
+        "speed_rpm": 0
+      }
+    ],
+    [
+      1,
+      {
+        "status": 0,
+        "alarm": 0,
+        "target_rpm": 0,
+        "speed_rpm": 0
+      }
+    ],
+    [
+      2,
+      {
+        "status": 0,
+        "alarm": 0,
+        "target_rpm": 0,
+        "speed_rpm": 0
+      }
+    ],
+    [
+      "final",
+      {
+        "status": 0,
+        "alarm": 0,
+        "target_rpm": 0,
+        "speed_rpm": 0
+      }
+    ]
+  ],
+  "not_servo_off": true,
+  "result": "RuntimeError: drive not servo-off after FREE/SVOFF"
+}

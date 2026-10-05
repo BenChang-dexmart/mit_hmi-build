@@ -610,7 +610,7 @@ def s_pdo_echo(m, log, args):
 
 @step(
     "multidrive-jog",
-    "D (needs RAM 01-11 = 0 or 2; motor turns): NMT start, NULL, SVON (refused to jog unless Data01 leaves "
+    "D (needs RAM 01-11 = 2; motor turns): NMT start, NULL, SVON (refused to jog unless Data01 leaves "
     "Servo Off), JG +60 then -60 r/min 1 s each with speed readings, ISTOP, FREE until servo-off. The drive "
     "stays operational.",
 )
@@ -618,8 +618,8 @@ def s_multidrive_jog(m, log, args):
     controller = args.controller
     mode = m.read_raw("01-11", "ram")
     log["control_mode"] = mode
-    if mode not in (0, 2):
-        raise Refused(f"01-11 = {mode}: JG is tested in mode 0 or 2 only (mode 1 JG unit is UNKNOWN)")
+    if mode != 2:  # §15.1 conditions say position mode; mode 0 echoed JG but did not turn (bench 2026-10-05)
+        raise Refused(f"01-11 = {mode}: Multi-Drive JG on an encoder motor needs 2 (§10.3, §15.1)")
     md = m.multidrive()
     log["rpdo"] = md.prepare()
     log["echoes"] = echoes = []

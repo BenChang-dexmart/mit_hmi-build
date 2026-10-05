@@ -1,0 +1,93 @@
+{
+  "step": "pdo-echo",
+  "node": 6,
+  "started": "2026-10-05T17:56:38",
+  "identity": {
+    "device_name": "01-OMS2C-N015RE",
+    "hardware_version": "02",
+    "firmware_version": "OMS2MD1V100b 2026070210T11"
+  },
+  "control_mode": 0,
+  "rpdo1": {
+    "kind": "rpdo",
+    "number": 1,
+    "cob_id": 518,
+    "transmission_type": 254,
+    "inhibit_time": 10,
+    "event_time": 0,
+    "sync_start": 0,
+    "mapping": {
+      "entries": [
+        {
+          "index": 12369,
+          "sub": 1,
+          "bits": 8
+        },
+        {
+          "index": 12369,
+          "sub": 2,
+          "bits": 16
+        },
+        {
+          "index": 12369,
+          "sub": 3,
+          "bits": 16
+        }
+      ]
+    }
+  },
+  "tpdo1": {
+    "kind": "tpdo",
+    "number": 1,
+    "cob_id": 390,
+    "transmission_type": 254,
+    "inhibit_time": 0,
+    "event_time": 10,
+    "sync_start": 0,
+    "mapping": {
+      "entries": [
+        {
+          "index": 12358,
+          "sub": 1,
+          "bits": 8
+        },
+        {
+          "index": 12358,
+          "sub": 2,
+          "bits": 8
+        },
+        {
+          "index": 12358,
+          "sub": 5,
+          "bits": 16
+        },
+        {
+          "index": 12358,
+          "sub": 22,
+          "bits": 16
+        },
+        {
+          "index": 12358,
+          "sub": 23,
+          "bits": 16
+        }
+      ]
+    }
+  },
+  "tpdo1_frames_in_0_3s_idle": 0,
+  "echo": {
+    "number": 1,
+    "values": {
+      "3046h:01h": 0,
+      "3046h:02h": 0,
+      "3046h:05h": 0,
+      "3046h:16h": 2,
+      "3046h:17h": 21361
+    },
+    "raw": "00 00 00 00 02 00 71 53",
+    "received_at": 124238.223153327,
+    "seq": 1,
+    "note": ""
+  },
+  "result": "completed"
+}

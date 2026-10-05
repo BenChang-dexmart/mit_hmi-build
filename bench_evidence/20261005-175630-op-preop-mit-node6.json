@@ -1,0 +1,74 @@
+{
+  "step": "preop-mit",
+  "node": 6,
+  "started": "2026-10-05T17:56:29",
+  "identity": {
+    "device_name": "01-OMS2C-N015RE",
+    "hardware_version": "02",
+    "firmware_version": "OMS2MD1V100b 2026070210T11"
+  },
+  "heartbeat_time_before": 0,
+  "state_start": "operational",
+  "state_after_pre_op": "pre-operational",
+  "limits": {
+    "p_max": 12.5,
+    "v_max": 65.0,
+    "t_max": 18.0,
+    "kp_max": 500.0,
+    "kd_max": 5.0
+  },
+  "disabled_mit": {
+    "pos": 2.179179064621959,
+    "vel": -0.015873015873012264,
+    "tau": 0.21538461538461462,
+    "error_code": 0,
+    "error_name": "ok",
+    "mos_temp_raw": 37,
+    "motor_temp_raw": 32,
+    "received_at": 124230.105558215,
+    "seq": 1
+  },
+  "enable": {
+    "pos": 2.179179064621959,
+    "vel": -0.015873015873012264,
+    "tau": 0.0659340659340657,
+    "error_code": 0,
+    "error_name": "ok",
+    "mos_temp_raw": 37,
+    "motor_temp_raw": 32,
+    "received_at": 124230.106971905,
+    "seq": 2
+  },
+  "enable_status": 7,
+  "enabled_mit": {
+    "pos": 2.179179064621959,
+    "vel": -0.015873015873012264,
+    "tau": -0.00439560439560438,
+    "error_code": 0,
+    "error_name": "ok",
+    "mos_temp_raw": 37,
+    "motor_temp_raw": 32,
+    "received_at": 124230.162834636,
+    "seq": 3
+  },
+  "enabled_mit_status": 7,
+  "disable": {
+    "pos": 2.179179064621959,
+    "vel": -0.015873015873012264,
+    "tau": 0.04835164835164818,
+    "error_code": 0,
+    "error_name": "ok",
+    "mos_temp_raw": 37,
+    "motor_temp_raw": 32,
+    "received_at": 124230.199094579,
+    "seq": 4
+  },
+  "disable_status": 6,
+  "alarm": 0,
+  "restore": {
+    "disable": "ok",
+    "nmt_back_to_start": "ok",
+    "heartbeat_time": "ok"
+  },
+  "result": "completed"
+}

@@ -17,17 +17,10 @@
 
 ## 下一步（下次實機）
 
-前置：`can0` 1 Mbps、另開 candump 錄全程。指令前綴 `P="env -u PYTHONPATH .venv/bin/python scripts/bench_operator.py --node 6 --model PJI106"`。
+2026-10-05 已跑完 `preop-mit`、模式切換（RAM＋Configure）、PDO echo、Multi-Drive JG（模式 2）、CiA 402 PV（單位 inc/s），結果見 `docs/ACCEPTANCE.md` 第二～四輪。剩下：
 
-1. `$P preop-mit`：pre-op 下 MIT 是否可用（已審過，可直接跑）。
-2. D／E（使用者 2026-10-05 決定：只改 RAM＋Configure，EEP 維持 6；馬達軸空，可轉）。步驟已改寫並通過 Opus 複審（2026-10-05）；未測的只有 mock 無法模擬的部分（週期 TPDO1、各模式下的 Data01）：
-   1. `$P mode-set --mode 0`：先驗證 Configure 是否讓 01-11 生效（未實測）。
-   2. `$P pdo-echo`
-   3. `$P multidrive-jog`（會轉 ±60 rpm 各 1 秒）
-   4. `$P mode-set --mode 5`
-   5. `$P cia402-velocity --velocity 10`（單位未知，10 在 rpm 或 inc/s 都安全；看 6064h 變化推單位）
-   6. `$P reset-node`，再確認 RAM 01-11 回到 6。
-3. 使用者自己：A_HMI 開 `bench_evidence/20261005-160446-node6/current.PELB`，並與 A_HMI 同時讀值比對。
+1. 使用者自己：A_HMI 開 `bench_evidence/20261005-160446-node6/current.PELB`，並與 A_HMI 同時讀值比對。
+2. 未規劃：05-30 遮罩位元、PDO 32-bit mapping、其他 alarm 的 Alarm Reset、PJI78／PJI57、多顆同匯流排。
 
 ## 仍未解決
 

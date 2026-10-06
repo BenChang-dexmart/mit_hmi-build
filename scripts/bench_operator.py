@@ -61,6 +61,7 @@ def s_prepare(m, log, args):
 
 # Data01 (ddi2 motor status) after an MIT disable, in operational and pre-operational (bench 2026-10-05)
 SERVO_OFF = 6
+MIT_ENABLED = 7  # Data01 while in motor mode (timeout-chain/timeout-poll, bench 2026-10-05)
 
 
 def _verify_stopped(m, log):
@@ -128,6 +129,35 @@ def s_hold(m, log, args):
             seq = state.seq
             samples.append([round(state.pos, 5), round(state.vel, 4), round(state.tau, 4), state.error_code])
             time.sleep(max(0.0, period - 0.001))
+
+
+@step(
+    "watchdog-trip",
+    "B3b: enable, zero-gain MIT at 50 Hz for 0.5 s, then stop sending; the SDK watchdog (0.1 s) must send FD.",
+)
+def s_watchdog_trip(m, log, args):
+    m.prepare()
+    m.set_watchdog(0.1)
+    with _disabled_after(m, log):
+        m.enable()
+        target = _current_state(m).pos
+        m.send_mit(target, 0.0, 0.0, 0.0, 0.0)  # kp=kd=tau=0: no torque; feeds the watchdog before the read
+        log["status_while_enabled"] = status = m.read_monitor()["Data01"].value  # ~33 ms SDO on the bench
+        if m.watchdog_tripped or status != MIT_ENABLED:  # otherwise the trip below would prove nothing
+            raise RuntimeError(
+                f"drive not in motor mode before the test: Data01={status}, tripped={m.watchdog_tripped}"
+            )
+        end = time.monotonic() + 0.5
+        while time.monotonic() < end:
+            m.send_mit(target, 0.0, 0.0, 0.0, 0.0)
+            time.sleep(0.02)
+        time.sleep(0.5)  # no send_mit: the watchdog must trip within 0.1 s
+        log["watchdog_tripped"] = m.watchdog_tripped
+        log["status_after_trip"] = status = m.read_monitor()["Data01"].value
+        if not m.watchdog_tripped or status != SERVO_OFF:
+            raise RuntimeError(
+                f"watchdog did not stop the drive: tripped={m.watchdog_tripped}, Data01={status}"
+            )
 
 
 @step("comm-timeout", "B7 (retired): refuses; use timeout-chain or timeout-poll.")
@@ -582,9 +612,7 @@ def s_mode_set(m, log, args):
     if after["ram"] != args.mode or mon["alarm"] != 0:
         print(f"WARNING: 01-11 {after}, monitor {mon}. Run reset-node to reload MIT from EEP.")
         raise RuntimeError(f"mode-set did not end clean: 01-11 {after}, monitor {mon}")
-    if args.mode == 1:
-        print("NOTE: mode 1 was never observed on the bench; Data01 cannot show whether it took effect.")
-    expected = EFFECTIVE_STATUS.get(args.mode, (4, SERVO_OFF))  # bench: 0 -> 0, 2 -> 7, 5 -> 6
+    expected = EFFECTIVE_STATUS.get(args.mode, (4, SERVO_OFF))  # bench: 0 -> 0, 1 -> 0, 2 -> 7, 5 -> 6
     if mon["status"] not in expected:
         print(f"WARNING: Data01 = {mon['status']} after Configure, expected {expected}. Run reset-node.")
         raise RuntimeError(f"mode {args.mode} not shown in effect: monitor {mon}")
@@ -609,7 +637,7 @@ def _monitor(m):
 # Data01 once RAM 01-11 had taken effect through Configure (bench 2026-10-05, rounds 2-3): mode 0 reads 0,
 # mode 2 reads 7 (4 after FREE). MIT and CiA 402 at rest read 6, so a RAM value that never took effect is
 # refused. Mode 1 was not observed: refused. Not covered: RAM 2 without Configure while MIT is enabled (7).
-EFFECTIVE_STATUS = {0: (0,), 2: (4, 7)}
+EFFECTIVE_STATUS = {0: (0,), 1: (0,), 2: (4, 7)}  # bench 2026-10-05/06; mode 1 read 0 on 2026-10-06
 
 
 def _require_mode(m, log, modes, why):

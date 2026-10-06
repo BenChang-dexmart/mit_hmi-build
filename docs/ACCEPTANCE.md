@@ -121,26 +121,37 @@ SDK 的 MIT 看門狗預設 0.1 秒（2026-10-05 加入）：手動逐行執行 
   - **PV 速度單位 = inc/s**，`608Fh` = 20000 inc/rev、`6096h` = 1/1：2000 inc/s = 0.1 rev/s = 6 rpm，與 Data04 完全一致。1 rpm ≈ 333 單位。6064h 單位為 inc（20000/rev）。Data04／Data05 的 rpm 與 Multi-Drive JG 同一軸側。
   - 結束 switch_on_disabled；reset 後 Claude 讀取 01-11 = 6／6、Data01 = 6、Data02 = 0。
 
+### 第五輪實機結果（2026-10-06，PJI106，node 6，can0 1 Mbps）
+
+唯讀由 Claude 執行，其餘由操作員執行。candump：`bench_evidence/20261006-operator-candump.log`。
+
+- 唯讀（`20261006-092537-node6/readonly.json`）：605Ah = 2（quick stop 完成後走 transition 12 斷電，不停在 quick_stop_active）；6075h = 15000 mA（datasheet 額定 5.2 A）；RPDO1～4 transmission type 都是 FEh（非同步）；01-11 RAM／EEP = 6，無 alarm。工程監控 3049h 仍 abort（同第一輪）。
+- `mode-set --mode 2`（`093134`）：Data01 6 → 7。`multidrive-jog`（`093140`）：FREE 後 Data01 = 4、SVON 後 = 7（新檢查成立）；JG +60 實測 57～59、-60 實測 -54～-60 r/min；ISTOP、FREE 後 Data01 = 4，無 alarm。
+- `mode-set --mode 5`（`093150`）：Data01 = 6。`cia402-velocity --velocity 2000 --max-velocity 2000`（`093155`）：enable 前 60FFh = 0；±2000 inc/s 實測 ±6 r/min；結束 switch_on_disabled。
+- `mode-set --mode 1`（`093204`）：Configure 後 Data01 = 0（原本 UNKNOWN）。腳本當時只接受 4／6 而報錯，已改為接受 0。
+- `reset-node`（`093144`、`093200`、`093208`）：每次都看到 boot-up，回到 MIT。
+- `watchdog-trip`（`093955`）：enable 中 Data01 = 7；停送 MIT 後 SDK 看門狗在最後一筆 MIT 之後 100.6 ms 送出 FD（candump），Data01 = 6，`watchdog_tripped` = true。
+
 ### 待查（2026-10-05 SDK 修改後）
 
-- CiA 402 6071h（目標力矩，‰）的基準電流：SDK 以型錄峰值／額定電流（PJI106 45／5.2 A）當上限，驅動器實際用 6075h 或自己的參數換算：UNKNOWN。可讀 6075h 比對。
+- CiA 402 6071h（目標力矩，‰）的基準電流：2026-10-06 實機 6075h = 15000 mA，datasheet 額定 5.2 A。SDK 以 峰值／max(型錄額定, 6075h) 當上限（PJI106 為 3000‰），哪個基準都不會超過峰值電流。驅動器實際換算基準（v8 §17.12.5 另寫 0.1% Rated Torque）：UNKNOWN。可讀 6075h 比對。
 
 - 05-30 這類有遮罩的保留列，驅動器檢查 Max／Min 時是比較整個 word 還是只比較有效位元：UNKNOWN。SDK 目前比較整個 word（fail-closed）。
 - Multi-Drive CMD（3051h:01h，signed16）只映射 8 bit：NoEcho SO（130）與 NULL（199）放不進有號 8 bit，驅動器會不會把 8 bit 值符號延伸：UNKNOWN。SDK 目前拒送這兩個碼（fail-closed）。
 - 驅動器開機直接進 operational；PDO 對應在 operational 下能否修改（CiA 301 規定不行）：UNKNOWN。mock 依 CiA 301 回 08000022，但 mock 開機在 pre-op。
 - SDO 讀取逾時後才到的遲到回覆：實機是否會出現 UNKNOWN。2026-10-05 審查後 SDK 比對 abort 的 mux（實機 6 筆 abort 都原樣帶回請求 mux），不符時當成協定錯誤並封鎖寫入。
 - 以下為 2026-10-05 全面審查後新增的 UNKNOWN（SDK 目前都採 fail-closed）：
-  - 模式 1、5 在 Configure 後的 Data01 值（mock：模式 1 未定、模式 5 為 6）。
+  - ~~模式 1、5 在 Configure 後的 Data01 值~~：2026-10-06 實機模式 1 = 0、模式 5 = 6。
   - 05-23 計時在 MIT disable 時是否也在跑（mock 只在 enable 時計時；實機每次觸發都在 enable 中）。
   - switched_on 狀態下寫 60FFh／6071h = 0 是否被接受（SDK 在 PV／PT `enable_operation` 前會寫 0；被 abort 時 enable 失敗）。
   - NMT reset communication 是否讓 RAM 01-11 生效（SDK 視為未生效：reset communication 與其後的 boot-up 不解除 pending）。
   - Configure 是否重建 PDO mapping（SDK 在 01-11 寫入與 Configure 後丟掉 mapping 快取）。
   - NMT pre-op／stop 後是否仍處理 RPDO（mock 不處理；SDK 在 NMT 前先送 Multi-Drive FREE）。
-  - 605Ah（quick stop option code）的值；若為 5～8，quick stop 後驅動器會停在 quick_stop_active 並保持激磁；SDK 對 halt／disable operation 的競態重送用 quick stop，量到 5～8 時要改成 disable voltage（見 `docs/REVIEW.md` 已知限制）。
+  - ~~605Ah 的值~~：2026-10-06 實機讀到 2（quick stop 完成後斷電，transition 12）。quick_stop_active 的實際停留時間未量測；SDK 對 halt／disable operation 的競態重送用 quick stop，對 PJI106 不會停在保持激磁的狀態。
   - Alarm Reset／ALM_RST 後，Net IO 或 Multi-Drive 運轉指令是否恢復（SDK：ALM_RST 要 confirm）。
   - CSP／CSV／CST 模式的舊目標值（607Ah／60FFh／6071h）在 enable 時是否生效（SDK 在 CSV／CST 清零、CSP 設成目前位置）。
   - NMT Stopped 下 SDO 與 MIT FD 是否仍被處理（CiA 301：SDO 不處理；SDK 在 NMT 前先對已啟用的 CiA 402 送 Disable voltage）。
-  - 模式 2 下 SVON 後 Data01 是否一定由 4 變 7（`multidrive-jog` 先送 FREE 確認讀到 4，SVON 後要求 7）。
+  - ~~模式 2 下 SVON 後 Data01 是否一定由 4 變 7~~：2026-10-06 實機 FREE 後 4、SVON 後 7。
 
 ## 已知文件疑點
 

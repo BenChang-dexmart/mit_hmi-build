@@ -60,6 +60,10 @@ OBJECTS = {
     0x606C: (4, True),
     0x6071: (2, True),
     0x6072: (2, False),
+    0x6075: (
+        4,
+        False,
+    ),  # motor rated current, mA: the base of 6071h (§17); PJI106 reads 15000 (bench 2026-10-06)
     0x6077: (2, True),
     0x6078: (2, True),
     0x607A: (4, True),
@@ -399,11 +403,14 @@ class Cia402:
             raise SafetyError(f"{index:04X}h:{sub:02X}h = {value} exceeds the limit {self.max_velocity}")
 
     def torque_limit(self) -> int | None:
-        """6071h cap in per mille of rated current: the model's peak/rated current, or None if UNKNOWN."""
+        """6071h cap in per mille of rated current: the model's peak current over the larger of the datasheet
+        rated current and the drive's 6075h (the documented base; PJI106 reads 15 A, datasheet 5.2 A), so the
+        cap holds whichever base the drive uses. None if the model's currents are UNKNOWN."""
         spec = self._motor.model
         if not spec.peak_current_a or not spec.rated_current_a:
             return None
-        return int(spec.peak_current_a / spec.rated_current_a * 1000)
+        base = max(spec.rated_current_a, self.read_object(0x6075) / 1000)
+        return int(spec.peak_current_a / base * 1000)
 
     def set_profile(
         self, *, velocity=None, acceleration=None, deceleration=None, confirm: bool = False

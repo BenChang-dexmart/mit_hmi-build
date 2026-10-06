@@ -118,7 +118,7 @@ c.enable_operation(confirm=True); c.set_velocity(2000, confirm=True); c.disable_
 - 01-11 只改 RAM 再 `configure()` 就會生效；`reset_node` 會回到 EEP 的值。寫 RAM 01-11 後，在 `configure()`、NMT reset node 或重開機之前，所有 `prepare()` 都會拒絕（reset communication 不算）。其他工具或先前的 Controller 寫的 RAM 01-11 偵測不到。寫 01-11、`configure()`、重開機後，Multi-Drive 與 CiA 402 物件都要重新 `prepare()`，PDO mapping 也要重新 `read_pdo()`（停止指令不受影響）。
 - CiA 402：`move_to` 與歸原會先讀驅動器的 6081h／6099h，超過 `set_velocity_limit` 就拒絕；PV／PT／CSV／CST 模式 `enable_operation` 前先把 60FFh／6071h 寫 0，CSP 把 607Ah 設成目前位置；operation enabled 時不能 `set_mode`；`switch_on` 要 `confirm=True`。
 - Multi-Drive：ALM_RST 要 `confirm=True`；NMT pre-op／stop／reset 前，SDK 會先對送過運轉指令的 Multi-Drive 送 FREE、對已啟用的 CiA 402 送 Disable voltage。
-- `set_torque` 的上限是型號的峰值電流／額定電流（‰）；驅動器換算 6071h 的基準電流是否就是型錄的額定電流：UNKNOWN。
+- `set_torque` 的上限是峰值電流／max(型錄額定電流, 驅動器 6075h)（‰）；PJI106 的 6075h 是 15 A，上限 3000‰。驅動器實際用哪個基準：UNKNOWN，所以取較大者，上限不會超過峰值電流。
 
 - 停止類指令一律不經任何閘門，寫入被封鎖或 `close()` 期間也送得出去：Multi-Drive 的 FREE、ISTOP、SVOFF、BRAKE，以及 CiA 402 的 Disable voltage、Quick stop、Halt、Shutdown、Disable operation（後兩者在較低狀態時改送 Disable voltage，避免把狀態機往上推）。
 - `close()` 先對所有馬達送 FD，再送 Multi-Drive FREE，最後送需要 SDO 的 CiA 402 Disable voltage。
@@ -135,7 +135,7 @@ c.enable_operation(confirm=True); c.set_velocity(2000, confirm=True); c.disable_
 | SDO 寫入逾時 | 結果未知，之後封鎖寫入；需建立新的 Controller 並重新讀取 |
 | tau | 前饋 tau 超過型號峰值轉矩直接拒絕（Kp、Kd 產生的力矩不受限） |
 | MIT 控制迴圈中斷 | 看門狗預設 0.1 秒後送 FD |
-| CiA 402 速度／力矩 | 速度要先 `set_velocity_limit()`；力矩上限為峰值／額定電流 |
+| CiA 402 速度／力矩 | 速度要先 `set_velocity_limit()`；力矩上限為峰值／max(額定, 6075h) |
 | Multi-Drive JG | 要先 `set_speed_limit()` |
 | 寫 RAM 01-11 | `configure()` 或重開機前，`prepare()` 一律拒絕 |
 

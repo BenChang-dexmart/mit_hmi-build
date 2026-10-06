@@ -121,7 +121,7 @@ class MockDrive:
         mode = self.ram[(1, 11)]
         if mode != self.mode:
             self.mode = mode
-            self.od[(0x3046, 1)] = {0: 0, 2: 7}.get(mode, 6)
+            self.od[(0x3046, 1)] = {0: 0, 1: 0, 2: 7}.get(mode, 6)
 
     def tick(self, now: float | None = None) -> list[Frame]:
         """CAN timeout check (see the module docstring). Returns the EMCY frame when it trips."""
@@ -182,6 +182,8 @@ class MockDrive:
                 if index not in read_only:
                     self.od_writable.add((index, sub))
         self.od[(0x6041, 0)] = 0x0240  # switch on disabled, remote
+        self.od[(0x6075, 0)] = 15000  # mA, PJI106 bench 2026-10-06
+        self.od[(0x605A, 0)], self.od_size[(0x605A, 0)] = 2, 2  # quick stop option, PJI106 bench 2026-10-06
         self.controlwords: list[int] = []
         self.cia_frozen = False  # True: ignore controlwords (to test SDK timeouts)
         self._last_cw = 0

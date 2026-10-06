@@ -139,13 +139,13 @@ Workflow：3 個 Opus finder（只找單執行緒、正常呼叫順序的問題�
 
 ## 已知限制（不修，等上機）
 
-- quick stop 重送依賴 605Ah：若實機 605Ah 為 5～8，驅動器停在 quick_stop_active 並保持激磁，之後再收到 0x0F 會經 transition 16 重新 enable。605Ah 量到 5～8 時，halt／disable operation 的重送要改成 disable voltage。
-- 同步型 RPDO：SDK 不檢查 RPDO transmission type，`Controller.send_sync` 也不檢查停機紀錄；同步型 RPDO 在下一個 SYNC 才生效，會晚於停機重送。RPDO 預設 transmission type 是 UNKNOWN。
+- quick stop 重送依賴 605Ah：若實機 605Ah 為 5～8，驅動器停在 quick_stop_active 並保持激磁，之後再收到 0x0F 會經 transition 16 重新 enable。605Ah 量到 5～8 時，halt／disable operation 的重送要改成 disable voltage。（2026-10-06：PJI106 實機 605Ah = 2，不成立；其他型號未讀。）
+- 同步型 RPDO：SDK 不檢查 RPDO transmission type，`Controller.send_sync` 也不檢查停機紀錄；同步型 RPDO 在下一個 SYNC 才生效，會晚於停機重送。RPDO 預設 transmission type 是 UNKNOWN。（2026-10-06：PJI106 預設 RPDO1～4 都是 FEh 非同步，預設設定下不成立。）
 - Multi-Drive 停機計數：計數在送出停機幀之前增加，兩個停機同時執行時 `+1` 不是原子操作；依 §15，FREE／ISTOP／SVOFF／BRAKE 都不會激磁，實機行為 UNKNOWN。
 
 ## 未檢查
 
-- 所有實機行為。標 UNKNOWN 的項目：605Ah 的值、pre-op 下是否處理 RPDO、FD 在模式 0／2／5 能否停機、Configure 是否重建 PDO mapping、60FFh／6071h 在 disable 後是否保留、Alarm Reset 後是否恢復運轉、遲到的 SDO 回覆是否會出現。
+- 所有實機行為。標 UNKNOWN 的項目：pre-op 下是否處理 RPDO、FD 在模式 0／2／5 能否停機、Configure 是否重建 PDO mapping、60FFh／6071h 在 disable 後是否保留、Alarm Reset 後是否恢復運轉、遲到的 SDO 回覆是否會出現。
 - vcan 測試（這次沒跑）。
 - OMJ1／OMS1 驅動器自己的 Max／Min 表。
 - A_HMI 能否開啟 SDK 產生的 PELB。

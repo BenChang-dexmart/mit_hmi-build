@@ -1,0 +1,15 @@
+{
+  "step": "watchdog-trip",
+  "node": 6,
+  "started": "2026-10-06T09:39:54",
+  "identity": {
+    "device_name": "01-OMS2C-N015RE",
+    "hardware_version": "02",
+    "firmware_version": "OMS2MD1V100b 2026070210T11"
+  },
+  "status_while_enabled": 7,
+  "watchdog_tripped": true,
+  "status_after_trip": 6,
+  "status_after_disable": 6,
+  "result": "completed"
+}

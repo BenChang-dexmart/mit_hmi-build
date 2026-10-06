@@ -124,6 +124,11 @@ def run(controller: Controller, node: int, model: str, out: Path) -> dict:
     section("listen_2s", listen)
     # CiA 402 factor group (608Fh..6097h): SDO reads only; may abort outside CiA 402 mode, which is a finding too
     section("cia402_factors", lambda: motor.cia402().read_factors())
+    # 605Ah quick stop option (decides whether quick_stop_active keeps torque), 6075h rated current (6071h base)
+    section(
+        "cia402_extra",
+        lambda: {"605Ah": motor._sdo.read_u16(0x605A, 0), "6075h": motor.cia402().read_object(0x6075)},
+    )
     report["finished"] = datetime.now().isoformat(timespec="seconds")
     return report
 

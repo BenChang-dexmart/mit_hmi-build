@@ -1,0 +1,33 @@
+{
+  "step": "mode-set",
+  "node": 6,
+  "started": "2026-10-06T09:31:33",
+  "identity": {
+    "device_name": "01-OMS2C-N015RE",
+    "hardware_version": "02",
+    "firmware_version": "OMS2MD1V100b 2026070210T11"
+  },
+  "ram_eep_differences": [],
+  "before": {
+    "ram": 6,
+    "eep": 6
+  },
+  "monitor_before": {
+    "status": 6,
+    "alarm": 0,
+    "target_rpm": 0,
+    "speed_rpm": 0
+  },
+  "written": 2,
+  "after": {
+    "ram": 2,
+    "eep": 6
+  },
+  "monitor_after": {
+    "status": 7,
+    "alarm": 0,
+    "target_rpm": 0,
+    "speed_rpm": 0
+  },
+  "result": "completed"
+}

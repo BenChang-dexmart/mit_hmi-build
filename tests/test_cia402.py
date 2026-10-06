@@ -353,7 +353,7 @@ def test_velocity_needs_a_limit_and_respects_it(rig):
 def test_torque_capped_at_peak_over_rated_current(cia):
     controller, motor, drive, c = cia
     limit = c.torque_limit()
-    assert limit == int(motor.model.peak_current_a / motor.model.rated_current_a * 1000)
+    assert limit == int(motor.model.peak_current_a / 15.0 * 1000)  # 6075h = 15 A beats the datasheet 5.2 A
     c.set_mode(cia402.PROFILE_TORQUE, confirm=True)
     c.enable_operation(confirm=True)
     with pytest.raises(SafetyError, match="peak current cap"):
@@ -538,3 +538,9 @@ def test_shutdown_and_disable_operation_leave_quick_stop_active(cia):
         assert c.state() == "quick_stop_active"
         stop()  # 0x06/0x07 have no transition from quick stop active
         assert drive.controlwords[-1] == cia402.DISABLE_VOLTAGE and c.state() == "switch_on_disabled"
+
+
+def test_torque_cap_uses_the_datasheet_rated_current_when_6075h_is_lower(cia):
+    controller, motor, drive, c = cia
+    drive.od[(0x6075, 0)] = 1000  # 1 A: a smaller base would loosen the cap
+    assert c.torque_limit() == int(motor.model.peak_current_a / motor.model.rated_current_a * 1000)

@@ -124,6 +124,19 @@
 - **bench 腳本**：所有 Refused 前置條件都在送動作幀前檢查；hold、timeout、preop-mit、jog、cia402-velocity 都有 finally 停止；`bench_readonly --mock` 實測只送 SDO upload。
 - **mock**：與 ACCEPTANCE 實機結果一致的部分已逐項對照（差異見 S2、S3、S8、g23）。
 
+## 2026-10-06 Opus 補審（基準 `5a9adc9`）
+
+Workflow：3 個 Opus finder（只找單執行緒、正常呼叫順序的問題）＋每項 1 個 Sonnet 在 mock 寫重現腳本。4 項全部重現，全修（mock）。之前同樣範圍的 Sonnet 掃描回報 0 項。
+
+| # | 位置 | 問題 | 嚴重度 | 狀態 |
+|---|---|---|---|---|
+| O1 | `motor.py` `set_watchdog` | `watchdog=None` 下 enable／send_mit 後再 `set_watchdog(0.1)` 不會開始計時，控制迴圈停了也不送 FD。複審補：`enable()` 送出 FC 後也設旗標（disable 插在 arm 與 FC 之間時）。 | 🔴 | 已修（mock） |
+| O2 | `motor.py` `_write_locked` | RAM 01-11 寫入被 abort（沒寫入）仍標成 pending，`prepare()` 被擋到 configure／reset。 | 🟡 | 已修（mock） |
+| O3 | `motor.py` `send_rpdo` | 直接用 `send_rpdo` 送 Multi-Drive 命令會略過速度上限、NMT 前與 `close()` 的 FREE；現在只允許 NULL（data 0；NoEcho NULL 199 不允許）。 | 🟡 | 已修（mock） |
+| O4 | `cia402.py` `_stop_down` | 在 quick_stop_active 呼叫 `shutdown()`／`disable_operation()` 送 0x06／0x07，沒有對應轉換；現在送 disable voltage（transition 12）。 | 🟡 | 已修（mock） |
+
+修正後 `check.sh`：427 passed、1 skipped（mock）。
+
 ## 已知限制（不修，等上機）
 
 - quick stop 重送依賴 605Ah：若實機 605Ah 為 5～8，驅動器停在 quick_stop_active 並保持激磁，之後再收到 0x0F 會經 transition 16 重新 enable。605Ah 量到 5～8 時，halt／disable operation 的重送要改成 disable voltage。

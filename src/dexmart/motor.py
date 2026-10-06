@@ -88,6 +88,22 @@ class WriteResult:
     error: str = ""
 
 
+def _send_rpdo_allowed(mapping, values) -> bool:
+    """True when the mapping carries no Multi-Drive object, or carries only its CMD set to NULL (no action,
+    asks for the echo, §15.1). Anything else must go through MultiDrive and its limits and stops."""
+    entries = [(e.index, e.sub) for e in mapping.entries]
+    if not any(index in (0x3051, 0x305B) for index, _ in entries):
+        return True
+    null = {(0x3051, 1): (99,), (0x305B, 1): (0x63,)}  # NoEcho NULL (199) does not fit the 8-bit CMD
+    md = [(key, value) for key, value in zip(entries, values, strict=False) if key[0] in (0x3051, 0x305B)]
+    commands = [(key, value) for key, value in md if key in null]
+    return (
+        bool(commands)
+        and all(value in null[key] for key, value in commands)
+        and all(key in null or value == 0 for key, value in md)
+    )
+
+
 class Motor:
     """Create through Controller.add_motor(). Each call sends at most one control frame; nothing repeats."""
 
@@ -127,6 +143,7 @@ class Motor:
         self._cond = threading.Condition()
         self._watchdog: float | None = None
         self._wd_deadline: float | None = None  # armed while not None
+        self._mit_active = False  # FC or a MIT frame sent and no FD since: set_watchdog() arms on this
         self._wd_thread: threading.Thread | None = None
         self.watchdog_tripped = False
         self._enable_gen = 0  # bumped by enable(): disable() does not disarm an enable() that followed its FD
@@ -296,13 +313,23 @@ class Motor:
         if invalidate:
             with self._cond:
                 self._limits = None  # a write may change the MIT ranges or the mode: prepare() again
+        with self._cond:
+            was_pending = self._mode_pending
         try:
             if mode_write:
                 self._set_mode_pending()
             self._download(index, sub, raw, f"write {pid}={raw} to {target}")
-        finally:
-            if mode_write:  # again: a boot-up seen during the download must not clear it
+        except SdoAbortError:
+            if mode_write and not was_pending:
+                with self._cond:
+                    self._mode_pending = False  # the drive refused the write: nothing was written
+            raise
+        except BaseException:
+            if mode_write:  # result unknown: keep it pending, also over a boot-up seen meanwhile
                 self._set_mode_pending()
+            raise
+        if mode_write:  # again: a boot-up seen during the download must not clear it
+            self._set_mode_pending()
         back = self._sdo.read_u16(index, sub)
         if back != raw:
             raise ReadbackMismatchError(f"node {self.node} {pid} {target}: wrote {raw}, read back {back}")
@@ -742,6 +769,11 @@ class Motor:
             if expect_mapping is not None and known[0] != expect_mapping:
                 raise SafetyError(f"RPDO{n} mapping changed since prepare(): call prepare() again")
             data = known[0].pack(values, signed)
+            if expect_mapping is None and not _send_rpdo_allowed(known[0], values):
+                raise SafetyError(
+                    f"RPDO{n} carries Multi-Drive commands: use multidrive() or multidrive_lite(), which "
+                    "apply the speed limit and send FREE before NMT and at close()"
+                )
             self._check_writable()
             cia = None
             if any(e.index in _CIA402_COMMANDS for e in known[0].entries):
@@ -881,6 +913,7 @@ class Motor:
             self._arm_watchdog(enabling=True)
             self._session.send(Frame(self.node, mit.ENTER_MOTOR_MODE))
             with self._cond:  # a disable() between the arm and the FC disarmed it: the FC is out now, re-arm
+                self._mit_active = True
                 self._start_countdown()
 
     def disable(self) -> None:
@@ -893,6 +926,7 @@ class Motor:
         with self._cond:
             if self._enable_gen == gen:  # no enable() since: the drive is disabled, so disarm
                 self._wd_deadline = None
+                self._mit_active = False
                 self.watchdog_tripped = False  # the zero-gain MIT while disabled is allowed again
             self._cond.notify_all()
 
@@ -911,8 +945,8 @@ class Motor:
             self._watchdog = seconds
             if seconds is None:
                 self._wd_deadline = None
-            elif self._wd_deadline is not None:
-                self._wd_deadline = time.monotonic() + seconds
+            elif self._wd_deadline is not None or self._mit_active:
+                self._start_countdown()  # also arms a watchdog turned on after enable() or send_mit
             self._cond.notify_all()
 
     def _arm_watchdog(self, *, enabling: bool) -> float | None:
@@ -928,6 +962,7 @@ class Motor:
                     "or disable() to send zero-gain MIT frames while disabled"
                 )
             previous = self._wd_deadline
+            self._mit_active = True
             self._start_countdown()
             return previous
 
@@ -954,6 +989,7 @@ class Motor:
                 if now >= deadline:
                     self._wd_deadline = None
                     self._wd_thread = None
+                    self._mit_active = False
                     self.watchdog_tripped = True
                     break
                 self._cond.wait(deadline - now)

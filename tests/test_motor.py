@@ -697,3 +697,35 @@ def test_boot_up_before_reset_communication_returns_keeps_the_pending_write(rig)
     motor.wait_heartbeat(1.0, after_seq=seq)
     with pytest.raises(SafetyError, match="not applied"):
         motor.prepare()
+
+
+def test_watchdog_turned_on_after_enable_arms_it(bench):
+    motor, drive, *_ = bench
+    motor.set_watchdog(None)  # manual stepping (ACCEPTANCE), then the loop turns it on
+    motor.prepare()
+    motor.enable()
+    motor.send_mit(0.0, 0.0, 0.0, 0.0, 0.0)
+    motor.set_watchdog(0.1)
+    time.sleep(0.4)
+    assert not drive.enabled and _exits(drive) == 1 and motor.watchdog_tripped
+
+
+def test_watchdog_turned_on_after_disable_stays_off(bench):
+    motor, drive, *_ = bench
+    motor.set_watchdog(None)
+    motor.prepare()
+    motor.enable()
+    motor.disable()
+    motor.set_watchdog(0.1)
+    time.sleep(0.25)
+    assert _exits(drive) == 1 and not motor.watchdog_tripped  # only the explicit disable
+
+
+def test_aborted_ram_mode_write_does_not_block_prepare(bench):
+    motor, drive, *_ = bench
+    motor.prepare()
+    drive.max[(1, 11)] = 3  # the mock aborts writes above its Max
+    with pytest.raises(SdoAbortError):
+        motor.write_raw("01-11", 4, "ram")
+    assert drive.ram[(1, 11)] == 6
+    motor.prepare()  # nothing was written: no configure() needed

@@ -12,7 +12,7 @@
 | E：CiA 402 | 完成 | Opus 審過（2026-10-03），Critical 已修正（halt 會 enable） | mock |
 
 - 全面程式審查（2026-10-05，基準 `b6d990c`）：4 個 Opus reviewer 從頭審查，56 項全部修正並經複審，紀錄在 `docs/REVIEW.md`。之後只需審查 `b6d990c` 之後的 diff。
-- 測試（全面審查修正後）：`bash scripts/check.sh` 為 422 passed、1 skipped（mock；skip 是需要 vcan 的測試）。vcan：主機 `kernel.apparmor_restrict_unprivileged_userns=1` 擋 `unshare`，改在主機 vcan0 跑 `tests/test_vcan.py` 為 1 passed（之後已刪除 vcan0）。
+- 測試（全面審查修正後）：`bash scripts/check.sh` 為 427 passed、1 skipped（mock；skip 是需要 vcan 的測試）。vcan：主機 `kernel.apparmor_restrict_unprivileged_userns=1` 擋 `unshare`，改在主機 vcan0 跑 `tests/test_vcan.py` 為 1 passed（之後已刪除 vcan0）。
 - 實機（2026-10-05，PJI106 node 6，操作員執行）：唯讀檢查、12 個操作員步驟、通訊逾時（`timeout-chain`、`timeout-poll`）都已完成。結果與證據路徑見 `docs/ACCEPTANCE.md` A／B 部分實機結果；證據在 `bench_evidence/`。
 - 依實機結果修改 SDK（2026-10-05，Opus 審過）：保留列寫入前檢查驅動器自己的 Max／Min（含 `write_many`）；工程監控不存在時丟 `ConfigError`；mock 的 Alarm Reset 不清 0xD、Data01 依 enable 狀態變化；README 記錄通訊逾時行為。
 

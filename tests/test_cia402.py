@@ -527,3 +527,14 @@ def test_cyclic_modes_clear_old_targets_before_enable(cia):
     drive.od[(0x6071, 0)] = 300
     c.enable_operation(confirm=True)
     assert c.read_object(0x6071) == 0
+
+
+def test_shutdown_and_disable_operation_leave_quick_stop_active(cia):
+    controller, motor, drive, c = cia
+    c.set_mode(cia402.PROFILE_VELOCITY, confirm=True)
+    for stop in (c.shutdown, c.disable_operation):
+        c.enable_operation(confirm=True)
+        c.quick_stop()
+        assert c.state() == "quick_stop_active"
+        stop()  # 0x06/0x07 have no transition from quick stop active
+        assert drive.controlwords[-1] == cia402.DISABLE_VOLTAGE and c.state() == "switch_on_disabled"

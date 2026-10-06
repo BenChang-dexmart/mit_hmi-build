@@ -253,8 +253,19 @@ class Cia402:
             self._stop_word(DISABLE_VOLTAGE)  # 0x06/0x07 could be transition 2 or 3 from a lower state
             return
         lower = {
-            SHUTDOWN: ("switch_on_disabled", "not_ready_to_switch_on", "ready_to_switch_on"),
-            SWITCH_ON: ("switch_on_disabled", "not_ready_to_switch_on", "ready_to_switch_on", "switched_on"),
+            SHUTDOWN: (
+                "switch_on_disabled",
+                "not_ready_to_switch_on",
+                "ready_to_switch_on",
+                "quick_stop_active",
+            ),
+            SWITCH_ON: (
+                "switch_on_disabled",
+                "not_ready_to_switch_on",
+                "ready_to_switch_on",
+                "switched_on",
+                "quick_stop_active",  # 0x06/0x07 have no transition there; disable voltage is transition 12
+            ),
         }
         if state in lower[word]:
             # 6041h may lag a write that just re-enabled the drive: disable voltage never advances

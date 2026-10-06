@@ -35,7 +35,7 @@ with Controller.socketcan("can0") as bus:
 
 ### 看門狗（預設開啟）
 
-`enable()` 之後，超過 0.1 秒沒有呼叫 `send_mit`，SDK 會自動送 FD（Exit Motor Mode）；送失敗會重試到送出為止。之後 `send_mit` 會被拒絕，直到再呼叫 `enable()`，或 `disable()` 成功送出 FD（`disable()` 送失敗時看門狗保持 arm）。`send_mit` 送失敗不算餵狗。寫參數、`prepare()`、`read_pdo()` 期間 `send_mit` 會等待，SDO 逾時可能觸發看門狗：控制迴圈執行時不要在其他執行緒做這些事。控制迴圈較慢時用 `add_motor(node, model, watchdog=0.5)` 調整，或 `watchdog=None` 關閉。驅動器自己的通訊逾時預設關閉，而且會被 SDO 流量重置（見下文），所以不要只靠它。
+`enable()` 之後，超過 0.1 秒沒有呼叫 `send_mit`，SDK 會自動送 FD（Exit Motor Mode）；送失敗會重試到送出為止。之後 `send_mit` 會被拒絕，直到再呼叫 `enable()`，或 `disable()` 成功送出 FD（`disable()` 送失敗時看門狗保持 arm）。`send_mit` 送失敗不算餵狗。寫參數、`prepare()`、`read_pdo()` 期間 `send_mit` 會等待，SDO 逾時可能觸發看門狗：控制迴圈執行時不要在其他執行緒做這些事。控制迴圈較慢時用 `add_motor(node, model, watchdog=0.5)` 調整，或 `watchdog=None` 關閉；之後用 `set_watchdog(0.1)` 再打開時，若馬達已 enable 或送過 MIT，會立即開始計時。驅動器自己的通訊逾時預設關閉，而且會被 SDO 流量重置（見下文），所以不要只靠它。
 
 型號的 `verified_firmware` 還沒填時，只能讀取。在 `src/dexmart/data/models.json` 填入實機讀到的精確韌體字串後，才允許寫入與控制。實機步驟見 [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md)。
 
@@ -88,7 +88,7 @@ m.read_all_pdo()                                   # 讀取通訊參數與 mappi
 m.set_pdo_mapping("tpdo", 2, [MapEntry(0x3046, 5, 16)], confirm=True)
 m.set_tpdo_timing(2, 0xFF, event_time=10, confirm=True)
 bus.nmt_start(6, confirm=True)
-m.send_rpdo(1, [99, 0, 0], confirm=True)           # 依本 session 讀到的 mapping 打包
+m.send_rpdo(1, [99, 0, 0], confirm=True)           # 依本 session 讀到的 mapping 打包；Multi-Drive mapping 只能送 NULL，其他命令用 multidrive()
 m.wait_tpdo(1, 1.0).values                         # {(index, sub): value}
 bus.send_sync(confirm=True)
 ```

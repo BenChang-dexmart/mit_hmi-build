@@ -288,3 +288,17 @@ def test_free_landing_during_a_jog_is_resent(md_rig):
     motor.send_rpdo = send_rpdo
     m.jog(60, confirm=True)
     assert [v[(0x3051, 1)] for _, v in drive.rpdo_log[-3:]] == [5, 10, 5]  # FREE, JG, FREE again
+
+
+def test_send_rpdo_refuses_multidrive_commands_but_allows_null(md_rig):
+    controller, motor, drive = md_rig
+    m = motor.multidrive()
+    m.prepare()
+    m.set_speed_limit(60)
+    with pytest.raises(SafetyError, match="multidrive"):
+        motor.send_rpdo(1, [10, 0, 3000], confirm=True)  # JG past the limit, no FREE at close
+    with pytest.raises(SafetyError, match="multidrive"):
+        motor.send_rpdo(1, [99, 0, 5], confirm=True)
+    assert [v for _, v in drive.rpdo_log] == []
+    motor.send_rpdo(1, [99, 0, 0], confirm=True)  # NULL: no action, asks for the echo
+    assert drive.rpdo_log[-1][1][(0x3051, 1)] == 99

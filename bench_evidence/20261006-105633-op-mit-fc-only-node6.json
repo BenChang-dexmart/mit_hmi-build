@@ -1,0 +1,50 @@
+{
+  "step": "mit-fc-only",
+  "node": 6,
+  "started": "2026-10-06T10:56:32",
+  "identity": {
+    "device_name": "01-OMS2C-N015RE",
+    "hardware_version": "02",
+    "firmware_version": "OMS2MD1V100b 2026070210T11"
+  },
+  "start_pos": -2.5339513237201494,
+  "last_command_target": -2.2339513237201496,
+  "after_fd": {
+    "pos": -2.5339513237201494,
+    "vel": -0.015873015873012264,
+    "tau": 0.21538461538461462,
+    "error_code": 0,
+    "error_name": "ok",
+    "mos_temp_raw": 35,
+    "motor_temp_raw": 31,
+    "received_at": 176842.130302317,
+    "seq": 2
+  },
+  "after_fc": {
+    "pos": -2.5339513237201494,
+    "vel": -0.015873015873012264,
+    "tau": 0.5758241758241773,
+    "error_code": 0,
+    "error_name": "ok",
+    "mos_temp_raw": 35,
+    "motor_temp_raw": 31,
+    "received_at": 176842.432606341,
+    "seq": 4
+  },
+  "status_after_fc": 7,
+  "after_second_fd": {
+    "pos": -2.533569848172732,
+    "vel": -0.015873015873012264,
+    "tau": 0.07472527472527446,
+    "error_code": 0,
+    "error_name": "ok",
+    "mos_temp_raw": 35,
+    "motor_temp_raw": 31,
+    "received_at": 176842.991959508,
+    "seq": 5
+  },
+  "moved_rad": 0.00038,
+  "fc_reapplies_last_command": false,
+  "status_after_disable": 6,
+  "result": "completed"
+}

@@ -22,6 +22,7 @@
 
 1. ~~新安全功能上機~~：2026-10-06 已跑 `watchdog-trip`（FD 在最後一筆 MIT 後 100.6 ms）、`multidrive-jog`（FREE 4 → SVON 7）、`cia402-velocity --max-velocity`、`mode-set` 1／2／5，結果見 `docs/ACCEPTANCE.md` 第五輪。
 1b. ~~MIT 運動控制與停機邏輯上機~~：2026-10-06 第六輪已跑 `mit-move`、`mit-velocity`、`mit-torque`、`mit-rate`、`nmt-stopped`、`timeout-disabled`、`resetcomm-mode`、`md-fd-stop`、`md-preop-rpdo`，結果見 `docs/ACCEPTANCE.md` 第六輪。沒上實機的：set zero（操作員決定不測）、CSP／CSV 舊目標值、ALM_RST 後是否恢復運轉、Configure 是否重建 PDO mapping（SDK 都 fail-closed）。
+1c. ~~全功能上機~~：2026-10-06 第七輪：MIT 單位、速度上限、±12.5 rad 鎖定、FC、set zero、Multi-Drive 位置命令／Net IO／Lite、CiA 402 PP／homing／cyclic／PT、PDO 寫入、維護功能，見 `docs/ACCEPTANCE.md` 第七輪。仍未測：帶負載、多顆馬達、PJI78／PJI57、可恢復 alarm 的 Alarm Reset、過流過溫等錯誤碼（無法安全製造）。
 2. 使用者自己：A_HMI 開 `bench_evidence/20261005-160446-node6/current.PELB`，並與 A_HMI 同時讀值比對。
 3. 未規劃：05-30 遮罩位元、PDO 32-bit mapping、其他 alarm 的 Alarm Reset、PJI78／PJI57、多顆同匯流排。
 

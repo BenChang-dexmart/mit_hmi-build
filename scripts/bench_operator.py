@@ -24,7 +24,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from dexmart import Controller  # noqa: E402
+from dexmart import Controller, cia402  # noqa: E402
 
 STEPS = {}
 
@@ -172,7 +172,7 @@ VEL_RAD_S, VEL_KD = 1.0, 1.0
 TAU_NM, TAU_KD = 1.0, 1.0
 
 
-def _track(m, samples, label, seconds, rate, pos, vel, kp, kd, tau):
+def _track(m, samples, label, seconds, rate, pos, vel, kp, kd, tau, strict=True):
     """Send one MIT command at `rate` Hz for `seconds`, one feedback sample per frame. Returns the last state."""
     period = 1.0 / rate
     seq = m.state.seq if m.state else 0
@@ -180,7 +180,7 @@ def _track(m, samples, label, seconds, rate, pos, vel, kp, kd, tau):
     state = None
     while time.monotonic() - t0 < seconds:
         m.send_mit(pos, vel, kp, kd, tau)
-        state = m.wait_state(max(0.05, period * 2), after_seq=seq)
+        state = m.wait_state(max(0.2, period * 2), after_seq=seq)  # Python RX can stall under CPU load
         seq = state.seq
         samples.append(
             [
@@ -192,7 +192,7 @@ def _track(m, samples, label, seconds, rate, pos, vel, kp, kd, tau):
                 state.error_code,
             ]
         )
-        if state.error_code:
+        if state.error_code and strict:
             raise RuntimeError(
                 f"MIT feedback error {state.error_code:#x} ({state.error_name}) during {label}"
             )
@@ -338,8 +338,319 @@ def s_mit_rate(m, log, args):
     log["dropped_frames"] = args.controller.session.dropped
 
 
-def _md_free_until_stopped(m, md, log):
-    """FREE (then SVOFF) up to 3 times until Data01 reads 4 or 6. Never masks the step's error; warns."""
+# Medium amplitudes (operator decision 2026-10-06): output shaft 5 rad/s, tau 5 Nm, kp 100 / kd 3, one turn
+MED_VEL, MED_TAU, MED_KP, MED_KD = 5.0, 5.0, 100.0, 3.0
+RANGE_VEL, RANGE_KD, RANGE_PAST = 4.0, 3.0, 2.0  # mit-range: 4 rad/s, 2 rad past the +P_MAX boundary
+
+
+def _ramp(m, samples, label, start, end, speed, kp, kd, rate=200):
+    """Position ramp from start to end at `speed` rad/s with velocity feed-forward, then 1 s hold at end."""
+    period = 1.0 / rate
+    direction = 1.0 if end >= start else -1.0
+    duration = abs(end - start) / speed
+    seq = m.state.seq if m.state else 0
+    t0 = time.monotonic()
+    t = 0.0
+    while True:
+        t = min(time.monotonic() - t0, t + 2 * period)  # a stalled reply slows the ramp, never jumps it
+        if t >= duration:
+            break
+        target = start + direction * speed * t
+        m.send_mit(target, direction * speed, kp, kd, 0.0)
+        state = m.wait_state(0.2, after_seq=seq)
+        seq = state.seq
+        samples.append(
+            [
+                label,
+                round(t, 4),
+                round(target, 5),
+                round(state.pos, 5),
+                round(state.vel, 4),
+                round(state.tau, 4),
+                state.error_code,
+            ]
+        )
+        if state.error_code:
+            raise RuntimeError(f"MIT feedback error {state.error_code:#x} during {label}")
+        time.sleep(max(0.0, period - 0.001))
+    _track(m, samples, label + "_hold", 1.0, rate, end, 0.0, kp, kd, 0.0)
+
+
+def _ramp_summary(samples, label, end):
+    rows = [s for s in samples if s[0] == label]
+    hold = [s for s in samples if s[0] == label + "_hold"]
+    return {
+        "max_tracking_error": round(max(abs(s[3] - s[2]) for s in rows), 5) if rows else None,
+        "max_tau": round(max(abs(s[5]) for s in rows), 4) if rows else None,
+        "final_error": round(hold[-1][2] - end, 5) if hold else None,
+    }
+
+
+@step(
+    "mit-range",
+    "B3g (motor turns ~2 output turns): velocity mode (kp 0, kd 3) at 4 rad/s past +12.5 rad by 2 rad, record "
+    "whether the feedback position saturates or wraps, then back to the start and stop.",
+)
+def s_mit_range(m, log, args):
+    limits = m.prepare()
+    log["samples"] = samples = []
+    with _disabled_after(m, log):
+        m.enable()
+        p0 = log["start_pos"] = _current_state(m).pos
+        if abs(p0) > limits.p_max - 0.5:
+            raise Refused(f"start {p0:.2f} rad is at the MIT range edge: turn the shaft back toward 0 first")
+        goal = (limits.p_max - p0) + RANGE_PAST  # output-shaft travel, integrated from the feedback velocity
+        try:
+            blocked = _range_run(m, samples, "out", RANGE_VEL, goal)
+            log["out_blocked_s"] = blocked
+            back_goal = (m.state.pos - p0) if blocked is not None else goal  # from the limit back to p0
+            _track(m, samples, "out_stop", 0.5, 200, 0.0, 0.0, 0.0, RANGE_KD, 0.0, strict=False)
+            log["back_goal"] = back_goal
+            before_back = m.state.pos
+            log["back_blocked_s"] = _range_run(m, samples, "back", -RANGE_VEL, back_goal)  # leaves the limit?
+            log["back_moved"] = round(m.state.pos - before_back, 4)
+            _track(m, samples, "back_stop", 0.5, 200, 0.0, 0.0, 0.0, RANGE_KD, 0.0, strict=False)
+            if abs(log["back_moved"]) < 0.1:  # error 6 latched (bench 2026-10-06): does FD + FC clear it?
+                m.disable()
+                time.sleep(0.3)
+                seq = m.state.seq if m.state else 0
+                m.enable()
+                before_back = m.wait_state(0.3, after_seq=seq).pos  # the FC reply, not the cached FD reply
+                log["after_fd_fc_error"] = m.state.error_code
+                log["back2_blocked_s"] = _range_run(m, samples, "back2", -RANGE_VEL, back_goal)
+                log["back2_moved"] = round(m.state.pos - before_back, 4)
+                _track(m, samples, "back2_stop", 0.5, 200, 0.0, 0.0, 0.0, RANGE_KD, 0.0, strict=False)
+        except BaseException:
+            print("WARNING: mit-range stopped early; the shaft may be past +12.5 rad. Turn it back by hand.")
+            raise
+        out = [s for s in samples if s[0] == "out"]
+        log["max_pos_seen"] = max(s[3] for s in out)
+        log["min_pos_seen"] = min(s[3] for s in out)
+        log["errors_seen"] = sorted({s[5] for s in samples if s[5]})
+        log["end_pos"] = m.state.pos
+        if abs(log["end_pos"]) > limits.p_max - 0.5:
+            print(
+                "WARNING: the shaft is still at the +12.5 rad limit. Run reset-node, or turn it back by hand."
+            )
+        log["behaviour"] = (
+            "wraps"
+            if log["min_pos_seen"] < p0 - 1.0
+            else "saturates"
+            if log["max_pos_seen"] >= limits.p_max - 0.05
+            else "unclear"
+        )
+
+
+def _range_run(m, samples, label, vel, travel_goal):
+    """Run at `vel` until `travel_goal` rad are covered. Stops early once the drive has held the position
+    protection (error 6, bench 2026-10-06) for 0.5 s; returns the time spent there."""
+    period = 1.0 / 200
+    travel, seq = 0.0, m.state.seq
+    t0 = last = time.monotonic()
+    blocked_since = None
+    while travel < travel_goal:
+        if blocked_since is not None and time.monotonic() - blocked_since > 0.5:
+            return time.monotonic() - blocked_since
+        if time.monotonic() - t0 > travel_goal / 1.0 + 3.0:  # MIT speed tops out near 1.75 (bench 2026-10-06)
+            raise RuntimeError(f"{label}: travel {travel:.2f} of {travel_goal:.2f} rad, too slow")
+        m.send_mit(0.0, vel, 0.0, RANGE_KD, 0.0)  # kp 0: the position word makes no torque
+        state = m.wait_state(0.2, after_seq=seq)
+        seq = state.seq
+        now = time.monotonic()
+        travel += abs(state.vel) * (now - last)
+        last = now
+        if state.error_code == 0x6:
+            blocked_since = blocked_since or now
+        else:
+            blocked_since = None  # left the limit: keep going
+        samples.append(
+            [
+                label,
+                round(now - t0, 4),
+                round(travel, 4),
+                round(state.pos, 5),
+                round(state.vel, 4),
+                state.error_code,
+                round(state.tau, 4),
+            ]
+        )
+        time.sleep(max(0.0, period - 0.001))
+
+
+@step(
+    "mit-turn",
+    "B3j (motor turns): ramp exactly one MIT turn (2 pi rad) toward 0 at 0.5 rad/s (kp 20, kd 1), then stop "
+    "there. Mark the output shaft first and note how far it really turned.",
+)
+def s_mit_turn(m, log, args):
+    import math
+
+    limits = m.prepare()
+    log["samples"] = samples = []
+    with _disabled_after(m, log):
+        m.enable()
+        p0 = log["start_pos"] = _current_state(m).pos
+        if abs(p0) > limits.p_max - 0.5:
+            raise Refused(f"start {p0:.2f} rad is at the MIT range edge: turn the shaft back toward 0 first")
+        end = p0 + 2 * math.pi * (-1.0 if p0 > 0 else 1.0)
+        mon = []
+        _ramp(m, samples, "turn", p0, end, 0.5, 20.0, 1.0)
+        mon.append(_monitor(m))
+        log["end_pos"] = m.state.pos
+        log["monitor_after"] = mon
+    print(f"MIT position moved {log['end_pos'] - p0:+.3f} rad. How far did the output shaft turn?")
+
+
+@step(
+    "mit-fc-only",
+    "B3h: one MIT frame (target +0.3 rad, kp 20, kd 1) then FD at once; then FC only, no MIT for 0.8 s, FD. "
+    "Does FC re-apply the last MIT command? Position from the FD replies.",
+)
+def s_mit_fc_only(m, log, args):
+    m.prepare()
+    with _disabled_after(m, log):
+        m.enable()
+        p0 = log["start_pos"] = _current_state(m).pos
+        log["last_command_target"] = p0 + 0.3
+        m.send_mit(p0 + 0.3, 0.0, 20.0, 1.0, 0.0)
+        seq = m.state.seq
+        m.disable()
+        log["after_fd"] = fb = _feedback(m, seq, 0.3)
+        time.sleep(0.3)
+        seq = m.state.seq
+        m.enable()  # FC only
+        log["after_fc"] = _feedback(m, seq, 0.3)
+        time.sleep(0.5)
+        log["status_after_fc"] = m.read_monitor()["Data01"].value
+        seq = m.state.seq
+        m.disable()
+        log["after_second_fd"] = fb2 = _feedback(m, seq, 0.3)
+        moved = fb2.get("pos", 0.0) - fb.get("pos", 0.0)
+        log["moved_rad"] = round(moved, 5)
+        log["fc_reapplies_last_command"] = moved > 0.15
+
+
+@step(
+    "mit-large",
+    "B3i (motor turns): medium amplitudes. Position ramp one MIT turn (2 pi) at 1.5 rad/s (kp 100, kd 3) and back; "
+    "velocity +-5 rad/s (kp 0, kd 3) 1.5 s each; tau +-5 Nm (kd 3) 0.5 s each; zero between directions.",
+)
+def s_mit_large(m, log, args):
+    import math
+
+    limits = m.prepare()
+    log["samples"] = samples = []
+    with _disabled_after(m, log):
+        m.enable()
+        p0 = log["start_pos"] = _current_state(m).pos
+        if abs(p0) > limits.p_max - 0.5:
+            raise Refused(f"start {p0:.2f} rad is at the MIT range edge: turn the shaft back toward 0 first")
+        turn = 2 * math.pi * (-1.0 if p0 > 0 else 1.0)  # toward the centre of the +-P_MAX range
+        if abs(p0 + turn) > limits.p_max - 0.5:
+            raise Refused(f"start {p0:.2f} rad: one turn would leave the MIT range")
+        _ramp(m, samples, "turn", p0, p0 + turn, 1.5, MED_KP, MED_KD)  # below the ~1.75 MIT speed ceiling
+        _ramp(m, samples, "turn_back", p0 + turn, p0, 1.5, MED_KP, MED_KD)
+        log["position"] = {
+            "turn": _ramp_summary(samples, "turn", p0 + turn),
+            "turn_back": _ramp_summary(samples, "turn_back", p0),
+        }
+        first = -1.0 if m.state.pos > 0 else 1.0  # first velocity toward the centre, then back
+        for label, vel in (
+            ("vel1", first * MED_VEL),
+            ("vel_zero1", 0.0),
+            ("vel2", -first * MED_VEL),
+            ("vel_zero2", 0.0),
+        ):
+            _track(m, samples, label, 1.5 if vel else 0.5, 200, 0.0, vel, 0.0, MED_KD, 0.0)
+        for label, tau in (
+            ("tau_plus", MED_TAU),
+            ("tau_zero1", 0.0),
+            ("tau_minus", -MED_TAU),
+            ("tau_zero2", 0.0),
+        ):
+            _track(m, samples, label, 0.5, 200, 0.0, 0.0, 0.0, MED_KD, tau)
+        log["summary"] = {
+            label: _summary(samples, label, 0.0) for label in ("vel1", "vel2", "tau_plus", "tau_minus")
+        }
+
+
+def _zero_gain_pos(m):
+    seq = m.state.seq if m.state else 0
+    m.send_mit(0.0, 0.0, 0.0, 0.0, 0.0)  # kp = kd = tau = 0: no torque whatever the position
+    return _feedback(m, seq, 0.3).get("pos")
+
+
+@step(
+    "set-zero",
+    "B9 (changes the zero; restored at the end): FE while disabled (and while enabled with zero gain if that "
+    "did nothing), check after NMT reset node, then move back to the old zero (kp 100) and FE again.",
+)
+def s_set_zero(m, log, args):
+    import math
+
+    controller = args.controller
+    limits = m.prepare()
+    log["pos_before"] = p_old = _zero_gain_pos(m)
+    m.disable()
+    if p_old is None:
+        raise Refused("no MIT feedback: position unknown, FE not sent")
+    if abs(p_old) < 0.2:
+        raise Refused(f"position {p_old:.3f} rad is too close to 0 to see FE work: turn the shaft away first")
+    if abs(p_old) > min(2 * math.pi, limits.p_max - 0.5):
+        raise Refused(f"position {p_old:.3f} rad: the restore would need more than one turn")
+    m.set_zero(confirm=True)
+    time.sleep(0.2)
+    log["pos_after_fe_disabled"] = p_new = _zero_gain_pos(m)
+    m.disable()
+    log["fe_works_disabled"] = fe_disabled = p_new is not None and abs(p_new) < 0.05
+    if not fe_disabled:
+        with _disabled_after(m, log):
+            m.enable()
+            _zero_gain_pos(m)  # last command zero gain: FE cannot cause a jump
+            m.set_zero(confirm=True)
+            time.sleep(0.2)
+            log["pos_after_fe_enabled"] = p_new = _zero_gain_pos(m)
+        log["fe_works_enabled"] = p_new is not None and abs(p_new) < 0.05
+        if not log["fe_works_enabled"]:
+            raise RuntimeError(f"FE changed nothing: before {p_old}, after {p_new}")
+    log["reset_node"] = _reset_node(m, controller)
+    time.sleep(0.5)
+    m.prepare()
+    log["pos_after_reset"] = p_reset = _zero_gain_pos(m)
+    m.disable()
+    if p_reset is not None and abs(p_reset - p_old) < 0.2:
+        log["zero_survives_reset"] = False
+        log["restore"] = "not needed: the reset brought the old zero back"
+        return
+    if p_reset is None or abs(p_reset - p_new) > 0.2:
+        raise RuntimeError(f"zero after reset is neither old nor new: {p_reset} (old {p_old}, new {p_new})")
+    log["zero_survives_reset"] = True
+    log["samples"] = samples = []
+    m.prepare()
+    with _disabled_after(m, log):
+        m.enable()
+        here = _current_state(m).pos
+        if abs(here) > limits.p_max - 0.5:
+            raise Refused(f"position {here:.2f} rad at the range edge; zero stays changed, restore by hand")
+        _ramp(m, samples, "to_old_zero", here, -p_old, 2.0, MED_KP, MED_KD)  # old zero is at -p_old now
+        log["at_old_zero"] = m.state.pos
+        log["restore_error_rad"] = round(log["at_old_zero"] + p_old, 5)  # tracking error at the old zero
+        _zero_gain_pos(m)  # replace the kp 100 command: neither FE nor a later FC can cause a jump
+        if not fe_disabled:
+            m.set_zero(confirm=True)
+            time.sleep(0.2)
+    if fe_disabled:
+        m.set_zero(confirm=True)  # disabled, at the old zero
+        time.sleep(0.2)
+    log["pos_after_restore"] = p_back = _zero_gain_pos(m)
+    m.disable()
+    if p_back is None or abs(p_back) > 0.05:
+        raise RuntimeError(f"zero not restored: reads {p_back} rad at the old zero")
+
+
+def _md_free_until_stopped(m, md, log, idle=(4, 6)):
+    """FREE (then SVOFF) up to 3 times until Data01 reads an idle status and 0 rpm. Never masks the step's
+    error; warns."""
     stops = log["stops"] = []
     for attempt in range(3):
         try:
@@ -350,7 +661,7 @@ def _md_free_until_stopped(m, md, log):
             stops.append([attempt, f"{type(exc).__name__}: {exc}"])
             continue
         stops.append([attempt, mon])
-        if mon["status"] in (4, 6) and mon["speed_rpm"] == 0:
+        if mon["status"] in idle and mon["speed_rpm"] == 0:
             return True
         try:
             md.svoff()
@@ -543,6 +854,458 @@ def s_resetcomm_mode(m, log, args):
         log["restored"] = {t: m.read_raw("01-11", t) for t in ("ram", "eep")}
     if log["restored"] != {"ram": 6, "eep": 6}:
         raise RuntimeError(f"01-11 not back to 6 after reset node: {log['restored']}")
+
+
+MD_MOVE = 20000  # Multi-Drive position counts; 20000 per motor turn if they match 6064h (bench 2026-10-05), ~1/9 output turn
+MD_MAX_RPM = 430  # motor side, = 5 rad/s on the output shaft at ratio ~9 (medium, operator 2026-10-06)
+
+
+def _md_pos(m, md):
+    """Position from the echo of a NULL (3046h:16h high word, 17h low word)."""
+    tp = m.tpdo(md.rpdo)
+    md.null()
+    echo = md.wait_echo(0.5, after_seq=tp.seq if tp else 0)
+    raw = ((echo.values[(0x3046, 0x16)] & 0xFFFF) << 16) | (echo.values[(0x3046, 0x17)] & 0xFFFF)
+    return raw - (1 << 32) if raw & 0x80000000 else raw
+
+
+def _md_watch(m, md, out, seconds):
+    """Poll Data01/Data05 every 0.1 s until the motor has stopped (3 polls at 0 rpm) or `seconds` pass.
+    Above MD_MAX_RPM: ISTOP, FREE and raise."""
+    still, t0 = 0, time.monotonic()
+    while time.monotonic() - t0 < seconds:
+        mon = _monitor(m)
+        out.append([round(time.monotonic() - t0, 2), mon["status"], mon["speed_rpm"]])
+        if abs(mon["speed_rpm"]) > MD_MAX_RPM:
+            md.istop()
+            md.free()
+            raise RuntimeError(f"speed {mon['speed_rpm']} r/min above {MD_MAX_RPM}: ISTOP and FREE sent")
+        still = still + 1 if mon["speed_rpm"] == 0 else 0
+        if still >= 3 and time.monotonic() - t0 > 0.5:
+            return
+        time.sleep(0.1)
+
+
+@step(
+    "md-position",
+    "D4 (needs RAM 01-11 = 2; motor turns): SVON, CS 0, CMR +20000, CMA 0, JG +60 then IMR +20000, with a "
+    "430 r/min speed guard; then SVOFF, SVON, BRAKE, ALM-RST (no alarm); FREE at the end.",
+)
+def s_md_position(m, log, args):
+    _require_mode(m, log, (2,), "Multi-Drive position commands need 2")
+    md = m.multidrive()
+    md.set_speed_limit(JOG_RPM)
+    md.prepare()
+    log["moves"] = moves = {}
+    stopped = False
+    try:
+        _md_servo_on(m, md, log, args.controller)
+        log["pos_start"] = _md_pos(m, md)
+        md.set_position(0, confirm=True)  # CS
+        time.sleep(0.2)
+        log["pos_after_cs"] = _md_pos(m, md)
+        for label, action in (
+            ("cmr", lambda: md.move_relative(MD_MOVE, confirm=True)),
+            ("cma", lambda: md.move_absolute(0, confirm=True)),
+        ):
+            action()
+            moves[label] = {"trace": []}
+            _md_watch(m, md, moves[label]["trace"], 5.0)
+            moves[label]["pos"] = _md_pos(m, md)
+        md.jog(JOG_RPM, confirm=True)
+        time.sleep(0.6)
+        md.interrupt_move(MD_MOVE, confirm=True)  # IMR: stop after this distance from here
+        moves["imr"] = {"trace": []}
+        _md_watch(m, md, moves["imr"]["trace"], 5.0)
+        moves["imr"]["pos"] = _md_pos(m, md)
+        md.svoff()
+        time.sleep(0.3)
+        log["after_svoff"] = _monitor(m)
+        md.svon(confirm=True)
+        time.sleep(0.3)
+        log["after_svon_again"] = _monitor(m)
+        md.brake()
+        time.sleep(0.3)
+        log["after_brake"] = _monitor(m)
+        md.alarm_reset(confirm=True)
+        time.sleep(0.3)
+        log["after_alm_rst"] = _monitor(m)
+    finally:
+        stopped = _md_free_until_stopped(m, md, log)
+    if not stopped:
+        raise RuntimeError(f"drive not stopped: {log['stops']}")
+
+
+NET_IO_FREE_BIT = 1 << 2  # X2; 09-03 = 5 (FREE) on the bench drive. X0/X1 (FWD/REV) are never set.
+
+
+@step(
+    "md-netio",
+    "D5 (needs RAM 01-11 = 2): SVON, Net IO X2 (FREE, 09-03 = 5) by SDO write_net_io, SVON, X2 again by the "
+    "Multi-Drive NET-IO command; each must read Data01 4. X0/X1 (FWD/REV) are never set.",
+)
+def s_md_netio(m, log, args):
+    _require_mode(m, log, (2,), "Multi-Drive needs 2")
+    log["x_functions"] = functions = {f"09-{i:02d}": m.read_raw(f"09-{i:02d}", "ram") for i in range(1, 17)}
+    if functions["09-03"] != 5 or functions["09-16"] != 0:
+        raise Refused(f"X2 is not FREE with active-high logic: {functions}")
+    md = m.multidrive()
+    md.set_speed_limit(JOG_RPM)
+    md.prepare()
+    stopped = False
+    try:
+        _md_servo_on(m, md, log, args.controller)
+        m.write_net_io(NET_IO_FREE_BIT, confirm=True)
+        time.sleep(0.3)
+        log["after_sdo_net_io"] = _monitor(m)
+        m.write_net_io(0, confirm=True)
+        md.svon(confirm=True)
+        time.sleep(0.3)
+        log["after_svon_again"] = _monitor(m)
+        md.net_io(NET_IO_FREE_BIT, confirm=True)
+        time.sleep(0.3)
+        log["after_md_net_io"] = _monitor(m)
+        md.net_io(0, confirm=True)
+    finally:
+        try:
+            m.write_net_io(0, confirm=True)
+        except Exception as exc:
+            log["net_io_clear_error"] = f"{type(exc).__name__}: {exc}"
+        stopped = _md_free_until_stopped(m, md, log)
+    if not stopped:
+        raise RuntimeError(f"drive not stopped: {log['stops']}")
+
+
+LITE_DUTY = 50  # 5.0 % PWM duty (Lite JG in Duty mode, 0.1 % units)
+
+
+@step(
+    "md-lite-duty",
+    "D6 (needs RAM 01-11 = 1; motor turns): Multi-Drive Lite on RPDO4: SVON, JG duty 5 % then -5 % for 1 s "
+    "each with speed readings (430 r/min guard), JG 0, FREE.",
+)
+def s_md_lite_duty(m, log, args):
+    _require_mode(m, log, (1,), "Lite duty JG needs 1 (Duty mode)")
+    log["01-12_before"] = original_12 = m.read_raw("01-12", "ram")
+    stopped = False
+    try:
+        if original_12 != 4:  # §15.2: Lite needs position control or 01-12 = 4 (Multi-Drive Lite)
+            m.write_raw("01-12", 4, "ram")
+            m.configure(confirm=True)
+            time.sleep(0.5)
+        lite = m.multidrive_lite()
+        lite.set_speed_limit(LITE_DUTY)
+        log["rpdo"] = lite.prepare()
+        log["speeds"] = speeds = []
+        args.controller.nmt_start(m.node, confirm=True)
+        lite.svon(confirm=True)
+        time.sleep(0.3)
+        log["after_svon"] = mon = _monitor(m)
+        if mon["alarm"]:
+            raise Refused(f"alarm after SVON: {mon}")
+        for duty in (LITE_DUTY, -LITE_DUTY):
+            lite.jog(duty, confirm=True)
+            _md_watch_for(m, lite, speeds, duty, 1.0)
+        lite.jog(0, confirm=True)
+        time.sleep(0.5)
+        log["after_jog_0"] = _monitor(m)
+    finally:
+        if "rpdo" in log:
+            stopped = _md_free_until_stopped(m, lite, log, idle=(0, 4, 6))
+        else:
+            stopped = True  # nothing was sent over RPDO
+        if original_12 != 4:
+            try:
+                m.write_raw("01-12", original_12, "ram")
+                m.configure(confirm=True)
+                log["01-12_restored"] = {t: m.read_raw("01-12", t) for t in ("ram", "eep")}
+            except Exception as exc:
+                log["01-12_restore_error"] = f"{type(exc).__name__}: {exc}"
+                print(f"WARNING: RAM 01-12 not restored ({exc}); run reset-node.")
+    if not stopped:
+        raise RuntimeError(f"drive not stopped: {log['stops']}")
+
+
+def _md_watch_for(m, md, out, label, seconds):
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < seconds:
+        mon = _monitor(m)
+        out.append([label, round(time.monotonic() - t0, 2), mon["status"], mon["speed_rpm"]])
+        if abs(mon["speed_rpm"]) > MD_MAX_RPM:
+            md.istop()
+            md.free()
+            raise RuntimeError(f"speed {mon['speed_rpm']} r/min above {MD_MAX_RPM}: ISTOP and FREE sent")
+        time.sleep(0.1)
+
+
+CIA_TURN = 180000  # inc: one output turn at 20000 inc per motor turn and ratio ~9
+CIA_VEL = 60000  # inc/s: 3 motor turns/s, ~2.1 rad/s on the output shaft (within medium)
+CIA_TORQUE = 100  # per mille: 1.5 A at the 15 A base, ~3.5 Nm at 2.36 Nm/A (medium 5 Nm): 0.75 A at the 15 A base, 0.26 A at 5.2 A
+CIA_MAX_RPM = 430  # motor side guard: 5 rad/s on the output shaft at ratio ~9
+
+
+def _cia_guard(m, c, out, seconds, until=None):
+    """Poll state, 6064h, 606Ch and Data05 every 0.1 s for `seconds` (or until `until()` is true);
+    above CIA_MAX_RPM: quick stop and raise."""
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < seconds:
+        mon = _monitor(m)
+        row = [round(time.monotonic() - t0, 2), c.state(), c.position(), c.velocity(), mon["speed_rpm"]]
+        out.append(row)
+        if abs(mon["speed_rpm"]) > CIA_MAX_RPM:
+            c.quick_stop()
+            raise RuntimeError(f"speed {mon['speed_rpm']} r/min above {CIA_MAX_RPM}: quick stop sent")
+        if until is not None and until():
+            return
+        time.sleep(min(0.1, max(0.0, seconds - (time.monotonic() - t0))))
+
+
+@contextmanager
+def _cia_disabled_after(c, log):
+    try:
+        yield
+    except Exception as exc:
+        log["step_error"] = f"{type(exc).__name__}: {exc}"
+        raise
+    finally:
+        c.disable_voltage()
+        time.sleep(0.2)
+        log["state_after"] = state = c.state()
+        if state != "switch_on_disabled":
+            print(f"WARNING: CiA 402 state {state} after disable voltage. Cut power if the motor holds.")
+            raise RuntimeError(f"not switch_on_disabled after disable voltage: {state}")
+
+
+def _cia_prepare(m, log):
+    _require_mode(m, log, (5,), "CiA 402 needs 5")
+    c = m.cia402()
+    c.prepare()
+    c.set_velocity_limit(CIA_VEL)
+    return c
+
+
+@step(
+    "cia402-pp",
+    "E2 (needs RAM 01-11 = 5; motor turns one output turn and back): PP move_to +180000 inc at 60000 inc/s, "
+    "back; a second move halted after 0.3 s, then quick stop (605Ah = 2), fault reset; disable voltage.",
+)
+def s_cia402_pp(m, log, args):
+    c = _cia_prepare(m, log)
+    log["trace"] = trace = {}
+    with _cia_disabled_after(c, log):
+        c.set_mode(cia402.PROFILE_POSITION, confirm=True)
+        c.enable_operation(confirm=True)
+        c.set_profile(velocity=CIA_VEL, acceleration=200000, deceleration=200000, confirm=True)
+        log["pos_start"] = p0 = c.position()
+        for label, target in (("out", p0 + CIA_TURN), ("back", p0)):
+            c.move_to(target, confirm=True)
+            trace[label] = []
+            _cia_guard(m, c, trace[label], 8.0, until=c.target_reached)
+            log[f"pos_{label}"] = c.position()
+        c.move_to(p0 + CIA_TURN, confirm=True)
+        time.sleep(0.3)
+        c.halt()
+        trace["halt"] = []
+        _cia_guard(m, c, trace["halt"], 1.0)
+        c.quick_stop()
+        trace["quick_stop"] = []
+        _cia_guard(m, c, trace["quick_stop"], 1.0)
+        log["state_after_quick_stop"] = c.state()
+        c.fault_reset()  # no fault: records that it is harmless
+        log["state_after_fault_reset"] = c.state()
+
+
+@step(
+    "cia402-homing",
+    "E3 (needs RAM 01-11 = 5; no motion): homing method 37 (current position becomes home, §17.6.5.9); "
+    "record 6064h before and after; disable voltage.",
+)
+def s_cia402_homing(m, log, args):
+    c = _cia_prepare(m, log)
+    log["homing_speeds"] = [c.read_object(0x6099, 1), c.read_object(0x6099, 2)]
+    if max(log["homing_speeds"]) > CIA_VEL:
+        c.set_velocity_limit(max(log["homing_speeds"]))  # method 37 does not move; the guard still records it
+        log["note"] = "6099h above 60000 inc/s; cap raised for method 37 only (no motion)"
+    with _cia_disabled_after(c, log):
+        c.set_mode(cia402.HOMING, confirm=True)
+        c.enable_operation(confirm=True)
+        log["pos_before"] = c.position()
+        c.start_homing(37, confirm=True)
+        trace = log["trace"] = []
+        _cia_guard(
+            m, c, trace, 2.0, until=lambda: c.homing_status() in ("attained", "error_moving", "error_stopped")
+        )
+        log["homing_status"] = c.homing_status()
+        log["pos_after"] = c.position()
+
+
+@step(
+    "cia402-pt",
+    "E4 (needs RAM 01-11 = 5; motor turns): PT torque +100 then -100 per mille for 0.6 s each, 0 between, "
+    "with speed readings (430 r/min guard); disable voltage.",
+)
+def s_cia402_pt(m, log, args):
+    c = _cia_prepare(m, log)
+    log["trace"] = trace = {}
+    try:
+        log["max_motor_speed_6080h"] = m._sdo.read_u32(0x6080, 0)
+    except Exception as exc:
+        log["max_motor_speed_6080h"] = f"{type(exc).__name__}: {exc}"
+    with _cia_disabled_after(c, log):
+        c.set_mode(cia402.PROFILE_TORQUE, confirm=True)
+        c.enable_operation(confirm=True)
+        for label, torque in (("plus", CIA_TORQUE), ("zero1", 0), ("minus", -CIA_TORQUE), ("zero2", 0)):
+            c.set_torque(torque, confirm=True)
+            trace[label] = []
+            _cia_guard(
+                m, c, trace[label], 0.6
+            )  # 6087h torque slope 1000 per mille/s: 100 is reached at 0.1 s
+
+
+@step(
+    "cia402-cyclic",
+    "E5 (needs RAM 01-11 = 5; motor turns slowly): CSV 60FFh = 20000 inc/s for 1 s without SYNC, then with "
+    "SYNC every 10 ms; CSP 607Ah = 6064h + 20000 with SYNC; CST 6071h = 30 per mille 0.3 s; disable voltage "
+    "after each.",
+)
+def s_cia402_cyclic(m, log, args):
+    c = _cia_prepare(m, log)
+    controller = args.controller
+    log["trace"] = trace = {}
+
+    def run_sync(label, seconds):
+        trace[label] = []
+        t0 = time.monotonic()
+        while time.monotonic() - t0 < seconds:
+            controller.send_sync(confirm=True)
+            time.sleep(0.01)
+            if len(trace[label]) < (time.monotonic() - t0) / 0.2:
+                _cia_guard(m, c, trace[label], 0.0)  # no-op guard for 0 s keeps the shape; record below
+                mon = _monitor(m)
+                trace[label].append(
+                    [round(time.monotonic() - t0, 2), c.state(), c.position(), mon["speed_rpm"]]
+                )
+                if abs(mon["speed_rpm"]) > CIA_MAX_RPM:
+                    c.quick_stop()
+                    raise RuntimeError(f"speed {mon['speed_rpm']} above {CIA_MAX_RPM}: quick stop sent")
+
+    for mode, label in ((cia402.CSV, "csv"), (cia402.CSP, "csp"), (cia402.CST, "cst")):
+        sub = log[label] = {}
+        with _cia_disabled_after(c, sub):
+            c.set_mode(mode, confirm=True)
+            c.enable_operation(confirm=True)  # zeroes 60FFh/6071h, sets 607Ah = 6064h
+            if mode == cia402.CSV:
+                c._check_velocity(20000)
+                c._write(0x60FF, 0, 20000, "CSV target velocity 20000", motion=True)
+                trace["csv_no_sync"] = []
+                _cia_guard(m, c, trace["csv_no_sync"], 1.0)
+                run_sync("csv_sync", 1.0)
+                c._write(0x60FF, 0, 0, "CSV target velocity 0", motion=True)
+            elif mode == cia402.CSP:  # no trajectory in the drive (§17.4.7): ramp 600 inc per 10 ms SYNC
+                target = c.position()
+                trace["csp_ramp"] = ramp = []
+                for _ in range(34):
+                    target += 600  # CIA_VEL x 10 ms
+                    c._write(0x607A, 0, target, "CSP target ramp", motion=True)
+                    controller.send_sync(confirm=True)
+                    sw = c.statusword()
+                    ramp.append([target, sw])
+                    if sw & (1 << 13):
+                        raise RuntimeError(f"CSP following error (statusword {sw:#06x})")
+                    time.sleep(0.01)
+                run_sync("csp_sync", 0.5)
+            else:
+                c._write(0x6071, 0, 30, "CST target torque 30", motion=True)
+                run_sync("cst_sync", 0.3)
+                c._write(0x6071, 0, 0, "CST target torque 0", motion=True)
+
+
+@step(
+    "pdo-write",
+    "C3: NMT pre-op, map TPDO2 = 3046h:05h (speed) with transmission type 1 (every SYNC), NMT start, 5 SYNC, "
+    "count TPDO2; Configure and read the mapping again; NMT reset node and read it again; restore if kept.",
+)
+def s_pdo_write(m, log, args):
+    from dexmart import pdo
+
+    controller = args.controller
+    log["original"] = original = m.read_pdo("tpdo", 2)
+    try:
+        controller.nmt_pre_operational(m.node, confirm=True)
+        time.sleep(0.2)
+        m.set_pdo_mapping("tpdo", 2, [pdo.MapEntry(0x3046, 5, 16)], confirm=True)
+        m.set_tpdo_timing(2, 1, confirm=True)
+        log["written"] = m.read_pdo("tpdo", 2)
+        controller.nmt_start(m.node, confirm=True)
+        time.sleep(0.2)
+        first = m.tpdo(2)
+        for _ in range(5):
+            controller.send_sync(confirm=True)
+            time.sleep(0.05)
+        last = m.tpdo(2)
+        log["tpdo2_after_5_sync"] = (last.seq - (first.seq if first else 0)) if last else 0
+        log["tpdo2_last"] = last
+        m.configure(confirm=True)
+        time.sleep(0.3)
+        log["after_configure"] = m.read_pdo("tpdo", 2)
+        log["reset_node"] = _reset_node(m, controller)
+        time.sleep(0.5)
+        log["after_reset"] = after = m.read_pdo("tpdo", 2)
+        log["kept_after_reset"] = after.mapping == log["written"].mapping
+    finally:
+        current = m.read_pdo("tpdo", 2)
+        if current.mapping != original.mapping or current.transmission_type != original.transmission_type:
+            controller.nmt_pre_operational(m.node, confirm=True)
+            time.sleep(0.2)
+            m.set_pdo_mapping("tpdo", 2, list(original.mapping.entries), confirm=True)
+            m.set_tpdo_timing(2, original.transmission_type, confirm=True)
+            controller.nmt_start(m.node, confirm=True)
+            m.configure(confirm=True)
+            time.sleep(0.3)
+            _reset_node(m, controller)
+            time.sleep(0.5)
+            log["restored"] = restored = m.read_pdo("tpdo", 2)
+            if (
+                restored.mapping != original.mapping
+                or restored.transmission_type != original.transmission_type
+            ):
+                raise RuntimeError(f"TPDO2 not restored after reset: {restored} (original {original})")
+
+
+@step(
+    "maintenance",
+    "B18: read and clear the alarm, com-error and 1003h histories (copies kept in this log); write_many of "
+    "RAM parameters with their current values (snapshot restore path); MIT temperature bytes vs monitor.",
+)
+def s_maintenance(m, log, args):
+    m.prepare()
+    log["before"] = {
+        "alarm_history": m.read_alarm_history(),
+        "com_error_history": m.read_com_error_history(),
+        "error_history": m.read_error_history(),
+    }
+    m.clear_alarm_history(confirm=True)
+    m.clear_com_error_history(confirm=True)
+    m.clear_error_history(confirm=True)
+    time.sleep(0.3)
+    log["after"] = {
+        "alarm_history": m.read_alarm_history(),
+        "com_error_history": m.read_com_error_history(),
+        "error_history": m.read_error_history(),
+    }
+    snapshot = m.read_all("ram").values
+    wanted = ("03-01", "03-02", "03-03", "03-04", "03-05", "05-01", "05-02", "05-03", "06-27", "09-25")
+    same = {pid: snapshot[pid] for pid in wanted if pid in snapshot}
+    log["write_many"] = same
+    m.write_many(same, "ram")
+    after = m.read_all("ram").values
+    log["write_many_unchanged"] = all(after[pid] == value for pid, value in same.items())
+    m.prepare()
+    seq = m.state.seq if m.state else 0
+    m.send_mit(0.0, 0.0, 0.0, 0.0, 0.0)  # disabled, zero gain: the reply carries the temperature bytes
+    log["mit_temps"] = _feedback(m, seq, 0.3)
+    m.disable()
+    log["monitor"] = {k: v.value for k, v in m.read_monitor().items()}
 
 
 @step("comm-timeout", "B7 (retired): refuses; use timeout-chain or timeout-poll.")
@@ -1022,7 +1785,7 @@ def _monitor(m):
 # Data01 once RAM 01-11 had taken effect through Configure (bench 2026-10-05, rounds 2-3): mode 0 reads 0,
 # mode 2 reads 7 (4 after FREE). MIT and CiA 402 at rest read 6, so a RAM value that never took effect is
 # refused. Mode 1 was not observed: refused. Not covered: RAM 2 without Configure while MIT is enabled (7).
-EFFECTIVE_STATUS = {0: (0,), 1: (0,), 2: (4, 7)}  # bench 2026-10-05/06; mode 1 read 0 on 2026-10-06
+EFFECTIVE_STATUS = {0: (0,), 1: (0,), 2: (4, 7), 5: (6,)}  # bench 2026-10-05/06; mode 1 read 0 on 2026-10-06
 
 
 def _require_mode(m, log, modes, why):
@@ -1280,7 +2043,13 @@ def main(argv=None) -> int:
 
             drive = MockDrive(args.node)
             controller = Controller.mock(drive)
-            model = ModelSpec(name="MOCK", peak_torque_nm=10.0, verified_firmware=(drive.strings[0x100A],))
+            model = ModelSpec(
+                name="MOCK",
+                peak_torque_nm=10.0,
+                rated_current_a=5.2,
+                peak_current_a=45.0,
+                verified_firmware=(drive.strings[0x100A],),
+            )
         else:
             controller = Controller.socketcan(args.channel)
             model = args.model

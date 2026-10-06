@@ -59,6 +59,9 @@ with Controller.socketcan("can0") as bus:
 - 回饋 tau 有約 +0.3 Nm 的量測偏移（停用時也有）。
 - MIT 在 NMT pre-op 與 Stopped 下都可用；Stopped 下 SDO 不回，`prepare()` 要在 operational 或 pre-op 下做。
 - FD 停不了 Multi-Drive 下令的運轉，只有 MIT 模式下的 FD 是停機手段。
+- **位置範圍 ±12.5 rad（輸出軸約 ±2 圈）是硬限制**：碰到時驅動器停住並回報 error 6，之後連反向命令、FD + FC 都解不開，只能 NMT reset node（位置會重新計算）。應用程式要自己留餘量。
+- **速度上限約 1.75 rad/s（輸出軸約 17 rpm）**：目標再高也不會更快；原因 UNKNOWN。位置斜坡要低於這個速度，否則追蹤誤差會變大。
+- 只送 FC 不會套用上一筆 MIT 命令。`set_zero` 在 disable 時就生效，而且 NMT reset 後仍保留（等於永久寫入）。
 
 ### 看門狗（預設開啟）
 

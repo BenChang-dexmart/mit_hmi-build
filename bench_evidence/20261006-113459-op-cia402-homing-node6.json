@@ -1,0 +1,36 @@
+{
+  "step": "cia402-homing",
+  "node": 6,
+  "started": "2026-10-06T11:34:58",
+  "identity": {
+    "device_name": "01-OMS2C-N015RE",
+    "hardware_version": "02",
+    "firmware_version": "OMS2MD1V100b 2026070210T11"
+  },
+  "control_mode": 5,
+  "monitor_before": {
+    "status": 6,
+    "alarm": 0,
+    "target_rpm": 0,
+    "speed_rpm": 0
+  },
+  "homing_speeds": [
+    400000,
+    40000
+  ],
+  "note": "6099h above 60000 inc/s; cap raised for method 37 only (no motion)",
+  "pos_before": 109424,
+  "trace": [
+    [
+      0.04,
+      "operation_enabled",
+      -1,
+      0,
+      0
+    ]
+  ],
+  "homing_status": "attained",
+  "pos_after": -2,
+  "state_after": "switch_on_disabled",
+  "result": "completed"
+}

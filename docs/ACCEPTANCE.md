@@ -146,6 +146,27 @@ SDK 的 MIT 看門狗預設 0.1 秒（2026-10-05 加入）：手動逐行執行 
 - `md-fd-stop`（模式 2）：JG 60 r/min 中送 MIT FD，之後 1 s 仍是 59～60 rpm：**FD 停不了 Multi-Drive 運轉**。FREE 一次停住（Data01 4、0 rpm）。`close()` 另外送 FREE 是必要的。
 - `md-preop-rpdo`（模式 2）：NMT pre-op 下送 SVON，Data01 維持 4：**pre-op 下不處理 RPDO**。所以 Multi-Drive 在 pre-op／stop 下也收不到 FREE；SDK 在 NMT 指令前先送 FREE 是必要的。
 
+### 第七輪實機結果（2026-10-06 10:56～11:48，PJI106，node 6，操作員執行）
+
+證據：`bench_evidence/20261006-1056*`～`1148*-op-*.json`、`20261006-round7-candump.log`。幅度依操作員選的「中等」：輸出軸 5 rad/s、tau 5 Nm、kp 100／kd 3、一圈；set zero 可測（不與四足共用）；無負載、單顆馬達。
+
+- **單位**（`mit-turn`，`114015`）：MIT 位置走 2π（−3.52 → +2.76），操作員看到輸出軸轉約 360°。**MIT pos／vel 是輸出軸 rad**；Data05、Multi-Drive JG rpm、CiA 402 inc（20000／馬達圈）是馬達側，比值約 9。CiA 402 180000 inc = 輸出軸一圈。
+- **MIT 速度上限**：目標 4 或 5 rad/s（kd 3）時實際只到 1.73～1.79 rad/s（輸出軸約 17 rpm、馬達側約 157 rpm），回饋 tau 約 0.3 Nm：驅動器在限速，不是出力不足。型錄無載 200 rpm、01-04 = 4188 r/min 對不上，原因 UNKNOWN。
+- **MIT 位置範圍**（`mit-range`，`105645`、`113352`）：到 +12.5 rad 時回饋位置停在 12.5、速度 0、error 6（位置超出 ±PMax，05-30 = 1 啟用），驅動器擋住不再前進，不會繞回。之後 RAM 07-22 自己從 0 變成 2457（EEP 0，SDK 不寫 07-22），alarm 紀錄出現 23；reset node 後 RAM 07-22 回到 0、位置重新計算（回到 0 附近）。之後（`115953`、`120023`、`124841`）：停在限制時反向速度命令不動（back_moved 0），FD + FC 後 error 仍是 6、反向仍不動：**error 6 會鎖住，只有 NMT reset node 能解除**。**MIT 不能連續轉超過 ±12.5 rad，應用程式要自己把位置控制在範圍內**。
+- `mit-fc-only`（`105633`）：只送 FC、不送 MIT 0.5 s，位置變化 0.0004 rad：**FC 不會重新套用上一筆 MIT 命令**。
+- `mit-large`（`114703`）：一圈位置斜坡（1.5 rad/s、kp 100、kd 3）追蹤誤差 ≤ 0.022 rad、最終誤差 ≤ 0.002 rad。速度 ±5 rad/s 實際 ±1.79 rad/s（上限）。之前同步驟以 3 rad/s 斜坡跑時追蹤誤差到 2.6 rad（超過速度上限）。
+- `set-zero`（`114325`）：**FE 在 disable 時就生效**（2.762 → −0.0002 rad）；**零點在 NMT reset node 後保留**（0.0002 rad）。腳本移回舊零點再 FE，誤差 0.0004 rad，零點已還原。
+- `md-position`（模式 2，`114735`）：CS 0 → 3；CMR +20000 → 20004、CMA 0 → 32（峰值馬達側 164～168 rpm，速度來自運轉資料）；JG 60 中 IMR +20000 後減速停止。SVOFF 送出後 Data01 仍 7（未 servo off，原因 UNKNOWN）；BRAKE 後 3（Breaking）；無 alarm 時 ALM-RST 無變化；FREE 停住。
+- `md-netio`（模式 2，`114744`）：SDO `write_net_io` X2（09-03 = 5 FREE）與 Multi-Drive NET-IO X2 都讓 Data01 7 → 4。
+- `md-lite-duty`（模式 1，01-12 暫設 4，`113432`）：Duty ±5% → 馬達側約 ±70 rpm；FREE 停住；01-12 還原 1。
+- `cia402-pp`（`113456`）：+180000 inc 到 271509、回到 91524（誤差 5 inc）；halt 中途停住；quick stop 後直接 switch_on_disabled（605Ah = 2）；無 fault 時 fault reset 無副作用。
+- `cia402-homing`（`113459`）：method 37 attained，6064h 109424 → −2。6099h = 400000／40000 inc/s。
+- `cia402-cyclic`（`113510`）：CSV 不送 SYNC 也會跟 60FFh（20000 inc/s → 59 rpm）；CSP 每步 600 inc 跟上，無 following error；CST 30‰ 不足以轉動。
+- `cia402-pt`：30‰ 0.3 s（`113504`）、100‰ 0.2 s（`120036`）、100‰ 0.6 s（`124854`）都只動了 30～90 inc 就停住，0 rpm。6072h／60E0h／60E1h = 3000、6087h = 1000‰/s、6080h = 620000。同一顆馬達 MIT 1 Nm 就會轉，所以 **PT 的 6071h 實際換算或 PT 是否真的出力：UNKNOWN**，不要依賴 PT。
+- `pdo-write`（`113521`）：TPDO2 改成 3046h:05h、type 1 後，5 次 SYNC 收到 5 筆（幀長 8 byte，值 0，與 mapping 長度 2 不符）；Configure 後 mapping 仍在；**reset node 後 mapping 消失**（不保存）。
+- `maintenance`（`113524`）：alarm／通訊錯誤／1003h 歷史清除成功（清除前的內容在 log）；`write_many` 寫回相同值後不變。
+- 這輪中 can0 曾斷線一次（USB 轉接器重新列舉，介面 DOWN），Claude 重設 1 Mbit/s 後恢復。`mit-turn` 第一次跑時 Python 端 50 ms 沒收到回饋（candump 顯示回覆都在 0.6 ms 內，當時背景在跑測試）：bench 腳本已改成等 0.2 s。
+
 ### 待查（2026-10-05 SDK 修改後）
 
 - CiA 402 6071h（目標力矩，‰）的基準電流：2026-10-06 實機 6075h = 15000 mA，datasheet 額定 5.2 A。SDK 以 峰值／max(型錄額定, 6075h) 當上限（PJI106 為 3000‰），哪個基準都不會超過峰值電流。驅動器實際換算基準（v8 §17.12.5 另寫 0.1% Rated Torque）：UNKNOWN。可讀 6075h 比對。

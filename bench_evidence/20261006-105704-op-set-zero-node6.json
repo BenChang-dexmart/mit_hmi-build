@@ -1,0 +1,12 @@
+{
+  "step": "set-zero",
+  "node": 6,
+  "started": "2026-10-06T10:57:04",
+  "identity": {
+    "device_name": "01-OMS2C-N015RE",
+    "hardware_version": "02",
+    "firmware_version": "OMS2MD1V100b 2026070210T11"
+  },
+  "pos_before": 11.035896849011976,
+  "result": "Refused: position 11.036 rad: the restore would need more than one turn"
+}

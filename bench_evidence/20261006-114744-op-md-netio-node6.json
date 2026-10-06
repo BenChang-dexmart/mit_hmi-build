@@ -1,0 +1,77 @@
+{
+  "step": "md-netio",
+  "node": 6,
+  "started": "2026-10-06T11:47:41",
+  "identity": {
+    "device_name": "01-OMS2C-N015RE",
+    "hardware_version": "02",
+    "firmware_version": "OMS2MD1V100b 2026070210T11"
+  },
+  "control_mode": 2,
+  "monitor_before": {
+    "status": 4,
+    "alarm": 0,
+    "target_rpm": 0,
+    "speed_rpm": 0
+  },
+  "x_functions": {
+    "09-01": 1,
+    "09-02": 2,
+    "09-03": 5,
+    "09-04": 8,
+    "09-05": 10,
+    "09-06": 11,
+    "09-07": 0,
+    "09-08": 0,
+    "09-09": 0,
+    "09-10": 0,
+    "09-11": 0,
+    "09-12": 0,
+    "09-13": 0,
+    "09-14": 0,
+    "09-15": 0,
+    "09-16": 0
+  },
+  "before_svon": {
+    "status": 4,
+    "alarm": 0,
+    "target_rpm": 0,
+    "speed_rpm": 0
+  },
+  "after_svon": {
+    "status": 7,
+    "alarm": 0,
+    "target_rpm": 0,
+    "speed_rpm": 0
+  },
+  "after_sdo_net_io": {
+    "status": 4,
+    "alarm": 0,
+    "target_rpm": 0,
+    "speed_rpm": 0
+  },
+  "after_svon_again": {
+    "status": 7,
+    "alarm": 0,
+    "target_rpm": 0,
+    "speed_rpm": 0
+  },
+  "after_md_net_io": {
+    "status": 4,
+    "alarm": 0,
+    "target_rpm": 0,
+    "speed_rpm": 0
+  },
+  "stops": [
+    [
+      0,
+      {
+        "status": 4,
+        "alarm": 0,
+        "target_rpm": 0,
+        "speed_rpm": 0
+      }
+    ]
+  ],
+  "result": "completed"
+}

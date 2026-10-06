@@ -1,0 +1,87 @@
+{
+  "step": "pdo-write",
+  "node": 6,
+  "started": "2026-10-06T11:35:17",
+  "identity": {
+    "device_name": "01-OMS2C-N015RE",
+    "hardware_version": "02",
+    "firmware_version": "OMS2MD1V100b 2026070210T11"
+  },
+  "original": {
+    "kind": "tpdo",
+    "number": 2,
+    "cob_id": 646,
+    "transmission_type": 1,
+    "inhibit_time": 20,
+    "event_time": 10,
+    "sync_start": 0,
+    "mapping": {
+      "entries": []
+    }
+  },
+  "written": {
+    "kind": "tpdo",
+    "number": 2,
+    "cob_id": 646,
+    "transmission_type": 1,
+    "inhibit_time": 20,
+    "event_time": 10,
+    "sync_start": 0,
+    "mapping": {
+      "entries": [
+        {
+          "index": 12358,
+          "sub": 5,
+          "bits": 16
+        }
+      ]
+    }
+  },
+  "tpdo2_after_5_sync": 5,
+  "tpdo2_last": {
+    "number": 2,
+    "values": null,
+    "raw": "00 00 00 00 00 00 00 00",
+    "received_at": 179167.565963898,
+    "seq": 5,
+    "note": "length 8 != mapping length 2; mapping may have changed"
+  },
+  "after_configure": {
+    "kind": "tpdo",
+    "number": 2,
+    "cob_id": 646,
+    "transmission_type": 1,
+    "inhibit_time": 20,
+    "event_time": 10,
+    "sync_start": 0,
+    "mapping": {
+      "entries": [
+        {
+          "index": 12358,
+          "sub": 5,
+          "bits": 16
+        }
+      ]
+    }
+  },
+  "reset_node": [
+    [
+      0,
+      1
+    ]
+  ],
+  "after_reset": {
+    "kind": "tpdo",
+    "number": 2,
+    "cob_id": 646,
+    "transmission_type": 1,
+    "inhibit_time": 20,
+    "event_time": 10,
+    "sync_start": 0,
+    "mapping": {
+      "entries": []
+    }
+  },
+  "kept_after_reset": false,
+  "result": "completed"
+}

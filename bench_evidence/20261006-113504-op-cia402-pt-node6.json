@@ -1,0 +1,121 @@
+{
+  "step": "cia402-pt",
+  "node": 6,
+  "started": "2026-10-06T11:35:01",
+  "identity": {
+    "device_name": "01-OMS2C-N015RE",
+    "hardware_version": "02",
+    "firmware_version": "OMS2MD1V100b 2026070210T11"
+  },
+  "control_mode": 5,
+  "monitor_before": {
+    "status": 6,
+    "alarm": 0,
+    "target_rpm": 0,
+    "speed_rpm": 0
+  },
+  "trace": {
+    "plus": [
+      [
+        0.04,
+        "operation_enabled",
+        -1,
+        0,
+        0
+      ],
+      [
+        0.19,
+        "operation_enabled",
+        -4,
+        0,
+        0
+      ]
+    ],
+    "zero1": [
+      [
+        0.04,
+        "operation_enabled",
+        -3,
+        0,
+        0
+      ],
+      [
+        0.17,
+        "operation_enabled",
+        -3,
+        0,
+        0
+      ],
+      [
+        0.31,
+        "operation_enabled",
+        -3,
+        0,
+        0
+      ],
+      [
+        0.45,
+        "operation_enabled",
+        -3,
+        0,
+        0
+      ],
+      [
+        0.6,
+        "operation_enabled",
+        -3,
+        0,
+        0
+      ]
+    ],
+    "minus": [
+      [
+        0.04,
+        "operation_enabled",
+        -3,
+        0,
+        0
+      ],
+      [
+        0.21,
+        "operation_enabled",
+        -6,
+        0,
+        0
+      ]
+    ],
+    "zero2": [
+      [
+        0.03,
+        "operation_enabled",
+        -4,
+        0,
+        0
+      ],
+      [
+        0.21,
+        "operation_enabled",
+        -3,
+        0,
+        0
+      ],
+      [
+        0.38,
+        "operation_enabled",
+        -3,
+        0,
+        0
+      ],
+      [
+        0.61,
+        "operation_enabled",
+        -3,
+        0,
+        0
+      ]
+    ]
+  },
+  "max_motor_speed_6080h": null,
+  "state_after": "switch_on_disabled",
+  "result": "completed"
+}

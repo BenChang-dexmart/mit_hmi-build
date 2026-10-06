@@ -74,6 +74,10 @@ def test_readonly_sends_only_sdo_uploads_and_survives_missing_3049h(tmp_path, mo
         "nmt-stopped",
         "timeout-disabled",
         "resetcomm-mode",
+        "mit-range",
+        "mit-fc-only",
+        "mit-large",
+        "mit-turn",
     ],
 )
 def test_operator_steps_rehearse_on_mock(tmp_path, step):
@@ -442,3 +446,38 @@ def test_multidrive_stop_probes_rehearse_in_position_mode(tmp_path, monkeypatch,
     code, report = _run(tmp_path, monkeypatch, _position_mode, step)
     assert code == 0, report["result"]
     assert report["stops"][-1][1]["status"] in (4, 6)
+
+
+def _cia402_mode(drive):
+    drive.ram[(1, 11)] = 5
+    drive.od[(0x3046, 1)] = 6
+
+
+def _duty_mode(drive):
+    drive.ram[(1, 11)] = 1
+    drive.od[(0x3046, 1)] = 0
+
+
+@pytest.mark.parametrize(
+    ("setup", "step"),
+    [
+        (_position_mode, "md-position"),
+        (lambda d: (_position_mode(d), d.ram.__setitem__((9, 3), 5)), "md-netio"),
+        (_duty_mode, "md-lite-duty"),
+        (_cia402_mode, "cia402-pp"),
+        (_cia402_mode, "cia402-homing"),
+        (_cia402_mode, "cia402-pt"),
+        (_cia402_mode, "cia402-cyclic"),
+        (lambda d: None, "pdo-write"),
+        (lambda d: d.ram.update({(3, 1): 1000, (3, 2): 1500, (3, 3): 1500, (3, 4): 1500}), "maintenance"),
+    ],
+)
+def test_full_coverage_steps_rehearse(tmp_path, monkeypatch, setup, step):
+    code, report = _run(tmp_path, monkeypatch, setup, step)
+    assert code == 0, report["result"]
+
+
+def test_set_zero_refuses_near_zero(tmp_path, monkeypatch):
+    # the mock takes the commanded position as its own, so the zero-gain read gives 0: FE is not sent
+    code, report = _run(tmp_path, monkeypatch, lambda d: None, "set-zero")
+    assert code == 1 and "too close to 0" in report["result"]

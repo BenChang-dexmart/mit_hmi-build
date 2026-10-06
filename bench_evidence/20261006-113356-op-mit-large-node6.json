@@ -1,0 +1,15 @@
+{
+  "step": "mit-large",
+  "node": 6,
+  "started": "2026-10-06T11:33:56",
+  "identity": {
+    "device_name": "01-OMS2C-N015RE",
+    "hardware_version": "02",
+    "firmware_version": "OMS2MD1V100b 2026070210T11"
+  },
+  "samples": [],
+  "start_pos": 12.5,
+  "step_error": "Refused: start 12.50 rad is at the MIT range edge: turn the shaft back toward 0 first",
+  "status_after_disable": 6,
+  "result": "Refused: start 12.50 rad is at the MIT range edge: turn the shaft back toward 0 first"
+}

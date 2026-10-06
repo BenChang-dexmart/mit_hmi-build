@@ -1,0 +1,377 @@
+{
+  "step": "maintenance",
+  "node": 6,
+  "started": "2026-10-06T11:35:23",
+  "identity": {
+    "device_name": "01-OMS2C-N015RE",
+    "hardware_version": "02",
+    "firmware_version": "OMS2MD1V100b 2026070210T11"
+  },
+  "before": {
+    "alarm_history": {
+      "Data01": {
+        "key": "Data01",
+        "name": "M1: Alarm紀錄1",
+        "raw": 23,
+        "value": 23,
+        "description": "1= 過電流, 2= 過載, 3= Hall, 4= 過電壓, 5= 低電壓, 6= Mos OT, 7= 啟動不良, 8= EEP, 9= RGN OT, 10= Motor OT, 12= 過速, 14= PWR ON RUN, 15= EXT Error, 16=PowLoss(MotorNFault), 20= Hall序列, 21= 指令, 22= 參數(EEP), 其他= 保留"
+      },
+      "Data02": {
+        "key": "Data02",
+        "name": "M1: Alarm紀錄2",
+        "raw": 21,
+        "value": 21,
+        "description": "1= 過電流, 2= 過載, 3= Hall, 4= 過電壓, 5= 低電壓, 6= Mos OT, 7= 啟動不良, 8= EEP, 9= RGN OT, 10= Motor OT, 12= 過速, 14= PWR ON RUN, 15= EXT Error, 16=PowLoss(MotorNFault), 20= Hall序列, 21= 指令, 22= 參數(EEP), 其他= 保留"
+      },
+      "Data03": {
+        "key": "Data03",
+        "name": "M1: Alarm紀錄3",
+        "raw": 21,
+        "value": 21,
+        "description": "1= 過電流, 2= 過載, 3= Hall, 4= 過電壓, 5= 低電壓, 6= Mos OT, 7= 啟動不良, 8= EEP, 9= RGN OT, 10= Motor OT, 12= 過速, 14= PWR ON RUN, 15= EXT Error, 16=PowLoss(MotorNFault), 20= Hall序列, 21= 指令, 22= 參數(EEP), 其他= 保留"
+      },
+      "Data04": {
+        "key": "Data04",
+        "name": "M1: Alarm紀錄4",
+        "raw": 4,
+        "value": 4,
+        "description": "1= 過電流, 2= 過載, 3= Hall, 4= 過電壓, 5= 低電壓, 6= Mos OT, 7= 啟動不良, 8= EEP, 9= RGN OT, 10= Motor OT, 12= 過速, 14= PWR ON RUN, 15= EXT Error, 16=PowLoss(MotorNFault), 20= Hall序列, 21= 指令, 22= 參數(EEP), 其他= 保留"
+      },
+      "Data05": {
+        "key": "Data05",
+        "name": "M1: Alarm紀錄5",
+        "raw": 4,
+        "value": 4,
+        "description": "1= 過電流, 2= 過載, 3= Hall, 4= 過電壓, 5= 低電壓, 6= Mos OT, 7= 啟動不良, 8= EEP, 9= RGN OT, 10= Motor OT, 12= 過速, 14= PWR ON RUN, 15= EXT Error, 16=PowLoss(MotorNFault), 20= Hall序列, 21= 指令, 22= 參數(EEP), 其他= 保留"
+      },
+      "Data06": {
+        "key": "Data06",
+        "name": "M1: Alarm紀錄6",
+        "raw": 8,
+        "value": 8,
+        "description": "1= 過電流, 2= 過載, 3= Hall, 4= 過電壓, 5= 低電壓, 6= Mos OT, 7= 啟動不良, 8= EEP, 9= RGN OT, 10= Motor OT, 12= 過速, 14= PWR ON RUN, 15= EXT Error, 16=PowLoss(MotorNFault), 20= Hall序列, 21= 指令, 22= 參數(EEP), 其他= 保留"
+      },
+      "Data07": {
+        "key": "Data07",
+        "name": "M1: Alarm紀錄7",
+        "raw": 13,
+        "value": 13,
+        "description": "1= 過電流, 2= 過載, 3= Hall, 4= 過電壓, 5= 低電壓, 6= Mos OT, 7= 啟動不良, 8= EEP, 9= RGN OT, 10= Motor OT, 12= 過速, 14= PWR ON RUN, 15= EXT Error, 16=PowLoss(MotorNFault), 20= Hall序列, 21= 指令, 22= 參數(EEP), 其他= 保留"
+      },
+      "Data08": {
+        "key": "Data08",
+        "name": "M1: Alarm紀錄8",
+        "raw": 1,
+        "value": 1,
+        "description": "1= 過電流, 2= 過載, 3= Hall, 4= 過電壓, 5= 低電壓, 6= Mos OT, 7= 啟動不良, 8= EEP, 9= RGN OT, 10= Motor OT, 12= 過速, 14= PWR ON RUN, 15= EXT Error, 16=PowLoss(MotorNFault), 20= Hall序列, 21= 指令, 22= 參數(EEP), 其他= 保留"
+      },
+      "Data09": {
+        "key": "Data09",
+        "name": "M1: Alarm紀錄9",
+        "raw": 65535,
+        "value": 65535,
+        "description": "1= 過電流, 2= 過載, 3= Hall, 4= 過電壓, 5= 低電壓, 6= Mos OT, 7= 啟動不良, 8= EEP, 9= RGN OT, 10= Motor OT, 12= 過速, 14= PWR ON RUN, 15= EXT Error, 16=PowLoss(MotorNFault), 20= Hall序列, 21= 指令, 22= 參數(EEP), 其他= 保留"
+      },
+      "Data10": {
+        "key": "Data10",
+        "name": "M1: Alarm紀錄10",
+        "raw": 65535,
+        "value": 65535,
+        "description": "1= 過電流, 2= 過載, 3= Hall, 4= 過電壓, 5= 低電壓, 6= Mos OT, 7= 啟動不良, 8= EEP, 9= RGN OT, 10= Motor OT, 12= 過速, 14= PWR ON RUN, 15= EXT Error, 16=PowLoss(MotorNFault), 20= Hall序列, 21= 指令, 22= 參數(EEP), 其他= 保留"
+      },
+      "Data16": {
+        "key": "Data16",
+        "name": "M1: EEP錯誤指引",
+        "raw": 80,
+        "value": 80,
+        "description": "當Error Code為22時(參數EEP)，此數值顯示參數EEP與FWEEP中哪一個設定不符合 (例如數值49為低電壓回復點)"
+      }
+    },
+    "com_error_history": {
+      "Data01": {
+        "key": "Data01",
+        "name": "通訊錯誤1",
+        "raw": 0,
+        "value": 0,
+        "description": "132(84h) = Frame錯誤，133(85h) = 通訊逾時，136(88h) = 指令無效(未支援)，140(8Ch) = 設定超出範圍，141(8Dh) = 指令無法執行(可能為馬達運轉中)。"
+      },
+      "Data02": {
+        "key": "Data02",
+        "name": "通訊錯誤2",
+        "raw": 0,
+        "value": 0,
+        "description": "132(84h) = Frame錯誤，133(85h) = 通訊逾時，136(88h) = 指令無效(未支援)，140(8Ch) = 設定超出範圍，141(8Dh) = 指令無法執行(可能為馬達運轉中)。"
+      },
+      "Data03": {
+        "key": "Data03",
+        "name": "通訊錯誤3",
+        "raw": 0,
+        "value": 0,
+        "description": "132(84h) = Frame錯誤，133(85h) = 通訊逾時，136(88h) = 指令無效(未支援)，140(8Ch) = 設定超出範圍，141(8Dh) = 指令無法執行(可能為馬達運轉中)。"
+      },
+      "Data04": {
+        "key": "Data04",
+        "name": "通訊錯誤4",
+        "raw": 0,
+        "value": 0,
+        "description": "132(84h) = Frame錯誤，133(85h) = 通訊逾時，136(88h) = 指令無效(未支援)，140(8Ch) = 設定超出範圍，141(8Dh) = 指令無法執行(可能為馬達運轉中)。"
+      },
+      "Data05": {
+        "key": "Data05",
+        "name": "通訊錯誤5",
+        "raw": 0,
+        "value": 0,
+        "description": "132(84h) = Frame錯誤，133(85h) = 通訊逾時，136(88h) = 指令無效(未支援)，140(8Ch) = 設定超出範圍，141(8Dh) = 指令無法執行(可能為馬達運轉中)。"
+      },
+      "Data06": {
+        "key": "Data06",
+        "name": "通訊錯誤6",
+        "raw": 0,
+        "value": 0,
+        "description": "132(84h) = Frame錯誤，133(85h) = 通訊逾時，136(88h) = 指令無效(未支援)，140(8Ch) = 設定超出範圍，141(8Dh) = 指令無法執行(可能為馬達運轉中)。"
+      },
+      "Data07": {
+        "key": "Data07",
+        "name": "通訊錯誤7",
+        "raw": 0,
+        "value": 0,
+        "description": "132(84h) = Frame錯誤，133(85h) = 通訊逾時，136(88h) = 指令無效(未支援)，140(8Ch) = 設定超出範圍，141(8Dh) = 指令無法執行(可能為馬達運轉中)。"
+      },
+      "Data08": {
+        "key": "Data08",
+        "name": "通訊錯誤8",
+        "raw": 0,
+        "value": 0,
+        "description": "132(84h) = Frame錯誤，133(85h) = 通訊逾時，136(88h) = 指令無效(未支援)，140(8Ch) = 設定超出範圍，141(8Dh) = 指令無法執行(可能為馬達運轉中)。"
+      },
+      "Data09": {
+        "key": "Data09",
+        "name": "通訊錯誤9",
+        "raw": 0,
+        "value": 0,
+        "description": "132(84h) = Frame錯誤，133(85h) = 通訊逾時，136(88h) = 指令無效(未支援)，140(8Ch) = 設定超出範圍，141(8Dh) = 指令無法執行(可能為馬達運轉中)。"
+      },
+      "Data10": {
+        "key": "Data10",
+        "name": "通訊錯誤10",
+        "raw": 0,
+        "value": 0,
+        "description": "132(84h) = Frame錯誤，133(85h) = 通訊逾時，136(88h) = 指令無效(未支援)，140(8Ch) = 設定超出範圍，141(8Dh) = 指令無法執行(可能為馬達運轉中)。"
+      }
+    },
+    "error_history": []
+  },
+  "after": {
+    "alarm_history": {
+      "Data01": {
+        "key": "Data01",
+        "name": "M1: Alarm紀錄1",
+        "raw": 0,
+        "value": 0,
+        "description": "1= 過電流, 2= 過載, 3= Hall, 4= 過電壓, 5= 低電壓, 6= Mos OT, 7= 啟動不良, 8= EEP, 9= RGN OT, 10= Motor OT, 12= 過速, 14= PWR ON RUN, 15= EXT Error, 16=PowLoss(MotorNFault), 20= Hall序列, 21= 指令, 22= 參數(EEP), 其他= 保留"
+      },
+      "Data02": {
+        "key": "Data02",
+        "name": "M1: Alarm紀錄2",
+        "raw": 0,
+        "value": 0,
+        "description": "1= 過電流, 2= 過載, 3= Hall, 4= 過電壓, 5= 低電壓, 6= Mos OT, 7= 啟動不良, 8= EEP, 9= RGN OT, 10= Motor OT, 12= 過速, 14= PWR ON RUN, 15= EXT Error, 16=PowLoss(MotorNFault), 20= Hall序列, 21= 指令, 22= 參數(EEP), 其他= 保留"
+      },
+      "Data03": {
+        "key": "Data03",
+        "name": "M1: Alarm紀錄3",
+        "raw": 0,
+        "value": 0,
+        "description": "1= 過電流, 2= 過載, 3= Hall, 4= 過電壓, 5= 低電壓, 6= Mos OT, 7= 啟動不良, 8= EEP, 9= RGN OT, 10= Motor OT, 12= 過速, 14= PWR ON RUN, 15= EXT Error, 16=PowLoss(MotorNFault), 20= Hall序列, 21= 指令, 22= 參數(EEP), 其他= 保留"
+      },
+      "Data04": {
+        "key": "Data04",
+        "name": "M1: Alarm紀錄4",
+        "raw": 0,
+        "value": 0,
+        "description": "1= 過電流, 2= 過載, 3= Hall, 4= 過電壓, 5= 低電壓, 6= Mos OT, 7= 啟動不良, 8= EEP, 9= RGN OT, 10= Motor OT, 12= 過速, 14= PWR ON RUN, 15= EXT Error, 16=PowLoss(MotorNFault), 20= Hall序列, 21= 指令, 22= 參數(EEP), 其他= 保留"
+      },
+      "Data05": {
+        "key": "Data05",
+        "name": "M1: Alarm紀錄5",
+        "raw": 0,
+        "value": 0,
+        "description": "1= 過電流, 2= 過載, 3= Hall, 4= 過電壓, 5= 低電壓, 6= Mos OT, 7= 啟動不良, 8= EEP, 9= RGN OT, 10= Motor OT, 12= 過速, 14= PWR ON RUN, 15= EXT Error, 16=PowLoss(MotorNFault), 20= Hall序列, 21= 指令, 22= 參數(EEP), 其他= 保留"
+      },
+      "Data06": {
+        "key": "Data06",
+        "name": "M1: Alarm紀錄6",
+        "raw": 0,
+        "value": 0,
+        "description": "1= 過電流, 2= 過載, 3= Hall, 4= 過電壓, 5= 低電壓, 6= Mos OT, 7= 啟動不良, 8= EEP, 9= RGN OT, 10= Motor OT, 12= 過速, 14= PWR ON RUN, 15= EXT Error, 16=PowLoss(MotorNFault), 20= Hall序列, 21= 指令, 22= 參數(EEP), 其他= 保留"
+      },
+      "Data07": {
+        "key": "Data07",
+        "name": "M1: Alarm紀錄7",
+        "raw": 0,
+        "value": 0,
+        "description": "1= 過電流, 2= 過載, 3= Hall, 4= 過電壓, 5= 低電壓, 6= Mos OT, 7= 啟動不良, 8= EEP, 9= RGN OT, 10= Motor OT, 12= 過速, 14= PWR ON RUN, 15= EXT Error, 16=PowLoss(MotorNFault), 20= Hall序列, 21= 指令, 22= 參數(EEP), 其他= 保留"
+      },
+      "Data08": {
+        "key": "Data08",
+        "name": "M1: Alarm紀錄8",
+        "raw": 0,
+        "value": 0,
+        "description": "1= 過電流, 2= 過載, 3= Hall, 4= 過電壓, 5= 低電壓, 6= Mos OT, 7= 啟動不良, 8= EEP, 9= RGN OT, 10= Motor OT, 12= 過速, 14= PWR ON RUN, 15= EXT Error, 16=PowLoss(MotorNFault), 20= Hall序列, 21= 指令, 22= 參數(EEP), 其他= 保留"
+      },
+      "Data09": {
+        "key": "Data09",
+        "name": "M1: Alarm紀錄9",
+        "raw": 0,
+        "value": 0,
+        "description": "1= 過電流, 2= 過載, 3= Hall, 4= 過電壓, 5= 低電壓, 6= Mos OT, 7= 啟動不良, 8= EEP, 9= RGN OT, 10= Motor OT, 12= 過速, 14= PWR ON RUN, 15= EXT Error, 16=PowLoss(MotorNFault), 20= Hall序列, 21= 指令, 22= 參數(EEP), 其他= 保留"
+      },
+      "Data10": {
+        "key": "Data10",
+        "name": "M1: Alarm紀錄10",
+        "raw": 0,
+        "value": 0,
+        "description": "1= 過電流, 2= 過載, 3= Hall, 4= 過電壓, 5= 低電壓, 6= Mos OT, 7= 啟動不良, 8= EEP, 9= RGN OT, 10= Motor OT, 12= 過速, 14= PWR ON RUN, 15= EXT Error, 16=PowLoss(MotorNFault), 20= Hall序列, 21= 指令, 22= 參數(EEP), 其他= 保留"
+      },
+      "Data16": {
+        "key": "Data16",
+        "name": "M1: EEP錯誤指引",
+        "raw": 0,
+        "value": 0,
+        "description": "當Error Code為22時(參數EEP)，此數值顯示參數EEP與FWEEP中哪一個設定不符合 (例如數值49為低電壓回復點)"
+      }
+    },
+    "com_error_history": {
+      "Data01": {
+        "key": "Data01",
+        "name": "通訊錯誤1",
+        "raw": 0,
+        "value": 0,
+        "description": "132(84h) = Frame錯誤，133(85h) = 通訊逾時，136(88h) = 指令無效(未支援)，140(8Ch) = 設定超出範圍，141(8Dh) = 指令無法執行(可能為馬達運轉中)。"
+      },
+      "Data02": {
+        "key": "Data02",
+        "name": "通訊錯誤2",
+        "raw": 0,
+        "value": 0,
+        "description": "132(84h) = Frame錯誤，133(85h) = 通訊逾時，136(88h) = 指令無效(未支援)，140(8Ch) = 設定超出範圍，141(8Dh) = 指令無法執行(可能為馬達運轉中)。"
+      },
+      "Data03": {
+        "key": "Data03",
+        "name": "通訊錯誤3",
+        "raw": 0,
+        "value": 0,
+        "description": "132(84h) = Frame錯誤，133(85h) = 通訊逾時，136(88h) = 指令無效(未支援)，140(8Ch) = 設定超出範圍，141(8Dh) = 指令無法執行(可能為馬達運轉中)。"
+      },
+      "Data04": {
+        "key": "Data04",
+        "name": "通訊錯誤4",
+        "raw": 0,
+        "value": 0,
+        "description": "132(84h) = Frame錯誤，133(85h) = 通訊逾時，136(88h) = 指令無效(未支援)，140(8Ch) = 設定超出範圍，141(8Dh) = 指令無法執行(可能為馬達運轉中)。"
+      },
+      "Data05": {
+        "key": "Data05",
+        "name": "通訊錯誤5",
+        "raw": 0,
+        "value": 0,
+        "description": "132(84h) = Frame錯誤，133(85h) = 通訊逾時，136(88h) = 指令無效(未支援)，140(8Ch) = 設定超出範圍，141(8Dh) = 指令無法執行(可能為馬達運轉中)。"
+      },
+      "Data06": {
+        "key": "Data06",
+        "name": "通訊錯誤6",
+        "raw": 0,
+        "value": 0,
+        "description": "132(84h) = Frame錯誤，133(85h) = 通訊逾時，136(88h) = 指令無效(未支援)，140(8Ch) = 設定超出範圍，141(8Dh) = 指令無法執行(可能為馬達運轉中)。"
+      },
+      "Data07": {
+        "key": "Data07",
+        "name": "通訊錯誤7",
+        "raw": 0,
+        "value": 0,
+        "description": "132(84h) = Frame錯誤，133(85h) = 通訊逾時，136(88h) = 指令無效(未支援)，140(8Ch) = 設定超出範圍，141(8Dh) = 指令無法執行(可能為馬達運轉中)。"
+      },
+      "Data08": {
+        "key": "Data08",
+        "name": "通訊錯誤8",
+        "raw": 0,
+        "value": 0,
+        "description": "132(84h) = Frame錯誤，133(85h) = 通訊逾時，136(88h) = 指令無效(未支援)，140(8Ch) = 設定超出範圍，141(8Dh) = 指令無法執行(可能為馬達運轉中)。"
+      },
+      "Data09": {
+        "key": "Data09",
+        "name": "通訊錯誤9",
+        "raw": 0,
+        "value": 0,
+        "description": "132(84h) = Frame錯誤，133(85h) = 通訊逾時，136(88h) = 指令無效(未支援)，140(8Ch) = 設定超出範圍，141(8Dh) = 指令無法執行(可能為馬達運轉中)。"
+      },
+      "Data10": {
+        "key": "Data10",
+        "name": "通訊錯誤10",
+        "raw": 0,
+        "value": 0,
+        "description": "132(84h) = Frame錯誤，133(85h) = 通訊逾時，136(88h) = 指令無效(未支援)，140(8Ch) = 設定超出範圍，141(8Dh) = 指令無法執行(可能為馬達運轉中)。"
+      }
+    },
+    "error_history": []
+  },
+  "write_many": {
+    "03-01": 1000,
+    "03-02": 1500,
+    "03-03": 1500,
+    "03-04": 1500,
+    "03-05": 100,
+    "05-01": 85,
+    "05-02": 0,
+    "05-03": 2,
+    "06-27": 50,
+    "09-25": 8736
+  },
+  "write_many_unchanged": true,
+  "mit_temps": {
+    "pos": 2.767795834287023,
+    "vel": -0.015873015873012264,
+    "tau": 0.5758241758241773,
+    "error_code": 0,
+    "error_name": "ok",
+    "mos_temp_raw": 37,
+    "motor_temp_raw": 29,
+    "received_at": 179173.849858822,
+    "seq": 1
+  },
+  "monitor": {
+    "Data01": 6,
+    "Data02": 0,
+    "Data03": 0,
+    "Data04": 0,
+    "Data05": 0,
+    "Data06": 65535,
+    "Data07": 0,
+    "Data08": 4757,
+    "Data09": 0,
+    "Data10": 38,
+    "Data11": 4500,
+    "Data12": 0,
+    "Data13": 0,
+    "Data14": 14,
+    "Data15": 56920,
+    "Data16": 16,
+    "Data17": 45168,
+    "Data18": 0,
+    "Data19": 0,
+    "Data20": 2,
+    "Data21": 38220,
+    "Data22": 2,
+    "Data23": 38220,
+    "Data24": 0,
+    "Data25": 0,
+    "Data26": 0,
+    "Data27": 4,
+    "Data28": 0,
+    "Data29": 105,
+    "Data30": 37,
+    "Data31": 29,
+    "Data32": 0
+  },
+  "result": "completed"
+}

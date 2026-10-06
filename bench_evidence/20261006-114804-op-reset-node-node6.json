@@ -1,0 +1,18 @@
+{
+  "step": "reset-node",
+  "node": 6,
+  "started": "2026-10-06T11:48:02",
+  "identity": {
+    "device_name": "01-OMS2C-N015RE",
+    "hardware_version": "02",
+    "firmware_version": "OMS2MD1V100b 2026070210T11"
+  },
+  "heartbeats_after_reset": [
+    [
+      0,
+      1
+    ]
+  ],
+  "boot_up_seen": true,
+  "result": "completed"
+}

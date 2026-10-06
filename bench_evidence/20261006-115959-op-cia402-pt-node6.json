@@ -1,0 +1,12 @@
+{
+  "step": "cia402-pt",
+  "node": 6,
+  "started": "2026-10-06T11:59:59",
+  "identity": {
+    "device_name": "01-OMS2C-N015RE",
+    "hardware_version": "02",
+    "firmware_version": "OMS2MD1V100b 2026070210T11"
+  },
+  "control_mode": 6,
+  "result": "Refused: 01-11 = 6: CiA 402 needs 5"
+}

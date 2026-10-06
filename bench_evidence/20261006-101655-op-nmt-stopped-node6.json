@@ -1,0 +1,59 @@
+{
+  "step": "nmt-stopped",
+  "node": 6,
+  "started": "2026-10-06T10:16:53",
+  "identity": {
+    "device_name": "01-OMS2C-N015RE",
+    "hardware_version": "02",
+    "firmware_version": "OMS2MD1V100b 2026070210T11"
+  },
+  "frames": {
+    "mit_disabled": {
+      "pos": 2.449645227740902,
+      "vel": -0.015873015873012264,
+      "tau": 0.2857142857142847,
+      "error_code": 0,
+      "error_name": "ok",
+      "mos_temp_raw": 38,
+      "motor_temp_raw": 31,
+      "received_at": 174463.85034093,
+      "seq": 1
+    },
+    "fc": {
+      "pos": 2.449645227740902,
+      "vel": -0.015873015873012264,
+      "tau": 0.3560439560439548,
+      "error_code": 0,
+      "error_name": "ok",
+      "mos_temp_raw": 38,
+      "motor_temp_raw": 31,
+      "received_at": 174463.851729063,
+      "seq": 2
+    },
+    "mit_enabled": {
+      "pos": 2.449645227740902,
+      "vel": -0.015873015873012264,
+      "tau": 0.4351648351648336,
+      "error_code": 0,
+      "error_name": "ok",
+      "mos_temp_raw": 38,
+      "motor_temp_raw": 31,
+      "received_at": 174463.85307313,
+      "seq": 3
+    },
+    "fd": {
+      "pos": 2.449645227740902,
+      "vel": -0.015873015873012264,
+      "tau": -0.00439560439560438,
+      "error_code": 0,
+      "error_name": "ok",
+      "mos_temp_raw": 38,
+      "motor_temp_raw": 31,
+      "received_at": 174463.854499718,
+      "seq": 4
+    }
+  },
+  "prepare_in_stopped": "SdoTimeoutError: node 6: no SDO reply in 1.0s",
+  "status_after_disable": 6,
+  "result": "completed"
+}

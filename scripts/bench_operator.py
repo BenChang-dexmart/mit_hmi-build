@@ -65,8 +65,14 @@ MIT_ENABLED = 7  # Data01 while in motor mode (timeout-chain/timeout-poll, bench
 
 
 def _verify_stopped(m, log):
-    """After disable, Data01 must read 6 (Servo Off). Otherwise warn and raise."""
-    status = log["status_after_disable"] = m.read_monitor()["Data01"].value
+    """After disable, Data01 must read 6 (Servo Off) within 0.5 s. Otherwise warn and raise. A read sent right
+    after FD can still see 7: the drive answered the SDO before it handled the FD (mit-velocity, 2026-10-06)."""
+    deadline = time.monotonic() + 0.5
+    while True:
+        status = log["status_after_disable"] = m.read_monitor()["Data01"].value
+        if status == SERVO_OFF or time.monotonic() > deadline:
+            break
+        time.sleep(0.05)
     if status != SERVO_OFF:
         print(f"WARNING: Data01 = {status} after disable, not 6 (Servo Off). Cut power if the motor holds.")
         raise RuntimeError(f"drive not servo-off after disable: Data01 = {status}")
@@ -158,6 +164,385 @@ def s_watchdog_trip(m, log, args):
             raise RuntimeError(
                 f"watchdog did not stop the drive: tripped={m.watchdog_tripped}, Data01={status}"
             )
+
+
+# MIT motion steps (operator decisions 2026-10-06: move 0.5 rad, velocity 1 rad/s, tau 1 Nm with kd 1, no set zero)
+MOVE_RAD, MOVE_KP, MOVE_KD = 0.5, 20.0, 1.0
+VEL_RAD_S, VEL_KD = 1.0, 1.0
+TAU_NM, TAU_KD = 1.0, 1.0
+
+
+def _track(m, samples, label, seconds, rate, pos, vel, kp, kd, tau):
+    """Send one MIT command at `rate` Hz for `seconds`, one feedback sample per frame. Returns the last state."""
+    period = 1.0 / rate
+    seq = m.state.seq if m.state else 0
+    t0 = time.monotonic()
+    state = None
+    while time.monotonic() - t0 < seconds:
+        m.send_mit(pos, vel, kp, kd, tau)
+        state = m.wait_state(max(0.05, period * 2), after_seq=seq)
+        seq = state.seq
+        samples.append(
+            [
+                label,
+                round(time.monotonic() - t0, 4),
+                round(state.pos, 5),
+                round(state.vel, 4),
+                round(state.tau, 4),
+                state.error_code,
+            ]
+        )
+        if state.error_code:
+            raise RuntimeError(
+                f"MIT feedback error {state.error_code:#x} ({state.error_name}) during {label}"
+            )
+        time.sleep(max(0.0, period - 0.001))
+    return state
+
+
+def _summary(samples, label, target):
+    rows = [s for s in samples if s[0] == label]
+    pos = [s[2] for s in rows]
+    return {
+        "frames": len(rows),
+        "final_pos": pos[-1],
+        "final_error": round(pos[-1] - target, 5),
+        "max_overshoot": round(max((p - target) * (1 if target >= rows[0][2] else -1) for p in pos), 5),
+        "mean_vel_last_half": round(
+            sum(s[3] for s in rows[len(rows) // 2 :]) / max(1, len(rows) - len(rows) // 2), 4
+        ),
+        "mean_tau_last_half": round(
+            sum(s[4] for s in rows[len(rows) // 2 :]) / max(1, len(rows) - len(rows) // 2), 4
+        ),
+    }
+
+
+@step(
+    "mit-move",
+    "B3c (motor turns): enable, position steps +0.5 rad, back, -0.5 rad, back (kp 20, kd 1, 1.5 s each, "
+    "200 Hz), then disable.",
+)
+def s_mit_move(m, log, args):
+    limits = m.prepare()
+    log["samples"] = samples = []
+    with _disabled_after(m, log):
+        m.enable()
+        p0 = log["start_pos"] = _current_state(m).pos
+        if abs(p0) + MOVE_RAD > limits.p_max - 0.5:
+            raise Refused(f"position {p0:.3f} rad too close to the MIT range +/-{limits.p_max}")
+        log["summary"] = summary = {}
+        for label, target in (
+            ("plus", p0 + MOVE_RAD),
+            ("back1", p0),
+            ("minus", p0 - MOVE_RAD),
+            ("back2", p0),
+        ):
+            _track(m, samples, label, 1.5, 200, target, 0.0, MOVE_KP, MOVE_KD, 0.0)
+            summary[label] = _summary(samples, label, target)
+
+
+@step(
+    "mit-velocity",
+    "B3d (motor turns): enable, kp 0 / kd 1 velocity +1 rad/s then -1 rad/s (1.5 s each, 200 Hz) and 0, "
+    "Data05 rpm read during each, then disable.",
+)
+def s_mit_velocity(m, log, args):
+    m.prepare()
+    log["samples"] = samples = []
+    log["monitor"] = monitor = []
+    with _disabled_after(m, log):
+        m.enable()
+        _current_state(m)
+        for label, vel in (("plus", VEL_RAD_S), ("zero1", 0.0), ("minus", -VEL_RAD_S), ("zero", 0.0)):
+            _track(m, samples, label, 1.0, 200, 0.0, vel, 0.0, VEL_KD, 0.0)
+            monitor.append([label, _monitor(m)])  # ~33 ms SDO; the watchdog (--watchdog, 1 s) covers it
+            _track(m, samples, label, 0.5, 200, 0.0, vel, 0.0, VEL_KD, 0.0)
+        log["mean_vel"] = {
+            label: round(
+                sum(s[3] for s in samples if s[0] == label)
+                / max(1, sum(1 for s in samples if s[0] == label)),
+                4,
+            )
+            for label in ("plus", "minus", "zero")
+        }
+
+
+@step(
+    "mit-torque",
+    "B3e (motor turns): enable, kp 0 / kd 1 with tau +1 Nm then -1 Nm (0.5 s each, 200 Hz), then tau 0 for "
+    "0.5 s, then disable. kd caps the speed near tau/kd = 1 rad/s.",
+)
+def s_mit_torque(m, log, args):
+    m.prepare()
+    log["samples"] = samples = []
+    with _disabled_after(m, log):
+        m.enable()
+        _current_state(m)
+        for label, tau in (("plus", TAU_NM), ("zero1", 0.0), ("minus", -TAU_NM), ("zero", 0.0)):
+            _track(m, samples, label, 0.5, 200, 0.0, 0.0, 0.0, TAU_KD, tau)
+        log["summary"] = {
+            label: {
+                "mean_vel_last_half": _summary(samples, label, 0.0)["mean_vel_last_half"],
+                "mean_tau_last_half": _summary(samples, label, 0.0)["mean_tau_last_half"],
+            }
+            for label in ("plus", "minus", "zero")
+        }
+
+
+@step(
+    "mit-rate",
+    "B3f: enable, hold the current position (kp 5, kd 0.5) at 200, 500 and 1000 Hz for 2 s each; record "
+    "frames sent, replies, reply latency and errors, then disable.",
+)
+def s_mit_rate(m, log, args):
+    m.prepare()
+    log["rates"] = rates = {}
+    with _disabled_after(m, log):
+        m.enable()
+        target = _current_state(m).pos
+        for rate in (200, 500, 1000):
+            period = 1.0 / rate
+            sent = replies = errors = 0
+            latencies = []
+            t0 = next_t = time.monotonic()
+            while time.monotonic() - t0 < 2.0:
+                seq = m.state.seq if m.state else 0
+                t_send = time.monotonic()
+                m.send_mit(target, 0.0, 5.0, 0.5, 0.0)
+                sent += 1
+                try:
+                    st = m.wait_state(period * 3, after_seq=seq)
+                    replies += 1
+                    latencies.append(st.received_at - t_send)
+                    errors += bool(st.error_code)
+                except Exception:
+                    pass
+                next_t += period
+                while time.monotonic() < next_t:
+                    pass  # busy wait: time.sleep is too coarse at 1 kHz
+            elapsed = time.monotonic() - t0
+            latencies.sort()
+            rates[rate] = {
+                "sent": sent,
+                "achieved_hz": round(sent / elapsed, 1),
+                "replies": replies,
+                "errors": errors,
+                "latency_ms_median": round(latencies[len(latencies) // 2] * 1000, 3) if latencies else None,
+                "latency_ms_p99": round(latencies[int(len(latencies) * 0.99)] * 1000, 3)
+                if latencies
+                else None,
+                "latency_ms_max": round(latencies[-1] * 1000, 3) if latencies else None,
+            }
+            if errors:
+                raise RuntimeError(f"MIT feedback errors at {rate} Hz: {rates[rate]}")
+    log["dropped_frames"] = args.controller.session.dropped
+
+
+def _md_free_until_stopped(m, md, log):
+    """FREE (then SVOFF) up to 3 times until Data01 reads 4 or 6. Never masks the step's error; warns."""
+    stops = log["stops"] = []
+    for attempt in range(3):
+        try:
+            md.free()
+            time.sleep(1.0)  # FREE coasts from 60 r/min
+            mon = _monitor(m)
+        except Exception as exc:
+            stops.append([attempt, f"{type(exc).__name__}: {exc}"])
+            continue
+        stops.append([attempt, mon])
+        if mon["status"] in (4, 6) and mon["speed_rpm"] == 0:
+            return True
+        try:
+            md.svoff()
+        except Exception as exc:
+            stops.append([attempt, f"svoff {type(exc).__name__}: {exc}"])
+    print(f"WARNING: drive not stopped after FREE/SVOFF: {stops[-1]}. Cut power if it still turns.")
+    return False
+
+
+def _md_servo_on(m, md, log, controller):
+    controller.nmt_start(m.node, confirm=True)
+    md.free()
+    time.sleep(0.3)
+    log["before_svon"] = mon = _monitor(m)
+    if mon["alarm"] != 0 or mon["status"] != 4:
+        raise Refused(f"FREE did not read 4 (Freeing), no SVON sent: {mon}")
+    md.svon(confirm=True)
+    time.sleep(0.3)
+    log["after_svon"] = mon = _monitor(m)
+    if mon["alarm"] != 0 or mon["status"] != 7:
+        raise Refused(f"SVON did not take effect (Data01 4 -> 7), no jog sent: {mon}")
+
+
+@step(
+    "md-fd-stop",
+    "D2 (needs RAM 01-11 = 2; motor turns): SVON, JG +60 r/min, then MIT FD only; record whether the speed "
+    "drops within 1 s; FREE afterwards in every case.",
+)
+def s_md_fd_stop(m, log, args):
+    _require_mode(m, log, (2,), "Multi-Drive JG on an encoder motor needs 2")
+    md = m.multidrive()
+    md.set_speed_limit(JOG_RPM)
+    md.prepare()
+    stopped = False
+    try:
+        _md_servo_on(m, md, log, args.controller)
+        md.jog(JOG_RPM, confirm=True)
+        time.sleep(0.8)
+        log["while_jog"] = _monitor(m)
+        m.disable()  # MIT Exit Motor Mode: does it stop Multi-Drive motion? (UNKNOWN)
+        log["after_fd"] = after = []
+        for _ in range(4):
+            time.sleep(0.25)
+            after.append(_monitor(m))
+        log["fd_stops_jog"] = after[-1]["speed_rpm"] == 0
+    finally:
+        stopped = _md_free_until_stopped(m, md, log)
+    if not stopped:
+        raise RuntimeError(f"drive not stopped: {log['stops']}")
+
+
+@step(
+    "md-preop-rpdo",
+    "D3 (needs RAM 01-11 = 2; motor may turn): FREE, NMT pre-operational, SVON by RPDO; if Data01 reads 7 the "
+    "RPDO was processed, then JG +60 r/min 0.5 s. NMT start and FREE afterwards in every case.",
+)
+def s_md_preop_rpdo(m, log, args):
+    controller = args.controller
+    _require_mode(m, log, (2,), "Multi-Drive JG on an encoder motor needs 2")
+    md = m.multidrive()
+    md.set_speed_limit(JOG_RPM)
+    md.prepare()
+    stopped = False
+    try:
+        controller.nmt_start(m.node, confirm=True)
+        md.free()
+        time.sleep(0.3)
+        log["before"] = mon = _monitor(m)
+        if mon["alarm"] != 0 or mon["status"] != 4:
+            raise Refused(f"FREE did not read 4 (Freeing): {mon}")
+        controller.nmt_pre_operational(m.node, confirm=True)  # motion_sent is False: nmt() sends no FREE
+        time.sleep(0.2)
+        md.svon(confirm=True)
+        time.sleep(0.3)
+        log["after_svon_in_preop"] = mon = _monitor(m)
+        log["rpdo_processed_in_preop"] = mon["status"] == 7
+        if mon["status"] == 7:
+            md.jog(JOG_RPM, confirm=True)
+            time.sleep(0.5)
+            log["jog_in_preop"] = _monitor(m)
+    finally:
+        try:
+            controller.nmt_start(m.node, confirm=True)
+        except Exception as exc:
+            log["nmt_start_error"] = f"{type(exc).__name__}: {exc}"
+        stopped = _md_free_until_stopped(m, md, log)
+    if not stopped:
+        raise RuntimeError(f"drive not stopped: {log['stops']}")
+
+
+@step(
+    "nmt-stopped",
+    "B16b (MIT mode): NMT stop, then zero-gain MIT while disabled, FC, zero-gain MIT, FD and one SDO read; "
+    "record which get answered. NMT start afterwards; FD again.",
+)
+def s_nmt_stopped(m, log, args):
+    controller = args.controller
+    limits = m.prepare()
+    log["frames"] = frames = {}
+    try:
+        controller.nmt_stop(m.node, confirm=True)  # the SDK forgets the MIT ranges on any NMT command
+        time.sleep(0.2)
+        try:
+            m.prepare()  # SDO reads: whether the drive answers SDO in Stopped is part of the question
+            log["prepare_in_stopped"] = "ok"
+        except Exception as exc:
+            log["prepare_in_stopped"] = f"{type(exc).__name__}: {exc}"
+            with (
+                m._cond
+            ):  # bench probe only: 07-23..25 are fixed on this firmware, reuse the ranges just read
+                m._limits = limits
+        for label, action in (
+            ("mit_disabled", lambda: m.send_mit(0.0, 0.0, 0.0, 0.0, 0.0)),
+            ("fc", m.enable),
+            ("mit_enabled", lambda: m.send_mit(m.state.pos if m.state else 0.0, 0.0, 0.0, 0.0, 0.0)),
+            ("fd", m.disable),
+        ):
+            seq = m.state.seq if m.state else 0
+            action()
+            frames[label] = _feedback(m, seq, 0.3)
+    finally:
+        m.disable()
+        controller.nmt_start(m.node, confirm=True)
+        time.sleep(0.2)
+        m.disable()
+        _verify_stopped(m, log)
+
+
+@step(
+    "timeout-disabled",
+    "B7d: RAM 05-23 = --timeout-ms + Configure, MIT disabled, total CAN silence for 3x the timeout; does the "
+    "timeout alarm fire while disabled? Restore 05-23 + Configure; NMT reset node if left in alarm.",
+)
+def s_timeout_disabled(m, log, args):
+    if not 1 <= args.timeout_ms <= 10000:
+        raise Refused("--timeout-ms must be 1..10000")
+    _require_ram_equals_eep(m, log, allowed=())
+    log["baseline"] = _health(m)
+    if not _clean(log["baseline"]):
+        raise Refused(f"drive reports an error before anything is written: {log['baseline']}")
+    original = log["original_ram"] = m.read_raw("05-23", "ram")
+    configured = False
+    try:
+        log["written"] = m.write_raw("05-23", args.timeout_ms, "ram")
+        m.configure(confirm=True)
+        configured = True
+        m.disable()
+        emcy_seq = m.last_emcy.seq if m.last_emcy else 0
+        t0 = time.monotonic()
+        time.sleep(3 * args.timeout_ms / 1000)  # nothing sent: the drive is disabled the whole time
+        log["emcy"] = [
+            [round(e.received_at - t0, 3), f"{e.error_code:04X}h", e.m1_alarm, e.raw]
+            for e in m.emcy_events
+            if e.seq > emcy_seq
+        ]
+        log["after_silence"] = mon = _monitor(m)
+        log["triggered_while_disabled"] = bool(log["emcy"] or mon["alarm"])
+    finally:
+        _restore_timeout(m, log, original, configured, args.controller)
+    _check_restored(log, original)
+
+
+@step(
+    "resetcomm-mode",
+    "C2: RAM 01-11 = 0 without Configure, NMT reset communication, read Data01 (0: applied, 6: not); then NMT "
+    "reset node to reload MIT from EEP.",
+)
+def s_resetcomm_mode(m, log, args):
+    controller = args.controller
+    _require_ram_equals_eep(m, log, allowed=())
+    log["monitor_before"] = mon = _monitor(m)
+    if mon["alarm"] != 0 or mon["status"] != SERVO_OFF:
+        raise Refused(f"drive must be servo-off without alarm: {mon}")
+    try:
+        m.disable()
+        log["written"] = m.write_raw("01-11", 0, "ram")
+        hb = m.heartbeat
+        controller.nmt_reset_communication(m.node, confirm=True)
+        try:
+            log["boot_up"] = m.wait_heartbeat(3.0, after_seq=hb.seq if hb else 0).state
+        except Exception as exc:
+            log["boot_up"] = f"{type(exc).__name__}: {exc}"
+        time.sleep(0.5)
+        log["ram_after"] = m.read_raw("01-11", "ram")
+        log["monitor_after"] = mon = _monitor(m)
+        log["reset_comm_applies_01_11"] = mon["status"] == 0
+    finally:
+        log["reset_node"] = _reset_node(m, controller)
+        time.sleep(0.5)
+        log["restored"] = {t: m.read_raw("01-11", t) for t in ("ram", "eep")}
+    if log["restored"] != {"ram": 6, "eep": 6}:
+        raise RuntimeError(f"01-11 not back to 6 after reset node: {log['restored']}")
 
 
 @step("comm-timeout", "B7 (retired): refuses; use timeout-chain or timeout-poll.")

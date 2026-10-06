@@ -132,6 +132,20 @@ SDK 的 MIT 看門狗預設 0.1 秒（2026-10-05 加入）：手動逐行執行 
 - `reset-node`（`093144`、`093200`、`093208`）：每次都看到 boot-up，回到 MIT。
 - `watchdog-trip`（`093955`）：enable 中 Data01 = 7；停送 MIT 後 SDK 看門狗在最後一筆 MIT 之後 100.6 ms 送出 FD（candump），Data01 = 6，`watchdog_tripped` = true。
 
+### 第六輪實機結果（2026-10-06 10:16，PJI106，node 6，操作員執行）
+
+證據：`bench_evidence/20261006-1016*`／`1017*-op-*.json`、`20261006-round6-candump.log`。操作員核准的幅度：位置 0.5 rad（kp 20、kd 1）、速度 1 rad/s（kd 1）、力矩 1 Nm（kd 1）、不測 set zero。
+
+- `mit-move`：起點 2.436 rad，+0.5／回原位／−0.5／回原位各 1.5 s（200 Hz）。最終誤差 0.005～0.012 rad（≤ 0.7°），超越量 0.014～0.019 rad，error 全 0。**MIT 位置控制成立**。
+- `mit-velocity`：kp 0、kd 1、目標 ±1 rad/s，實測約 +0.78／−0.82 rad/s（只有 kd 時摩擦留下穩態誤差）。同時 Data05 = +69／−70 rpm，MIT 速度換算 7.4／7.8 rpm：比值 8.95～9.32。**MIT pos／vel 是輸出軸側，Data05（以及 Multi-Drive JG 的 rpm）是馬達側**，減速比約 9（型號 T10R9；精確值 UNKNOWN）。這一步最後報錯 Data01 = 7：candump 顯示監控讀取在 FD 後 0.2 ms 送出，驅動器先回了 SDO 才處理 FD；腳本已改成 0.5 s 內輪詢，下一步 enable 前狀態正常。
+- `mit-torque`：tau ±1 Nm、kd 1，各 0.5 s：速度 +0.75／−0.82 rad/s，方向正確。回饋 tau 兩個方向都約 +0.2 Nm：符合「tau − kd·v」加上已知約 +0.3 Nm 的量測偏移。**MIT 力矩前饋成立**。
+- `mit-rate`（kp 5、kd 0.5 保持）：200 Hz 400／400、500 Hz 1000／1000 回覆；1000 Hz 目標時 Python 迴圈只達 846 Hz，1692／1692 回覆。回覆延遲中位數約 1 ms、p99 約 1.4 ms、最大 2.5 ms；error 0、dropped 0。
+- `nmt-stopped`：NMT Stopped 下 disabled MIT、FC、MIT、FD **都有回覆**；SDO **沒有回覆**（逾時）。NMT start 後 Data01 = 6。
+- `timeout-disabled --timeout-ms 500`：05-23 = 500 生效、MIT disable、完全靜默 1.5 s：**沒有觸發**（無 EMCY、alarm 0）。逾時計時只在 MIT enable 時作用。已還原 05-23 = 0。
+- `resetcomm-mode`：RAM 01-11 = 0（不 Configure）後 NMT reset communication，看到 boot-up；RAM 仍為 0，但 Data01 = 6：**reset communication 不讓 01-11 生效**（SDK 的假設成立）。reset node 後 01-11 = 6／6。
+- `md-fd-stop`（模式 2）：JG 60 r/min 中送 MIT FD，之後 1 s 仍是 59～60 rpm：**FD 停不了 Multi-Drive 運轉**。FREE 一次停住（Data01 4、0 rpm）。`close()` 另外送 FREE 是必要的。
+- `md-preop-rpdo`（模式 2）：NMT pre-op 下送 SVON，Data01 維持 4：**pre-op 下不處理 RPDO**。所以 Multi-Drive 在 pre-op／stop 下也收不到 FREE；SDK 在 NMT 指令前先送 FREE 是必要的。
+
 ### 待查（2026-10-05 SDK 修改後）
 
 - CiA 402 6071h（目標力矩，‰）的基準電流：2026-10-06 實機 6075h = 15000 mA，datasheet 額定 5.2 A。SDK 以 峰值／max(型錄額定, 6075h) 當上限（PJI106 為 3000‰），哪個基準都不會超過峰值電流。驅動器實際換算基準（v8 §17.12.5 另寫 0.1% Rated Torque）：UNKNOWN。可讀 6075h 比對。
@@ -142,15 +156,15 @@ SDK 的 MIT 看門狗預設 0.1 秒（2026-10-05 加入）：手動逐行執行 
 - SDO 讀取逾時後才到的遲到回覆：實機是否會出現 UNKNOWN。2026-10-05 審查後 SDK 比對 abort 的 mux（實機 6 筆 abort 都原樣帶回請求 mux），不符時當成協定錯誤並封鎖寫入。
 - 以下為 2026-10-05 全面審查後新增的 UNKNOWN（SDK 目前都採 fail-closed）：
   - ~~模式 1、5 在 Configure 後的 Data01 值~~：2026-10-06 實機模式 1 = 0、模式 5 = 6。
-  - 05-23 計時在 MIT disable 時是否也在跑（mock 只在 enable 時計時；實機每次觸發都在 enable 中）。
+  - ~~05-23 計時在 MIT disable 時是否也在跑~~：2026-10-06 實機 disable 中靜默 1.5 s 不觸發。
   - switched_on 狀態下寫 60FFh／6071h = 0 是否被接受（SDK 在 PV／PT `enable_operation` 前會寫 0；被 abort 時 enable 失敗）。
-  - NMT reset communication 是否讓 RAM 01-11 生效（SDK 視為未生效：reset communication 與其後的 boot-up 不解除 pending）。
+  - ~~NMT reset communication 是否讓 RAM 01-11 生效~~：2026-10-06 實機不生效（Data01 維持 6），與 SDK 假設一致。
   - Configure 是否重建 PDO mapping（SDK 在 01-11 寫入與 Configure 後丟掉 mapping 快取）。
-  - NMT pre-op／stop 後是否仍處理 RPDO（mock 不處理；SDK 在 NMT 前先送 Multi-Drive FREE）。
+  - ~~NMT pre-op 後是否仍處理 RPDO~~：2026-10-06 實機 pre-op 下 SVON 無效，不處理。stop 狀態未測（CiA 301 也不處理）。
   - ~~605Ah 的值~~：2026-10-06 實機讀到 2（quick stop 完成後斷電，transition 12）。quick_stop_active 的實際停留時間未量測；SDK 對 halt／disable operation 的競態重送用 quick stop，對 PJI106 不會停在保持激磁的狀態。
   - Alarm Reset／ALM_RST 後，Net IO 或 Multi-Drive 運轉指令是否恢復（SDK：ALM_RST 要 confirm）。
   - CSP／CSV／CST 模式的舊目標值（607Ah／60FFh／6071h）在 enable 時是否生效（SDK 在 CSV／CST 清零、CSP 設成目前位置）。
-  - NMT Stopped 下 SDO 與 MIT FD 是否仍被處理（CiA 301：SDO 不處理；SDK 在 NMT 前先對已啟用的 CiA 402 送 Disable voltage）。
+  - ~~NMT Stopped 下 SDO 與 MIT FD 是否仍被處理~~：2026-10-06 實機 SDO 不回、MIT／FC／FD 都回。
   - ~~模式 2 下 SVON 後 Data01 是否一定由 4 變 7~~：2026-10-06 實機 FREE 後 4、SVON 後 7。
 
 ## 已知文件疑點
@@ -163,7 +177,7 @@ SDK 的 MIT 看門狗預設 0.1 秒（2026-10-05 加入）：手動逐行執行 
 - 09-17 頁數：mdi2 Max 為 3，ddi2 有 11 頁。
 - EMCY byte 6、7 在 OMS 系列是否為 M1、M2 Alarm Code：§6 只以 DEV 系列說明（UNKNOWN）。
 - PDO Inhibit time 的單位：§5.1 為 0.1 ms，§14.2.1 為 0.1 µs。
-- 模式 0、1、2 下，MIT 的 FD 能否停止 Multi-Drive 經 RPDO 下令的運轉（UNKNOWN）。SDK 的 `close()` 會另外送 Multi-Drive FREE。
+- 模式 2 下 MIT 的 FD **不能**停止 Multi-Drive 的運轉（2026-10-06 實機）；模式 0、1 未測。SDK 的 `close()` 會另外送 Multi-Drive FREE。
 - PDO mapping 項的位元數：§5.4 寫只支援 8 或 16 bits，§16 寫支援 8、16、32 bits。OMSX 是否接受 32-bit 項目待實機確認。
 - 在 NMT Operational 下修改 PDO mapping 是否允許（§16 只說 EtherCAT 要在 Pre-OP 下修改）。
 - 6071h（Target torque）型別：§17.9 寫 u16，§17.10 寫 i16，SDK 採 i16。

@@ -66,6 +66,14 @@ def test_readonly_sends_only_sdo_uploads_and_survives_missing_3049h(tmp_path, mo
         "timeout-chain",
         "timeout-poll",
         "preop-mit",
+        "watchdog-trip",
+        "mit-move",
+        "mit-velocity",
+        "mit-torque",
+        "mit-rate",
+        "nmt-stopped",
+        "timeout-disabled",
+        "resetcomm-mode",
     ],
 )
 def test_operator_steps_rehearse_on_mock(tmp_path, step):
@@ -427,3 +435,10 @@ def test_evidence_written_on_ctrl_c(tmp_path):
     (log,) = tmp_path.iterdir()
     report = json.loads(log.read_text(encoding="utf-8"))
     assert report["result"].startswith("KeyboardInterrupt") and report["partial"] == 1
+
+
+@pytest.mark.parametrize("step", ["md-fd-stop", "md-preop-rpdo"])
+def test_multidrive_stop_probes_rehearse_in_position_mode(tmp_path, monkeypatch, step):
+    code, report = _run(tmp_path, monkeypatch, _position_mode, step)
+    assert code == 0, report["result"]
+    assert report["stops"][-1][1]["status"] in (4, 6)

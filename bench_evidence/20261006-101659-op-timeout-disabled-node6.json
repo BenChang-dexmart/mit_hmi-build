@@ -1,0 +1,41 @@
+{
+  "step": "timeout-disabled",
+  "node": 6,
+  "started": "2026-10-06T10:16:57",
+  "identity": {
+    "device_name": "01-OMS2C-N015RE",
+    "hardware_version": "02",
+    "firmware_version": "OMS2MD1V100b 2026070210T11"
+  },
+  "ram_eep_differences": [],
+  "baseline": {
+    "error_code": 0,
+    "status": 6,
+    "alarm": 0
+  },
+  "original_ram": 0,
+  "written": 500,
+  "emcy": [],
+  "after_silence": {
+    "status": 6,
+    "alarm": 0,
+    "target_rpm": 0,
+    "speed_rpm": 0
+  },
+  "triggered_while_disabled": false,
+  "restore": {
+    "disable": null,
+    "ram": 0,
+    "configure": "ok",
+    "readback": {
+      "ram": 0,
+      "eep": 0
+    },
+    "health": {
+      "error_code": 0,
+      "status": 6,
+      "alarm": 0
+    }
+  },
+  "result": "completed"
+}

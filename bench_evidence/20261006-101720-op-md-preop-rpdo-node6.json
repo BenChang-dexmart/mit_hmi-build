@@ -1,0 +1,42 @@
+{
+  "step": "md-preop-rpdo",
+  "node": 6,
+  "started": "2026-10-06T10:17:18",
+  "identity": {
+    "device_name": "01-OMS2C-N015RE",
+    "hardware_version": "02",
+    "firmware_version": "OMS2MD1V100b 2026070210T11"
+  },
+  "control_mode": 2,
+  "monitor_before": {
+    "status": 4,
+    "alarm": 0,
+    "target_rpm": 0,
+    "speed_rpm": 0
+  },
+  "before": {
+    "status": 4,
+    "alarm": 0,
+    "target_rpm": 0,
+    "speed_rpm": 0
+  },
+  "after_svon_in_preop": {
+    "status": 4,
+    "alarm": 0,
+    "target_rpm": 0,
+    "speed_rpm": 0
+  },
+  "rpdo_processed_in_preop": false,
+  "stops": [
+    [
+      0,
+      {
+        "status": 4,
+        "alarm": 0,
+        "target_rpm": 0,
+        "speed_rpm": 0
+      }
+    ]
+  ],
+  "result": "completed"
+}

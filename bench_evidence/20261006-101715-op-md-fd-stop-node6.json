@@ -1,0 +1,74 @@
+{
+  "step": "md-fd-stop",
+  "node": 6,
+  "started": "2026-10-06T10:17:12",
+  "identity": {
+    "device_name": "01-OMS2C-N015RE",
+    "hardware_version": "02",
+    "firmware_version": "OMS2MD1V100b 2026070210T11"
+  },
+  "control_mode": 2,
+  "monitor_before": {
+    "status": 7,
+    "alarm": 0,
+    "target_rpm": 0,
+    "speed_rpm": 0
+  },
+  "before_svon": {
+    "status": 4,
+    "alarm": 0,
+    "target_rpm": 0,
+    "speed_rpm": 0
+  },
+  "after_svon": {
+    "status": 7,
+    "alarm": 0,
+    "target_rpm": 0,
+    "speed_rpm": 0
+  },
+  "while_jog": {
+    "status": 2,
+    "alarm": 0,
+    "target_rpm": 60,
+    "speed_rpm": 59
+  },
+  "after_fd": [
+    {
+      "status": 2,
+      "alarm": 0,
+      "target_rpm": 60,
+      "speed_rpm": 59
+    },
+    {
+      "status": 2,
+      "alarm": 0,
+      "target_rpm": 60,
+      "speed_rpm": 59
+    },
+    {
+      "status": 2,
+      "alarm": 0,
+      "target_rpm": 60,
+      "speed_rpm": 59
+    },
+    {
+      "status": 2,
+      "alarm": 0,
+      "target_rpm": 60,
+      "speed_rpm": 60
+    }
+  ],
+  "fd_stops_jog": false,
+  "stops": [
+    [
+      0,
+      {
+        "status": 4,
+        "alarm": 0,
+        "target_rpm": 0,
+        "speed_rpm": 0
+      }
+    ]
+  ],
+  "result": "completed"
+}

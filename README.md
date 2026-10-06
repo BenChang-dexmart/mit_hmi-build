@@ -33,6 +33,33 @@ with Controller.socketcan("can0") as bus:
     print(m.identity, m.read_param("07-23", "ram"))
 ```
 
+### MIT 控制（PJI106 實機，2026-10-06）
+
+```python
+import time
+
+with Controller.socketcan("can0") as bus:
+    m = bus.add_motor(6, "PJI106")        # 01-11 = 6（出廠 EEP）
+    m.prepare()                            # 範圍固定 12.5 rad / 65 rad/s / 18 Nm
+    m.enable()
+    state = m.wait_state(0.3)
+    p0 = state.pos
+    for _ in range(300):                   # 200 Hz，每圈都要送，否則 0.1 s 後看門狗送 FD
+        m.send_mit(pos=p0 + 0.5, vel=0.0, kp=20.0, kd=1.0, tau=0.0)
+        state = m.wait_state(0.01, after_seq=state.seq)   # 這一幀的回覆
+        time.sleep(0.004)
+    m.disable()
+```
+
+實機量到的行為（`docs/ACCEPTANCE.md` 第五、六輪）：
+
+- 位置（kp 20、kd 1、0.5 rad 步階）：1.5 s 內誤差 ≤ 0.012 rad，超越量 ≤ 0.019 rad。速度（kp 0、kd 1）與力矩前饋（tau ±1 Nm）方向正確；只用 kd 追速度時，摩擦會留下約 20% 的穩態誤差。
+- MIT 的 pos／vel 是輸出軸側；監控 Data05 與 Multi-Drive JG 的 rpm 是馬達側，比值約 9。
+- 每送一幀都會回一幀，延遲中位數約 1 ms（最大 2.5 ms）；200／500 Hz 無掉幀。Python 迴圈約 850 Hz 就到頂。
+- 回饋 tau 有約 +0.3 Nm 的量測偏移（停用時也有）。
+- MIT 在 NMT pre-op 與 Stopped 下都可用；Stopped 下 SDO 不回，`prepare()` 要在 operational 或 pre-op 下做。
+- FD 停不了 Multi-Drive 下令的運轉，只有 MIT 模式下的 FD 是停機手段。
+
 ### 看門狗（預設開啟）
 
 `enable()` 之後，超過 0.1 秒沒有呼叫 `send_mit`，SDK 會自動送 FD（Exit Motor Mode）；送失敗會重試到送出為止。之後 `send_mit` 會被拒絕，直到再呼叫 `enable()`，或 `disable()` 成功送出 FD（`disable()` 送失敗時看門狗保持 arm）。`send_mit` 送失敗不算餵狗。寫參數、`prepare()`、`read_pdo()` 期間 `send_mit` 會等待，SDO 逾時可能觸發看門狗：控制迴圈執行時不要在其他執行緒做這些事。控制迴圈較慢時用 `add_motor(node, model, watchdog=0.5)` 調整，或 `watchdog=None` 關閉；之後用 `set_watchdog(0.1)` 再打開時，若馬達已 enable 或送過 MIT，會立即開始計時。驅動器自己的通訊逾時預設關閉，而且會被 SDO 流量重置（見下文），所以不要只靠它。

@@ -1,0 +1,42 @@
+{
+  "step": "mit-rate",
+  "node": 6,
+  "started": "2026-10-06T10:16:41",
+  "identity": {
+    "device_name": "01-OMS2C-N015RE",
+    "hardware_version": "02",
+    "firmware_version": "OMS2MD1V100b 2026070210T11"
+  },
+  "rates": {
+    "200": {
+      "sent": 400,
+      "achieved_hz": 200.0,
+      "replies": 400,
+      "errors": 0,
+      "latency_ms_median": 0.913,
+      "latency_ms_p99": 1.332,
+      "latency_ms_max": 2.538
+    },
+    "500": {
+      "sent": 1000,
+      "achieved_hz": 500.0,
+      "replies": 1000,
+      "errors": 0,
+      "latency_ms_median": 1.061,
+      "latency_ms_p99": 1.408,
+      "latency_ms_max": 1.748
+    },
+    "1000": {
+      "sent": 1692,
+      "achieved_hz": 845.8,
+      "replies": 1692,
+      "errors": 0,
+      "latency_ms_median": 0.98,
+      "latency_ms_p99": 1.345,
+      "latency_ms_max": 2.327
+    }
+  },
+  "status_after_disable": 6,
+  "dropped_frames": 0,
+  "result": "completed"
+}

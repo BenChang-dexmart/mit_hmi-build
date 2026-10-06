@@ -1,0 +1,1294 @@
+"""Pages laid out like A_HMI V3.00: 參數 (§3), 監視資料 (§4), 診斷 (§5), plus the MIT and Net IO tool windows."""
+
+import re
+import tkinter as tk
+from datetime import datetime
+from tkinter import filedialog, messagebox, ttk
+
+from dexmart.snapshot import Snapshot, load_pelb, save_pelb
+
+from . import theme
+from .i18n import T
+from .worker import MitStreamer
+
+_PID = re.compile(r"\d\d-\d\d")
+
+
+def _stripe(tree):
+    """Zebra rows; section rows keep their own colour."""
+    n = 0
+    for iid in tree.get_children():
+        tags = [t for t in tree.item(iid, "tags") if t != "odd"]
+        if "section" in tags:
+            n = 0
+        else:
+            if n % 2:
+                tags.append("odd")
+            n += 1
+        tree.item(iid, tags=tags)
+
+
+class Page(ttk.Frame):
+    def __init__(self, master, app):
+        super().__init__(master, padding=(2, 4, 2, 2))
+        self.app = app
+        self.motor = None
+
+    def on_connected(self, motor):
+        self.motor = motor
+
+    def on_disconnected(self):
+        self.motor = None
+
+    def shown(self) -> bool:
+        return str(self.app.notebook.select()) == str(self)
+
+
+def _group_title(motor, group: int) -> str:
+    return (motor.driver.groups.get(group) if motor and motor.driver else None) or f"P{group}"
+
+
+def _desc_box(parent):
+    label = ttk.Label(
+        parent, text=T("說明"), style="Desc.TLabel", anchor="nw", justify="left", wraplength=900
+    )
+    label.bind("<Configure>", lambda e: label.configure(wraplength=max(200, e.width - 16)))
+    return label
+
+
+# --------------------------------------------------------------------------- 小算盤 (A_HMI §3.2)
+class CalcDialog(tk.Toplevel):
+    """Keypad dialog. 數值 writes EEP, Ram writes RAM; 預設值／最大值／最小值 are shown, not writable."""
+
+    def __init__(self, app, pid: str, values: dict, on_written=None):
+        super().__init__(app)
+        m = app.motor
+        entry = m.catalog[pid]
+        self.app, self.pid, self.entry, self.on_written = app, pid, entry, on_written
+        self.title(f"{pid}: {entry.name}")
+        self.resizable(False, False)
+        self.configure(background=theme.BG)
+        outer = ttk.Frame(self, padding=12)
+        outer.pack()
+        self.target = tk.StringVar(value="eep")
+        left = ttk.LabelFrame(outer, text=T("寫入對象"), padding=8)
+        left.grid(row=0, column=0, sticky="ns", padx=(0, 12))
+        for r, (key, label, writable) in enumerate(
+            (
+                ("eep", T("數值"), True),
+                ("default", T("預設值"), False),
+                ("max", T("最大值"), False),
+                ("min", T("最小值"), False),
+                ("ram", "Ram", True),
+            )
+        ):
+            ttk.Radiobutton(
+                left, text=label, variable=self.target, value=key, state="normal" if writable else "disabled"
+            ).grid(row=r, column=0, sticky="w", pady=5)
+            ttk.Label(left, text=str(values.get(key, "—")), width=8, anchor="e").grid(
+                row=r, column=1, sticky="e"
+            )
+        right = ttk.Frame(outer)
+        right.grid(row=0, column=1)
+        self.display = tk.StringVar(value="")
+        disp = tk.Entry(
+            right,
+            textvariable=self.display,
+            font=(app.fonts["mono"], 18),
+            justify="right",
+            width=12,
+            relief="solid",
+            bd=1,
+            highlightthickness=0,
+        )
+        disp.grid(row=0, column=0, columnspan=4, sticky="ew", pady=(0, 4), ipady=4)
+        disp.focus_set()
+        ttk.Label(
+            right, text=T("範圍 {lo} ~ {hi}", lo=entry.raw_min, hi=entry.raw_max), style="Muted.TLabel"
+        ).grid(row=1, column=0, columnspan=4, sticky="w", pady=(0, 6))
+        keys = [
+            ("-", 2, 0),
+            ("C", 2, 1),
+            ("Back", 2, 2),
+            ("7", 3, 0),
+            ("8", 3, 1),
+            ("9", 3, 2),
+            ("4", 4, 0),
+            ("5", 4, 1),
+            ("6", 4, 2),
+            ("1", 5, 0),
+            ("2", 5, 1),
+            ("3", 5, 2),
+        ]
+        style = dict(
+            width=5,
+            height=2,
+            relief="flat",
+            bg=theme.PANEL,
+            activebackground="#eaeef2",
+            bd=0,
+            highlightthickness=1,
+            highlightbackground=theme.BORDER,
+        )
+        for text, r, c in keys:
+            tk.Button(right, text=text, command=lambda t=text: self._key(t), **style).grid(
+                row=r, column=c, padx=2, pady=2
+            )
+        tk.Button(right, text="0", command=lambda: self._key("0"), **{**style, "width": 11}).grid(
+            row=6, column=0, columnspan=2, sticky="ew", padx=2, pady=2
+        )
+        tk.Button(
+            right,
+            text="OK",
+            command=self._ok,
+            width=7,
+            relief="flat",
+            bg=theme.ACCENT,
+            fg="#ffffff",
+            activebackground="#0550ae",
+            activeforeground="#ffffff",
+            font=("TkHeadingFont",),
+        ).grid(row=2, column=3, rowspan=5, sticky="ns", padx=(6, 2), pady=2)
+        if entry.enum:
+            ttk.Label(
+                outer,
+                text="  ".join(f"{k} = {v}" for k, v in entry.enum.items()),
+                wraplength=460,
+                style="Muted.TLabel",
+            ).grid(row=1, column=0, columnspan=2, pady=(10, 0), sticky="w")
+        self.bind("<Return>", lambda _e: self._ok())
+        self.bind("<Escape>", lambda _e: self.destroy())
+        theme.center(self, app)
+        theme.modal(self, app)
+
+    def _key(self, text):
+        value = self.display.get()
+        if text == "C":
+            value = ""
+        elif text == "Back":
+            value = value[:-1]
+        elif text == "-":
+            value = value[1:] if value.startswith("-") else "-" + value
+        else:
+            value += text
+        self.display.set(value)
+
+    def _ok(self):
+        try:
+            raw = self.entry.check_raw(int(self.display.get()))
+        except Exception as exc:
+            messagebox.showerror(self.title(), str(exc), parent=self)
+            return
+        target, pid, m, entry = self.target.get(), self.pid, self.app.motor, self.entry
+        app, on_written = self.app, self.on_written
+        self.destroy()
+
+        def write():
+            m.write_raw(pid, raw, target, confirm=target == "eep")
+            return m.read_raw(pid, target)
+
+        def done(back):
+            if on_written:
+                on_written(pid, target, back)
+            if entry.apply == "C":
+                app.note(T("{pid} 已寫入 {v}：生效方式 C，請按 C (Configure)", pid=pid, v=back))
+            else:
+                app.note(T("{pid} 已寫入 {v}", pid=pid, v=back), theme.OK)
+
+        app.run(write, done, T("寫入 {pid}", pid=pid))
+
+
+# --------------------------------------------------------------------------- 參數 (A_HMI §3)
+class ParamsPage(Page):
+    def __init__(self, master, app):
+        super().__init__(master, app)
+        self.tree = theme.table(
+            self,
+            [
+                ("addr", T("位址"), 70, False),
+                ("id", "ID", 64, False),
+                ("name", T("參數"), 340, True),
+                ("eep", T("數值"), 80, False),
+                ("default", T("預設值"), 80, False),
+                ("max", T("最大值"), 80, False),
+                ("min", T("最小值"), 80, False),
+                ("ram", "Ram", 80, False),
+            ],
+        )
+        self.desc = _desc_box(self)
+        self.desc.pack(side="bottom", fill="x", pady=(4, 0))
+        self.tree.frame.pack(side="top", fill="both", expand=True)
+        self.tree.bind("<<TreeviewSelect>>", self._show_desc)
+        self.tree.bind("<Double-1>", self._edit)
+        self.hold = tk.BooleanVar(value=False)
+        self.interval = tk.DoubleVar(value=2.0)
+        self.values: dict[str, dict[str, int]] = {}
+        self._job = None
+        self._pending = False
+
+    def on_connected(self, motor):
+        super().on_connected(motor)
+        self.values = {}
+        self._fill()
+        m = motor
+
+        def read_constants():  # the drive's own default/max/min tables do not change
+            return {t: m.read_all(t).values for t in ("default", "max", "min")}
+
+        def done(values):
+            if isinstance(values, BaseException) or self.motor is not m:
+                return
+            self.values.update(values)
+            self._update_cells(("default", "max", "min"))
+
+        if m.catalog is not None:
+            self.app.worker.submit(read_constants, done, done)
+        self.read_all()
+        if self._job is None:
+            self._job = self.after(1000, self._tick)
+
+    def on_disconnected(self):
+        if self._job is not None:
+            self.after_cancel(self._job)
+            self._job = None
+        super().on_disconnected()
+        self.tree.delete(*self.tree.get_children())
+
+    def _fill(self):
+        self.tree.delete(*self.tree.get_children())
+        m = self.motor
+        if m is None or m.catalog is None:
+            return
+        group = None
+        for pid, e in sorted(m.catalog.items()):
+            g = int(pid[:2])
+            if g != group:
+                group = g
+                self.tree.insert(
+                    "", "end", iid=f"g{g}", values=("", "", _group_title(m, g)), tags=("section",)
+                )
+            self.tree.insert(
+                "", "end", iid=pid, values=(f"{e.eep_modbus:04X}h", f"{pid}:", e.name, "", "", "", "", "")
+            )
+        _stripe(self.tree)
+        self._update_cells(("eep", "ram", "default", "max", "min"))
+
+    def _update_cells(self, columns):
+        for col in columns:
+            for pid, v in self.values.get(col, {}).items():
+                if self.tree.exists(pid):
+                    self.tree.set(pid, col, v)
+
+    def _show_desc(self, _event=None):
+        sel = self.tree.selection()
+        if not sel or self.motor is None or sel[0] not in (self.motor.catalog or {}):
+            return
+        e = self.motor.catalog[sel[0]]
+        text = f"{sel[0]}  {e.name}\n{e.description}"
+        if e.apply:
+            text += "　" + T("（生效方式 {a}）", a=e.apply)
+        self.desc.configure(text=text)
+
+    def _edit(self, _event=None):
+        sel = self.tree.selection()
+        if not sel or self.app.require_motor() is None or sel[0] not in (self.motor.catalog or {}):
+            return
+        self.edit(sel[0])
+
+    def edit(self, pid: str):
+        vals = {k: self.values.get(k, {}).get(pid) for k in ("eep", "default", "max", "min", "ram")}
+        CalcDialog(self.app, pid, vals, self._written)
+
+    def _written(self, pid, target, back):
+        self.values.setdefault(target, {})[pid] = back
+        if self.tree.exists(pid):
+            self.tree.set(pid, target, back)
+
+    def _tick(self):
+        """RAM and EEP are re-read continuously while this page is shown (576 SDO reads, ~0.6 s per pass)."""
+        if self.motor is None:
+            self._job = None
+            return
+        if not self.hold.get() and self.shown():
+            self.read_all()
+        try:
+            interval = max(1.0, float(self.interval.get()))
+        except (tk.TclError, ValueError):
+            interval = 2.0
+        self._job = self.after(int(interval * 1000), self._tick)
+
+    def read_all(self):
+        m = self.motor
+        if m is None or m.catalog is None or self._pending:
+            return
+        self._pending = True
+
+        def read():
+            return {t: m.read_all(t).values for t in ("ram", "eep")}
+
+        def done(values):
+            self._pending = False
+            if isinstance(values, BaseException) or self.motor is not m:
+                return  # shown in the status bar; the next pass retries
+            self.values.update(values)
+            self._update_cells(("ram", "eep"))
+
+        self.app.worker.submit(read, done, done)
+
+    # 檔案 menu (A_HMI §3.3, §3.4)
+    def save_file(self):
+        m = self.app.require_motor()
+        if m is None:
+            return
+        path = filedialog.asksaveasfilename(
+            title=T("參數另存為"),
+            defaultextension=".PELB",
+            filetypes=[(T("A_HMI 參數檔"), "*.PELB"), (T("JSON 快照"), "*.json")],
+        )
+        if not path:
+            return
+
+        def save():
+            if path.lower().endswith(".json"):
+                m.read_all("eep").save_json(path)
+            else:
+                save_pelb(path, m.read_pelb_columns())
+            return path
+
+        self.app.note(T("讀取參數中，請稍候…"), theme.MUTED)
+        self.app.run(
+            save, lambda p: messagebox.showinfo(T("參數另存為"), T("完成\n{p}", p=p)), T("參數另存為")
+        )
+
+    def open_file(self):
+        path = filedialog.askopenfilename(
+            title=T("開啟檔案"),
+            filetypes=[
+                (T("A_HMI 參數檔"), "*.PELB *.PEL2 *.PEL"),
+                (T("JSON 快照"), "*.json"),
+                (T("全部"), "*.*"),
+            ],
+        )
+        if not path:
+            return
+        try:
+            columns = {"eep": Snapshot.load_json(path)} if path.lower().endswith(".json") else load_pelb(path)
+        except Exception as exc:
+            messagebox.showerror(T("開啟檔案"), str(exc))
+            return
+        FileWindow(self.app, path, columns)
+
+
+class FileWindow(tk.Toplevel):
+    """An opened parameter file (A_HMI §3.4): write one row, compare with the drive, write all to the drive."""
+
+    def __init__(self, app, path, columns: dict[str, Snapshot]):
+        super().__init__(app)
+        self.app = app
+        self.columns = columns
+        self.title(path)
+        self.geometry("980x600")
+        self.configure(background=theme.BG)
+        status = ttk.Frame(self, style="Status.TFrame", padding=(8, 3))
+        status.pack(side="bottom", fill="x")
+        self.status = ttk.Label(status, text="", style="Status.TLabel")
+        self.status.pack(side="left")
+        body = ttk.Frame(self, padding=6)
+        body.pack(fill="both", expand=True)
+        side = ttk.Frame(body, padding=(10, 0, 0, 0))
+        side.pack(side="right", fill="y")
+        ttk.Label(side, text=T("雙擊一列：只寫入該參數"), style="Muted.TLabel", wraplength=150).pack(
+            anchor="w"
+        )
+        ttk.Button(side, text=T("寫入驅動器"), command=self.write_all).pack(side="bottom", fill="x", pady=4)
+        ttk.Button(side, text=T("跟驅動器參數比較"), command=self.compare).pack(
+            side="bottom", fill="x", pady=4
+        )
+        self.tree = theme.table(
+            body,
+            [
+                ("addr", "Address", 70, False),
+                ("id", "ID", 64, False),
+                ("name", "Parameter", 300, True),
+                ("eep", "Value", 80, False),
+                ("default", "Def", 80, False),
+                ("max", "Max", 80, False),
+                ("min", "Min", 80, False),
+                ("ram", "Ram", 80, False),
+            ],
+        )
+        self.tree.frame.pack(side="left", fill="both", expand=True)
+        self.tree.bind("<Double-1>", self._write_one)
+        self._fill()
+
+    def _fill(self, diff: set | None = None):
+        diff = diff or set()
+        self.tree.delete(*self.tree.get_children())
+        m = self.app.motor
+        catalog = (m.catalog if m else None) or {}
+        pids = sorted(set().union(*(snap.values for snap in self.columns.values())))
+        group = None
+        for pid in pids:
+            g = int(pid[:2])
+            if g != group:
+                group = g
+                self.tree.insert(
+                    "", "end", iid=f"g{g}", values=("", "", _group_title(m, g)), tags=("section",)
+                )
+            e = catalog.get(pid)
+            row = [f"{e.eep_modbus:04X}h" if e else "", f"{pid}:", e.name if e else ""]
+            row += [
+                self.columns[c].values.get(pid, "") if c in self.columns else ""
+                for c in ("eep", "default", "max", "min", "ram")
+            ]
+            self.tree.insert("", "end", iid=pid, values=row)
+        _stripe(self.tree)
+        for pid in diff:
+            if self.tree.exists(pid):
+                self.tree.item(pid, tags=("diff",))
+
+    def _write_one(self, _event):
+        sel = self.tree.selection()
+        m = self.app.require_motor()
+        if not sel or m is None or not _PID.fullmatch(sel[0]) or "eep" not in self.columns:
+            return
+        pid = sel[0]
+        raw = self.columns["eep"].values.get(pid)
+        if raw is None or not 1 <= int(pid[:2]) <= 9:
+            return
+        if not messagebox.askyesno(T("寫入 {pid}: 數值", pid=pid), T("確定要寫入 {v} ?", v=raw), parent=self):
+            return
+        self.app.run(
+            lambda: m.write_raw(pid, raw, "eep", confirm=True),
+            lambda _r: self.status.configure(text=T("{pid} 已寫入 {v}", pid=pid, v=raw)),
+            T("寫入 {pid}", pid=pid),
+        )
+
+    def compare(self):
+        m = self.app.require_motor()
+        if m is None:
+            return
+        self.status.configure(text=T("進行中，請耐心等待…"))
+
+        def read():
+            return {t: m.read_all(t) for t in ("eep", "ram") if t in self.columns}
+
+        def done(drive):
+            diff = set()
+            for target, snap in drive.items():
+                diff |= {pid for pid, _a, _b in snap.diff(self.columns[target]) if 1 <= int(pid[:2]) <= 9}
+            self._fill(diff)
+            self.status.configure(text=T("完成"))
+            messagebox.showinfo(T("完成"), T("總共有 {n} 處不一樣", n=len(diff)), parent=self)
+
+        self.app.run(read, done, T("跟驅動器參數比較"))
+
+    def write_all(self):
+        m = self.app.require_motor()
+        if m is None or "eep" not in self.columns:
+            return
+        if not messagebox.askyesno(T("將參數檔寫入驅動器"), T("確定要執行?"), parent=self):
+            return
+        values = self.columns["eep"].writable_values()
+        self.status.configure(text=T("進行中，請耐心等待…"))
+
+        def done(results):
+            failed = [f"{r.id}: {r.error}" for r in results if r.status == "failed"]
+            self.status.configure(text=T("完成"))
+            if failed:
+                messagebox.showerror(T("寫入驅動器"), "\n".join(failed), parent=self)
+            else:
+                messagebox.showinfo(T("提示資訊"), T("完成!\n驅動器需要重新上電才會生效"), parent=self)
+
+        self.app.run(lambda: m.write_many(values, "eep", confirm=True), done, T("寫入驅動器"))
+
+
+# --------------------------------------------------------------------------- 監視資料 (A_HMI §4)
+class MonitorPage(Page):
+    def __init__(self, master, app):
+        super().__init__(master, app)
+        side = ttk.Frame(self, padding=(10, 0, 4, 0))
+        side.pack(side="right", fill="y")
+        box = ttk.LabelFrame(side, text=T("監視項目"), padding=10)
+        box.pack(fill="x")
+        self.kind = tk.StringVar(value="monitor")
+        self.page = tk.StringVar(value="Page0")
+        self.history = tk.StringVar(value="Alarm")
+        self.page_box = ttk.Combobox(
+            box, textvariable=self.page, values=["Page0"], state="readonly", width=11
+        )
+        self.user_box = ttk.Combobox(box, values=["User"], state="readonly", width=11)
+        self.user_box.set("User")
+        self.hist_box = ttk.Combobox(
+            box,
+            textvariable=self.history,
+            values=["Alarm", "COM_Error", "Warning"],
+            state="readonly",
+            width=11,
+        )
+        for r, (label, value, widget) in enumerate(
+            (
+                ("Dynamic", "dynamic", self.page_box),
+                ("Monitor", "monitor", self.user_box),
+                (T("歷史紀錄"), "history", self.hist_box),
+            )
+        ):
+            ttk.Radiobutton(
+                box, text=label, variable=self.kind, value=value, command=self._source_changed
+            ).grid(row=r, column=0, sticky="w", pady=5)
+            widget.grid(row=r, column=1, padx=(8, 0))
+            widget.bind(
+                "<<ComboboxSelected>>", lambda _e, v=value: (self.kind.set(v), self._source_changed())
+            )
+        self.hold = tk.BooleanVar(value=False)
+        ttk.Checkbutton(box, text=T("暫停更新"), variable=self.hold).grid(
+            row=3, column=0, columnspan=2, sticky="w", pady=(10, 0)
+        )
+        ttk.Label(side, text=T("雙擊項目可開圖表"), style="Muted.TLabel").pack(anchor="w", pady=(10, 0))
+        self.interval = tk.IntVar(value=500)
+        logger = ttk.LabelFrame(side, text=T("數據紀錄器"), padding=10)
+        logger.pack(side="bottom", fill="x", pady=(0, 4))
+        self.log_btn = ttk.Button(logger, text=T("開始"), command=self.toggle_logger)
+        self.log_btn.pack(ipady=8, fill="x")
+        self.log_info = ttk.Label(logger, text="", style="Muted.TLabel", wraplength=170)
+        self.log_info.pack(anchor="w", pady=(6, 0))
+        self.tree = theme.table(
+            self,
+            [
+                ("addr", T("位址"), 70, False),
+                ("key", T("代碼"), 70, False),
+                ("name", T("項目"), 220, False),
+                ("value", T("數值"), 90, False),
+                ("desc", T("說明"), 520, True),
+            ],
+        )
+        self.tree.frame.pack(side="left", fill="both", expand=True)
+        self.tree.bind("<Double-1>", self._open_chart)
+        self.readings: dict = {}
+        self.items: dict = {}
+        self.charts: dict = {}
+        self._log_file = None
+        self._log_rows = 0
+        self._job = None
+        self._pending = False
+        self._backoff = 0
+        self._dynamic_ok = False
+
+    def on_connected(self, motor):
+        super().on_connected(motor)
+        pages = sorted(p for p in (motor.driver.dynamic if motor.driver else {}) if p <= 3)
+        self.page_box.configure(values=[f"Page{p}" for p in pages])
+        self.kind.set("monitor")
+        self._source_changed()
+        self._backoff = 0
+        if self._job is None:
+            self._tick()
+
+    def on_disconnected(self):
+        if self._job is not None:
+            self.after_cancel(self._job)
+            self._job = None
+        self._stop_logger()
+        for chart in list(self.charts.values()):
+            chart._close()
+        super().on_disconnected()
+
+    def _source_changed(self):
+        self._stop_logger()  # columns would shift
+        if self.kind.get() == "dynamic" and not self._dynamic_ok:
+            if self.app.confirm("Dynamic", T("讀 Dynamic 頁會寫 RAM 09-17（選頁）。繼續？")):
+                self._dynamic_ok = True
+            else:
+                self.kind.set("monitor")
+        self.tree.delete(*self.tree.get_children())
+        driver = self.motor.driver if self.motor else None
+        items = []
+        if driver is not None:
+            kind = self.kind.get()
+            if kind == "monitor":
+                items = driver.monitor_user
+            elif kind == "dynamic":
+                items = driver.dynamic.get(int(self.page.get()[4:] or 0), [])
+            elif self.history.get() == "Alarm":
+                items = driver.alarm_history
+            elif self.history.get() == "COM_Error":
+                items = driver.com_error_history
+        self.items = {i.key: i for i in items}
+
+    def _reader(self):
+        m, kind = self.motor, self.kind.get()
+        if kind == "monitor":
+            return m.read_monitor
+        if kind == "dynamic":
+            page = int(self.page.get()[4:] or 0)
+            return lambda: m.read_dynamic(page)
+        hist = self.history.get()
+        if hist == "Alarm":
+            return m.read_alarm_history
+        if hist == "COM_Error":
+            return m.read_com_error_history
+        return lambda: {f"W{i + 1:02d}": v for i, v in enumerate(m.read_warning_history_raw())}
+
+    def refresh(self):
+        if self.motor is None or self._pending:
+            return
+        reader = self._reader()
+        self._pending = True
+        m = self.motor
+
+        def done(result):
+            self._pending = False
+            if self.motor is not m:
+                return  # disconnected or rebuilt meanwhile
+            if isinstance(result, BaseException):
+                self._backoff = min(self._backoff + 1, 5)  # keep trying, slower, until the link answers
+                return
+            self._backoff = 0
+            self.readings = result
+            self._show(result)
+
+        self.app.worker.submit(reader, done, done)
+
+    def _show(self, readings):
+        new = False
+        for key, r in readings.items():
+            item = self.items.get(key)
+            addr = f"{item.modbus:04X}h" if item else ""
+            row = (
+                (addr, key, "", r, "") if isinstance(r, int) else (addr, key, r.name, r.value, r.description)
+            )
+            if self.tree.exists(key):
+                self.tree.item(key, values=row)
+            else:
+                self.tree.insert("", "end", iid=key, values=row)
+                new = True
+        if new:
+            _stripe(self.tree)
+        for key, chart in list(self.charts.items()):
+            r = readings.get(key)
+            if r is not None:
+                chart.add(r if isinstance(r, int) else r.value)
+        if self._log_file is not None:  # A_HMI §4.6: sample time, then Data01..DataN, tab-separated text
+            now = datetime.now()
+            row = [f"{now:%Y/%m/%d}", f"{now:%H:%M:%S}.{now.microsecond // 1000:03d}"]
+            row += [str(r if isinstance(r, int) else r.value) for r in readings.values()]
+            self._log_file.write("\t".join(row) + "\n")
+            self._log_rows += 1
+            self.log_info.configure(text=T("已紀錄 {n} 筆", n=self._log_rows))
+
+    def _tick(self):
+        """Runs from connect to disconnect. SDO polling also resets the drive's 05-23 CAN timeout."""
+        if self.motor is None:
+            self._job = None
+            return
+        if not self.hold.get():
+            self.refresh()
+        try:
+            interval = max(100, int(self.interval.get()))
+        except (tk.TclError, ValueError):
+            interval = 500
+        self._job = self.after(interval * (1 + self._backoff * 3), self._tick)
+
+    def clear_history(self):
+        m = self.app.require_motor()
+        if m and self.app.confirm(
+            T("清除歷史紀錄"), T("清除 Alarm、COM_Error 與 1003h 錯誤歷史？無法復原。")
+        ):
+            self.app.run(
+                lambda: (
+                    m.clear_alarm_history(confirm=True),
+                    m.clear_com_error_history(confirm=True),
+                    m.clear_error_history(confirm=True),
+                ),
+                lambda _r: self.app.note(T("歷史紀錄已清除"), theme.OK),
+                T("清除歷史紀錄"),
+            )
+
+    def _open_chart(self, _event):
+        sel = self.tree.selection()
+        if not sel:
+            return
+        key = sel[0]
+        if key in self.charts:
+            self.charts[key].lift()
+            return
+        name = self.tree.set(key, "name") or key
+        self.charts[key] = ChartWindow(self, key, f"{key}  {name}")
+
+    # 數據紀錄器 (A_HMI §4.6)
+    def toggle_logger(self):
+        if self._log_file is not None:
+            self._stop_logger()
+            return
+        path = filedialog.asksaveasfilename(
+            title=T("數據紀錄器"), defaultextension=".txt", filetypes=[("DataLogger", "*.txt")]
+        )
+        if not path:
+            return
+        self._log_file = open(path, "w", encoding="utf-8")
+        self._log_rows = 0
+        self.log_btn.configure(text=T("結束"))
+        self.log_info.configure(text=T("紀錄中…"))
+        self.hold.set(False)
+
+    def _stop_logger(self):
+        if self._log_file is not None:
+            self._log_file.close()
+            self.log_info.configure(text=T("已停止，共 {n} 筆", n=self._log_rows))
+        self._log_file = None
+        self.log_btn.configure(text=T("開始"))
+
+
+class ChartWindow(tk.Toplevel):
+    """A_HMI §4.5: one item against sample count; 從原點, 暫停／繼續, 存圖, 清除."""
+
+    def __init__(self, page, key, name):
+        super().__init__(page)
+        self.page, self.key = page, key
+        self.title(name)
+        self.geometry("680x440")
+        self.configure(background=theme.BG)
+        self.data: list[float] = []
+        self.paused = False
+        self.origin = tk.BooleanVar(value=False)
+        side = ttk.Frame(self, padding=10)
+        side.pack(side="right", fill="y")
+        tk.Label(side, text="— data", fg=theme.ACCENT, bg=theme.BG).pack(anchor="w")
+        ttk.Checkbutton(side, text=T("從原點"), variable=self.origin, command=self._draw).pack(
+            anchor="w", pady=6
+        )
+        self.pause_btn = ttk.Button(side, text=T("暫停"), command=self._toggle)
+        self.pause_btn.pack(fill="x", pady=4)
+        self.value = ttk.Label(side, text="", font=(page.app.fonts["mono"], 14))
+        self.value.pack(anchor="w", pady=10)
+        ttk.Button(side, text=T("清除"), command=self._clear).pack(side="bottom", fill="x", pady=4)
+        ttk.Button(side, text=T("存圖"), command=self._save).pack(side="bottom", fill="x", pady=4)
+        self.canvas = tk.Canvas(self, background="white", highlightthickness=0)
+        self.canvas.pack(side="left", fill="both", expand=True, padx=(10, 0), pady=10)
+        self.canvas.bind("<Configure>", lambda _e: self._draw())
+        self.protocol("WM_DELETE_WINDOW", self._close)
+
+    def add(self, value):
+        if self.paused:
+            return
+        self.data.append(value)
+        del self.data[:-500]
+        self.value.configure(text=str(value))
+        self._draw()
+
+    def _toggle(self):
+        self.paused = not self.paused
+        self.pause_btn.configure(text=T("繼續") if self.paused else T("暫停"))
+
+    def _clear(self):
+        self.data = []
+        self._draw()
+
+    def _save(self):
+        path = filedialog.asksaveasfilename(
+            parent=self, title=T("存圖"), defaultextension=".ps", filetypes=[("PostScript", "*.ps")]
+        )
+        if path:
+            self.canvas.postscript(file=path, colormode="color")
+
+    def _close(self):
+        self.page.charts.pop(self.key, None)
+        self.destroy()
+
+    def _draw(self):
+        c = self.canvas
+        c.delete("all")
+        w, h = max(c.winfo_width(), 100), max(c.winfo_height(), 100)
+        left, right, top, bottom = 60, 12, 10, 26
+        values = self.data or [0]
+        lo, hi = min(values), max(values)
+        if self.origin.get():
+            lo, hi = min(0, lo), max(0, hi)
+        if hi == lo:
+            hi, lo = hi + 1, lo - 1
+        span = hi - lo
+        lo, hi = lo - span * 0.05, hi + span * 0.05
+        n = max(len(self.data), 2)
+        for i in range(6):
+            y = top + (h - top - bottom) * i / 5
+            c.create_line(left, y, w - right, y, fill="#eaeef2")
+            c.create_text(left - 6, y, anchor="e", text=f"{hi - (hi - lo) * i / 5:.6g}", fill=theme.MUTED)
+        for i in range(5):
+            x = left + (w - left - right) * i / 4
+            c.create_line(x, top, x, h - bottom, fill="#eaeef2")
+            c.create_text(x, h - bottom + 13, text=str(int((n - 1) * i / 4)), fill=theme.MUTED)
+        c.create_rectangle(left, top, w - right, h - bottom, outline=theme.BORDER)
+        if len(self.data) >= 2:
+            pts = []
+            for i, v in enumerate(self.data):
+                pts += [
+                    left + (w - left - right) * i / (n - 1),
+                    top + (h - top - bottom) * (hi - v) / (hi - lo),
+                ]
+            c.create_line(*pts, fill=theme.ACCENT, width=2)
+
+
+# --------------------------------------------------------------------------- 診斷 (A_HMI §5)
+class DiagnosisPage(Page):
+    def __init__(self, master, app):
+        super().__init__(master, app)
+        self.desc = _desc_box(self)
+        self.desc.pack(side="bottom", fill="x", pady=(4, 0))
+        self.tree = theme.table(
+            self,
+            [
+                ("name", T("項目"), 230, False),
+                ("source", T("來源 / 參數"), 160, False),
+                ("value", T("狀態 / 數值 / 功能"), 240, False),
+                ("desc", T("說明"), 420, True),
+            ],
+        )
+        self.tree.frame.pack(fill="both", expand=True)
+        self.tree.bind("<Double-1>", self._edit)
+        self.tree.bind("<<TreeviewSelect>>", self._show_desc)
+        self.rows: dict = {}
+        self._job = None
+        self._pending = False
+
+    def on_connected(self, motor):
+        super().on_connected(motor)
+        self.tree.delete(*self.tree.get_children())
+        self.rows = {}
+        self.refresh()
+        if self._job is None:
+            self._job = self.after(1000, self._tick)
+
+    def on_disconnected(self):
+        if self._job is not None:
+            self.after_cancel(self._job)
+            self._job = None
+        super().on_disconnected()
+
+    def _tick(self):
+        if self.motor is None:
+            self._job = None
+            return
+        if self.shown():
+            self.refresh()
+        self._job = self.after(1000, self._tick)
+
+    def refresh(self):
+        m = self.motor
+        if m is None or self._pending:
+            return
+        self._pending = True
+
+        def done(rows):
+            self._pending = False
+            if isinstance(rows, BaseException) or self.motor is not m:
+                return
+            new = False
+            group = None
+            for r in rows:
+                if r.group != group:
+                    group = r.group
+                    if not self.tree.exists(f"g:{group}"):
+                        self.tree.insert(
+                            "", "end", iid=f"g:{group}", values=(group, "", "", ""), tags=("section",)
+                        )
+                value = "NA" if r.value is None else self._value_text(r)
+                row = (r.name, r.source, value, r.description)
+                if self.tree.exists(r.key):
+                    self.tree.item(r.key, values=row)
+                else:
+                    self.tree.insert("", "end", iid=r.key, values=row)
+                    new = True
+                self.rows[r.key] = r
+            if new:
+                _stripe(self.tree)
+                for key, r in self.rows.items():
+                    if _PID.search(r.source or ""):
+                        self.tree.item(key, tags=(*self.tree.item(key, "tags"), "link"))
+
+        self.app.worker.submit(m.read_diagnosis, done, done)
+
+    @staticmethod
+    def _value_text(r):
+        for part in (r.description or "").replace(";", ",").split(","):
+            k, _, v = part.strip().partition("=")
+            if k.strip().lstrip("-").isdigit() and int(k) == r.value and v:
+                return f"{r.value}: {v.strip()}"
+        return str(r.value)
+
+    def _show_desc(self, _event=None):
+        sel = self.tree.selection()
+        r = self.rows.get(sel[0]) if sel else None
+        if r is not None:
+            hint = "　" + T("（雙擊可修改此參數）") if _PID.search(r.source or "") else ""
+            self.desc.configure(text=f"{r.name}\n{r.description}{hint}")
+
+    def _edit(self, _event):
+        sel = self.tree.selection()
+        r = self.rows.get(sel[0]) if sel else None
+        match = _PID.search(r.source or "") if r else None
+        if match and self.motor and self.motor.catalog and match[0] in self.motor.catalog:
+            self.app.pages["params"].edit(match[0])
+
+
+# --------------------------------------------------------------------------- tool windows
+class ToolWindow(tk.Toplevel):
+    """A hidden window that lives as long as the app; show() raises it, closing only hides it."""
+
+    def __init__(self, app, title, page_cls, geometry):
+        super().__init__(app)
+        self.title(title)
+        self.geometry(geometry)
+        self.configure(background=theme.BG)
+        self.page = page_cls(self, app)
+        self.page.pack(fill="both", expand=True)
+        self.protocol("WM_DELETE_WINDOW", self._close)
+        self.withdraw()
+
+    def show(self):
+        self.deiconify()
+        self.lift()
+
+    def _close(self):
+        self.withdraw()
+
+    def on_connected(self, motor):
+        self.page.on_connected(motor)
+
+    def on_disconnected(self):
+        self.page.on_disconnected()
+
+
+class MitWindow(ToolWindow):
+    def __init__(self, app):
+        super().__init__(app, T("MIT 控制"), MitPage, "940x480")
+
+    def active(self) -> bool:
+        return self.page.active()
+
+    def stop_stream(self):
+        self.page.stop_stream()
+
+    @property
+    def _enabling(self):
+        return self.page._enabling
+
+    @_enabling.setter
+    def _enabling(self, value):
+        self.page._enabling = value
+
+    def _close(self):  # closing the MIT window stops it: no hidden window keeps a motor in motor mode
+        if self.page.active():
+            self.page.disable()
+        self.withdraw()
+
+
+class NetIoWindow(ToolWindow):
+    def __init__(self, app):
+        super().__init__(app, "Net IO", NetIoPage, "560x640")
+
+    def show(self):
+        super().show()
+        if self.page.motor is not None:
+            self.page.refresh()
+
+
+class ToolPage(ttk.Frame):
+    def __init__(self, master, app):
+        super().__init__(master, padding=12)
+        self.app = app
+        self.motor = None
+
+    def on_connected(self, motor):
+        self.motor = motor
+
+    def on_disconnected(self):
+        self.motor = None
+
+
+# --------------------------------------------------------------------------- MIT control
+class MitPage(ToolPage):
+    FIELDS = [
+        ("pos", "位置 rad", -12.0, 12.0, 0.0),
+        ("vel", "速度 rad/s", -1.75, 1.75, 0.0),
+        ("kp", "Kp", 0.0, 100.0, 0.0),
+        ("kd", "Kd", 0.0, 5.0, 0.0),
+        ("tau", "前饋力矩 Nm", -5.0, 5.0, 0.0),
+    ]
+
+    def __init__(self, master, app):
+        super().__init__(master, app)
+        top = ttk.Frame(self)
+        top.pack(fill="x")
+        ttk.Button(top, text="Enable (FC)", style="Accent.TButton", command=self.enable).pack(side="left")
+        ttk.Button(top, text="Disable (FD)", command=self.disable).pack(side="left", padx=6)
+        ttk.Button(top, text=T("目前位置當目標"), command=self.hold_here).pack(side="left")
+        ttk.Button(top, text="Set Zero…", command=self.set_zero).pack(side="left", padx=6)
+        ttk.Button(top, text="Prepare", command=self.prepare).pack(side="left")
+        right = ttk.Frame(top)
+        right.pack(side="right")
+        self.stream_btn = ttk.Button(right, text=T("開始連續送出"), command=self.toggle_stream)
+        self.stream_btn.pack(side="left")
+        ttk.Label(right, text="Hz").pack(side="left", padx=(8, 2))
+        self.rate = tk.IntVar(value=200)
+        ttk.Spinbox(right, from_=20, to=500, increment=10, textvariable=self.rate, width=5).pack(side="left")
+        ttk.Button(right, text=T("送一幀"), command=self.send_once).pack(side="left", padx=(8, 0))
+
+        grid = ttk.LabelFrame(self, text=T("目標（改動立即套用到連續送出）"), padding=10)
+        grid.pack(fill="x", pady=10)
+        self.vars = {}
+        for r, (key, label, lo, hi, init) in enumerate(self.FIELDS):
+            var = tk.DoubleVar(value=init)
+            self.vars[key] = var
+            ttk.Label(grid, text=T(label), width=14).grid(row=r, column=0, sticky="w", pady=3)
+            ttk.Label(grid, text=f"{lo:g}", style="Muted.TLabel").grid(row=r, column=1, sticky="e")
+            ttk.Scale(grid, from_=lo, to=hi, variable=var, command=lambda _v: self._push()).grid(
+                row=r, column=2, sticky="ew", padx=6
+            )
+            ttk.Label(grid, text=f"{hi:g}", style="Muted.TLabel").grid(row=r, column=3, sticky="w")
+            spin = ttk.Spinbox(
+                grid, from_=lo, to=hi, increment=0.01, textvariable=var, width=9, command=self._push
+            )
+            spin.grid(row=r, column=4, padx=(10, 0))
+            spin.bind("<Return>", lambda _e: self._push())
+        grid.columnconfigure(2, weight=1)
+
+        fb = ttk.LabelFrame(self, text=T("回饋"), padding=10)
+        fb.pack(fill="x")
+        self.fb_text = tk.StringVar(value="—")
+        ttk.Label(fb, textvariable=self.fb_text, font=(app.fonts["mono"], 11)).pack(anchor="w")
+        note = T(
+            "實機限制（PJI106，2026-10-06）：位置單位是輸出軸 rad，±12.5 rad 是硬限制（碰到會鎖住 error 6，"
+            "只能 Reset Drive）；速度上限約 1.75 rad/s；回饋力矩約有 +0.3 Nm 偏移。"
+            "看門狗 0.1 s：Enable 後自動連續送出；按停止連續送出，驅動器 0.1 s 後會被送 FD。"
+        )
+        ttk.Label(self, text=note, wraplength=880, foreground=theme.WARN).pack(anchor="w", pady=(10, 0))
+        self.streamer: MitStreamer | None = None
+        self._enabling = False
+        self.after(100, self._update_feedback)
+
+    def on_disconnected(self):
+        self.stop_stream()
+        super().on_disconnected()
+
+    def _target(self):
+        return tuple(float(self.vars[k].get()) for k, *_ in self.FIELDS)
+
+    def _push(self):
+        if self.streamer is not None:
+            self.streamer.set_target(*self._target())
+
+    def prepare(self):
+        m = self.app.require_motor()
+        if m:
+            self.app.run(
+                m.prepare,
+                lambda lim: self.fb_text.set(
+                    T("範圍 P ±{p}  V ±{v}  T ±{t}", p=lim.p_max, v=lim.v_max, t=lim.t_max)
+                ),
+                "Prepare",
+            )
+
+    def active(self) -> bool:
+        return self._enabling or (self.streamer is not None and self.streamer.running)
+
+    def enable(self):
+        """FC, then streaming starts at once on the worker thread (the 0.1 s watchdog would otherwise send FD
+        before a click could start it). The first target is the current position with the gains shown.
+        The streamer is registered here, on the Tk thread, so stop/e-stop always reach it; an e-stop while
+        this job waits or runs (app.stop_gen changes) cancels it."""
+        m = self.app.require_motor()
+        if m is None or self.active():
+            return
+        if not self.app.confirm(
+            "Enable",
+            T(
+                "送出 FC（進入 motor mode）並開始連續送出 MIT？\n目標位置會先設成目前位置；"
+                "Kp {kp}、Kd {kd}、力矩 {tau} Nm。\n請確認軸周圍淨空。",
+                kp=self.vars["kp"].get(),
+                kd=self.vars["kd"].get(),
+                tau=self.vars["tau"].get(),
+            ),
+        ):
+            return
+        self.stop_stream()
+        _pos, _vel, kp, kd, tau = self._target()
+        streamer = self.streamer = MitStreamer(m, self.rate.get())
+        gen = self.app.stop_gen
+        self._enabling = True
+
+        def cancelled():
+            return self.app.stop_gen != gen or streamer is not self.streamer
+
+        def go():
+            if cancelled():
+                return None
+            m.prepare()
+            seq = m.state.seq if m.state else 0
+            if cancelled():
+                return None
+            m.enable()
+            pos = m.wait_state(0.3, after_seq=seq).pos
+            streamer.set_target(pos, 0.0, kp, kd, tau)
+            if not cancelled():
+                streamer.start()
+            if cancelled():  # a stop landed during the FC: undo
+                streamer.stop()
+                m.disable()
+                return None
+            return pos
+
+        def done(pos):
+            self._enabling = False
+            if isinstance(pos, BaseException):
+                streamer.stop()
+                m.disable()
+                messagebox.showerror("Enable", f"{type(pos).__name__}: {pos}")
+                return
+            if pos is None:
+                return
+            self.vars["pos"].set(round(pos, 4))
+            self.vars["vel"].set(0.0)
+            self.stream_btn.configure(text=T("停止連續送出"))
+
+        self.app.worker.submit(go, done, done)
+
+    def disable(self):
+        self.app.stop_gen += 1
+        self.stop_stream()
+        if self.motor is not None:
+            self.motor.disable()  # lock-free, on the Tk thread
+
+    def hold_here(self):
+        if self.motor is not None and self.motor.state is not None:
+            self.vars["pos"].set(round(self.motor.state.pos, 4))
+            self.vars["vel"].set(0.0)
+            self._push()
+
+    def set_zero(self):
+        m = self.app.require_motor()
+        if m and self.app.confirm(
+            "Set Zero",
+            T("把目前位置設為零點？\n實機確認：零點會永久保留（Reset Drive 後仍在）。請先 Disable。"),
+        ):
+            self.app.run(lambda: m.set_zero(confirm=True), None, "Set Zero")
+
+    def send_once(self):
+        m = self.app.require_motor()
+        if m:
+            target = self._target()
+            self.app.run(lambda: m.send_mit(*target), None, T("送出 MIT"))
+
+    def toggle_stream(self):
+        if self.streamer is not None and self.streamer.running:
+            self.stop_stream()
+            return
+        m = self.app.require_motor()
+        if m is None or self._enabling:
+            return
+        self.stop_stream()
+        if m.limits is None:
+            messagebox.showwarning("MIT", T("請先 Prepare 或 Enable"))
+            return
+        self.streamer = MitStreamer(m, self.rate.get())
+        self.streamer.set_target(*self._target())
+        self.streamer.start()
+        self.stream_btn.configure(text=T("停止連續送出"))
+
+    def stop_stream(self):
+        if self.streamer is not None:
+            self.streamer.stop()
+        self.stream_btn.configure(text=T("開始連續送出"))
+
+    def _update_feedback(self):
+        m = self.motor
+        if m is not None and m.state is not None:
+            s = m.state
+            line = (
+                f"pos {s.pos:+8.4f} rad   vel {s.vel:+7.3f} rad/s   tau {s.tau:+6.2f} Nm\n"
+                f"error {s.error_code:#x} {s.error_name}   MOS {s.mos_temp_raw}   motor {s.motor_temp_raw}   "
+                f"age {s.age * 1000:5.0f} ms"
+            )
+            if self.streamer is not None:
+                line += f"   sent {self.streamer.sent}"
+                if self.streamer.error is not None:
+                    line += "\n" + T("停止：{e}", e=self.streamer.error)
+                    self.stream_btn.configure(text=T("開始連續送出"))
+            if m.watchdog_tripped:
+                line += "   " + T("看門狗已送 FD")
+            self.fb_text.set(line)
+        self.after(100, self._update_feedback)
+
+
+# --------------------------------------------------------------------------- Net IO
+class NetIoPage(ToolPage):
+    def __init__(self, master, app):
+        super().__init__(master, app)
+        bar = ttk.Frame(self)
+        bar.pack(fill="x")
+        ttk.Button(bar, text=T("讀取"), command=self.refresh).pack(side="left")
+        ttk.Button(bar, text=T("寫入 X…"), style="Accent.TButton", command=self.write).pack(
+            side="left", padx=6
+        )
+        ttk.Label(
+            self,
+            text=T("X 輸入可以啟動馬達（FWD／REV／SERVO-ON），寫入前會確認"),
+            style="Muted.TLabel",
+            wraplength=500,
+        ).pack(anchor="w", pady=(8, 4))
+        grid = ttk.Frame(self)
+        grid.pack(fill="both", expand=True)
+        self.x_vars = [tk.BooleanVar() for _ in range(16)]
+        self.y_vars = [tk.BooleanVar() for _ in range(16)]
+        self.functions = [tk.StringVar(value="") for _ in range(16)]
+        for c, text in enumerate((T("位元"), T("X（寫入）"), T("X 功能（09-01～15）"), T("Y（唯讀）"))):
+            ttk.Label(grid, text=text, font=("TkHeadingFont",)).grid(
+                row=0, column=c, sticky="w", padx=6, pady=(0, 4)
+            )
+        for bit in range(16):
+            ttk.Label(grid, text=str(bit)).grid(row=bit + 1, column=0, padx=6)
+            ttk.Checkbutton(grid, variable=self.x_vars[bit]).grid(row=bit + 1, column=1, padx=6)
+            ttk.Label(grid, textvariable=self.functions[bit]).grid(row=bit + 1, column=2, sticky="w", padx=6)
+            ttk.Checkbutton(grid, variable=self.y_vars[bit], state="disabled").grid(
+                row=bit + 1, column=3, padx=6
+            )
+
+    def refresh(self):
+        m = self.app.require_motor()
+        if m is None:
+            return
+
+        def read():
+            x, y = m.read_net_io()
+            funcs = {}
+            for i in range(15):
+                pid = f"09-{i + 1:02d}"
+                if m.catalog and pid in m.catalog:
+                    raw = m.read_raw(pid, "ram")
+                    funcs[i] = f"{raw} " + (m.catalog[pid].enum or {}).get(raw, "")
+            return x, y, funcs
+
+        def done(result):
+            x, y, funcs = result
+            for bit in range(16):
+                self.x_vars[bit].set(bool(x >> bit & 1))
+                self.y_vars[bit].set(bool(y >> bit & 1))
+                self.functions[bit].set(funcs.get(bit, ""))
+
+        self.app.run(read, done, "Net IO")
+
+    def write(self):
+        m = self.app.require_motor()
+        if m is None:
+            return
+        x = sum(1 << b for b, v in enumerate(self.x_vars) if v.get())
+        on = [f"X{b} {self.functions[b].get()}" for b in range(16) if x >> b & 1]
+        if not self.app.confirm(
+            T("寫入 Net IO X"),
+            T(
+                "寫入 X = {x}？\nON：{on}\nFWD／REV／SERVO-ON 功能會讓馬達運轉。",
+                x=f"{x:#06x}",
+                on=", ".join(on) or T("無"),
+            ),
+        ):
+            return
+        self.app.run(lambda: m.write_net_io(x, confirm=True), lambda _r: self.refresh(), T("寫入 Net IO"))

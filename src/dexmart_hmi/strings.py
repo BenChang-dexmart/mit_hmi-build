@@ -1,0 +1,225 @@
+"""Interface strings: Traditional Chinese source -> (Simplified Chinese, English). tests/test_hmi.py checks that
+every T("...") in the HMI has a row here."""
+
+TABLE: dict[str, tuple[str, str]] = {
+    # status bar (A_HMI §1.4)
+    "連接埠未開啟": ("连接埠未开启", "Port not open"),
+    "連線正常": ("连线正常", "Fine"),
+    "連線逾時": ("连线超时", "Time Out"),
+    "資料錯誤": ("数据错误", "Frame Error"),
+    "指令拒絕": ("指令拒绝", "CMD Deny"),
+    "連線中斷": ("连线中断", "Link lost"),
+    "拒絕執行": ("拒绝执行", "Refused"),
+    # connection dialog
+    "連線設定": ("连线设置", "Connection settings"),
+    "連接埠": ("连接埠", "Port"),
+    "通訊設定": ("通讯设置", "Communication"),
+    "介面": ("接口", "Interface"),
+    "通道": ("通道", "Channel"),
+    "每秒傳輸位元": ("每秒传输位元", "Bitrate"),
+    "通訊協議": ("通讯协议", "Protocol"),
+    "型號": ("型号", "Model"),
+    "socketcan：can0　gs_usb：裝置編號 0、1…": (
+        "socketcan：can0　gs_usb：设备编号 0、1…",
+        "socketcan: can0    gs_usb: device index 0, 1, …",
+    ),
+    "取消": ("取消", "Cancel"),
+    "數值錯誤：{e}": ("数值错误：{e}", "Invalid value: {e}"),
+    # advanced
+    "進階設定": ("进阶设置", "Advanced settings"),
+    "SDO 逾時（秒，下次連線生效）": (
+        "SDO 超时（秒，下次连线生效）",
+        "SDO timeout (s, from the next connection)",
+    ),
+    "參數頁更新間隔（秒）": ("参数页更新间隔（秒）", "Parameter refresh interval (s)"),
+    "監視資料更新間隔（ms）": ("监视数据更新间隔（ms）", "Monitor refresh interval (ms)"),
+    "SDO 逾時要是數字": ("SDO 超时必须是数字", "The SDO timeout must be a number"),
+    # toolbar and menus
+    "連線": ("连线", "Connect"),
+    "中斷連線": ("中断连线", "Disconnect"),
+    "Net IO": ("Net IO", "Net IO"),
+    "緊急停止 (Esc)：送 FD": ("紧急停止 (Esc)：送 FD", "Emergency stop (Esc): send FD"),
+    "參數": ("参数", "Parameters"),
+    "監視資料": ("监视数据", "Monitor"),
+    "診斷": ("诊断", "Diagnosis"),
+    "開啟檔案": ("打开文件", "Open file"),
+    "參數另存為": ("参数另存为", "Save parameters as"),
+    "離開": ("离开", "Exit"),
+    "檔案": ("文件", "File"),
+    "驅動器資料": ("驱动器数据", "Drive info"),
+    "檢視": ("检视", "View"),
+    "MIT 控制": ("MIT 控制", "MIT control"),
+    "清除歷史紀錄": ("清除历史记录", "Clear history"),
+    "Reset Drive（NMT Reset Node）": ("Reset Drive（NMT Reset Node）", "Reset Drive (NMT reset node)"),
+    "工具": ("工具", "Tools"),
+    "進階": ("进阶", "Advanced"),
+    "語言": ("语言", "Language"),
+    "人機版本資訊": ("人机版本信息", "About"),
+    "幫助": ("帮助", "Help"),
+    "MIT 控制執行中，請先停止再切換語言。": (
+        "MIT 控制执行中，请先停止再切换语言。",
+        "MIT control is running: stop it before switching the language.",
+    ),
+    "未連線": ("未连线", "Not connected"),
+    "請先連線": ("请先连线", "Connect first"),
+    "{what} 失敗": ("{what} 失败", "{what} failed"),
+    "錯誤": ("错误", "Error"),
+    "連線中…": ("连线中…", "Connecting…"),
+    "（韌體未驗證：唯讀）": ("（固件未验证：只读）", "(firmware not verified: read-only)"),
+    "{v}\n介面依 A_HMI V3.00（UM-01-S0281）\n參數說明檔只有繁體中文版：參數、監視與診斷的名稱和說明以繁體中文顯示。": (
+        "{v}\n界面依 A_HMI V3.00（UM-01-S0281）\n参数说明文件只有繁体中文版：参数、监视与诊断的名称和说明以繁体中文显示。",
+        "{v}\nLayout after A_HMI V3.00 (UM-01-S0281)\nThe parameter description files exist in Traditional Chinese "
+        "only: parameter, monitor and diagnosis names and descriptions are shown in Traditional Chinese.",
+    ),
+    "參數說明檔：{f}": ("参数说明文件：{f}", "Parameter file: {f}"),
+    "無（只能原始讀寫）": ("无（只能原始读写）", "none (raw access only)"),
+    "型號：{m}（峰值力矩 {t} Nm）": ("型号：{m}（峰值力矩 {t} Nm）", "Model: {m} (peak torque {t} Nm)"),
+    "韌體已驗證：{v}": ("固件已验证：{v}", "Firmware verified: {v}"),
+    "是": ("是", "yes"),
+    "否（唯讀）": ("否（只读）", "no (read-only)"),
+    "送出 Alarm Reset？\n解除後驅動器是否恢復運轉：UNKNOWN。\n通訊逾時（alarm 21）無法用此解除，需 Reset Drive。": (
+        "送出 Alarm Reset？\n解除后驱动器是否恢复运转：UNKNOWN。\n通讯超时（alarm 21）无法用此解除，需 Reset Drive。",
+        "Send Alarm Reset?\nWhether the drive resumes motion afterwards is UNKNOWN.\n"
+        "A CAN timeout (alarm 21) is not cleared by this; use Reset Drive.",
+    ),
+    "送出 Configure？\nRAM 中生效方式為 C 的參數會生效（不會寫入 EEP）。": (
+        "送出 Configure？\nRAM 中生效方式为 C 的参数会生效（不会写入 EEP）。",
+        "Send Configure?\nRAM parameters with apply type C take effect (nothing is written to EEP).",
+    ),
+    "Configure 已送出": ("Configure 已送出", "Configure sent"),
+    "NMT Reset Node：驅動器重新開機並放掉出力，RAM 回到 EEP 的值。繼續？": (
+        "NMT Reset Node：驱动器重新开机并放掉出力，RAM 回到 EEP 的值。继续？",
+        "NMT reset node: the drive restarts and releases torque; RAM reloads from EEP. Continue?",
+    ),
+    "緊急停止": ("紧急停止", "Emergency stop"),
+    "FD 送出失敗：{e}\n請直接切斷電源。": (
+        "FD 送出失败：{e}\n请直接切断电源。",
+        "FD not sent: {e}\nCut the power.",
+    ),
+    "已送出停止（FD）": ("已送出停止（FD）", "Stop sent (FD)"),
+    # parameters
+    "說明": ("说明", "Description"),
+    "寫入對象": ("写入对象", "Write to"),
+    "數值": ("数值", "Value"),
+    "預設值": ("默认值", "Default"),
+    "最大值": ("最大值", "Max"),
+    "最小值": ("最小值", "Min"),
+    "範圍 {lo} ~ {hi}": ("范围 {lo} ~ {hi}", "Range {lo} … {hi}"),
+    "{pid} 已寫入 {v}：生效方式 C，請按 C (Configure)": (
+        "{pid} 已写入 {v}：生效方式 C，请按 C (Configure)",
+        "{pid} = {v} written: apply type C, press C (Configure)",
+    ),
+    "{pid} 已寫入 {v}": ("{pid} 已写入 {v}", "{pid} = {v} written"),
+    "寫入 {pid}": ("写入 {pid}", "Write {pid}"),
+    "位址": ("地址", "Address"),
+    "（生效方式 {a}）": ("（生效方式 {a}）", "(apply type {a})"),
+    "A_HMI 參數檔": ("A_HMI 参数文件", "A_HMI parameter file"),
+    "JSON 快照": ("JSON 快照", "JSON snapshot"),
+    "讀取參數中，請稍候…": ("读取参数中，请稍候…", "Reading parameters, please wait…"),
+    "完成\n{p}": ("完成\n{p}", "Done\n{p}"),
+    "全部": ("全部", "All files"),
+    "雙擊一列：只寫入該參數": ("双击一行：只写入该参数", "Double-click a row to write only that parameter"),
+    "寫入驅動器": ("写入驱动器", "Write to drive"),
+    "跟驅動器參數比較": ("跟驱动器参数比较", "Compare with drive"),
+    "寫入 {pid}: 數值": ("写入 {pid}: 数值", "Write {pid}: value"),
+    "確定要寫入 {v} ?": ("确定要写入 {v} ?", "Write {v}?"),
+    "進行中，請耐心等待…": ("进行中，请耐心等待…", "Working, please wait…"),
+    "完成": ("完成", "Done"),
+    "總共有 {n} 處不一樣": ("总共有 {n} 处不一样", "{n} differences in total"),
+    "將參數檔寫入驅動器": ("将参数文件写入驱动器", "Write the parameter file to the drive"),
+    "確定要執行?": ("确定要执行?", "Go ahead?"),
+    "提示資訊": ("提示信息", "Information"),
+    "完成!\n驅動器需要重新上電才會生效": (
+        "完成!\n驱动器需要重新上电才会生效",
+        "Done!\nPower-cycle the drive for the values to take effect",
+    ),
+    # monitor
+    "監視項目": ("监视项目", "Data source"),
+    "歷史紀錄": ("历史记录", "History"),
+    "暫停更新": ("暂停更新", "Pause updates"),
+    "雙擊項目可開圖表": ("双击项目可开图表", "Double-click an item for a chart"),
+    "數據紀錄器": ("数据记录器", "Data logger"),
+    "開始": ("开始", "Start"),
+    "代碼": ("代码", "Code"),
+    "項目": ("项目", "Item"),
+    "讀 Dynamic 頁會寫 RAM 09-17（選頁）。繼續？": (
+        "读 Dynamic 页会写 RAM 09-17（选页）。继续？",
+        "Reading a Dynamic page writes RAM 09-17 (page select). Continue?",
+    ),
+    "已紀錄 {n} 筆": ("已记录 {n} 笔", "{n} samples logged"),
+    "清除 Alarm、COM_Error 與 1003h 錯誤歷史？無法復原。": (
+        "清除 Alarm、COM_Error 与 1003h 错误历史？无法复原。",
+        "Clear the Alarm, COM_Error and 1003h error histories? This cannot be undone.",
+    ),
+    "歷史紀錄已清除": ("历史记录已清除", "History cleared"),
+    "結束": ("结束", "Stop"),
+    "紀錄中…": ("记录中…", "Logging…"),
+    "已停止，共 {n} 筆": ("已停止，共 {n} 笔", "Stopped, {n} samples"),
+    "從原點": ("从原点", "From origin"),
+    "暫停": ("暂停", "Pause"),
+    "清除": ("清除", "Clear"),
+    "存圖": ("存图", "Save image"),
+    "繼續": ("继续", "Resume"),
+    # diagnosis
+    "來源 / 參數": ("来源 / 参数", "Source / parameter"),
+    "狀態 / 數值 / 功能": ("状态 / 数值 / 功能", "State / value / function"),
+    "（雙擊可修改此參數）": ("（双击可修改此参数）", "(double-click to edit this parameter)"),
+    # MIT
+    "目前位置當目標": ("当前位置作目标", "Hold current position"),
+    "開始連續送出": ("开始连续送出", "Start streaming"),
+    "送一幀": ("送一帧", "Send one frame"),
+    "目標（改動立即套用到連續送出）": (
+        "目标（改动立即套用到连续送出）",
+        "Target (changes apply to the stream at once)",
+    ),
+    "回饋": ("反馈", "Feedback"),
+    "實機限制（PJI106，2026-10-06）：位置單位是輸出軸 rad，±12.5 rad 是硬限制（碰到會鎖住 error 6，只能 Reset Drive）；"
+    "速度上限約 1.75 rad/s；回饋力矩約有 +0.3 Nm 偏移。看門狗 0.1 s：Enable 後自動連續送出；按停止連續送出，驅動器 0.1 s 後會被送 FD。": (
+        "实机限制（PJI106，2026-10-06）：位置单位是输出轴 rad，±12.5 rad 是硬限制（碰到会锁住 error 6，只能 Reset Drive）；"
+        "速度上限约 1.75 rad/s；反馈力矩约有 +0.3 Nm 偏移。看门狗 0.1 s：Enable 后自动连续送出；按停止连续送出，驱动器 0.1 s "
+        "后会被送 FD。",
+        "Measured limits (PJI106, 2026-10-06): position is output-shaft rad; ±12.5 rad is a hard limit (reaching it "
+        "latches error 6, only Reset Drive clears it); speed tops out near 1.75 rad/s; torque feedback reads about "
+        "+0.3 Nm high. Watchdog 0.1 s: Enable starts streaming at once; after Stop streaming the drive gets FD "
+        "within 0.1 s.",
+    ),
+    "範圍 P ±{p}  V ±{v}  T ±{t}": ("范围 P ±{p}  V ±{v}  T ±{t}", "Range P ±{p}  V ±{v}  T ±{t}"),
+    "送出 FC（進入 motor mode）並開始連續送出 MIT？\n目標位置會先設成目前位置；Kp {kp}、Kd {kd}、力矩 {tau} Nm。\n"
+    "請確認軸周圍淨空。": (
+        "送出 FC（进入 motor mode）并开始连续送出 MIT？\n目标位置会先设成当前位置；Kp {kp}、Kd {kd}、力矩 {tau} Nm。\n"
+        "请确认轴周围净空。",
+        "Send FC (enter motor mode) and start streaming MIT?\nThe target starts at the current position; "
+        "Kp {kp}, Kd {kd}, torque {tau} Nm.\nMake sure the shaft is clear.",
+    ),
+    "停止連續送出": ("停止连续送出", "Stop streaming"),
+    "把目前位置設為零點？\n實機確認：零點會永久保留（Reset Drive 後仍在）。請先 Disable。": (
+        "把当前位置设为零点？\n实机确认：零点会永久保留（Reset Drive 后仍在）。请先 Disable。",
+        "Make the current position zero?\nMeasured: the zero is permanent (it survives Reset Drive). "
+        "Disable first.",
+    ),
+    "送出 MIT": ("送出 MIT", "Send MIT"),
+    "請先 Prepare 或 Enable": ("请先 Prepare 或 Enable", "Prepare or Enable first"),
+    "停止：{e}": ("停止：{e}", "Stopped: {e}"),
+    "看門狗已送 FD": ("看门狗已送 FD", "watchdog sent FD"),
+    "位置 rad": ("位置 rad", "Position rad"),
+    "速度 rad/s": ("速度 rad/s", "Velocity rad/s"),
+    "前饋力矩 Nm": ("前馈力矩 Nm", "Feed-forward Nm"),
+    # Net IO
+    "讀取": ("读取", "Read"),
+    "寫入 X…": ("写入 X…", "Write X…"),
+    "X 輸入可以啟動馬達（FWD／REV／SERVO-ON），寫入前會確認": (
+        "X 输入可以启动马达（FWD／REV／SERVO-ON），写入前会确认",
+        "X inputs can start the motor (FWD/REV/SERVO-ON); writes ask first",
+    ),
+    "位元": ("位", "Bit"),
+    "X（寫入）": ("X（写入）", "X (write)"),
+    "X 功能（09-01～15）": ("X 功能（09-01～15）", "X function (09-01…15)"),
+    "Y（唯讀）": ("Y（只读）", "Y (read-only)"),
+    "寫入 Net IO X": ("写入 Net IO X", "Write Net IO X"),
+    "寫入 X = {x}？\nON：{on}\nFWD／REV／SERVO-ON 功能會讓馬達運轉。": (
+        "写入 X = {x}？\nON：{on}\nFWD／REV／SERVO-ON 功能会让马达运转。",
+        "Write X = {x}?\nON: {on}\nFWD/REV/SERVO-ON functions make the motor turn.",
+    ),
+    "無": ("无", "none"),
+    "寫入 Net IO": ("写入 Net IO", "Write Net IO"),
+}

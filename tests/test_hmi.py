@@ -1,0 +1,240 @@
+"""HMI logic without hardware: status mapping, the python-can transport, and a window smoke test on mock."""
+
+import time
+from types import SimpleNamespace
+
+import pytest
+
+from dexmart.errors import ConfigError, SdoAbortError, SdoTimeoutError, TransportError
+from dexmart.frame import Frame
+from dexmart_hmi import worker
+
+
+def test_status_mapping_follows_a_hmi():
+    assert worker.classify(None) == worker.FINE
+    assert worker.classify(SdoTimeoutError("t")) == worker.TIME_OUT
+    assert worker.classify(SdoAbortError(6, 0x3001, 1, 0x06090030, "value")) == worker.CMD_DENY
+    assert worker.classify(TransportError("x")) == worker.LINK_ERROR
+    assert worker.classify(ConfigError("x")) == worker.REFUSED
+
+
+class FakeBus:
+    def __init__(self, incoming):
+        self.incoming = list(incoming)
+        self.sent = []
+        self.shut = 0
+
+    def send(self, msg, timeout=None):
+        self.sent.append(msg)
+
+    def recv(self, timeout):
+        return self.incoming.pop(0) if self.incoming else None
+
+    def shutdown(self):
+        self.shut += 1
+
+
+def test_pycan_transport_passes_classic_frames_only():
+    can = pytest.importorskip("can")
+    from dexmart.transport.pycan import PyCanTransport
+
+    good = can.Message(arbitration_id=0x586, data=b"\x4b\x41\x60\x00\x40\x02\x00\x00", is_extended_id=False)
+    ext = can.Message(arbitration_id=0x18FF0000, data=b"\x01", is_extended_id=True)
+    bus = FakeBus([ext, good])
+    t = PyCanTransport(bus=bus)
+    t.send(Frame(0x606, b"\x40\x41\x60\x00\x00\x00\x00\x00"))
+    assert bus.sent[0].arbitration_id == 0x606 and not bus.sent[0].is_extended_id
+    assert t.recv(0.1) is None  # extended frame dropped
+    assert t.recv(0.1) == Frame(0x586, bytes(good.data))
+    t.close()
+    t.close()
+    assert bus.shut == 1
+
+
+def test_mit_streamer_stops_on_refusal():
+    calls = []
+
+    def send_mit(*target):
+        calls.append(target)
+        if len(calls) == 3:
+            raise ConfigError("refused")
+
+    s = worker.MitStreamer(SimpleNamespace(send_mit=send_mit), rate_hz=500)
+    s.set_target(1, 0, 5, 0.5, 0)
+    s.start()
+    time.sleep(0.1)
+    assert not s.running and isinstance(s.error, ConfigError) and calls[0] == (1.0, 0.0, 5.0, 0.5, 0.0)
+
+
+@pytest.fixture
+def app(tmp_path, monkeypatch):
+    tk = pytest.importorskip("tkinter")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))  # never read or write the user's saved settings
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    monkeypatch.setenv("XMODIFIERS", "@im=none")  # same as hmi_linux.sh: Tk with ibus XIM is very slow
+    from dexmart_hmi.app import App
+
+    settings = {
+        "backend": "mock",
+        "channel": "can0",
+        "bitrate": 1000000,
+        "node": 6,
+        "model": "PJI106",
+        "sdo_timeout": 0.5,
+    }
+    try:
+        window = App(settings)
+    except tk.TclError:
+        pytest.skip("no display")
+    window.withdraw()
+    yield window
+    window._quit()
+
+
+def _pump(window, seconds):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        window.update()
+        time.sleep(0.01)
+
+
+def test_window_connects_to_mock_and_reads_parameters(app):
+    app.connect()
+    _pump(app, 3.0)
+    assert app.motor is not None and "OMS2MD1V100b" in app.conn_text.cget("text")
+    params = app.pages["params"]
+    _pump(app, 3.0)
+    assert params.values["ram"]["01-11"] == 6
+    assert str(params.tree.set("01-11", "ram")) == "6"
+    _drive(app).ram[(9, 25)] = 1234  # changed outside the window: the page picks it up by itself
+    params.interval.set(1)
+    _pump(app, 3.0)
+    assert str(params.tree.set("09-25", "ram")) == "1234"
+    monitor = app.pages["monitor"]
+    assert monitor.tree.exists("Data01")  # updates start by themselves after connect
+    assert monitor.tree.set("Data01", "addr") == "4600h"
+    monitor.tree.selection_set("Data01")
+    monitor._open_chart(None)
+    _pump(app, 1.5)
+    assert len(monitor.charts["Data01"].data) >= 2  # still updating
+    assert params.tree.exists("g1") and "Motor" in str(params.tree.set("g1", "name"))
+    diag = app.pages["diag"]
+    assert diag.tree.get_children()
+    mit = app.mit.page
+    app.run(app.motor.prepare)
+    _pump(app, 1.0)
+    app.emergency_stop()
+    assert not mit.streamer or not mit.streamer.running
+    app.disconnect()
+    _pump(app, 1.0)
+    assert app.motor is None and app.status_label.cget("text") == "連接埠未開啟"
+
+
+def _drive(app):
+    return next(iter(app.controller.transport.drives.values()))
+
+
+def test_emergency_stop_cancels_a_queued_enable(app, monkeypatch):
+    monkeypatch.setattr(app, "confirm", lambda *a: True)
+    app.connect()
+    _pump(app, 3.0)
+    mit = app.mit.page
+    app.worker.submit(lambda: time.sleep(0.5))  # a slow job ahead of the Enable
+    mit.enable()
+    app.emergency_stop()
+    _pump(app, 1.5)
+    assert not _drive(app).enabled and not mit.active()
+    assert not [t for t in __import__("threading").enumerate() if t.name == "hmi-mit"]
+
+
+def test_second_enable_and_stream_toggle_leave_no_orphan_streamer(app, monkeypatch):
+    import threading
+
+    monkeypatch.setattr(app, "confirm", lambda *a: True)
+    app.connect()
+    _pump(app, 3.0)
+    mit = app.mit.page
+    app.run(app.motor.prepare)
+    app.worker.submit(lambda: time.sleep(0.3))
+    mit.enable()
+    mit.enable()  # refused while the first is pending
+    mit.toggle_stream()  # refused while Enable is pending
+    _pump(app, 1.0)
+    assert mit.streamer.running and _drive(app).enabled
+    mit.stop_stream()
+    _pump(app, 0.5)
+    assert not [t for t in threading.enumerate() if t.name == "hmi-mit"]
+    assert app.motor.watchdog_tripped and not _drive(app).enabled  # the watchdog sent FD
+
+
+def test_every_interface_string_has_simplified_and_english():
+    import ast
+    import re
+    from pathlib import Path
+
+    from dexmart_hmi.strings import TABLE
+
+    src = Path(__file__).resolve().parents[1] / "src" / "dexmart_hmi"
+    missing = []
+    for path in (src / "app.py", src / "pages.py"):
+        for m in re.finditer(r'T\(\s*((?:"(?:[^"\\]|\\.)*"\s*)+)', path.read_text(encoding="utf-8")):
+            text = "".join(ast.literal_eval(p) for p in re.findall(r'"(?:[^"\\]|\\.)*"', m.group(1)))
+            if text not in TABLE:
+                missing.append(text)
+    assert missing == []
+    assert all(len(row) == 2 and all(row) for row in TABLE.values())
+
+
+def test_language_switch_rebuilds_and_keeps_the_connection(app):
+    app.connect()
+    _pump(app, 3.0)
+    app.set_language("en")
+    _pump(app, 2.0)
+    assert app.notebook.tab(0, "text") == "Parameters" and app.motor is not None
+    menubar = app.nametowidget(app["menu"])  # relabelled in place, never replaced
+    assert menubar.entrycget(0, "label") == "File" and menubar.entrycget(5, "label") == "Help"
+    assert app.status_label.cget("text") == "Fine"
+    assert app.pages["params"].tree.exists("01-11")
+    app.set_language("zh_CN")
+    _pump(app, 1.0)
+    assert app.notebook.tab(1, "text") == "监视数据"
+    app.set_language("zh_TW")
+
+
+def test_keypad_opens_from_diagnosis_and_writes_ram(app):
+    import tkinter as tk
+
+    from dexmart_hmi.pages import CalcDialog
+
+    app.connect()
+    _pump(app, 3.0)
+    errors = []
+    app.report_callback_exception = lambda *exc: errors.append(exc)
+    app.pages["params"].edit("09-17")  # what a double-click on 「參數 09-17」 in 診斷 calls
+    _pump(app, 0.5)
+    dialogs = [w for w in app.winfo_children() if isinstance(w, CalcDialog)]
+    assert len(dialogs) == 1 and not errors
+    d = dialogs[0]
+    d.target.set("ram")
+    for key in "2":
+        d._key(key)
+    d._ok()
+    _pump(app, 1.0)
+    assert _drive(app).ram[(9, 17)] == 2 and not [
+        w for w in app.winfo_children() if isinstance(w, tk.Toplevel) and isinstance(w, CalcDialog)
+    ]
+
+
+def test_language_switch_with_a_monitor_read_in_flight_keeps_the_worker_alive(app):
+    app.connect()
+    _pump(app, 3.0)
+    old = app.pages["monitor"]
+    app.worker.submit(lambda: time.sleep(0.3), None, None)  # hold the worker so the read is still queued
+    old._pending = False
+    old.refresh()
+    app.set_language("en")
+    _pump(app, 2.0)
+    done = []
+    app.worker.submit(lambda: 1, done.append, done.append)
+    _pump(app, 1.0)
+    assert done == [1] and app.pages["monitor"] is not old and not app.pages["monitor"]._pending

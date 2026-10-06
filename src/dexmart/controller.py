@@ -35,6 +35,13 @@ class Controller:
         return cls(SocketCanTransport(channel), **kwargs)
 
     @classmethod
+    def pycan(cls, interface: str = "gs_usb", channel: str | int = 0, bitrate: int = 1_000_000, **kwargs):
+        """Open a USB-CAN adapter through python-can (optional dependency; the Windows path)."""
+        from .transport.pycan import PyCanTransport
+
+        return cls(PyCanTransport(interface, channel, bitrate), **kwargs)
+
+    @classmethod
     def mock(cls, *drives, **kwargs) -> "Controller":
         """In-process simulation; default is one MockDrive on node 6."""
         from .transport.mock import MockTransport

@@ -1,0 +1,186 @@
+"""Look and feel: fonts per language, ttk styles, colours, and the small helpers every window uses."""
+
+import json
+import os
+import sys
+import tkinter as tk
+from pathlib import Path
+from tkinter import font as tkfont
+from tkinter import ttk
+
+ACCENT = "#0969da"
+OK = "#1a7f37"
+WARN = "#9a6700"
+DANGER = "#cf222e"
+MUTED = "#57606a"
+BG = "#ffffff"
+PANEL = "#f6f8fa"
+BORDER = "#d0d7de"
+STRIPE = "#f6f8fa"
+SECTION_BG = "#ddf4ff"
+SECTION_FG = "#0550ae"
+DIFF_BG = "#fff8c5"
+
+_FONTS = {  # first installed family wins
+    "zh_TW": [
+        "Microsoft JhengHei UI",
+        "Microsoft JhengHei",
+        "Noto Sans CJK TC",
+        "PingFang TC",
+        "WenQuanYi Micro Hei",
+        "Droid Sans Fallback",
+    ],
+    "zh_CN": [
+        "Microsoft YaHei UI",
+        "Microsoft YaHei",
+        "Noto Sans CJK SC",
+        "PingFang SC",
+        "WenQuanYi Micro Hei",
+        "Droid Sans Fallback",
+    ],
+    "en": [],  # CJK family: parameter texts stay Chinese and per-glyph fallback in a Latin font is slow
+}
+_MONO = [
+    "Cascadia Mono",
+    "Consolas",
+    "Ubuntu Mono",
+    "DejaVu Sans Mono",
+    "Noto Sans Mono CJK TC",
+    "Courier New",
+]
+
+
+def _pick(root, names):
+    available = set(tkfont.families(root))
+    return next((n for n in names if n in available), None)
+
+
+def apply(root, lang: str) -> dict:
+    """Set the named Tk fonts and ttk styles for `lang`. Returns {'mono': family}."""
+    family = _pick(root, _FONTS.get(lang, []) + _FONTS["zh_TW"])  # CJK fallback: parameter texts are Chinese
+    size = 10
+    for name in (
+        "TkDefaultFont",
+        "TkTextFont",
+        "TkMenuFont",
+        "TkHeadingFont",
+        "TkCaptionFont",
+        "TkTooltipFont",
+    ):
+        f = tkfont.nametofont(name)
+        want = {"family": family or f.actual("family"), "size": size}
+        if {
+            k: f.cget(k) for k in want
+        } != want:  # a named-font change re-lays out every widget: skip if equal
+            f.configure(**want)
+    if tkfont.nametofont("TkHeadingFont").cget("weight") != "bold":
+        tkfont.nametofont("TkHeadingFont").configure(weight="bold")
+    mono = _pick(root, _MONO) or "TkFixedFont"
+    style = ttk.Style(root)
+    if "clam" in style.theme_names():
+        style.theme_use("clam")
+    root.configure(background=BG)
+    style.configure(".", background=BG, foreground="#1f2328")
+    style.configure("TFrame", background=BG)
+    style.configure("Panel.TFrame", background=PANEL)
+    style.configure("TLabel", background=BG)
+    style.configure("Panel.TLabel", background=PANEL)
+    style.configure("Muted.TLabel", background=BG, foreground=MUTED)
+    style.configure("Desc.TLabel", background=PANEL, foreground="#1f2328", padding=(8, 6))
+    style.configure("TLabelframe", background=BG, bordercolor=BORDER)
+    style.configure("TLabelframe.Label", background=BG, foreground=SECTION_FG, font=("TkHeadingFont",))
+    style.configure("TNotebook", background=BG, borderwidth=0, tabmargins=(4, 4, 0, 0))
+    # every tab the same size: clam enlarges the selected one (padding/expand), a fixed width evens the labels
+    style.configure(
+        "TNotebook.Tab", padding=(16, 6), width=12, anchor="center", background=PANEL, bordercolor=BORDER
+    )
+    style.map(
+        "TNotebook.Tab",
+        background=[("selected", BG)],
+        foreground=[("selected", ACCENT)],
+        padding=[("selected", (16, 6))],
+        expand=[("selected", (0, 0, 0, 0))],
+    )
+    style.configure("Treeview", rowheight=26, background=BG, fieldbackground=BG, bordercolor=BORDER)
+    style.map("Treeview", background=[("selected", ACCENT)], foreground=[("selected", "#ffffff")])
+    style.configure(
+        "Treeview.Heading",
+        background="#eaeef2",
+        foreground="#1f2328",
+        relief="flat",
+        padding=(6, 4),
+        bordercolor=BORDER,
+    )
+    style.map("Treeview.Heading", background=[("active", "#dde3e9")])
+    style.configure("TButton", padding=(10, 4), background=PANEL, bordercolor=BORDER)
+    style.map("TButton", background=[("active", "#eaeef2")])
+    style.configure("Accent.TButton", background=ACCENT, foreground="#ffffff", bordercolor=ACCENT)
+    style.map("Accent.TButton", background=[("active", "#0550ae")])
+    style.configure("TRadiobutton", background=BG)
+    style.configure("TCheckbutton", background=BG)
+    style.configure("Status.TFrame", background=PANEL)
+    style.configure("Status.TLabel", background=PANEL, foreground=MUTED)
+    return {"mono": mono, "family": family}
+
+
+def modal(win, master):
+    """transient + grab once the window is mapped (grab_set on an unmapped window raises 'not viewable')."""
+    win.transient(master)
+    try:
+        win.wait_visibility()
+        win.grab_set()
+    except tk.TclError:
+        pass  # another grab is active; the dialog still works, just not modal
+    win.focus_set()
+
+
+def center(win, master):
+    win.update_idletasks()
+    x = master.winfo_rootx() + (master.winfo_width() - win.winfo_reqwidth()) // 2
+    y = master.winfo_rooty() + (master.winfo_height() - win.winfo_reqheight()) // 3
+    win.geometry(f"+{max(0, x)}+{max(0, y)}")
+
+
+def table(parent, columns: list[tuple[str, str, int, bool]], height: int = 20) -> ttk.Treeview:
+    """Treeview with vertical and horizontal scrollbars. columns: (key, title, width, stretch)."""
+    frame = ttk.Frame(parent)
+    tree = ttk.Treeview(frame, columns=[c[0] for c in columns], show="headings", height=height)
+    for key, title, width, stretch in columns:
+        tree.heading(key, text=title, anchor="w")
+        tree.column(key, width=width, minwidth=40, anchor="w", stretch=stretch)
+    ys = ttk.Scrollbar(frame, orient="vertical", command=tree.yview)
+    xs = ttk.Scrollbar(frame, orient="horizontal", command=tree.xview)
+    tree.configure(yscrollcommand=ys.set, xscrollcommand=xs.set)
+    tree.grid(row=0, column=0, sticky="nsew")
+    ys.grid(row=0, column=1, sticky="ns")
+    xs.grid(row=1, column=0, sticky="ew")
+    frame.rowconfigure(0, weight=1)
+    frame.columnconfigure(0, weight=1)
+    tree.tag_configure("section", background=SECTION_BG, foreground=SECTION_FG, font=("TkHeadingFont",))
+    tree.tag_configure("odd", background=STRIPE)
+    tree.tag_configure("diff", background=DIFF_BG)
+    tree.tag_configure("link", foreground=ACCENT)
+    tree.frame = frame
+    return tree
+
+
+# settings file: language, last connection
+def _settings_path() -> Path:
+    base = os.environ.get("APPDATA") if sys.platform == "win32" else os.environ.get("XDG_CONFIG_HOME")
+    return Path(base or Path.home() / ".config") / "dexmart_hmi" / "settings.json"
+
+
+def load_settings() -> dict:
+    try:
+        return json.loads(_settings_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def save_settings(values: dict) -> None:
+    path = _settings_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(values, ensure_ascii=False, indent=2), encoding="utf-8")
+    except OSError:
+        pass  # a read-only home must not stop the app

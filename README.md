@@ -69,6 +69,26 @@ with Controller.socketcan("can0") as bus:
 
 型號的 `verified_firmware` 還沒填時，只能讀取。在 `src/dexmart/data/models.json` 填入實機讀到的精確韌體字串後，才允許寫入與控制。實機步驟見 [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md)。
 
+## 視窗程式（Dexmart HMI）
+
+單顆馬達的 tkinter 視窗，功能對照 A_HMI（手冊 UM-01-S0281，多軸功能除外），另加 MIT 控制頁。
+
+| 平台 | 啟動 | 轉接器 |
+|---|---|---|
+| Linux | `scripts/hmi_linux.sh`（可加 `--channel can1 --node 6`） | SocketCAN，介面要先 `ip link set can0 up` |
+| Windows | `scripts\hmi_windows.bat`，第一次先 `py -m pip install -r requirements-windows.txt` | gs_usb（InnoMaker／candleLight），經 python-can；要用 Zadig 綁 WinUSB 驅動 |
+| 任何平台 | `python -m dexmart_hmi --backend mock` | 模擬，不需硬體 |
+
+- 版面照 A_HMI V3.00：上方選單列（檔案：開啟檔案、參數另存為、離開／檢視：驅動器資料／工具：MIT 控制、Net IO、清除歷史紀錄、Reset Drive／進階：進階設定／語言／幫助），右側直排快速工具列（連線、中斷、IO、連線設定，下方 C＝Configure、R＝Alarm Reset、■＝緊急停止，Esc 也有效），左下角連線狀態（連接埠未開啟／連線正常／連線逾時／資料錯誤／指令拒絕）。
+- 參數頁：依群組分段（Motor、General…），欄位 位址／ID／參數／數值（EEP）／預設值／最大值／最小值／Ram；連線後自動讀取，顯示這頁時每 2 秒重讀 RAM／EEP。雙擊開小算盤：選「數值」寫 EEP、「Ram」寫 RAM；生效方式 C 的參數寫完要按 C。
+- 檔案 → 開啟檔案：另開視窗顯示參數檔，雙擊單筆寫入、「跟驅動器參數比較」（不同的列標黃）、「寫入驅動器」（完成後需重新上電）。
+- 監視資料頁：右側「監視項目」選 Dynamic（Page0～3，會寫 RAM 09-17，第一次先確認）／Monitor（User）／歷史紀錄（Alarm、COM_Error、Warning），連線後持續更新；雙擊項目開圖表視窗（從原點、暫停／繼續、存圖、清除）；數據紀錄器存成以 tab 分隔的 .txt。
+- 診斷頁：依群組分段，持續更新；藍色的「參數 xx-xx」雙擊直接開小算盤修改。
+- 工具 → MIT 控制：獨立視窗；Enable 後立刻以 200 Hz 連續送出（目標先設成目前位置），關閉視窗會停止並送 FD。工具列 IO：Net IO 視窗。
+- 語言（選單「語言 (Language)」）：中文(繁)／中文(简)／English，切換時連線不中斷（MIT 執行中不能切）。參數、監視、診斷的名稱與說明來自參數檔，只有繁中版，所以維持繁中（與 A_HMI 相同）。語言與連線設定存在 `~/.config/dexmart_hmi/settings.json`（Windows：`%APPDATA%\dexmart_hmi\`）。
+- `hmi_linux.sh` 預設關掉輸入法（`XMODIFIERS=@im=none`）：Tk 經 ibus 時開啟與切換語言要 20 秒以上，關掉約 0.5 秒（本機實測）；要打中文就用 `HMI_IME=1 scripts/hmi_linux.sh`。
+- 驗證狀態：Linux mock 上自動測試過（`tests/test_hmi.py`）。**實機與 Windows 都還沒跑過**；Windows 的 libusb／WinUSB 設定方式 UNKNOWN。
+
 ## 參數與監控（A_HMI 對等功能）
 
 SDK 依驅動器韌體自動選用 A_HMI 參數檔（OMS2 → PJI106、OMS1 → PJI78、OMJ1 → PJI57），讀寫時一律指定 `"ram"` 或 `"eep"`。

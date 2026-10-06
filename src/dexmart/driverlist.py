@@ -3,7 +3,7 @@
 import csv
 import io
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from importlib.resources import files
 
 from .errors import ConfigError
@@ -87,6 +87,7 @@ class DriverFile:
     alarm_history: list[DataItem]
     com_error_history: list[DataItem]
     diagnosis: list[DiagItem]
+    groups: dict[int, str] = field(default_factory=dict)  # 1 -> "Motor", the .mdi2 section titles
 
 
 def parse_firmware(firmware: str) -> tuple[str, str, int] | None:
@@ -119,6 +120,15 @@ def parse_mdi2(text: str) -> tuple[tuple[str, str, int], dict[str, FileParam]]:
                 category=r[8],
             )
     return _header(rows), params
+
+
+def parse_group_titles(text: str) -> dict[int, str]:
+    """Section rows of a .mdi2 file (',value,def,max,min,Ram,,,,1,Motor,...') as {1: 'Motor', ...}."""
+    out = {}
+    for r in csv.reader(io.StringIO(text)):
+        if len(r) > 10 and r[0] == "" and r[1] == "value" and r[9].isdigit():
+            out[int(r[9])] = r[10]
+    return out
 
 
 def _sections(rows: list[list[str]]):
@@ -186,7 +196,7 @@ def load_driver_file(model: str, fw: str, version: int) -> DriverFile | None:
     header, params = parse_mdi2(mdi2)
     if header != (model, fw, version):
         raise ConfigError(f"{stem}.mdi2 header {header} does not match its file name")
-    return DriverFile(model, fw, version, params, **parse_ddi2(ddi2))
+    return DriverFile(model, fw, version, params, **parse_ddi2(ddi2), groups=parse_group_titles(mdi2))
 
 
 def driver_file_for(firmware: str) -> DriverFile | None:

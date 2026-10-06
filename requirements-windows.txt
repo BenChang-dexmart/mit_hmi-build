@@ -1,0 +1,5 @@
+# Only for scripts/hmi_windows.bat (gs_usb USB-CAN through python-can). The SDK itself needs nothing.
+python-can>=4.3
+gs_usb>=0.3
+pyusb>=1.2
+libusb>=1.0.27  # ships libusb-1.0.dll; whether pyusb finds it without extra setup is UNKNOWN (untested on Windows)

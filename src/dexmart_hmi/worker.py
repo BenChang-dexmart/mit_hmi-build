@@ -1,0 +1,149 @@
+"""Run SDK calls off the Tk thread. Results come back on the Tk thread through root.after polling."""
+
+import queue
+import sys
+import threading
+import time
+
+from dexmart.errors import (
+    ConfigError,
+    SafetyError,
+    SdoAbortError,
+    SdoProtocolError,
+    SdoTimeoutError,
+    SessionClosedError,
+    TransportError,
+)
+
+# Status bar texts, after A_HMI (manual p.4); CAN has no LRC/CRC, so "Frame Error" means an SDO protocol error.
+READY, FINE, TIME_OUT, CMD_DENY, FRAME_ERROR, LINK_ERROR, REFUSED, ERROR = (
+    "Ready",
+    "Fine",
+    "Time Out",
+    "CMD Deny",
+    "Frame Error",
+    "Link Error",
+    "Refused",
+    "Error",
+)
+
+
+def classify(exc: BaseException | None) -> str:
+    if exc is None:
+        return FINE
+    if isinstance(exc, SdoTimeoutError):
+        return TIME_OUT
+    if isinstance(exc, SdoAbortError):
+        return CMD_DENY
+    if isinstance(exc, SdoProtocolError):
+        return FRAME_ERROR
+    if isinstance(exc, (TransportError, SessionClosedError, OSError)):
+        return LINK_ERROR
+    if isinstance(exc, (SafetyError, ConfigError)):
+        return REFUSED
+    return ERROR
+
+
+class Worker:
+    """One background thread runs jobs in order, so SDK calls never block the window."""
+
+    def __init__(self, root, on_status):
+        self._root = root
+        self._on_status = on_status
+        self._jobs: queue.Queue = queue.Queue()
+        self._results: queue.Queue = queue.Queue()
+        self._thread = threading.Thread(target=self._run, name="hmi-worker", daemon=True)
+        self._thread.start()
+        self._root.after(30, self._pump)
+
+    def submit(self, fn, done=None, error=None) -> None:
+        self._jobs.put((fn, done, error))
+
+    def busy(self) -> bool:
+        return not self._jobs.empty()
+
+    def clear(self) -> None:
+        """Drop queued jobs (emergency stop): a confirmed Enable still waiting must not run afterwards."""
+        try:
+            while True:
+                self._jobs.get_nowait()
+        except queue.Empty:
+            pass
+
+    def _run(self) -> None:
+        while True:
+            fn, done, error = self._jobs.get()
+            try:
+                result = fn()
+            except BaseException as exc:  # reported on the Tk thread
+                self._results.put((error, None, exc))
+            else:
+                self._results.put((done, result, None))
+
+    def _pump(self) -> None:
+        try:
+            while True:
+                callback, result, exc = self._results.get_nowait()
+                try:  # one failing callback (e.g. a page destroyed by a language switch) must not stop the pump
+                    self._on_status(classify(exc), exc)
+                    if callback is not None:
+                        callback(exc if exc is not None else result)
+                except Exception:
+                    self._root.report_callback_exception(*sys.exc_info())
+        except queue.Empty:
+            pass
+        finally:
+            self._root.after(30, self._pump)
+
+
+class MitStreamer:
+    """Sends the current MIT target at a fixed rate on its own thread. The SDK watchdog sends FD if this
+    thread stalls; stop() or an error ends it, and the caller then disables."""
+
+    def __init__(self, motor, rate_hz: float = 200.0):
+        self._motor = motor
+        self._period = 1.0 / rate_hz
+        self._lock = threading.Lock()
+        self._target = (0.0, 0.0, 0.0, 0.0, 0.0)
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self.error: BaseException | None = None
+        self.sent = 0
+
+    def set_target(self, pos, vel, kp, kd, tau) -> None:
+        with self._lock:
+            self._target = (float(pos), float(vel), float(kp), float(kd), float(tau))
+
+    @property
+    def running(self) -> bool:
+        return self._thread is not None and self._thread.is_alive()
+
+    def start(self) -> None:
+        """One-shot: a stopped streamer never starts again (create a new one)."""
+        if self.running or self._stop.is_set():
+            return
+        self._thread = threading.Thread(target=self._run, name="hmi-mit", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread is not None and self._thread is not threading.current_thread():
+            self._thread.join(timeout=1.0)
+
+    def _run(self) -> None:
+        next_t = time.monotonic()
+        while not self._stop.is_set():
+            with self._lock:
+                target = self._target
+            try:
+                self._motor.send_mit(*target)
+                self.sent += 1
+            except BaseException as exc:  # refused (limits, watchdog trip) or link down: stop streaming
+                self.error = exc
+                return
+            next_t += self._period
+            delay = next_t - time.monotonic()
+            if delay > 0:
+                self._stop.wait(delay)
+            else:
+                next_t = time.monotonic()

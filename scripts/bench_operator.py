@@ -143,7 +143,8 @@ def s_hold(m, log, args):
 )
 def s_watchdog_trip(m, log, args):
     m.prepare()
-    m.set_watchdog(0.1)
+    m.set_watchdog(args.trip_watchdog)
+    log["watchdog_s"] = args.trip_watchdog
     with _disabled_after(m, log):
         m.enable()
         target = _current_state(m).pos
@@ -157,7 +158,7 @@ def s_watchdog_trip(m, log, args):
         while time.monotonic() < end:
             m.send_mit(target, 0.0, 0.0, 0.0, 0.0)
             time.sleep(0.02)
-        time.sleep(0.5)  # no send_mit: the watchdog must trip within 0.1 s
+        time.sleep(max(0.5, args.trip_watchdog * 5))  # no send_mit: the watchdog must trip by then
         log["watchdog_tripped"] = m.watchdog_tripped
         log["status_after_trip"] = status = m.read_monitor()["Data01"].value
         if not m.watchdog_tripped or status != SERVO_OFF:
@@ -2009,6 +2010,12 @@ def main(argv=None) -> int:
     )
     ap.add_argument("--mode", type=int, default=None, help="mode-set only: RAM 01-11 value")
     ap.add_argument("--timeout-ms", type=int, default=500, help="timeout-chain only: RAM 05-23 value (ms)")
+    ap.add_argument(
+        "--trip-watchdog",
+        type=float,
+        default=0.1,
+        help="watchdog-trip only: watchdog under test (the SDK default); the mock rehearsal uses 0.5",
+    )
     ap.add_argument(
         "--velocity", type=int, default=None, help="cia402-velocity only: PV target in drive units"
     )

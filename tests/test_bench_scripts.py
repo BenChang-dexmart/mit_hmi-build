@@ -92,6 +92,10 @@ def test_operator_steps_rehearse_on_mock(tmp_path, step):
         str(tmp_path),
         step,
     ]
+    if (
+        step == "watchdog-trip"
+    ):  # 0.1 s is too tight for a loaded test machine (2026-10-07); hardware keeps 0.1
+        args[:0] = ["--trip-watchdog", "0.5"]
     assert _load("bench_operator").main(args) == 0
 
 

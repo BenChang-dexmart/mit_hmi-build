@@ -99,25 +99,37 @@ def _pump(window, seconds):
         time.sleep(0.01)
 
 
+def _until(window, cond, timeout=5.0):
+    """Pump Tk until cond() is true; fails with a message instead of relying on a fixed sleep."""
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        window.update()
+        if cond():
+            return
+        time.sleep(0.01)
+    raise AssertionError(f"condition not met within {timeout}s")
+
+
+def _connect(window):
+    window.connect()
+    _until(window, lambda: window.motor is not None, 10.0)
+
+
 def test_window_connects_to_mock_and_reads_parameters(app):
-    app.connect()
-    _pump(app, 3.0)
+    _connect(app)
     assert app.motor is not None and "OMS2MD1V100b" in app.conn_text.cget("text")
     params = app.pages["params"]
-    _pump(app, 3.0)
-    assert params.values["ram"]["01-11"] == 6
+    _until(app, lambda: params.values.get("ram", {}).get("01-11") == 6, 10.0)
     assert str(params.tree.set("01-11", "ram")) == "6"
     _drive(app).ram[(9, 25)] = 1234  # changed outside the window: the page picks it up by itself
     params.interval.set(1)
-    _pump(app, 3.0)
-    assert str(params.tree.set("09-25", "ram")) == "1234"
+    _until(app, lambda: str(params.tree.set("09-25", "ram")) == "1234", 10.0)
     monitor = app.pages["monitor"]
     assert monitor.tree.exists("Data01")  # updates start by themselves after connect
     assert monitor.tree.set("Data01", "addr") == "4600h"
     monitor.tree.selection_set("Data01")
     monitor._open_chart(None)
-    _pump(app, 1.5)
-    assert len(monitor.charts["Data01"].data) >= 2  # still updating
+    _until(app, lambda: len(monitor.charts["Data01"].data) >= 2)  # still updating
     assert params.tree.exists("g1") and "Motor" in str(params.tree.set("g1", "name"))
     diag = app.pages["diag"]
     assert diag.tree.get_children()
@@ -149,8 +161,7 @@ def multi(app, monkeypatch):
 
     monkeypatch.setattr(app_mod, "_mock_drives", lambda nodes: [MockDrive(n) for n in nodes if n != 8])
     app.settings["nodes"] = "6-8"
-    app.connect()
-    _pump(app, 4.0)
+    _connect(app)
     return app
 
 
@@ -200,8 +211,7 @@ def _drive(app):
 
 def test_emergency_stop_cancels_a_queued_enable(app, monkeypatch):
     monkeypatch.setattr(app, "confirm", lambda *a: True)
-    app.connect()
-    _pump(app, 3.0)
+    _connect(app)
     mit = app.mit.page
     app.worker.submit(lambda: time.sleep(0.5))  # a slow job ahead of the Enable
     mit.enable()
@@ -215,8 +225,7 @@ def test_second_enable_and_stream_toggle_leave_no_orphan_streamer(app, monkeypat
     import threading
 
     monkeypatch.setattr(app, "confirm", lambda *a: True)
-    app.connect()
-    _pump(app, 3.0)
+    _connect(app)
     mit = app.mit.page
     app.run(app.motor.prepare)
     app.worker.submit(lambda: time.sleep(0.3))
@@ -250,8 +259,7 @@ def test_every_interface_string_has_simplified_and_english():
 
 
 def test_language_switch_rebuilds_and_keeps_the_connection(app):
-    app.connect()
-    _pump(app, 3.0)
+    _connect(app)
     app.set_language("en")
     _pump(app, 2.0)
     assert app.notebook.tab(0, "text") == "Parameters" and app.motor is not None
@@ -270,8 +278,7 @@ def test_keypad_opens_from_diagnosis_and_writes_ram(app):
 
     from dexmart_hmi.pages import CalcDialog
 
-    app.connect()
-    _pump(app, 3.0)
+    _connect(app)
     errors = []
     app.report_callback_exception = lambda *exc: errors.append(exc)
     app.pages["params"].edit("09-17")  # what a double-click on 「參數 09-17」 in 診斷 calls
@@ -283,15 +290,12 @@ def test_keypad_opens_from_diagnosis_and_writes_ram(app):
     for key in "2":
         d._key(key)
     d._ok()
-    _pump(app, 1.0)
-    assert _drive(app).ram[(9, 17)] == 2 and not [
-        w for w in app.winfo_children() if isinstance(w, tk.Toplevel) and isinstance(w, CalcDialog)
-    ]
+    _until(app, lambda: _drive(app).ram[(9, 17)] == 2)
+    assert not [w for w in app.winfo_children() if isinstance(w, tk.Toplevel) and isinstance(w, CalcDialog)]
 
 
 def test_language_switch_with_a_monitor_read_in_flight_keeps_the_worker_alive(app):
-    app.connect()
-    _pump(app, 3.0)
+    _connect(app)
     old = app.pages["monitor"]
     app.worker.submit(lambda: time.sleep(0.3), None, None)  # hold the worker so the read is still queued
     old._pending = False
@@ -300,8 +304,8 @@ def test_language_switch_with_a_monitor_read_in_flight_keeps_the_worker_alive(ap
     _pump(app, 2.0)
     done = []
     app.worker.submit(lambda: 1, done.append, done.append)
-    _pump(app, 1.0)
-    assert done == [1] and app.pages["monitor"] is not old and not app.pages["monitor"]._pending
+    _until(app, lambda: done == [1])
+    assert app.pages["monitor"] is not old and not app.pages["monitor"]._pending
 
 
 def test_overview_polls_round_robin_and_retries_offline(multi):
@@ -489,8 +493,7 @@ def test_net_io_without_a_parameter_file_refuses_to_send(app, monkeypatch):
     monkeypatch.setattr(
         app_mod, "_mock_drives", lambda nodes: [MockDrive(6, firmware_version="ZZZZMD1V999 x")]
     )
-    app.connect()
-    _pump(app, 3.0)
+    _connect(app)
     app.netio.show()
     _pump(app, 1.0)
     page = app.netio.page

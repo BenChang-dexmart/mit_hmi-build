@@ -37,7 +37,8 @@ app = App(
         "backend": "mock" if args.mock else "socketcan",
         "channel": args.channel,
         "bitrate": 1_000_000,
-        "node": args.node,
+        "nodes": str(args.node),
+        "current": None,
         "model": "PJI106",
         "sdo_timeout": 1.0,
     }
@@ -59,7 +60,9 @@ report["connection"] = app.conn_text.cget("text")
 params = app.pages["params"].tree
 rows = [r for r in params.get_children() if params.set(r, "ram") not in ("", None)]
 report["param_rows_with_ram"] = len(rows)
-report["param_01_11"] = {k: params.set("01-11", k) for k in ("eep", "ram")} if params.exists("01-11") else None
+report["param_01_11"] = (
+    {k: params.set("01-11", k) for k in ("eep", "ram")} if params.exists("01-11") else None
+)
 for key in ("monitor", "diag"):
     app.notebook.select(app.pages[key])
     pump(4)

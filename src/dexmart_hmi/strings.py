@@ -2,6 +2,20 @@
 every T("...") in the HMI has a row here."""
 
 TABLE: dict[str, tuple[str, str]] = {
+    # multi-motor
+    "掃描 1～15": ("扫描 1～15", "Scan 1-15"),
+    "找到：{n}": ("找到：{n}", "Found: {n}"),
+    "例：6 或 1-4,6；MIT 只能用 1～15": (
+        "例：6 或 1-4,6；MIT 只能用 1～15",
+        "e.g. 6 or 1-4,6; MIT needs 1-15",
+    ),
+    "目前軸": ("目前轴", "Axis"),
+    "（離線）": ("（离线）", "(offline)"),
+    "Node {n} 離線，不能切換。": ("Node {n} 离线，不能切换。", "Node {n} is offline."),
+    "MIT 控制執行中，請先停止再切換軸。": (
+        "MIT 控制执行中，请先停止再切换轴。",
+        "Stop MIT control before switching axes.",
+    ),
     "緊急停止 (Esc)": ("紧急停止 (Esc)", "E-STOP (Esc)"),
     # status bar (A_HMI §1.4)
     "連接埠未開啟": ("连接埠未开启", "Port not open"),

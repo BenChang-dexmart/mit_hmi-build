@@ -38,6 +38,53 @@ def model_names() -> list[str]:
     return [m["name"] for m in data["models"]]
 
 
+def parse_nodes(text: str) -> list[int]:
+    """'6' or '1-4,6' -> sorted unique node ids in 1..127."""
+    nodes: set[int] = set()
+    for part in text.replace(" ", "").split(","):
+        lo, _, hi = part.partition("-")
+        a, b = int(lo), int(hi or lo)  # ValueError on '' or text
+        if not 1 <= a <= b <= 127:
+            raise ValueError(f"node ids must be 1-127 in ascending ranges: {part!r}")
+        nodes.update(range(a, b + 1))
+    return sorted(nodes)
+
+
+def _mock_drives(nodes: list[int]):
+    from dexmart import MockDrive
+
+    return [MockDrive(n) for n in nodes]
+
+
+def _open_controller(s: dict, nodes: list[int], sdo_timeout: float) -> Controller:
+    if s["backend"] == "socketcan":
+        return Controller.socketcan(s["channel"], sdo_timeout=sdo_timeout)
+    if s["backend"] == "mock":
+        return Controller.mock(*_mock_drives(nodes), sdo_timeout=sdo_timeout)
+    return Controller.pycan(s["backend"], s["channel"], s["bitrate"], sdo_timeout=sdo_timeout)
+
+
+SCAN_NODES = list(range(1, 16))  # the MIT ids that 09-19 (Max 32) can hold
+
+
+def scan_nodes(s: dict) -> list[int]:
+    """Nodes 1-15 that answer an SDO read of 1001h within 0.1 s. Not while connected (gs_usb opens once)."""
+    from dexmart.errors import DexmartError
+
+    controller = _open_controller(s, SCAN_NODES, 0.1)
+    found = []
+    try:
+        for n in SCAN_NODES:
+            try:
+                controller.add_motor(n, get_model(s["model"])).read_error_register()
+                found.append(n)
+            except DexmartError:
+                pass
+    finally:
+        controller.close()
+    return found
+
+
 class ConnectDialog(tk.Toplevel):
     """連線設定 (A_HMI §2 Step 2): on CAN the port settings become interface, channel, bitrate and node."""
 
@@ -78,7 +125,7 @@ class ConnectDialog(tk.Toplevel):
                 ),
             ),
             (comm, T("通訊協議"), ttk.Label(comm, text="CANopen + MIT")),
-            (comm, "Node ID", ttk.Spinbox(comm, from_=1, to=127, textvariable=self.vars["node"], width=14)),
+            (comm, "Node IDs", ttk.Entry(comm, textvariable=self.vars["nodes"], width=16)),
             (
                 comm,
                 T("型號"),
@@ -96,6 +143,13 @@ class ConnectDialog(tk.Toplevel):
         ttk.Label(port, text=T("socketcan：can0　gs_usb：裝置編號 0、1…"), style="Muted.TLabel").grid(
             row=counts[port], column=0, columnspan=2, sticky="w", pady=(4, 0)
         )
+        scan = ttk.Button(comm, text=T("掃描 1～15"), command=self._scan)
+        scan.grid(row=counts[comm], column=1, sticky="w", pady=(4, 0))
+        if master.controller is not None:
+            scan.state(["disabled"])
+        ttk.Label(comm, text=T("例：6 或 1-4,6；MIT 只能用 1～15"), style="Muted.TLabel").grid(
+            row=counts[comm] + 1, column=0, columnspan=2, sticky="w", pady=(4, 0)
+        )
         bar = ttk.Frame(outer)
         bar.pack(fill="x", pady=(12, 0))
         ttk.Button(bar, text=T("取消"), command=self.destroy).pack(side="right")
@@ -111,7 +165,7 @@ class ConnectDialog(tk.Toplevel):
                 "backend": self.vars["backend"].get(),
                 "channel": self.vars["channel"].get().strip(),
                 "bitrate": int(self.vars["bitrate"].get()),
-                "node": int(self.vars["node"].get()),
+                "nodes": ",".join(map(str, parse_nodes(self.vars["nodes"].get()))),
                 "model": self.vars["model"].get(),
                 "sdo_timeout": float(self.vars["sdo_timeout"].get()),
             }
@@ -119,6 +173,24 @@ class ConnectDialog(tk.Toplevel):
             messagebox.showerror(T("連線設定"), T("數值錯誤：{e}", e=exc), parent=self)
             return
         self.destroy()
+
+    def _scan(self):
+        s = {k: v.get() for k, v in self.vars.items()}
+        s["bitrate"] = int(s["bitrate"])
+        self.configure(cursor="watch")
+        self.update_idletasks()
+        try:  # ponytail: blocks the dialog for up to 1.5 s; move to the worker if that ever matters
+            found = scan_nodes(s)
+        except Exception as exc:
+            messagebox.showerror(T("掃描 1～15"), f"{type(exc).__name__}: {exc}", parent=self)
+            return
+        finally:
+            self.configure(cursor="")
+        if found:
+            self.vars["nodes"].set(",".join(map(str, found)))
+        messagebox.showinfo(
+            T("掃描 1～15"), T("找到：{n}", n=", ".join(map(str, found)) or T("無")), parent=self
+        )
 
 
 class AdvancedDialog(tk.Toplevel):
@@ -174,6 +246,7 @@ class App(tk.Tk):
         self.minsize(820, 520)
         self.controller: Controller | None = None
         self.motor = None
+        self.online: set[int] = set()
         self.stop_gen = (
             0  # bumped by every stop: a confirmed Enable that has not run yet must not run after it
         )
@@ -248,6 +321,14 @@ class App(tk.Tk):
             b.bind("<Enter>", lambda _e, w=b: self._show_tip(w))
             b.bind("<Leave>", lambda _e: self._tip.place_forget())
 
+        axis = ttk.Frame(self.body, padding=(6, 4, 0, 0))
+        axis.pack(side="top", fill="x")
+        ttk.Label(axis, text=T("目前軸")).pack(side="left")
+        self.axis_box = ttk.Combobox(axis, state="readonly", width=28)
+        self.axis_box.pack(side="left", padx=(6, 0))
+        self.axis_box.bind("<<ComboboxSelected>>", lambda _e: self._axis_picked())
+        self._axis_nodes: list[int] = []
+
         self.notebook = ttk.Notebook(self.body)
         self.notebook.pack(side="left", fill="both", expand=True, padx=(6, 4), pady=(4, 2))
 
@@ -267,6 +348,7 @@ class App(tk.Tk):
         self._listeners = [*self.pages.values(), self.mit, self.netio]
         self._update_buttons()
         self._set_status(FINE if self.controller else READY, None)
+        self._refresh_axis_box()
 
     def _build_menu(self):
         """Build the menubar once; a language change only relabels it (replacing a menubar takes seconds on X11)."""
@@ -409,23 +491,26 @@ class App(tk.Tk):
         s = dict(self.settings)
 
         def open_bus():
-            if s["backend"] == "socketcan":
-                controller = Controller.socketcan(s["channel"], sdo_timeout=s["sdo_timeout"])
-            elif s["backend"] == "mock":
-                from dexmart import MockDrive
+            from dexmart.errors import DexmartError, SdoTimeoutError
 
-                controller = Controller.mock(MockDrive(s["node"]), sdo_timeout=s["sdo_timeout"])
-            else:
-                controller = Controller.pycan(
-                    s["backend"], s["channel"], s["bitrate"], sdo_timeout=s["sdo_timeout"]
-                )
+            nodes = parse_nodes(s["nodes"])
+            controller = _open_controller(s, nodes, s["sdo_timeout"])
             try:
-                motor = controller.add_motor(s["node"], get_model(s["model"]))
-                motor.identity  # first SDO exchange: proves the node answers
+                online = []
+                for n in nodes:
+                    motor = controller.add_motor(n, get_model(s["model"]))
+                    try:
+                        motor.identity  # first SDO exchange: proves the node answers
+                        online.append(n)
+                    except DexmartError:
+                        pass  # offline: kept, the overview retries it
+                if not online:
+                    raise SdoTimeoutError(f"no node answered: {', '.join(map(str, nodes))}")
             except BaseException:
                 controller.close()
                 raise
-            return controller, motor
+            current = s.get("current") if s.get("current") in online else online[0]
+            return controller, online, current
 
         def done(result):
             self._connecting = False
@@ -434,9 +519,13 @@ class App(tk.Tk):
                 self._set_status(READY, None)
                 messagebox.showerror(T("連線"), f"{type(result).__name__}: {result}")
                 return
-            self.controller, self.motor = result
+            self.controller, online, current = result
+            self.online = set(online)
+            self.motor = self.controller.motors[current]
+            self.settings["current"] = current
             self.connected_with = s
             self._update_buttons()
+            self._refresh_axis_box()
             self._show_connection()
             self._set_status(FINE, None)
             for page in self._listeners:
@@ -448,9 +537,46 @@ class App(tk.Tk):
         s, ident = self.connected_with, self.motor.identity
         verified = ident.firmware_version in self.motor.model.verified_firmware
         self.conn_text.configure(
-            text=f"{s['backend']}:{s['channel']}   Node {s['node']}   {ident.device_name}   {ident.firmware_version}"
+            text=f"{s['backend']}:{s['channel']}   Node {self.motor.node}   {ident.device_name}   {ident.firmware_version}"
             + ("" if verified else "   " + T("（韌體未驗證：唯讀）"))
         )
+
+    def _refresh_axis_box(self):
+        motors = self.controller.motors if self.controller else {}
+        self._axis_nodes = sorted(motors)
+        self.axis_box.configure(
+            values=[
+                f"Node {n}  {motors[n].model.name}" + ("" if n in self.online else "  " + T("（離線）"))
+                for n in self._axis_nodes
+            ]
+        )
+        if self.motor is not None:
+            self.axis_box.current(self._axis_nodes.index(self.motor.node))
+        else:
+            self.axis_box.set("")
+
+    def _axis_picked(self):
+        self.select_axis(self._axis_nodes[self.axis_box.current()])
+        self._refresh_axis_box()  # a refused switch shows the current axis again
+
+    def select_axis(self, node: int):
+        """Point every page and tool window at another connected motor."""
+        if self.controller is None or self.motor is None or node == self.motor.node:
+            return
+        if node not in self.online:
+            messagebox.showwarning(T("目前軸"), T("Node {n} 離線，不能切換。", n=node))
+            return
+        if self.mit.active():
+            messagebox.showwarning(T("目前軸"), T("MIT 控制執行中，請先停止再切換軸。"))
+            return
+        for page in self._listeners:
+            page.on_disconnected()
+        self.motor = self.controller.motors[node]
+        self.settings["current"] = node
+        self.save()
+        self._show_connection()
+        for page in self._listeners:
+            page.on_connected(self.motor)
 
     def disconnect(self):
         if self.controller is None:
@@ -459,7 +585,9 @@ class App(tk.Tk):
         for page in self._listeners:
             page.on_disconnected()
         controller, self.controller, self.motor = self.controller, None, None
+        self.online = set()
         self._update_buttons()
+        self._refresh_axis_box()
         self.conn_text.configure(text="")
         self.run(controller.close, lambda _r: self._set_status(READY, None), T("中斷連線"))
 

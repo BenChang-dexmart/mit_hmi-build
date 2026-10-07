@@ -78,7 +78,8 @@ def app(tmp_path, monkeypatch):
         "backend": "mock",
         "channel": "can0",
         "bitrate": 1000000,
-        "node": 6,
+        "nodes": "6",
+        "current": None,
         "model": "PJI106",
         "sdo_timeout": 0.5,
     }
@@ -128,6 +129,69 @@ def test_window_connects_to_mock_and_reads_parameters(app):
     app.disconnect()
     _pump(app, 1.0)
     assert app.motor is None and app.status_label.cget("text") == "連接埠未開啟"
+
+
+def test_parse_nodes():
+    from dexmart_hmi.app import parse_nodes
+
+    assert parse_nodes("6") == [6]
+    assert parse_nodes(" 1-3, 6,2 ") == [1, 2, 3, 6]
+    for bad in ("", "0", "128", "3-1", "a"):
+        with pytest.raises(ValueError):
+            parse_nodes(bad)
+
+
+@pytest.fixture
+def multi(app, monkeypatch):
+    """The app set to nodes 6, 7, 8 where node 8 never answers."""
+    from dexmart import MockDrive
+    from dexmart_hmi import app as app_mod
+
+    monkeypatch.setattr(app_mod, "_mock_drives", lambda nodes: [MockDrive(n) for n in nodes if n != 8])
+    app.settings["nodes"] = "6-8"
+    app.connect()
+    _pump(app, 4.0)
+    return app
+
+
+def test_connect_marks_a_silent_node_offline(multi):
+    assert multi.online == {6, 7} and multi.motor.node == 6
+    assert set(multi.controller.motors) == {6, 7, 8}
+    assert "Node 6" in multi.conn_text.cget("text")
+
+
+def test_select_axis_moves_every_page_to_the_new_motor(multi, monkeypatch):
+    monkeypatch.setattr("tkinter.messagebox.showwarning", lambda *a, **k: None)
+    multi.select_axis(7)
+    _pump(multi, 1.0)
+    assert multi.motor.node == 7 and multi.pages["params"].motor is multi.motor
+    assert multi.mit.page.motor is multi.motor and "Node 7" in multi.conn_text.cget("text")
+    assert multi.settings["current"] == 7
+    multi.select_axis(8)  # offline: refused
+    _pump(multi, 0.3)
+    assert multi.motor.node == 7
+
+
+def test_select_axis_is_refused_while_mit_streams(multi, monkeypatch):
+    monkeypatch.setattr(multi, "confirm", lambda *a: True)
+    monkeypatch.setattr("tkinter.messagebox.showwarning", lambda *a, **k: None)
+    mit = multi.mit.page
+    multi.run(multi.motor.prepare)
+    mit.enable()
+    _pump(multi, 1.0)
+    assert mit.active()
+    multi.select_axis(7)
+    _pump(multi, 0.3)
+    assert multi.motor.node == 6 and mit.active()
+    multi.emergency_stop()
+
+
+def test_scan_finds_the_answering_nodes(app, monkeypatch):
+    from dexmart import MockDrive
+    from dexmart_hmi import app as app_mod
+
+    monkeypatch.setattr(app_mod, "_mock_drives", lambda nodes: [MockDrive(3), MockDrive(6)])
+    assert app_mod.scan_nodes(dict(app.settings)) == [3, 6]
 
 
 def _drive(app):

@@ -6,6 +6,7 @@ import tkinter as tk
 from datetime import datetime
 from tkinter import filedialog, messagebox, ttk
 
+from dexmart.errors import SdoTimeoutError
 from dexmart.snapshot import Snapshot, load_pelb, save_pelb
 
 from . import theme
@@ -387,7 +388,8 @@ class FileWindow(tk.Toplevel):
         super().__init__(app)
         self.app = app
         self.columns = columns
-        self.title(path)
+        self.motor = app.motor  # bound at open: a later axis switch must not redirect its writes
+        self.title(f"{path}   Node {self.motor.node}" if self.motor else path)
         self.geometry("980x600")
         self.configure(background=theme.BG)
         status = ttk.Frame(self, style="Status.TFrame", padding=(8, 3))
@@ -422,6 +424,23 @@ class FileWindow(tk.Toplevel):
         self.tree.bind("<Double-1>", self._write_one)
         self._fill()
 
+    def _bound_motor(self):
+        """The motor this window was opened (or first used) with; None after an axis switch."""
+        m = self.app.require_motor()
+        if m is None:
+            return None
+        if self.motor is None:
+            self.motor = m
+            self.title(f"{self.title()}   Node {m.node}")
+        if m is not self.motor:
+            messagebox.showwarning(
+                T("開啟檔案"),
+                T("這個參數檔視窗綁定 Node {n}；目前軸已切換，請切回或重新開啟檔案。", n=self.motor.node),
+                parent=self,
+            )
+            return None
+        return m
+
     def _fill(self, diff: set | None = None):
         diff = diff or set()
         self.tree.delete(*self.tree.get_children())
@@ -450,14 +469,16 @@ class FileWindow(tk.Toplevel):
 
     def _write_one(self, _event):
         sel = self.tree.selection()
-        m = self.app.require_motor()
+        m = self._bound_motor()
         if not sel or m is None or not _PID.fullmatch(sel[0]) or "eep" not in self.columns:
             return
         pid = sel[0]
         raw = self.columns["eep"].values.get(pid)
         if raw is None or not 1 <= int(pid[:2]) <= 9:
             return
-        if not messagebox.askyesno(T("寫入 {pid}: 數值", pid=pid), T("確定要寫入 {v} ?", v=raw), parent=self):
+        if not messagebox.askyesno(
+            T("寫入 {pid}: 數值", pid=pid), T("Node {n}：確定要寫入 {v} ?", n=m.node, v=raw), parent=self
+        ):
             return
         self.app.run(
             lambda: m.write_raw(pid, raw, "eep", confirm=True),
@@ -466,7 +487,7 @@ class FileWindow(tk.Toplevel):
         )
 
     def compare(self):
-        m = self.app.require_motor()
+        m = self._bound_motor()
         if m is None:
             return
         self.status.configure(text=T("進行中，請耐心等待…"))
@@ -485,10 +506,12 @@ class FileWindow(tk.Toplevel):
         self.app.run(read, done, T("跟驅動器參數比較"))
 
     def write_all(self):
-        m = self.app.require_motor()
+        m = self._bound_motor()
         if m is None or "eep" not in self.columns:
             return
-        if not messagebox.askyesno(T("將參數檔寫入驅動器"), T("確定要執行?"), parent=self):
+        if not messagebox.askyesno(
+            T("將參數檔寫入驅動器"), T("Node {n}：確定要執行?", n=m.node), parent=self
+        ):
             return
         values = self.columns["eep"].writable_values()
         self.status.configure(text=T("進行中，請耐心等待…"))
@@ -1022,6 +1045,10 @@ class OverviewWindow(tk.Toplevel):
             self._pending = False
             if not self.winfo_exists() or self.app.controller is not controller:
                 return
+            if isinstance(result, SdoTimeoutError) and node in self.app.online:
+                self._last_try[node] = time.monotonic()
+                self.app.mark_offline(node)  # retried every retry_s like any offline node
+                return
             if isinstance(result, BaseException):
                 return  # the status bar shows the error; the row keeps its last values
             if node not in self.app.online:
@@ -1055,6 +1082,9 @@ class AxisMonitorWindow(tk.Toplevel):
         self.page.pack(fill="both", expand=True)
         self.protocol("WM_DELETE_WINDOW", self.close)
         self.page.on_connected(motor)
+
+    def show_online(self, online: bool):
+        self.title(T("Node {n} 監視", n=self.node) + ("" if online else "  " + T("（離線）")))
 
     def close(self):
         self.page.on_disconnected()
@@ -1395,6 +1425,23 @@ class NetIoPage(ToolPage):
                 row=bit + 1, column=3, padx=6
             )
 
+    def on_connected(self, motor):
+        super().on_connected(motor)
+        self._clear()
+        if self.winfo_toplevel().state() == "normal":  # open window: show the new axis right away
+            self.refresh()
+
+    def on_disconnected(self):
+        super().on_disconnected()
+        self._clear()
+
+    def _clear(self):
+        self._read_node = None  # write() needs a read of the current axis first
+        for bit in range(16):
+            self.x_vars[bit].set(False)
+            self.y_vars[bit].set(False)
+            self.functions[bit].set("")
+
     def refresh(self):
         m = self.app.require_motor()
         if m is None:
@@ -1411,7 +1458,10 @@ class NetIoPage(ToolPage):
             return x, y, funcs
 
         def done(result):
+            if self.motor is not m:
+                return  # the axis changed while this read was queued
             x, y, funcs = result
+            self._read_node = m.node
             for bit in range(16):
                 self.x_vars[bit].set(bool(x >> bit & 1))
                 self.y_vars[bit].set(bool(y >> bit & 1))
@@ -1423,12 +1473,16 @@ class NetIoPage(ToolPage):
         m = self.app.require_motor()
         if m is None:
             return
+        if self._read_node != m.node:
+            messagebox.showwarning(T("寫入 Net IO X"), T("請先讀取 Node {n} 的 Net IO。", n=m.node))
+            return
         x = sum(1 << b for b, v in enumerate(self.x_vars) if v.get())
         on = [f"X{b} {self.functions[b].get()}" for b in range(16) if x >> b & 1]
         if not self.app.confirm(
             T("寫入 Net IO X"),
             T(
-                "寫入 X = {x}？\nON：{on}\nFWD／REV／SERVO-ON 功能會讓馬達運轉。",
+                "Node {n}：寫入 X = {x}？\nON：{on}\nFWD／REV／SERVO-ON 功能會讓馬達運轉。",
+                n=m.node,
                 x=f"{x:#06x}",
                 on=", ".join(on) or T("無"),
             ),

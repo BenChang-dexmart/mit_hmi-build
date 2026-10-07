@@ -3,6 +3,11 @@ every T("...") in the HMI has a row here."""
 
 TABLE: dict[str, tuple[str, str]] = {
     # multi-motor
+    "請先讀取 Node {n} 的 Net IO。": ("请先读取 Node {n} 的 Net IO。", "Read Node {n}'s Net IO first."),
+    "這個參數檔視窗綁定 Node {n}；目前軸已切換，請切回或重新開啟檔案。": (
+        "这个参数档窗口绑定 Node {n}；目前轴已切换，请切回或重新开启档案。",
+        "This file window belongs to Node {n}; the axis was switched. Switch back or reopen the file.",
+    ),
     "多軸總覽": ("多轴总览", "All axes"),
     "韌體": ("固件", "Firmware"),
     "在線": ("在线", "Online"),
@@ -147,12 +152,12 @@ TABLE: dict[str, tuple[str, str]] = {
     "寫入驅動器": ("写入驱动器", "Write to drive"),
     "跟驅動器參數比較": ("跟驱动器参数比较", "Compare with drive"),
     "寫入 {pid}: 數值": ("写入 {pid}: 数值", "Write {pid}: value"),
-    "確定要寫入 {v} ?": ("确定要写入 {v} ?", "Write {v}?"),
+    "Node {n}：確定要寫入 {v} ?": ("Node {n}：确定要写入 {v} ?", "Node {n}: write {v}?"),
     "進行中，請耐心等待…": ("进行中，请耐心等待…", "Working, please wait…"),
     "完成": ("完成", "Done"),
     "總共有 {n} 處不一樣": ("总共有 {n} 处不一样", "{n} differences in total"),
     "將參數檔寫入驅動器": ("将参数文件写入驱动器", "Write the parameter file to the drive"),
-    "確定要執行?": ("确定要执行?", "Go ahead?"),
+    "Node {n}：確定要執行?": ("Node {n}：确定要执行?", "Node {n}: go ahead?"),
     "提示資訊": ("提示信息", "Information"),
     "完成!\n驅動器需要重新上電才會生效": (
         "完成!\n驱动器需要重新上电才会生效",
@@ -241,9 +246,9 @@ TABLE: dict[str, tuple[str, str]] = {
     "X 功能（09-01～15）": ("X 功能（09-01～15）", "X function (09-01…15)"),
     "Y（唯讀）": ("Y（只读）", "Y (read-only)"),
     "寫入 Net IO X": ("写入 Net IO X", "Write Net IO X"),
-    "寫入 X = {x}？\nON：{on}\nFWD／REV／SERVO-ON 功能會讓馬達運轉。": (
-        "写入 X = {x}？\nON：{on}\nFWD／REV／SERVO-ON 功能会让马达运转。",
-        "Write X = {x}?\nON: {on}\nFWD/REV/SERVO-ON functions make the motor turn.",
+    "Node {n}：寫入 X = {x}？\nON：{on}\nFWD／REV／SERVO-ON 功能會讓馬達運轉。": (
+        "Node {n}：写入 X = {x}？\nON：{on}\nFWD／REV／SERVO-ON 功能会让马达运转。",
+        "Node {n}: write X = {x}?\nON: {on}\nFWD/REV/SERVO-ON functions make the motor turn.",
     ),
     "無": ("无", "none"),
     "寫入 Net IO": ("写入 Net IO", "Write Net IO"),

@@ -351,3 +351,53 @@ def test_emergency_stop_sends_fd_to_every_motor(multi, monkeypatch):
     multi.emergency_stop()
     _pump(multi, 0.5)
     assert not drives[7].enabled
+
+
+def test_net_io_follows_the_axis_switch_and_names_the_node(multi, monkeypatch):
+    drives = multi.controller.transport.drives
+    drives[6].od[(0x3014, 0)] = 0b1000  # X3 on node 6 only
+    multi.netio.show()
+    _pump(multi, 1.0)
+    page = multi.netio.page
+    assert page.x_vars[3].get()
+    multi.select_axis(7)
+    _pump(multi, 1.0)
+    assert not page.x_vars[3].get()  # node 7's word, not node 6's
+    asked = []
+    monkeypatch.setattr(multi, "confirm", lambda title, text: asked.append(text) or False)
+    page.write()
+    assert asked and "Node 7" in asked[0]
+
+
+def test_file_window_refuses_to_write_after_an_axis_switch(multi, monkeypatch):
+    from dexmart_hmi.pages import FileWindow
+
+    warned = []
+    monkeypatch.setattr("tkinter.messagebox.showwarning", lambda *a, **k: warned.append(a))
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda *a, **k: True)
+    snap = multi.motor.read_all("eep")
+    window = FileWindow(multi, "test.json", {"eep": snap})
+    assert "Node 6" in window.title()
+    multi.select_axis(7)
+    before = dict(multi.controller.transport.drives[7].eep)
+    window.write_all()
+    _pump(multi, 1.0)
+    assert warned and multi.controller.transport.drives[7].eep == before
+    window.destroy()
+
+
+def test_emergency_stop_unblocks_overview_polling(multi):
+    multi.open_overview()
+    ov = multi.overview
+    ov._pending = True  # a read that was still queued when the e-stop cleared the worker
+    multi.emergency_stop()
+    assert not ov._pending
+
+
+def test_overview_marks_a_node_offline_when_it_stops_answering(multi):
+    multi.open_overview()
+    _pump(multi, 1.5)
+    assert 7 in multi.online
+    del multi.controller.transport.drives[7]  # node 7 loses power
+    _pump(multi, 4.0)
+    assert 7 not in multi.online and multi.overview.tree.set("7", "online") == "離線"

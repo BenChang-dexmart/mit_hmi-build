@@ -139,3 +139,22 @@ def test_mit_notes_are_appended_to_01_11_and_09_19(pair):
     assert m.param_info("09-19").description.endswith(
         "；MIT 只能用 1～15（MIT 合法 ID 與參數檔 Max 32 的交集）"
     )
+
+
+def test_disable_all_reports_a_started_sdo_only_node(verified_model):
+    controller = Controller.mock(MockDrive(6), MockDrive(20), sdo_timeout=0.2)
+    m20 = controller.add_motor(20, verified_model)
+    controller.add_motor(6, verified_model)
+    m20.write_net_io(1, confirm=True)  # Net IO X bits can start the motor; no FD exists for id 0x14
+    sent = len(controller.transport.sent)
+    errors = controller.disable_all(stops=False)
+    assert "cannot stop" in errors[20][0] and 6 not in errors
+    assert all(f.can_id != 20 for f in controller.transport.sent[sent:])
+    controller.close()
+
+
+def test_send_mit_many_survives_a_malformed_command(pair):
+    controller, motors, drives = pair
+    _prepared(motors)
+    sent = controller.send_mit_many({6: (0, 0, 10, 1), 7: (0, 0, 10, 1, 0)})
+    assert sent == {6: False, 7: True} and isinstance(controller.last_mit_errors[6], (TypeError, ValueError))

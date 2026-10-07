@@ -145,7 +145,7 @@ class ConnectDialog(tk.Toplevel):
         )
         scan = ttk.Button(comm, text=T("掃描 1～15"), command=self._scan)
         scan.grid(row=counts[comm], column=1, sticky="w", pady=(4, 0))
-        if master.controller is not None:
+        if master.controller is not None or master._connecting:  # gs_usb opens once
             scan.state(["disabled"])
         ttk.Label(comm, text=T("例：6 或 1-4,6；MIT 只能用 1～15"), style="Muted.TLabel").grid(
             row=counts[comm] + 1, column=0, columnspan=2, sticky="w", pady=(4, 0)
@@ -630,6 +630,14 @@ class App(tk.Tk):
     def mark_online(self, node: int):
         self.online.add(node)
         self._refresh_axis_box()
+        if node in self.axis_windows:
+            self.axis_windows[node].show_online(True)
+
+    def mark_offline(self, node: int):
+        self.online.discard(node)
+        self._refresh_axis_box()
+        if node in self.axis_windows:
+            self.axis_windows[node].show_online(False)
 
     def _close_axis_windows(self):
         for window in list(self.axis_windows.values()):
@@ -713,7 +721,10 @@ class App(tk.Tk):
         """FD to every motor right now on the Tk thread (disable() is lock-free), then the registered
         Multi-Drive / CiA 402 stops on a side thread so a slow SDO never delays an FD."""
         self.stop_gen += 1
-        self.worker.clear()  # dropped jobs never call back: reset the MIT window's pending flag here
+        self.worker.clear()  # dropped jobs never call back: reset the pending flags that wait for them
+        windows = [self.overview, *(w.page for w in self.axis_windows.values())]
+        for page in [w for w in windows if w is not None] + [self.pages["monitor"]]:
+            page._pending = False
         controller = self.controller
         self.mit._enabling = False
         # FD first, to every motor: nothing below may delay or skip it

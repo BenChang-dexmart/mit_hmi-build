@@ -17,6 +17,7 @@ log = logging.getLogger(__name__)
 
 # ponytail: assumes 1 Mbit/s (the SDK never reads or sets the bitrate); pass the real one if other rates are used
 BUS_BITRATE = 1_000_000
+_NO_FD = "node {node} is not a MIT id: FD cannot stop its Net IO or RPDO command; cut power if it moves"
 FRAME_BITS = 125  # 8-byte classic frame with worst-case stuffing, theoretical (not measured)
 
 
@@ -88,8 +89,9 @@ class Controller:
         last_mit_errors. Pair with wait_states() for the replies."""
         self.last_mit_errors = {}
         sent = {}
-        for node, (pos, vel, kp, kd, tau) in commands.items():
+        for node, command in commands.items():
             try:
+                pos, vel, kp, kd, tau = command
                 self._motor(node).send_mit(pos, vel, kp, kd, tau, blocking=False)
                 sent[node] = True
             except Exception as exc:  # one motor must not stop the batch
@@ -194,7 +196,9 @@ class Controller:
         try:
             # Single frames for every motor first; then SDO stops, which can wait sdo_timeout per motor.
             for motor in motors:
-                if motor.enable_attempted:
+                if motor.enable_attempted and not motor.mit_capable:
+                    log.warning(_NO_FD.format(node=motor.node))
+                elif motor.enable_attempted:
                     try:
                         motor.disable()
                     except Exception as exc:  # cleanup must reach every motor
@@ -221,6 +225,10 @@ class Controller:
         motors = list(self._motors.values())
         errors: dict[int, list[str]] = {}
         for motor in motors:
+            if not motor.mit_capable:
+                if motor.enable_attempted:  # Net IO or an RPDO may have started it; FD would spoof 0x10+id
+                    errors.setdefault(motor.node, []).append(_NO_FD.format(node=motor.node))
+                continue
             try:
                 motor.disable()
             except Exception as exc:

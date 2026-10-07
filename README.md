@@ -5,7 +5,7 @@ Dexmart 關節模組（PJI106、PJI78、PJI57 CAN 版）的控制軟體，公司
 - **dexmart SDK**：純 Python（只用標準函式庫），OMX MIT 控制與 CANopen（SDO 參數、PDO、NMT、EMCY、Multi-Drive、CiA 402），多顆馬達共用一條匯流排。
 - **Dexmart HMI**：tkinter 視窗程式，功能對照 A_HMI（參數、監視、診斷、參數檔），另加 MIT 控制、Net IO、多軸總覽。
 
-驗證狀態：只有 PJI106（韌體 `OMS2MD1V100b 2026070210T11`）在實機驗證過，可以寫入與控制；PJI78、PJI57 的韌體字串還沒登記，只能讀取。Windows 沒有在實機跑過。各項目的實機／mock／未驗證狀態見 [CHANGELOG.md](CHANGELOG.md) 與 [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md)。
+驗證狀態：只有 PJI106（韌體 `OMS2MD1V100b 2026070210T11`）在實機驗證過，可以寫入與控制；PJI78、PJI57 的韌體字串還沒登記，只能讀取。Windows exe 只確認過 gs_usb 連線與讀取（2026-10-07，人工觀察）。各項目的實機／mock／未驗證狀態見 [CHANGELOG.md](CHANGELOG.md) 與 [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md)。
 
 ## 安裝與啟動
 
@@ -125,7 +125,7 @@ tkinter 視窗，功能對照 A_HMI（手冊 UM-01-S0281；A_HMI 的多軸功能
 - 語言（選單「語言 (Language)」）：中文(繁)／中文(简)／English，切換時連線不中斷（MIT 執行中不能切）。參數、監視、診斷的名稱與說明來自參數檔，只有繁中版，所以維持繁中（與 A_HMI 相同）。語言與連線設定存在 `~/.config/dexmart_hmi/settings.json`（Windows：`%APPDATA%\dexmart_hmi\`）。
 - `hmi_linux.sh` 預設關掉輸入法（`XMODIFIERS=@im=none`）：Tk 經 ibus 時開啟與切換語言要 20 秒以上，關掉約 0.5 秒（本機實測）；要打中文就用 `HMI_IME=1 scripts/hmi_linux.sh`。
 - 多軸：連線設定的 Node IDs 可填 `6` 或 `1-4,6`，「掃描 1～15」找出有回應的 node（只在未連線時可用）。沒回應的 node 標「離線」，總覽每 10 秒重試。上方「目前軸」切換參數、監視、診斷、MIT、Net IO 針對的馬達（MIT 執行中不能切）。「檢視 → 多軸總覽」（工具列 ▦）開獨立視窗，每顆一列、只讀，每 0.5 秒輪流讀一顆；雙擊開該顆的單軸監視視窗（可同時開多個，不含 Dynamic）。所有 SDO 依序執行：開越多視窗，每個更新越慢（約 視窗數 × 單次讀取時間，實際數字待上機量）。急停（■、Esc）對全部馬達送 FD。型號設定套用到所有 node。多軸的連線、總覽、單軸視窗、切換軸、斷線偵測在實機（can1，PJI106 node 10～12，2026-10-07，唯讀）驗證過；多軸同時運轉與多軸急停只在 mock 上測過。
-- 驗證狀態：Linux mock 上自動測試過（`tests/test_hmi.py`）。實機（Linux SocketCAN，PJI106）只跑過唯讀檢查：單顆 node 6（2026-10-06，`scripts/hmi_readonly_check.py`：連線、參數 288 列、監視、診斷、三種語言切換、中斷）與多顆 node 10～12（2026-10-07，見上）。HMI 的 MIT 控制、參數寫入、Net IO 送出沒在實機跑過；Windows 沒跑過，libusb／WinUSB 設定方式 UNKNOWN。
+- 驗證狀態：Linux mock 上自動測試過（`tests/test_hmi.py`）。實機（Linux SocketCAN，PJI106）只跑過唯讀檢查：單顆 node 6（2026-10-06，`scripts/hmi_readonly_check.py`：連線、參數 288 列、監視、診斷、三種語言切換、中斷）與多顆 node 10～12（2026-10-07，見上）。HMI 的 MIT 控制、參數寫入、Net IO 送出沒在實機跑過；Windows 只確認過 exe 以 gs_usb（Zadig 綁 WinUSB）連線並讀到數值；Windows 上 gs_usb 的通道號是第幾支轉接器（從 0 起），不是 can0／can1。
 
 ## 參數與監控（A_HMI 對等功能）
 

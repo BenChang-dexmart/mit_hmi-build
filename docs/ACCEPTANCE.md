@@ -190,7 +190,7 @@ SDK 的 MIT 看門狗預設 0.1 秒（2026-10-05 加入）：手動逐行執行 
 - 多馬達唯讀實機（2026-10-07，can1 1 Mbps，PJI106 × 3：node 10、11、12，同韌體，有連桿相連，全程不運轉）：
   - 掃描 1～15 只有 10、11、12 回應（`bench_evidence/20261007-multi-scan-candump.log`）。
   - HMI 連 `10-12`：三顆在線；總覽每顆約 1.5 s 更新一次；單軸視窗（11、12）約 0.45 s；切換目前軸後參數頁跟著換、單軸視窗不變；只送 SDO 讀取與中斷時各一筆 FD（`20261007-multi-hmi-readonly.json`、`20261007-multi-hmi-candump.log`）。目前軸的參數頁占大部分 SDO（node 10 讀 9068 次，11、12 為 2249、722）。
-  - node 12 斷電：約 3 s 標成離線。**找到 bug**：離線重試讀的是快取的 identity，斷電中也被標回在線（之後又標離線），已改成重試時實際讀 1001h（mock 測試 `test_offline_retry_does_a_real_read_not_the_cached_identity`）；修正後尚未在實機重測。從最後一筆回覆到 boot-up（`70C#00`）約 33 s（含斷電時間），boot-up 後恢復在線（`20261007-multi-offline.jsonl`、`20261007-multi-offline-candump.log`）。
+  - node 12 斷電：約 3 s 標成離線。**找到 bug**：離線重試讀的是快取的 identity，斷電中也被標回在線（之後又標離線），已改成重試時實際讀 1001h（mock 測試 `test_offline_retry_does_a_real_read_not_the_cached_identity`）；修正後實機重測（11:38）：斷電約 3 s 標離線，斷電 36 s 期間不再誤標在線，boot-up 後約 9 s（10 s 重試週期內）恢復在線（`20261007-multi-offline2.jsonl`、`20261007-multi-offline2-candump.log`）。從最後一筆回覆到 boot-up（`70C#00`）約 33 s（含斷電時間），boot-up 後恢復在線（`20261007-multi-offline.jsonl`、`20261007-multi-offline-candump.log`）。
   - 斷電／上電過程 can1 進過一次 ERROR-PASSIVE（error-pass 計數 1），down／up 後恢復 ERROR-ACTIVE。
   - 未測：運轉（`send_mit_many`、多軸急停）——連桿相連，操作員決定不轉。
 - 多馬達（2026-10-07 實作，mock 驗證）：兩顆不同 Node ID 同時連線、總覽、單軸視窗、急停全部 FD；`send_mit_many` 2 顆 × 200 Hz 的掉幀與延遲；一顆斷電時其他顆的監控延遲；匯流排實際負載與估算（每幀 125 bit）比較；出廠 Node ID 是否都是 6；驅動器是否接受大於 32 的 Node ID。需要第二顆馬達（2026-10-07 掃描 node 1～15 只有 node 6 回應）。

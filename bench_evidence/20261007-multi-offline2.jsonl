@@ -1,0 +1,6 @@
+{"t": 0.0, "wall": "11:38:27", "online": [10, 11, 12], "rows": ["在線", "在線", "在線"], "axis12_title": "Node 12 監視", "axis_box": ["Node 10  PJI106", "Node 11  PJI106", "Node 12  PJI106"]}
+{"t": 37.32, "wall": "11:39:04", "online": [10, 11], "rows": ["在線", "在線", "在線"], "axis12_title": "Node 12 監視  （離線）", "axis_box": ["Node 10  PJI106", "Node 11  PJI106", "Node 12  PJI106  （離線）"]}
+{"t": 37.83, "wall": "11:39:05", "online": [10, 11], "rows": ["在線", "在線", "離線"], "axis12_title": "Node 12 監視  （離線）", "axis_box": ["Node 10  PJI106", "Node 11  PJI106", "Node 12  PJI106  （離線）"]}
+{"t": 78.68, "wall": "11:39:46", "online": [10, 11, 12], "rows": ["在線", "在線", "離線"], "axis12_title": "Node 12 監視", "axis_box": ["Node 10  PJI106", "Node 11  PJI106", "Node 12  PJI106"]}
+{"t": 79.2, "wall": "11:39:46", "online": [10, 11, 12], "rows": ["在線", "在線", "在線"], "axis12_title": "Node 12 監視", "axis_box": ["Node 10  PJI106", "Node 11  PJI106", "Node 12  PJI106"]}
+{"done": true, "status_after": "disconnected"}

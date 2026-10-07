@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Packaging check on Linux with the same spec as Windows: dist/linux/DexmartHMI (onefile) and
+# dist/linux-dir/DexmartHMI/ (onedir, to inspect the bundled data files). Not a Windows verification.
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+[ -x .build-venv/bin/pyinstaller ] || {
+    python3 -m venv .build-venv
+    env -u PYTHONPATH .build-venv/bin/pip install -q "pyinstaller==$(sed -n 's/^pyinstaller==\([^ ]*\).*/\1/p' requirements-build-windows.txt)"
+}
+env -u PYTHONPATH .build-venv/bin/pyinstaller --noconfirm --clean --distpath dist/linux packaging/dexmart_hmi.spec
+env -u PYTHONPATH HMI_ONEDIR=1 .build-venv/bin/pyinstaller --noconfirm --clean --distpath dist/linux-dir packaging/dexmart_hmi.spec
+echo "--- checks"
+dist/linux/DexmartHMI --help >/dev/null && echo "help: ok"
+n=$(find dist/linux-dir/DexmartHMI/_internal/dexmart/data/driverlist -name '*.?di2' | wc -l)
+echo "driverlist files bundled: $n (expect 8)"
+set +e
+timeout 8 env XMODIFIERS=@im=none dist/linux/DexmartHMI --backend mock; rc=$?
+echo "mock run exit: $rc (124 = window stayed open until timeout)"

@@ -1,0 +1,15 @@
+# Paths left out of the release zip (git archive). The repo keeps them.
+tests/                        export-ignore
+bench_evidence/               export-ignore
+docs/superpowers/             export-ignore
+scripts/check.sh              export-ignore
+scripts/check-vcan.sh         export-ignore
+scripts/bench_operator.py     export-ignore
+scripts/bench_readonly.py     export-ignore
+scripts/build_linux_smoke.sh  export-ignore
+CLAUDE.md                     export-ignore
+.claude/                      export-ignore
+.gitattributes                export-ignore
+.gitignore                    export-ignore
+docs/REVIEW.md                export-ignore
+docs/MONDAY_RUNBOOK.md        export-ignore

@@ -10,3 +10,4 @@ artifacts/
 
 # Vendor files (original drive PDFs/STEP/DLL, ~550 MB): not tracked
 tech file/
+.build-venv*/

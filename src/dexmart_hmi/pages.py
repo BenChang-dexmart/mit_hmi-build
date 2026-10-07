@@ -1036,7 +1036,9 @@ class OverviewWindow(tk.Toplevel):
             if now - self._last_try.get(node, 0.0) < self.retry_s:
                 return
             self._last_try[node] = now
-            job = lambda: motor.identity  # noqa: E731
+            # a real SDO read: identity is cached after the first success (bench 2026-10-07: a dead node
+            # looked online again); identity itself was read at connect or by an earlier retry
+            job = lambda: (motor.read_error_register(), motor.identity)  # noqa: E731
         else:
             job = lambda: motor.read_monitor(keys=self.KEYS)  # noqa: E731
         self._pending = True

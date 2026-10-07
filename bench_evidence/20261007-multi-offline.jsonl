@@ -1,0 +1,10 @@
+{"t": 0.0, "wall": "11:25:22", "online": [10, 11, 12], "rows": ["在線", "在線", "在線"], "axis12_title": "Node 12 監視", "axis_box": ["Node 10  PJI106", "Node 11  PJI106", "Node 12  PJI106"]}
+{"t": 20.39, "wall": "11:25:42", "online": [10, 11], "rows": ["在線", "在線", "在線"], "axis12_title": "Node 12 監視  （離線）", "axis_box": ["Node 10  PJI106", "Node 11  PJI106", "Node 12  PJI106  （離線）"]}
+{"t": 20.89, "wall": "11:25:43", "online": [10, 11], "rows": ["在線", "在線", "離線"], "axis12_title": "Node 12 監視  （離線）", "axis_box": ["Node 10  PJI106", "Node 11  PJI106", "Node 12  PJI106  （離線）"]}
+{"t": 32.05, "wall": "11:25:54", "online": [10, 11, 12], "rows": ["在線", "在線", "離線"], "axis12_title": "Node 12 監視", "axis_box": ["Node 10  PJI106", "Node 11  PJI106", "Node 12  PJI106"]}
+{"t": 32.56, "wall": "11:25:54", "online": [10, 11, 12], "rows": ["在線", "在線", "在線"], "axis12_title": "Node 12 監視", "axis_box": ["Node 10  PJI106", "Node 11  PJI106", "Node 12  PJI106"]}
+{"t": 36.16, "wall": "11:25:58", "online": [10, 11], "rows": ["在線", "在線", "在線"], "axis12_title": "Node 12 監視  （離線）", "axis_box": ["Node 10  PJI106", "Node 11  PJI106", "Node 12  PJI106  （離線）"]}
+{"t": 36.66, "wall": "11:25:58", "online": [10, 11], "rows": ["在線", "在線", "離線"], "axis12_title": "Node 12 監視  （離線）", "axis_box": ["Node 10  PJI106", "Node 11  PJI106", "Node 12  PJI106  （離線）"]}
+{"t": 47.15, "wall": "11:26:09", "online": [10, 11, 12], "rows": ["在線", "在線", "離線"], "axis12_title": "Node 12 監視", "axis_box": ["Node 10  PJI106", "Node 11  PJI106", "Node 12  PJI106"]}
+{"t": 47.42, "wall": "11:26:09", "online": [10, 11, 12], "rows": ["在線", "在線", "在線"], "axis12_title": "Node 12 監視", "axis_box": ["Node 10  PJI106", "Node 11  PJI106", "Node 12  PJI106"]}
+{"done": true, "status_after": "disconnected"}

@@ -401,3 +401,12 @@ def test_overview_marks_a_node_offline_when_it_stops_answering(multi):
     del multi.controller.transport.drives[7]  # node 7 loses power
     _pump(multi, 4.0)
     assert 7 not in multi.online and multi.overview.tree.set("7", "online") == "離線"
+
+
+def test_offline_retry_does_a_real_read_not_the_cached_identity(multi):
+    multi.open_overview()
+    multi.overview.retry_s = 0.5
+    _pump(multi, 1.5)
+    del multi.controller.transport.drives[7]  # node 7 (identity cached) loses power
+    _pump(multi, 6.0)  # several retries
+    assert 7 not in multi.online  # bench 2026-10-07: the cached identity made a dead node look online

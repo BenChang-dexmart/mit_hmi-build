@@ -1,0 +1,59 @@
+{
+ "online": [
+  10,
+  11,
+  12
+ ],
+ "current": 10,
+ "conn": "socketcan:can1   Node 10   01-OMS2C-N015RE   OMS2MD1V100b 2026070210T11",
+ "axis_values": [
+  "Node 10  PJI106",
+  "Node 11  PJI106",
+  "Node 12  PJI106"
+ ],
+ "overview_reads_10s": {
+  "10": 7,
+  "11": 7,
+  "12": 6
+ },
+ "overview_rows": {
+  "10": [
+   "在線",
+   6,
+   0,
+   41.69,
+   "OMS2MD1V100b 2026070210T11"
+  ],
+  "11": [
+   "在線",
+   6,
+   0,
+   41.67,
+   "OMS2MD1V100b 2026070210T11"
+  ],
+  "12": [
+   "在線",
+   6,
+   0,
+   41.26,
+   "OMS2MD1V100b 2026070210T11"
+  ]
+ },
+ "axis_window_updates_10s": {
+  "11": 22,
+  "12": 21
+ },
+ "overview_reads_10s_with_axis_windows": {
+  "10": 6,
+  "11": 6,
+  "12": 7
+ },
+ "after_switch": {
+  "current": 11,
+  "params_page_motor": 11,
+  "axis12_window_motor": 12,
+  "conn": "socketcan:can1   Node 11   01-OMS2C-N015RE   OMS2MD1V100b 2026070210T11"
+ },
+ "status": "連線正常",
+ "after_disconnect": "連接埠未開啟"
+}

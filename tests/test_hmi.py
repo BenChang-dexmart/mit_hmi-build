@@ -331,3 +331,23 @@ def test_axis_monitor_windows_are_independent_of_the_current_axis(multi):
     multi.disconnect()
     _pump(multi, 0.5)
     assert multi.axis_windows == {} and multi.overview is None
+
+
+def test_emergency_stop_sends_fd_to_every_motor(multi, monkeypatch):
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda *a, **k: None)
+    drives = multi.controller.transport.drives
+    for n in (6, 7):
+        m = multi.controller.motors[n]
+        m.set_watchdog(None)  # otherwise the watchdog FD would stop node 7 by itself
+        multi.run(m.prepare)
+        multi.run(m.enable)
+    _pump(multi, 1.0)
+    assert drives[6].enabled and drives[7].enabled
+
+    def broken():
+        raise OSError("x")
+
+    monkeypatch.setattr(multi.controller.motors[6], "disable", broken)
+    multi.emergency_stop()
+    _pump(multi, 0.5)
+    assert not drives[7].enabled

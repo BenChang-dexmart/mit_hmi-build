@@ -10,6 +10,7 @@
 | C：PDO | 完成 | Opus 審過，已修正 | mock＋vcan |
 | D：Multi-Drive | 完成 | Opus 審過（2026-10-03），已修正 | mock |
 | E：CiA 402 | 完成 | Opus 審過（2026-10-03），Critical 已修正（halt 會 enable） | mock |
+| 多馬達（SDK＋HMI，2026-10-07） | 完成 | 待審 | mock |
 
 - 全面程式審查（2026-10-05，基準 `b6d990c`）：4 個 Opus reviewer 從頭審查，56 項全部修正並經複審，紀錄在 `docs/REVIEW.md`。之後只需審查 `b6d990c` 之後的 diff。
 - 測試（全面審查修正後）：`bash scripts/check.sh` 為 428 passed、1 skipped（mock；skip 是需要 vcan 的測試）。vcan：主機 `kernel.apparmor_restrict_unprivileged_userns=1` 擋 `unshare`，改在主機 vcan0 跑 `tests/test_vcan.py` 為 1 passed（之後已刪除 vcan0）。
@@ -35,7 +36,7 @@
 - 6071h 力矩的基準電流：6075h 實機 15 A（datasheet 5.2 A），SDK 取較大者當基準；驅動器實際基準 UNKNOWN。
 - SDO 遲到 abort 回覆的誤判：既有設計，實機是否發生 UNKNOWN。
 - 看門狗、Multi-Drive FREE → SVON 檢查、CiA 402 速度上限已在 2026-10-06 上實機；全面審查的其餘修正（競態、NMT 前停機、close 順序等）只在 mock 驗證。新增的 UNKNOWN 見 `docs/ACCEPTANCE.md` 待查。
-- 只驗過 PJI106；PJI78、PJI57 的韌體字串未登記（只能讀）；PJI57 CAN 版精確型號未知。多顆同匯流排未測。
+- 只驗過 PJI106；PJI78、PJI57 的韌體字串未登記（只能讀）；PJI57 CAN 版精確型號未知。多顆同匯流排未測：多馬達功能（2026-10-07）只在 mock 驗證，需第二顆馬達。
 
 ## 待使用者決定
 

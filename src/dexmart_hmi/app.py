@@ -313,7 +313,7 @@ class App(tk.Tk):
         for b in top:
             b.pack(side="top", pady=(6, 0), padx=6, ipadx=4, ipady=4)
         bottom = [
-            tool("■", self.emergency_stop, "#ffffff", "#8c0000", T("緊急停止 (Esc)：送 FD")),
+            tool("■", self.emergency_stop, "#ffffff", "#8c0000", T("緊急停止 (Esc)：對全部馬達送 FD")),
             tool("C", self.configure_drive, "#ffffff", theme.ACCENT, "Configure"),
             tool("R", self.alarm_reset, "#ffffff", theme.DANGER, "Alarm Reset"),
         ]
@@ -710,27 +710,25 @@ class App(tk.Tk):
             self.run(lambda: controller.nmt_reset_node(m.node, confirm=True), None, "Reset Drive")
 
     def emergency_stop(self):
-        """FD right now on the Tk thread (disable() is lock-free), then the registered Multi-Drive / CiA 402
-        stops on a side thread so a slow SDO never delays the FD."""
+        """FD to every motor right now on the Tk thread (disable() is lock-free), then the registered
+        Multi-Drive / CiA 402 stops on a side thread so a slow SDO never delays an FD."""
         self.stop_gen += 1
         self.worker.clear()  # dropped jobs never call back: reset the MIT window's pending flag here
-        m = self.motor
+        controller = self.controller
         self.mit._enabling = False
-        fd_error = None
-        if m is not None:
-            try:
-                m.disable()  # FD first: nothing below may delay or skip it
-            except Exception as exc:
-                fd_error = exc
+        # FD first, to every motor: nothing below may delay or skip it
+        fd_errors = controller.disable_all(stops=False) if controller is not None else {}
         try:
             self.mit.stop_stream()  # frames after the FD meet a disabled drive
         except Exception:
             pass
-        if m is None:
+        if controller is None:
             return
-        if fd_error is not None:
-            messagebox.showerror(T("緊急停止"), T("FD 送出失敗：{e}\n請直接切斷電源。", e=fd_error))
-        threading.Thread(target=lambda: m.run_stop_actions(), name="hmi-estop", daemon=True).start()
+        if fd_errors:
+            detail = "; ".join(f"Node {n}: {', '.join(e)}" for n, e in sorted(fd_errors.items()))
+            messagebox.showerror(T("緊急停止"), T("FD 送出失敗：{e}\n請直接切斷電源。", e=detail))
+        motors = list(controller.motors.values())
+        threading.Thread(target=lambda: controller.run_stops(motors), name="hmi-estop", daemon=True).start()
         self.note(T("已送出停止（FD）"), theme.DANGER)
 
     def _quit(self):

@@ -63,7 +63,7 @@ TABLE: dict[str, tuple[str, str]] = {
     "連線": ("连线", "Connect"),
     "中斷連線": ("中断连线", "Disconnect"),
     "Net IO": ("Net IO", "Net IO"),
-    "緊急停止 (Esc)：送 FD": ("紧急停止 (Esc)：送 FD", "Emergency stop (Esc): send FD"),
+    "緊急停止 (Esc)：對全部馬達送 FD": ("紧急停止 (Esc)：对全部马达送 FD", "E-stop (Esc): FD to every motor"),
     "參數": ("参数", "Parameters"),
     "監視資料": ("监视数据", "Monitor"),
     "診斷": ("诊断", "Diagnosis"),

@@ -160,3 +160,17 @@ def test_gated_exchange_is_refused_after_stop_control(setup):
         session.sdo_exchange(6, READ_PMAX, gated=True)
     assert len(transport.sent) == n
     assert session.sdo_exchange(6, READ_PMAX)[:4] == bytes.fromhex("4B 43 30 17")  # reads still work
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), -1.0, 0])
+def test_session_refuses_a_timeout_that_would_block_or_crash(bad):
+    """nan or inf made the first SDO wait forever (the HMI worker, and with it disconnect, hung)."""
+    from dexmart import Controller
+    from dexmart.errors import ConfigError
+
+    with pytest.raises(ConfigError, match="sdo_timeout"):
+        Session(MockTransport(), sdo_timeout=bad)
+    transport = MockTransport()
+    with pytest.raises(ConfigError):
+        Controller(transport, sdo_timeout=bad)
+    assert transport.closed  # no RX thread left running on the adapter

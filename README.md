@@ -118,7 +118,7 @@ tkinter 視窗，功能對照 A_HMI（手冊 UM-01-S0281；A_HMI 的多軸功能
 
 - 版面照 A_HMI V3.00：上方選單列（檔案：開啟檔案、參數另存為、離開／檢視：驅動器資料／工具：MIT 控制、Net IO、清除歷史紀錄、Reset Drive／進階：進階設定／語言／幫助），右側直排快速工具列（只有圖示：✔ 連線、✖ 中斷、IO、▦ 多軸總覽、⚙ 連線設定，下方 C＝Configure、R＝Alarm Reset、■＝緊急停止，Esc 也有效），左下角連線狀態（連接埠未開啟／連線正常／連線逾時／資料錯誤／指令拒絕）。
 - 參數頁：依群組分段（Motor、General…），欄位 位址／ID／參數／數值（EEP）／預設值／最大值／最小值／Ram；連線後自動讀取，顯示這頁時每 2 秒重讀 RAM／EEP。雙擊開小算盤：選「數值」寫 EEP、「Ram」寫 RAM；生效方式 C 的參數寫完要按 C。
-- 檔案 → 開啟檔案：另開視窗顯示參數檔，雙擊單筆寫入、「跟驅動器參數比較」（不同的列標黃）、「寫入驅動器」（完成後需重新上電）。
+- 檔案 → 開啟檔案：另開視窗顯示參數檔，雙擊單筆寫入、「跟驅動器參數比較」（不同的列標黃）、「寫入驅動器」（完成後需重新上電；參數檔的 09-19 Node ID 與目前 node 不同時不寫入，確認視窗會註明，要改 Node ID 請雙擊 09-19 單筆寫入）。
 - 監視資料頁：右側「監視項目」選 Dynamic（Page0～3，會寫 RAM 09-17，第一次先確認）／Monitor（User）／歷史紀錄（Alarm、COM_Error、Warning），連線後持續更新；雙擊項目開圖表視窗（從原點、暫停／繼續、存圖、清除）；數據紀錄器存成以 tab 分隔的 .txt。
 - 診斷頁：依群組分段，持續更新；藍色的「參數 xx-xx」雙擊直接開小算盤修改。
 - 工具 → MIT 控制：獨立視窗；Enable 後立刻以 200 Hz 連續送出（目標先設成目前位置），關閉視窗會停止並送 FD。工具列 IO：Net IO 視窗，只列有指定功能（09-01～09-15 非 0）的輸入，勾選後按「送出訊號」；會讓馬達運轉的功能是紅字；09-16 設成反向邏輯或沒有參數檔時不能送出；送出前會重讀 09-01～09-16，被改過就不送。
@@ -181,6 +181,7 @@ m.wait_tpdo(1, 1.0).values                         # {(index, sub): value}
 bus.send_sync(confirm=True)
 ```
 
+- RPDO 不能映射驅動器參數物件（EEP 3001h～3009h、300Ah、Default／Max／Min 表 300Bh～3027h（Net IO 3014h、301Eh 除外）、RAM 303Dh～3045h）：參數一律經 `write_raw`／`write_many` 寫入（Max/Min 檢查與讀回）。預設 RPDO3 含 RAM 03-01，要先重新映射才能用。M2 Multi-Drive（3052h、305Ch）和 M1 一樣只放行 NULL。
 - RPDO 只用本 session 讀到或寫入的 mapping 打包。COB-ID 不是預設值的 PDO 不會被使用（SDK 只在預設 COB-ID 收發）。
 - 重開機或讀取失敗後 mapping 快取會清除，要重新 `read_pdo()`。
 
@@ -203,7 +204,7 @@ c.enable_operation(confirm=True); c.set_velocity(2000, confirm=True); c.disable_
 - Encoder 馬達的 Multi-Drive JG 要 01-11 = **2**。模式 0 會回 echo 但不轉，也不回例外應答。
 - echo 反映的是處理指令**之前**的狀態，要看下一筆 echo 才看得到指令效果。
 - CiA 402 PV 的速度單位是 inc/s：2000 = 6 rpm。
-- 01-11 只改 RAM 再 `configure()` 就會生效；`reset_node` 會回到 EEP 的值。寫 RAM 01-11 後，在 `configure()`、NMT reset node 或重開機之前，所有 `prepare()` 都會拒絕（reset communication 不算）。其他工具或先前的 Controller 寫的 RAM 01-11 偵測不到。寫 01-11、`configure()`、重開機後，Multi-Drive 與 CiA 402 物件都要重新 `prepare()`，PDO mapping 也要重新 `read_pdo()`（停止指令不受影響）。
+- 01-11 只改 RAM 再 `configure()` 就會生效；`reset_node` 會回到 EEP 的值。寫 RAM 01-11 後，在 `configure()`、NMT reset node 或重開機之前，所有 `prepare()` 都會拒絕（reset communication 不算，其他主站在匯流排上送的也一樣）。其他工具或先前的 Controller 寫的 RAM 01-11 偵測不到。寫 01-11、`configure()`、重開機後，Multi-Drive 與 CiA 402 物件都要重新 `prepare()`，PDO mapping 也要重新 `read_pdo()`（停止指令不受影響）。
 - CiA 402：`move_to` 與歸原會先讀驅動器的 6081h／6099h，超過 `set_velocity_limit` 就拒絕；PV／PT／CSV／CST 模式 `enable_operation` 前先把 60FFh／6071h 寫 0，CSP 把 607Ah 設成目前位置；operation enabled 時不能 `set_mode`；`switch_on` 要 `confirm=True`。
 - Multi-Drive：ALM_RST 要 `confirm=True`；NMT pre-op／stop／reset 前，SDK 會先對送過運轉指令的 Multi-Drive 送 FREE、對已啟用的 CiA 402 送 Disable voltage。
 - `set_torque` 的上限是峰值電流／max(型錄額定電流, 驅動器 6075h)（‰）；PJI106 的 6075h 是 15 A，上限 3000‰。驅動器實際用哪個基準：UNKNOWN，所以取較大者，上限不會超過峰值電流。

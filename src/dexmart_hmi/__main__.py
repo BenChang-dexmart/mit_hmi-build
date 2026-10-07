@@ -5,10 +5,11 @@ Options given here win over the settings saved by the last session; the others c
 import argparse
 import sys
 
+from .theme import BITRATES, bitrate, sdo_timeout
+
 # Saved connection values are used only when they have the right type and a sane range (a hand-edited
 # settings.json must not crash the start-up, nor block the worker for 1e9 s on the first SDO).
 _TYPES = {"backend": str, "channel": str, "bitrate": int, "nodes": str, "current": int, "model": str}
-BITRATES = (1_000_000, 500_000, 250_000, 125_000)
 
 
 def merge_settings(defaults: dict, saved: dict, args: dict) -> dict:
@@ -49,10 +50,10 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="dexmart_hmi", description=__doc__)
     ap.add_argument("--backend", choices=["socketcan", "gs_usb", "mock"])
     ap.add_argument("--channel")
-    ap.add_argument("--bitrate", type=int, help="gs_usb only; SocketCAN keeps its own")
+    ap.add_argument("--bitrate", type=bitrate, help="gs_usb only; SocketCAN keeps its own")
     ap.add_argument("--node", "--nodes", dest="nodes", help="node ids, e.g. 6 or 1-4,6")
     ap.add_argument("--model")
-    ap.add_argument("--sdo-timeout", type=float, dest="sdo_timeout")
+    ap.add_argument("--sdo-timeout", type=sdo_timeout, dest="sdo_timeout", help="seconds, 0.05..10")
     ap.add_argument("--lang", choices=["zh_TW", "zh_CN", "en"])
     args = vars(ap.parse_args(argv))
     from . import theme

@@ -731,3 +731,19 @@ def test_aborted_ram_mode_write_does_not_block_prepare(bench):
         motor.write_raw("01-11", 4, "ram")
     assert drive.ram[(1, 11)] == 6
     motor.prepare()  # nothing was written: no configure() needed
+
+
+@pytest.mark.parametrize("target", [6, 0])  # this node, or broadcast
+def test_reset_communication_from_another_master_keeps_the_pending_write(rig, target):
+    """A_HMI or a ROS driver on the same bus sends the reset communication: the boot-up that follows must
+    not count as 'RAM reloaded' any more than after the SDK's own nmt_reset_communication()."""
+    controller, motor, drive = rig
+    motor.write_raw("01-11", 6, "ram")
+    seq = motor._hb_seq
+    nmt = Frame(0, bytes([0x82, target]))
+    controller.transport.inject_rx(nmt)  # seen on the bus, not sent by this Controller
+    for reply in drive.handle(nmt):
+        controller.transport.inject_rx(reply)
+    motor.wait_heartbeat(1.0, after_seq=seq)
+    with pytest.raises(SafetyError, match="not applied"):
+        motor.prepare()

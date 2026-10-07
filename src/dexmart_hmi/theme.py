@@ -8,6 +8,25 @@ from pathlib import Path
 from tkinter import font as tkfont
 from tkinter import ttk
 
+BITRATES = (1_000_000, 500_000, 250_000, 125_000)
+
+
+def sdo_timeout(value) -> float:
+    """Seconds, 0.05..10 (nan or 1e9 blocked the worker on the first SDO). ValueError otherwise."""
+    seconds = float(value)
+    if not 0.05 <= seconds <= 10:  # also false for nan
+        raise ValueError(f"SDO timeout {value} s outside 0.05..10")
+    return seconds
+
+
+def bitrate(value) -> int:
+    """One of BITRATES. ValueError otherwise."""
+    rate = int(value)
+    if rate not in BITRATES:
+        raise ValueError(f"bitrate {value} not in {', '.join(map(str, BITRATES))}")
+    return rate
+
+
 ACCENT = "#0969da"
 OK = "#1a7f37"
 WARN = "#9a6700"

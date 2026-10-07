@@ -25,4 +25,5 @@
 
 - 相依套件（只有 Windows 路徑需要）在 `requirements-windows.txt`（執行）與 `requirements-build-windows.txt`（PyInstaller）鎖定版本與 CPython 3.11／3.12／3.13 的 wheel 雜湊；2026-10-07 以 pip-audit 2.10.1 檢查：No known vulnerabilities found。
 - 發布檔的 SHA256 在 `dist/SHA256SUMS.txt`；exe 沒有程式碼簽章。
+- 2026-10-07 安全審查（mock）後修正：RPDO 不能再寫驅動器參數物件或送 M2 Multi-Drive 命令；參數檔寫入不會改 Node ID（09-19）；其他主站的 reset communication 不會解除 01-11 未生效的鎖定；SDO 逾時與 bitrate 在 SDK、命令列與設定視窗都會檢查。細節與未修項目見 `docs/ACCEPTANCE.md`「已知限制（1.0.0）」。
 - CAN 匯流排沒有身分驗證：只用在可信任、未橋接到外部網路的獨立匯流排。

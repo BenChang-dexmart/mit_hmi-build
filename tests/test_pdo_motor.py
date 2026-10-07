@@ -313,3 +313,39 @@ def test_send_rpdo_with_expect_mapping_still_refuses_multidrive_commands(rig):
     with pytest.raises(SafetyError, match="Multi-Drive"):
         motor._send_rpdo(1, [10, 0, 3000], confirm=True, signed=None, expect_mapping=MULTI_DRIVE_MAPPING)
     assert not motor.enable_attempted and drive.od.get((0x3051, 3), 0) == 0
+
+
+def test_rpdo_refuses_drive_parameter_objects(rig):
+    """The default RPDO3 maps Net IO 3014h plus RAM 03-01 (303Fh:01): an RPDO write would skip the
+    parameter file's Max/Min, the drive range, the read-back and the write block."""
+    controller, motor, drive = rig
+    before = drive.ram[(3, 1)]
+    motor.read_pdo("rpdo", 3)
+    # EEP groups, maintenance, Default / Max / Min tables (the drive's own range gate), RAM groups
+    for index in (0x3001, 0x3009, 0x300A, 0x300B, 0x3013, 0x3015, 0x301D, 0x301F, 0x3027, 0x303D, 0x3045):
+        controller.nmt_pre_operational(6, confirm=True)  # mappings change only in pre-operational
+        motor.set_pdo_mapping("rpdo", 2, [pdo.MapEntry(index, 1, 16)], confirm=True)
+        controller.nmt_start(6, confirm=True)
+        with pytest.raises(SafetyError, match="parameter"):
+            motor.send_rpdo(2, [1], confirm=True)
+    with pytest.raises(SafetyError, match="parameter"):
+        motor.send_rpdo(3, [0, 65535], confirm=True)
+    assert drive.ram[(3, 1)] == before and drive.rpdo_log == []
+
+
+def test_rpdo_treats_m2_multidrive_like_m1(rig):
+    """3052h / 305Ch are the M2 Multi-Drive objects (CANopen v8 §15): only NULL passes the public path."""
+    controller, motor, drive = rig
+    full = [pdo.MapEntry(0x3052, 1, 8), pdo.MapEntry(0x3052, 2, 16), pdo.MapEntry(0x3052, 3, 16)]
+    motor.set_pdo_mapping("rpdo", 2, full, confirm=True)
+    lite = [pdo.MapEntry(0x305B, 1, 8), pdo.MapEntry(0x305B, 2, 16)]
+    m2 = [pdo.MapEntry(0x305C, 1, 8), pdo.MapEntry(0x305C, 2, 16)]
+    motor.set_pdo_mapping("rpdo", 4, [*lite, *m2], confirm=True)
+    controller.nmt_start(6, confirm=True)
+    with pytest.raises(SafetyError, match="Multi-Drive"):
+        motor.send_rpdo(2, [10, 0, 3000], confirm=True)  # JG 3000
+    with pytest.raises(SafetyError, match="Multi-Drive"):
+        motor.send_rpdo(4, [0x63, 0, 1, 1000], confirm=True)  # M1 NULL, M2 command
+    assert drive.rpdo_log == []
+    motor.send_rpdo(2, [99, 0, 0], confirm=True)  # M2 NULL still asks for the echo
+    assert len(drive.rpdo_log) == 1

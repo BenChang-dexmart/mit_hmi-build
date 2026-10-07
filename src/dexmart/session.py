@@ -1,11 +1,12 @@
 """Owns the transport and the only RX thread; routes SDO replies and MIT feedback by CAN id."""
 
 import logging
+import math
 import queue
 import threading
 from collections.abc import Callable
 
-from .errors import SdoTimeoutError, SessionClosedError, TransportError
+from .errors import ConfigError, SdoTimeoutError, SessionClosedError, TransportError
 from .frame import Frame
 from .sdo import RX_BASE, TX_BASE
 
@@ -19,6 +20,8 @@ class Session:
     the bus between segments and is kept atomic per node by node_lock()."""
 
     def __init__(self, transport, *, sdo_timeout: float = 1.0, poll: float = 0.05):
+        if not (isinstance(sdo_timeout, (int, float)) and math.isfinite(sdo_timeout) and sdo_timeout > 0):
+            raise ConfigError(f"sdo_timeout must be a finite number of seconds > 0, not {sdo_timeout!r}")
         self.transport = transport
         self.sdo_timeout = sdo_timeout
         self.failure: BaseException | None = None

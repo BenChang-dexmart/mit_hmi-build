@@ -130,9 +130,10 @@ class ConnectDialog(tk.Toplevel):
                 T("每秒傳輸位元"),
                 ttk.Combobox(
                     port,
-                    values=["1000000", "500000", "250000", "125000"],
+                    values=[str(b) for b in theme.BITRATES],
                     textvariable=self.vars["bitrate"],
                     width=14,
+                    state="readonly",
                 ),
             ),
             (comm, T("通訊協議"), ttk.Label(comm, text="CANopen + MIT")),
@@ -175,10 +176,10 @@ class ConnectDialog(tk.Toplevel):
             self.result = {
                 "backend": self.vars["backend"].get(),
                 "channel": self.vars["channel"].get().strip(),
-                "bitrate": int(self.vars["bitrate"].get()),
+                "bitrate": theme.bitrate(self.vars["bitrate"].get()),
                 "nodes": ",".join(map(str, parse_nodes(self.vars["nodes"].get()))),
                 "model": self.vars["model"].get(),
-                "sdo_timeout": float(self.vars["sdo_timeout"].get()),
+                "sdo_timeout": theme.sdo_timeout(self.vars["sdo_timeout"].get()),
             }
         except ValueError as exc:
             messagebox.showerror(T("連線設定"), T("數值錯誤：{e}", e=exc), parent=self)
@@ -239,9 +240,9 @@ class AdvancedDialog(tk.Toplevel):
 
     def _ok(self):
         try:
-            self.app.settings["sdo_timeout"] = float(self.sdo.get())
+            self.app.settings["sdo_timeout"] = theme.sdo_timeout(self.sdo.get())
         except ValueError:
-            messagebox.showerror(T("進階設定"), T("SDO 逾時要是數字"), parent=self)
+            messagebox.showerror(T("進階設定"), T("SDO 逾時要是 0.05～10 秒"), parent=self)
             return
         self.app.save()
         self.destroy()

@@ -25,17 +25,29 @@ class Controller:
     """Use as a context manager. close() sends one disable to every motor that was sent enable or MIT."""
 
     def __init__(self, transport, *, sdo_timeout: float = 1.0):
-        try:  # before the Session: a JSON error must not leak a running RX thread
+        try:  # a JSON error or a bad sdo_timeout must not leave the adapter open
             self._params = load_params()
+            self._session = Session(transport, sdo_timeout=sdo_timeout)
         except BaseException:
             transport.close()
             raise
-        self._session = Session(transport, sdo_timeout=sdo_timeout)
         self._motors: dict[int, Motor] = {}
         self._closed = False
         self.last_mit_errors: dict[int, Exception] = {}
         self._mit_calls: collections.deque = collections.deque()
         self._load_warned = False
+        self._session.subscribe(NMT_ID, self._on_nmt)
+
+    def _on_nmt(self, frame: Frame) -> None:  # RX thread: NMT sent by another master (A_HMI, a ROS driver)
+        """A reset communication may leave RAM 01-11 unapplied (UNKNOWN), so the boot-up that follows must
+        not clear a pending 01-11 write, as after nmt_reset_communication(). A forged boot-up on 700h+node
+        still clears it: the bus has no authentication."""
+        if len(frame.data) != 2 or frame.data[0] != NmtCommand.RESET_COMMUNICATION:
+            return
+        for motor in list(self._motors.values()):
+            if frame.data[1] in (0, motor.node):
+                with motor._cond:
+                    motor._comm_reset = True
 
     @classmethod
     def socketcan(cls, channel: str = "can0", **kwargs) -> "Controller":

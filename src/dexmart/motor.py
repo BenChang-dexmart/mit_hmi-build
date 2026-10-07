@@ -30,7 +30,7 @@ from .errors import (
 )
 from .frame import Frame
 from .models import ModelSpec
-from .params import READ_TARGETS, WRITE_TARGETS, ParamId, ParamSpec
+from .params import EEP_BASE, MAX_BASE, MIN_BASE, RAM_BASE, READ_TARGETS, WRITE_TARGETS, ParamId, ParamSpec
 from .sdo import SdoClient
 from .snapshot import Snapshot
 
@@ -38,6 +38,7 @@ log = logging.getLogger(__name__)
 
 LIMIT_PARAMS = ("07-23", "07-24", "07-25")
 WATCHDOG_DEFAULT = 0.1  # s without send_mit after enable before the SDK sends FD (user decision 2026-10-05)
+NODE_ID_PARAM = "09-19"  # RS485/CAN node id
 MAINTENANCE_INDEX = 0x300A  # CANopen v8 §14.3, write-only, sub 00h
 ALARM_RESET, CLEAR_ALARM_HISTORY, CLEAR_COM_ERROR_HISTORY, CONFIGURE = 0x0000, 0x0022, 0x0026, 0x0027
 NET_IO_X, NET_IO_Y = 0x3014, 0x301E  # VAR objects, sub 00h
@@ -89,14 +90,32 @@ class WriteResult:
     error: str = ""
 
 
+_MULTI_DRIVE_OBJECTS = (0x3051, 0x305B, 0x3052, 0x305C)  # M1 and M2 Multi-Drive / -Lite (CANopen v8 §15)
+# Never written by RPDO (CANopen v8 §8.2): EEP 3001h..3009h, maintenance 300Ah, Default 300Bh..3013h, Max 3015h..301Dh,
+# Min 301Fh..3027h (the drive's own range, which _check_drive_range trusts), RAM 303Dh..3045h. 3014h/301Eh are Net IO.
+_PARAMETER_OBJECTS = frozenset(
+    (
+        *range(EEP_BASE + 1, MAX_BASE),
+        *range(MAX_BASE + 1, MIN_BASE),
+        *range(MIN_BASE + 1, MIN_BASE + 10),
+        *range(RAM_BASE + 1, RAM_BASE + 10),
+    )
+)
+
+
 def _send_rpdo_allowed(mapping, values) -> bool:
     """True when the mapping carries no Multi-Drive object, or carries only its CMD set to NULL (no action,
     asks for the echo, §15.1). Anything else must go through MultiDrive and its limits and stops."""
     entries = [(e.index, e.sub) for e in mapping.entries]
-    if not any(index in (0x3051, 0x305B) for index, _ in entries):
+    if not any(index in _MULTI_DRIVE_OBJECTS for index, _ in entries):
         return True
-    null = {(0x3051, 1): (99,), (0x305B, 1): (0x63,)}  # NoEcho NULL (199) does not fit the 8-bit CMD
-    md = [(key, value) for key, value in zip(entries, values, strict=False) if key[0] in (0x3051, 0x305B)]
+    null = {
+        (0x3051, 1): (99,),
+        (0x305B, 1): (0x63,),
+        (0x3052, 1): (99,),
+        (0x305C, 1): (0x63,),
+    }  # NoEcho NULL (199) does not fit the 8-bit CMD
+    md = [(key, value) for key, value in zip(entries, values, strict=False) if key[0] in _MULTI_DRIVE_OBJECTS]
     commands = [(key, value) for key, value in md if key in null]
     return (
         bool(commands)
@@ -777,6 +796,12 @@ class Motor:
             if expect_mapping is not None and known[0] != expect_mapping:
                 raise SafetyError(f"RPDO{n} mapping changed since prepare(): call prepare() again")
             data = known[0].pack(values, signed)
+            params = sorted({f"{e.index:04X}h" for e in known[0].entries if e.index in _PARAMETER_OBJECTS})
+            if params:
+                raise SafetyError(
+                    f"RPDO{n} maps drive parameter objects ({', '.join(params)}): write parameters with "
+                    "write_raw() / write_many(), which check Max/Min and read back; remap the RPDO first"
+                )
             if not multidrive and not _send_rpdo_allowed(known[0], values):
                 raise SafetyError(
                     f"RPDO{n} carries Multi-Drive commands: use multidrive() or multidrive_lite(), which "
@@ -859,6 +884,12 @@ class Motor:
         if target == "eep" and not confirm:
             raise SafetyError("EEPROM write needs confirm=True")
         plan = [(pid, self.param_info(pid).check_raw(raw)) for pid, raw in sorted(values.items())]
+        node_id = values.get(NODE_ID_PARAM)
+        if node_id is not None and (node_id or 1) != self.node:  # 0 means id 1 (parameter file note)
+            raise SafetyError(
+                f"{NODE_ID_PARAM} (CAN node id) = {node_id} differs from node {self.node}: a batch write would give "
+                "two drives the same id after the power cycle; change the id alone with write_raw()"
+            )
         with self._op_lock:  # every gate is checked before the first download
             self._check_writable()
             for pid, raw in plan:

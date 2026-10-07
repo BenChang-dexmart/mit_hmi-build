@@ -223,3 +223,15 @@ def test_load_json_rejects_bad_files_with_config_error(tmp_path, text):
     path.write_text(text, encoding="utf-8")
     with pytest.raises(ConfigError):
         Snapshot.load_json(path)
+
+
+def test_write_many_refuses_a_different_node_id(bench):
+    """A parameter file taken from another drive carries its 09-19: written in a batch it would give two
+    drives the same node id after the power cycle (FC and MIT for that id then reach both motors)."""
+    motor, drive, transport, _ = bench
+    before = drive.eep[(9, 19)]
+    with pytest.raises(SafetyError, match="09-19"):
+        motor.write_many({"01-04": 4000, "09-19": before + 1}, "eep", confirm=True)
+    assert drive.eep[(9, 19)] == before and drive.eep[(1, 4)] == 0
+    results = motor.write_many({"09-19": before}, "eep", confirm=True)  # its own id passes
+    assert [r.status for r in results] == ["unchanged"]

@@ -232,12 +232,10 @@ def test_second_enable_and_stream_toggle_leave_no_orphan_streamer(app, monkeypat
     mit.enable()
     mit.enable()  # refused while the first is pending
     mit.toggle_stream()  # refused while Enable is pending
-    _pump(app, 1.0)
-    assert mit.streamer.running and _drive(app).enabled
+    _until(app, lambda: mit.streamer.running and _drive(app).enabled)
     mit.stop_stream()
-    _pump(app, 0.5)
-    assert not [t for t in threading.enumerate() if t.name == "hmi-mit"]
-    assert app.motor.watchdog_tripped and not _drive(app).enabled  # the watchdog sent FD
+    _until(app, lambda: not [t for t in threading.enumerate() if t.name == "hmi-mit"])
+    _until(app, lambda: app.motor.watchdog_tripped and not _drive(app).enabled)  # the watchdog sent FD
 
 
 def test_every_interface_string_has_simplified_and_english():
@@ -389,6 +387,26 @@ def test_file_window_refuses_to_write_after_an_axis_switch(multi, monkeypatch):
     window.write_all()
     _pump(multi, 1.0)
     assert warned and multi.controller.transport.drives[7].eep == before
+    window.destroy()
+
+
+def test_file_window_write_all_keeps_the_node_id(multi, monkeypatch):
+    from dexmart_hmi.pages import FileWindow
+
+    asked = []
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda title, text, **k: asked.append(text) or True)
+    monkeypatch.setattr("tkinter.messagebox.showinfo", lambda *a, **k: None)
+    errors = []
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda title, text, **k: errors.append(text))
+    from dexmart.snapshot import Snapshot
+
+    snap = Snapshot("eep", {"01-04": 4000, "09-19": 6})  # taken from node 6, written to node 7
+    multi.select_axis(7)
+    window = FileWindow(multi, "test.json", {"eep": snap})
+    window.write_all()
+    drive = multi.controller.transport.drives[7]
+    _until(multi, lambda: drive.eep[(1, 4)] == 4000 or errors)
+    assert not errors and drive.eep[(9, 19)] == 7 and "09-19" in asked[0]
     window.destroy()
 
 
@@ -631,3 +649,45 @@ def test_mit_streamer_rejects_rates_outside_20_to_500():
         with pytest.raises(ConfigError):
             worker.MitStreamer(SimpleNamespace(send_mit=lambda *a: None), rate_hz=bad)
     assert worker.MitStreamer(SimpleNamespace(send_mit=lambda *a: None), rate_hz=500)._period == 0.002
+
+
+@pytest.mark.parametrize("argv", [["--sdo-timeout", "nan"], ["--sdo-timeout", "0"], ["--bitrate", "12345"]])
+def test_command_line_refuses_bad_connection_values(argv, monkeypatch):
+    from dexmart_hmi.__main__ import main
+
+    monkeypatch.setattr("dexmart_hmi.app.App", lambda s: pytest.fail(f"App started with {s}"))
+    with pytest.raises(SystemExit) as exc:
+        main(argv)
+    assert exc.value.code == 2  # argparse error, before any window or adapter opens
+
+
+@pytest.mark.parametrize("value", ["nan", "inf", "-1", "1e9"])
+def test_settings_dialogs_refuse_a_bad_sdo_timeout(app, monkeypatch, value):
+    from types import SimpleNamespace
+
+    from dexmart_hmi.app import AdvancedDialog, ConnectDialog
+
+    class Var:  # not tk.StringVar: its __del__ on a non-Tk thread warns in later tests
+        def __init__(self, value):
+            self.value = value
+
+        def get(self):
+            return self.value
+
+        def set(self, value):
+            self.value = value
+
+    errors = []
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda *a, **k: errors.append(a))
+    before = app.settings["sdo_timeout"]
+    AdvancedDialog._ok(SimpleNamespace(app=app, sdo=Var(value), destroy=lambda: None))
+    assert app.settings["sdo_timeout"] == before and errors
+    s = {**app.settings, "sdo_timeout": value}
+    dialog = SimpleNamespace(vars={k: Var(str(v)) for k, v in s.items()}, result=None)
+    dialog.destroy = lambda: None
+    ConnectDialog._ok(dialog)
+    assert dialog.result is None and len(errors) == 2
+    dialog.vars["sdo_timeout"].set("1.0")
+    dialog.vars["bitrate"].set("12345")
+    ConnectDialog._ok(dialog)
+    assert dialog.result is None and len(errors) == 3

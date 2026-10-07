@@ -97,7 +97,7 @@ TABLE: dict[str, tuple[str, str]] = {
     ),
     "參數頁更新間隔（秒）": ("参数页更新间隔（秒）", "Parameter refresh interval (s)"),
     "監視資料更新間隔（ms）": ("监视数据更新间隔（ms）", "Monitor refresh interval (ms)"),
-    "SDO 逾時要是數字": ("SDO 超时必须是数字", "The SDO timeout must be a number"),
+    "SDO 逾時要是 0.05～10 秒": ("SDO 超时必须是 0.05～10 秒", "The SDO timeout must be 0.05 to 10 s"),
     # toolbar and menus
     "連線": ("连线", "Connect"),
     "中斷連線": ("中断连线", "Disconnect"),
@@ -191,6 +191,10 @@ TABLE: dict[str, tuple[str, str]] = {
     "總共有 {n} 處不一樣": ("总共有 {n} 处不一样", "{n} differences in total"),
     "將參數檔寫入驅動器": ("将参数文件写入驱动器", "Write the parameter file to the drive"),
     "Node {n}：確定要執行?": ("Node {n}：确定要执行?", "Node {n}: go ahead?"),
+    "參數檔的 09-19（Node ID）是 {v}，與 Node {n} 不同，不會寫入。": (
+        "参数档的 09-19（Node ID）是 {v}，与 Node {n} 不同，不会写入。",
+        "The file's 09-19 (node ID) is {v}, not Node {n}: it is not written.",
+    ),
     "提示資訊": ("提示信息", "Information"),
     "完成!\n驅動器需要重新上電才會生效": (
         "完成!\n驱动器需要重新上电才会生效",

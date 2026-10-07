@@ -7,6 +7,7 @@ from datetime import datetime
 from tkinter import filedialog, messagebox, ttk
 
 from dexmart.errors import ConfigError, SafetyError, SdoTimeoutError
+from dexmart.motor import NODE_ID_PARAM
 from dexmart.snapshot import Snapshot, load_pelb, save_pelb
 
 from . import theme
@@ -509,11 +510,16 @@ class FileWindow(tk.Toplevel):
         m = self._bound_motor()
         if m is None or "eep" not in self.columns:
             return
-        if not messagebox.askyesno(
-            T("將參數檔寫入驅動器"), T("Node {n}：確定要執行?", n=m.node), parent=self
-        ):
-            return
         values = self.columns["eep"].writable_values()
+        text = T("Node {n}：確定要執行?", n=m.node)
+        file_id = values.get(NODE_ID_PARAM)
+        if file_id is not None and (file_id or 1) != m.node:  # a file from another drive: keep this node's id
+            del values[NODE_ID_PARAM]
+            text += "\n\n" + T(
+                "參數檔的 09-19（Node ID）是 {v}，與 Node {n} 不同，不會寫入。", v=file_id, n=m.node
+            )
+        if not messagebox.askyesno(T("將參數檔寫入驅動器"), text, parent=self):
+            return
         self.status.configure(text=T("進行中，請耐心等待…"))
 
         def done(results):

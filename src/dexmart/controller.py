@@ -1,17 +1,23 @@
 """Entry point: one Session (transport + RX thread) and the motors on it."""
 
+import collections
 import contextlib
 import logging
+import time
 
-from .errors import ConfigError, SafetyError, SessionClosedError
+from .errors import ConfigError, SafetyError, SessionClosedError, StaleStateError
 from .frame import Frame
 from .models import ModelSpec, get_model, load_params
-from .motor import WATCHDOG_DEFAULT, Motor
+from .motor import WATCHDOG_DEFAULT, Motor, MotorState
 from .nmt import NMT_ID, NmtCommand
 from .pdo import SYNC_ID
 from .session import Session
 
 log = logging.getLogger(__name__)
+
+# ponytail: assumes 1 Mbit/s (the SDK never reads or sets the bitrate); pass the real one if other rates are used
+BUS_BITRATE = 1_000_000
+FRAME_BITS = 125  # 8-byte classic frame with worst-case stuffing, theoretical (not measured)
 
 
 class Controller:
@@ -26,6 +32,9 @@ class Controller:
         self._session = Session(transport, sdo_timeout=sdo_timeout)
         self._motors: dict[int, Motor] = {}
         self._closed = False
+        self.last_mit_errors: dict[int, Exception] = {}
+        self._mit_calls: collections.deque = collections.deque()
+        self._load_warned = False
 
     @classmethod
     def socketcan(cls, channel: str = "can0", **kwargs) -> "Controller":
@@ -72,6 +81,49 @@ class Controller:
         motor = Motor(self._session, node, spec, self._params, watchdog=watchdog)
         self._motors[node] = motor
         return motor
+
+    def send_mit_many(self, commands: dict[int, tuple[float, float, float, float, float]]) -> dict[int, bool]:
+        """One MIT frame per motor, all sent before any reply is awaited. Each goes through Motor.send_mit
+        (every check applies); a refused or busy motor is skipped, the others are still sent. Errors are in
+        last_mit_errors. Pair with wait_states() for the replies."""
+        self.last_mit_errors = {}
+        sent = {}
+        for node, (pos, vel, kp, kd, tau) in commands.items():
+            try:
+                self._motor(node).send_mit(pos, vel, kp, kd, tau, blocking=False)
+                sent[node] = True
+            except Exception as exc:  # one motor must not stop the batch
+                self.last_mit_errors[node] = exc
+                sent[node] = False
+        self._check_load(len(commands))
+        return sent
+
+    def wait_states(self, timeout: float, after: dict[int, int]) -> dict[int, MotorState | None]:
+        """Feedback newer than after[node] for every node, or None for a node that did not reply in time."""
+        deadline = time.monotonic() + timeout
+        out = {}
+        for node, seq in after.items():
+            try:
+                out[node] = self._motor(node).wait_state(max(0.0, deadline - time.monotonic()), seq)
+            except StaleStateError:
+                out[node] = None
+        return out
+
+    def _motor(self, node: int) -> Motor:
+        motor = self._motors.get(node)
+        if motor is None:
+            raise ConfigError(f"node {node} was not added")
+        return motor
+
+    def _check_load(self, motors: int) -> None:
+        now = time.monotonic()
+        self._mit_calls.append(now)
+        while self._mit_calls[0] < now - 1.0:
+            self._mit_calls.popleft()
+        load = len(self._mit_calls) * motors * 2 * FRAME_BITS / BUS_BITRATE
+        if load > 0.5 and not self._load_warned:
+            self._load_warned = True
+            log.warning("MIT bus load estimate %.0f%% (> 50%%); expect late or lost frames", load * 100)
 
     # NMT (CANopen v8 §7.4). Every command needs confirm=True and an explicit node; node 0 addresses every node.
     def nmt(self, command: int, node: int, *, confirm: bool = False) -> None:

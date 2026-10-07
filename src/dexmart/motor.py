@@ -16,6 +16,7 @@ from . import pdo as _pdo
 from .catalog import Entry, build_catalog
 from .driverlist import DriverFile, driver_file_for
 from .errors import (
+    BusyError,
     ConfigError,
     DexmartError,
     MotorFaultError,
@@ -1042,16 +1043,21 @@ class Motor:
             self._require_prepared()
             self._session.send(Frame(self.node, mit.SET_ZERO))
 
-    def send_mit(self, pos: float, vel: float, kp: float, kd: float, tau: float) -> None:
+    def send_mit(
+        self, pos: float, vel: float, kp: float, kd: float, tau: float, *, blocking: bool = True
+    ) -> None:
         """Send one MIT frame. No repeat: the caller's loop sets the rate.
 
         tau is capped at the model's peak torque, but that caps only the feed-forward term: the drive adds
         kp*(pos - p) + kd*(vel - v), which this SDK does not limit. send_mit waits for _op_lock, which
         parameter writes, prepare(), read_pdo() and the other SDO calls of this motor hold for their whole
         exchange: an SDO timeout there (sdo_timeout, 1 s default) can outlast the watchdog, which then sends FD.
-        Do not mix those calls into a MIT loop on the same motor."""
+        Do not mix those calls into a MIT loop on the same motor. blocking=False raises BusyError instead of
+        waiting for _op_lock (used by Controller.send_mit_many)."""
         self._require_mit_id()
-        with self._op_lock:
+        if not self._op_lock.acquire(blocking=blocking):
+            raise BusyError(f"node {self.node}: busy with an SDO exchange; MIT frame not sent")
+        try:
             limits = self._require_prepared()
             data = mit.encode_command(pos, vel, kp, kd, tau, limits)  # rejects NaN, Inf, out of range
             if abs(tau) > self.model.peak_torque_nm:
@@ -1072,6 +1078,8 @@ class Motor:
                         self._wd_deadline = min(self._wd_deadline, previous)
                         self._cond.notify_all()
                 raise
+        finally:
+            self._op_lock.release()
 
     # feedback
     def _on_feedback(self, frame: Frame) -> None:  # RX thread

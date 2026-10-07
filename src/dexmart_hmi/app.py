@@ -280,7 +280,7 @@ class App(tk.Tk):
         tools = tk.Frame(self.body, bg=theme.PANEL, highlightthickness=1, highlightbackground=theme.BORDER)
         tools.pack(side="right", fill="y")
 
-        def tool(text, cmd, fg, bg=theme.BG, tip=""):
+        def tool(text, cmd, fg, bg=theme.BG):
             b = tk.Button(
                 tools,
                 text=text,
@@ -298,31 +298,26 @@ class App(tk.Tk):
                 highlightbackground=theme.BORDER,
                 cursor="hand2",
             )
-            b.tip = tip
             return b
 
-        self.btn_connect = tool("✔", self.connect, theme.OK, tip=T("連線"))
-        self.btn_disconnect = tool("✖", self.disconnect, theme.DANGER, tip=T("中斷連線"))
+        self.btn_connect = tool("✔", self.connect, theme.OK)
+        self.btn_disconnect = tool("✖", self.disconnect, theme.DANGER)
         top = [
             self.btn_connect,
             self.btn_disconnect,
-            tool("IO", self.open_netio, "#ffffff", theme.ACCENT, T("Net IO")),
-            tool("▦", self.open_overview, theme.ACCENT, tip=T("多軸總覽")),
-            tool("⚙", self.edit_settings, theme.ACCENT, tip=T("連線設定")),
+            tool("IO", self.open_netio, "#ffffff", theme.ACCENT),
+            tool("▦", self.open_overview, theme.ACCENT),
+            tool("⚙", self.edit_settings, theme.ACCENT),
         ]
         for b in top:
             b.pack(side="top", pady=(6, 0), padx=6, ipadx=4, ipady=4)
         bottom = [
-            tool("■", self.emergency_stop, "#ffffff", "#8c0000", T("緊急停止 (Esc)：對全部馬達送 FD")),
-            tool("C", self.configure_drive, "#ffffff", theme.ACCENT, "Configure"),
-            tool("R", self.alarm_reset, "#ffffff", theme.DANGER, "Alarm Reset"),
+            tool("■", self.emergency_stop, "#ffffff", "#8c0000"),
+            tool("C", self.configure_drive, "#ffffff", theme.ACCENT),
+            tool("R", self.alarm_reset, "#ffffff", theme.DANGER),
         ]
         for b in bottom:
             b.pack(side="bottom", pady=(0, 6), padx=6, ipadx=4, ipady=4)
-        self._tip = tk.Label(self.body, bg="#ffffe0", relief="solid", bd=1, padx=6, pady=2)
-        for b in top + bottom:
-            b.bind("<Enter>", lambda _e, w=b: self._show_tip(w))
-            b.bind("<Leave>", lambda _e: self._tip.place_forget())
 
         axis = ttk.Frame(self.body, padding=(6, 4, 0, 0))
         axis.pack(side="top", fill="x")
@@ -433,12 +428,6 @@ class App(tk.Tk):
             self._show_connection()
             for page in self._listeners:
                 page.on_connected(self.motor)
-
-    def _show_tip(self, widget):
-        self._tip.configure(text=widget.tip)
-        x = widget.winfo_rootx() - self.body.winfo_rootx() - self._tip.winfo_reqwidth() - 6
-        y = widget.winfo_rooty() - self.body.winfo_rooty() + 4
-        self._tip.place(x=max(0, x), y=y)
 
     def _update_buttons(self):
         connected = self.controller is not None

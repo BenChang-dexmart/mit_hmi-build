@@ -410,3 +410,90 @@ def test_offline_retry_does_a_real_read_not_the_cached_identity(multi):
     del multi.controller.transport.drives[7]  # node 7 (identity cached) loses power
     _pump(multi, 6.0)  # several retries
     assert 7 not in multi.online  # bench 2026-10-07: the cached identity made a dead node look online
+
+
+def test_toolbar_has_no_hover_tip(app):
+    assert not hasattr(app, "_tip")  # user 2026-10-07: no tooltip box next to the right-hand buttons
+
+
+def _net_io(multi, ram=None, x=0):
+    drive = multi.controller.transport.drives[6]
+    for (g, i), v in (ram or {}).items():
+        drive.ram[(g, i)] = v
+    drive.od[(0x3014, 0)] = x
+    multi.netio.show()
+    _pump(multi, 1.0)
+    return multi.netio.page, drive
+
+
+def test_net_io_names_each_x_function_and_marks_motion(multi):
+    page, _ = _net_io(multi, {(9, 1): 1, (9, 3): 14, (9, 4): 8})  # X0 FWD, X2 SERVO-ON, X3 ALM-RST
+    assert page.visible_bits == [0, 2, 3]  # user 2026-10-07: only assigned functions, NC rows hidden
+    assert "FWD" in page.functions[0].get() and "SERVO-ON" in page.functions[2].get()
+    assert "ALM-RST" in page.functions[3].get() and not page.functions[0].get()[0].isdigit()
+    assert page.motion_bits == {0, 2} and not hasattr(page, "y_vars")
+    assert "12" in page.note.cget("text")  # the 12 unassigned inputs are named, not listed
+
+
+def test_net_io_marks_unwritten_changes_and_all_off_clears_x(multi, monkeypatch):
+    page, drive = _net_io(multi, x=0b101)
+    assert page.pending_bits() == set()
+    page.x_vars[1].set(True)
+    assert page.pending_bits() == {1}
+    asked = []
+    monkeypatch.setattr(multi, "confirm", lambda title, text: asked.append(text) or True)
+    page.all_off()
+    _pump(multi, 1.0)
+    assert drive.od[(0x3014, 0)] == 0 and "Node 6" in asked[0]
+    assert not any(v.get() for v in page.x_vars)
+
+
+def test_net_io_refuses_inverted_logic_from_09_16(multi, monkeypatch):
+    warned = []
+    monkeypatch.setattr("tkinter.messagebox.showwarning", lambda *a, **k: warned.append(a))
+    monkeypatch.setattr(multi, "confirm", lambda *a: True)
+    page, drive = _net_io(multi, {(9, 1): 1, (9, 16): 1})  # X0 FWD with ON = 0: writing 0 would start it
+    page.all_off()
+    page.write()
+    _pump(multi, 0.5)
+    assert len(warned) == 2 and drive.od[(0x3014, 0)] == 0 and "09-16" in page.note.cget("text")
+
+
+def test_net_io_aborts_when_functions_changed_since_the_read(multi, monkeypatch):
+    errors = []
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda *a, **k: errors.append(a))
+    monkeypatch.setattr(multi, "confirm", lambda *a: True)
+    page, drive = _net_io(multi, {(9, 1): 8})  # X0 shown as ALM-RST
+    drive.ram[(9, 1)] = 1  # changed elsewhere to FWD
+    page.x_vars[0].set(True)
+    page.write()
+    _pump(multi, 1.0)
+    assert drive.od[(0x3014, 0)] == 0 and errors
+
+
+def test_net_io_writes_hidden_unassigned_inputs_as_zero(multi, monkeypatch):
+    monkeypatch.setattr(multi, "confirm", lambda *a: True)
+    page, drive = _net_io(multi, {(9, 1): 1}, x=0b100)  # X2 is NC but set on the drive
+    page.x_vars[0].set(True)
+    page.write()
+    _pump(multi, 1.0)
+    assert drive.od[(0x3014, 0)] == 0b1
+
+
+def test_net_io_without_a_parameter_file_refuses_to_send(app, monkeypatch):
+    from dexmart import MockDrive
+    from dexmart_hmi import app as app_mod
+
+    warned = []
+    monkeypatch.setattr("tkinter.messagebox.showwarning", lambda *a, **k: warned.append(a))
+    monkeypatch.setattr(
+        app_mod, "_mock_drives", lambda nodes: [MockDrive(6, firmware_version="ZZZZMD1V999 x")]
+    )
+    app.connect()
+    _pump(app, 3.0)
+    app.netio.show()
+    _pump(app, 1.0)
+    page = app.netio.page
+    assert page.visible_bits == [] and "NC" not in page.note.cget("text")
+    page.write()
+    assert warned

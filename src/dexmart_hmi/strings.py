@@ -3,6 +3,36 @@ every T("...") in the HMI has a row here."""
 
 TABLE: dict[str, tuple[str, str]] = {
     # multi-motor
+    "無法讀取輸入功能（沒有對應的參數檔），不能送出。": (
+        "无法读取输入功能（没有对应的参数档），不能送出。",
+        "Input functions unknown (no matching parameter file); sending is disabled.",
+    ),
+    "參數 09-16 把部分輸入設成反向邏輯（不勾＝開啟），本視窗不支援，不能送出。": (
+        "参数 09-16 把部分输入设成反向逻辑（不勾＝开启），本窗口不支援，不能送出。",
+        "Parameter 09-16 inverts some inputs (unticked = on); this window does not support that, so sending is disabled.",
+    ),
+    "Node {n} 的輸入功能（09-01～09-16）在讀取後被改過，沒有送出；請按「重新讀取」。": (
+        "Node {n} 的输入功能（09-01～09-16）在读取后被改过，没有送出；请按「重新读取」。",
+        "Node {n} input functions (09-01..09-16) changed after the read; nothing was sent. Press Read again.",
+    ),
+    "勾選要開啟的功能，按「送出訊號」。紅字功能會讓馬達運轉；黃色＝尚未送出。": (
+        "勾选要开启的功能，按「送出讯号」。红字功能会让马达运转；黄色＝尚未送出。",
+        "Tick the functions to turn on and press Send. Red functions make the motor turn; yellow = not sent.",
+    ),
+    "送出訊號": ("送出讯号", "Send"),
+    "全部取消": ("全部取消", "Cancel all"),
+    "重新讀取": ("重新读取", "Read again"),
+    "Node {n} 的 Net IO": ("Node {n} 的 Net IO", "Node {n} Net IO"),
+    "其餘 {n} 個輸入未指定功能（參數 09-01～09-15 設為 0 = NC），勾選無作用。": (
+        "其余 {n} 个输入未指定功能（参数 09-01～09-15 设为 0 = NC），勾选无作用。",
+        "{n} more inputs have no function (09-01..09-15 = 0 = NC); ticking them does nothing.",
+    ),
+    "會讓馬達運轉：{f}": ("会让马达运转：{f}", "Makes the motor turn: {f}"),
+    "Node {n}：送出訊號？\n開啟：{on}": ("Node {n}：送出讯号？\n开启：{on}", "Node {n}: send?\nOn: {on}"),
+    "Node {n}：全部取消（全部關閉）？": (
+        "Node {n}：全部取消（全部关闭）？",
+        "Node {n}: turn everything off?",
+    ),
     "請先讀取 Node {n} 的 Net IO。": ("请先读取 Node {n} 的 Net IO。", "Read Node {n}'s Net IO first."),
     "這個參數檔視窗綁定 Node {n}；目前軸已切換，請切回或重新開啟檔案。": (
         "这个参数档窗口绑定 Node {n}；目前轴已切换，请切回或重新开启档案。",
@@ -68,7 +98,6 @@ TABLE: dict[str, tuple[str, str]] = {
     "連線": ("连线", "Connect"),
     "中斷連線": ("中断连线", "Disconnect"),
     "Net IO": ("Net IO", "Net IO"),
-    "緊急停止 (Esc)：對全部馬達送 FD": ("紧急停止 (Esc)：对全部马达送 FD", "E-stop (Esc): FD to every motor"),
     "參數": ("参数", "Parameters"),
     "監視資料": ("监视数据", "Monitor"),
     "診斷": ("诊断", "Diagnosis"),
@@ -235,21 +264,7 @@ TABLE: dict[str, tuple[str, str]] = {
     "速度 rad/s": ("速度 rad/s", "Velocity rad/s"),
     "前饋力矩 Nm": ("前馈力矩 Nm", "Feed-forward Nm"),
     # Net IO
-    "讀取": ("读取", "Read"),
-    "寫入 X…": ("写入 X…", "Write X…"),
-    "X 輸入可以啟動馬達（FWD／REV／SERVO-ON），寫入前會確認": (
-        "X 输入可以启动马达（FWD／REV／SERVO-ON），写入前会确认",
-        "X inputs can start the motor (FWD/REV/SERVO-ON); writes ask first",
-    ),
-    "位元": ("位", "Bit"),
-    "X（寫入）": ("X（写入）", "X (write)"),
-    "X 功能（09-01～15）": ("X 功能（09-01～15）", "X function (09-01…15)"),
-    "Y（唯讀）": ("Y（只读）", "Y (read-only)"),
     "寫入 Net IO X": ("写入 Net IO X", "Write Net IO X"),
-    "Node {n}：寫入 X = {x}？\nON：{on}\nFWD／REV／SERVO-ON 功能會讓馬達運轉。": (
-        "Node {n}：写入 X = {x}？\nON：{on}\nFWD／REV／SERVO-ON 功能会让马达运转。",
-        "Node {n}: write X = {x}?\nON: {on}\nFWD/REV/SERVO-ON functions make the motor turn.",
-    ),
     "無": ("无", "none"),
     "寫入 Net IO": ("写入 Net IO", "Write Net IO"),
 }

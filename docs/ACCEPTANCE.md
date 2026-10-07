@@ -194,6 +194,7 @@ SDK 的 MIT 看門狗預設 0.1 秒（2026-10-05 加入）：手動逐行執行 
   - 斷電／上電過程 can1 進過一次 ERROR-PASSIVE（error-pass 計數 1），down／up 後恢復 ERROR-ACTIVE。
   - 未測：運轉（`send_mit_many`、多軸急停）——連桿相連，操作員決定不轉。
 - 多馬達（2026-10-07 實作，mock 驗證）：兩顆不同 Node ID 同時連線、總覽、單軸視窗、急停全部 FD；`send_mit_many` 2 顆 × 200 Hz 的掉幀與延遲；一顆斷電時其他顆的監控延遲；匯流排實際負載與估算（每幀 125 bit）比較；出廠 Node ID 是否都是 6；驅動器是否接受大於 32 的 Node ID。需要第二顆馬達（2026-10-07 掃描 node 1～15 只有 node 6 回應）。
+- Net IO 視窗（2026-10-07 簡化，mock 驗證）：3014h 是否依 09-16 反向（HMI 遇到反向設定直接拒送）；ALM-RST／EBRAKE/ALM-RST 在 FWD 已開啟時解除 alarm 會不會恢復運轉；FREE、EBRAKE 是否放掉保持力；取消 STOP／STOP-MODE／CW-LIMIT／CCW-LIMIT 時若 FWD／REV 仍開啟會不會開始轉。HMI 只把 FWD、REV、SERVO-ON、HOME 和說明裡沒列的代碼標紅。
 
 ## 已知文件疑點
 

@@ -6,7 +6,7 @@ import tkinter as tk
 from datetime import datetime
 from tkinter import filedialog, messagebox, ttk
 
-from dexmart.errors import SdoTimeoutError
+from dexmart.errors import ConfigError, SdoTimeoutError
 from dexmart.snapshot import Snapshot, load_pelb, save_pelb
 
 from . import theme
@@ -1147,7 +1147,7 @@ class MitWindow(ToolWindow):
 
 class NetIoWindow(ToolWindow):
     def __init__(self, app):
-        super().__init__(app, "Net IO", NetIoPage, "560x640")
+        super().__init__(app, "Net IO", NetIoPage, "520x560")
 
     def show(self):
         super().show()
@@ -1395,37 +1395,57 @@ class MitPage(ToolPage):
 
 
 # --------------------------------------------------------------------------- Net IO
+_ENUM_ITEM = re.compile(r"(\d+)\s*=\s*([^,]+?)\s*(?:,|\.?$)")
+# 09-01..15 functions that can make the motor turn (mdi2 09-01 text): shown in red
+_MOTION_FUNCTIONS = {1, 2, 14, 27}  # S/S/FWD, CCW/CW/REV, SERVO-ON, HOME
+
+
+def _net_io_params(m):
+    """RAM 09-01..09-15 and 09-16, or None when the parameter file lacks them (functions UNKNOWN)."""
+    pids = [f"09-{i:02d}" for i in range(1, 17)]
+    if not m.catalog or any(pid not in m.catalog for pid in pids):
+        return None
+    raws = tuple(m.read_raw(pid, "ram") for pid in pids)
+    return raws[:15], raws[15]
+
+
+def _enum_from_text(text: str) -> dict[int, str]:
+    """'0=NC, 1=S/S(SC)/FWD(CC), ...' (DRIVERLIST description) -> {0: 'NC', 1: 'S/S(SC)/FWD(CC)', ...}."""
+    return {int(k): v.strip() for k, v in _ENUM_ITEM.findall(text)}
+
+
 class NetIoPage(ToolPage):
+    """Net IO (CANopen v8: 3014h Net-IO Xin RW). Bit n is remote input Xn, whose function is parameter
+    09-(n+1); 0 = NC (no function). Only assigned inputs are shown, as plain check boxes (user 2026-10-07)."""
+
     def __init__(self, master, app):
         super().__init__(master, app)
-        bar = ttk.Frame(self)
-        bar.pack(fill="x")
-        ttk.Button(bar, text=T("讀取"), command=self.refresh).pack(side="left")
-        ttk.Button(bar, text=T("寫入 X…"), style="Accent.TButton", command=self.write).pack(
-            side="left", padx=6
-        )
+        self.header = ttk.Label(self, text="Net IO", font=("TkHeadingFont", 12))
+        self.header.pack(anchor="w")
         ttk.Label(
             self,
-            text=T("X 輸入可以啟動馬達（FWD／REV／SERVO-ON），寫入前會確認"),
+            text=T("勾選要開啟的功能，按「送出訊號」。紅字功能會讓馬達運轉；黃色＝尚未送出。"),
             style="Muted.TLabel",
-            wraplength=500,
-        ).pack(anchor="w", pady=(8, 4))
-        grid = ttk.Frame(self)
-        grid.pack(fill="both", expand=True)
-        self.x_vars = [tk.BooleanVar() for _ in range(16)]
-        self.y_vars = [tk.BooleanVar() for _ in range(16)]
-        self.functions = [tk.StringVar(value="") for _ in range(16)]
-        for c, text in enumerate((T("位元"), T("X（寫入）"), T("X 功能（09-01～15）"), T("Y（唯讀）"))):
-            ttk.Label(grid, text=text, font=("TkHeadingFont",)).grid(
-                row=0, column=c, sticky="w", padx=6, pady=(0, 4)
-            )
-        for bit in range(16):
-            ttk.Label(grid, text=str(bit)).grid(row=bit + 1, column=0, padx=6)
-            ttk.Checkbutton(grid, variable=self.x_vars[bit]).grid(row=bit + 1, column=1, padx=6)
-            ttk.Label(grid, textvariable=self.functions[bit]).grid(row=bit + 1, column=2, sticky="w", padx=6)
-            ttk.Checkbutton(grid, variable=self.y_vars[bit], state="disabled").grid(
-                row=bit + 1, column=3, padx=6
-            )
+            wraplength=480,
+        ).pack(anchor="w", pady=(2, 8))
+        self.box = ttk.Frame(self)
+        self.box.pack(fill="both", expand=True)
+        self.note = ttk.Label(self, text="", style="Muted.TLabel", wraplength=480)
+        self.note.pack(anchor="w", pady=(6, 0))
+        bar = ttk.Frame(self)
+        bar.pack(fill="x", pady=(10, 0))
+        ttk.Button(bar, text=T("送出訊號"), style="Accent.TButton", command=self.write).pack(side="left")
+        ttk.Button(bar, text=T("全部取消"), command=self.all_off).pack(side="left", padx=6)
+        ttk.Button(bar, text=T("重新讀取"), command=self.refresh).pack(side="left")
+        self.x_vars = [tk.BooleanVar() for _ in range(15)]  # X0..X14: 09-01..09-15 (X15 has no function)
+        self.functions = [tk.StringVar(value="") for _ in range(15)]
+        self.visible_bits: list[int] = []
+        self._rows: dict[int, tuple] = {}
+        self.motion_bits: set[int] = set()
+        self._drive_x = 0
+        self._read_node = None
+        self._snapshot = None  # (09-01..15, 09-16) as read; a send re-reads them and aborts on any change
+        self._blocked = ""  # why sending is refused for the axis that was read
 
     def on_connected(self, motor):
         super().on_connected(motor)
@@ -1439,10 +1459,55 @@ class NetIoPage(ToolPage):
 
     def _clear(self):
         self._read_node = None  # write() needs a read of the current axis first
-        for bit in range(16):
-            self.x_vars[bit].set(False)
-            self.y_vars[bit].set(False)
-            self.functions[bit].set("")
+        self._drive_x = 0
+        self._snapshot = None
+        self._blocked = ""
+        self.motion_bits = set()
+        self.header.configure(text="Net IO")
+        for var in self.x_vars:
+            var.set(False)
+        for var in self.functions:
+            var.set("")
+        self._show_rows([], 0)
+
+    def pending_bits(self) -> set[int]:
+        """Inputs ticked differently from the drive's last read value (not sent yet)."""
+        return {b for b, v in enumerate(self.x_vars) if v.get() != bool(self._drive_x >> b & 1)}
+
+    def _toggle(self, bit: int):
+        self.x_vars[bit].set(not self.x_vars[bit].get())
+        self._mark()
+
+    def _show_rows(self, bits: list[int], unassigned: int, note: str = ""):
+        """One check box per assigned input; NC inputs are only counted in the note."""
+        for child in self.box.winfo_children():
+            child.destroy()
+        self._rows = {}
+        self.visible_bits = bits
+        for bit in bits:
+            row = tk.Frame(self.box, bg=theme.BG)
+            row.pack(fill="x", pady=1)
+            box = tk.Checkbutton(
+                row, variable=self.x_vars[bit], command=self._mark, bg=theme.BG, highlightthickness=0
+            )
+            box.pack(side="left")
+            label = tk.Label(row, textvariable=self.functions[bit], anchor="w", bg=theme.BG)
+            label.pack(side="left", fill="x", expand=True)
+            label.bind("<Button-1>", lambda _e, b=bit: self._toggle(b))
+            if bit in self.motion_bits:
+                label.configure(fg=theme.DANGER)
+            self._rows[bit] = (row, box, label)
+        if unassigned and not note:
+            note = T("其餘 {n} 個輸入未指定功能（參數 09-01～09-15 設為 0 = NC），勾選無作用。", n=unassigned)
+        self.note.configure(text=note)
+        self._mark()
+
+    def _mark(self):
+        pending = self.pending_bits() if self._read_node is not None else set()
+        for bit, widgets in self._rows.items():
+            bg = "#fff3b0" if bit in pending else theme.BG
+            for widget in widgets:
+                widget.configure(bg=bg)
 
     def refresh(self):
         m = self.app.require_motor()
@@ -1450,44 +1515,91 @@ class NetIoPage(ToolPage):
             return
 
         def read():
-            x, y = m.read_net_io()
+            x, _y = m.read_net_io()
+            snapshot = _net_io_params(m)
             funcs = {}
-            for i in range(15):
-                pid = f"09-{i + 1:02d}"
-                if m.catalog and pid in m.catalog:
-                    raw = m.read_raw(pid, "ram")
-                    funcs[i] = f"{raw} " + (m.catalog[pid].enum or {}).get(raw, "")
-            return x, y, funcs
+            if snapshot is not None:
+                for i, raw in enumerate(snapshot[0]):
+                    names = _enum_from_text(m.catalog[f"09-{i + 1:02d}"].description)
+                    funcs[i] = (raw, names.get(raw, f"{raw}（?）"), raw in names)
+            return x, funcs, snapshot
 
         def done(result):
             if self.motor is not m:
                 return  # the axis changed while this read was queued
-            x, y, funcs = result
+            x, funcs, snapshot = result
             self._read_node = m.node
-            for bit in range(16):
+            self._drive_x = x
+            self._snapshot = snapshot
+            self.header.configure(text=T("Node {n} 的 Net IO", n=m.node))
+            # unknown codes count as able to move the motor: the text skips some numbers
+            self.motion_bits = {
+                b for b, (raw, _n, known) in funcs.items() if raw in _MOTION_FUNCTIONS or not known
+            }
+            for bit in range(15):
                 self.x_vars[bit].set(bool(x >> bit & 1))
-                self.y_vars[bit].set(bool(y >> bit & 1))
-                self.functions[bit].set(funcs.get(bit, ""))
+                self.functions[bit].set(funcs[bit][1] if bit in funcs else "")
+            assigned = [b for b in range(15) if b in funcs and funcs[b][0] != 0]
+            note = ""
+            if snapshot is None:
+                self._blocked = note = T("無法讀取輸入功能（沒有對應的參數檔），不能送出。")
+            elif snapshot[1] & sum(1 << b for b in assigned):
+                self._blocked = note = T(
+                    "參數 09-16 把部分輸入設成反向邏輯（不勾＝開啟），本視窗不支援，不能送出。"
+                )
+            else:
+                self._blocked = ""
+            self._show_rows(assigned if snapshot is not None else [], 15 - len(assigned), note)
 
         self.app.run(read, done, "Net IO")
 
-    def write(self):
+    def _writable(self):
         m = self.app.require_motor()
         if m is None:
-            return
+            return None
         if self._read_node != m.node:
             messagebox.showwarning(T("寫入 Net IO X"), T("請先讀取 Node {n} 的 Net IO。", n=m.node))
+            return None
+        if self._blocked:
+            messagebox.showwarning(T("寫入 Net IO X"), self._blocked)
+            return None
+        return m
+
+    def _send(self, m, x: int):
+        """Write X only if 09-01..16 still match what the window shows (no stale labels)."""
+        snapshot = self._snapshot
+
+        def send():
+            if _net_io_params(m) != snapshot:
+                raise ConfigError(
+                    T(
+                        "Node {n} 的輸入功能（09-01～09-16）在讀取後被改過，沒有送出；請按「重新讀取」。",
+                        n=m.node,
+                    )
+                )
+            m.write_net_io(x, confirm=True)
+
+        self.app.run(send, lambda _r: self.refresh(), T("寫入 Net IO"))
+
+    def write(self):
+        m = self._writable()
+        if m is None:
             return
-        x = sum(1 << b for b, v in enumerate(self.x_vars) if v.get())
-        on = [f"X{b} {self.functions[b].get()}" for b in range(16) if x >> b & 1]
+        x = sum(1 << b for b in self.visible_bits if self.x_vars[b].get())  # unassigned inputs go out as 0
+        on = [self.functions[b].get() or f"X{b}" for b in range(15) if x >> b & 1]
+        moving = [self.functions[b].get() for b in range(15) if x >> b & 1 and b in self.motion_bits]
         if not self.app.confirm(
             T("寫入 Net IO X"),
-            T(
-                "Node {n}：寫入 X = {x}？\nON：{on}\nFWD／REV／SERVO-ON 功能會讓馬達運轉。",
-                n=m.node,
-                x=f"{x:#06x}",
-                on=", ".join(on) or T("無"),
-            ),
+            T("Node {n}：送出訊號？\n開啟：{on}", n=m.node, on=", ".join(on) or T("無"))
+            + ("\n\n" + T("會讓馬達運轉：{f}", f=", ".join(moving)) if moving else ""),
         ):
             return
-        self.app.run(lambda: m.write_net_io(x, confirm=True), lambda _r: self.refresh(), T("寫入 Net IO"))
+        self._send(m, x)
+
+    def all_off(self):
+        m = self._writable()
+        if m is None:
+            return
+        if not self.app.confirm(T("寫入 Net IO X"), T("Node {n}：全部取消（全部關閉）？", n=m.node)):
+            return
+        self._send(m, 0)

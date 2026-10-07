@@ -104,12 +104,12 @@ with Controller.socketcan("can0") as bus:
 | Windows | `scripts\hmi_windows.bat`，第一次先 `py -m pip install -r requirements-windows.txt` | gs_usb（InnoMaker／candleLight），經 python-can；要用 Zadig 綁 WinUSB 驅動 |
 | 任何平台 | `python -m dexmart_hmi --backend mock` | 模擬，不需硬體 |
 
-- 版面照 A_HMI V3.00：上方選單列（檔案：開啟檔案、參數另存為、離開／檢視：驅動器資料／工具：MIT 控制、Net IO、清除歷史紀錄、Reset Drive／進階：進階設定／語言／幫助），右側直排快速工具列（連線、中斷、IO、連線設定，下方 C＝Configure、R＝Alarm Reset、■＝緊急停止，Esc 也有效），左下角連線狀態（連接埠未開啟／連線正常／連線逾時／資料錯誤／指令拒絕）。
+- 版面照 A_HMI V3.00：上方選單列（檔案：開啟檔案、參數另存為、離開／檢視：驅動器資料／工具：MIT 控制、Net IO、清除歷史紀錄、Reset Drive／進階：進階設定／語言／幫助），右側直排快速工具列（只有圖示：✔ 連線、✖ 中斷、IO、▦ 多軸總覽、⚙ 連線設定，下方 C＝Configure、R＝Alarm Reset、■＝緊急停止，Esc 也有效），左下角連線狀態（連接埠未開啟／連線正常／連線逾時／資料錯誤／指令拒絕）。
 - 參數頁：依群組分段（Motor、General…），欄位 位址／ID／參數／數值（EEP）／預設值／最大值／最小值／Ram；連線後自動讀取，顯示這頁時每 2 秒重讀 RAM／EEP。雙擊開小算盤：選「數值」寫 EEP、「Ram」寫 RAM；生效方式 C 的參數寫完要按 C。
 - 檔案 → 開啟檔案：另開視窗顯示參數檔，雙擊單筆寫入、「跟驅動器參數比較」（不同的列標黃）、「寫入驅動器」（完成後需重新上電）。
 - 監視資料頁：右側「監視項目」選 Dynamic（Page0～3，會寫 RAM 09-17，第一次先確認）／Monitor（User）／歷史紀錄（Alarm、COM_Error、Warning），連線後持續更新；雙擊項目開圖表視窗（從原點、暫停／繼續、存圖、清除）；數據紀錄器存成以 tab 分隔的 .txt。
 - 診斷頁：依群組分段，持續更新；藍色的「參數 xx-xx」雙擊直接開小算盤修改。
-- 工具 → MIT 控制：獨立視窗；Enable 後立刻以 200 Hz 連續送出（目標先設成目前位置），關閉視窗會停止並送 FD。工具列 IO：Net IO 視窗。
+- 工具 → MIT 控制：獨立視窗；Enable 後立刻以 200 Hz 連續送出（目標先設成目前位置），關閉視窗會停止並送 FD。工具列 IO：Net IO 視窗，只列有指定功能（09-01～09-15 非 0）的輸入，勾選後按「送出訊號」；會讓馬達運轉的功能是紅字；09-16 設成反向邏輯或沒有參數檔時不能送出；送出前會重讀 09-01～09-16，被改過就不送。
 - 語言（選單「語言 (Language)」）：中文(繁)／中文(简)／English，切換時連線不中斷（MIT 執行中不能切）。參數、監視、診斷的名稱與說明來自參數檔，只有繁中版，所以維持繁中（與 A_HMI 相同）。語言與連線設定存在 `~/.config/dexmart_hmi/settings.json`（Windows：`%APPDATA%\dexmart_hmi\`）。
 - `hmi_linux.sh` 預設關掉輸入法（`XMODIFIERS=@im=none`）：Tk 經 ibus 時開啟與切換語言要 20 秒以上，關掉約 0.5 秒（本機實測）；要打中文就用 `HMI_IME=1 scripts/hmi_linux.sh`。
 - 多軸：連線設定的 Node IDs 可填 `6` 或 `1-4,6`，「掃描 1～15」找出有回應的 node（只在未連線時可用）。沒回應的 node 標「離線」，總覽每 10 秒重試。上方「目前軸」切換參數、監視、診斷、MIT、Net IO 針對的馬達（MIT 執行中不能切）。「檢視 → 多軸總覽」（工具列 ▦）開獨立視窗，每顆一列、只讀，每 0.5 秒輪流讀一顆；雙擊開該顆的單軸監視視窗（可同時開多個，不含 Dynamic）。所有 SDO 依序執行：開越多視窗，每個更新越慢（約 視窗數 × 單次讀取時間，實際數字待上機量）。急停（■、Esc）對全部馬達送 FD。型號設定套用到所有 node。多軸只在 mock 上測過。

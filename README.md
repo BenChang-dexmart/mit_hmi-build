@@ -69,6 +69,31 @@ with Controller.socketcan("can0") as bus:
 
 型號的 `verified_firmware` 還沒填時，只能讀取。在 `src/dexmart/data/models.json` 填入實機讀到的精確韌體字串後，才允許寫入與控制。實機步驟見 [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md)。
 
+### 多馬達（同一條匯流排，mock 驗證）
+
+```python
+with Controller.socketcan("can0") as bus:
+    motors = {n: bus.add_motor(n, "PJI106") for n in (6, 7)}
+    for m in motors.values():
+        m.prepare(); m.enable()
+    seqs = {n: m.wait_state(0.3).seq for n, m in motors.items()}
+    for _ in range(200):
+        bus.send_mit_many({6: (0.2, 0, 20, 1, 0), 7: (-0.2, 0, 20, 1, 0)})
+        states = bus.wait_states(0.01, after=seqs)
+        seqs = {n: s.seq if s else seqs[n] for n, s in states.items()}
+        if any(s and s.error_code for s in states.values()):
+            bus.disable_all()                      # 連動停機由呼叫端決定
+            break
+        time.sleep(0.004)
+    bus.disable_all()
+```
+
+- MIT 只能用 node 1～15（MIT 合法 ID 0x01～0x0F 與參數檔 09-19 Max 32 的交集；驅動器是否接受大於 32：UNKNOWN）。其他 ID（1～127）可以加入，但只能做 SDO（`mit_capable` 為 False）。
+- `send_mit_many` 先把每顆的命令送出再等回覆；某顆被拒絕或正在做 SDO 時跳過那顆，原因在 `bus.last_mit_errors`。頻寬估算超過 50%（以 1 Mbps、每幀 125 bit 的理論值）時記一次 warning。
+- 看門狗與 error 只影響該顆。`disable_all()` 對每顆送 FD 並執行已註冊的停止指令，不關閉 Controller。
+- SDO 全匯流排共用一把鎖：離線的 node 每次 SDO 都要等滿逾時，期間其他 node 的 SDO 也在等（MIT 不受影響）。
+- 實機只接過一顆 PJI106；多顆同時運轉：UNKNOWN（見 `docs/ACCEPTANCE.md`）。
+
 ## 視窗程式（Dexmart HMI）
 
 單顆馬達的 tkinter 視窗，功能對照 A_HMI（手冊 UM-01-S0281，多軸功能除外），另加 MIT 控制頁。

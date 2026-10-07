@@ -68,6 +68,12 @@ class Entry:
 # no MIT overrides there.
 MIT_FILES = frozenset({("OMS2", "MD1", 100), ("OMJ1", "MD1", 100), ("OMS1", "MD1", 101)})
 
+# Shown after the file's own text on MIT firmware: the files predate MIT (spec 2026-10-07 multi-motor).
+MIT_NOTES = {
+    "01-11": "；6 = MIT_Mode（MIT v7 §6）",
+    "09-19": "；MIT 只能用 1～15（MIT 合法 ID 與參數檔 Max 32 的交集）",
+}
+
 
 def build_catalog(driver: DriverFile, overlay: dict[str, ParamSpec]) -> dict[str, Entry]:
     mit_file = (driver.model, driver.fw, driver.version) in MIT_FILES
@@ -88,6 +94,8 @@ def build_catalog(driver: DriverFile, overlay: dict[str, ParamSpec]) -> dict[str
             raw_min, raw_max = 0, 0xFFFF
             note = f"{driver.model} V{driver.version:04d} file marks {pid} reserved; the drive's own Max/Min apply"
             check_drive_range = True
+        if mit_file and pid in MIT_NOTES:
+            description += MIT_NOTES[pid]
         catalog[pid] = Entry(
             id=pid,
             name=name,

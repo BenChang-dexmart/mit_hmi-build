@@ -130,3 +130,12 @@ def test_read_monitor_reads_only_the_requested_keys(pair):
     values = motors[6].read_monitor(keys=("Data01", "Data02", "Data08"))
     assert set(values) == {"Data01", "Data02", "Data08"}
     assert len(controller.transport.sent) - before == 3
+
+
+def test_mit_notes_are_appended_to_01_11_and_09_19(pair):
+    controller, motors, drives = pair
+    m = motors[6]
+    assert m.param_info("01-11").description.endswith("；6 = MIT_Mode（MIT v7 §6）")
+    assert m.param_info("09-19").description.endswith(
+        "；MIT 只能用 1～15（MIT 合法 ID 與參數檔 Max 32 的交集）"
+    )

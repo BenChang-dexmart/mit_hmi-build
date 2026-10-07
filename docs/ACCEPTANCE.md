@@ -220,6 +220,14 @@ SDK 的 MIT 看門狗預設 0.1 秒（2026-10-05 加入）：手動逐行執行 
 - 急停、中斷連線、`Controller.close()` 只送 FD，不會清 3014h（Net IO X）：FD 能否停住 Net IO 的 FWD／REV／SERVO-ON 運轉 UNKNOWN（實機只量過 FD 停不住 Multi-Drive JG）；README 寫「請直接切斷電源」。
 - 2026-10-05 之前各子專案 ledger 的 25 條「minor (deferred)」已於 2026-10-07 逐條對程式核對：其餘 31 項（含子項）已修正，證據為程式位置（mock 驗證）。
 
+## 1.0.0 驗收（2026-10-07）
+
+三類結果分開記：
+
+- **mock（從發布 zip 解壓，乾淨目錄，系統 Python 3.14，無安裝）**：zip 不含 tests、bench_evidence、CLAUDE.md、docs/superpowers；`dexmart.__version__` 為 1.0.0；`scripts/hmi_readonly_check.py --mock` 連線正常、參數 288 列、監視 32 列、診斷 28 列、三種語言切換、中斷連線（`bench_evidence/20261007-release-mock-readonly.json`）。全套測試 504 passed、1 skipped（mock），在 CPU 負載下連跑三次通過。Linux PyInstaller 煙霧測試：`--help` 可執行、8 個參數檔都有打包、mock 視窗可開啟（只證明打包設定，不是 Windows 驗證）。
+- **實機（Linux SocketCAN，唯讀）**：can0、PJI106 node 6，1.0.0 程式的 `hmi_readonly_check.py`：連線正常、參數 288 列（01-11 EEP／RAM = 6）、監視與診斷有更新、三種語言切換、中斷連線；candump 16996 筆，只有 SDO 讀取（606／586 各 8497）與中斷時 1 筆 FD 及其回覆，介面全程 ERROR-ACTIVE（`20261007-release-can0-readonly.json`、`20261007-release-can0-candump.log`）。多顆（node 10～12）的唯讀檢查是同日上午用 1.0.0 之前的程式在 can1 做的（見上）；最終程式的多顆實機重跑：**待 can1 轉接器重新接上**（驗收時該轉接器已被拔除）。
+- **未驗證**：Windows（`DexmartHMI-py311/312/313.exe`、python-can gs_usb、WinUSB）：由使用者在 Windows 建置並測試後補記。多顆同時運轉、多軸急停：不測（連桿相連）。
+
 ## 已知文件疑點
 
 - MIT v7 §2.4 範例 2 的 Data 行，與文件自己算出的 uint 不符。SDK 以 uint 打包結果為準。

@@ -20,7 +20,14 @@ if importlib.util.find_spec("gs_usb"):
 if importlib.util.find_spec("usb"):
     hiddenimports.append("usb.backend.libusb1")
 if importlib.util.find_spec("libusb"):
-    binaries += collect_dynamic_libs("libusb")  # libusb-1.0.dll next to the frozen pyusb
+    binaries += collect_dynamic_libs("libusb")  # keeps the libusb package layout
+    # pyusb finds libusb-1.0.dll through ctypes.util.find_library (PATH / exe dir), not inside the libusb
+    # package: put the Windows x86_64 DLL at the bundle root too (Windows test 2026-10-07: "No backend
+    # available" without it). hmi_entry.py adds the bundle dir to PATH.
+    for root in importlib.util.find_spec("libusb").submodule_search_locations:
+        dll = os.path.join(root, "_platform", "windows", "x86_64", "libusb-1.0.dll")
+        if os.path.exists(dll):
+            binaries.append((dll, "."))
 
 a = Analysis(
     [os.path.join(SPECPATH, "hmi_entry.py")],

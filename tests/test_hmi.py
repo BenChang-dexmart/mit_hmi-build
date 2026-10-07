@@ -110,11 +110,6 @@ def _until(window, cond, timeout=10.0):
     raise AssertionError(f"condition not met within {timeout}s (worker queue: {window.worker._jobs.qsize()})")
 
 
-def _idle(window):
-    """Wait until the worker has no queued job: the pages' first reads after connect are done."""
-    _until(window, lambda: not window.worker.busy(), 20.0)
-
-
 def _connect(window):
     window.connect()
     _until(window, lambda: window.motor is not None, 10.0)
@@ -294,11 +289,10 @@ def test_keypad_opens_from_diagnosis_and_writes_ram(app):
     d.target.set("ram")
     for key in "2":
         d._key(key)
-    _idle(
-        app
-    )  # the write queues behind the pages' first reads (2 x 288 parameters); start from an empty queue
     d._ok()
-    _until(app, lambda: _drive(app).ram[(9, 17)] == 2)
+    # The write queues behind the pages' polling reads (2 x 288 parameters per params tick); on a loaded
+    # machine those take seconds each and the queue never empties, so wait long instead of waiting for idle.
+    _until(app, lambda: _drive(app).ram[(9, 17)] == 2, 30.0)
     assert not [w for w in app.winfo_children() if isinstance(w, tk.Toplevel) and isinstance(w, CalcDialog)]
 
 

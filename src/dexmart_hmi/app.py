@@ -7,7 +7,7 @@ import threading
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from dexmart import Controller
+from dexmart import Controller, __version__
 from dexmart.models import get_model
 
 from . import theme
@@ -25,7 +25,7 @@ from .worker import (
     Worker,
 )
 
-APP_VERSION = "Dexmart HMI 0.2"
+APP_VERSION = f"Dexmart HMI {__version__}"
 
 
 def status_text(status: str) -> tuple[str, str]:

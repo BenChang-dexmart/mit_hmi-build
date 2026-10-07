@@ -82,3 +82,15 @@ def test_malformed_data_file_raises_config_error(monkeypatch):
     monkeypatch.setattr(models, "_read", lambda name: {"params": [{"name": "no id"}]})
     with pytest.raises(ConfigError, match="malformed"):
         load_params()
+
+
+def test_versions_agree():
+    import re
+    from pathlib import Path
+
+    import dexmart
+    from dexmart_hmi.app import APP_VERSION
+
+    toml = (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8")
+    assert re.search(r'^version = "([^"]+)"', toml, re.M)[1] == dexmart.__version__ == "1.0.0"
+    assert APP_VERSION.endswith(dexmart.__version__)

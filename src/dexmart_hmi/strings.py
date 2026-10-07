@@ -3,6 +3,16 @@ every T("...") in the HMI has a row here."""
 
 TABLE: dict[str, tuple[str, str]] = {
     # multi-motor
+    "多軸總覽": ("多轴总览", "All axes"),
+    "韌體": ("固件", "Firmware"),
+    "在線": ("在线", "Online"),
+    "離線": ("离线", "Offline"),
+    "馬達狀態": ("马达状态", "Motor state"),
+    "報警": ("报警", "Alarm"),
+    "電壓 (V)": ("电压 (V)", "Voltage (V)"),
+    "心跳": ("心跳", "Heartbeat"),
+    "唯讀；雙擊開單軸監視": ("只读；双击开单轴监视", "Read-only; double-click opens the axis monitor"),
+    "Node {n} 監視": ("Node {n} 监视", "Node {n} monitor"),
     "掃描 1～15": ("扫描 1～15", "Scan 1-15"),
     "找到：{n}": ("找到：{n}", "Found: {n}"),
     "例：6 或 1-4,6；MIT 只能用 1～15": (

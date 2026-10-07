@@ -247,6 +247,8 @@ class App(tk.Tk):
         self.controller: Controller | None = None
         self.motor = None
         self.online: set[int] = set()
+        self.overview = None
+        self.axis_windows: dict = {}
         self.stop_gen = (
             0  # bumped by every stop: a confirmed Enable that has not run yet must not run after it
         )
@@ -305,6 +307,7 @@ class App(tk.Tk):
             self.btn_connect,
             self.btn_disconnect,
             tool("IO", self.open_netio, "#ffffff", theme.ACCENT, T("Net IO")),
+            tool("▦", self.open_overview, theme.ACCENT, tip=T("多軸總覽")),
             tool("⚙", self.edit_settings, theme.ACCENT, tip=T("連線設定")),
         ]
         for b in top:
@@ -377,7 +380,7 @@ class App(tk.Tk):
                 ("離開", self._quit),
             ],
         )
-        cascade("檢視", [("驅動器資料", self.show_info)])
+        cascade("檢視", [("驅動器資料", self.show_info), ("多軸總覽", self.open_overview)])
         cascade(
             "工具",
             [
@@ -419,6 +422,7 @@ class App(tk.Tk):
         self.after_idle(self._rebuild)
 
     def _rebuild(self):
+        self._close_axis_windows()  # reopened in the new language on demand
         for page in self._listeners:
             page.on_disconnected()
         for win in (self.mit, self.netio, self.body):
@@ -582,6 +586,7 @@ class App(tk.Tk):
         if self.controller is None:
             return
         self.emergency_stop()
+        self._close_axis_windows()
         for page in self._listeners:
             page.on_disconnected()
         controller, self.controller, self.motor = self.controller, None, None
@@ -597,6 +602,40 @@ class App(tk.Tk):
 
     def open_netio(self):
         self.netio.show()
+
+    def open_overview(self):
+        from .pages import OverviewWindow
+
+        if self.overview is not None:
+            self.overview.deiconify()
+            self.overview.lift()
+            return
+        self.overview = OverviewWindow(self)
+
+    def open_axis_monitor(self, node: int):
+        from .pages import AxisMonitorWindow
+
+        if self.controller is None or node not in self.controller.motors:
+            return
+        if node not in self.online:
+            messagebox.showwarning(T("多軸總覽"), T("Node {n} 離線，不能切換。", n=node))
+            return
+        window = self.axis_windows.get(node)
+        if window is not None:
+            window.deiconify()
+            window.lift()
+            return
+        self.axis_windows[node] = AxisMonitorWindow(self, self.controller.motors[node])
+
+    def mark_online(self, node: int):
+        self.online.add(node)
+        self._refresh_axis_box()
+
+    def _close_axis_windows(self):
+        for window in list(self.axis_windows.values()):
+            window.close()
+        if self.overview is not None:
+            self.overview.close()
 
     def show_about(self):
         messagebox.showinfo(

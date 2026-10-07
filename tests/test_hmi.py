@@ -302,3 +302,32 @@ def test_language_switch_with_a_monitor_read_in_flight_keeps_the_worker_alive(ap
     app.worker.submit(lambda: 1, done.append, done.append)
     _pump(app, 1.0)
     assert done == [1] and app.pages["monitor"] is not old and not app.pages["monitor"]._pending
+
+
+def test_overview_polls_round_robin_and_retries_offline(multi):
+    from dexmart import MockDrive
+
+    multi.open_overview()
+    ov = multi.overview
+    ov.retry_s = 0.5
+    _pump(multi, 2.0)
+    assert ov.tree.set("6", "online") == "在線" and ov.tree.set("8", "online") == "離線"
+    assert ov.tree.set("6", "d01") != "" and ov.tree.set("7", "d01") != ""
+    multi.controller.transport.drives[8] = MockDrive(8)  # node 8 powers up
+    _pump(multi, 2.5)
+    assert 8 in multi.online and ov.tree.set("8", "online") == "在線"
+
+
+def test_axis_monitor_windows_are_independent_of_the_current_axis(multi):
+    multi.open_axis_monitor(7)
+    multi.open_axis_monitor(7)  # second open only raises the window
+    _pump(multi, 1.5)
+    assert list(multi.axis_windows) == [7]
+    w = multi.axis_windows[7]
+    assert w.page.motor.node == 7 and w.page.tree.exists("Data01")
+    multi.select_axis(6)
+    assert w.page.motor.node == 7
+    assert "dynamic" not in [str(c.cget("value")) for c in w.page.source_buttons]
+    multi.disconnect()
+    _pump(multi, 0.5)
+    assert multi.axis_windows == {} and multi.overview is None

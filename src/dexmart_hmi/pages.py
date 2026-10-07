@@ -1,6 +1,7 @@
 """Pages laid out like A_HMI V3.00: 參數 (§3), 監視資料 (§4), 診斷 (§5), plus the MIT and Net IO tool windows."""
 
 import re
+import time
 import tkinter as tk
 from datetime import datetime
 from tkinter import filedialog, messagebox, ttk
@@ -505,7 +506,7 @@ class FileWindow(tk.Toplevel):
 
 # --------------------------------------------------------------------------- 監視資料 (A_HMI §4)
 class MonitorPage(Page):
-    def __init__(self, master, app):
+    def __init__(self, master, app, *, dynamic: bool = True):
         super().__init__(master, app)
         side = ttk.Frame(self, padding=(10, 0, 4, 0))
         side.pack(side="right", fill="y")
@@ -526,16 +527,19 @@ class MonitorPage(Page):
             state="readonly",
             width=11,
         )
-        for r, (label, value, widget) in enumerate(
-            (
-                ("Dynamic", "dynamic", self.page_box),
-                ("Monitor", "monitor", self.user_box),
-                (T("歷史紀錄"), "history", self.hist_box),
-            )
-        ):
-            ttk.Radiobutton(
+        self.source_buttons = []
+        sources = (
+            ("Dynamic", "dynamic", self.page_box),
+            ("Monitor", "monitor", self.user_box),
+            (T("歷史紀錄"), "history", self.hist_box),
+        )
+        # without Dynamic (it writes RAM 09-17), page_box stays ungridded; on_connected still configures it
+        for r, (label, value, widget) in enumerate(s for s in sources if dynamic or s[1] != "dynamic"):
+            button = ttk.Radiobutton(
                 box, text=label, variable=self.kind, value=value, command=self._source_changed
-            ).grid(row=r, column=0, sticky="w", pady=5)
+            )
+            button.grid(row=r, column=0, sticky="w", pady=5)
+            self.source_buttons.append(button)
             widget.grid(row=r, column=1, padx=(8, 0))
             widget.bind(
                 "<<ComboboxSelected>>", lambda _e, v=value: (self.kind.set(v), self._source_changed())
@@ -931,6 +935,133 @@ class DiagnosisPage(Page):
 
 
 # --------------------------------------------------------------------------- tool windows
+class OverviewWindow(tk.Toplevel):
+    """多軸總覽: one row per node, read-only. Reads one online node every tick_ms (round robin), so the SDO
+    load does not grow with the number of motors; an offline node is retried every retry_s."""
+
+    KEYS = ("Data01", "Data02", "Data08")
+
+    def __init__(self, app):
+        super().__init__(app)
+        self.app = app
+        self.title(T("多軸總覽"))
+        self.geometry("1000x320")
+        self.configure(background=theme.BG)
+        columns = [
+            ("node", "Node", 60, False),
+            ("model", T("型號"), 80, False),
+            ("fw", T("韌體"), 230, False),
+            ("online", T("連線"), 60, False),
+            ("d01", T("馬達狀態"), 80, False),
+            ("d02", T("報警"), 60, False),
+            ("d08", T("電壓 (V)"), 80, False),
+            ("emcy", "EMCY", 110, False),
+            ("hb", T("心跳"), 150, True),
+        ]
+        self._ncols = len(columns)
+        self.tree = theme.table(self, columns, height=10)
+        self.tree.frame.pack(fill="both", expand=True, padx=8, pady=8)
+        self.tree.bind("<Double-1>", self._open_axis)
+        ttk.Label(self, text=T("唯讀；雙擊開單軸監視"), style="Muted.TLabel").pack(anchor="w", padx=8)
+        self.tick_ms, self.retry_s = 500, 10.0
+        self._next = 0
+        self._pending = False
+        self._last_try: dict[int, float] = {}
+        self.protocol("WM_DELETE_WINDOW", self.close)
+        self._job = self.after(10, self._tick)
+
+    def close(self):
+        if self._job is not None:
+            self.after_cancel(self._job)
+            self._job = None
+        self.app.overview = None
+        self.destroy()
+
+    def _row(self, node, motor):
+        ident = motor.identity if node in self.app.online else None  # cached once online: no SDO here
+        hb, emcy = motor.heartbeat, motor.last_emcy
+        values = {
+            "node": node,
+            "model": motor.model.name,
+            "fw": ident.firmware_version if ident else "",
+            "online": T("在線") if node in self.app.online else T("離線"),
+            "emcy": f"{emcy.error_code:04X}h" if emcy else "",
+            "hb": f"{hb.name}  {hb.age:.1f} s" if hb else "",
+        }
+        iid = str(node)
+        if not self.tree.exists(iid):
+            self.tree.insert("", "end", iid=iid, values=[""] * self._ncols)
+        for key, value in values.items():
+            self.tree.set(iid, key, value)
+
+    def _tick(self):
+        self._job = self.after(self.tick_ms, self._tick)
+        controller = self.app.controller
+        if controller is None:
+            return
+        motors = controller.motors
+        for node, motor in motors.items():
+            self._row(node, motor)
+        if self._pending or not motors:
+            return
+        nodes = sorted(motors)
+        node = nodes[self._next % len(nodes)]
+        self._next += 1
+        motor = motors[node]
+        if node not in self.app.online:
+            now = time.monotonic()
+            if now - self._last_try.get(node, 0.0) < self.retry_s:
+                return
+            self._last_try[node] = now
+            job = lambda: motor.identity  # noqa: E731
+        else:
+            job = lambda: motor.read_monitor(keys=self.KEYS)  # noqa: E731
+        self._pending = True
+
+        def done(result):
+            self._pending = False
+            if not self.winfo_exists() or self.app.controller is not controller:
+                return
+            if isinstance(result, BaseException):
+                return  # the status bar shows the error; the row keeps its last values
+            if node not in self.app.online:
+                self.app.mark_online(node)
+                return
+            for key, col in zip(self.KEYS, ("d01", "d02", "d08")):
+                r = result.get(key)
+                value = "" if r is None else r.value / 100 if key == "Data08" else r.value
+                self.tree.set(str(node), col, value)
+
+        self.app.worker.submit(job, done, done)
+
+    def _open_axis(self, _event):
+        sel = self.tree.selection()
+        if sel:
+            self.app.open_axis_monitor(int(sel[0]))
+
+
+class AxisMonitorWindow(tk.Toplevel):
+    """單軸監視: the Monitor page bound to one motor, independent of the current axis. No Dynamic (it
+    writes RAM 09-17)."""
+
+    def __init__(self, app, motor):
+        super().__init__(app)
+        self.app = app
+        self.node = motor.node
+        self.title(T("Node {n} 監視", n=motor.node))
+        self.geometry("900x560")
+        self.configure(background=theme.BG)
+        self.page = MonitorPage(self, app, dynamic=False)
+        self.page.pack(fill="both", expand=True)
+        self.protocol("WM_DELETE_WINDOW", self.close)
+        self.page.on_connected(motor)
+
+    def close(self):
+        self.page.on_disconnected()
+        self.app.axis_windows.pop(self.node, None)
+        self.destroy()
+
+
 class ToolWindow(tk.Toplevel):
     """A hidden window that lives as long as the app; show() raises it, closing only hides it."""
 

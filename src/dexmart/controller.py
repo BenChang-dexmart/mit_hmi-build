@@ -199,12 +199,36 @@ class Controller:
                         motor.disable()
                     except Exception as exc:  # cleanup must reach every motor
                         log.warning("disable of node %d failed during close: %s", motor.node, exc)
-            for sdo in (False, True):
-                for motor in motors:
-                    for error in motor.run_stop_actions(sdo=sdo):
-                        log.warning("stop action of node %d failed during close: %s", motor.node, error)
+            for node, errs in self.run_stops(motors).items():
+                for error in errs:
+                    log.warning("stop action of node %d failed during close: %s", node, error)
         finally:
             self._session.close()
+
+    def run_stops(self, motors: list[Motor]) -> dict[int, list[str]]:
+        """Registered Multi-Drive / CiA 402 stops: single frames for every motor first, then SDO ones."""
+        errors: dict[int, list[str]] = {}
+        for sdo in (False, True):
+            for motor in motors:
+                for error in motor.run_stop_actions(sdo=sdo):
+                    errors.setdefault(motor.node, []).append(error)
+        return errors
+
+    def disable_all(self, *, stops: bool = True) -> dict[int, list[str]]:
+        """FD to every motor (enabled or not; the drive answers FD while disabled, bench 2026-10-05), then
+        the registered stops unless stops=False. One failure never skips another motor. The controller stays
+        open. Returns the errors per node."""
+        motors = list(self._motors.values())
+        errors: dict[int, list[str]] = {}
+        for motor in motors:
+            try:
+                motor.disable()
+            except Exception as exc:
+                errors.setdefault(motor.node, []).append(f"{type(exc).__name__}: {exc}")
+        if stops:
+            for node, errs in self.run_stops(motors).items():
+                errors.setdefault(node, []).extend(errs)
+        return errors
 
     def __enter__(self) -> "Controller":
         return self

@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from dexmart import Controller, MockDrive
+from dexmart import Controller, MockDrive, mit
 from dexmart.errors import BusyError, ConfigError, SafetyError
 
 
@@ -102,3 +102,31 @@ def test_bus_load_warning_is_logged_once(pair, caplog, monkeypatch):
         for _ in range(3):
             controller.send_mit_many({6: (0, 0, 10, 1, 0), 7: (0, 0, 10, 1, 0)})
     assert len([r for r in caplog.records if "bus load" in r.message]) == 1
+
+
+def test_disable_all_sends_fd_to_every_motor_even_if_one_fails(pair, monkeypatch):
+    controller, motors, drives = pair
+    _prepared(motors)
+    real = motors[6].disable
+
+    def broken():
+        raise OSError("no buffer")
+
+    monkeypatch.setattr(motors[6], "disable", broken)
+    errors = controller.disable_all()
+    assert drives[7].mit_frames[-1] == mit.EXIT_MOTOR_MODE and not drives[7].enabled
+    assert "OSError" in errors[6][0] and 7 not in errors
+    monkeypatch.setattr(motors[6], "disable", real)
+    controller.disable_all(stops=False)
+    assert not drives[6].enabled
+    assert not controller.session.control_stopped  # the controller stays usable
+    motors[7].enable()
+
+
+def test_read_monitor_reads_only_the_requested_keys(pair):
+    controller, motors, drives = pair
+    assert motors[6].driver is not None  # identity and driver file first: their SDO reads are not counted
+    before = len(controller.transport.sent)
+    values = motors[6].read_monitor(keys=("Data01", "Data02", "Data08"))
+    assert set(values) == {"Data01", "Data02", "Data08"}
+    assert len(controller.transport.sent) - before == 3

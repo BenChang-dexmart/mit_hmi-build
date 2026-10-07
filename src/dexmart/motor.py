@@ -407,8 +407,12 @@ class Motor:
             self._download(NET_IO_X, 0, x, f"Net IO X = {x:04X}h")
 
     # monitoring (.ddi2 pages)
-    def read_monitor(self) -> dict[str, "_monitor.Reading"]:
-        return _monitor.read_items(self._sdo, self._require_driver().monitor_user)
+    def read_monitor(self, keys: tuple[str, ...] | None = None) -> dict[str, "_monitor.Reading"]:
+        """User monitor items (Data01..); keys limits the read to those items (one SDO each)."""
+        items = self._require_driver().monitor_user
+        if keys is not None:
+            items = [i for i in items if i.key in keys]
+        return _monitor.read_items(self._sdo, items)
 
     def read_monitor_engineer(self) -> dict[str, "_monitor.Reading"]:
         try:

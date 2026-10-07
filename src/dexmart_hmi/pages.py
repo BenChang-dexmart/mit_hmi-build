@@ -1019,6 +1019,18 @@ class MitPage(ToolPage):
         super().__init__(master, app)
         top = ttk.Frame(self)
         top.pack(fill="x")
+        tk.Button(  # same e-stop as the main toolbar: the MIT window often covers it
+            top,
+            text="■ " + T("緊急停止 (Esc)"),
+            command=app.emergency_stop,
+            fg="#ffffff",
+            bg="#8c0000",
+            activebackground="#8c0000",
+            activeforeground="#ffffff",
+            font=("TkHeadingFont", 12),
+            padx=12,
+            pady=4,
+        ).pack(side="right")
         ttk.Button(top, text="Enable (FC)", style="Accent.TButton", command=self.enable).pack(side="left")
         ttk.Button(top, text="Disable (FD)", command=self.disable).pack(side="left", padx=6)
         ttk.Button(top, text=T("目前位置當目標"), command=self.hold_here).pack(side="left")

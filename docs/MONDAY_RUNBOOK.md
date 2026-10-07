@@ -2,7 +2,7 @@
 
 > **已於 2026-10-05 執行完畢，本檔只留作紀錄。** 結果見 `docs/ACCEPTANCE.md`（A／B 部分實機結果與第二～四輪），後續步驟見 `docs/STATUS.md`。之後新增的步驟（`timeout-chain`、`timeout-poll`、`preop-mit`、`mode-set`）不在本檔；`ram-write` 已改用 09-17；Multi-Drive JG 要 01-11 = 2，不是 0。
 
-所有指令都在 `mit_sdk/` 下執行。輸出存到 `bench_evidence/`。
+所有指令都在 `mit_hmi/` 下執行。輸出存到 `bench_evidence/`。
 
 - **我（Claude）可以做的**：只讀與監聽，也就是 SDO 讀取與 candump。
 - **只由你在自己的終端機執行的**：任何會讓馬達運轉、出力或改設定的步驟。

@@ -2,6 +2,7 @@
 every T("...") in the HMI has a row here."""
 
 TABLE: dict[str, tuple[str, str]] = {
+    "緊急停止 (Esc)": ("紧急停止 (Esc)", "E-STOP (Esc)"),
     # status bar (A_HMI §1.4)
     "連接埠未開啟": ("连接埠未开启", "Port not open"),
     "連線正常": ("连线正常", "Fine"),

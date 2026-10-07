@@ -59,8 +59,8 @@ def test_add_motor_errors():
             controller.add_motor(6, "PJI106")
         with pytest.raises(ConfigError, match="unknown model"):
             controller.add_motor(7, "PJI999")
-        with pytest.raises(ConfigError, match="motor_id"):
-            controller.add_motor(0x10, "PJI106")
+        with pytest.raises(ConfigError, match="CANopen range"):
+            controller.add_motor(0x80, "PJI106")
 
 
 def test_two_motors_share_one_bus():

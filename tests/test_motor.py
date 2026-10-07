@@ -28,11 +28,13 @@ def test_identity(bench):
     assert ident.firmware_version.startswith("OMS2MD1V100b")
 
 
-def test_invalid_motor_id(bench):
+def test_invalid_node_id(bench):
     _, _, _, session = bench
-    for node in (0x00, 0x10, 0x20, 0x70):
-        with pytest.raises(ConfigError, match="motor_id"):
+    for node in (0x00, 0x80, True):
+        with pytest.raises(ConfigError, match="CANopen range"):
             Motor(session, node, get_model("PJI106"), load_params())
+    for node in (0x10, 0x20, 0x70):  # valid CANopen nodes, not MIT ids: SDO only
+        assert not Motor(session, node, get_model("PJI106"), load_params()).mit_capable
 
 
 def test_unverified_firmware_is_read_only(bench):

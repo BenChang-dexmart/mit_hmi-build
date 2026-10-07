@@ -13,6 +13,10 @@ class SafetyError(DexmartError):
     """An SDK safety rule refused the action. Nothing was sent."""
 
 
+class BusyError(SafetyError):
+    """The motor's operation lock is held (an SDO exchange is running); nothing was sent."""
+
+
 class TransportError(DexmartError):
     """The CAN transport failed. The session then accepts only best-effort disable."""
 

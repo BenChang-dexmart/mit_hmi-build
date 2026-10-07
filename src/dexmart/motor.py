@@ -116,10 +116,8 @@ class Motor:
         *,
         watchdog: float | None = WATCHDOG_DEFAULT,
     ):
-        if node not in mit.VALID_MOTOR_IDS:
-            raise ConfigError(
-                f"node 0x{node:02X} is not a valid MIT motor_id (0x01-0x0F, 0x21-0x2F, 0x41-0x4F, 0x61-0x6F)"
-            )
+        if isinstance(node, bool) or not isinstance(node, int) or not 1 <= node <= 127:
+            raise ConfigError(f"node {node!r} is outside the CANopen range 1-127")
         self.node = node
         self.model = model
         self.enable_attempted = False
@@ -171,7 +169,8 @@ class Motor:
         self._tpdo: dict[int, _pdo.TpdoSample] = {}
         self._tpdo_seq = {1: 0, 2: 0, 3: 0, 4: 0}
         # Subscribe last: handlers run on the RX thread and use every field above.
-        session.subscribe(mit.feedback_id(node), self._on_feedback)
+        if node in mit.VALID_MOTOR_IDS:  # other ids share CAN ids with MIT replies (0x10 + motor_id)
+            session.subscribe(mit.feedback_id(node), self._on_feedback)
         session.subscribe(_nmt.EMCY_BASE + node, self._on_emcy)
         session.subscribe(_nmt.HEARTBEAT_BASE + node, self._on_heartbeat)
         for n in range(1, 5):
@@ -874,11 +873,24 @@ class Motor:
 
     # MIT control
     @property
+    def mit_capable(self) -> bool:
+        """MIT v7 §1.4: only 0x01-0x0F, 0x21-0x2F, 0x41-0x4F, 0x61-0x6F can use MIT; others are SDO only."""
+        return self.node in mit.VALID_MOTOR_IDS
+
+    def _require_mit_id(self) -> None:
+        if not self.mit_capable:
+            raise ConfigError(
+                f"node {self.node} cannot use MIT (valid ids 0x01-0x0F, 0x21-0x2F, 0x41-0x4F, 0x61-0x6F); "
+                "SDO access still works"
+            )
+
+    @property
     def limits(self) -> mit.MitLimits | None:
         return self._limits
 
     def prepare(self) -> mit.MitLimits:
         """Check identity and RAM control mode, then read the MIT ranges used for encoding."""
+        self._require_mit_id()
         with self._op_lock:
             return self._prepare_locked()
 
@@ -907,6 +919,7 @@ class Motor:
 
     def enable(self) -> None:
         """Send Enter Motor Mode once. Acceptance by the drive is not confirmed. Arms the watchdog."""
+        self._require_mit_id()
         with self._op_lock:
             self._require_prepared()
             self.enable_attempted = True  # set before sending: the outcome may be unknown
@@ -920,6 +933,8 @@ class Motor:
         """Send Exit Motor Mode once, even after an RX failure. Not a hardware stop; not acknowledged."""
         # Send first: if it raises, the armed watchdog or its retry loop keeps trying to send FD. An enable()
         # racing this keeps its watchdog: enable() re-arms after its FC.
+        if not self.mit_capable:
+            return  # MIT was never possible on this id; an FD here would spoof another motor's reply id
         with self._cond:
             gen = self._enable_gen
         self._session.send_best_effort(Frame(self.node, mit.EXIT_MOTOR_MODE))
@@ -1022,6 +1037,7 @@ class Motor:
     def set_zero(self, *, confirm: bool = False) -> None:
         if not confirm:
             raise SafetyError("set_zero needs confirm=True")
+        self._require_mit_id()
         with self._op_lock:
             self._require_prepared()
             self._session.send(Frame(self.node, mit.SET_ZERO))
@@ -1034,6 +1050,7 @@ class Motor:
         parameter writes, prepare(), read_pdo() and the other SDO calls of this motor hold for their whole
         exchange: an SDO timeout there (sdo_timeout, 1 s default) can outlast the watchdog, which then sends FD.
         Do not mix those calls into a MIT loop on the same motor."""
+        self._require_mit_id()
         with self._op_lock:
             limits = self._require_prepared()
             data = mit.encode_command(pos, vel, kp, kd, tau, limits)  # rejects NaN, Inf, out of range

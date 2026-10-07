@@ -62,5 +62,5 @@ bash scripts/check-vcan.sh                             # 真實 SocketCAN 路徑
    .venv/bin/pip-audit -r requirements-windows.txt -r requirements-build-windows.txt --disable-pip
    ```
 3. 發布 zip：`.gitattributes` 的 `export-ignore` 決定不進 zip 的路徑（tests、bench_evidence、開發文件、CLAUDE.md、bench 腳本）。`git archive --format=zip --prefix=dexmart-hmi-<ver>/ -o dist/dexmart-hmi-<ver>.zip v<ver>`，再 `sha256sum` 寫進 `dist/SHA256SUMS.txt`。
-4. Windows exe：`packaging/dexmart_hmi.spec` 兩平台共用。Windows 上執行 `scripts\build_windows_exe.bat`，對 py launcher 找得到的 3.11／3.12／3.13 各建一個 `dist\DexmartHMI-pyNNN.exe` 並印 SHA256。Linux 上 `scripts/build_linux_smoke.sh` 用同一 spec 建一份，只證明打包設定（資料檔、hidden import）正確，不代表 Windows 可用。
+4. Windows exe：`packaging/dexmart_hmi.spec` 兩平台共用。Windows 上執行 `scripts\build_windows_exe.bat`，對 py launcher 找得到的 3.11／3.12／3.13 各建一個 `dist\DexmartHMI-pyNNN.exe` 並印 SHA256。沒有 Windows 機器時，Linux 上 `bash scripts/build_windows_exe_wine.sh` 用 Wine 跑官方 Windows Python 安裝檔（3.11.9、3.12.10、3.13.16，3.11／3.12 之後的版本只有原始碼）做同樣的事，產出真正的 Windows PE 到 `dist/windows/`（1.0.0 就是這樣建的）；這仍不是 Windows 驗證，exe 要在 Windows 接 gs_usb 跑過才算。`scripts/build_linux_smoke.sh` 用同一 spec 建 Linux 版，只證明打包設定（資料檔、hidden import）正確。
 5. tag：`git tag -a v<ver> -m "..."`；push 與否由專案負責人決定。

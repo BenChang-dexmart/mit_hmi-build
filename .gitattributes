@@ -13,3 +13,4 @@ CLAUDE.md                     export-ignore
 .gitignore                    export-ignore
 docs/REVIEW.md                export-ignore
 docs/MONDAY_RUNBOOK.md        export-ignore
+scripts/build_windows_exe_wine.sh export-ignore

@@ -14,7 +14,7 @@
 
 - 實機（PJI106，韌體 `OMS2MD1V100b 2026070210T11`，Linux SocketCAN）：SDK 的 MIT、參數、監控、NMT、PDO、Multi-Drive、CiA 402 各步驟（2026-10-05～06，單顆）；HMI 唯讀檢查（2026-10-06）；多顆（node 10～12）的掃描、連線、總覽、單軸視窗、切換軸、斷線偵測與上電恢復（2026-10-07，唯讀，不運轉）。細節與證據：`docs/ACCEPTANCE.md`、`bench_evidence/`。
 - 只在 mock：多顆同時運轉（`send_mit_many`）與多軸急停、HMI 的 MIT 控制與寫入、Net IO 送出、CiA 402 與 Multi-Drive 的少數競態路徑。
-- 未驗證：Windows（python-can gs_usb、libusb／WinUSB 設定、exe）；PJI78、PJI57（韌體字串未登記，只能讀取）；帶負載運轉。
+- 未驗證：Windows（三個 exe 在 Linux 以 Wine＋官方 Windows Python 建出，只在 Wine 下以 mock 啟動過；python-can gs_usb、libusb／WinUSB 沒有在 Windows 上跑過）；PJI78、PJI57（韌體字串未登記，只能讀取）；帶負載運轉。
 
 ### 已知限制
 

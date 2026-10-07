@@ -157,18 +157,25 @@ class SdoClient:
 
     def _segments(self, index: int, sub: int, size: int | None) -> bytes:
         data, toggle = bytearray(), 0
-        while True:
+        for _ in range(MAX_UPLOAD // 7 + 2):  # a device that keeps sending empty segments must not hang us
             seg = self._call(index, sub, segment_request(toggle))
             if seg[0] >> 5 != 0:
                 raise SdoProtocolError(f"node {self.node}: unexpected SDO command byte 0x{seg[0]:02X}")
             if (seg[0] >> 4) & 1 != toggle:
                 raise _ToggleError(f"node {self.node}: segment toggle bit not alternated")
-            data += seg[1 : 8 - ((seg[0] >> 1) & 0x7)]
+            payload = seg[1 : 8 - ((seg[0] >> 1) & 0x7)]
+            if not payload and not seg[0] & 0x01:
+                raise SdoProtocolError(f"node {self.node}: empty SDO segment that is not the last one")
+            data += payload
             if len(data) > MAX_UPLOAD:
                 raise SdoProtocolError(f"node {self.node}: upload exceeds {MAX_UPLOAD} bytes")
             if seg[0] & 0x01:
                 break
             toggle ^= 1
+        else:
+            raise SdoProtocolError(
+                f"node {self.node}: segmented upload did not end within {MAX_UPLOAD} bytes"
+            )
         if size is not None and len(data) != size:
             raise SdoProtocolError(f"node {self.node}: upload size {len(data)} != announced {size}")
         return bytes(data)

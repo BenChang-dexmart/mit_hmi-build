@@ -149,7 +149,9 @@ class MultiDrive:
                 self.motion_sent = True
             stops = self._stops
             try:
-                self._motor.send_rpdo(n, values, confirm=True, expect_mapping=self._mapping, signed=SIGNED)
+                self._motor._send_rpdo(
+                    n, values, confirm=True, expect_mapping=self._mapping, signed=SIGNED, multidrive=True
+                )
             finally:
                 changed = self._stops != stops  # before _last_stop: _stop() sets the name first
                 last = self._last_stop

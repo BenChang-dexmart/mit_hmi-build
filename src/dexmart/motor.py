@@ -754,12 +754,16 @@ class Motor:
         _pdo.check("tpdo", n)
         return self._wait(lambda: self._tpdo.get(n), timeout, after_seq, f"TPDO{n}")
 
-    def send_rpdo(self, n: int, values, *, confirm: bool = False, expect_mapping=None, signed=None) -> None:
+    def send_rpdo(self, n: int, values, *, confirm: bool = False, signed=None) -> None:
         """Pack with the mapping read or written in this session and send once. Operator-only on hardware.
         close() sends MIT FD to motors that sent RPDOs; whether FD stops RPDO-commanded motion is UNKNOWN,
         so Multi-Drive and CiA 402 objects register their own stop for close(). A mapping with a CiA 402
         controlword or target (6040h, 60FFh, 6071h, 607Ah) needs cia402().prepare() first and makes close()
         send disable voltage. The SDK does not range-check those values (no velocity or torque cap here)."""
+        self._send_rpdo(n, values, confirm=confirm, signed=signed)
+
+    def _send_rpdo(self, n, values, *, confirm, signed, expect_mapping=None, multidrive=False) -> None:
+        """multidrive=True is the Multi-Drive object's private path: it applies its own speed limit and stop."""
         if not confirm:
             raise SafetyError("send_rpdo needs confirm=True: an RPDO can carry motion commands")
         _pdo.check("rpdo", n)
@@ -773,7 +777,7 @@ class Motor:
             if expect_mapping is not None and known[0] != expect_mapping:
                 raise SafetyError(f"RPDO{n} mapping changed since prepare(): call prepare() again")
             data = known[0].pack(values, signed)
-            if expect_mapping is None and not _send_rpdo_allowed(known[0], values):
+            if not multidrive and not _send_rpdo_allowed(known[0], values):
                 raise SafetyError(
                     f"RPDO{n} carries Multi-Drive commands: use multidrive() or multidrive_lite(), which "
                     "apply the speed limit and send FREE before NMT and at close()"

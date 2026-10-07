@@ -2,9 +2,10 @@
 
 The mock is not a physics model. A MIT command sets the reported pos/vel/tau directly, and the
 mock replies to every MIT frame (the PJI106 bench drive also answers FC/FD and MIT while disabled and in
-pre-operational, 2026-10-05). Still UNKNOWN and modelled simply: MIT while NMT Stopped (answered), when a
-dynamic page select takes effect (at once), and TPDO event timers (none: the bench drive sent no periodic
-TPDO1 in modes 0 and 2 although 1800h:05h was 10 ms). The mock powers on in pre-operational, but the bench
+pre-operational, 2026-10-05; and in NMT Stopped, 2026-10-06, where the drive answered MIT/FC/FD but not SDO:
+the mock still answers SDO there). Still UNKNOWN and modelled simply: when a dynamic page select takes effect
+(at once), and TPDO event timers (none: the bench drive sent no periodic TPDO1 in modes 0 and 2 although
+1800h:05h was 10 ms). The mock powers on in pre-operational, but the bench
 drive boots straight into operational; with the CiA 301 rule below (mapping edits refused in Operational,
 drive: UNKNOWN) a real drive may refuse mapping edits after power-on. See docs/ACCEPTANCE.md.
 

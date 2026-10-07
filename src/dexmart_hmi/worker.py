@@ -16,7 +16,7 @@ from dexmart.errors import (
 )
 
 # Status bar texts, after A_HMI (manual p.4); CAN has no LRC/CRC, so "Frame Error" means an SDO protocol error.
-READY, FINE, TIME_OUT, CMD_DENY, FRAME_ERROR, LINK_ERROR, REFUSED, ERROR = (
+READY, FINE, TIME_OUT, CMD_DENY, FRAME_ERROR, LINK_ERROR, REFUSED, ERROR, CANCELLED = (
     "Ready",
     "Fine",
     "Time Out",
@@ -25,12 +25,19 @@ READY, FINE, TIME_OUT, CMD_DENY, FRAME_ERROR, LINK_ERROR, REFUSED, ERROR = (
     "Link Error",
     "Refused",
     "Error",
+    "Cancelled",
 )
+
+
+class JobCancelled(Exception):
+    """A queued job was dropped by the emergency stop; its error callback gets this so UI state resets."""
 
 
 def classify(exc: BaseException | None) -> str:
     if exc is None:
         return FINE
+    if isinstance(exc, JobCancelled):
+        return CANCELLED
     if isinstance(exc, SdoTimeoutError):
         return TIME_OUT
     if isinstance(exc, SdoAbortError):
@@ -56,23 +63,34 @@ class Worker:
         self._thread.start()
         self._root.after(30, self._pump)
 
-    def submit(self, fn, done=None, error=None) -> None:
-        self._jobs.put((fn, done, error))
+    def submit(self, fn, done=None, error=None, *, keep: bool = False) -> None:
+        """keep=True: the job survives clear() (used for Controller.close)."""
+        self._jobs.put((fn, done, error, keep))
 
     def busy(self) -> bool:
         return not self._jobs.empty()
 
     def clear(self) -> None:
-        """Drop queued jobs (emergency stop): a confirmed Enable still waiting must not run afterwards."""
+        """Drop queued jobs (emergency stop): a confirmed Enable still waiting must not run afterwards.
+        Each dropped job's error callback receives JobCancelled, so pending flags and buttons reset."""
+        kept = []
         try:
             while True:
-                self._jobs.get_nowait()
+                fn, done, error, keep = self._jobs.get_nowait()
+                if keep:
+                    kept.append((fn, done, error, keep))
+                else:
+                    self._results.put(
+                        (error, None, JobCancelled(f"{getattr(fn, '__qualname__', fn)} dropped"))
+                    )
         except queue.Empty:
             pass
+        for job in kept:
+            self._jobs.put(job)
 
     def _run(self) -> None:
         while True:
-            fn, done, error = self._jobs.get()
+            fn, done, error, _keep = self._jobs.get()
             try:
                 result = fn()
             except BaseException as exc:  # reported on the Tk thread
@@ -100,7 +118,13 @@ class MitStreamer:
     """Sends the current MIT target at a fixed rate on its own thread. The SDK watchdog sends FD if this
     thread stalls; stop() or an error ends it, and the caller then disables."""
 
+    RATE_RANGE = (20.0, 500.0)  # below 20 Hz the 0.1 s watchdog trips; above 500 Hz the bus saturates
+
     def __init__(self, motor, rate_hz: float = 200.0):
+        if not isinstance(rate_hz, (int, float)) or not self.RATE_RANGE[0] <= rate_hz <= self.RATE_RANGE[1]:
+            raise ConfigError(
+                f"MIT rate must be {self.RATE_RANGE[0]:g}..{self.RATE_RANGE[1]:g} Hz, not {rate_hz!r}"
+            )
         self._motor = motor
         self._period = 1.0 / rate_hz
         self._lock = threading.Lock()

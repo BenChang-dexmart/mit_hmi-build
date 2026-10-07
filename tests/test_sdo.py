@@ -176,3 +176,20 @@ def test_no_client_abort_for_a_server_abort_during_segments_but_one_for_oversize
     with pytest.raises(SdoProtocolError, match="exceeds"):
         sdo.SdoClient(ex, 6, send=lambda node, data: sent.append(data.hex(" "))).read_string(0x1008, 0)
     assert sent == ["80 08 10 00 00 00 00 08"]
+
+
+def test_endless_empty_segments_are_rejected_and_aborted():
+    """A device answering every segment request with n=7 (no data) and c=0 must not loop forever."""
+    sent, calls = [], []
+
+    def exchange(node, request):
+        calls.append(request)
+        if request[0] == 0x40:
+            return bytes.fromhex("41 08 10 00 00 00 00 00")  # segmented, unsized
+        toggle = (request[0] >> 4) & 1
+        return bytes([toggle << 4 | 0x0E]) + bytes(7)  # n=7: 0 bytes, c=0: more to come
+
+    client = sdo.SdoClient(exchange, 6, send=lambda node, data: sent.append(data.hex(" ")))
+    with pytest.raises(SdoProtocolError, match="segment"):
+        client.read_string(0x1008, 0)
+    assert len(calls) < 100 and sent == ["80 08 10 00 00 00 00 08"]

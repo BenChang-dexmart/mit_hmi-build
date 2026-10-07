@@ -3,6 +3,10 @@ every T("...") in the HMI has a row here."""
 
 TABLE: dict[str, tuple[str, str]] = {
     # multi-motor
+    "已按緊急停止，Node {n} 的 Net IO 沒有送出。": (
+        "已按紧急停止，Node {n} 的 Net IO 没有送出。",
+        "Emergency stop pressed: Node {n} Net IO not sent.",
+    ),
     "無法讀取輸入功能（沒有對應的參數檔），不能送出。": (
         "无法读取输入功能（没有对应的参数档），不能送出。",
         "Input functions unknown (no matching parameter file); sending is disabled.",

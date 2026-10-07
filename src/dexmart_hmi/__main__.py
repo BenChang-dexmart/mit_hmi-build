@@ -5,6 +5,35 @@ Options given here win over the settings saved by the last session; the others c
 import argparse
 import sys
 
+# Saved connection values are used only when they have the right type and a sane range (a hand-edited
+# settings.json must not crash the start-up, nor block the worker for 1e9 s on the first SDO).
+_TYPES = {"backend": str, "channel": str, "bitrate": int, "nodes": str, "current": int, "model": str}
+BITRATES = (1_000_000, 500_000, 250_000, 125_000)
+
+
+def merge_settings(defaults: dict, saved: dict, args: dict) -> dict:
+    """defaults, then the saved connection (validated), then the command line (already typed by argparse)."""
+    connection = saved.get("connection") if isinstance(saved, dict) else None
+    connection = dict(connection) if isinstance(connection, dict) else {}
+    if "nodes" not in connection and isinstance(connection.get("node"), int):  # saved before multi-motor
+        connection["nodes"] = str(connection["node"])
+    settings = dict(defaults)
+    for key, value in connection.items():
+        if key == "sdo_timeout":
+            if isinstance(value, (int, float)) and not isinstance(value, bool) and 0.05 <= value <= 10:
+                settings[key] = float(value)
+        elif key == "bitrate":
+            if value in BITRATES and not isinstance(value, bool):
+                settings[key] = value
+        elif (
+            key in _TYPES
+            and (value is None if key == "current" else False)
+            or (key in _TYPES and isinstance(value, _TYPES[key]) and not isinstance(value, bool))
+        ):
+            settings[key] = value
+    settings.update({k: v for k, v in args.items() if k in defaults and v is not None})
+    return settings
+
 
 def main(argv=None) -> int:
     default_backend = "gs_usb" if sys.platform == "win32" else "socketcan"
@@ -30,11 +59,7 @@ def main(argv=None) -> int:
     from .app import App
 
     saved = theme.load_settings()
-    connection = dict(saved.get("connection", {}))
-    if "nodes" not in connection and "node" in connection:  # settings saved before multi-motor
-        connection["nodes"] = str(connection["node"])
-    settings = {**defaults, **{k: v for k, v in connection.items() if k in defaults}}
-    settings.update({k: v for k, v in args.items() if k in defaults and v is not None})
+    settings = merge_settings(defaults, saved, args)
     if args["lang"]:
         theme.save_settings({**saved, "lang": args["lang"]})
     App(settings).mainloop()

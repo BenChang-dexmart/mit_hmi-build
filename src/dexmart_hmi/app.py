@@ -12,7 +12,18 @@ from dexmart.models import get_model
 
 from . import theme
 from .i18n import LANGS, T, lang, set_lang
-from .worker import CMD_DENY, FINE, FRAME_ERROR, LINK_ERROR, READY, REFUSED, TIME_OUT, Worker
+from .worker import (
+    CANCELLED,
+    CMD_DENY,
+    FINE,
+    FRAME_ERROR,
+    LINK_ERROR,
+    READY,
+    REFUSED,
+    TIME_OUT,
+    JobCancelled,
+    Worker,
+)
 
 APP_VERSION = "Dexmart HMI 0.2"
 
@@ -435,7 +446,7 @@ class App(tk.Tk):
         self.btn_disconnect.configure(state="normal" if connected else "disabled")
 
     def _set_status(self, status: str, exc):
-        if self.body is None:
+        if self.body is None or status == CANCELLED:  # a dropped job is not a link state
             return
         text, colour = status_text(status)
         if self.controller is None and status in (FINE, READY):
@@ -453,16 +464,18 @@ class App(tk.Tk):
             return None
         return self.motor
 
-    def run(self, fn, done=None, what: str = ""):
+    def run(self, fn, done=None, what: str = "", *, keep: bool = False):
         """Run fn() on the worker; errors pop up with `what` as title (status bar only while MIT runs)."""
 
         def error(exc):
+            if isinstance(exc, JobCancelled):
+                return  # dropped by the emergency stop: nothing for the operator to dismiss
             if self.mit.active():  # no modal box while MIT runs: it would hide the stop button
                 self._set_status(T("{what} 失敗", what=what or T("錯誤")), exc)
                 return
             messagebox.showerror(what or T("錯誤"), f"{type(exc).__name__}: {exc}")
 
-        self.worker.submit(fn, done, error)
+        self.worker.submit(fn, done, error, keep=keep)
 
     def confirm(self, title: str, text: str) -> bool:
         return messagebox.askyesno(title, text, icon="warning")
@@ -510,7 +523,8 @@ class App(tk.Tk):
             if isinstance(result, BaseException):
                 self._update_buttons()
                 self._set_status(READY, None)
-                messagebox.showerror(T("連線"), f"{type(result).__name__}: {result}")
+                if not isinstance(result, JobCancelled):
+                    messagebox.showerror(T("連線"), f"{type(result).__name__}: {result}")
                 return
             self.controller, online, current = result
             self.online = set(online)
@@ -583,7 +597,7 @@ class App(tk.Tk):
         self._update_buttons()
         self._refresh_axis_box()
         self.conn_text.configure(text="")
-        self.run(controller.close, lambda _r: self._set_status(READY, None), T("中斷連線"))
+        self.run(controller.close, lambda _r: self._set_status(READY, None), T("中斷連線"), keep=True)
 
     # ------------------------------------------------------------------ menu / toolbar actions
     def open_mit(self):
@@ -710,10 +724,7 @@ class App(tk.Tk):
         """FD to every motor right now on the Tk thread (disable() is lock-free), then the registered
         Multi-Drive / CiA 402 stops on a side thread so a slow SDO never delays an FD."""
         self.stop_gen += 1
-        self.worker.clear()  # dropped jobs never call back: reset the pending flags that wait for them
-        windows = [self.overview, *(w.page for w in self.axis_windows.values())]
-        for page in [w for w in windows if w is not None] + [self.pages["monitor"]]:
-            page._pending = False
+        self.worker.clear()  # dropped jobs get JobCancelled: their pending flags and buttons reset themselves
         controller = self.controller
         self.mit._enabling = False
         # FD first, to every motor: nothing below may delay or skip it

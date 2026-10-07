@@ -277,7 +277,7 @@ def test_free_landing_during_a_jog_is_resent(md_rig):
     m = motor.multidrive()
     m.prepare()
     m.set_speed_limit(100)
-    real = motor.send_rpdo
+    real = motor._send_rpdo  # the Multi-Drive object's private path (the public one keeps the gate)
 
     def send_rpdo(*a, **k):  # another thread's FREE lands after jog's checks, before its RPDO
         if not getattr(send_rpdo, "done", False):
@@ -285,7 +285,7 @@ def test_free_landing_during_a_jog_is_resent(md_rig):
             m.free()
         return real(*a, **k)
 
-    motor.send_rpdo = send_rpdo
+    motor._send_rpdo = send_rpdo
     m.jog(60, confirm=True)
     assert [v[(0x3051, 1)] for _, v in drive.rpdo_log[-3:]] == [5, 10, 5]  # FREE, JG, FREE again
 

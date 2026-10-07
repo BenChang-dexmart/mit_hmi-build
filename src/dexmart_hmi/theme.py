@@ -172,9 +172,10 @@ def _settings_path() -> Path:
 
 def load_settings() -> dict:
     try:
-        return json.loads(_settings_path().read_text(encoding="utf-8"))
+        data = json.loads(_settings_path().read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
+    return data if isinstance(data, dict) else {}  # a file of another shape must not stop the app
 
 
 def save_settings(values: dict) -> None:

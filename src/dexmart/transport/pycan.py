@@ -50,8 +50,9 @@ class PyCanTransport:
             or msg.is_remote_frame
             or msg.is_error_frame
             or getattr(msg, "is_rx", True) is False
+            or len(msg.data) > 8
         ):
-            return None  # the SDK speaks classic 11-bit data frames only; drop own echoes too
+            return None  # the SDK speaks classic 11-bit data frames only; drop own echoes and CAN FD too
         return Frame(msg.arbitration_id, bytes(msg.data))
 
     def close(self) -> None:

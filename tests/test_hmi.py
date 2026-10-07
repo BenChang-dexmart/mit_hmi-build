@@ -395,9 +395,50 @@ def test_file_window_refuses_to_write_after_an_axis_switch(multi, monkeypatch):
 def test_emergency_stop_unblocks_overview_polling(multi):
     multi.open_overview()
     ov = multi.overview
-    ov._pending = True  # a read that was still queued when the e-stop cleared the worker
+    multi.worker.submit(lambda: time.sleep(0.5))  # the overview's read queues behind this and gets dropped
+    ov._tick()
+    assert ov._pending
     multi.emergency_stop()
-    assert not ov._pending
+    _until(multi, lambda: not ov._pending)
+
+
+def test_emergency_stop_delivers_cancellations_to_queued_page_reads(multi, monkeypatch):
+    errors = []
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda *a, **k: errors.append(a))
+    params, diag = multi.pages["params"], multi.pages["diag"]
+    _until(multi, lambda: not params._pending and not diag._pending)
+    multi.worker.submit(lambda: time.sleep(0.5))
+    params.read_all()
+    diag.refresh()
+    assert params._pending and diag._pending
+    multi.emergency_stop()
+    _until(multi, lambda: not params._pending and not diag._pending)
+    assert errors == []  # a dropped job is not an error the operator has to dismiss
+
+
+def test_emergency_stop_during_connect_resets_the_connect_button(app, monkeypatch):
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda *a, **k: None)
+    app.worker.submit(lambda: time.sleep(0.5))
+    app.connect()
+    assert app._connecting
+    app.emergency_stop()
+    _until(app, lambda: not app._connecting)
+    assert str(app.btn_connect.cget("state")) == "normal" and app.controller is None
+
+
+def test_disconnect_close_survives_an_emergency_stop(multi):
+    controller = multi.controller
+    multi.worker.submit(lambda: time.sleep(0.5))
+    multi.disconnect()
+    multi.emergency_stop()  # Esc right after Disconnect: the close job must not be dropped
+    _until(multi, lambda: controller.transport.closed)
+
+
+def test_dynamic_confirmation_is_asked_again_on_another_axis(multi):
+    monitor = multi.pages["monitor"]
+    monitor._dynamic_ok = True  # confirmed on node 6
+    multi.select_axis(7)
+    assert not monitor._dynamic_ok  # node 7's RAM 09-17 is not written without asking
 
 
 def test_overview_marks_a_node_offline_when_it_stops_answering(multi):
@@ -502,3 +543,91 @@ def test_net_io_without_a_parameter_file_refuses_to_send(app, monkeypatch):
     assert page.visible_bits == [] and "NC" not in page.note.cget("text")
     page.write()
     assert warned
+
+
+def test_settings_file_of_the_wrong_shape_is_ignored(tmp_path, monkeypatch):
+    from dexmart_hmi import theme
+    from dexmart_hmi.__main__ import merge_settings
+    from dexmart_hmi.i18n import lang, set_lang
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    path = theme._settings_path()
+    path.parent.mkdir(parents=True)
+    path.write_text("[]", encoding="utf-8")
+    assert theme.load_settings() == {}
+    defaults = {
+        "backend": "socketcan",
+        "channel": "can0",
+        "bitrate": 1_000_000,
+        "nodes": "6",
+        "current": None,
+        "model": "PJI106",
+        "sdo_timeout": 1.0,
+    }
+    assert merge_settings(defaults, {"connection": 5}, {}) == defaults
+    merged = merge_settings(
+        defaults,
+        {
+            "connection": {
+                "node": 7,
+                "sdo_timeout": 1e9,
+                "bitrate": "fast",
+                "channel": ["x"],
+                "model": "PJI78",
+            }
+        },
+        {},
+    )
+    assert merged["nodes"] == "7" and merged["sdo_timeout"] == 1.0 and merged["bitrate"] == 1_000_000
+    assert merged["channel"] == "can0" and merged["model"] == "PJI78"
+    set_lang(["en"])
+    assert lang() == "zh_TW"
+    set_lang("en")
+    assert lang() == "en"
+    set_lang("zh_TW")
+
+
+def test_pycan_transport_drops_frames_longer_than_8_bytes():
+    can = pytest.importorskip("can")
+    from dexmart.transport.pycan import PyCanTransport
+
+    long = can.Message(arbitration_id=0x586, data=bytes(12), is_extended_id=False, is_fd=True)
+    good = can.Message(arbitration_id=0x586, data=b"\x4b\x41\x60\x00\x40\x02\x00\x00", is_extended_id=False)
+    t = PyCanTransport(bus=FakeBus([long, good]))
+    assert t.recv(0.1) is None and t.recv(0.1) == Frame(0x586, bytes(good.data))
+
+
+def test_emergency_stop_cancels_a_net_io_write_already_running(multi, monkeypatch):
+    import dexmart_hmi.pages as pages_mod
+
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda *a, **k: None)
+    monkeypatch.setattr("tkinter.messagebox.showwarning", lambda *a, **k: None)
+    monkeypatch.setattr(multi, "confirm", lambda *a: True)
+    page, drive = _net_io(multi, {(9, 1): 1})  # X0 = FWD
+    import threading
+
+    real = pages_mod._net_io_params
+    started = threading.Event()
+
+    def slow(m):
+        started.set()
+        time.sleep(0.4)  # the e-stop lands while the pre-write re-read is running
+        return real(m)
+
+    monkeypatch.setattr(pages_mod, "_net_io_params", slow)
+    page.x_vars[0].set(True)
+    page.write()
+    _until(multi, started.is_set)
+    multi.emergency_stop()
+    _pump(multi, 1.0)
+    assert drive.od[(0x3014, 0)] == 0  # the run command was not written after the stop
+
+
+def test_mit_streamer_rejects_rates_outside_20_to_500():
+    from dexmart.errors import ConfigError
+
+    for bad in (0, -5, 19, 501, 100000):
+        with pytest.raises(ConfigError):
+            worker.MitStreamer(SimpleNamespace(send_mit=lambda *a: None), rate_hz=bad)
+    assert worker.MitStreamer(SimpleNamespace(send_mit=lambda *a: None), rate_hz=500)._period == 0.002

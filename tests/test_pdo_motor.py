@@ -299,3 +299,17 @@ def test_rpdo_after_stop_and_enable_sends_no_extra_stop(rig):
     before = len(controller.transport.sent)
     motor.send_rpdo(2, [0x0F], confirm=True)
     assert [f.can_id for f in controller.transport.sent[before:]] == [0x306]  # the RPDO only
+
+
+def test_send_rpdo_with_expect_mapping_still_refuses_multidrive_commands(rig):
+    """expect_mapping is a public kwarg: it must not bypass the Multi-Drive gate (review 2026-10-07)."""
+    from dexmart.errors import SafetyError
+    from dexmart.multidrive import MULTI_DRIVE_MAPPING
+
+    controller, motor, drive = rig
+    motor.read_pdo("rpdo", 1)
+    with pytest.raises(TypeError):  # the mapping check is private to the Multi-Drive object now
+        motor.send_rpdo(1, [10, 0, 3000], confirm=True, expect_mapping=MULTI_DRIVE_MAPPING)
+    with pytest.raises(SafetyError, match="Multi-Drive"):
+        motor._send_rpdo(1, [10, 0, 3000], confirm=True, signed=None, expect_mapping=MULTI_DRIVE_MAPPING)
+    assert not motor.enable_attempted and drive.od.get((0x3051, 3), 0) == 0

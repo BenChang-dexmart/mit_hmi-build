@@ -11,7 +11,7 @@ _lang = "zh_TW"
 
 def set_lang(lang: str) -> None:
     global _lang
-    _lang = lang if lang in LANGS else "zh_TW"
+    _lang = lang if isinstance(lang, str) and lang in LANGS else "zh_TW"
 
 
 def lang() -> str:

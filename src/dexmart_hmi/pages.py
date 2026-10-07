@@ -6,7 +6,7 @@ import tkinter as tk
 from datetime import datetime
 from tkinter import filedialog, messagebox, ttk
 
-from dexmart.errors import ConfigError, SdoTimeoutError
+from dexmart.errors import ConfigError, SafetyError, SdoTimeoutError
 from dexmart.snapshot import Snapshot, load_pelb, save_pelb
 
 from . import theme
@@ -603,6 +603,7 @@ class MonitorPage(Page):
 
     def on_connected(self, motor):
         super().on_connected(motor)
+        self._dynamic_ok = False  # Dynamic writes RAM 09-17: ask again for every axis
         pages = sorted(p for p in (motor.driver.dynamic if motor.driver else {}) if p <= 3)
         self.page_box.configure(values=[f"Page{p}" for p in pages])
         self.kind.set("monitor")
@@ -1287,7 +1288,7 @@ class MitPage(ToolPage):
             return
         self.stop_stream()
         _pos, _vel, kp, kd, tau = self._target()
-        streamer = self.streamer = MitStreamer(m, self.rate.get())
+        streamer = self.streamer = MitStreamer(m, self._rate())
         gen = self.app.stop_gen
         self._enabling = True
 
@@ -1347,6 +1348,16 @@ class MitPage(ToolPage):
         ):
             self.app.run(lambda: m.set_zero(confirm=True), None, "Set Zero")
 
+    def _rate(self) -> int:
+        """The Hz spinbox clamped to MitStreamer.RATE_RANGE (typed text is not limited by the spinbox)."""
+        try:
+            rate = int(self.rate.get())
+        except (tk.TclError, ValueError):
+            rate = 200
+        rate = int(min(MitStreamer.RATE_RANGE[1], max(MitStreamer.RATE_RANGE[0], rate)))
+        self.rate.set(rate)
+        return rate
+
     def send_once(self):
         m = self.app.require_motor()
         if m:
@@ -1364,7 +1375,7 @@ class MitPage(ToolPage):
         if m.limits is None:
             messagebox.showwarning("MIT", T("請先 Prepare 或 Enable"))
             return
-        self.streamer = MitStreamer(m, self.rate.get())
+        self.streamer = MitStreamer(m, self._rate())
         self.streamer.set_target(*self._target())
         self.streamer.start()
         self.stream_btn.configure(text=T("停止連續送出"))
@@ -1567,7 +1578,7 @@ class NetIoPage(ToolPage):
 
     def _send(self, m, x: int):
         """Write X only if 09-01..16 still match what the window shows (no stale labels)."""
-        snapshot = self._snapshot
+        snapshot, gen = self._snapshot, self.app.stop_gen
 
         def send():
             if _net_io_params(m) != snapshot:
@@ -1577,6 +1588,8 @@ class NetIoPage(ToolPage):
                         n=m.node,
                     )
                 )
+            if self.app.stop_gen != gen:  # an e-stop landed while this job was running: never write after it
+                raise SafetyError(T("已按緊急停止，Node {n} 的 Net IO 沒有送出。", n=m.node))
             m.write_net_io(x, confirm=True)
 
         self.app.run(send, lambda _r: self.refresh(), T("寫入 Net IO"))

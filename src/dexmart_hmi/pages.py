@@ -11,7 +11,7 @@ from dexmart.snapshot import Snapshot, load_pelb, save_pelb
 
 from . import theme
 from .i18n import T
-from .worker import MitStreamer
+from .worker import JobCancelled, MitStreamer
 
 _PID = re.compile(r"\d\d-\d\d")
 
@@ -1315,6 +1315,8 @@ class MitPage(ToolPage):
 
         def done(pos):
             self._enabling = False
+            if isinstance(pos, JobCancelled):
+                return  # dropped by the e-stop, which already sent FD and stopped the streamer
             if isinstance(pos, BaseException):
                 streamer.stop()
                 m.disable()

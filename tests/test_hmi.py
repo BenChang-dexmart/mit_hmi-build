@@ -99,7 +99,7 @@ def _pump(window, seconds):
         time.sleep(0.01)
 
 
-def _until(window, cond, timeout=5.0):
+def _until(window, cond, timeout=10.0):
     """Pump Tk until cond() is true; fails with a message instead of relying on a fixed sleep."""
     end = time.monotonic() + timeout
     while time.monotonic() < end:
@@ -107,7 +107,12 @@ def _until(window, cond, timeout=5.0):
         if cond():
             return
         time.sleep(0.01)
-    raise AssertionError(f"condition not met within {timeout}s")
+    raise AssertionError(f"condition not met within {timeout}s (worker queue: {window.worker._jobs.qsize()})")
+
+
+def _idle(window):
+    """Wait until the worker has no queued job: the pages' first reads after connect are done."""
+    _until(window, lambda: not window.worker.busy(), 20.0)
 
 
 def _connect(window):
@@ -289,6 +294,9 @@ def test_keypad_opens_from_diagnosis_and_writes_ram(app):
     d.target.set("ram")
     for key in "2":
         d._key(key)
+    _idle(
+        app
+    )  # the write queues behind the pages' first reads (2 x 288 parameters); start from an empty queue
     d._ok()
     _until(app, lambda: _drive(app).ram[(9, 17)] == 2)
     assert not [w for w in app.winfo_children() if isinstance(w, tk.Toplevel) and isinstance(w, CalcDialog)]

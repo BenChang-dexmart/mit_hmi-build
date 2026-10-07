@@ -1,0 +1,13 @@
+Copyright (c) 2026 Dexmart Co., Ltd. All rights reserved.
+
+This software (the "dexmart" SDK, the "Dexmart HMI" application, their data
+files, documentation and build scripts) is proprietary to Dexmart Co., Ltd.
+and is provided for internal use only.
+
+No part of it may be copied, modified, distributed, published or disclosed
+outside Dexmart Co., Ltd., in source or binary form, without prior written
+permission from Dexmart Co., Ltd.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND. It controls
+motors that can move and hold torque; the user is responsible for the safety
+of the machine it is connected to.

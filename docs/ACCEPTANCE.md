@@ -194,7 +194,31 @@ SDK 的 MIT 看門狗預設 0.1 秒（2026-10-05 加入）：手動逐行執行 
   - 斷電／上電過程 can1 進過一次 ERROR-PASSIVE（error-pass 計數 1），down／up 後恢復 ERROR-ACTIVE。
   - 未測：運轉（`send_mit_many`、多軸急停）——連桿相連，操作員決定不轉。
 - 多馬達（2026-10-07 實作，mock 驗證）：兩顆不同 Node ID 同時連線、總覽、單軸視窗、急停全部 FD；`send_mit_many` 2 顆 × 200 Hz 的掉幀與延遲；一顆斷電時其他顆的監控延遲；匯流排實際負載與估算（每幀 125 bit）比較；出廠 Node ID 是否都是 6；驅動器是否接受大於 32 的 Node ID。需要第二顆馬達（2026-10-07 掃描 node 1～15 只有 node 6 回應）。
+- FD 是否能停住 Net IO X（3014h）啟動的 FWD／REV／SERVO-ON（模式 0／1／2）：急停與 close 都只送 FD。
 - Net IO 視窗（2026-10-07 簡化，mock 驗證）：3014h 是否依 09-16 反向（HMI 遇到反向設定直接拒送）；ALM-RST／EBRAKE/ALM-RST 在 FWD 已開啟時解除 alarm 會不會恢復運轉；FREE、EBRAKE 是否放掉保持力；取消 STOP／STOP-MODE／CW-LIMIT／CCW-LIMIT 時若 FWD／REV 仍開啟會不會開始轉。HMI 只把 FWD、REV、SERVO-ON、HOME 和說明裡沒列的代碼標紅。
+- 零增益時回饋 tau 有約 +0.3 Nm 的量測偏移（停用時也有）：確定是量測偏移，來源 UNKNOWN（原記於 STATUS.md）。
+- PJI78、PJI57 的韌體字串未登記（`models.json` 空清單＝只能讀）；PJI57 CAN 版精確型號未知。
+- vcan 測試只在 2026-10-05 跑過一次（主機 vcan0，1 passed）；之後的修改沒有再跑 vcan。
+- OMJ1／OMS1 驅動器自己的 Max／Min 表未讀過（只有 OMS2 讀過）。
+- A_HMI 能否開啟 SDK 產生的 PELB：未試。
+
+## 已知限制（1.0.0）
+
+不修、等上機或下一版才處理的行為（來源：2026-10-05 全面審查的 🟢 與「已知限制」、各子專案 ledger 核對後仍開放的項目、1.0.0 最終審查）：
+
+- quick stop 重送依賴 605Ah：若實機 605Ah 為 5～8，驅動器停在 quick_stop_active 並保持激磁，之後再收到 0x0F 會經 transition 16 重新 enable。605Ah 量到 5～8 時，halt／disable operation 的重送要改成 disable voltage。（PJI106 實機 605Ah = 2，不成立；其他型號未讀。）
+- 同步型 RPDO：SDK 不檢查 RPDO transmission type，`Controller.send_sync` 也不檢查停機紀錄；同步型 RPDO 在下一個 SYNC 才生效，會晚於停機重送。（PJI106 預設 RPDO1～4 都是 FEh 非同步，預設設定下不成立。）
+- Multi-Drive 停機計數：計數在送出停機幀之前增加，兩個停機同時執行時 `+1` 不是原子操作；依 §15，FREE／ISTOP／SVOFF／BRAKE 都不會激磁，實機行為 UNKNOWN。
+- Net IO 視窗不支援 09-16 反向邏輯（遇到就拒送）；Y 輸出（301Eh）各位元功能手冊未列，HMI 不顯示。
+- HMI 的 SDO 全部在同一條工作執行緒依序執行：離線的 node 每次重試要等滿 `sdo_timeout`（預設 1 s），這段期間其他視窗的更新會延後。
+- 轉接器進入 ERROR-PASSIVE（例如拔插馬達電源）後，HMI 不會自動復原介面，要 `ip link set canX down && up`。
+- `PdoMapping.pack(values, signed=None)` 與沒傳 `signed` 的 `send_rpdo` 接受有號與無號範圍的聯集（i16 欄位可寫 40000，會以 -25536 送出）；只有 Multi-Drive 路徑傳入 `SIGNED` 做嚴格檢查（ledger C 核對，2026-10-07 仍開放）。
+- 經 `send_rpdo` 送出的 CiA 402 欄位（60FFh、6071h、607Ah）沒有速度或力矩上限；上限只套用在 `set_velocity`、`set_torque`（README 已註明）。
+- mock：dynamic 選頁（寫 09-17）立即生效，實機切換時機 UNKNOWN；沒有 TPDO event timer（與 bench 驅動器一致，TPDO 只在 SYNC 或 RPDO echo 時送出）。mock 在 NMT Stopped 下回應 MIT，與 2026-10-06 實機一致（SDO 不回的部分 mock 未模擬）。
+- `bench_operator.py` 的 `_disabled_after`／`_cia_disabled_after`：停止指令本身丟例外時不會記錄 `state_after`／`status_after_disable`（JSON 仍寫出，例外文字在 `result`）。
+- 1.0.0 最終審查（2026-10-07，三個 reviewer，mock）已修：SDO 分段上傳遇到空段無限迴圈、設定檔型別錯誤讓程式起不來、python-can 收到超過 8 byte 的 frame 會結束 RX、急停時正在執行中的 Net IO 寫入仍會送出、`send_rpdo` 的 `expect_mapping` 可繞過 Multi-Drive 檢查、MIT 頻率欄位未限制、急停丟掉排隊工作後參數／診斷頁與連線按鈕卡住、Disconnect 的 close 被急停丟掉、Dynamic 確認只問一次。未修（🟢）：`toggle_logger` 開檔失敗只記到 `report_callback_exception`（exe 看不到）；`test_language_switch_with_a_monitor_read_in_flight_keeps_the_worker_alive` 沒有真的讓舊回呼丟例外。
+- 急停、中斷連線、`Controller.close()` 只送 FD，不會清 3014h（Net IO X）：FD 能否停住 Net IO 的 FWD／REV／SERVO-ON 運轉 UNKNOWN（實機只量過 FD 停不住 Multi-Drive JG）；README 寫「請直接切斷電源」。
+- 2026-10-05 之前各子專案 ledger 的 25 條「minor (deferred)」已於 2026-10-07 逐條對程式核對：其餘 31 項（含子項）已修正，證據為程式位置（mock 驗證）。
 
 ## 已知文件疑點
 

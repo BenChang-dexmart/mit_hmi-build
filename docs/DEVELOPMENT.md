@@ -1,0 +1,66 @@
+# 開發說明
+
+給要修改、測試或發布 `dexmart` SDK 與 Dexmart HMI 的工程師。使用方式見 [README.md](../README.md)，實機驗證結果與未解決事項見 [ACCEPTANCE.md](ACCEPTANCE.md)，進度見 [STATUS.md](STATUS.md)。
+
+## 架構
+
+```
+Controller → Motor → mit.py / sdo.py → Session → Transport
+dexmart_hmi (tkinter) → Worker 執行緒 → Controller
+```
+
+- `session.py`：持有 transport 與唯一的 RX 執行緒。`0x580+node` 的回覆交給正在進行的那一筆 SDO，其他 ID 交給訂閱的 handler（MIT 回饋 `0x10+motor_id`、EMCY、心跳、TPDO）。RX 失敗會喚醒等待中的呼叫並丟 `TransportError`，之後只剩 `send_best_effort`（送 FD）可用。
+- `mit.py`、`sdo.py`、`pdo.py`：純編解碼，沒有狀態。
+- `motor.py`：所有安全規則都在這裡：韌體要在 `models.json` 的 `verified_firmware` 才能寫入與控制；控制前要 `prepare()`（確認 RAM 01-11 = 6，讀 07-23～25 的範圍）；寫參數依參數檔 Max／Min 檢查並讀回；EEP、set zero、Alarm Reset、Configure 要 `confirm=True`；寫入結果未知（非 SDO abort）就封鎖後續寫入；tau 前饋超過峰值拒絕；編碼成 `FF×7` 前綴的 MIT 值拒絕。`_op_lock` 串行化 prepare／write／enable／set_zero／send_mit；`disable()` 不加鎖。MIT 合法 ID 只有 0x01～0x0F、0x21～0x2F、0x41～0x4F、0x61～0x6F；其他 node（1～127）只能做 SDO，`disable()` 不送任何 frame（FD 的 ID 會撞到別顆的回饋 ID）。
+- MIT 看門狗（預設 0.1 s）：`enable()` 之後沒有 `send_mit` 就由背景執行緒送 FD，之後 `send_mit` 被拒絕直到 `enable()` 或送出 `disable()`。這是 SDK 唯一在背景送的 frame。
+- `controller.py`：多顆馬達共用一個 Session。`send_mit_many`／`wait_states` 批次 MIT，`disable_all()` 對每顆送 FD 再跑已註冊的停止指令，`close()` 先 `stop_control()` 再逐顆 FD、frame 停止、SDO 停止。NMT 命令要 `confirm=True`。
+- `multidrive.py`（§15 經 RPDO）、`cia402.py`（§17 經 SDO）：停止類指令不經任何閘門；運轉指令要 `confirm=True` 與 `prepare()`；速度上限由呼叫端設定（沒有預設）。
+- `driverlist.py`、`catalog.py`：解析隨附的 A_HMI 參數檔（`src/dexmart/data/driverlist/*.mdi2|ddi2`），依韌體字串選檔，Modbus 位址對應到 `0x3000+group`／`0x303C+group`，sub-index 為 item。`catalog.py` 把 `params.json` 的補充（MIT 參數、01-11 的 6 = MIT_Mode、09-19 的 1～15 限制）合併進去。
+- `transport/`：`socketcan.py`（Linux）、`pycan.py`（python-can，Windows gs_usb）、`mock.py`（`MockDrive`、`MockTransport`，一次性故障注入 `drive.inject`）。
+- `dexmart_hmi/`：`app.py` 主視窗與連線（多顆 node、目前軸、急停對全部送 FD）、`pages.py` 各頁與視窗（參數、監視、診斷、MIT、Net IO、多軸總覽、單軸監視）、`worker.py` 單一工作執行緒（所有 SDK 呼叫都在這裡，依序執行）與 `MitStreamer`、`strings.py` 三語字串表、`theme.py` 版面與設定檔。
+
+資料而非程式：`src/dexmart/data/models.json`（型錄值、`device_names`、`verified_firmware`；空清單＝只能讀）、`params.json`（補充參數、可寫白名單）、`data/driverlist/`（A_HMI 原始參數檔，不改內容）。
+
+協定依據：`tech file/parsed/*.md`（CANopen 說明 v8、OMX MIT Mode v7、PJI 型錄；不在 git）與 `bench_evidence/` 的實機紀錄。文件與實機不一致的地方列在 `ACCEPTANCE.md`「已知文件疑點」。不確定的驅動器行為一律標 UNKNOWN，不猜。
+
+## 測試
+
+```bash
+bash scripts/check.sh                                  # ruff check + format check + pytest（全部 mock，約 5 分鐘）
+bash scripts/check.sh tests/test_motor.py::test_name   # 單一測試
+bash scripts/check-vcan.sh                             # 真實 SocketCAN 路徑，在 vcan0 上
+.venv/bin/ruff format src tests scripts                # 先格式化再跑 check.sh
+```
+
+- 一律經 `.venv/bin`，並用 `env -u PYTHONPATH` 與 `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1`（腳本已包含）：本機的 ROS 環境會干擾 pytest。測試直接從 `src/` 匯入（pytest `pythonpath`），不需安裝。
+- `check-vcan.sh` 優先用獨立的 user／network namespace；本機 `kernel.apparmor_restrict_unprivileged_userns=1` 擋 `unshare`，就改用主機上已建好的 `vcan0`（`sudo modprobe vcan; sudo ip link add vcan0 type vcan; sudo ip link set vcan0 up`，用完刪掉）。兩者都不行時結束碼 2：記錄為「vcan 未跑」。
+- HMI 測試（`tests/test_hmi.py`）會開真的 Tk 視窗（隱藏），沒有顯示器會 skip。等待一律用 `_until(window, cond, timeout)`，不要用固定秒數：機器忙時固定等待會讓測試偶發失敗（2026-10-07）。
+- mock 的行為以 2026-10-05～07 的實機為準（見 `transport/mock.py` docstring）；mock 或 vcan 通過**不是**實機驗證。
+
+## 實機 bench
+
+- 分工：Claude（或任何自動流程）只做讀取與監聽：SDO 讀取、`candump`、`bench_readonly.py`、`hmi_readonly_check.py`、設定 CAN 介面。會讓馬達運轉或出力的動作（enable、MIT 命令、set zero、參數寫入、Net IO、CiA 402／Multi-Drive 運轉、NMT）只由操作員在自己的終端機執行。
+- 介面：`sudo ip link set can0 type can bitrate 1000000 && sudo ip link set can0 up`。拔插馬達電源時轉接器可能進入 `ERROR-PASSIVE`（2026-10-07 兩次），`ip link set can0 down && up` 復原。
+- 全程錄封包：`candump -td -L can0 > bench_evidence/$(date +%Y%m%d-%H%M%S)-candump.log`。
+- 唯讀：`env -u PYTHONPATH .venv/bin/python scripts/bench_readonly.py --channel can0 --node 6 --model PJI106`（身分、五組參數、監控、履歷、診斷、Net IO；另存 `current.PELB`）；HMI 唯讀：`scripts/hmi_readonly_check.py --channel can0 --node 6`。
+- 操作員步驟：`scripts/bench_operator.py <step>`，每步印出即將送出的內容、輸入 `YES` 才送，結果存成 JSON。`--mock --yes` 只能在 mock 上預演（沒有 `--mock` 時 `--yes` 被拒）。`watchdog-trip` 的 `--trip-watchdog` 預設 0.1 s（SDK 預設），mock 預演用 0.5 s。
+- 證據全部放 `bench_evidence/`（JSON、candump、PELB），結果與 UNKNOWN 更新到 `ACCEPTANCE.md`；報告時分清「實機」「mock」「未驗證」。
+- 寫新的 bench 或檢查腳本時，變數與檔名避免用 `motion`／`MOTION`：本機的 CAN guard 會把它當成操作員專屬動作擋下。
+
+## 發布流程（1.0.0 起）
+
+1. 版本：`pyproject.toml` 的 `version`、`src/dexmart/__init__.py` 的 `__version__`（HMI 的版本字串由它產生）。`tests/test_params_models.py::test_versions_agree` 會檢查一致。
+2. Windows 相依套件鎖定（`requirements-windows.txt`、`requirements-build-windows.txt`，含 CPython 3.11／3.12／3.13 的 win_amd64 wheel 雜湊）。重產：
+   ```bash
+   for py in 3.11 3.12 3.13; do
+     .venv/bin/pip download -d /tmp/wheels/$py --platform win_amd64 --python-version $py --only-binary=:all: \
+       python-can==4.6.1 gs_usb==0.3.1 pyusb==1.3.1 libusb==1.0.30 pyinstaller==6.22.3
+     .venv/bin/pip download --no-deps -d /tmp/wheels/$py --platform win_amd64 --python-version $py \
+       --only-binary=:all: pefile pywin32-ctypes colorama   # Windows-only 相依：在 Linux 解析時 marker 不成立，要明列
+   done
+   .venv/bin/pip hash /tmp/wheels/*/*.whl      # 同一套件的三個雜湊都列在同一行（執行用與建置用分兩個檔）
+   .venv/bin/pip-audit -r requirements-windows.txt -r requirements-build-windows.txt --disable-pip
+   ```
+3. 發布 zip：`.gitattributes` 的 `export-ignore` 決定不進 zip 的路徑（tests、bench_evidence、開發文件、CLAUDE.md、bench 腳本）。`git archive --format=zip --prefix=dexmart-hmi-<ver>/ -o dist/dexmart-hmi-<ver>.zip v<ver>`，再 `sha256sum` 寫進 `dist/SHA256SUMS.txt`。
+4. Windows exe：`packaging/dexmart_hmi.spec` 兩平台共用。Windows 上執行 `scripts\build_windows_exe.bat`，對 py launcher 找得到的 3.11／3.12／3.13 各建一個 `dist\DexmartHMI-pyNNN.exe` 並印 SHA256。Linux 上 `scripts/build_linux_smoke.sh` 用同一 spec 建一份，只證明打包設定（資料檔、hidden import）正確，不代表 Windows 可用。
+5. tag：`git tag -a v<ver> -m "..."`；push 與否由專案負責人決定。

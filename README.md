@@ -1,6 +1,24 @@
-# dexmart：Dexmart 馬達 SDK
+# Dexmart HMI 與 dexmart SDK
 
-純 Python（只用標準函式庫）的 Dexmart 關節模組 SDK，提供 OMX MIT 控制與 CANopen SDO 參數讀寫。支援 PJI57（CAN 版）、PJI78、PJI106。需要 Python 3.11 以上與 Linux SocketCAN。
+Dexmart 關節模組（PJI106、PJI78、PJI57 CAN 版）的控制軟體，公司內部使用：
+
+- **dexmart SDK**：純 Python（只用標準函式庫），OMX MIT 控制與 CANopen（SDO 參數、PDO、NMT、EMCY、Multi-Drive、CiA 402），多顆馬達共用一條匯流排。
+- **Dexmart HMI**：tkinter 視窗程式，功能對照 A_HMI（參數、監視、診斷、參數檔），另加 MIT 控制、Net IO、多軸總覽。
+
+驗證狀態：只有 PJI106（韌體 `OMS2MD1V100b 2026070210T11`）在實機驗證過，可以寫入與控制；PJI78、PJI57 的韌體字串還沒登記，只能讀取。Windows 沒有在實機跑過。各項目的實機／mock／未驗證狀態見 [CHANGELOG.md](CHANGELOG.md) 與 [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md)。
+
+## 安裝與啟動
+
+需要 Python 3.11 以上。SDK 不需安裝任何套件；從 zip 解壓後把 `src/` 放進 `PYTHONPATH` 即可（啟動腳本已處理）。
+
+| 平台 | 啟動 HMI | 轉接器 |
+|---|---|---|
+| Linux | `scripts/hmi_linux.sh`（可加 `--channel can1 --nodes 10-12`） | SocketCAN，介面要先 `sudo ip link set can0 type can bitrate 1000000 && sudo ip link set can0 up` |
+| Windows（有 Python） | `scripts\hmi_windows.bat`，第一次先 `py -m pip install --require-hashes -r requirements-windows.txt` | gs_usb（InnoMaker／candleLight），經 python-can；要用 Zadig 把裝置綁成 WinUSB 驅動 |
+| Windows（沒有 Python） | `DexmartHMI-py311.exe`／`-py312.exe`／`-py313.exe`（三個功能相同，依建置用的 Python 版本命名） | 同上；**未在實機驗證** |
+| 任何平台 | `python -m dexmart_hmi --backend mock` | 模擬，不需硬體 |
+
+SDK 的用法從下面「快速開始」開始；HMI 操作見「視窗程式」。
 
 ## 快速開始（模擬，不需硬體）
 
@@ -96,13 +114,7 @@ with Controller.socketcan("can0") as bus:
 
 ## 視窗程式（Dexmart HMI）
 
-單顆馬達的 tkinter 視窗，功能對照 A_HMI（手冊 UM-01-S0281，多軸功能除外），另加 MIT 控制頁。
-
-| 平台 | 啟動 | 轉接器 |
-|---|---|---|
-| Linux | `scripts/hmi_linux.sh`（可加 `--channel can1 --node 6`） | SocketCAN，介面要先 `ip link set can0 up` |
-| Windows | `scripts\hmi_windows.bat`，第一次先 `py -m pip install -r requirements-windows.txt` | gs_usb（InnoMaker／candleLight），經 python-can；要用 Zadig 綁 WinUSB 驅動 |
-| 任何平台 | `python -m dexmart_hmi --backend mock` | 模擬，不需硬體 |
+tkinter 視窗，功能對照 A_HMI（手冊 UM-01-S0281；A_HMI 的多軸功能除外，改以本程式的多軸總覽取代），另加 MIT 控制頁。啟動方式見「安裝與啟動」。
 
 - 版面照 A_HMI V3.00：上方選單列（檔案：開啟檔案、參數另存為、離開／檢視：驅動器資料／工具：MIT 控制、Net IO、清除歷史紀錄、Reset Drive／進階：進階設定／語言／幫助），右側直排快速工具列（只有圖示：✔ 連線、✖ 中斷、IO、▦ 多軸總覽、⚙ 連線設定，下方 C＝Configure、R＝Alarm Reset、■＝緊急停止，Esc 也有效），左下角連線狀態（連接埠未開啟／連線正常／連線逾時／資料錯誤／指令拒絕）。
 - 參數頁：依群組分段（Motor、General…），欄位 位址／ID／參數／數值（EEP）／預設值／最大值／最小值／Ram；連線後自動讀取，顯示這頁時每 2 秒重讀 RAM／EEP。雙擊開小算盤：選「數值」寫 EEP、「Ram」寫 RAM；生效方式 C 的參數寫完要按 C。
@@ -112,8 +124,8 @@ with Controller.socketcan("can0") as bus:
 - 工具 → MIT 控制：獨立視窗；Enable 後立刻以 200 Hz 連續送出（目標先設成目前位置），關閉視窗會停止並送 FD。工具列 IO：Net IO 視窗，只列有指定功能（09-01～09-15 非 0）的輸入，勾選後按「送出訊號」；會讓馬達運轉的功能是紅字；09-16 設成反向邏輯或沒有參數檔時不能送出；送出前會重讀 09-01～09-16，被改過就不送。
 - 語言（選單「語言 (Language)」）：中文(繁)／中文(简)／English，切換時連線不中斷（MIT 執行中不能切）。參數、監視、診斷的名稱與說明來自參數檔，只有繁中版，所以維持繁中（與 A_HMI 相同）。語言與連線設定存在 `~/.config/dexmart_hmi/settings.json`（Windows：`%APPDATA%\dexmart_hmi\`）。
 - `hmi_linux.sh` 預設關掉輸入法（`XMODIFIERS=@im=none`）：Tk 經 ibus 時開啟與切換語言要 20 秒以上，關掉約 0.5 秒（本機實測）；要打中文就用 `HMI_IME=1 scripts/hmi_linux.sh`。
-- 多軸：連線設定的 Node IDs 可填 `6` 或 `1-4,6`，「掃描 1～15」找出有回應的 node（只在未連線時可用）。沒回應的 node 標「離線」，總覽每 10 秒重試。上方「目前軸」切換參數、監視、診斷、MIT、Net IO 針對的馬達（MIT 執行中不能切）。「檢視 → 多軸總覽」（工具列 ▦）開獨立視窗，每顆一列、只讀，每 0.5 秒輪流讀一顆；雙擊開該顆的單軸監視視窗（可同時開多個，不含 Dynamic）。所有 SDO 依序執行：開越多視窗，每個更新越慢（約 視窗數 × 單次讀取時間，實際數字待上機量）。急停（■、Esc）對全部馬達送 FD。型號設定套用到所有 node。多軸只在 mock 上測過。
-- 驗證狀態：Linux mock 上自動測試過（`tests/test_hmi.py`）。實機（Linux SocketCAN，PJI106 node 6，2026-10-06）只跑過唯讀檢查 `scripts/hmi_readonly_check.py`：連線、參數 288 列、監視、診斷、三種語言切換、中斷（證據 `bench_evidence/20261006-hmi-readonly-node6.json`）。HMI 的 MIT 控制、寫入與多軸都沒在實機跑過；Windows 沒跑過，libusb／WinUSB 設定方式 UNKNOWN。
+- 多軸：連線設定的 Node IDs 可填 `6` 或 `1-4,6`，「掃描 1～15」找出有回應的 node（只在未連線時可用）。沒回應的 node 標「離線」，總覽每 10 秒重試。上方「目前軸」切換參數、監視、診斷、MIT、Net IO 針對的馬達（MIT 執行中不能切）。「檢視 → 多軸總覽」（工具列 ▦）開獨立視窗，每顆一列、只讀，每 0.5 秒輪流讀一顆；雙擊開該顆的單軸監視視窗（可同時開多個，不含 Dynamic）。所有 SDO 依序執行：開越多視窗，每個更新越慢（約 視窗數 × 單次讀取時間，實際數字待上機量）。急停（■、Esc）對全部馬達送 FD。型號設定套用到所有 node。多軸的連線、總覽、單軸視窗、切換軸、斷線偵測在實機（can1，PJI106 node 10～12，2026-10-07，唯讀）驗證過；多軸同時運轉與多軸急停只在 mock 上測過。
+- 驗證狀態：Linux mock 上自動測試過（`tests/test_hmi.py`）。實機（Linux SocketCAN，PJI106）只跑過唯讀檢查：單顆 node 6（2026-10-06，`scripts/hmi_readonly_check.py`：連線、參數 288 列、監視、診斷、三種語言切換、中斷）與多顆 node 10～12（2026-10-07，見上）。HMI 的 MIT 控制、參數寫入、Net IO 送出沒在實機跑過；Windows 沒跑過，libusb／WinUSB 設定方式 UNKNOWN。
 
 ## 參數與監控（A_HMI 對等功能）
 
@@ -216,22 +228,25 @@ c.enable_operation(confirm=True); c.set_velocity(2000, confirm=True); c.disable_
 | 寫 RAM 01-11 | `configure()` 或重開機前，`prepare()` 一律拒絕 |
 
 - SDK 不會在背景重送控制命令，控制迴圈由呼叫端負責。背景只會送看門狗的 FD。
-- `disable()` 不是硬體急停，也沒有確認回覆。
+- `disable()` 不是硬體急停，也沒有確認回覆。HMI 的急停（■、Esc）同樣只是對每顆送 FD；要能隨時切斷馬達電源。
 - `stale` 只代表主機沒有收到新回饋，不代表馬達已停止。
 - 參數寫入後必須重新 `prepare()`。在那之前，回饋不會被解碼。
 
-## 擴充
+### 資訊安全
 
-- **新型號**：在 `src/dexmart/data/models.json` 加一筆。
-- **新參數**：在 `src/dexmart/data/params.json` 加一筆，只限 01～09 組。
-- **新傳輸**：實作 `dexmart.transport.Transport` 的 `send`、`recv`、`close`。
-- **新協定**（PDO、CiA 402）：新增與 `mit.py`、`sdo.py` 同層的純編解碼模組，再由 `Motor` 使用。
+- CAN 匯流排沒有身分驗證：接在同一條匯流排上的任何裝置都能對馬達下指令。SDK 與 HMI 只用在可信任、沒有橋接到外部網路的獨立匯流排。
+- HMI 不開任何網路連線埠，只讀寫 `~/.config/dexmart_hmi/settings.json`（Windows：`%APPDATA%\dexmart_hmi\`）、使用者選的參數檔與數據紀錄檔。
+- 參數檔（PELB／JSON）在寫回驅動器前會檢查格式與範圍，每筆寫入都要確認；仍然只開啟來源可信的檔案。
+- Windows exe 沒有程式碼簽章，SmartScreen 會警告；用 `dist/SHA256SUMS.txt` 核對檔案。Windows 路徑的相依套件在 `requirements-windows.txt` 鎖定版本與雜湊。
 
-## 測試
+## 已知限制與未驗證項目
 
-```bash
-bash scripts/check.sh          # ruff + pytest（mock）
-bash scripts/check-vcan.sh     # 在獨立 namespace 的 vcan0 上跑真實 SocketCAN 路徑
-```
+- 未解決事項、UNKNOWN 與已知文件疑點：[docs/ACCEPTANCE.md](docs/ACCEPTANCE.md)。
+- 版本內容與驗證範圍：[CHANGELOG.md](CHANGELOG.md)。
+- 目前進度與下一版候選：[docs/STATUS.md](docs/STATUS.md)。
+
+## 開發
+
+架構、測試、mock、實機 bench 與發布流程見 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。擴充方式：新型號加進 `src/dexmart/data/models.json`；新參數加進 `params.json`（只限 01～09 組）；新傳輸實作 `dexmart.transport.Transport` 的 `send`、`recv`、`close`。
 
 mock 與 vcan 測試通過，不代表實機已驗證。

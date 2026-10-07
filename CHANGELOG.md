@@ -1,0 +1,27 @@
+# 變更紀錄
+
+## 1.0.0 — 2026-10（收尾中）
+
+首個正式版：Dexmart 關節模組的 `dexmart` SDK 與 Dexmart HMI 視窗程式。
+
+### 內容
+
+- SDK（純 Python 標準函式庫）：OMX MIT 控制（看門狗預設 0.1 s）、CANopen SDO 參數讀寫（A_HMI 參數檔、Max／Min 檢查、讀回核對）、監控／履歷／診斷、NMT／EMCY／心跳、PDO、Multi-Drive（§15）、CiA 402（§17）、多顆馬達（`send_mit_many`、`wait_states`、`disable_all`）。
+- HMI（tkinter，三語）：參數、監視資料（圖表、數據紀錄器）、診斷、參數檔開啟／比較／寫入、MIT 控制視窗、Net IO、多顆 node 連線與掃描、目前軸切換、多軸總覽與單軸監視視窗、急停（對全部馬達送 FD）。
+- 平台：Linux SocketCAN；Windows 經 python-can gs_usb（腳本或 exe）。
+
+### 驗證範圍
+
+- 實機（PJI106，韌體 `OMS2MD1V100b 2026070210T11`，Linux SocketCAN）：SDK 的 MIT、參數、監控、NMT、PDO、Multi-Drive、CiA 402 各步驟（2026-10-05～06，單顆）；HMI 唯讀檢查（2026-10-06）；多顆（node 10～12）的掃描、連線、總覽、單軸視窗、切換軸、斷線偵測與上電恢復（2026-10-07，唯讀，不運轉）。細節與證據：`docs/ACCEPTANCE.md`、`bench_evidence/`。
+- 只在 mock：多顆同時運轉（`send_mit_many`）與多軸急停、HMI 的 MIT 控制與寫入、Net IO 送出、CiA 402 與 Multi-Drive 的少數競態路徑。
+- 未驗證：Windows（python-can gs_usb、libusb／WinUSB 設定、exe）；PJI78、PJI57（韌體字串未登記，只能讀取）；帶負載運轉。
+
+### 已知限制
+
+見 `docs/ACCEPTANCE.md`「已知限制（1.0.0）」與「待查」。
+
+### 安全性
+
+- 相依套件（只有 Windows 路徑需要）在 `requirements-windows.txt`（執行）與 `requirements-build-windows.txt`（PyInstaller）鎖定版本與 CPython 3.11／3.12／3.13 的 wheel 雜湊；2026-10-07 以 pip-audit 2.10.1 檢查：No known vulnerabilities found。
+- 發布檔的 SHA256 在 `dist/SHA256SUMS.txt`；exe 沒有程式碼簽章。
+- CAN 匯流排沒有身分驗證：只用在可信任、未橋接到外部網路的獨立匯流排。

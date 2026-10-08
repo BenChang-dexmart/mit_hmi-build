@@ -361,11 +361,10 @@ def test_net_io_follows_the_axis_switch_and_names_the_node(multi, monkeypatch):
     drives = multi.controller.transport.drives
     drives[6].od[(0x3014, 0)] = 0b1000  # X3 on node 6 only
     multi.netio.show()
-    _pump(multi, 1.0)
     page = multi.netio.page
-    assert page.x_vars[3].get()
+    _until(multi, lambda: page.x_vars[3].get())
     multi.select_axis(7)
-    _pump(multi, 1.0)
+    _until(multi, lambda: page._read_node == 7)
     assert not page.x_vars[3].get()  # node 7's word, not node 6's
     asked = []
     monkeypatch.setattr(multi, "confirm", lambda title, text: asked.append(text) or False)

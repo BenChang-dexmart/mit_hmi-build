@@ -7,7 +7,7 @@
 ### 內容
 
 - SDK（純 Python 標準函式庫）：OMX MIT 控制（看門狗預設 0.1 s）、CANopen SDO 參數讀寫（A_HMI 參數檔、Max／Min 檢查、讀回核對）、監控／履歷／診斷、NMT／EMCY／心跳、PDO、Multi-Drive（§15）、CiA 402（§17）、多顆馬達（`send_mit_many`、`wait_states`、`disable_all`）。
-- HMI（tkinter，三語）：參數、監視資料（圖表、數據紀錄器）、診斷、參數檔開啟／比較／寫入、MIT 控制視窗、Net IO、多顆 node 連線與掃描、目前軸切換、多軸總覽與單軸監視視窗、急停（對全部馬達送 FD）。
+- HMI（tkinter，三語）：參數、監視資料（圖表、數據紀錄器）、診斷、參數檔開啟／比較／寫入、MIT 控制視窗、Net IO、多顆 node 連線、通道與 node 自動偵測（不必知道 can0 或裝置編號）、目前軸切換、多軸總覽與單軸監視視窗、急停（對全部馬達送 FD）。
 - 平台：Linux SocketCAN；Windows 經 python-can gs_usb（腳本或 exe）。
 
 ### 驗證範圍

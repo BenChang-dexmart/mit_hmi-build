@@ -10,7 +10,7 @@ from tkinter import messagebox, ttk
 from dexmart import Controller, __version__
 from dexmart.models import get_model
 
-from . import theme
+from . import detect, theme
 from .i18n import LANGS, T, lang, set_lang
 from .worker import (
     CANCELLED,
@@ -68,11 +68,70 @@ def _mock_drives(nodes: list[int]):
 
 
 def _open_controller(s: dict, nodes: list[int], sdo_timeout: float) -> Controller:
+    channel = detect.normalize_channel(s["backend"], str(s["channel"]))
     if s["backend"] == "socketcan":
-        return Controller.socketcan(s["channel"], sdo_timeout=sdo_timeout)
+        return Controller.socketcan(channel, sdo_timeout=sdo_timeout)
     if s["backend"] == "mock":
         return Controller.mock(*_mock_drives(nodes), sdo_timeout=sdo_timeout)
-    return Controller.pycan(s["backend"], s["channel"], s["bitrate"], sdo_timeout=sdo_timeout)
+    return Controller.pycan(s["backend"], channel, s["bitrate"], sdo_timeout=sdo_timeout)
+
+
+def channel_from_text(backend: str, text: str) -> str:
+    """The dialog shows 'can0  (UP)' / '0  candleLight ...': the transport takes the first word."""
+    whole = detect.normalize_channel(backend, text)  # "can 1" typed with a space
+    if whole != text.strip():
+        return whole
+    words = text.split()
+    return detect.normalize_channel(backend, words[0] if words else "")
+
+
+def channel_choices(backend: str, current: str, bitrate: int = 1_000_000) -> tuple[list[str], str, str]:
+    """(combobox values, the one to select, a note under it). Keeps a detected current channel, else picks the
+    first one that is up and says so; when nothing is found the typed text stays and the note says why."""
+    found = detect.channels(backend)
+    values = [c.label for c in found]
+    want = channel_from_text(backend, current)
+    kept = next((c for c in found if c.channel == want), None)
+    pick = kept or next((c for c in found if c.up), None) or (found[0] if found else None)
+    replaced = (
+        T("{old} 不在，改用 {new}。", old=want, new=pick.channel) + "\n" if pick and not kept and want else ""
+    )
+    if not found:
+        if backend == "gs_usb":
+            why = detect.last_error()
+            note = T("找不到 gs_usb 轉接器：確認 USB 已插上，並用 Zadig 綁成 WinUSB 驅動。")
+            return values, current, note + (f"\n{why}" if why else "")
+        if backend == "socketcan":
+            return values, current, T("找不到 CAN 介面（/sys/class/net）。")
+        return values, current, ""
+    if not pick.up:
+        hint = (
+            T("{c} 未啟用，請在終端機執行：", c=pick.channel) + "\n" + detect.down_hint(pick.channel, bitrate)
+        )
+        return values, pick.label, replaced + hint
+    return values, pick.label, replaced + T("找到 {n} 個通道", n=len(found))
+
+
+def detect_nodes(s: dict) -> list[tuple["detect.Channel", "list[int] | str | None"]]:
+    """Every channel of the backend with the nodes 1-15 that answer on it; None for a channel that is down, the
+    error text for one that would not open (the other channels are still scanned)."""
+    rows = []
+    for c in detect.channels(s["backend"]):
+        if not c.up:
+            rows.append((c, None))
+            continue
+        try:
+            rows.append((c, scan_nodes({**s, "channel": c.channel})))
+        except Exception as exc:  # e.g. adapter held by another program
+            rows.append((c, f"{type(exc).__name__}: {exc}"))
+    return rows
+
+
+def pick_detected(rows, current: str, backend: str):
+    """The (channel, nodes) to fill in: the selected channel if it has nodes, else the first that has any."""
+    want = channel_from_text(backend, current)
+    with_nodes = [(c, n) for c, n in rows if isinstance(n, list) and n]
+    return next(((c, n) for c, n in with_nodes if c.channel == want), None) or next(iter(with_nodes), None)
 
 
 SCAN_NODES = list(range(1, 16))  # the MIT ids that 09-19 (Max 32) can hold
@@ -124,7 +183,7 @@ class ConnectDialog(tk.Toplevel):
                     width=14,
                 ),
             ),
-            (port, T("通道"), ttk.Entry(port, textvariable=self.vars["channel"], width=16)),
+            (port, T("通道"), self._channel_box(port)),
             (
                 port,
                 T("每秒傳輸位元"),
@@ -152,10 +211,11 @@ class ConnectDialog(tk.Toplevel):
             counts[frame] = r + 1
             ttk.Label(frame, text=label, width=14).grid(row=r, column=0, sticky="w", pady=3)
             widget.grid(row=r, column=1, sticky="w", pady=3)
-        ttk.Label(port, text=T("socketcan：can0　gs_usb：裝置編號 0、1…"), style="Muted.TLabel").grid(
-            row=counts[port], column=0, columnspan=2, sticky="w", pady=(4, 0)
-        )
-        scan = ttk.Button(comm, text=T("掃描 1～15"), command=self._scan)
+        self.note = ttk.Label(port, style="Muted.TLabel", wraplength=320, justify="left")
+        self.note.grid(row=counts[port], column=0, columnspan=2, sticky="w", pady=(4, 0))
+        self._refresh_channels()
+        self.vars["backend"].trace_add("write", lambda *_: self._refresh_channels())
+        scan = ttk.Button(comm, text=T("偵測通道與 Node"), command=self._scan)
         scan.grid(row=counts[comm], column=1, sticky="w", pady=(4, 0))
         if master.controller is not None or master._connecting:  # gs_usb opens once
             scan.state(["disabled"])
@@ -171,11 +231,24 @@ class ConnectDialog(tk.Toplevel):
         theme.center(self, master)
         theme.modal(self, master)
 
+    def _channel_box(self, parent):
+        self.channel_box = ttk.Combobox(parent, textvariable=self.vars["channel"], width=30)
+        return self.channel_box
+
+    def _refresh_channels(self):
+        """Offer what is plugged in (SocketCAN interfaces / gs_usb adapters) and pick one; typing still works."""
+        values, selected, note = channel_choices(
+            self.vars["backend"].get(), self.vars["channel"].get(), int(self.vars["bitrate"].get())
+        )
+        self.channel_box.configure(values=values)
+        self.vars["channel"].set(selected)
+        self.note.configure(text=note)
+
     def _ok(self):
         try:
             self.result = {
                 "backend": self.vars["backend"].get(),
-                "channel": self.vars["channel"].get().strip(),
+                "channel": channel_from_text(self.vars["backend"].get(), self.vars["channel"].get()),
                 "bitrate": theme.bitrate(self.vars["bitrate"].get()),
                 "nodes": ",".join(map(str, parse_nodes(self.vars["nodes"].get()))),
                 "model": self.vars["model"].get(),
@@ -187,22 +260,37 @@ class ConnectDialog(tk.Toplevel):
         self.destroy()
 
     def _scan(self):
+        """Every channel, nodes 1-15 on each (SDO reads only); the first channel with nodes fills the form."""
         s = {k: v.get() for k, v in self.vars.items()}
         s["bitrate"] = int(s["bitrate"])
+        title = T("偵測通道與 Node")
         self.configure(cursor="watch")
         self.update_idletasks()
-        try:  # ponytail: blocks the dialog for up to 1.5 s; move to the worker if that ever matters
-            found = scan_nodes(s)
+        try:  # ponytail: blocks the dialog ~1.5 s per channel; move to the worker if that ever matters
+            rows = detect_nodes(s)
         except Exception as exc:
-            messagebox.showerror(T("掃描 1～15"), f"{type(exc).__name__}: {exc}", parent=self)
+            messagebox.showerror(title, f"{type(exc).__name__}: {exc}", parent=self)
             return
         finally:
             self.configure(cursor="")
-        if found:
-            self.vars["nodes"].set(",".join(map(str, found)))
-        messagebox.showinfo(
-            T("掃描 1～15"), T("找到：{n}", n=", ".join(map(str, found)) or T("無")), parent=self
-        )
+        if not rows:
+            self._refresh_channels()
+            messagebox.showinfo(title, self.note.cget("text") or T("無"), parent=self)
+            return
+        lines = []
+        for c, nodes in rows:
+            if nodes is None:
+                found = T("未啟用")
+            elif isinstance(nodes, str):
+                found = nodes
+            else:
+                found = ", ".join(map(str, nodes)) or T("無")
+            lines.append(f"{c.label}：{found}")
+        best = pick_detected(rows, self.vars["channel"].get(), s["backend"])
+        if best:
+            self.vars["channel"].set(best[0].label)
+            self.vars["nodes"].set(",".join(map(str, best[1])))
+        messagebox.showinfo(title, "\n".join(lines), parent=self)
 
 
 class AdvancedDialog(tk.Toplevel):

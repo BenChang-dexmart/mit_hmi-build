@@ -52,8 +52,19 @@ TABLE: dict[str, tuple[str, str]] = {
     "心跳": ("心跳", "Heartbeat"),
     "唯讀；雙擊開單軸監視": ("只读；双击开单轴监视", "Read-only; double-click opens the axis monitor"),
     "Node {n} 監視": ("Node {n} 监视", "Node {n} monitor"),
-    "掃描 1～15": ("扫描 1～15", "Scan 1-15"),
-    "找到：{n}": ("找到：{n}", "Found: {n}"),
+    "偵測通道與 Node": ("侦测通道与 Node", "Detect channels and nodes"),
+    "未啟用": ("未启用", "down"),
+    "{old} 不在，改用 {new}。": ("{old} 不在，改用 {new}。", "{old} is gone; using {new}."),
+    "找到 {n} 個通道": ("找到 {n} 个通道", "{n} channel(s) found"),
+    "{c} 未啟用，請在終端機執行：": ("{c} 未启用，请在终端机执行：", "{c} is down; run in a terminal:"),
+    "找不到 CAN 介面（/sys/class/net）。": (
+        "找不到 CAN 接口（/sys/class/net）。",
+        "No CAN interface found (/sys/class/net).",
+    ),
+    "找不到 gs_usb 轉接器：確認 USB 已插上，並用 Zadig 綁成 WinUSB 驅動。": (
+        "找不到 gs_usb 转接器：确认 USB 已插上，并用 Zadig 绑成 WinUSB 驱动。",
+        "No gs_usb adapter found: check the USB cable and bind the adapter to WinUSB with Zadig.",
+    ),
     "例：6 或 1-4,6；MIT 只能用 1～15": (
         "例：6 或 1-4,6；MIT 只能用 1～15",
         "e.g. 6 or 1-4,6; MIT needs 1-15",
@@ -83,10 +94,6 @@ TABLE: dict[str, tuple[str, str]] = {
     "每秒傳輸位元": ("每秒传输位元", "Bitrate"),
     "通訊協議": ("通讯协议", "Protocol"),
     "型號": ("型号", "Model"),
-    "socketcan：can0　gs_usb：裝置編號 0、1…": (
-        "socketcan：can0　gs_usb：设备编号 0、1…",
-        "socketcan: can0    gs_usb: device index 0, 1, …",
-    ),
     "取消": ("取消", "Cancel"),
     "數值錯誤：{e}": ("数值错误：{e}", "Invalid value: {e}"),
     # advanced

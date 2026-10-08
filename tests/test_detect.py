@@ -202,3 +202,25 @@ def test_pick_prefers_the_selected_channel():
     assert pick_detected([(a, [6]), (b, [1, 2])], "can1  (UP)", "socketcan") == (b, [1, 2])
     assert pick_detected([(a, [6]), (b, [])], "can1  (UP)", "socketcan") == (a, [6])
     assert pick_detected([(a, "error"), (b, None)], "can1", "socketcan") is None
+
+
+def test_dm_serial_ports_listed_with_by_id_names(tmp_path, monkeypatch):
+    monkeypatch.setattr(detect.sys, "platform", "linux")
+    (tmp_path / "ttyACM1").touch()
+    (tmp_path / "ttyACM0").touch()
+    (tmp_path / "ttyS0").touch()
+    (tmp_path / "serial" / "by-id").mkdir(parents=True)
+    (tmp_path / "serial" / "by-id" / "usb-DM_USB2CAN-if00").symlink_to(tmp_path / "ttyACM0")
+    found = detect._serial_ports(tmp_path)
+    assert [c.channel for c in found] == [str(tmp_path / "ttyACM0"), str(tmp_path / "ttyACM1")]
+    assert found[0].label.endswith("usb-DM_USB2CAN-if00")
+    assert detect.normalize_channel("dm_serial", " /dev/ttyACM0 ") == "/dev/ttyACM0"
+
+
+def test_same_port_follows_by_id_links(tmp_path):
+    (tmp_path / "ttyACM1").touch()
+    (tmp_path / "usb-DM-if00").symlink_to(tmp_path / "ttyACM1")
+    assert detect.same_port(str(tmp_path / "usb-DM-if00"), str(tmp_path / "ttyACM1"))
+    assert not detect.same_port(str(tmp_path / "usb-DM-if00"), str(tmp_path / "ttyACM0"))
+    assert detect.same_port("com3", "COM3") and detect.is_serial_port("COM12")
+    assert not detect.is_serial_port("can0")

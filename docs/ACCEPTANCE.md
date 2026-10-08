@@ -202,6 +202,20 @@ SDK 的 MIT 看門狗預設 0.1 秒（2026-10-05 加入）：手動逐行執行 
 - OMJ1／OMS1 驅動器自己的 Max／Min 表未讀過（只有 OMS2 讀過）。
 - A_HMI 能否開啟 SDK 產生的 PELB：未試。
 
+### dm_serial 待查（2026-10-08，達妙 USB2CAN V2.0，只有離線測試）
+
+板上元件（照片判讀）：STM32G0B1CBT6、兩顆 TJA1042/3、兩個 CAN 端子各有終端電阻撥碼、4-pin 排針、USB-C 旁 2 位撥碼。格式來源：motorbridge `motor_core/src/dm_serial.rs`（commit e8b3ac66f73a），不是達妙文件。以下全部 UNKNOWN：
+
+- 序列格式驅動兩個 CAN 埠的哪一個，能不能選。
+- CAN bitrate（主機端無法設定；可能固定 1 Mbps）。
+- 命令 03（不回饋轉發）是否會回送自己送出的幀；CRC 位元組是否被檢查；除了 0x11 之外還有哪些 RX 類型位元組。
+- V2.0 的 USB VID:PID（`34b7:6877` 是 DMTool 的 FDCAN udev 規則，不確定適用這塊板）。
+- 開啟序列埠時 DTR 變化會不會重置板子。
+- 匯流排錯誤狀態（ERROR-PASSIVE 等）看不到。
+- Windows：轉接板超過 0.5 s 不收 USB OUT 時，`close()` 的 CloseHandle 會不會丟掉 usbser.sys 裡還沒送出的 FD；拔線時 ReadFile 是失敗還是一直讀到 0 bytes；write_timeout 會不會只寫出半幀。
+
+實機前：確認 ModemManager 不會對新的 ttyACM 送 AT 指令、使用者在 `dialout` 群組。這條路徑不經 SocketCAN，candump 與 CAN guard 都看不到；實機只跑 `scripts/hmi_readonly_check.py --backend dm_serial`（傳輸層記錄每一幀，非讀取或 FD 的幀直接拒絕），最好同時用另一支 gs_usb 轉接器在同一條匯流排上 candump 當獨立證據。
+
 ## 已知限制（1.0.0）
 
 不修、等上機或下一版才處理的行為（來源：2026-10-05 全面審查的 🟢 與「已知限制」、各子專案 ledger 核對後仍開放的項目、1.0.0 最終審查）：

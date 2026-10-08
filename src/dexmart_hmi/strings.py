@@ -65,6 +65,18 @@ TABLE: dict[str, tuple[str, str]] = {
         "找不到 gs_usb 转接器：确认 USB 已插上，并用 Zadig 绑成 WinUSB 驱动。",
         "No gs_usb adapter found: check the USB cable and bind the adapter to WinUSB with Zadig.",
     ),
+    "找不到序列埠：確認達妙 USB2CAN 已插上。": (
+        "找不到串口：确认达妙 USB2CAN 已插上。",
+        "No serial port found: check that the DaMiao USB2CAN is plugged in.",
+    ),
+    "{c} 不在清單中；保留，不自動改選其他序列埠。": (
+        "{c} 不在列表中；保留，不自动改选其他串口。",
+        "{c} is not listed; kept as is (no other serial port is picked automatically).",
+    ),
+    "CAN bitrate 由轉接器決定，這裡的設定不適用。": (
+        "CAN bitrate 由转接器决定，这里的设置不适用。",
+        "The adapter sets the CAN bitrate; the setting here does not apply.",
+    ),
     "例：6 或 1-4,6；MIT 只能用 1～15": (
         "例：6 或 1-4,6；MIT 只能用 1～15",
         "e.g. 6 or 1-4,6; MIT needs 1-15",

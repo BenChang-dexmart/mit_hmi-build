@@ -1,6 +1,8 @@
 """Find the CAN channels the connect dialog can offer, so nobody has to know that SocketCAN names an interface
-(can0) while gs_usb numbers the adapters in USB scan order (0, 1, ...). Nothing here sends on the bus."""
+(can0) while gs_usb numbers the adapters in USB scan order (0, 1, ...) and a DaMiao USB2CAN is a serial port
+(/dev/ttyACM0, COM3). Nothing here sends on the bus."""
 
+import os
 import re
 import sys
 from dataclasses import dataclass
@@ -46,6 +48,8 @@ def channels(backend: str, sys_net: str | Path = "/sys/class/net") -> list[Chann
             up = state in ("up", "unknown")  # vcan reports "unknown" while up
             found.append(Channel(path.name, f"{path.name}  ({'UP' if up else 'DOWN'})", up))
         return found
+    if backend == "dm_serial":
+        return _serial_ports()
     # Linux: opening a gs_usb adapter through python-can detaches its kernel driver, so can0/can1 would vanish
     if sys.platform != "win32":
         _last_error = "gs_usb detection runs on Windows only; on Linux use socketcan (can0, can1, ...)"
@@ -56,6 +60,37 @@ def channels(backend: str, sys_net: str | Path = "/sys/class/net") -> list[Chann
         _last_error = f"{type(exc).__name__}: {exc}"
         return []
     return [Channel(str(i), f"{i}  {name or 'gs_usb'}") for i, name in enumerate(names)]
+
+
+def _serial_ports(dev: str | Path = "/dev") -> list[Channel]:
+    """USB serial ports (USB2CAN V2.0 VID:PID is UNKNOWN, so every CDC port is offered; none is opened here)."""
+    global _last_error
+    if sys.platform == "win32":
+        try:
+            from serial.tools.list_ports import comports
+        except ImportError as exc:
+            _last_error = f"{type(exc).__name__}: {exc}"
+            return []
+        return [Channel(p.device, f"{p.device}  {p.description}") for p in sorted(comports())]
+    by_id = {}
+    for link in sorted(Path(dev, "serial", "by-id").glob("*")):
+        try:
+            by_id[str(link.resolve())] = link.name
+        except OSError:
+            continue
+    ports = sorted(str(p) for p in Path(dev).glob("ttyACM*"))
+    return [Channel(p, f"{p}  {by_id.get(p, '')}".rstrip()) for p in ports]
+
+
+def is_serial_port(text: str) -> bool:
+    return text.startswith("/dev/") or bool(re.fullmatch(r"(?i)com\d+", text))
+
+
+def same_port(a: str, b: str) -> bool:
+    """/dev/serial/by-id/... and the /dev/ttyACM* it points to are one port; COM names ignore case."""
+    if a.startswith("/") and b.startswith("/"):
+        return os.path.realpath(a) == os.path.realpath(b)
+    return a.upper() == b.upper()
 
 
 def normalize_channel(backend: str, text: str) -> str:

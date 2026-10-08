@@ -64,6 +64,13 @@ class Controller:
         return cls(PyCanTransport(interface, channel, bitrate), **kwargs)
 
     @classmethod
+    def dm_serial(cls, port: str, baud: int = 921600, **kwargs) -> "Controller":
+        """Open a DaMiao USB2CAN adapter (serial port). The CAN bitrate is the adapter's own (UNKNOWN)."""
+        from .transport.dm_serial import DmSerialTransport
+
+        return cls(DmSerialTransport(port, baud), **kwargs)
+
+    @classmethod
     def mock(cls, *drives, **kwargs) -> "Controller":
         """In-process simulation; default is one MockDrive on node 6."""
         from .transport.mock import MockTransport

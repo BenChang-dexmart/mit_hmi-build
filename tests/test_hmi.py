@@ -690,3 +690,28 @@ def test_settings_dialogs_refuse_a_bad_sdo_timeout(app, monkeypatch, value):
     dialog.vars["bitrate"].set("12345")
     ConnectDialog._ok(dialog)
     assert dialog.result is None and len(errors) == 3
+
+
+def test_detect_nodes_writes_only_to_the_picked_serial_port(monkeypatch):
+    """dm_serial lists every CDC port (VID:PID UNKNOWN); scanning must not write to the others."""
+    from dexmart_hmi import app as app_mod
+    from dexmart_hmi import detect
+
+    ports = [detect.Channel("/dev/ttyACM0", "/dev/ttyACM0"), detect.Channel("/dev/ttyACM1", "/dev/ttyACM1")]
+    monkeypatch.setattr(detect, "channels", lambda backend: ports)
+    scanned = []
+    monkeypatch.setattr(app_mod, "scan_nodes", lambda s: scanned.append(s["channel"]) or [6])
+    rows = app_mod.detect_nodes({"backend": "dm_serial", "channel": "/dev/ttyACM1  usb-DM"})
+    assert scanned == ["/dev/ttyACM1"] and [c.channel for c, _ in rows] == ["/dev/ttyACM1"]
+
+
+def test_dm_serial_dialog_never_swaps_the_chosen_port(monkeypatch):
+    from dexmart_hmi import app as app_mod
+    from dexmart_hmi import detect
+
+    ports = [detect.Channel("/dev/ttyACM0", "/dev/ttyACM0  other-cdc")]
+    monkeypatch.setattr(detect, "channels", lambda backend: ports)
+    values, selected, note = app_mod.channel_choices("dm_serial", "/dev/serial/by-id/usb-DM-if00")
+    assert selected == "/dev/serial/by-id/usb-DM-if00" and "/dev/serial/by-id/usb-DM-if00" in note
+    _, selected, _ = app_mod.channel_choices("dm_serial", "can0")  # left over from socketcan
+    assert selected == "/dev/ttyACM0  other-cdc"

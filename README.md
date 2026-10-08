@@ -14,6 +14,7 @@ Dexmart 關節模組（PJI106、PJI78、PJI57 CAN 版）的控制軟體，公司
 | 平台 | 啟動 HMI | 轉接器 |
 |---|---|---|
 | Linux | `scripts/hmi_linux.sh`（可加 `--channel can1 --nodes 10-12`） | SocketCAN，介面要先 `sudo ip link set can0 type can bitrate 1000000 && sudo ip link set can0 up` |
+| 達妙 USB2CAN V2.0（Linux／Windows） | 連線設定的介面選 `dm_serial`，通道選 `/dev/ttyACM0` 或 `COM3`；命令列 `--backend dm_serial --channel /dev/ttyACM0` | 轉接板原廠韌體（USB 序列埠），不必刷 gs_usb；CAN bitrate 由轉接板決定。**只有離線測試，實機未驗證**（待查見 `docs/ACCEPTANCE.md`） |
 | Windows（有 Python） | `scripts\hmi_windows.bat`，第一次先 `py -m pip install --require-hashes -r requirements-windows.txt` | gs_usb（InnoMaker／candleLight），經 python-can；要用 Zadig 把裝置綁成 WinUSB 驅動 |
 | Windows（沒有 Python） | `DexmartHMI-py311.exe`／`-py312.exe`／`-py313.exe`（三個功能相同，依建置用的 Python 版本命名；用 `SHA256SUMS.txt` 核對） | 同上；**未在 Windows 實機驗證**，SmartScreen 會警告（沒有簽章） |
 | 任何平台 | `python -m dexmart_hmi --backend mock` | 模擬，不需硬體 |

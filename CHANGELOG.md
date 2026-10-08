@@ -1,5 +1,11 @@
 # 變更紀錄
 
+## 未發布
+
+- 新增 `dm_serial` 傳輸層：達妙 USB2CAN V2.0 轉接板（USB 序列埠，Linux `/dev/ttyACM*`、Windows COM，921600），不必刷韌體。SDK：`Controller.dm_serial(port)`；HMI：連線設定的介面多一個 `dm_serial`，通道自動列出序列埠，「偵測通道與 Node」只對選定的序列埠送讀取。Linux 只用標準函式庫（termios）；Windows 需要 pyserial（已加入 `requirements-windows.txt`，含雜湊）。
+- 格式取自 motorbridge `dm_serial.rs`（MIT 授權），不是達妙文件。驗證：只有離線（codec 測試、pty 假轉接器＋MockDrive、`hmi_readonly_check.py --backend dm_serial` 預演）；**實機與 Windows 未驗證**。待查項目見 `docs/ACCEPTANCE.md`「dm_serial 待查」。
+- exe 尚未重建；`../Dexmart_cancontrol/` 仍是 1.0.0（不含 dm_serial）。
+
 ## 1.0.0 — 2026-10（收尾中）
 
 首個正式版：Dexmart 關節模組的 `dexmart` SDK 與 Dexmart HMI 視窗程式。

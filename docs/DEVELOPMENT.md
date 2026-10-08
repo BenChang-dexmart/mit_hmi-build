@@ -54,7 +54,7 @@ bash scripts/check-vcan.sh                             # 真實 SocketCAN 路徑
    ```bash
    for py in 3.11 3.12 3.13; do
      .venv/bin/pip download -d /tmp/wheels/$py --platform win_amd64 --python-version $py --only-binary=:all: \
-       python-can==4.6.1 gs_usb==0.3.1 pyusb==1.3.1 libusb==1.0.30 pyinstaller==6.22.3
+       python-can==4.6.1 gs_usb==0.3.1 pyusb==1.3.1 libusb==1.0.30 pyserial==3.5 pyinstaller==6.22.3
      .venv/bin/pip download --no-deps -d /tmp/wheels/$py --platform win_amd64 --python-version $py \
        --only-binary=:all: pefile pywin32-ctypes colorama   # Windows-only 相依：在 Linux 解析時 marker 不成立，要明列
    done

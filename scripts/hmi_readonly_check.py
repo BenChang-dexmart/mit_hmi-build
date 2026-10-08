@@ -5,6 +5,10 @@ Drives the real window without clicks. It sends SDO reads only, plus FD on disco
 
     python scripts/hmi_readonly_check.py --mock
     python scripts/hmi_readonly_check.py --channel can0 --node 6
+    python scripts/hmi_readonly_check.py --backend dm_serial --channel /dev/ttyACM0 --node 6
+
+dm_serial writes to a serial port, which candump and the CAN guard cannot see. Here every frame is logged at
+the transport and anything but an SDO upload request / client abort to the node or FD is refused (OSError).
 """
 
 import argparse
@@ -14,15 +18,19 @@ import time
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--mock", action="store_true")
+ap.add_argument("--backend", choices=["socketcan", "dm_serial"], default="socketcan")
 ap.add_argument("--channel", default="can0")
 ap.add_argument("--node", type=int, default=6)
 ap.add_argument("--out")
 args = ap.parse_args()
 
+from dexmart import mit  # noqa: E402
+from dexmart.transport.dm_serial import DmSerialTransport  # noqa: E402
 from dexmart.transport.mock import MockTransport  # noqa: E402
 from dexmart_hmi.app import App  # noqa: E402
 
 sent = []
+refused = []
 if args.mock:
     orig = MockTransport.send
 
@@ -31,10 +39,26 @@ if args.mock:
         return orig(self, frame)
 
     MockTransport.send = send
+elif args.backend == "dm_serial":
+    orig_dm = DmSerialTransport.send
+
+    def read_only(frame) -> bool:
+        if frame.can_id == 0x600 + args.node:
+            return len(frame.data) == 8 and frame.data[0] in (0x40, 0x60, 0x70, 0x80)  # upload / abort
+        return frame.can_id == args.node and bytes(frame.data) == mit.EXIT_MOTOR_MODE
+
+    def send_dm(self, frame):
+        sent.append((frame.can_id, bytes(frame.data).hex()))
+        if not read_only(frame):
+            refused.append((frame.can_id, bytes(frame.data).hex()))
+            raise OSError(f"hmi_readonly_check refused {frame.can_id:#x} {bytes(frame.data).hex()}")
+        return orig_dm(self, frame)
+
+    DmSerialTransport.send = send_dm
 
 app = App(
     {
-        "backend": "mock" if args.mock else "socketcan",
+        "backend": "mock" if args.mock else args.backend,
         "channel": args.channel,
         "bitrate": 1_000_000,
         "nodes": str(args.node),
@@ -88,7 +112,8 @@ pump(2)
 report["status_after_disconnect"] = app.status_label.cget("text")
 app.destroy()
 
-if args.mock:
+if args.mock or args.backend == "dm_serial":
+    report["frames_refused"] = refused
     node = args.node
     kinds = {}
     for can_id, data in sent:

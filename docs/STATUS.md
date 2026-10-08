@@ -30,6 +30,11 @@
 - HMI 在 ERROR-PASSIVE 時自動重設介面；參數頁在多軸時降低重讀頻率（目前軸占大部分 SDO）。
 - 未解決的 UNKNOWN：`docs/ACCEPTANCE.md`「待查」。
 
+## 發布資料夾（2026-10-08）
+
+- `../Dexmart_cancontrol/`（不在 git）：`Dexmart-cancontrol_windows.exe`（= 第四版 `DexmartHMI-py313.exe`，sha256 `0fcca5d9…`）、`Dexmart_cancontrol_linux.sh`（自解壓 shell header＋`dist/linux/DexmartHMI` onefile，解到 `~/.cache/dexmart_cancontrol/`）、`README.txt`、`LICENSE`。
+- Linux 檔在本機測過 `--help`、mock 啟動、cache 重用與損壞修復、symlink／`sh`／`bash` 啟動（mock）；包成 .sh 後的實機連線未測。重建：`scripts/build_linux_smoke.sh` 的 onefile 指令，再 `sed "s/@SHA@/<payload sha256>/" packaging/linux_sh_header.sh` 並在後面接上執行檔。
+
 ## 紀錄位置
 
 - 實機結果、待查、已知限制、文件疑點：`docs/ACCEPTANCE.md`；證據：`bench_evidence/`。

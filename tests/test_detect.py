@@ -95,8 +95,11 @@ def test_choices_explain_an_empty_result(monkeypatch):
     from dexmart_hmi.app import channel_choices
 
     _fake(monkeypatch, [])
+    monkeypatch.setattr("sys.platform", "win32")
     values, selected, note = channel_choices("gs_usb", "0")
     assert values == [] and selected == "0" and "Zadig" in note
+    monkeypatch.setattr("sys.platform", "linux")
+    assert "Zadig" not in channel_choices("gs_usb", "0")[2]
     assert channel_choices("socketcan", "can0")[2]
 
 

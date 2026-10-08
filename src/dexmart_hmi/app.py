@@ -3,6 +3,7 @@ quick toolbar down the right edge, connection status bottom-left. Single motor; 
 as separate windows from the 工具 menu and the IO button. 語言 switches the interface live."""
 
 import json
+import sys
 import threading
 import tkinter as tk
 from tkinter import messagebox, ttk
@@ -99,6 +100,8 @@ def channel_choices(backend: str, current: str, bitrate: int = 1_000_000) -> tup
     if not found:
         if backend == "gs_usb":
             why = detect.last_error()
+            if sys.platform != "win32":
+                return values, current, why
             note = T("找不到 gs_usb 轉接器：確認 USB 已插上，並用 Zadig 綁成 WinUSB 驅動。")
             return values, current, note + (f"\n{why}" if why else "")
         if backend == "socketcan":

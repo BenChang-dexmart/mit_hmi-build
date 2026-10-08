@@ -32,7 +32,7 @@
 
 ## 發布資料夾（2026-10-08）
 
-- `../Dexmart_cancontrol/`（不在 git）：`Dexmart-cancontrol_windows.exe`（= 第四版 `DexmartHMI-py313.exe`，sha256 `0fcca5d9…`）、`Dexmart_cancontrol_linux.sh`（自解壓 shell header＋`dist/linux/DexmartHMI` onefile，解到 `~/.cache/dexmart_cancontrol/`）、`README.txt`、`LICENSE`。
+- `../Dexmart_cancontrol/`（不在 git）：2026-10-08 15:16 改為含 dm_serial 的第五版（`f7d0ec7`＋py-utlx 改鎖 2.5.3）：`Dexmart-cancontrol_windows.exe`（= `DexmartHMI-py313.exe`，sha256 `ee59bed2…`，**尚未在 Windows 上跑過**；Wine 下 mock 啟動、`--sdo-timeout nan` exit 2、pyserial 與 libusb DLL 已打包）。Windows 重測過的第四版（`0fcca5d9…`）與舊 .sh 備份在 `dist/release-1.0.0-backup/`（不在 git）、`Dexmart_cancontrol_linux.sh`（自解壓 shell header＋`dist/linux/DexmartHMI` onefile，解到 `~/.cache/dexmart_cancontrol/`）、`README.txt`、`LICENSE`。
 - Linux 檔在本機測過 `--help`、mock 啟動、cache 重用與損壞修復、symlink／`sh`／`bash` 啟動（mock）；包成 .sh 後的實機連線未測。重建：`scripts/build_linux_smoke.sh` 的 onefile 指令，再 `sed "s/@SHA@/<payload sha256>/" packaging/linux_sh_header.sh` 並在後面接上執行檔。
 
 ## 紀錄位置

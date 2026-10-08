@@ -1,4 +1,4 @@
-# 進度（1.0.0 收尾，2026-10-07 更新）
+# 進度（1.0.0 收尾，2026-10-08 更新）
 
 ## 版本
 
@@ -8,6 +8,8 @@
 ## 已驗證（實機，PJI106 `OMS2MD1V100b 2026070210T11`）
 
 - 2026-10-05～06（node 6，單顆）：MIT、參數讀寫、監控、Configure、Alarm Reset、NMT、通訊逾時、PDO echo、Multi-Drive JG／位置／Net IO／Lite、CiA 402 PV／PP／homing／cyclic／PT、看門狗、set zero、維護功能。結果：`docs/ACCEPTANCE.md` A／B 與第二～七輪。
+- 2026-10-08（HMI，唯讀）：最終程式多軸重跑（can0，node 10～12）；連線設定自動偵測通道（Linux can0）。
+- 2026-10-08（Windows，人工觀察，無證據檔）：exe 第四版 `DexmartHMI-py313.exe` 偵測到 gs_usb 通道、讀值正常。
 - 2026-10-06～07（HMI，唯讀）：單顆 node 6 的參數／監視／診斷／語言切換；多顆 node 10～12 的掃描、連線、總覽、單軸視窗、切換軸、斷電偵測與上電恢復。
 
 ## 只在 mock
@@ -18,7 +20,7 @@
 
 ## 未驗證
 
-- Windows：python-can gs_usb、libusb／WinUSB、exe（`DexmartHMI-py311/312/313.exe` 由使用者在 Windows 建置並測試）。
+- Windows：py311／py312 exe；Windows 上的寫入、MIT 控制、Net IO 送出、多軸總覽。
 - PJI78、PJI57（韌體字串未登記，只能讀）；帶負載；多顆同時運轉。
 
 ## 下一版候選

@@ -485,3 +485,74 @@ def test_set_zero_refuses_near_zero(tmp_path, monkeypatch):
     # the mock takes the commanded position as its own, so the zero-gain read gives 0: FE is not sent
     code, report = _run(tmp_path, monkeypatch, lambda d: None, "set-zero")
     assert code == 1 and "too close to 0" in report["result"]
+
+
+def test_multi_mit_move_rehearses_on_mock_and_disables_every_motor(tmp_path):
+    bench = _load("bench_operator")
+    args = ["--mock", "--yes", "--seconds", "0.2", "--nodes", "5,6", "--out", str(tmp_path), "multi-mit-move"]
+    assert bench.main(args) == 0
+    (path,) = tmp_path.glob("*.json")
+    report = json.loads(path.read_text(encoding="utf-8"))
+    assert report["result"] == "completed" and report["channel"] == "mock"
+    assert report["nodes"] == [5, 6] and report["node"] == 5  # node 5 is the main motor of this run
+    assert report["disable_errors"] == {} and report["verify_errors"] == {}
+    assert report["status_after_disable"] == {"5": 6, "6": 6}
+    for node in ("5", "6"):
+        assert set(report["summary"][node]) == {"plus", "back1", "minus", "back2"}
+        moved = report["summary"][node]["plus"]["final_pos"] - report["start_pos"][node]
+        assert abs(moved - bench.MOVE_RAD) < 0.05
+        assert report["missed_feedback"][node] == 0
+
+
+def test_multi_mit_move_stops_and_disables_when_a_node_goes_silent(tmp_path, monkeypatch):
+    def setup(drive):
+        if drive.node != 6:
+            return
+        answer = drive._mit
+
+        def answer_then_silent(
+            data,
+        ):  # node 6 answers the first 50 frames (enable and the start), then no feedback
+            replies = answer(data)
+            return replies if len(drive.mit_frames) <= 50 else []
+
+        drive._mit = answer_then_silent
+
+    code, report = _run(tmp_path, monkeypatch, setup, "--nodes", "5,6", "multi-mit-move")
+    assert code == 1 and "no MIT feedback" in report["result"]
+    assert report["missed_feedback"]["6"] == 1
+    assert report["status_after_disable"] == {"5": 6, "6": 6}  # both disabled after the failure
+
+
+def test_multi_mit_move_needs_two_distinct_nodes(tmp_path):
+    bench = _load("bench_operator")
+    base = ["--mock", "--yes", "--out", str(tmp_path), "multi-mit-move"]
+    for extra in ([], ["--nodes", "5"], ["--nodes", "5,5"], ["--nodes", "5,128"], ["--nodes", "a,6"]):
+        with pytest.raises(SystemExit):
+            bench.main(extra + base)
+    assert not list(tmp_path.iterdir())  # refused before anything was connected or written
+
+
+def test_disable_all_tries_every_motor_and_records_the_failure():
+    from types import SimpleNamespace
+
+    bench = _load("bench_operator")
+
+    class Fake:
+        def __init__(self, fail):
+            self.fail, self.disabled = fail, 0
+
+        def disable(self):
+            self.disabled += 1
+            if self.fail:
+                raise RuntimeError("bus gone")
+
+        def read_monitor(self):
+            return {"Data01": SimpleNamespace(value=6)}
+
+    motors = {5: Fake(fail=True), 6: Fake(fail=False)}
+    log: dict = {}
+    assert bench._disable_all(motors, log) is True
+    assert motors[5].disabled == 1 and motors[6].disabled == 1
+    assert "bus gone" in log["disable_errors"][5] and 6 not in log["disable_errors"]
+    assert log["status_after_disable"] == {5: 6, 6: 6}

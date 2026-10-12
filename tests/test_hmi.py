@@ -692,26 +692,103 @@ def test_settings_dialogs_refuse_a_bad_sdo_timeout(app, monkeypatch, value):
     assert dialog.result is None and len(errors) == 3
 
 
-def test_detect_nodes_writes_only_to_the_picked_serial_port(monkeypatch):
-    """dm_serial lists every CDC port (VID:PID UNKNOWN); scanning must not write to the others."""
+def _soulde_ports_fixture(monkeypatch):
+    from dexmart_hmi import detect
+
+    ports = [
+        detect.Channel("/dev/ttyACM0@1", "/dev/ttyACM0@1  CAN1  usb-SOULDE"),
+        detect.Channel("/dev/ttyACM0@2", "/dev/ttyACM0@2  CAN2  usb-SOULDE"),
+        detect.Channel("/dev/ttyACM0@1+2", "/dev/ttyACM0@1+2  CAN1+CAN2  usb-SOULDE"),
+        detect.Channel("/dev/ttyACM1@1", "/dev/ttyACM1@1  CAN1  usb-SOULDE-b"),
+    ]
+    monkeypatch.setattr(detect, "channels", lambda backend: ports)
+    return ports
+
+
+def test_soulde_dialog_keeps_the_chosen_port_and_channel(monkeypatch):
+    from dexmart_hmi import app as app_mod
+
+    ports = _soulde_ports_fixture(monkeypatch)
+    _, selected, note = app_mod.channel_choices("soulde_serial", "/dev/ttyACM0@2")
+    assert selected == ports[1].label and "1 Mbps" in note
+    _, selected, _ = app_mod.channel_choices("soulde_serial", "/dev/ttyACM0@1+2")  # both channels, kept
+    assert selected == ports[2].label
+    # same port, other channel that is not listed: kept as typed, nothing swapped in
+    _, selected, note = app_mod.channel_choices("soulde_serial", "/dev/ttyACM1@2")
+    assert selected == "/dev/ttyACM1@2" and "/dev/ttyACM1@2" in note
+    # left over from socketcan: not a serial port, so the first channel is picked
+    _, selected, _ = app_mod.channel_choices("soulde_serial", "can0")
+    assert selected == ports[0].label
+
+
+def test_soulde_dialog_says_when_no_adapter_is_plugged_in(monkeypatch):
     from dexmart_hmi import app as app_mod
     from dexmart_hmi import detect
 
-    ports = [detect.Channel("/dev/ttyACM0", "/dev/ttyACM0"), detect.Channel("/dev/ttyACM1", "/dev/ttyACM1")]
-    monkeypatch.setattr(detect, "channels", lambda backend: ports)
+    monkeypatch.setattr(detect, "channels", lambda backend: [])
+    values, selected, note = app_mod.channel_choices("soulde_serial", "/dev/ttyACM0@2")
+    assert values == [] and selected == "/dev/ttyACM0@2" and "SOULDE" in note
+
+
+def test_soulde_detect_nodes_scans_only_the_chosen_port_on_both_channels(monkeypatch):
+    from dexmart_hmi import app as app_mod
+
+    _soulde_ports_fixture(monkeypatch)
     scanned = []
     monkeypatch.setattr(app_mod, "scan_nodes", lambda s: scanned.append(s["channel"]) or [6])
-    rows = app_mod.detect_nodes({"backend": "dm_serial", "channel": "/dev/ttyACM1  usb-DM"})
-    assert scanned == ["/dev/ttyACM1"] and [c.channel for c, _ in rows] == ["/dev/ttyACM1"]
+    rows = app_mod.detect_nodes({"backend": "soulde_serial", "channel": "/dev/ttyACM0@2  CAN2  usb-SOULDE"})
+    assert scanned == ["/dev/ttyACM0@1", "/dev/ttyACM0@2", "/dev/ttyACM0@1+2"]
+    assert [c.channel for c, _ in rows] == ["/dev/ttyACM0@1", "/dev/ttyACM0@2", "/dev/ttyACM0@1+2"]
 
 
-def test_dm_serial_dialog_never_swaps_the_chosen_port(monkeypatch):
+def test_soulde_open_needs_the_can_channel_suffix(monkeypatch):
+    from dexmart_hmi import app as app_mod
+
+    opened = []
+    monkeypatch.setattr(app_mod.Controller, "soulde_serial", lambda port, ch, **kw: opened.append((port, ch)))
+    for text in ("/dev/ttyACM0", "/dev/ttyACM0@3", "COM3"):
+        with pytest.raises(ValueError, match="@1\\+2"):
+            app_mod._open_controller({"backend": "soulde_serial", "channel": text}, [6], 1.0)
+    assert opened == []
+    app_mod._open_controller({"backend": "soulde_serial", "channel": "/dev/ttyACM0@2"}, [6], 1.0)
+    app_mod._open_controller({"backend": "soulde_serial", "channel": "/dev/ttyACM0@1+2"}, [6], 1.0)
+    assert opened == [("/dev/ttyACM0", 2), ("/dev/ttyACM0", 0)]  # 0 = BOTH
+
+
+def test_pick_detected_matches_the_selected_soulde_channel_by_port_and_channel(tmp_path, monkeypatch):
     from dexmart_hmi import app as app_mod
     from dexmart_hmi import detect
 
-    ports = [detect.Channel("/dev/ttyACM0", "/dev/ttyACM0  other-cdc")]
-    monkeypatch.setattr(detect, "channels", lambda backend: ports)
-    values, selected, note = app_mod.channel_choices("dm_serial", "/dev/serial/by-id/usb-DM-if00")
-    assert selected == "/dev/serial/by-id/usb-DM-if00" and "/dev/serial/by-id/usb-DM-if00" in note
-    _, selected, _ = app_mod.channel_choices("dm_serial", "can0")  # left over from socketcan
-    assert selected == "/dev/ttyACM0  other-cdc"
+    (tmp_path / "ttyACM0").touch()
+    link = tmp_path / "usb-SOULDE-if00"
+    link.symlink_to(tmp_path / "ttyACM0")
+    port = str(tmp_path / "ttyACM0")
+    row1 = detect.Channel(f"{port}@1", f"{port}@1  CAN1")
+    row2 = detect.Channel(f"{port}@2", f"{port}@2  CAN2")
+    rows = [(row1, [6]), (row2, [1, 2])]
+    picked = app_mod.pick_detected(rows, f"{link}@2", "soulde_serial")  # by-id spelling of the same port
+    assert picked == (row2, [1, 2])
+    assert app_mod.pick_detected(rows, f"{link}@1", "soulde_serial") == (row1, [6])
+
+
+def test_saved_backend_that_no_longer_exists_falls_back_to_defaults(monkeypatch):
+    from dexmart_hmi.__main__ import main, merge_settings
+
+    defaults = {
+        "backend": "socketcan",
+        "channel": "can0",
+        "bitrate": 1_000_000,
+        "nodes": "6",
+        "current": None,
+        "model": "PJI106",
+        "sdo_timeout": 1.0,
+    }
+    old = {"connection": {"backend": "retired_backend", "channel": "/dev/ttyACM0", "nodes": "1-4"}}
+    settings = merge_settings(defaults, old, {})
+    assert settings == defaults  # the whole saved connection belonged to the removed backend
+    kept = merge_settings(
+        defaults, {"connection": {"backend": "soulde_serial", "channel": "/dev/ttyACM0@2"}}, {}
+    )
+    assert kept["backend"] == "soulde_serial" and kept["channel"] == "/dev/ttyACM0@2"
+    with pytest.raises(SystemExit):  # the command line no longer offers the removed backend
+        main(["--backend", "retired_backend"])

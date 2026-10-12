@@ -202,19 +202,30 @@ SDK 的 MIT 看門狗預設 0.1 秒（2026-10-05 加入）：手動逐行執行 
 - OMJ1／OMS1 驅動器自己的 Max／Min 表未讀過（只有 OMS2 讀過）。
 - A_HMI 能否開啟 SDK 產生的 PELB：未試。
 
-### dm_serial 待查（2026-10-08，達妙 USB2CAN V2.0，只有離線測試）
+### dm_serial（已移除，2026-10-12）
 
-板上元件（照片判讀）：STM32G0B1CBT6、兩顆 TJA1042/3、兩個 CAN 端子各有終端電阻撥碼、4-pin 排針、USB-C 旁 2 位撥碼。格式來源：motorbridge `motor_core/src/dm_serial.rs`（commit e8b3ac66f73a），不是達妙文件。以下全部 UNKNOWN：
+`f7d0ec7` 加入的達妙 `55 AA` 格式傳輸層只有離線測試，從未在實機通過；台架上的板子是 SOULDE 格式（見下一節），操作員決定刪除。板上元件（照片判讀，10-08 那塊）：STM32G0B1CBT6、兩顆 TJA1042/3、兩個 CAN 端子各有終端電阻撥碼、4-pin 排針、USB-C 旁 2 位撥碼（廠商說明書：用來選 USB PID 1110～1113）。實機前仍要確認：ModemManager 不會對新的 ttyACM 送 AT 指令（這塊板的介面宣告為 AT 指令型，`ID_MM_CANDIDATE=1`；2026-10-12 沒有觀察到影響）、使用者在 `dialout` 群組。
 
-- 序列格式驅動兩個 CAN 埠的哪一個，能不能選。
-- CAN bitrate（主機端無法設定；可能固定 1 Mbps）。
-- 命令 03（不回饋轉發）是否會回送自己送出的幀；CRC 位元組是否被檢查；除了 0x11 之外還有哪些 RX 類型位元組。
-- V2.0 的 USB VID:PID（`34b7:6877` 是 DMTool 的 FDCAN udev 規則，不確定適用這塊板）。
-- 開啟序列埠時 DTR 變化會不會重置板子。
-- 匯流排錯誤狀態（ERROR-PASSIVE 等）看不到。
-- Windows：轉接板超過 0.5 s 不收 USB OUT 時，`close()` 的 CloseHandle 會不會丟掉 usbser.sys 裡還沒送出的 FD；拔線時 ReadFile 是失敗還是一直讀到 0 bytes；write_timeout 會不會只寫出半幀。
+### SOULDE／DingLAB USB2CAN 序列格式（2026-10-12，實機唯讀，PJI106 node 6）
 
-實機前：確認 ModemManager 不會對新的 ttyACM 送 AT 指令、使用者在 `dialout` 群組。這條路徑不經 SocketCAN，candump 與 CAN guard 都看不到；實機只跑 `scripts/hmi_readonly_check.py --backend dm_serial`（傳輸層記錄每一幀，非讀取或 FD 的幀直接拒絕），最好同時用另一支 gs_usb 轉接器在同一條匯流排上 candump 當獨立證據。
+10-08 與這次接上的板子都列舉成 `SOULDE Studio USB2CAN`（VID:PID `1483:1110`，cdc_acm），用的不是達妙 `55 AA` 格式；SDK 的 `soulde_serial` 傳輸層（`transport/soulde_serial.py`，通道寫成 `<序列埠>@<1|2>`）對應這個格式。來源：廠商說明書 v2.5 與 `libusb_can.so`／`libusb_fdcan.so` 反組譯（`~/Downloads/DingLab`），加上這次的實機探測（板子序號 `397E35543035`，只送 SDO 讀取 1000h；沒有第二支轉接器的 candump 佐證）。證據：`bench_evidence/20261012-soulde-query-acm0.json`、`-sdo-probe-acm0.json`、`-characterise-acm0.json`。
+
+- 幀（DLC 8 時 17 bytes）：`A8`（主機→板）或 `A9`（板→主機）、通道 1／2、CAN ID u32 小端、類型（0 標準／1 擴展）、長度、資料 8 bytes、CRC8（反射 0x8C、初值 0xFF，涵蓋前 16 bytes）。
+- 實機：通道 2 送 `a8 02 06 06 00 00 00 08 40 00 10 00 00 00 00 00 e0`，收到 `a9 02 86 05 00 00 00 08 43 00 10 00 92 01 02 00 5a`（586h，與 10-08 gs_usb 讀到的相同）。通道 1 與其他 node 無回應（那裡沒接東西）。
+- 板子會檢查 CRC（CRC 錯的幀不上匯流排、之後的幀正常）；回傳幀的 CRC 正確；不回送自己送出的幀；匯流排 1 Mbps（node 6 的速率）。
+- **一次 write 只能放一幀**：兩幀合併成一次 write、或前面多一個 byte，整包被丟掉；分開 write 的雜訊（單一 byte、半幀、達妙 30 bytes 幀）不影響下一幀，關閉再開啟也正常。
+- 往返時間（送出到收到第一個 byte）0.5～4 ms（16 次）。
+- 不回應 FD 版 SDK 的查詢命令（版本 `A4`、讀設定 `A6`）。
+- **連續送幀會掉**：不留間隔連送 8 幀（每幀一次 write），第 1～4 幀每次都送出，第 5 幀起會被板子丟掉且不回報（25 次中第 5～8 幀各到 20／8／18／8 次）；每幀間隔 0.2 ms 以上 40/40。`soulde_serial` 因此強制幀距至少 0.3 ms（`_MIN_GAP`）；經這個傳輸層連送 800 組 8 幀，800/800（`bench_evidence/20261012-soulde-burst-position-acm0.json`、`-transport-soak-acm0.json`）。
+- HMI 唯讀檢查（`scripts/hmi_readonly_check.py --backend soulde_serial --channel …@2 --node 6`）：連線、參數 288 列、監視 32 列、診斷 28 列、三種語言、中斷；送出 SDO 讀取 8219 筆、分段讀取、FD 1 筆，沒有被拒絕的幀（`bench_evidence/20261012-soulde-hmi-readonly-node6.json`）。寫入、MIT、Multi-Drive、CiA 402、NMT 沒在這條路徑上跑過。
+- node 2 一開始在這塊板上沒有回應（`-sdo-scan127-node2-only.json`、`-sdo-scan127-node2-swapped.json`），操作員換了一條 CAN 線並拔插 USB 後才回應 `a9 02 82 05 … ea`（`-sdo-scan15-node2-swapped-replug.json`）。換線與拔插 USB 同時發生，所以原因是線還是板子狀態，沒有分開驗證。「板子在匯流排錯誤後卡住、要拔插 USB 才恢復」只是假設，UNKNOWN。
+- 操作員說接了兩顆馬達，但兩個通道掃 node 1～127 只有通道 2 的 node 6 回應（`bench_evidence/20261012-soulde-sdo-scan127-acm0.json`）；第二顆的 node ID、接線與上電狀態待操作員確認。
+- **MIT 控制（操作員執行，`scripts/bench_operator.py --channel /dev/ttyACM0@1 --node 6`，無連桿，2026-10-12 14:27）**：`prepare`（範圍 12.5／65／18）、`enable-zero`（FC、零增益 MIT、FD 各有回饋，status 回到 6）、`mit-move`（kp 20、kd 1：+0.5 rad、回原位、−0.5 rad、回原位）都 completed。`mit-move` 1090 筆回饋 error code 全為 0；各段終點誤差 −0.008／+0.001／−0.020／0.000 rad；回饋間隔平均 5.5 ms、最大 9.2 ms。證據：`bench_evidence/20261012-142718-op-prepare-node6.json`、`-142730-op-enable-zero-node6.json`、`-142745-op-mit-move-node6.json`（這條路徑沒有 candump）。板子的 CAN1 埠同日也掃到 node 6（`-sdo-scan15-two-motors.json`）。參數寫入、Multi-Drive、CiA 402、NMT、看門狗觸發沒在這條路徑上跑過。
+- **CAN2 單顆 MIT（操作員，`--channel /dev/ttyACM0@2 --node 5`，無連桿，14:40）**：`prepare`、`enable-zero`、`mit-move` 都 completed；`mit-move` 1072 筆回饋 error code 全為 0，各段終點誤差 +0.012／−0.002／−0.020／−0.004 rad，放鬆後 status 6。韌體與 node 6 相同（`OMS2MD1V100b 2026070210T11`）。證據：`bench_evidence/20261012-144051-op-prepare-node5.json`、`-144053-op-enable-zero-node5.json`、`-144101-op-mit-move-node5.json`。
+- **雙埠模式（通道寫成 `<序列埠>@1+2`，一個 Controller 同時用 CAN1、CAN2）**：node 走哪個埠由 SDO 回覆學到（`route_channels`）；還沒回覆過的 node 只放行 SDO 讀取／中止與 FD（兩個埠都送）；同一個 node 在兩個埠都回覆時視為衝突，只放行 FD。因此同一塊板兩條匯流排的 node ID 不能重複。HMI 唯讀檢查（`--channel …@1+2`，node 6 在 CAN1、node 5 在 CAN2）：兩顆都連線正常，送出 SDO 讀取 8361／7753 筆、FD 各 1 筆，沒有被拒絕的幀（`bench_evidence/20261012-soulde-hmi-readonly-both-node6.json`、`-both-node5.json`）。
+- **兩個埠同時收到幀時板子會掉一幀**（實機，只送 SDO 讀取 1000h）：對 node 5（CAN2）與 node 6（CAN1）相隔 0.3 ms 各送一筆讀取，4000 個週期少 19 筆回覆（原始位元組裡就沒有那一幀，不是解碼問題）；兩個埠都送、但只有一個埠有回覆時 12000 個週期 0 筆；兩筆讀取多隔 0.3 ms 以上時 9000 個週期 0 筆（`bench_evidence/20261012-soulde-dual-read-probe.json`、`-probe2.json`）。`soulde_serial` 因此在連續兩次 write 送往不同埠時改用 1 ms 間隔（`_CROSS_GAP`）；改完後同樣的量測 4000 個週期 0 筆（`-probe3-cross-gap.json`，檔內沒有記錄當時的間隔值）。這只錯開由命令觸發的回覆；heartbeat、EMCY、TPDO 這類馬達主動送的幀，以及兩顆馬達回覆延遲差很多的情況，仍可能同時到達，上層要能容忍偶爾少一筆回饋。
+- **兩顆同時 MIT（操作員，`bench_operator.py --channel /dev/ttyACM0@1+2 --nodes 5,6 multi-mit-move`，兩顆無連桿）**：第一次（15:19，間隔還是 0.3 ms）第 9 個週期 node 5 沒有回饋，程式中止並對兩顆送 FD，兩顆 status 6（`bench_evidence/20261012-151943-op-multi-mit-move-node5.json`）。加上 `_CROSS_GAP` 後（15:42）completed：兩顆各 903 筆回饋、沒有漏、error code 全為 0；終點誤差 node 5 −0.005／+0.004／−0.015／+0.002 rad，node 6 +0.004／−0.015／−0.005／+0.015 rad；回饋間隔平均 6.6 ms、最大 9.9 ms；放鬆後兩顆 status 6（`bench_evidence/20261012-154243-op-multi-mit-move-node5.json`）。`multi-mit-move` 在任一顆 0.2 s 內沒有回饋時中止並放鬆全部。
+- UNKNOWN：DLC < 8 時（收、送兩個方向）是固定 17 bytes 還是 9+DLC（說明書範例與 FD 版函式庫是 9+DLC，USB2CAN 版函式庫固定 17；`soulde_serial` 送出固定 17、接收兩種都接受）。若板子要 9+DLC，NMT、SYNC、Multi-Drive RPDO、Lite 會無聲丟失；SDO、FC、FD、MIT 都是 8 bytes。可把板子的 CAN1、CAN2 對接（不接馬達）來量；匯流排沒有 ACK 或忙碌時板內佇列的行為；長時間、多顆馬達 MIT 速率下的掉幀率；擴展幀；匯流排錯誤狀態；沒有 ACK 時的行為；Windows（usbser 是否會把連續的 write 併成一包）；10-08 那塊板（序號 `397D35583035`）兩個方向都不轉發的原因；同一個埠上多顆馬達連續回覆時會不會掉幀（一條匯流排串 3 顆的接法）；雙埠模式下往沒有節點 ACK 的埠送廣播幀（未知 node 的 SDO 讀取、NMT、SYNC、FD）時板子的行為；雙埠衝突或換線後，FD 以外的停止命令（Multi-Drive FREE、CiA 402 停止字）會被擋或送到舊的埠；兩塊板同時使用。
 
 ## 已知限制（1.0.0）
 

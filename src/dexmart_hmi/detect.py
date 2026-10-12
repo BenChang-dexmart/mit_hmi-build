@@ -1,6 +1,6 @@
 """Find the CAN channels the connect dialog can offer, so nobody has to know that SocketCAN names an interface
-(can0) while gs_usb numbers the adapters in USB scan order (0, 1, ...) and a DaMiao USB2CAN is a serial port
-(/dev/ttyACM0, COM3). Nothing here sends on the bus."""
+(can0) while gs_usb numbers the adapters in USB scan order (0, 1, ...) and a SOULDE USB2CAN is a serial port
+(/dev/ttyACM0@2, COM3@1). Nothing here sends on the bus."""
 
 import os
 import re
@@ -48,8 +48,8 @@ def channels(backend: str, sys_net: str | Path = "/sys/class/net") -> list[Chann
             up = state in ("up", "unknown")  # vcan reports "unknown" while up
             found.append(Channel(path.name, f"{path.name}  ({'UP' if up else 'DOWN'})", up))
         return found
-    if backend == "dm_serial":
-        return _serial_ports()
+    if backend == "soulde_serial":
+        return _soulde_ports()
     # Linux: opening a gs_usb adapter through python-can detaches its kernel driver, so can0/can1 would vanish
     if sys.platform != "win32":
         _last_error = "gs_usb detection runs on Windows only; on Linux use socketcan (can0, can1, ...)"
@@ -62,8 +62,33 @@ def channels(backend: str, sys_net: str | Path = "/sys/class/net") -> list[Chann
     return [Channel(str(i), f"{i}  {name or 'gs_usb'}") for i, name in enumerate(names)]
 
 
-def _serial_ports(dev: str | Path = "/dev") -> list[Channel]:
-    """USB serial ports (USB2CAN V2.0 VID:PID is UNKNOWN, so every CDC port is offered; none is opened here)."""
+def _linux_cdc_ports(dev: str | Path) -> list[tuple[str, str]]:
+    """(/dev/ttyACM*, its /dev/serial/by-id name or '')."""
+    by_id = {}
+    for link in sorted(Path(dev, "serial", "by-id").glob("*")):
+        try:
+            by_id[str(link.resolve())] = link.name
+        except OSError:
+            continue
+    return [(str(p), by_id.get(str(p), "")) for p in sorted(Path(dev).glob("ttyACM*"))]
+
+
+SOULDE_VID = 0x1483
+# PID 0x1110-0x1113 (DIP switch, vendor usb_can.rules); only 0x1110 was seen on the bench
+SOULDE_PIDS = range(0x1110, 0x1114)
+
+
+def _soulde_channels(port: str, name: str) -> list[Channel]:
+    """Three entries per adapter: '<port>@1', '<port>@2' and '<port>@1+2' (both channels, one Controller). The port
+    name comes first: channel_from_text takes it."""
+    return [
+        Channel(f"{port}@{text}", f"{port}@{text}  {label}  {name}".rstrip())
+        for text, label in (("1", "CAN1"), ("2", "CAN2"), ("1+2", "CAN1+CAN2"))
+    ]
+
+
+def _soulde_ports(dev: str | Path = "/dev") -> list[Channel]:
+    """SOULDE / DingLAB USB2CAN adapters, each listed once per CAN channel. Nothing is opened here."""
     global _last_error
     if sys.platform == "win32":
         try:
@@ -71,15 +96,33 @@ def _serial_ports(dev: str | Path = "/dev") -> list[Channel]:
         except ImportError as exc:
             _last_error = f"{type(exc).__name__}: {exc}"
             return []
-        return [Channel(p.device, f"{p.device}  {p.description}") for p in sorted(comports())]
-    by_id = {}
-    for link in sorted(Path(dev, "serial", "by-id").glob("*")):
-        try:
-            by_id[str(link.resolve())] = link.name
-        except OSError:
-            continue
-    ports = sorted(str(p) for p in Path(dev).glob("ttyACM*"))
-    return [Channel(p, f"{p}  {by_id.get(p, '')}".rstrip()) for p in ports]
+        found = []
+        for p in sorted(comports()):
+            if p.vid == SOULDE_VID and p.pid in SOULDE_PIDS:
+                found += _soulde_channels(p.device, p.description or "")
+        return found
+    return [
+        ch
+        for port, name in _linux_cdc_ports(dev)
+        if "SOULDE" in name.upper()  # by-id name: usb-SOULDE_Studio_USB2CAN_<serial>-if00 (bench 2026-10-12)
+        for ch in _soulde_channels(port, name)
+    ]
+
+
+def split_channel(text: str) -> tuple[str, int | None]:
+    """'/dev/ttyACM0@2' -> ('/dev/ttyACM0', 2); COM3@1 -> ('COM3', 1); '/dev/ttyACM0@1+2' -> ('/dev/ttyACM0', 0),
+    where 0 is the transport's BOTH. Only a trailing @1, @2 or @1+2 counts."""
+    m = re.fullmatch(r"(.+)@(1\+2|[12])", text.strip())
+    if not m:
+        return text.strip(), None
+    return m.group(1), 0 if m.group(2) == "1+2" else int(m.group(2))
+
+
+def same_channel(a: str, b: str) -> bool:
+    """Same adapter port and the same CAN channel (both texts must carry @1 or @2)."""
+    port_a, ch_a = split_channel(a)
+    port_b, ch_b = split_channel(b)
+    return ch_a is not None and ch_a == ch_b and same_port(port_a, port_b)
 
 
 def is_serial_port(text: str) -> bool:

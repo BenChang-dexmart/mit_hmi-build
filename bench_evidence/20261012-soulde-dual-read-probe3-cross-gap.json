@@ -1,0 +1,82 @@
+{
+  "port": "/dev/serial/by-id/usb-SOULDE_Studio_USB2CAN_397E35543035-if00",
+  "runs": [
+    {
+      "order": [
+        5,
+        6
+      ],
+      "extra_gap_s": 0.0,
+      "cycles": 2000,
+      "replies": {
+        "5": 2000,
+        "6": 2000
+      },
+      "raw_bytes": 68000,
+      "raw_frames": {
+        "ch2 0x585": 2000,
+        "ch1 0x586": 2000
+      },
+      "first_lost_cycles": []
+    },
+    {
+      "order": [
+        6,
+        5
+      ],
+      "extra_gap_s": 0.0,
+      "cycles": 2000,
+      "replies": {
+        "5": 2000,
+        "6": 2000
+      },
+      "raw_bytes": 68000,
+      "raw_frames": {
+        "ch1 0x586": 2000,
+        "ch2 0x585": 2000
+      },
+      "first_lost_cycles": []
+    },
+    {
+      "order": [
+        5,
+        6
+      ],
+      "extra_gap_s": 0.001,
+      "cycles": 1000,
+      "replies": {
+        "5": 1000,
+        "6": 1000
+      },
+      "raw_bytes": 34000,
+      "raw_frames": {
+        "ch2 0x585": 1000,
+        "ch1 0x586": 1000
+      },
+      "first_lost_cycles": []
+    },
+    {
+      "order": [
+        5,
+        6
+      ],
+      "extra_gap_s": 0.003,
+      "cycles": 1000,
+      "replies": {
+        "5": 1000,
+        "6": 1000
+      },
+      "raw_bytes": 34000,
+      "raw_frames": {
+        "ch2 0x585": 1000,
+        "ch1 0x586": 1000
+      },
+      "first_lost_cycles": []
+    }
+  ],
+  "route": {
+    "5": 2,
+    "6": 1
+  },
+  "conflicts": []
+}

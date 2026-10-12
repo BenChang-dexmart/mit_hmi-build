@@ -14,7 +14,7 @@ Dexmart 關節模組（PJI106、PJI78、PJI57 CAN 版）的控制軟體，公司
 | 平台 | 啟動 HMI | 轉接器 |
 |---|---|---|
 | Linux | `scripts/hmi_linux.sh`（可加 `--channel can1 --nodes 10-12`） | SocketCAN，介面要先 `sudo ip link set can0 type can bitrate 1000000 && sudo ip link set can0 up` |
-| 達妙 USB2CAN V2.0（Linux／Windows） | 連線設定的介面選 `dm_serial`，通道選 `/dev/ttyACM0` 或 `COM3`；命令列 `--backend dm_serial --channel /dev/ttyACM0` | 轉接板原廠韌體（USB 序列埠），不必刷 gs_usb；CAN bitrate 由轉接板決定。**只有離線測試，實機未驗證**（待查見 `docs/ACCEPTANCE.md`） |
+| SOULDE／DingLAB USB2CAN（Linux／Windows） | 介面選 `soulde_serial`，通道選 `/dev/ttyACM0@2` 或 `COM3@2`（`@1`／`@2` 是板上的 CAN 埠，`@1+2` 是兩個埠一起用）；命令列 `--backend soulde_serial --channel /dev/ttyACM0@2` | 列舉名稱 `SOULDE Studio USB2CAN`（VID `1483`）的板子（USB 序列埠，不必刷 gs_usb）。固定 1 Mbps；一塊板只能被一個程式開啟，`@1+2` 時兩條匯流排的 node ID 不能重複。Linux 實機驗證過讀取、單顆 MIT 使能／位置移動／放鬆，以及兩個埠各一顆同時 MIT 位置移動（PJI106，2026-10-12）；參數寫入、Multi-Drive、CiA 402、NMT、Windows 未驗證（見 `docs/ACCEPTANCE.md`） |
 | Windows（有 Python） | `scripts\hmi_windows.bat`，第一次先 `py -m pip install --require-hashes -r requirements-windows.txt` | gs_usb（InnoMaker／candleLight），經 python-can；要用 Zadig 把裝置綁成 WinUSB 驅動 |
 | Windows（沒有 Python） | `DexmartHMI-py311.exe`／`-py312.exe`／`-py313.exe`（三個功能相同，依建置用的 Python 版本命名；用 `SHA256SUMS.txt` 核對） | 同上；**未在 Windows 實機驗證**，SmartScreen 會警告（沒有簽章） |
 | 任何平台 | `python -m dexmart_hmi --backend mock` | 模擬，不需硬體 |

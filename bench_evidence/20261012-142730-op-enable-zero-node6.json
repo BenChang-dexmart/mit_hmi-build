@@ -1,0 +1,46 @@
+{
+  "step": "enable-zero",
+  "node": 6,
+  "channel": "/dev/ttyACM0@1",
+  "started": "2026-10-12T14:27:30",
+  "identity": {
+    "device_name": "01-OMS2C-N015RE",
+    "hardware_version": "02",
+    "firmware_version": "OMS2MD1V100b 2026070210T11"
+  },
+  "after_enable": {
+    "pos": -0.5548561837186234,
+    "vel": -0.015873015873012264,
+    "tau": 0.4351648351648336,
+    "error_code": 0,
+    "error_name": "ok",
+    "mos_temp_raw": 34,
+    "motor_temp_raw": 30,
+    "received_at": 199913.779082273,
+    "seq": 1
+  },
+  "after_mit": {
+    "pos": -0.5548561837186234,
+    "vel": -0.015873015873012264,
+    "tau": 1.0153846153846153,
+    "error_code": 0,
+    "error_name": "ok",
+    "mos_temp_raw": 34,
+    "motor_temp_raw": 30,
+    "received_at": 199913.780715938,
+    "seq": 2
+  },
+  "status_after_disable": 6,
+  "after_disable": {
+    "pos": -0.5548561837186234,
+    "vel": -0.015873015873012264,
+    "tau": 0.11868131868131826,
+    "error_code": 0,
+    "error_name": "ok",
+    "mos_temp_raw": 34,
+    "motor_temp_raw": 30,
+    "received_at": 199913.782554243,
+    "seq": 3
+  },
+  "result": "completed"
+}

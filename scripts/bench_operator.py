@@ -3,9 +3,11 @@ drive settings. Only the operator runs this, in their own terminal, with the mot
 
 Usage:
     env -u PYTHONPATH .venv/bin/python scripts/bench_operator.py --node 6 --model PJI106 <step>
+    env -u PYTHONPATH .venv/bin/python scripts/bench_operator.py --channel /dev/ttyACM0@1 --node 6 --model PJI106 <step>
     env -u PYTHONPATH .venv/bin/python scripts/bench_operator.py --mock --yes <step>   # offline rehearsal
 
-Run `candump -L can0 > bench_evidence/<name>.log` in another terminal during every step.
+Run `candump -L can0 > bench_evidence/<name>.log` in another terminal during every step. candump cannot see
+the SOULDE path (--channel <port>@1, @2 or @1+2), so the JSON in bench_evidence/ is the only evidence there.
 Each step prints what it will send and waits for "YES". --yes skips that and is accepted only with --mock.
 Results go to bench_evidence/.
 
@@ -25,6 +27,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from dexmart import Controller, cia402  # noqa: E402
+from dexmart_hmi.detect import split_channel  # noqa: E402  (one parse of <port>@1, @2, @1+2)
 
 STEPS = {}
 
@@ -1976,6 +1979,117 @@ def s_cia402_velocity(m, log, args):
         raise RuntimeError(f"drive not switch_on_disabled after disable voltage: {log['state_after']}")
 
 
+MULTI_STEP = "multi-mit-move"
+
+
+def _parse_nodes(text: str) -> list[int]:
+    """'5,6' -> [5, 6]: two or more distinct node ids in 1..127, in the order given."""
+    nodes = []
+    for part in text.split(","):
+        node = int(part.strip())  # ValueError on text
+        if not 1 <= node <= 127 or node in nodes:
+            raise ValueError(f"node ids must be distinct and in 1..127: {part.strip()!r}")
+        nodes.append(node)
+    if len(nodes) < 2:
+        raise ValueError("give two or more node ids, e.g. 5,6")
+    return nodes
+
+
+def _disable_all(motors, log) -> bool:
+    """Disable every motor, even after an earlier failure; one that raises does not stop the others. Then each
+    must read Servo Off (as _verify_stopped does for one motor). Returns True when anything failed."""
+    log["disable_errors"], log["verify_errors"], log["status_after_disable"] = {}, {}, {}
+    for node, mo in motors.items():
+        try:
+            mo.disable()
+        except Exception as exc:
+            log["disable_errors"][node] = f"{type(exc).__name__}: {exc}"
+            print(f"WARNING: node {node} disable failed: {exc}. Cut power if the motor holds.")
+    for node, mo in motors.items():
+        check = {}
+        try:
+            _verify_stopped(mo, check)
+        except Exception as exc:
+            log["verify_errors"][node] = f"{type(exc).__name__}: {exc}"
+        if "status_after_disable" in check:
+            log["status_after_disable"][node] = check["status_after_disable"]
+    return bool(log["disable_errors"] or log["verify_errors"])
+
+
+def _multi_track(controller, motors, samples, missed, label, seconds, rate, targets):
+    """mit-move's _track for several motors: one send_mit_many and one wait_states per cycle. A node without
+    feedback in time is counted in `missed` and ends the step with RuntimeError (the caller disables every motor)."""
+    period = 1.0 / rate
+    seq = {node: mo.state.seq if mo.state else 0 for node, mo in motors.items()}
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < seconds:
+        controller.send_mit_many({n: (targets[n], 0.0, MOVE_KP, MOVE_KD, 0.0) for n in motors})
+        if controller.last_mit_errors:  # a motor that did not get its command must not move unnoticed
+            raise RuntimeError(f"MIT command not sent during {label}: {controller.last_mit_errors}")
+        states = controller.wait_states(max(0.2, period * 2), after=seq)
+        for node, state in states.items():
+            if state is None:
+                missed[node] += 1
+                raise RuntimeError(f"node {node}: no MIT feedback during {label}")
+            seq[node] = state.seq
+            samples[node].append(
+                [
+                    label,
+                    round(time.monotonic() - t0, 4),
+                    round(state.pos, 5),
+                    round(state.vel, 4),
+                    round(state.tau, 4),
+                    state.error_code,
+                ]
+            )
+            if state.error_code:
+                raise RuntimeError(
+                    f"node {node}: MIT feedback error {state.error_code:#x} ({state.error_name}) during {label}"
+                )
+        time.sleep(max(0.0, period - 0.001))
+
+
+@step(
+    MULTI_STEP,
+    "(motors turn) enable every node in --nodes, then the mit-move steps (+0.5 rad, back, -0.5 rad, back; "
+    "kp 20, kd 1, 1.5 s each, 200 Hz) on all of them at once, then disable all.",
+)
+def s_multi_mit_move(m, log, args):
+    motors = {args.node: m}
+    for node in args.nodes_list[1:]:
+        motors[node] = args.controller.add_motor(node, args.motor_model, watchdog=args.watchdog)
+    samples = {node: [] for node in motors}
+    missed = {node: 0 for node in motors}
+    log["samples"], log["missed_feedback"], log["summary"] = samples, missed, {n: {} for n in motors}
+    log["mit_errors"] = {}
+    try:
+        limits = {node: mo.prepare() for node, mo in motors.items()}
+        for mo in motors.values():
+            mo.enable()
+        starts = log["start_pos"] = {node: _current_state(mo).pos for node, mo in motors.items()}
+        for node, p0 in starts.items():
+            if abs(p0) + MOVE_RAD > limits[node].p_max - 0.5:
+                raise Refused(
+                    f"node {node}: position {p0:.3f} rad too close to the MIT range +/-{limits[node].p_max}"
+                )
+        for label, delta in (("plus", MOVE_RAD), ("back1", 0.0), ("minus", -MOVE_RAD), ("back2", 0.0)):
+            targets = {node: p0 + delta for node, p0 in starts.items()}
+            _multi_track(args.controller, motors, samples, missed, label, 1.5, 200, targets)
+            for node in motors:
+                summary = log["summary"][node]
+                summary[label] = _summary(samples[node], label, targets[node])
+    except Exception as exc:
+        log["step_error"] = f"{type(exc).__name__}: {exc}"
+        raise
+    finally:
+        failed = _disable_all(motors, log)
+        log["mit_errors"] = {str(n): str(e) for n, e in args.controller.last_mit_errors.items()}
+        if failed and "step_error" not in log:  # the steps passed but a motor may still be energized
+            raise RuntimeError(
+                f"disable failed for {sorted(motors)}: {log['disable_errors']} {log['verify_errors']}"
+            )
+
+
 def _current_state(m):
     """Feedback after enable. Whether the drive answers enable is UNKNOWN, so fall back to one zero-gain frame."""
     try:
@@ -1995,7 +2109,11 @@ def _feedback(m, after_seq, timeout):
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("step", choices=sorted(STEPS))
-    ap.add_argument("--channel", default="can0")
+    ap.add_argument(
+        "--channel",
+        default="can0",
+        help="SocketCAN interface (default can0), or SOULDE adapter port + channel as <port>@1, @2 or @1+2",
+    )
     ap.add_argument("--node", type=int, default=6)
     ap.add_argument("--model", default="PJI106")
     ap.add_argument("--kp", type=float, default=5.0)
@@ -2025,6 +2143,12 @@ def main(argv=None) -> int:
         default=None,
         help="cia402-velocity only, required: cap for |--velocity| in drive units (no default)",
     )
+    ap.add_argument(
+        "--nodes",
+        default=None,
+        help="multi-mit-move only, required: comma list of 2 or more node ids, e.g. 5,6 (the first id is the "
+        "main motor of the other steps)",
+    )
     ap.add_argument("--out", type=Path, default=Path(__file__).resolve().parents[1] / "bench_evidence")
     ap.add_argument("--mock", action="store_true", help="rehearse against the in-process mock drive")
     ap.add_argument("--yes", action="store_true", help="skip the YES prompt; only with --mock")
@@ -2032,37 +2156,63 @@ def main(argv=None) -> int:
     if args.yes and not args.mock:
         ap.error("--yes is accepted only with --mock: on hardware every step asks for YES")
     fn, summary = STEPS[args.step]
+    args.nodes_list = [args.node]
+    if args.step == MULTI_STEP:
+        if not args.nodes:
+            ap.error(f"{MULTI_STEP} needs --nodes, e.g. --nodes 5,6")
+        try:
+            args.nodes_list = _parse_nodes(args.nodes)
+        except ValueError as exc:
+            ap.error(f"--nodes: {exc}")
+        args.node = args.nodes_list[0]
 
     print(f"step {args.step}: {summary}")
     print(f"target: {'mock' if args.mock else args.channel} node {args.node} model {args.model}")
-    if not args.yes and input('motor unloaded and clear? type "YES" to send: ').strip() != "YES":
+    if args.step == MULTI_STEP:
+        print(
+            f"nodes: {', '.join(map(str, args.nodes_list))}; node {args.node} is the main motor of this run "
+            "(the first id of --nodes), the step adds the others with the same model and watchdog"
+        )
+        question = f'motors {args.nodes_list} unloaded and clear? type "YES" to send: '
+    else:
+        question = 'motor unloaded and clear? type "YES" to send: '
+    if not args.yes and input(question).strip() != "YES":
         print("cancelled; nothing sent")
         return 2
 
     log: dict = {
         "step": args.step,
         "node": args.node,
+        "nodes": args.nodes_list,
+        "channel": "mock" if args.mock else args.channel,
         "started": datetime.now().isoformat(timespec="seconds"),
     }
+    if args.step == MULTI_STEP:
+        log["main_motor_note"] = f"node {args.node} = first id of --nodes; the others are added by the step"
     try:  # evidence is written also for Ctrl-C and failures before the step (connect, identity)
         if args.mock:
             from dexmart import MockDrive, ModelSpec
 
-            drive = MockDrive(args.node)
-            controller = Controller.mock(drive)
+            drives = [MockDrive(n) for n in args.nodes_list]
+            controller = Controller.mock(*drives)
             model = ModelSpec(
                 name="MOCK",
                 peak_torque_nm=10.0,
                 rated_current_a=5.2,
                 peak_current_a=45.0,
-                verified_firmware=(drive.strings[0x100A],),
+                verified_firmware=(drives[0].strings[0x100A],),
             )
         else:
-            controller = Controller.socketcan(args.channel)
+            port, can_channel = split_channel(args.channel)
+            if can_channel is not None:  # SOULDE adapter: <port>@1, @2 or @1+2 (0 = both channels)
+                controller = Controller.soulde_serial(port, can_channel)
+            else:
+                controller = Controller.socketcan(args.channel)
             model = args.model
         with controller:  # close() sends FD before the error is recorded
             m = controller.add_motor(args.node, model, watchdog=args.watchdog)
             args.controller = controller
+            args.motor_model = model
             log["identity"] = asdict(m.identity)
             fn(m, log, args)
             log["result"] = "completed"

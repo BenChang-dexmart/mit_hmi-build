@@ -1,0 +1,19 @@
+{
+  "step": "prepare",
+  "node": 6,
+  "channel": "/dev/ttyACM0@1",
+  "started": "2026-10-12T14:27:18",
+  "identity": {
+    "device_name": "01-OMS2C-N015RE",
+    "hardware_version": "02",
+    "firmware_version": "OMS2MD1V100b 2026070210T11"
+  },
+  "limits": {
+    "p_max": 12.5,
+    "v_max": 65.0,
+    "t_max": 18.0,
+    "kp_max": 500.0,
+    "kd_max": 5.0
+  },
+  "result": "completed"
+}

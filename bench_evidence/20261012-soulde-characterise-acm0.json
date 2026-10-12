@@ -1,0 +1,191 @@
+{
+ "port": "/dev/serial/by-id/usb-SOULDE_Studio_USB2CAN_397E35543035-if00",
+ "steps": [
+  {
+   "name": "good #0",
+   "tx": [
+    "a8 02 06 06 00 00 00 08 40 00 10 00 00 00 00 00 e0"
+   ],
+   "rx": "a9 02 86 05 00 00 00 08 43 00 10 00 92 01 02 00 5a",
+   "rx_frames": 1.0,
+   "first_rx_ms": 4.04,
+   "rx_crc_ok": [
+    true
+   ]
+  },
+  {
+   "name": "good #1",
+   "tx": [
+    "a8 02 06 06 00 00 00 08 40 00 10 00 00 00 00 00 e0"
+   ],
+   "rx": "a9 02 86 05 00 00 00 08 43 00 10 00 92 01 02 00 5a",
+   "rx_frames": 1.0,
+   "first_rx_ms": 1.85,
+   "rx_crc_ok": [
+    true
+   ]
+  },
+  {
+   "name": "good #2",
+   "tx": [
+    "a8 02 06 06 00 00 00 08 40 00 10 00 00 00 00 00 e0"
+   ],
+   "rx": "a9 02 86 05 00 00 00 08 43 00 10 00 92 01 02 00 5a",
+   "rx_frames": 1.0,
+   "first_rx_ms": 1.59,
+   "rx_crc_ok": [
+    true
+   ]
+  },
+  {
+   "name": "bad crc",
+   "tx": [
+    "a8 02 06 06 00 00 00 08 40 00 10 00 00 00 00 00 1f"
+   ],
+   "rx": "",
+   "rx_frames": 0.0,
+   "first_rx_ms": null,
+   "rx_crc_ok": []
+  },
+  {
+   "name": "good after bad crc",
+   "tx": [
+    "a8 02 06 06 00 00 00 08 40 00 10 00 00 00 00 00 e0"
+   ],
+   "rx": "a9 02 86 05 00 00 00 08 43 00 10 00 92 01 02 00 5a",
+   "rx_frames": 1.0,
+   "first_rx_ms": 0.89,
+   "rx_crc_ok": [
+    true
+   ]
+  },
+  {
+   "name": "two good in one write",
+   "tx": [
+    "a8 02 06 06 00 00 00 08 40 00 10 00 00 00 00 00 e0 a8 02 06 06 00 00 00 08 40 00 10 00 00 00 00 00 e0"
+   ],
+   "rx": "",
+   "rx_frames": 0.0,
+   "first_rx_ms": null,
+   "rx_crc_ok": []
+  },
+  {
+   "name": "stray 00 (own write) then good",
+   "tx": [
+    "00",
+    "a8 02 06 06 00 00 00 08 40 00 10 00 00 00 00 00 e0"
+   ],
+   "rx": "a9 02 86 05 00 00 00 08 43 00 10 00 92 01 02 00 5a",
+   "rx_frames": 1.0,
+   "first_rx_ms": 0.57,
+   "rx_crc_ok": [
+    true
+   ]
+  },
+  {
+   "name": "good",
+   "tx": [
+    "a8 02 06 06 00 00 00 08 40 00 10 00 00 00 00 00 e0"
+   ],
+   "rx": "a9 02 86 05 00 00 00 08 43 00 10 00 92 01 02 00 5a",
+   "rx_frames": 1.0,
+   "first_rx_ms": 0.58,
+   "rx_crc_ok": [
+    true
+   ]
+  },
+  {
+   "name": "stray 00 + good in one write",
+   "tx": [
+    "00 a8 02 06 06 00 00 00 08 40 00 10 00 00 00 00 00 e0"
+   ],
+   "rx": "",
+   "rx_frames": 0.0,
+   "first_rx_ms": null,
+   "rx_crc_ok": []
+  },
+  {
+   "name": "good",
+   "tx": [
+    "a8 02 06 06 00 00 00 08 40 00 10 00 00 00 00 00 e0"
+   ],
+   "rx": "a9 02 86 05 00 00 00 08 43 00 10 00 92 01 02 00 5a",
+   "rx_frames": 1.0,
+   "first_rx_ms": 1.0,
+   "rx_crc_ok": [
+    true
+   ]
+  },
+  {
+   "name": "half frame (8 bytes) then good",
+   "tx": [
+    "a8 02 06 06 00 00 00 08",
+    "a8 02 06 06 00 00 00 08 40 00 10 00 00 00 00 00 e0"
+   ],
+   "rx": "a9 02 86 05 00 00 00 08 43 00 10 00 92 01 02 00 5a",
+   "rx_frames": 1.0,
+   "first_rx_ms": 0.9,
+   "rx_crc_ok": [
+    true
+   ]
+  },
+  {
+   "name": "good",
+   "tx": [
+    "a8 02 06 06 00 00 00 08 40 00 10 00 00 00 00 00 e0"
+   ],
+   "rx": "a9 02 86 05 00 00 00 08 43 00 10 00 92 01 02 00 5a",
+   "rx_frames": 1.0,
+   "first_rx_ms": 0.53,
+   "rx_crc_ok": [
+    true
+   ]
+  },
+  {
+   "name": "dm_serial 30-byte frame",
+   "tx": [
+    "55 aa 1e 03 01 00 00 00 0a 00 00 00 00 06 06 00 00 00 08 00 00 40 00 10 00 00 00 00 00 00"
+   ],
+   "rx": "",
+   "rx_frames": 0.0,
+   "first_rx_ms": null,
+   "rx_crc_ok": []
+  },
+  {
+   "name": "good after dm frame",
+   "tx": [
+    "a8 02 06 06 00 00 00 08 40 00 10 00 00 00 00 00 e0"
+   ],
+   "rx": "a9 02 86 05 00 00 00 08 43 00 10 00 92 01 02 00 5a",
+   "rx_frames": 1.0,
+   "first_rx_ms": 0.65,
+   "rx_crc_ok": [
+    true
+   ]
+  },
+  {
+   "name": "good",
+   "tx": [
+    "a8 02 06 06 00 00 00 08 40 00 10 00 00 00 00 00 e0"
+   ],
+   "rx": "a9 02 86 05 00 00 00 08 43 00 10 00 92 01 02 00 5a",
+   "rx_frames": 1.0,
+   "first_rx_ms": 0.76,
+   "rx_crc_ok": [
+    true
+   ]
+  },
+  {
+   "name": "good after reopen",
+   "tx": [
+    "a8 02 06 06 00 00 00 08 40 00 10 00 00 00 00 00 e0"
+   ],
+   "rx": "a9 02 86 05 00 00 00 08 43 00 10 00 92 01 02 00 5a",
+   "rx_frames": 1.0,
+   "first_rx_ms": 0.57,
+   "rx_crc_ok": [
+    true
+   ]
+  }
+ ]
+}

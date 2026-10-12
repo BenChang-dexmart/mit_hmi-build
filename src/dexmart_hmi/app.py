@@ -74,8 +74,15 @@ def _open_controller(s: dict, nodes: list[int], sdo_timeout: float) -> Controlle
         return Controller.socketcan(channel, sdo_timeout=sdo_timeout)
     if s["backend"] == "mock":
         return Controller.mock(*_mock_drives(nodes), sdo_timeout=sdo_timeout)
-    if s["backend"] == "dm_serial":
-        return Controller.dm_serial(channel, sdo_timeout=sdo_timeout)
+    if s["backend"] == "soulde_serial":
+        port, can_channel = detect.split_channel(channel)
+        if can_channel is None:
+            raise ValueError(
+                T(
+                    "SOULDE 轉接器需要指定 CAN 通道：在埠名後加 @1、@2（單一通道）或 @1+2（兩個通道），例如 /dev/ttyACM0@2。"
+                )
+            )
+        return Controller.soulde_serial(port, can_channel, sdo_timeout=sdo_timeout)
     return Controller.pycan(s["backend"], channel, s["bitrate"], sdo_timeout=sdo_timeout)
 
 
@@ -94,11 +101,11 @@ def channel_choices(backend: str, current: str, bitrate: int = 1_000_000) -> tup
     found = detect.channels(backend)
     values = [c.label for c in found]
     want = channel_from_text(backend, current)
-    if backend == "dm_serial":
-        # any CDC device is listed (VID:PID UNKNOWN): never swap a chosen port for another one
-        kept = next((c for c in found if detect.same_port(c.channel, want)), None)
-        if not kept and detect.is_serial_port(want):
-            return values, want, T("{c} 不在清單中；保留，不自動改選其他序列埠。", c=want)
+    if backend == "soulde_serial":
+        # same port AND same CAN channel; a different port or channel is never picked for the user
+        kept = next((c for c in found if detect.same_channel(c.channel, want)), None)
+        if found and not kept and detect.is_serial_port(detect.split_channel(want)[0]):
+            return values, want, T("{c} 不在清單中；保留，不自動改選其他通道。", c=want)
     else:
         kept = next((c for c in found if c.channel == want), None)
     pick = kept or next((c for c in found if c.up), None) or (found[0] if found else None)
@@ -114,17 +121,21 @@ def channel_choices(backend: str, current: str, bitrate: int = 1_000_000) -> tup
             return values, current, note + (f"\n{why}" if why else "")
         if backend == "socketcan":
             return values, current, T("找不到 CAN 介面（/sys/class/net）。")
-        if backend == "dm_serial":
+        if backend == "soulde_serial":
             why = detect.last_error()
-            return values, current, T("找不到序列埠：確認達妙 USB2CAN 已插上。") + (f"\n{why}" if why else "")
+            return (
+                values,
+                current,
+                T("找不到 SOULDE / DingLAB USB2CAN 轉接器：確認已插上。") + (f"\n{why}" if why else ""),
+            )
         return values, current, ""
     if not pick.up:
         hint = (
             T("{c} 未啟用，請在終端機執行：", c=pick.channel) + "\n" + detect.down_hint(pick.channel, bitrate)
         )
         return values, pick.label, replaced + hint
-    if backend == "dm_serial":
-        return values, pick.label, replaced + T("CAN bitrate 由轉接器決定，這裡的設定不適用。")
+    if backend == "soulde_serial":
+        return values, pick.label, replaced + T("CAN bitrate 固定為 1 Mbps，這裡的設定不適用。")
     return values, pick.label, replaced + T("找到 {n} 個通道", n=len(found))
 
 
@@ -134,8 +145,10 @@ def detect_nodes(s: dict) -> list[tuple["detect.Channel", "list[int] | str | Non
     rows = []
     want = channel_from_text(s["backend"], str(s["channel"]))
     for c in detect.channels(s["backend"]):
-        if s["backend"] == "dm_serial" and not detect.same_port(c.channel, want):
-            continue  # any CDC device is offered; only write to the port the user picked
+        if s["backend"] == "soulde_serial" and not detect.same_port(
+            detect.split_channel(c.channel)[0], detect.split_channel(want)[0]
+        ):
+            continue  # any CDC device is offered; only write to the port the user picked (both CAN channels of it)
         if not c.up:
             rows.append((c, None))
             continue
@@ -150,7 +163,13 @@ def pick_detected(rows, current: str, backend: str):
     """The (channel, nodes) to fill in: the selected channel if it has nodes, else the first that has any."""
     want = channel_from_text(backend, current)
     with_nodes = [(c, n) for c, n in rows if isinstance(n, list) and n]
-    return next(((c, n) for c, n in with_nodes if c.channel == want), None) or next(iter(with_nodes), None)
+
+    def selected(c) -> bool:
+        if backend == "soulde_serial":  # two rows per adapter: same port AND same CAN channel
+            return detect.same_channel(c.channel, want)
+        return c.channel == want
+
+    return next(((c, n) for c, n in with_nodes if selected(c)), None) or next(iter(with_nodes), None)
 
 
 SCAN_NODES = list(range(1, 16))  # the MIT ids that 09-19 (Max 32) can hold
@@ -196,7 +215,7 @@ class ConnectDialog(tk.Toplevel):
                 T("介面"),
                 ttk.Combobox(
                     port,
-                    values=["socketcan", "gs_usb", "dm_serial", "mock"],
+                    values=["socketcan", "gs_usb", "soulde_serial", "mock"],
                     state="readonly",
                     textvariable=self.vars["backend"],
                     width=14,

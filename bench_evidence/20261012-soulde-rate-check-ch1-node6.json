@@ -1,0 +1,285 @@
+{
+  "port": "/dev/serial/by-id/usb-SOULDE_Studio_USB2CAN_397E35543035-if00",
+  "channel": 1,
+  "node": 6,
+  "absent": 127,
+  "arguments": {
+    "channel": "/dev/serial/by-id/usb-SOULDE_Studio_USB2CAN_397E35543035-if00@1",
+    "node": 6,
+    "absent": 127,
+    "frames": 12,
+    "rates": [
+      50.0,
+      100.0,
+      200.0,
+      250.0
+    ],
+    "seconds": 10.0,
+    "latency_n": 2000,
+    "out": "bench_evidence/20261012-soulde-rate-check-ch1-node6.json",
+    "selftest": false
+  },
+  "_MIN_GAP": 0.0003,
+  "start_time": "2026-10-12T14:15:50",
+  "notes": [
+    "payload is SDO upload 1000h:00 only",
+    "RX load is one reply per cycle, not one feedback frame per motor",
+    "frames to the absent node are acknowledged by the live node; their delivery is inferred from the sampled position only"
+  ],
+  "preconditions": {
+    "live_reply": "4300100092010200",
+    "absent_requests": 3,
+    "absent_replies": 0
+  },
+  "latency": {
+    "count": 2000,
+    "lost": 0,
+    "send_errors": 0,
+    "ms": {
+      "n": 2000,
+      "min": 0.632,
+      "p50": 1.01,
+      "p95": 1.717,
+      "p99": 3.109,
+      "max": 4.915
+    }
+  },
+  "load": [
+    {
+      "rate_hz": 50.0,
+      "seconds": 10.0,
+      "cycles_sent": 498,
+      "frames_sent": 5976,
+      "send_errors": 0,
+      "stopped_early": false,
+      "replies": 498,
+      "lost": 0,
+      "loss_pct": 0.0,
+      "replies_per_position": [
+        41,
+        42,
+        42,
+        42,
+        42,
+        42,
+        42,
+        42,
+        41,
+        40,
+        41,
+        41
+      ],
+      "sends_per_position": [
+        41,
+        42,
+        42,
+        42,
+        42,
+        42,
+        42,
+        42,
+        41,
+        40,
+        41,
+        41
+      ],
+      "latency_ms": {
+        "n": 498,
+        "min": 1.031,
+        "p50": 3.352,
+        "p95": 7.124,
+        "p99": 9.594,
+        "max": 14.44
+      },
+      "burst_ms": {
+        "n": 498,
+        "min": 4.269,
+        "p50": 4.955,
+        "p95": 9.377,
+        "p99": 15.484,
+        "max": 23.938
+      },
+      "overruns": 2,
+      "slots_skipped": 2,
+      "achieved_cycle_hz": 49.875,
+      "unmatched_replies": 0
+    },
+    {
+      "rate_hz": 100.0,
+      "seconds": 10.0,
+      "cycles_sent": 998,
+      "frames_sent": 11976,
+      "send_errors": 0,
+      "stopped_early": false,
+      "replies": 998,
+      "lost": 0,
+      "loss_pct": 0.0,
+      "replies_per_position": [
+        83,
+        84,
+        84,
+        84,
+        83,
+        83,
+        83,
+        83,
+        83,
+        83,
+        83,
+        82
+      ],
+      "sends_per_position": [
+        83,
+        84,
+        84,
+        84,
+        83,
+        83,
+        83,
+        83,
+        83,
+        83,
+        83,
+        82
+      ],
+      "latency_ms": {
+        "n": 998,
+        "min": 0.894,
+        "p50": 2.867,
+        "p95": 4.732,
+        "p99": 5.639,
+        "max": 9.095
+      },
+      "burst_ms": {
+        "n": 998,
+        "min": 4.287,
+        "p50": 4.579,
+        "p95": 4.838,
+        "p99": 7.166,
+        "max": 11.343
+      },
+      "overruns": 1,
+      "slots_skipped": 2,
+      "achieved_cycle_hz": 99.853,
+      "unmatched_replies": 0
+    },
+    {
+      "rate_hz": 200.0,
+      "seconds": 10.0,
+      "cycles_sent": 1966,
+      "frames_sent": 23592,
+      "send_errors": 0,
+      "stopped_early": false,
+      "replies": 1966,
+      "lost": 0,
+      "loss_pct": 0.0,
+      "replies_per_position": [
+        162,
+        164,
+        166,
+        164,
+        165,
+        164,
+        162,
+        165,
+        162,
+        164,
+        166,
+        162
+      ],
+      "sends_per_position": [
+        162,
+        164,
+        166,
+        164,
+        165,
+        164,
+        162,
+        165,
+        162,
+        164,
+        166,
+        162
+      ],
+      "latency_ms": {
+        "n": 1966,
+        "min": 0.959,
+        "p50": 3.024,
+        "p95": 5.434,
+        "p99": 5.77,
+        "max": 10.111
+      },
+      "burst_ms": {
+        "n": 1966,
+        "min": 4.261,
+        "p50": 4.535,
+        "p95": 4.66,
+        "p99": 5.116,
+        "max": 9.177
+      },
+      "overruns": 34,
+      "slots_skipped": 34,
+      "achieved_cycle_hz": 196.606,
+      "unmatched_replies": 0
+    },
+    {
+      "rate_hz": 250.0,
+      "seconds": 10.0,
+      "cycles_sent": 1247,
+      "frames_sent": 14964,
+      "send_errors": 0,
+      "stopped_early": false,
+      "replies": 1247,
+      "lost": 0,
+      "loss_pct": 0.0,
+      "replies_per_position": [
+        208,
+        1,
+        207,
+        1,
+        207,
+        1,
+        207,
+        1,
+        207,
+        1,
+        205,
+        1
+      ],
+      "sends_per_position": [
+        208,
+        1,
+        207,
+        1,
+        207,
+        1,
+        207,
+        1,
+        207,
+        1,
+        205,
+        1
+      ],
+      "latency_ms": {
+        "n": 1247,
+        "min": 0.966,
+        "p50": 3.266,
+        "p95": 4.761,
+        "p99": 5.024,
+        "max": 20.474
+      },
+      "burst_ms": {
+        "n": 1247,
+        "min": 4.309,
+        "p50": 4.558,
+        "p95": 4.758,
+        "p99": 6.628,
+        "max": 14.937
+      },
+      "overruns": 1247,
+      "slots_skipped": 1253,
+      "achieved_cycle_hz": 124.741,
+      "unmatched_replies": 0
+    }
+  ]
+}

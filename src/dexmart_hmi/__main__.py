@@ -1,4 +1,4 @@
-"""python -m dexmart_hmi [--backend socketcan|gs_usb|dm_serial|mock] [--channel can0] [--node 6 | --nodes 1-4,6] [--model PJI106]
+"""python -m dexmart_hmi [--backend socketcan|gs_usb|soulde_serial|mock] [--channel can0] [--node 6 | --nodes 1-4,6] [--model PJI106]
 
 Options given here win over the settings saved by the last session; the others come from that file."""
 
@@ -10,12 +10,17 @@ from .theme import BITRATES, bitrate, sdo_timeout
 # Saved connection values are used only when they have the right type and a sane range (a hand-edited
 # settings.json must not crash the start-up, nor block the worker for 1e9 s on the first SDO).
 _TYPES = {"backend": str, "channel": str, "bitrate": int, "nodes": str, "current": int, "model": str}
+BACKENDS = ("socketcan", "gs_usb", "soulde_serial", "mock")
 
 
 def merge_settings(defaults: dict, saved: dict, args: dict) -> dict:
     """defaults, then the saved connection (validated), then the command line (already typed by argparse)."""
     connection = saved.get("connection") if isinstance(saved, dict) else None
     connection = dict(connection) if isinstance(connection, dict) else {}
+    if (
+        connection.get("backend", BACKENDS[0]) not in BACKENDS
+    ):  # e.g. a backend that was removed: keep the defaults
+        connection = {}
     if "nodes" not in connection and isinstance(connection.get("node"), int):  # saved before multi-motor
         connection["nodes"] = str(connection["node"])
     settings = dict(defaults)
@@ -48,16 +53,14 @@ def main(argv=None) -> int:
         "sdo_timeout": 1.0,
     }
     ap = argparse.ArgumentParser(prog="dexmart_hmi", description=__doc__)
-    ap.add_argument("--backend", choices=["socketcan", "gs_usb", "dm_serial", "mock"])
+    ap.add_argument("--backend", choices=BACKENDS)
     ap.add_argument("--channel")
-    ap.add_argument("--bitrate", type=bitrate, help="gs_usb only; SocketCAN and dm_serial keep their own")
+    ap.add_argument("--bitrate", type=bitrate, help="gs_usb only; SocketCAN and soulde_serial keep their own")
     ap.add_argument("--node", "--nodes", dest="nodes", help="node ids, e.g. 6 or 1-4,6")
     ap.add_argument("--model")
     ap.add_argument("--sdo-timeout", type=sdo_timeout, dest="sdo_timeout", help="seconds, 0.05..10")
     ap.add_argument("--lang", choices=["zh_TW", "zh_CN", "en"])
     args = vars(ap.parse_args(argv))
-    if args["backend"] == "dm_serial" and not args["channel"] and sys.platform != "win32":
-        args["channel"] = "/dev/ttyACM0"  # the dialog lists the ports that are plugged in
     from . import theme
     from .app import App
 

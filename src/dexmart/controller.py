@@ -64,11 +64,13 @@ class Controller:
         return cls(PyCanTransport(interface, channel, bitrate), **kwargs)
 
     @classmethod
-    def dm_serial(cls, port: str, baud: int = 921600, **kwargs) -> "Controller":
-        """Open a DaMiao USB2CAN adapter (serial port). The CAN bitrate is the adapter's own (UNKNOWN)."""
-        from .transport.dm_serial import DmSerialTransport
+    def soulde_serial(cls, port: str, channel: int, **kwargs) -> "Controller":
+        """Open a SOULDE USB2CAN adapter: CAN channel 1 or 2 alone, or BOTH (0) to run motors on both channels from
+        this one Controller (see transport/soulde_serial.py: BOTH routes by the node's SDO reply; node ids must be
+        unique across the two buses). The CAN bitrate is fixed at 1 Mbit/s."""
+        from .transport.soulde_serial import SouldeSerialTransport
 
-        return cls(DmSerialTransport(port, baud), **kwargs)
+        return cls(SouldeSerialTransport(port, channel), **kwargs)
 
     @classmethod
     def mock(cls, *drives, **kwargs) -> "Controller":

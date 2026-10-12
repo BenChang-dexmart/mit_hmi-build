@@ -11,17 +11,18 @@
 - 2026-10-08（HMI，唯讀）：最終程式多軸重跑（can0，node 10～12）；連線設定自動偵測通道（Linux can0）。
 - 2026-10-08（Windows，人工觀察，無證據檔）：exe 第四版 `DexmartHMI-py313.exe` 偵測到 gs_usb 通道、讀值正常。
 - 2026-10-06～07（HMI，唯讀）：單顆 node 6 的參數／監視／診斷／語言切換；多顆 node 10～12 的掃描、連線、總覽、單軸視窗、切換軸、斷電偵測與上電恢復。
+- 2026-10-12（SOULDE USB2CAN，`soulde_serial`，node 5、node 6 無連桿）：唯讀、單顆 MIT（CAN1 與 CAN2 各一次）、雙埠模式 `@1+2` 下兩顆同時 MIT 位置移動（`send_mit_many`，操作員執行）。結果與板子的限制：`docs/ACCEPTANCE.md`「SOULDE／DingLAB USB2CAN 序列格式」。
 
 ## 只在 mock
 
-- 多顆同時運轉（`send_mit_many`）、多軸急停（三顆有連桿相連，操作員決定不轉）。
+- 多軸急停（三顆有連桿相連，操作員決定不轉）。
 - HMI 的 MIT 控制、參數寫入、Net IO 送出。
 - 2026-10-05 全面審查後的競態修正（NMT 前停機、close 順序等）。
 
 ## 未驗證
 
 - Windows：py311／py312 exe；Windows 上的寫入、MIT 控制、Net IO 送出、多軸總覽。
-- PJI78、PJI57（韌體字串未登記，只能讀）；帶負載；多顆同時運轉。
+- PJI78、PJI57（韌體字串未登記，只能讀）；帶負載；同一條匯流排上多顆同時運轉；兩顆以上的多顆同時運轉。
 
 ## 下一版候選
 
@@ -32,7 +33,7 @@
 
 ## 發布資料夾（2026-10-08）
 
-- `../Dexmart_cancontrol/`（不在 git）：2026-10-08 15:16 改為含 dm_serial 的第五版（`f7d0ec7`＋py-utlx 改鎖 2.5.3）：`Dexmart-cancontrol_windows.exe`（= `DexmartHMI-py313.exe`，sha256 `ee59bed2…`，**尚未在 Windows 上跑過**；Wine 下 mock 啟動、`--sdo-timeout nan` exit 2、pyserial 與 libusb DLL 已打包）。Windows 重測過的第四版（`0fcca5d9…`）與舊 .sh 備份在 `dist/release-1.0.0-backup/`（不在 git）、`Dexmart_cancontrol_linux.sh`（自解壓 shell header＋`dist/linux/DexmartHMI` onefile，解到 `~/.cache/dexmart_cancontrol/`）、`README.txt`、`LICENSE`。
+- `../Dexmart_cancontrol/`（不在 git）：2026-10-08 15:16 改為含 dm_serial 的第五版（dm_serial 已於 2026-10-12 從原始碼移除，改為 `soulde_serial`；這個 exe 尚未重建，對 SOULDE 板無效）（`f7d0ec7`＋py-utlx 改鎖 2.5.3）：`Dexmart-cancontrol_windows.exe`（= `DexmartHMI-py313.exe`，sha256 `ee59bed2…`，**尚未在 Windows 上跑過**；Wine 下 mock 啟動、`--sdo-timeout nan` exit 2、pyserial 與 libusb DLL 已打包）。Windows 重測過的第四版（`0fcca5d9…`）與舊 .sh 備份在 `dist/release-1.0.0-backup/`（不在 git）、`Dexmart_cancontrol_linux.sh`（自解壓 shell header＋`dist/linux/DexmartHMI` onefile，解到 `~/.cache/dexmart_cancontrol/`）、`README.txt`、`LICENSE`。
 - Linux 檔在本機測過 `--help`、mock 啟動、cache 重用與損壞修復、symlink／`sh`／`bash` 啟動（mock）；包成 .sh 後的實機連線未測。重建：`scripts/build_linux_smoke.sh` 的 onefile 指令，再 `sed "s/@SHA@/<payload sha256>/" packaging/linux_sh_header.sh` 並在後面接上執行檔。
 
 ## 紀錄位置

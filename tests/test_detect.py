@@ -204,23 +204,91 @@ def test_pick_prefers_the_selected_channel():
     assert pick_detected([(a, "error"), (b, None)], "can1", "socketcan") is None
 
 
-def test_dm_serial_ports_listed_with_by_id_names(tmp_path, monkeypatch):
-    monkeypatch.setattr(detect.sys, "platform", "linux")
-    (tmp_path / "ttyACM1").touch()
-    (tmp_path / "ttyACM0").touch()
-    (tmp_path / "ttyS0").touch()
-    (tmp_path / "serial" / "by-id").mkdir(parents=True)
-    (tmp_path / "serial" / "by-id" / "usb-DM_USB2CAN-if00").symlink_to(tmp_path / "ttyACM0")
-    found = detect._serial_ports(tmp_path)
-    assert [c.channel for c in found] == [str(tmp_path / "ttyACM0"), str(tmp_path / "ttyACM1")]
-    assert found[0].label.endswith("usb-DM_USB2CAN-if00")
-    assert detect.normalize_channel("dm_serial", " /dev/ttyACM0 ") == "/dev/ttyACM0"
-
-
 def test_same_port_follows_by_id_links(tmp_path):
     (tmp_path / "ttyACM1").touch()
-    (tmp_path / "usb-DM-if00").symlink_to(tmp_path / "ttyACM1")
-    assert detect.same_port(str(tmp_path / "usb-DM-if00"), str(tmp_path / "ttyACM1"))
-    assert not detect.same_port(str(tmp_path / "usb-DM-if00"), str(tmp_path / "ttyACM0"))
+    (tmp_path / "usb-SOULDE-if00").symlink_to(tmp_path / "ttyACM1")
+    assert detect.same_port(str(tmp_path / "usb-SOULDE-if00"), str(tmp_path / "ttyACM1"))
+    assert not detect.same_port(str(tmp_path / "usb-SOULDE-if00"), str(tmp_path / "ttyACM0"))
     assert detect.same_port("com3", "COM3") and detect.is_serial_port("COM12")
     assert not detect.is_serial_port("can0")
+
+
+def test_soulde_ports_are_listed_once_per_can_channel(tmp_path):
+    (tmp_path / "ttyACM0").touch()
+    (tmp_path / "ttyACM1").touch()
+    (tmp_path / "serial" / "by-id").mkdir(parents=True)
+    (tmp_path / "serial" / "by-id" / "usb-SOULDE_Studio_USB2CAN_397E-if00").symlink_to(tmp_path / "ttyACM0")
+    (tmp_path / "serial" / "by-id" / "usb-Other_CDC-if00").symlink_to(tmp_path / "ttyACM1")
+    found = detect._soulde_ports(tmp_path)
+    port = str(tmp_path / "ttyACM0")
+    assert [c.channel for c in found] == [
+        f"{port}@1",
+        f"{port}@2",
+        f"{port}@1+2",
+    ]  # non-SOULDE CDC: not offered
+    assert found[2].label.startswith(f"{port}@1+2  CAN1+CAN2  ")
+    assert found[0].label.startswith(f"{port}@1  CAN1  ") and found[0].label.endswith(
+        "usb-SOULDE_Studio_USB2CAN_397E-if00"
+    )
+    assert found[1].label.startswith(f"{port}@2  CAN2  ")
+
+
+def test_soulde_windows_ports_match_vid_and_pid(monkeypatch):
+    import types
+
+    class Port:
+        def __init__(self, device, vid, pid, description):
+            self.device, self.vid, self.pid, self.description = device, vid, pid, description
+
+        def __lt__(self, other):  # pyserial's ListPortInfo sorts by device
+            return self.device < other.device
+
+    ports = [
+        Port("COM3", 0x1483, 0x1110, "USB2CAN"),
+        Port("COM4", 0x1483, 0x1114, "outside the PID range"),
+        Port("COM5", 0x0483, 0x1110, "other vendor"),
+        Port("COM6", 0x1483, 0x1113, "USB2CAN"),
+    ]
+    list_ports = types.ModuleType("serial.tools.list_ports")
+    list_ports.comports = lambda: ports
+    for name, mod in (
+        ("serial", types.ModuleType("serial")),
+        ("serial.tools", types.ModuleType("serial.tools")),
+    ):
+        monkeypatch.setitem(detect.sys.modules, name, mod)
+    monkeypatch.setitem(detect.sys.modules, "serial.tools.list_ports", list_ports)
+    monkeypatch.setattr(detect.sys, "platform", "win32")
+    assert [c.channel for c in detect._soulde_ports()] == [
+        "COM3@1",
+        "COM3@2",
+        "COM3@1+2",
+        "COM6@1",
+        "COM6@2",
+        "COM6@1+2",
+    ]
+
+
+def test_split_channel_takes_only_a_trailing_at_1_or_2():
+    assert detect.split_channel("/dev/ttyACM0@2") == ("/dev/ttyACM0", 2)
+    assert detect.split_channel("COM3@1") == ("COM3", 1)
+    assert detect.split_channel("/dev/ttyACM0") == ("/dev/ttyACM0", None)
+    assert detect.split_channel("/dev/ttyACM0@3") == ("/dev/ttyACM0@3", None)
+    assert detect.split_channel("can0") == ("can0", None)
+
+
+def test_same_channel_needs_the_same_port_and_the_same_channel(tmp_path):
+    (tmp_path / "ttyACM0").touch()
+    link = tmp_path / "usb-SOULDE-if00"
+    link.symlink_to(tmp_path / "ttyACM0")
+    assert detect.same_channel(f"{link}@2", f"{tmp_path / 'ttyACM0'}@2")
+    assert not detect.same_channel(f"{link}@1", f"{tmp_path / 'ttyACM0'}@2")
+    assert not detect.same_channel("/dev/ttyACM0", "/dev/ttyACM0@1")  # no channel is never the same
+
+
+def test_split_channel_reads_both_channels_as_0():
+    assert detect.split_channel("/dev/ttyACM0@1+2") == ("/dev/ttyACM0", 0)  # 0 = BOTH in the transport
+    assert detect.split_channel("COM3@1+2") == ("COM3", 0)
+    assert detect.split_channel("/dev/ttyACM0@1+3") == ("/dev/ttyACM0@1+3", None)
+    assert detect.split_channel("/dev/ttyACM0@+2") == ("/dev/ttyACM0@+2", None)
+    assert detect.same_channel("/dev/ttyACM0@1+2", "/dev/ttyACM0@1+2")
+    assert not detect.same_channel("/dev/ttyACM0@1+2", "/dev/ttyACM0@1")

@@ -19,7 +19,7 @@ if importlib.util.find_spec("gs_usb"):
     hiddenimports.append("gs_usb")
 if importlib.util.find_spec("usb"):
     hiddenimports.append("usb.backend.libusb1")
-if importlib.util.find_spec("serial"):  # pyserial: DaMiao USB2CAN (dm_serial) on Windows
+if importlib.util.find_spec("serial"):  # pyserial: SOULDE USB2CAN (soulde_serial) on Windows
     hiddenimports += ["serial", "serial.tools.list_ports"]
 if importlib.util.find_spec("libusb"):
     binaries += collect_dynamic_libs("libusb")  # keeps the libusb package layout

@@ -1,4 +1,4 @@
-# Runtime for scripts/hmi_windows.bat and the exe (gs_usb USB-CAN through python-can; pyserial for the DaMiao USB2CAN). The SDK itself needs nothing.
+# Runtime for scripts/hmi_windows.bat and the exe (gs_usb USB-CAN through python-can; pyserial for the SOULDE USB2CAN). The SDK itself needs nothing.
 # Pinned with hashes for CPython 3.11, 3.12 and 3.13 on win_amd64 (one --hash per wheel; pure wheels are
 # shared). Windows-only dependencies (pefile, pywin32-ctypes, colorama) are listed explicitly because the
 # lock is produced on Linux. Regenerate: docs/DEVELOPMENT.md. Install: py -m pip install --require-hashes -r <file>

@@ -1,0 +1,26 @@
+{
+ "port": "/dev/serial/by-id/usb-SOULDE_Studio_USB2CAN_397E35543035-if00",
+ "stale": "",
+ "steps": [
+  {
+   "q": "version",
+   "tx": "a4 fb",
+   "rx": ""
+  },
+  {
+   "q": "getcfg ch0",
+   "tx": "a6 00 c5",
+   "rx": ""
+  },
+  {
+   "q": "getcfg ch1",
+   "tx": "a6 01 9b",
+   "rx": ""
+  },
+  {
+   "q": "getcfg ch2",
+   "tx": "a6 02 79",
+   "rx": ""
+  }
+ ]
+}

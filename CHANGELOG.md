@@ -2,7 +2,7 @@
 
 ## 未發布
 
-- 新增 `soulde_serial` 傳輸層：SOULDE Studio／DingLAB USB2CAN（USB 序列埠，VID `1483`，兩路 CAN，固定 1 Mbps）。SDK：`Controller.soulde_serial(port, channel)`；HMI：介面選 `soulde_serial`，通道寫成 `<序列埠>@<1|2>`。每幀一次 write，幀與幀至少間隔 0.3 ms（板子連續收超過 4 幀會無聲丟棄）。驗證：Linux 實機唯讀（PJI106，2026-10-12，`hmi_readonly_check.py --backend soulde_serial`）與單顆 MIT（操作員，`bench_operator.py --channel <port>@1` 的 `prepare`／`enable-zero`／`mit-move`）；參數寫入、資料長度小於 8 的幀、Windows 未驗證。`bench_operator.py` 的 `--channel` 接受 `<序列埠>@<1|2>`。exe 尚未重建。
+- 新增 `soulde_serial` 傳輸層：SOULDE Studio／DingLAB USB2CAN（USB 序列埠，VID `1483`，兩路 CAN，固定 1 Mbps）。SDK：`Controller.soulde_serial(port, channel)`；HMI：介面選 `soulde_serial`，通道寫成 `<序列埠>@<1|2>`。每幀一次 write，幀與幀至少間隔 1 ms（板子連續收超過 4 幀會無聲丟棄；兩筆回覆太接近時板子會掉一筆，實機量測）。驗證：Linux 實機唯讀（PJI106，2026-10-12，`hmi_readonly_check.py --backend soulde_serial`）與單顆 MIT（操作員，`bench_operator.py --channel <port>@1` 的 `prepare`／`enable-zero`／`mit-move`）；參數寫入、資料長度小於 8 的幀、Windows 未驗證。`bench_operator.py` 的 `--channel` 接受 `<序列埠>@<1|2>`。exe 尚未重建。
 - `soulde_serial` 雙埠模式：通道 `<序列埠>@1+2`（`Controller.soulde_serial(port, 0)`）讓一個 Controller 同時用板上的 CAN1、CAN2。node 走哪個埠由 SDO 回覆學到；未知 node 只放行 SDO 讀取與 FD，同一個 node 在兩個埠都回覆時只放行 FD，所以兩條匯流排的 node ID 不能重複。連續兩次 write 送往不同埠時間隔 1 ms（`_CROSS_GAP`）：板子在兩個埠幾乎同時收到幀時會掉一幀（實機量測）。HMI 的通道清單多一項 `CAN1+CAN2`。
 - `bench_operator.py` 新增 `multi-mit-move --nodes 5,6`：多顆同時做 `mit-move` 的位置步階，任一顆沒有回饋就中止，結束時每一顆都放鬆並確認。實機（操作員，2026-10-12）：node 5（CAN2）與 node 6（CAN1）同時運轉 completed。
 - 新增 `scripts/soulde_rate_check.py`（唯讀量測：只送 SDO 讀取，量往返延遲與負載下的掉幀）。目前版本只跑過 `--selftest`；`bench_evidence/20261012-soulde-rate-check-*.json` 出自較早的版本，延遲數字不可引用。

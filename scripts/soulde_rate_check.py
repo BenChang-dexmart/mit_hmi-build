@@ -411,7 +411,7 @@ def check_sent(sent: list[Frame], node: int, absent: int) -> None:
 
 def run_selftest() -> None:
     node, absent, frames = 6, 127, 12
-    gap = 0.0003  # the bench gap (0.3 ms); the fake sleeps this per send, like the real pacing
+    gap = 0.0003  # the fake sleeps this per send, like the real pacing (the transport's _MIN_GAP is 1 ms now)
 
     def session(fake):
         pre = check_preconditions(fake, node, absent)

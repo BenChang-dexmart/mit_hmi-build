@@ -10,7 +10,8 @@ crc8: reflected poly 0x8C, init 0xFF, no final xor.
 Rules from the bench:
 - Every TX frame is one write call. The adapter reads one USB packet as one frame, so two frames in one write, or a
   stray byte in front, drop the frame whole. A short write is never resumed: OSError, not retried.
-- Frames are paced: at least _MIN_GAP between the starts of two writes (more than 4 back to back were dropped).
+- Frames are paced: at least _MIN_GAP between the starts of two writes (more than 4 back to back were dropped,
+  and replies that arrive close together are dropped by the adapter; see _MIN_GAP).
 - The adapter checks the TX CRC, sends a valid CRC on RX, and does not echo our own frames.
 - One transport is bound to one channel. The two CAN channels of one adapter cannot be used at the same time: the
   port has one owner (TIOCEXCL + flock), so use one Controller per adapter and pick the channel when opening it.
@@ -61,9 +62,12 @@ NMT_ID = 0x000
 SYNC_ID = 0x080
 TX_LEN = 17
 RX_LEN = 17
-# Bench 2026-10-12: with 0.2 ms between writes no frame was lost; more than 4 back to back were dropped silently.
+# Bench 2026-10-12. TX: with 0.2 ms between writes no frame was lost; more than 4 back to back were
+# dropped silently. RX: the adapter drops one of two frames that arrive close together, also on one channel: read
+# requests to two nodes on one bus lost 14 replies in 7000 with the writes 0.3 ms apart, 0 in 11000 with a
+# sleep of 0.4 ms or more between the two sends. Replies follow the commands, so the write gap is what keeps them apart.
 # Tuning knob: raise it if frames go missing under load.
-_MIN_GAP = 0.0003
+_MIN_GAP = 0.001
 # s between two writes to different CAN channels: replies arriving on both channels at once are dropped by the
 # adapter (bench 2026-10-12: 19 lost in 4000 at 0.3 ms, 0 in 9000 with >= 0.3 ms more)
 _CROSS_GAP = 0.001

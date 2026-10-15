@@ -1,0 +1,68 @@
+# CiA 402 頁（Dexmart HMI）
+
+狀態：mock／離線測試通過（`tests/test_hmi.py` 中 `cia402` 開頭的 22 個測試，含 2026-10-16 新增的 CSV 紀錄、寫入失敗、偏移顯示 3 個）。**頁面本身沒有在實機跑過。** 同順序的 SDK 腳本（NMT Pre-operational → prepare → 速度上限 → PP → Profile → Enable → 絕對移動 → Disable Voltage）在 2026-10-15 由操作員對桌上 PJI106 node 6 跑過：目標 +200 inc，實走 191 inc，5 s 內 target reached 位元未設（原因 UNKNOWN）。證據：`../robot_dog/docs/evidence/2026-10-15_soulde_cia402_pdo_loss.md`「桌上 node 6」段。
+
+## 位置
+
+視窗程式的第四個分頁「CiA402」，對應目前軸（與參數、監視資料、診斷相同）。程式：`src/dexmart_hmi/pages.py` 的 `Cia402Page`；SDK：`src/dexmart/cia402.py`（`Motor.cia402()`）。
+
+## 按鈕
+
+| 按鈕 | 行為 | 確認 |
+|---|---|---|
+| Prepare | `prepare()`。RAM 01-11 不是 5 時顯示錯誤，不送出任何東西。 | 否 |
+| Enable | `set_velocity_limit(vmax)`、`set_mode(1)`、`set_profile(vmax, acc, acc)`、`enable_operation()`。成功後把目前位置記為安全窗口中心。 | 是 |
+| Move | 絕對目標 `move_to(target, relative=False)`。目標必須在中心 ± N 之內，否則不送出。 | 是 |
+| Halt／Quick stop／Disable Voltage | 停止。不經 Worker 佇列，在背景執行緒送出（與 App 的緊急停止相同）。排隊中的 Enable／Move 會因停止而不執行。 | 否 |
+| Fault reset | 送 `0x00` 再 `0x80`，不會激磁，所以不確認。 | 否 |
+
+相對移動不允許（60F2h 參考 UNKNOWN），一律用絕對目標。
+
+## 輸入範圍
+
+超出範圍或不是整數就拒絕（顯示訊息），不會自動截斷。
+
+目標位置一律是**絕對**值：輸入 `+45000` 會被當成絕對位置 45000，不是中心 + 45000（不允許相對移動）。目標輸入框旁邊顯示目標相對安全窗口中心的偏移；沒有中心時顯示「—」。Move 確認視窗也顯示同一個偏移。
+
+| 欄位 | 範圍 | 預設 | 套用時機 |
+|---|---|---|---|
+| 安全窗口 N（inc） | 1～50000 | 500 | Move 時檢查 |
+| vmax（inc/s） | 1～10000 | 1000 | Enable 時套用 |
+| 加減速（inc/s²） | 1～20000 | 2000 | Enable 時套用 |
+
+安全窗口中心在每次 Enable 開始時清除，按 Disable Voltage 時也清除；只有 Enable 成功時才記錄實際位置。Enable 失敗，或 Enable 在最後一次停止檢查之前被停止，中心就是空的，Move 會被拒絕，直到下一次 Enable 成功。Halt 與 Quick stop 不清除中心。App 的緊急停止不經過本頁按鈕，中心不會在那時清除，但下一次 Enable 開始時會清除。
+
+## 顯示與輪詢
+
+- 狀態名稱（`decode_state`，SDK 原文）、Statusword（6041h）、Mode display（6061h）、位置（6064h）、目標到達（6041h bit 10）、最後 EMCY（SDK 已記錄的 EMCY，不送 SDO）。
+- 約每 0.2 秒以 SDO 讀取一次，只在此分頁顯示中、已連線時。分頁隱藏或斷線後不再讀取（計時器仍在跑，但不送讀取）。
+- **估算角度（UNVERIFIED）**：「估算輸出角度」列與目標輸入框旁邊顯示的是相對安全窗口中心的偏移，格式「相對中心 +X inc ≈ Y°（估算，未驗證）」，X = 位置 − 中心（或目標 − 中心），Y = X × 360 ÷ (20000 × 9)。沒有中心（尚未 Enable，或 Disable Voltage 之後）顯示「—」。絕對位置（6064h）仍在「位置」列顯示；絕對角度不再顯示，因為零點未知。20000 來自 608Fh = 20000/1 的讀值（PJI106，2026-10-15）；它是馬達圈還是輸出圈 UNKNOWN；減速比 9 來自 MIT 的 01-29／01-30。在驗證前，角度只能當作粗略參考。
+
+## CSV 紀錄（給值班者 `tail -f`）
+
+- 路徑：`$XDG_STATE_HOME/dexmart/hmi_cia402.csv`，未設定時為 `~/.local/state/dexmart/hmi_cia402.csv`（程式：`pages.cia402_log_path()`，每次呼叫時讀環境變數）。目錄不存在時會建立。檔案只會增加，不會輪替。
+- 第一行是欄位：`time,node,event,state,statusword,mode,position,target_reached,center,detail`。`time` 是本機時間（ISO，毫秒）；`statusword` 形如 `0737h`；`target_reached` 是 6041h bit 10（1／0）；沒有安全窗口中心時 `center` 留空。
+- `event=poll`：每次成功的輪詢一列（分頁顯示中、已連線時約每 0.2 秒），使用畫面上已讀到的值，不另外送 SDO。`event=poll_error`：輪詢失敗，`detail` 為 `error: 型別: 訊息`。
+- 按鈕（`prepare`／`enable`／`move`／`halt`／`quick_stop`／`disable_voltage`／`fault_reset`）：開始一列，`detail` 為 `start` 加參數（例如 `start vmax=1000 acc=2000`、`start target=12845 N=500`）；結果一列，`detail` 為 `ok` 或 `error: 型別: 訊息`。按鈕列的驅動器欄位（`state` 到 `target_reached`）留空。停止按鈕的兩列在停止送出之後寫入，`time` 是按下的時間。
+- 不記錄：被前置檢查拒絕、沒有送出的按鈕（例如超出窗口、尚未 Enable），以及沒有確認的 Move；被緊急停止丟掉、從未開始執行的排隊工作（不會有任何列）；App 的緊急停止（不經過本頁按鈕）。
+- 寫入失敗（例如路徑的上層是一般檔案）：第一次寫入失敗時在 stderr 印一行 `hmi_cia402.csv: not written (...)`，之後的失敗靜默略過；頁面與停止都不受影響。
+- 驗證狀態：只有 mock 測試（路徑指向 tmp_path）。實機上的紀錄內容與寫入行為未驗證。
+
+
+## 停止、切換軸與語言
+
+- 驅動器可能仍被激磁時（SDK 的 `enabled` 旗標，只有 Disable Voltage 確認後才清除），或有 Enable／Move 排隊或執行中：**切換軸與切換語言會被拒絕**，與 MIT 控制相同。
+- 離開分頁：驅動器保持原狀，只停止讀取。
+- 斷線與關閉程式：App 先做緊急停止（FD 與 SDK 註冊的 SDO 停止）；SDK 的 `close()` 再送 Disable Voltage。
+- Halt 後驅動器仍是 operation enabled，SDK 拒絕移動；要先按 Disable Voltage，才能再 Enable。
+- `halt()` 與 `quick_stop()` 會把 SDK 的 `enabled` 旗標設為 True，即使驅動器原本閒置。在閒置驅動器上按了其中任一個後，切換軸、切換語言與 Enable 都會被拒絕，直到按 Disable Voltage 為止（這是預期行為，不是頁面故障）。
+- 停止失敗時跳出錯誤視窗（不是狀態列的提示，因為下一次輪詢會把提示覆蓋掉）。
+
+## 未驗證／UNKNOWN
+
+- 估算輸出角度（見上）。
+- 60F2h 參考（為何相對移動不允許）。
+- 實機上此頁的按鈕：未驗證（只有上面的 SDK 腳本跑過實機）。
+- EMCY 顯示：沒有自動測試，只在程式碼中讀取 `Motor.last_emcy`。
+- CSV 紀錄在實機上的內容與寫入行為：未驗證（只有 mock 測試）。
+- **殘留風險（SDK 行為，未修改）**：Enable 的最後一次停止檢查之後、SDK 清除停止紀錄（`enable_operation` 開頭）之前送出的停止，會被這次 Enable 蓋過。Enable 期間只要有停止，就會嘗試送出撤回（Disable Voltage），包括 `position()` 或 Enable 拋錯的情況，所以驅動器只在 Enable 期間可能是激磁的，撤回後才關掉（時間約等於一次 Enable 步驟的 SDO 往返；撤回若沒有回覆，只是未確認，`enabled` 保持 True）。

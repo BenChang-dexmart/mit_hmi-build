@@ -298,4 +298,119 @@ TABLE: dict[str, tuple[str, str]] = {
     "寫入 Net IO X": ("写入 Net IO X", "Write Net IO X"),
     "無": ("无", "none"),
     "寫入 Net IO": ("写入 Net IO", "Write Net IO"),
+    # CiA 402 page (pages.Cia402Page): mock-tested only, not verified on hardware
+    "CiA402": ("CiA402", "CiA402"),
+    "CiA402 仍啟用或有指令未完成，請先按 Disable Voltage 再切換軸。": (
+        "CiA402 仍启用或有指令未完成，请先按 Disable Voltage 再切换轴。",
+        "CiA402 is enabled or a command is pending: press Disable Voltage before switching axes.",
+    ),
+    "CiA402 仍啟用或有指令未完成，請先按 Disable Voltage 再切換語言。": (
+        "CiA402 仍启用或有指令未完成，请先按 Disable Voltage 再切换语言。",
+        "CiA402 is enabled or a command is pending: press Disable Voltage before changing the language.",
+    ),
+    "Prepare": ("Prepare", "Prepare"),
+    "Enable": ("Enable", "Enable"),
+    "Fault reset": ("Fault reset", "Fault reset"),
+    "Halt": ("Halt", "Halt"),
+    "Quick stop": ("Quick stop", "Quick stop"),
+    "Disable Voltage": ("Disable Voltage", "Disable Voltage"),
+    "Move": ("Move", "Move"),
+    "CiA402 Enable": ("CiA402 Enable", "CiA402 Enable"),
+    "CiA402 Move": ("CiA402 Move", "CiA402 Move"),
+    "CiA402 已 Prepare：{s}": ("CiA402 已 Prepare：{s}", "CiA402 prepared: {s}"),
+    "CiA402 已 Enable：安全窗口中心 {c} inc": (
+        "CiA402 已 Enable：安全窗口中心 {c} inc",
+        "CiA402 enabled: safety window center {c} inc",
+    ),
+    "已送出 {what}": ("已送出 {what}", "Sent: {what}"),
+    "已送出移動到 {t} inc": ("已送出移动到 {t} inc", "Move to {t} inc sent"),
+    "{what} 失敗：{e}": ("{what} 失败：{e}", "{what} failed: {e}"),
+    "上一個 CiA402 指令還沒完成，請稍候。": (
+        "上一个 CiA402 指令还没完成，请稍候。",
+        "The previous CiA402 command has not finished; wait.",
+    ),
+    "CiA402 仍啟用：請先按 Disable Voltage。": (
+        "CiA402 仍启用：请先按 Disable Voltage。",
+        "CiA402 is enabled: press Disable Voltage first.",
+    ),
+    "請先 Prepare": ("请先 Prepare", "Prepare first"),
+    "請先 Enable": ("请先 Enable", "Enable first"),
+    "已按停止：CiA402 沒有 Enable。": (
+        "已按停止：CiA402 没有 Enable。",
+        "Stop pressed: CiA402 was not enabled.",
+    ),
+    "已按停止：CiA402 沒有移動。": ("已按停止：CiA402 没有移动。", "Stop pressed: CiA402 did not move."),
+    "目標 {t} inc 超出安全窗口（中心 {c} ± {n} inc），未送出。": (
+        "目标 {t} inc 超出安全窗口（中心 {c} ± {n} inc），未送出。",
+        "Target {t} inc is outside the safety window (center {c} ± {n} inc); not sent.",
+    ),
+    "目標 {t} inc 超出安全窗口，未送出。": (
+        "目标 {t} inc 超出安全窗口，未送出。",
+        "Target {t} inc is outside the safety window; not sent.",
+    ),
+    "尚未 Enable：沒有安全窗口中心，未送出。": (
+        "尚未 Enable：没有安全窗口中心，未送出。",
+        "Not enabled yet: no safety window center; not sent.",
+    ),
+    "目標位置 (inc)": ("目标位置 (inc)", "Target position (inc)"),
+    "{name} 要是 {lo} ~ {hi} 之間的整數（目前：「{v}」），未送出。": (
+        "{name} 要是 {lo} ~ {hi} 之间的整数（目前：「{v}」），未送出。",
+        "{name} must be an integer from {lo} to {hi} (now: '{v}'); not sent.",
+    ),
+    "送出 CiA402 Enable？\n模式 PP（1）；速度上限 {v} inc/s；加減速 {a} inc/s²。\n安全窗口中心會記為目前位置。\n請確認軸周圍淨空。": (
+        "送出 CiA402 Enable？\n模式 PP（1）；速度上限 {v} inc/s；加减速 {a} inc/s²。\n安全窗口中心会记为当前位置。\n请确认轴周围净空。",
+        "Send CiA402 Enable?\nMode PP (1); velocity limit {v} inc/s; acceleration {a} inc/s².\n"
+        "The safety window center is set to the current position.\nMake sure the shaft is clear.",
+    ),
+    "移動到 {t} inc？\n{off}\n安全窗口：{lo} ~ {hi} inc。\n請確認軸周圍淨空。": (
+        "移动到 {t} inc？\n{off}\n安全窗口：{lo} ~ {hi} inc。\n请确认轴周围净空。",
+        "Move to {t} inc?\n{off}\nSafety window: {lo} ~ {hi} inc.\nMake sure the shaft is clear.",
+    ),
+    "相對中心 {x} inc ≈ {y}°（估算，未驗證）": (
+        "相对中心 {x} inc ≈ {y}°（估算，未验证）",
+        "relative to center {x} inc ≈ {y}° (estimate, unverified)",
+    ),
+    "估算（未驗證：假設 {inc} inc/馬達圈、減速比 {gear}）": (
+        "估算（未验证：假设 {inc} inc/马达圈、减速比 {gear}）",
+        "Estimate (UNVERIFIED: assumes {inc} inc per motor rev, gear ratio {gear})",
+    ),
+    "估算輸出角度": ("估算输出角度", "Estimated output angle"),
+    "狀態": ("状态", "State"),
+    "Statusword（6041h）": ("Statusword（6041h）", "Statusword (6041h)"),
+    "Mode display（6061h）": ("Mode display（6061h）", "Mode display (6061h)"),
+    "位置（6064h）": ("位置（6064h）", "Position (6064h)"),
+    "目標到達（6041h bit 10）": ("目标到达（6041h bit 10）", "Target reached (6041h bit 10)"),
+    "最後 EMCY": ("最后 EMCY", "Last EMCY"),
+    "否": ("否", "no"),
+    "驅動器狀態（每約 0.2 秒以 SDO 讀取）": (
+        "驱动器状态（每约 0.2 秒以 SDO 读取）",
+        "Drive state (read over SDO about every 0.2 s)",
+    ),
+    "移動（絕對位置，inc）": ("移动（绝对位置，inc）", "Move (absolute position, inc)"),
+    "安全窗口與速度上限（Enable 時套用）": (
+        "安全窗口与速度上限（Enable 时套用）",
+        "Safety window and limits (applied at Enable)",
+    ),
+    "安全窗口 ±N (inc)": ("安全窗口 ±N (inc)", "Safety window ±N (inc)"),
+    "速度上限 vmax (inc/s)": ("速度上限 vmax (inc/s)", "Velocity limit vmax (inc/s)"),
+    "加減速 (inc/s²)": ("加减速 (inc/s²)", "Acceleration (inc/s²)"),
+    "安全窗口中心 {c} inc（Enable 時記錄）": (
+        "安全窗口中心 {c} inc（Enable 时记录）",
+        "Safety window center {c} inc (recorded at Enable)",
+    ),
+    "尚未 Enable：沒有安全窗口中心": (
+        "尚未 Enable：没有安全窗口中心",
+        "Not enabled yet: no safety window center",
+    ),
+    "只做絕對位置移動（PP）；不允許相對移動（60F2h 參考 UNKNOWN）。Enable 時把目前位置記為安全窗口中心，之後只能移到中心 ± N inc 之內。": (
+        "只做绝对位置移动（PP）；不允许相对移动（60F2h 参考 UNKNOWN）。Enable 时把当前位置记为安全窗口中心，之后只能移到中心 ± N inc 之内。",
+        "Absolute profile-position moves only; relative moves are not allowed (60F2h reference UNKNOWN). "
+        "Enable records the current position as the safety window center; moves stay within center ± N inc.",
+    ),
+    "N 1～50000（預設 500）；vmax 1～10000 inc/s（預設 1000）；加減速 1～20000 inc/s²（預設 2000）。超出範圍會拒絕，不會自動截斷。Halt 後驅動器仍是 operation enabled：要先按 Disable Voltage，才能再 Enable。": (
+        "N 1～50000（默认 500）；vmax 1～10000 inc/s（默认 1000）；加减速 1～20000 inc/s²（默认 2000）。超出范围会拒绝，不会自动截断。Halt 后驱动器仍是 operation enabled：要先按 Disable Voltage，才能再 Enable。",
+        "N 1..50000 (default 500); vmax 1..10000 inc/s (default 1000); acceleration 1..20000 inc/s² (default 2000). "
+        "Out-of-range values are refused, never clamped. After Halt the drive stays operation enabled: press "
+        "Disable Voltage before Enable.",
+    ),
 }

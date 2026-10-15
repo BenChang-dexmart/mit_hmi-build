@@ -26,6 +26,7 @@ class Session:
         self.sdo_timeout = sdo_timeout
         self.failure: BaseException | None = None
         self.dropped = 0
+        self.tap: Callable[[Frame], None] | None = None  # RX thread: every received frame, before routing
         self._poll = poll
         self._sdo_lock = threading.Lock()
         self._sdo_replies: queue.Queue = queue.Queue()
@@ -61,6 +62,11 @@ class Session:
                 return
             if frame is None:
                 continue
+            if (tap := self.tap) is not None:
+                try:  # a failing tap must not end the RX thread: every later SDO reply would time out
+                    tap(frame)
+                except Exception:
+                    log.exception("frame tap failed on CAN id 0x%X", frame.can_id)
             if frame.can_id == self._sdo_expect:
                 self._sdo_replies.put(frame.data)
             elif (handler := self._handlers.get(frame.can_id)) is not None:

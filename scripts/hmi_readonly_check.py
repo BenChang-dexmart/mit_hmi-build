@@ -10,7 +10,8 @@ Drives the real window without clicks. It sends SDO reads only, plus FD on disco
 
 soulde_serial writes to a serial port, which candump and the CAN guard cannot see. Here every
 frame is logged at the transport, and anything but an SDO upload request / client abort to the node or FD
-is refused (OSError).
+is refused (OSError). The App runs with auto_preop False, so no NMT is sent at open; send_on_channel (the
+NMT path) is filtered the same way, so a future NMT would be refused, not sent.
 """
 
 import argparse
@@ -43,6 +44,7 @@ if args.mock:
     MockTransport.send = send
 elif args.backend == "soulde_serial":
     orig_serial = SouldeSerialTransport.send
+    orig_serial_channel = SouldeSerialTransport.send_on_channel
 
     def read_only(frame) -> bool:
         if frame.can_id == 0x600 + args.node:
@@ -56,7 +58,15 @@ elif args.backend == "soulde_serial":
             raise OSError(f"hmi_readonly_check refused {frame.can_id:#x} {bytes(frame.data).hex()}")
         return orig_serial(self, frame)
 
+    def send_serial_channel(self, frame, channel):  # the NMT Pre-operational path: node 0 is never read-only
+        sent.append((frame.can_id, bytes(frame.data).hex()))
+        if not read_only(frame):
+            refused.append((frame.can_id, bytes(frame.data).hex()))
+            raise OSError(f"hmi_readonly_check refused {frame.can_id:#x} {bytes(frame.data).hex()}")
+        return orig_serial_channel(self, frame, channel)
+
     SouldeSerialTransport.send = send_serial
+    SouldeSerialTransport.send_on_channel = send_serial_channel
 
 app = App(
     {
@@ -67,6 +77,7 @@ app = App(
         "current": None,
         "model": "PJI106",
         "sdo_timeout": 1.0,
+        "auto_preop": False,  # no NMT Pre-operational at open on soulde_serial: this check is read-only
     }
 )
 

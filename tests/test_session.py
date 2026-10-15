@@ -174,3 +174,22 @@ def test_session_refuses_a_timeout_that_would_block_or_crash(bad):
     with pytest.raises(ConfigError):
         Controller(transport, sdo_timeout=bad)
     assert transport.closed  # no RX thread left running on the adapter
+
+
+def test_tap_sees_every_frame_before_routing(setup):
+    session, transport, _ = setup
+    seen = []
+    session.tap = seen.append
+    session.subscribe(0x16, lambda frame: None)
+    transport.inject_rx(Frame(0x16, bytes(8)))  # has a handler
+    transport.inject_rx(Frame(0x99, bytes(8)))  # has none: dropped
+    wait_until(lambda: session.dropped == 1)
+    assert seen == [Frame(0x16, bytes(8)), Frame(0x99, bytes(8))]
+
+
+def test_failing_tap_does_not_kill_rx(setup):
+    session, transport, _ = setup
+    session.tap = lambda frame: 1 / 0
+    transport.inject_rx(Frame(0x16, bytes(8)))
+    time.sleep(0.05)
+    assert session.sdo_exchange(6, READ_PMAX)[0] == 0x4B

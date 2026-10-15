@@ -1,7 +1,13 @@
+import queue
+import threading
+import time
+
 import pytest
 
 from dexmart import sdo
-from dexmart.errors import ConfigError, SdoAbortError, SdoProtocolError
+from dexmart.errors import ConfigError, SdoAbortError, SdoProtocolError, SdoTimeoutError
+from dexmart.frame import Frame
+from dexmart.session import Session
 
 
 class Script:
@@ -132,8 +138,6 @@ def test_short_reply_is_rejected():
 
 
 def test_client_abort_sent_when_a_segmented_upload_fails():
-    from dexmart.errors import SdoTimeoutError
-
     sent = []
 
     def exchange(node, request):
@@ -144,7 +148,7 @@ def test_client_abort_sent_when_a_segmented_upload_fails():
     client = sdo.SdoClient(exchange, 6, send=lambda node, data: sent.append((node, data.hex(" "))))
     with pytest.raises(SdoTimeoutError):
         client.read_string(0x1008, 0)
-    assert sent == [(6, "80 08 10 00 00 00 04 05")]  # 05040000h: SDO protocol timed out
+    assert sent == [(6, "80 08 10 00 00 00 04 05")] * 3  # 05040000h, one per attempt (upload_retries = 2)
 
 
 def test_client_abort_on_toggle_error_and_none_for_server_abort():
@@ -193,3 +197,134 @@ def test_endless_empty_segments_are_rejected_and_aborted():
     with pytest.raises(SdoProtocolError, match="segment"):
         client.read_string(0x1008, 0)
     assert len(calls) < 100 and sent == ["80 08 10 00 00 00 00 08"]
+
+
+class Lossy:
+    """Fake exchange for lost replies: each request gets the next step; an exception step is raised instead."""
+
+    def __init__(self, *steps):
+        self.steps = list(steps)
+        self.requests = []
+
+    def __call__(self, node, request):
+        assert node == 6
+        self.requests.append(request)
+        step = self.steps.pop(0)
+        if isinstance(step, Exception):
+            raise step
+        return bytes.fromhex(step)
+
+
+def test_upload_retries_a_lost_reply_and_returns_the_value():
+    ex = Lossy(SdoTimeoutError("no reply"), "4B 43 30 17 21 00 00 00")
+    assert sdo.SdoClient(ex, 6).upload(0x3043, 0x17) == bytes.fromhex("21 00")
+    assert ex.requests == [bytes.fromhex("40 43 30 17 00 00 00 00")] * 2  # the initiate is sent again
+
+
+def test_upload_gives_up_after_three_lost_replies():
+    ex = Lossy(*[SdoTimeoutError("no reply")] * 3)
+    with pytest.raises(SdoTimeoutError):
+        sdo.SdoClient(ex, 6).upload(0x3043, 0x17)
+    assert len(ex.requests) == 3
+
+
+def test_upload_retry_count_is_a_knob():
+    ex = Lossy(SdoTimeoutError("no reply"), "4B 43 30 17 21 00 00 00")
+    with pytest.raises(SdoTimeoutError):
+        sdo.SdoClient(ex, 6, upload_retries=0).upload(0x3043, 0x17)
+    assert len(ex.requests) == 1
+    with pytest.raises(ConfigError):
+        sdo.SdoClient(ex, 6, upload_retries=-1)
+
+
+def test_download_is_never_retried():
+    # A lost write reply may mean the write already happened, so a download is sent once.
+    ex = Lossy(SdoTimeoutError("no reply"), "60 43 30 17 00 00 00 00")
+    with pytest.raises(SdoTimeoutError):
+        sdo.SdoClient(ex, 6).write_u16(0x3043, 0x17, 33)
+    assert len(ex.requests) == 1
+
+
+class _SilentNode:
+    """Session transport for a node that never answers an upload. A download (ccs 1) is acknowledged."""
+
+    def __init__(self):
+        self.sent: list[bytes] = []  # request data, in send order
+        self.on_download = None
+        self._replies: queue.Queue = queue.Queue()
+
+    def send(self, frame):
+        self.sent.append(frame.data)
+        if frame.data[0] >> 5 == 1:
+            self._replies.put(Frame(0x586, bytes([0x60]) + frame.data[1:4] + bytes(4)))
+            if self.on_download is not None:
+                self.on_download()
+
+    def recv(self, timeout):
+        try:
+            return self._replies.get(timeout=timeout)
+        except queue.Empty:
+            return None
+
+    def close(self):
+        pass
+
+
+class _GatedLock:
+    """Wraps the node lock. From the owner thread's second entry on (the second upload attempt), it waits outside
+    the lock until a download has been sent. The lock is free between two attempts, so a download queued for it
+    gets in there; a retry loop that holds the lock across all attempts never leaves that gap."""
+
+    def __init__(self, lock):
+        self._lock = lock
+        self.owner = None
+        self._entries = 0
+        self.download_sent = threading.Event()
+
+    def __enter__(self):
+        if threading.current_thread() is self.owner:
+            self._entries += 1
+            if self._entries > 1:
+                self.download_sent.wait(5.0)
+        self._lock.__enter__()
+        return self
+
+    def __exit__(self, *exc_info):
+        return self._lock.__exit__(*exc_info)
+
+
+def test_download_takes_the_node_lock_between_upload_attempts():
+    # Upload retries take 3 x sdo_timeout on a node that never answers. A stop (a download) must not wait for
+    # all of them: the node lock is held per attempt (sdo.py upload).
+    node = _SilentNode()
+    session = Session(node, sdo_timeout=0.2)
+    gate = _GatedLock(session.node_lock(6))
+    client = sdo.SdoClient(session.sdo_exchange, 6, lock=gate)
+    errors = []
+
+    def run(fn, *args):
+        try:
+            fn(*args)
+        except Exception as exc:
+            errors.append(exc)
+
+    try:
+        up = threading.Thread(target=run, args=(client.upload, 0x3043, 0x17))
+        gate.owner = up
+        node.on_download = gate.download_sent.set
+        up.start()
+        deadline = time.monotonic() + 2.0
+        while not node.sent and time.monotonic() < deadline:
+            time.sleep(0.005)  # the first upload request is out; the download starts during its wait
+        down = threading.Thread(target=run, args=(client.write_u16, 0x3043, 0x17, 33))
+        down.start()
+        up.join(5.0)
+        down.join(5.0)
+        assert not up.is_alive() and not down.is_alive()
+        kinds = ["download" if data[0] >> 5 == 1 else "upload" for data in node.sent]
+        # the download went out between two upload attempts
+        assert kinds == ["upload", "download", "upload", "upload"]
+        # the upload gave up, and the download was acknowledged
+        assert len(errors) == 1 and isinstance(errors[0], SdoTimeoutError)
+    finally:
+        session.close()

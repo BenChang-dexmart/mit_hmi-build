@@ -82,7 +82,9 @@ def _open_controller(s: dict, nodes: list[int], sdo_timeout: float) -> Controlle
                     "SOULDE 轉接器需要指定 CAN 通道：在埠名後加 @1、@2（單一通道）或 @1+2（兩個通道），例如 /dev/ttyACM0@2。"
                 )
             )
-        return Controller.soulde_serial(port, can_channel, sdo_timeout=sdo_timeout)
+        return Controller.soulde_serial(
+            port, can_channel, auto_preop=s.get("auto_preop", True), sdo_timeout=sdo_timeout
+        )
     return Controller.pycan(s["backend"], channel, s["bitrate"], sdo_timeout=sdo_timeout)
 
 
@@ -179,7 +181,8 @@ def scan_nodes(s: dict) -> list[int]:
     """Nodes 1-15 that answer an SDO read of 1001h within 0.1 s. Not while connected (gs_usb opens once)."""
     from dexmart.errors import DexmartError
 
-    controller = _open_controller(s, SCAN_NODES, 0.1)
+    # read-only: no NMT Pre-operational on soulde_serial (Controller.soulde_serial auto_preop)
+    controller = _open_controller({**s, "auto_preop": False}, SCAN_NODES, 0.1)
     found = []
     try:
         for n in SCAN_NODES:
@@ -468,13 +471,14 @@ class App(tk.Tk):
         self.notebook = ttk.Notebook(self.body)
         self.notebook.pack(side="left", fill="both", expand=True, padx=(6, 4), pady=(4, 2))
 
-        from .pages import DiagnosisPage, MitWindow, MonitorPage, NetIoWindow, ParamsPage
+        from .pages import Cia402Page, DiagnosisPage, MitWindow, MonitorPage, NetIoWindow, ParamsPage
 
         self.pages = {}
         for key, title, cls in (
             ("params", T("參數"), ParamsPage),
             ("monitor", T("監視資料"), MonitorPage),
             ("diag", T("診斷"), DiagnosisPage),
+            ("cia402", T("CiA402"), Cia402Page),
         ):
             page = cls(self.notebook, self)
             self.notebook.add(page, text=title)
@@ -547,6 +551,12 @@ class App(tk.Tk):
             return
         if self.mit.active():
             messagebox.showwarning(T("語言"), T("MIT 控制執行中，請先停止再切換語言。"))
+            self.lang_var.set(lang())
+            return
+        if self.pages["cia402"].active():  # the rebuild would drop the page while the drive stays enabled
+            messagebox.showwarning(
+                T("語言"), T("CiA402 仍啟用或有指令未完成，請先按 Disable Voltage 再切換語言。")
+            )
             self.lang_var.set(lang())
             return
         set_lang(code)
@@ -702,6 +712,11 @@ class App(tk.Tk):
             return
         if self.mit.active():
             messagebox.showwarning(T("目前軸"), T("MIT 控制執行中，請先停止再切換軸。"))
+            return
+        if self.pages["cia402"].active():  # same as MIT: the drive stays enabled and its page would be gone
+            messagebox.showwarning(
+                T("目前軸"), T("CiA402 仍啟用或有指令未完成，請先按 Disable Voltage 再切換軸。")
+            )
             return
         for page in self._listeners:
             page.on_disconnected()

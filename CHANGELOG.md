@@ -7,6 +7,9 @@
 - `bench_operator.py` 新增 `multi-mit-move --nodes 5,6`：多顆同時做 `mit-move` 的位置步階，任一顆沒有回饋就中止，結束時每一顆都放鬆並確認。實機（操作員，2026-10-12）：node 5（CAN2）與 node 6（CAN1）同時運轉 completed。
 - 新增 `scripts/soulde_rate_check.py`（唯讀量測：只送 SDO 讀取，量往返延遲與負載下的掉幀）。目前版本只跑過 `--selftest`；`bench_evidence/20261012-soulde-rate-check-*.json` 出自較早的版本，延遲數字不可引用。
 - 移除 `dm_serial`（達妙 `55 AA` 格式，`f7d0ec7` 加入、只有離線測試）：台架上的板子是 SOULDE 格式，操作員 2026-10-12 決定刪除。已存的連線設定若是 `dm_serial`，HMI 啟動時改用預設值。`../Dexmart_cancontrol/` 的第五版 exe 仍含 `dm_serial`、不含 `soulde_serial`，對這塊板無效，待重建。
+- SDO 讀取（upload）逾時會自動重試：每次讀取共 3 次嘗試（`SdoClient` 的 `upload_retries` 預設 2；`Motor` 沒有傳入其他值，HMI 與命令列也沒有設定），所以沒有回應的節點要等 3 倍 `sdo_timeout` 才會回報逾時（原本只試 1 次）。寫入（download）不重試。每次嘗試各自取節點鎖，停止指令（controlword 寫入）可以插在兩次嘗試之間。驗證：mock／離線測試（`tests/test_sdo.py`）。
+- `soulde_serial` 自動送 NMT Pre-operational（node 0，`80 00`）：開啟時不送；每個 TPDO（預設 COB-ID）出現時，該通道送一次，每秒最多一次。不在開啟時送的理由（設計決定 2026-10-15）：MIT 模式的驅動器不送 TPDO，所以不應收到 NMT；NMT 對 MIT、FC、FD 的影響 UNKNOWN。`nmt_start`（`confirm=True`）或 `close()` 後停止；`Controller.soulde_serial(..., auto_preop=False)` 關閉。HMI 掃描與 `hmi_readonly_check.py` 用 `auto_preop=False`，不送。已知限制：自動送出不經 `nmt()`，不做它的 FREE／Disable voltage 前置停止；單一通道看不到另一通道的 TPDO，要用 `@1+2`。實機依據：2026-10-15 手動送 Pre-operational 後 4291 次 SDO 讀取 0 次遺失（robot_dog 證據 `2026-10-15_soulde_cia402_pdo_loss.md`）；自動送出的路徑只有離線測試。
+- CiA 402 頁（HMI 第四個分頁「CiA402」）：Prepare、Enable（PP 模式）、Move（絕對目標，須在安全窗口內）、Halt／Quick stop／Disable Voltage、Fault reset。僅 mock／離線測試；實機上此頁未跑過，只有同順序的 SDK 腳本在桌上 node 6 跑過一次（見 `docs/CIA402_PAGE.md` 開頭）。未驗證：估算輸出角度、60F2h 參考、殘留風險（見該文件「未驗證／UNKNOWN」）。
 
 ## 1.0.0 — 2026-10（收尾中）
 

@@ -154,9 +154,12 @@ def test_read_pdo_failure_drops_the_cached_mapping(rig):
     controller, motor, drive = rig
     motor.read_pdo("rpdo", 1)
     assert ("rpdo", 1) in motor._pdo_maps
-    drive.inject = "sdo_timeout"
+    state = drive.nmt_state
+    # stopped: no SDO reply, so every attempt of the first read times out (upload retries)
+    drive.nmt_state = 0x04
     with pytest.raises(Exception):
         motor.read_pdo("rpdo", 1)
+    drive.nmt_state = state
     assert ("rpdo", 1) not in motor._pdo_maps
     with pytest.raises(SafetyError, match="mapping unknown"):
         motor.send_rpdo(1, [99, 0, 0], confirm=True)

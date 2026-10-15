@@ -88,11 +88,20 @@ class SdoClient:
     """SDO client for one node. `exchange` sends one request and returns the matching 8-byte reply."""
 
     def __init__(
-        self, exchange: Exchange, node: int, lock=None, send: Callable[[int, bytes], None] | None = None
+        self,
+        exchange: Exchange,
+        node: int,
+        lock=None,
+        send: Callable[[int, bytes], None] | None = None,
+        upload_retries: int = 2,
     ):
+        if type(upload_retries) is not int or upload_retries < 0:
+            raise ConfigError(f"upload_retries must be an int >= 0, not {upload_retries!r}")
         self._exchange = exchange
         self._send = send  # one request without waiting for a reply (client abort); None = never sent
         self.node = node
+        # Extra upload attempts after an SdoTimeoutError (a lost frame). Downloads are never retried.
+        self.upload_retries = upload_retries
         # One transfer at a time per node: segments of two uploads must never interleave.
         self._lock = lock if lock is not None else threading.RLock()
 
@@ -120,6 +129,16 @@ class SdoClient:
             )
 
     def upload(self, index: int, sub: int) -> bytes:
+        """Every read goes through here. An SdoTimeoutError restarts the upload from its initiate, up to
+        upload_retries times; any other error is raised at once. The node lock is held per attempt, not across
+        the retries, so a download (a stop) can go out between two attempts."""
+        # ponytail: fixed count, no backoff; a loss burst longer than ~3 sdo_timeouts still fails
+        for _ in range(self.upload_retries):
+            with self._lock:
+                try:
+                    return self._upload(index, sub)
+                except SdoTimeoutError:
+                    pass
         with self._lock:
             return self._upload(index, sub)
 

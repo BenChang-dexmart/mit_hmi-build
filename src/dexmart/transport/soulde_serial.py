@@ -17,6 +17,12 @@ Rules from the bench:
   port has one owner (TIOCEXCL + flock), so use one Controller per adapter and pick the channel when opening it.
 - RX frames of the other channel, extended frames (type != 0), ids above 0x7FF and dlc > 8 are consumed and dropped.
 - Baud 4000000, as the vendor library sets it; it is a virtual port, so the rate is not checked by the adapter.
+- Controller.soulde_serial sends NMT Pre-operational (node 0) on the channel of a TPDO (COB-ID 0x181-0x4FF), at most
+  once a second per channel; nothing at open (MIT-mode drives send no TPDO and never get NMT). A drive that is Operational streams TPDOs, and the
+  adapter then drops SDO replies: bench 2026-10-15 (bench_evidence/20261015-soulde-node4-rate*.json) lost 1.3-2.2 %
+  per rate with TPDOs running, and no reply was lost in 4291 reads after a manual Pre-operational. A single-channel
+  transport sees only its own channel, so a TPDO on the other channel is not seen. send_on_channel writes to any
+  channel; only that Pre-operational frame uses it.
 
 BOTH mode (channel = BOTH, 0): one transport drives both CAN channels of the adapter, so one Controller can run
 every motor on it. The port has one owner, so this is the only way to use both channels at once.
@@ -214,6 +220,14 @@ class SouldeSerialTransport:
             else:
                 self._write(encode(frame, self.channel), self.channel)
 
+    def send_on_channel(self, frame: Frame, channel: int) -> None:
+        """One frame on the given adapter channel (1 or 2), whatever channel this transport is bound to. Only the
+        auto Pre-operational of Controller.soulde_serial uses it; send() keeps its routing."""
+        with self._send_lock:
+            if self._closed:
+                raise OSError("soulde_serial transport is closed")
+            self._write(encode(frame, channel), channel)  # encode() refuses any channel but 1 and 2
+
     def _pace(self, channel: int) -> None:
         # the cross-channel gap applies only when the previous write went to the other channel
         gap = _CROSS_GAP if self._last_channel not in (0, channel) else _MIN_GAP
@@ -263,6 +277,12 @@ class SouldeSerialTransport:
             if chunk is None:
                 return None
             self._rx.feed(chunk)
+
+    @property
+    def last_rx_channel(self) -> int:
+        """Adapter channel of the frame that recv() returned last; 0 before any frame. The RX thread reads it right
+        after recv(), so it is the channel of that frame."""
+        return self._rx.last_channel
 
     def _learn(self, frame: Frame, channel: int) -> None:
         """BOTH mode: an SDO reply (0x581-0x5FF) says which channel node N is on. A node that answers on the other

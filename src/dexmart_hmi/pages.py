@@ -1,11 +1,17 @@
 """Pages laid out like A_HMI V3.00: 參數 (§3), 監視資料 (§4), 診斷 (§5), plus the MIT and Net IO tool windows."""
 
+import csv
+import os
 import re
+import sys
+import threading
 import time
 import tkinter as tk
 from datetime import datetime
+from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
+from dexmart.cia402 import MODES, PROFILE_POSITION, decode_state
 from dexmart.errors import ConfigError, SafetyError, SdoTimeoutError
 from dexmart.motor import NODE_ID_PARAM
 from dexmart.snapshot import Snapshot, load_pelb, save_pelb
@@ -962,6 +968,537 @@ class DiagnosisPage(Page):
         match = _PID.search(r.source or "") if r else None
         if match and self.motor and self.motor.catalog and match[0] in self.motor.catalog:
             self.app.pages["params"].edit(match[0])
+
+
+# --------------------------------------------------------------------------- CiA 402 (§17 over SDO)
+# ESTIMATE constants: the output angle is UNVERIFIED until the drive's own units are measured (see docs/CIA402_PAGE.md)
+INC_PER_MOTOR_REV = 20000  # 608Fh = 20000/1 on PJI106 (bench 2026-10-15); motor or output rev: UNKNOWN
+GEAR_RATIO = 9  # MIT gear ratio 01-29/30 = 9/1
+WINDOW_DEFAULT, WINDOW_MAX = 500, 50000  # inc: safety window half-width
+VMAX_DEFAULT, VMAX_MAX = 1000, 10000  # inc/s
+ACC_DEFAULT, ACC_MAX = 2000, 20000  # inc/s^2
+POS_MIN, POS_MAX = -(1 << 31), (1 << 31) - 1  # 6064h and 607Ah are signed 32-bit
+
+
+def estimated_output_deg(inc: int) -> float:
+    """Output angle from an encoder count. UNVERIFIED: depends on the two ESTIMATE constants above."""
+    return inc * 360 / (INC_PER_MOTOR_REV * GEAR_RATIO)
+
+
+def _int_in(text: str, lo: int, hi: int, name: str) -> int:
+    """An integer from lo to hi. Anything else raises ValueError with the reason; never clamped."""
+    try:
+        value = int(text)
+    except ValueError:
+        value = None
+    if value is None or not lo <= value <= hi:
+        raise ValueError(
+            T(
+                "{name} 要是 {lo} ~ {hi} 之間的整數（目前：「{v}」），未送出。",
+                name=name,
+                lo=lo,
+                hi=hi,
+                v=text,
+            )
+        )
+    return value
+
+
+CIA402_LOG_FIELDS = (
+    "time",
+    "node",
+    "event",
+    "state",
+    "statusword",
+    "mode",
+    "position",
+    "target_reached",
+    "center",
+    "detail",
+)  # column order: docs/CIA402_PAGE.md "CSV log"
+_cia402_log_lock = threading.Lock()  # the Tk thread, the worker and the stop threads all append here
+_cia402_log_warned = False  # the first write failure is printed to stderr; later ones are dropped silently
+
+
+def cia402_log_path() -> Path:
+    """$XDG_STATE_HOME/dexmart/hmi_cia402.csv, default ~/.local/state/dexmart/hmi_cia402.csv.
+    Read on every call, so tests can move it."""
+    base = os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state"
+    return Path(base) / "dexmart" / "hmi_cia402.csv"
+
+
+def _cia402_log(event, node, center, detail="", reading=None, when=None) -> None:
+    """Appends one row. reading is (statusword, mode display, position) from a poll; when defaults to now.
+    A write failure is printed once to stderr, then ignored: a log must never break the page or a stop."""
+    global _cia402_log_warned
+    row = dict.fromkeys(CIA402_LOG_FIELDS, "")
+    row.update(
+        time=(when or datetime.now()).isoformat(timespec="milliseconds"),
+        node=node,
+        event=event,
+        center="" if center is None else center,
+        detail=detail,
+    )
+    if reading is not None:
+        sw, mode, pos = reading
+        row.update(
+            state=decode_state(sw),
+            statusword=f"{sw:04X}h",
+            mode=mode,
+            position=pos,
+            target_reached=1 if sw & (1 << 10) else 0,
+        )
+    try:
+        path = cia402_log_path()
+        with _cia402_log_lock:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with open(path, "a", encoding="utf-8", newline="") as f:
+                writer = csv.DictWriter(f, CIA402_LOG_FIELDS, lineterminator="\n")
+                if f.tell() == 0:
+                    writer.writeheader()
+                writer.writerow(row)
+                f.flush()
+    except OSError as exc:
+        if not _cia402_log_warned:
+            _cia402_log_warned = True
+            print(f"hmi_cia402.csv: not written ({exc}); later write errors are not shown", file=sys.stderr)
+
+
+class Cia402Page(Page):
+    """CiA 402 for the current axis, over SDO. While shown and connected, the drive state is read about every
+    0.2 s. Halt, Quick stop and Disable Voltage run on a side thread, not the Worker queue (as the app's emergency
+    stop does). Enable and Move check app.stop_gen, so a stop that lands first makes them refuse to run.
+    Enable records the actual position as the safety window center; Move stays within center +/- N inc.
+    The center is cleared when Enable starts and by Disable Voltage, so a failed Enable leaves no window."""
+
+    POLL_MS = 200
+
+    def __init__(self, master, app):
+        super().__init__(master, app)
+        # set on the worker at the end of a successful Enable; cleared when Enable starts and by Disable Voltage
+        self.center: int | None = None
+        self._busy = False  # an Enable or Move is queued or running
+        self._pending = False
+        self._job = None
+        self._backoff = 0
+        self._stop_error = None  # (what, exc) from a stop thread; _tick shows it on the Tk thread
+        self._pos = None  # last position shown (None: dashes); the offset estimate is computed from it
+        # ttk.Entry and ttk.Label widgets only: this page holds no tk.StringVar
+        self.readout: dict[str, ttk.Label] = {}
+
+        bar = ttk.Frame(self)
+        bar.pack(fill="x")
+        ttk.Button(bar, text=T("Prepare"), command=self.do_prepare).pack(side="left")
+        ttk.Button(bar, text=T("Enable"), style="Accent.TButton", command=self.do_enable).pack(
+            side="left", padx=6
+        )
+        ttk.Button(bar, text=T("Fault reset"), command=self.do_fault_reset).pack(side="left")
+        stops = ttk.Frame(bar)
+        stops.pack(side="right")
+        for text, cmd in (
+            (T("Halt"), self.do_halt),
+            (T("Quick stop"), self.do_quick_stop),
+            (T("Disable Voltage"), self.do_disable_voltage),
+        ):
+            tk.Button(
+                stops,
+                text=text,
+                command=cmd,
+                fg="#ffffff",
+                bg="#8c0000",
+                activebackground="#8c0000",
+                activeforeground="#ffffff",
+                font=("TkHeadingFont", 11),
+                padx=10,
+                pady=3,
+            ).pack(side="left", padx=(6, 0))
+
+        status = ttk.LabelFrame(self, text=T("驅動器狀態（每約 0.2 秒以 SDO 讀取）"), padding=10)
+        status.pack(fill="x", pady=(10, 0))
+        rows = (
+            ("state", T("狀態")),
+            ("sw", T("Statusword（6041h）")),
+            ("mode", T("Mode display（6061h）")),
+            ("pos", T("位置（6064h）")),
+            ("deg", T("估算輸出角度")),
+            ("reached", T("目標到達（6041h bit 10）")),
+            ("emcy", T("最後 EMCY")),
+        )
+        for r, (key, label) in enumerate(rows):
+            ttk.Label(status, text=label, width=24).grid(row=r, column=0, sticky="w", pady=2)
+            value = ttk.Label(status, text="—", font=(app.fonts["mono"], 11))
+            value.grid(row=r, column=1, sticky="w", padx=8)
+            self.readout[key] = value
+            if key == "deg":
+                ttk.Label(
+                    status,
+                    text=T(
+                        "估算（未驗證：假設 {inc} inc/馬達圈、減速比 {gear}）",
+                        inc=INC_PER_MOTOR_REV,
+                        gear=GEAR_RATIO,
+                    ),
+                    style="Muted.TLabel",
+                ).grid(row=r, column=2, sticky="w")
+
+        move = ttk.LabelFrame(self, text=T("移動（絕對位置，inc）"), padding=10)
+        move.pack(fill="x", pady=(10, 0))
+        ttk.Label(move, text=T("目標位置 (inc)"), width=24).grid(row=0, column=0, sticky="w")
+        self.target = ttk.Entry(move, width=12)
+        self.target.grid(row=0, column=1, sticky="w", padx=8)
+        self.target_deg = ttk.Label(move, text="", style="Muted.TLabel")
+        self.target_deg.grid(row=0, column=2, sticky="w")
+        ttk.Button(move, text=T("Move"), style="Accent.TButton", command=self.do_move).grid(
+            row=0, column=3, padx=(16, 0)
+        )
+
+        limits = ttk.LabelFrame(self, text=T("安全窗口與速度上限（Enable 時套用）"), padding=10)
+        limits.pack(fill="x", pady=(10, 0))
+        self.window_inc = ttk.Entry(limits, width=10)
+        self.vmax_inc = ttk.Entry(limits, width=10)
+        self.acc_inc = ttk.Entry(limits, width=10)
+        for r, (label, entry, default) in enumerate(
+            (
+                (T("安全窗口 ±N (inc)"), self.window_inc, WINDOW_DEFAULT),
+                (T("速度上限 vmax (inc/s)"), self.vmax_inc, VMAX_DEFAULT),
+                (T("加減速 (inc/s²)"), self.acc_inc, ACC_DEFAULT),
+            )
+        ):
+            ttk.Label(limits, text=label, width=24).grid(row=r, column=0, sticky="w", pady=2)
+            entry.insert(0, str(default))
+            entry.grid(row=r, column=1, sticky="w", padx=8)
+        self.center_text = ttk.Label(limits, text="", style="Muted.TLabel")
+        self.center_text.grid(row=0, column=2, rowspan=3, sticky="w", padx=(16, 0))
+        ttk.Label(
+            self,
+            text=T(
+                "只做絕對位置移動（PP）；不允許相對移動（60F2h 參考 UNKNOWN）。Enable 時把目前位置記為安全窗口中心，之後只能移到中心 ± N inc 之內。"
+            ),
+            style="Muted.TLabel",
+            wraplength=900,
+        ).pack(anchor="w", pady=(10, 0))
+        ttk.Label(
+            self,
+            text=T(
+                "N 1～50000（預設 500）；vmax 1～10000 inc/s（預設 1000）；加減速 1～20000 inc/s²（預設 2000）。超出範圍會拒絕，不會自動截斷。Halt 後驅動器仍是 operation enabled：要先按 Disable Voltage，才能再 Enable。"
+            ),
+            style="Muted.TLabel",
+            wraplength=900,
+        ).pack(anchor="w", pady=(4, 0))
+
+    # connection: App.select_axis and the connect/disconnect paths call these like every other page
+    def on_connected(self, motor):
+        super().on_connected(motor)
+        self.center = None
+        self._backoff = 0
+        self._set_center_text()
+        self._show(motor)
+        if self._job is None:
+            self._tick()
+
+    def on_disconnected(self):
+        self._report_stop_error()  # a stop that failed just before the disconnect is still shown
+        if self._job is not None:
+            self.after_cancel(self._job)
+            self._job = None
+        super().on_disconnected()
+        self.center = None
+        self._set_center_text()
+        self._show(None)
+
+    def active(self) -> bool:
+        """True while the drive may be energized: an Enable or Move is queued or running, or the SDK's enabled
+        flag is set (only an acknowledged Disable voltage clears it). Axis switch and language change wait for this."""
+        return self._busy or (self.motor is not None and self.motor.cia402().enabled)
+
+    # polling: no SDO read while the tab is hidden or the motor is gone
+    def _tick(self):
+        self._job = None
+        self._report_stop_error()
+        if self.motor is None:
+            return
+        self._show_target_deg()  # refreshed on the tick (no Tk trace callback on the target entry)
+        self._show_deg()  # the offset estimate too, so a new Enable or Disable Voltage shows within one tick
+        if self.shown() and not self._pending:
+            self._poll()
+        self._job = self.after(self.POLL_MS * (1 + self._backoff), self._tick)
+
+    def _report_stop_error(self):
+        """A failed stop is shown as a box: a status-bar note would be overwritten by the next poll (about 0.2 s)."""
+        if self._stop_error is not None:
+            what, exc = self._stop_error
+            self._stop_error = None
+            messagebox.showerror(
+                T("CiA402"), T("{what} 失敗：{e}", what=what, e=f"{type(exc).__name__}: {exc}"), parent=self
+            )
+
+    def _poll(self):
+        m = self.motor
+        self._pending = True
+
+        def read():
+            c = m.cia402()
+            return c.statusword(), c.mode_display(), c.position()
+
+        def done(result):
+            self._pending = False
+            if isinstance(result, JobCancelled) or self.motor is not m:
+                return
+            if isinstance(result, BaseException):
+                self._backoff = min(self._backoff + 1, 5)  # keep trying, slower (as MonitorPage)
+                _cia402_log(
+                    "poll_error", m.node, self.center, detail=f"error: {type(result).__name__}: {result}"
+                )
+                return
+            self._backoff = 0
+            self._show(m, *result)
+            _cia402_log("poll", m.node, self.center, reading=result)
+
+        self.app.worker.submit(read, done, done)
+
+    def _show(self, m, sw=None, mode=None, pos=None):
+        """Dashes unless a reading is given. The last EMCY is read here on the Tk thread (no SDO)."""
+        r = self.readout
+        self._pos = pos
+        if sw is None:
+            for label in r.values():
+                label.configure(text="—")
+        else:
+            r["state"].configure(text=decode_state(sw))
+            r["sw"].configure(text=f"{sw:04X}h")
+            r["mode"].configure(text=f"{mode} ({MODES.get(mode, '—')})")
+            r["pos"].configure(text=f"{pos} inc")
+            r["reached"].configure(text=T("是") if sw & (1 << 10) else T("否"))
+        self._show_deg()
+        emcy = m.last_emcy if m is not None else None
+        r["emcy"].configure(text=f"{emcy.error_code:04X}h" if emcy is not None else T("無"))
+
+    def _offset_text(self, inc: int) -> str:
+        """inc from the safety-window center, with its output-angle estimate (UNVERIFIED).
+        "—" while no center is set."""
+        if self.center is None:
+            return "—"
+        off = inc - self.center
+        return T(
+            "相對中心 {x} inc ≈ {y}°（估算，未驗證）", x=f"{off:+d}", y=f"{estimated_output_deg(off):+.2f}"
+        )
+
+    def _show_deg(self):
+        self.readout["deg"].configure(text="—" if self._pos is None else self._offset_text(self._pos))
+
+    def _show_target_deg(self):
+        try:
+            target = int(self.target.get())
+        except ValueError:
+            self.target_deg.configure(text="")
+            return
+        self.target_deg.configure(text=self._offset_text(target))
+
+    def _set_center_text(self):
+        if self.center is None:
+            self.center_text.configure(text=T("尚未 Enable：沒有安全窗口中心"))
+        else:
+            self.center_text.configure(text=T("安全窗口中心 {c} inc（Enable 時記錄）", c=self.center))
+
+    def _warn(self, text: str) -> None:
+        messagebox.showwarning(T("CiA402"), text, parent=self)
+
+    def _error(self, title: str, exc: BaseException) -> None:
+        messagebox.showerror(title, f"{type(exc).__name__}: {exc}", parent=self)
+
+    def _logged(self, event: str, m, start: str, fn):
+        """Worker job wrapper: logs start when the job begins, then ok or error. The error is re-raised, so
+        the page's own callbacks still show it. A queued job dropped by the emergency stop logs nothing."""
+
+        def job():
+            _cia402_log(event, m.node, self.center, detail=start)
+            try:
+                result = fn()
+            except Exception as exc:
+                _cia402_log(event, m.node, self.center, detail=f"error: {type(exc).__name__}: {exc}")
+                raise
+            _cia402_log(event, m.node, self.center, detail="ok")
+            return result
+
+        return job
+
+    # Prepare and Fault reset: Worker jobs, no motion
+    def do_prepare(self):
+        m = self.app.require_motor()
+        if m is None:
+            return
+        self.app.run(
+            self._logged("prepare", m, "start", m.cia402().prepare),
+            lambda state: self.app.note(T("CiA402 已 Prepare：{s}", s=state), theme.OK),
+            T("Prepare"),
+        )
+
+    def do_fault_reset(self):
+        """Fault reset cannot energize the drive (it lands in switch on disabled): no confirmation."""
+        m = self.app.require_motor()
+        if m is None:
+            return
+        self.app.run(
+            self._logged("fault_reset", m, "start", m.cia402().fault_reset),
+            lambda _r: self.app.note(T("已送出 {what}", what=T("Fault reset")), theme.OK),
+            T("Fault reset"),
+        )
+
+    def do_enable(self):
+        """Walk shutdown -> switch on -> enable operation in PP. Confirmed. The window center is recorded here,
+        on the worker, at the end of a successful walk."""
+        m = self.app.require_motor()
+        if m is None:
+            return
+        c = m.cia402()
+        if self._busy:
+            return self._warn(T("上一個 CiA402 指令還沒完成，請稍候。"))
+        if c.enabled:
+            return self._warn(T("CiA402 仍啟用：請先按 Disable Voltage。"))
+        if not c.prepared:
+            return self._warn(T("請先 Prepare"))
+        try:
+            vmax = _int_in(self.vmax_inc.get(), 1, VMAX_MAX, T("速度上限 vmax (inc/s)"))
+            acc = _int_in(self.acc_inc.get(), 1, ACC_MAX, T("加減速 (inc/s²)"))
+        except ValueError as exc:
+            return self._warn(str(exc))
+        if not self.app.confirm(
+            T("CiA402 Enable"),
+            T(
+                "送出 CiA402 Enable？\n模式 PP（1）；速度上限 {v} inc/s；加減速 {a} inc/s²。\n安全窗口中心會記為目前位置。\n請確認軸周圍淨空。",
+                v=vmax,
+                a=acc,
+            ),
+        ):
+            return
+        gen = self.app.stop_gen
+        self._busy = True
+
+        def job():
+            self.center = None  # the old window is void from here on: a failed walk must not keep it
+
+            def check():  # a stop that landed first (or during the walk) ends the Enable
+                if self.app.stop_gen != gen:
+                    raise SafetyError(T("已按停止：CiA402 沒有 Enable。"))
+
+            try:
+                check()
+                c.set_velocity_limit(vmax)
+                c.set_mode(PROFILE_POSITION, confirm=True)
+                check()
+                c.set_profile(velocity=vmax, acceleration=acc, deceleration=acc, confirm=True)
+                check()
+                c.enable_operation(confirm=True)
+                pos = c.position()
+                check()
+                self.center = pos  # set on the worker so a Move queued right behind sees the new center
+                return pos
+            finally:  # a stop during the job is undone even when the walk raised, as MitPage.enable does
+                if self.app.stop_gen != gen:
+                    c.disable_voltage()
+
+        def done(result):
+            self._busy = False
+            if isinstance(result, JobCancelled):
+                return  # dropped by the emergency stop, which already sent the stops
+            if isinstance(result, BaseException):
+                self._error(T("CiA402 Enable"), result)
+            else:
+                self.app.note(T("CiA402 已 Enable：安全窗口中心 {c} inc", c=result), theme.OK)
+            self._set_center_text()
+
+        self.app.worker.submit(self._logged("enable", m, f"start vmax={vmax} acc={acc}", job), done, done)
+
+    def do_move(self):
+        """Absolute PP move, only inside center +/- N. Refused (nothing sent) outside the window or without Enable."""
+        m = self.app.require_motor()
+        if m is None:
+            return
+        c = m.cia402()
+        if self._busy:
+            return self._warn(T("上一個 CiA402 指令還沒完成，請稍候。"))
+        try:
+            window = _int_in(self.window_inc.get(), 1, WINDOW_MAX, T("安全窗口 ±N (inc)"))
+            target = _int_in(self.target.get(), POS_MIN, POS_MAX, T("目標位置 (inc)"))
+        except ValueError as exc:
+            return self._warn(str(exc))
+        center = self.center
+        if center is None:
+            return self._warn(T("尚未 Enable：沒有安全窗口中心，未送出。"))
+        if abs(target - center) > window:
+            return self._warn(
+                T("目標 {t} inc 超出安全窗口（中心 {c} ± {n} inc），未送出。", t=target, c=center, n=window)
+            )
+        if not c.enabled:
+            return self._warn(T("請先 Enable"))
+        if not self.app.confirm(
+            T("CiA402 Move"),
+            T(
+                "移動到 {t} inc？\n{off}\n安全窗口：{lo} ~ {hi} inc。\n請確認軸周圍淨空。",
+                t=target,
+                off=self._offset_text(target),
+                lo=center - window,
+                hi=center + window,
+            ),
+        ):
+            return
+        gen = self.app.stop_gen
+        self._busy = True
+
+        def job():
+            if self.app.stop_gen != gen:
+                raise SafetyError(T("已按停止：CiA402 沒有移動。"))
+            # re-checked here: a re-Enable may have moved the center since the click
+            if self.center is None or abs(target - self.center) > window:
+                raise SafetyError(T("目標 {t} inc 超出安全窗口，未送出。", t=target))
+            c.move_to(target, relative=False, confirm=True)
+
+        def done(result):
+            self._busy = False
+            if isinstance(result, JobCancelled):
+                return
+            if isinstance(result, BaseException):
+                self._error(T("CiA402 Move"), result)
+            else:
+                self.app.note(T("已送出移動到 {t} inc", t=target), theme.OK)
+
+        self.app.worker.submit(self._logged("move", m, f"start target={target} N={window}", job), done, done)
+
+    # stops: ungated SDO writes, no confirmation, not queued
+    def do_halt(self):
+        self._stop("halt", T("Halt"), lambda c: c.halt())
+
+    def do_quick_stop(self):
+        self._stop("quick_stop", T("Quick stop"), lambda c: c.quick_stop())
+
+    def do_disable_voltage(self):
+        self.center = None  # Disable Voltage voids the window; a Move needs a new Enable (Tk thread)
+        self._set_center_text()
+        self._stop("disable_voltage", T("Disable Voltage"), lambda c: c.disable_voltage())
+
+    def _stop(self, event: str, what: str, send) -> None:
+        """Runs the stop on a daemon thread. The Worker queue would delay it behind a running poll or move, and a
+        Tk call here could block for an SDO timeout. stop_gen makes every queued Enable/Move refuse to run.
+        The log rows come after the stop frame and outside its try: a log problem is never a failed stop."""
+        m = self.app.require_motor()
+        if m is None:
+            return
+        clicked = datetime.now()
+        self.app.stop_gen += 1
+        c = m.cia402()
+
+        def run():
+            try:
+                send(c)
+            except Exception as exc:
+                self._stop_error = (what, exc)  # _tick reports it
+                result = f"error: {type(exc).__name__}: {exc}"
+            else:
+                result = "ok"
+            _cia402_log(event, m.node, self.center, detail="start", when=clicked)
+            _cia402_log(event, m.node, self.center, detail=result)
+
+        threading.Thread(target=run, name="hmi-cia402-stop", daemon=True).start()
+        self.app.note(T("已送出 {what}", what=what), theme.DANGER)
 
 
 # --------------------------------------------------------------------------- tool windows

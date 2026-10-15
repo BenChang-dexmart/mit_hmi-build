@@ -70,6 +70,8 @@ def test_mit_streamer_stops_on_refusal():
 def app(tmp_path, monkeypatch):
     tk = pytest.importorskip("tkinter")
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))  # never read or write the user's saved settings
+    # the CiA 402 log (hmi_cia402.csv) goes to tmp_path too
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     monkeypatch.setenv("APPDATA", str(tmp_path))
     monkeypatch.setenv("XMODIFIERS", "@im=none")  # same as hmi_linux.sh: Tk with ibus XIM is very slow
     from dexmart_hmi.app import App
@@ -90,6 +92,9 @@ def app(tmp_path, monkeypatch):
     window.withdraw()
     yield window
     window._quit()
+    import gc
+
+    gc.collect()  # free this App's cycles now; the MIT watchdog test flaked without it (GC cause inferred)
 
 
 def _pump(window, seconds):
@@ -463,8 +468,8 @@ def test_overview_marks_a_node_offline_when_it_stops_answering(multi):
     _pump(multi, 1.5)
     assert 7 in multi.online
     del multi.controller.transport.drives[7]  # node 7 loses power
-    _pump(multi, 4.0)
-    assert 7 not in multi.online and multi.overview.tree.set("7", "online") == "離線"
+    # a dead read takes 3 SDO attempts (upload_retries = 2), so the mark comes after about 3 sdo_timeouts
+    _until(multi, lambda: 7 not in multi.online and multi.overview.tree.set("7", "online") == "離線")
 
 
 def test_offline_retry_does_a_real_read_not_the_cached_identity(multi):
@@ -472,7 +477,7 @@ def test_offline_retry_does_a_real_read_not_the_cached_identity(multi):
     multi.overview.retry_s = 0.5
     _pump(multi, 1.5)
     del multi.controller.transport.drives[7]  # node 7 (identity cached) loses power
-    _pump(multi, 6.0)  # several retries
+    _pump(multi, 6.0)  # detection takes about 3 sdo_timeouts; the offline retries after it keep it offline
     assert 7 not in multi.online  # bench 2026-10-07: the cached identity made a dead node look online
 
 
@@ -755,6 +760,43 @@ def test_soulde_open_needs_the_can_channel_suffix(monkeypatch):
     assert opened == [("/dev/ttyACM0", 2), ("/dev/ttyACM0", 0)]  # 0 = BOTH
 
 
+class _Opened(Exception):
+    """Stops a stub Controller.soulde_serial after its keyword arguments are recorded."""
+
+
+def test_soulde_open_passes_auto_preop_true_by_default_and_false_when_asked(monkeypatch):
+    from dexmart_hmi import app as app_mod
+
+    kwargs = []
+
+    def record(port, ch, **kw):
+        kwargs.append(kw)
+        raise _Opened()
+
+    monkeypatch.setattr(app_mod.Controller, "soulde_serial", record)
+    base = {"backend": "soulde_serial", "channel": "/dev/ttyACM0@2"}
+    with pytest.raises(_Opened):
+        app_mod._open_controller(base, [6], 1.0)  # HMI connect: auto Pre-op on
+    with pytest.raises(_Opened):
+        app_mod._open_controller({**base, "auto_preop": False}, [6], 1.0)
+    assert [kw.get("auto_preop") for kw in kwargs] == [True, False]
+
+
+def test_scan_opens_soulde_without_auto_preop(monkeypatch):
+    from dexmart_hmi import app as app_mod
+
+    kwargs = []
+
+    def record(port, ch, **kw):
+        kwargs.append(kw)
+        raise _Opened()
+
+    monkeypatch.setattr(app_mod.Controller, "soulde_serial", record)
+    with pytest.raises(_Opened):
+        app_mod.scan_nodes({"backend": "soulde_serial", "channel": "/dev/ttyACM0@2", "model": "PJI106"})
+    assert kwargs[0].get("auto_preop") is False  # a read-only scan sends no NMT Pre-operational
+
+
 def test_pick_detected_matches_the_selected_soulde_channel_by_port_and_channel(tmp_path, monkeypatch):
     from dexmart_hmi import app as app_mod
     from dexmart_hmi import detect
@@ -792,3 +834,434 @@ def test_saved_backend_that_no_longer_exists_falls_back_to_defaults(monkeypatch)
     assert kept["backend"] == "soulde_serial" and kept["channel"] == "/dev/ttyACM0@2"
     with pytest.raises(SystemExit):  # the command line no longer offers the removed backend
         main(["--backend", "retired_backend"])
+
+
+# --- CiA 402 page: mock/offline only (MockDrive's CiA 402 state machine); nothing here touches hardware ---
+def _recorder(app, monkeypatch):
+    """Dialogs are recorded instead of shown; confirm answers rec.answer (yes by default)."""
+    rec = SimpleNamespace(app=app, asked=[], errors=[], warnings=[], answer=True)
+    monkeypatch.setattr(app, "confirm", lambda title, text: rec.asked.append(text) or rec.answer)
+    monkeypatch.setattr(
+        "tkinter.messagebox.showerror", lambda title, text=None, **k: rec.errors.append(text or title)
+    )
+    monkeypatch.setattr(
+        "tkinter.messagebox.showwarning", lambda title, text=None, **k: rec.warnings.append(text or title)
+    )
+    return rec
+
+
+@pytest.fixture
+def cia(app, monkeypatch):
+    return _recorder(app, monkeypatch)
+
+
+def _page(app):
+    return app.pages["cia402"]
+
+
+def _set(entry, text):
+    """Replaces the text of a ttk.Entry (the page uses no tk.StringVar, see pages.Cia402Page)."""
+    entry.delete(0, "end")
+    entry.insert(0, str(text))
+
+
+def _ready(rec):
+    """Connect (once), set RAM 01-11 = 5, show the CiA402 tab, press Prepare. Returns the current axis's drive."""
+    app = rec.app
+    if app.motor is None:
+        _connect(app)
+    drive = app.controller.transport.drives[app.motor.node]
+    drive.ram[(1, 11)] = 5  # CIA402_CAN
+    app.notebook.select(_page(app))
+    _page(app).do_prepare()
+    _until(app, lambda: app.motor.cia402().prepared)
+    return drive
+
+
+def _enable(rec):
+    """Waits until Enable has finished, its done callback included (_busy clears there)."""
+    _page(rec.app).do_enable()
+    _until(rec.app, lambda: _page(rec.app).center is not None and not _page(rec.app)._busy)
+
+
+def _spy(calls, name, fn):
+    def wrapper(*args, **kwargs):
+        calls.append((name, args, kwargs))
+        return fn(*args, **kwargs)
+
+    return wrapper
+
+
+def test_cia402_tab_is_the_fourth_page(cia):
+    app = cia.app
+    _connect(app)
+    assert app.notebook.tab(3, "text") == "CiA402"
+    assert _page(app).motor is app.motor and _page(app).center is None and not _page(app).active()
+
+
+def test_cia402_prepare_refuses_ram_01_11_other_than_5(cia):
+    app = cia.app
+    _connect(app)
+    drive = app.controller.transport.drives[6]  # RAM 01-11 stays 6 (MIT)
+    _page(app).do_prepare()
+    _until(app, lambda: cia.errors)
+    assert "01-11" in cia.errors[0] and not app.motor.cia402().prepared
+    assert drive.controlwords == [] and drive.od[(0x6061, 0)] == 0  # nothing enabled, no mode written
+
+
+def test_cia402_enable_sends_the_documented_sequence_and_records_the_center(cia):
+    app = cia.app
+    drive = _ready(cia)
+    drive.od[(0x6064, 0)] = 12345  # the center is the real position, not 0
+    c = app.motor.cia402()
+    calls = []
+    for name in ("set_velocity_limit", "set_mode", "set_profile", "enable_operation"):
+        setattr(c, name, _spy(calls, name, getattr(c, name)))
+    _enable(cia)
+    assert [name for name, _args, _kwargs in calls] == [
+        "set_velocity_limit",
+        "set_mode",
+        "set_profile",
+        "enable_operation",
+    ]
+    assert calls[0][1] == (1000,) and calls[1][1] == (1,) and calls[1][2] == {"confirm": True}
+    assert calls[2][2] == {"velocity": 1000, "acceleration": 2000, "deceleration": 2000, "confirm": True}
+    assert calls[3][2] == {"confirm": True}
+    assert drive.od[(0x6061, 0)] == 1 and drive.od[(0x6081, 0)] == 1000
+    assert drive.od[(0x6083, 0)] == 2000 and drive.od[(0x6084, 0)] == 2000
+    assert drive.controlwords == [0x06, 0x07, 0x0F]  # shutdown, switch on, enable operation
+    assert _page(app).center == 12345 and c.enabled and len(cia.asked) == 1
+
+
+def test_cia402_move_inside_the_window_is_absolute(cia):
+    app = cia.app
+    drive = _ready(cia)
+    drive.od[(0x6064, 0)] = 12345
+    _enable(cia)
+    c = app.motor.cia402()
+    calls = []
+    c.move_to = _spy(calls, "move_to", c.move_to)
+    _set(_page(app).target, "12845")  # center + 500: the window edge is allowed
+    base = len(drive.controlwords)
+    _page(app).do_move()
+    _until(app, lambda: drive.od[(0x6064, 0)] == 12845)
+    assert calls == [("move_to", (12845,), {"relative": False, "confirm": True})]
+    assert drive.od[(0x607A, 0)] == 12845
+    assert drive.controlwords[base:] == [0x2F, 0x3F, 0x2F]  # PP set-point, no relative bit (0x40)
+
+
+def test_cia402_move_outside_the_window_is_refused_and_sends_nothing(cia):
+    app = cia.app
+    drive = _ready(cia)
+    drive.od[(0x6064, 0)] = 12345
+    _enable(cia)
+    before = (list(drive.controlwords), drive.od[(0x607A, 0)], len(cia.asked))
+    for target in ("12846", "11844"):  # center + 501 and center - 501
+        _set(_page(app).target, target)
+        _page(app).do_move()
+    _pump(app, 0.3)
+    assert len(cia.warnings) == 2 and cia.errors == []
+    assert (list(drive.controlwords), drive.od[(0x607A, 0)], len(cia.asked)) == before
+
+
+def test_cia402_window_above_50000_and_non_integer_inputs_are_refused(cia):
+    app = cia.app
+    drive = _ready(cia)
+    _enable(cia)
+    before = (list(drive.controlwords), len(cia.asked))
+    _set(_page(app).target, "0")
+    for window in ("50001", "0", "1.5", "", "abc"):
+        _set(_page(app).window_inc, window)
+        _page(app).do_move()
+    assert len(cia.warnings) == 5 and cia.errors == []
+    assert (list(drive.controlwords), len(cia.asked)) == before
+
+
+def test_cia402_vmax_and_acc_limits_are_refused_before_anything_is_sent(cia):
+    app = cia.app
+    drive = _ready(cia)
+    page = _page(app)
+    for var, value in (
+        (page.vmax_inc, "10001"),
+        (page.vmax_inc, "0"),
+        (page.acc_inc, "20001"),
+        (page.acc_inc, "2.0"),
+    ):
+        _set(var, value)
+        page.do_enable()
+    assert len(cia.warnings) == 4 and cia.asked == []
+    assert drive.od[(0x6061, 0)] == 0 and drive.controlwords == [] and page.center is None
+
+
+def test_cia402_quick_stop_and_disable_voltage_send_the_controlword_without_asking(cia):
+    app = cia.app
+    drive = _ready(cia)
+    _enable(cia)
+    asked = len(cia.asked)
+    _page(app).do_quick_stop()
+    _until(app, lambda: drive.controlwords[-1:] == [0x02])
+    _page(app).do_disable_voltage()
+    _until(app, lambda: drive.controlwords[-1:] == [0x00] and not _page(app).active())
+    assert drive.controlwords == [0x06, 0x07, 0x0F, 0x02, 0x00]
+    assert len(cia.asked) == asked and cia.errors == []
+
+
+def test_cia402_stop_is_not_queued_behind_a_running_job_and_a_queued_move_refuses(cia):
+    import threading
+
+    app = cia.app
+    drive = _ready(cia)
+    _enable(cia)
+    gate = threading.Event()
+    app.worker.submit(gate.wait)  # the Worker thread is busy until the gate opens
+    _set(_page(app).target, "100")
+    _page(app).do_move()  # queued behind the gate (confirm answers yes)
+    _page(app).do_quick_stop()
+    _until(app, lambda: drive.controlwords[-1:] == [0x02])  # the stop went out while the gate was closed
+    gate.set()
+    _until(app, lambda: cia.errors)  # the queued Move saw the stop and refused
+    _pump(app, 0.3)
+    assert drive.controlwords == [0x06, 0x07, 0x0F, 0x02] and drive.od[(0x607A, 0)] == 0
+
+
+def test_cia402_stop_that_lands_during_enable_is_undone(cia, monkeypatch):
+    app = cia.app
+    drive = _ready(cia)
+    c = app.motor.cia402()
+    real = c.enable_operation
+
+    def stop_lands_during_the_walk(**kwargs):
+        real(**kwargs)
+        app.stop_gen += 1  # what a stop button does while the walk runs
+
+    monkeypatch.setattr(c, "enable_operation", stop_lands_during_the_walk)
+    _page(app).do_enable()
+    _until(app, lambda: cia.errors and drive.controlwords[-1:] == [0x00] and not c.enabled)
+    assert _page(app).center is None and not _page(app).active()
+
+
+def test_cia402_failed_re_enable_drops_the_old_center_and_move_is_refused(cia, monkeypatch):
+    """A disable that did not come from the page button (the emergency stop does this) keeps the page's center.
+    If the next Enable fails after the drive is energized, the old center must not survive for a Move."""
+    app = cia.app
+    drive = _ready(cia)
+    drive.od[(0x6064, 0)] = 12345
+    _enable(cia)
+    c = app.motor.cia402()
+    c.disable_voltage()  # SDK side only: the page's center is not cleared by this
+    assert not c.enabled and _page(app).center == 12345
+
+    def position_lost(*args, **kwargs):
+        raise SdoTimeoutError("position read lost")
+
+    monkeypatch.setattr(c, "position", position_lost)
+    _page(app).do_enable()
+    _until(app, lambda: cia.errors and not _page(app)._busy)
+    assert c.enabled and _page(app).center is None  # energized by the walk, window gone
+    before = (list(drive.controlwords), drive.od[(0x607A, 0)], len(cia.asked))
+    _set(_page(app).target, "12845")  # 500 inc from the old center: inside the old window
+    _page(app).do_move()
+    _pump(app, 0.3)
+    assert cia.warnings and (list(drive.controlwords), drive.od[(0x607A, 0)], len(cia.asked)) == before
+
+
+def test_cia402_disable_voltage_button_clears_the_center(cia):
+    from dexmart_hmi.i18n import T
+
+    app = cia.app
+    drive = _ready(cia)
+    drive.od[(0x6064, 0)] = 12345
+    _enable(cia)
+    _page(app).do_disable_voltage()
+    _until(app, lambda: not _page(app).active())
+    assert _page(app).center is None
+    assert _page(app).center_text.cget("text") == T("尚未 Enable：沒有安全窗口中心")
+    assert drive.controlwords[-1:] == [0x00] and cia.errors == []
+
+
+def test_cia402_withdrawal_still_runs_when_position_fails_after_a_stop(cia, monkeypatch):
+    app = cia.app
+    drive = _ready(cia)
+    c = app.motor.cia402()
+    real_enable = c.enable_operation
+    real_position = c.position
+    walking = []
+
+    def enable_then_stop(**kwargs):
+        real_enable(**kwargs)
+        app.stop_gen += 1  # what a stop button does while the walk runs
+        walking.append(True)
+
+    def position_lost(*args, **kwargs):
+        if walking:  # the Enable's read after the stop; reads before it go through
+            raise SdoTimeoutError("position read lost")
+        return real_position(*args, **kwargs)
+
+    monkeypatch.setattr(c, "enable_operation", enable_then_stop)
+    monkeypatch.setattr(c, "position", position_lost)
+    _page(app).do_enable()
+    _until(app, lambda: cia.errors)
+    assert drive.controlwords[-1:] == [0x00] and not c.enabled  # withdrawn although position() raised
+    assert _page(app).center is None and not _page(app).active()
+
+
+def test_cia402_polling_runs_only_while_the_tab_is_shown(cia, monkeypatch):
+    from dexmart.cia402 import Cia402
+
+    app = cia.app
+    _connect(app)
+    reads = []
+    real = Cia402.statusword
+    monkeypatch.setattr(Cia402, "statusword", lambda self: reads.append(1) or real(self))
+    _pump(app, 0.6)
+    assert reads == []  # the parameter tab is shown: no CiA 402 read
+    app.notebook.select(_page(app))
+    _until(app, lambda: len(reads) >= 3)  # about 5 Hz
+    app.notebook.select(0)
+    _pump(app, 0.5)
+    hidden = len(reads)
+    _pump(app, 0.8)
+    assert len(reads) == hidden
+    app.disconnect()
+    _pump(app, 0.5)
+    gone = len(reads)
+    _pump(app, 0.8)
+    assert len(reads) == gone and _page(app).motor is None and _page(app)._job is None
+
+
+def test_cia402_axis_switch_is_refused_while_the_drive_is_enabled(multi, monkeypatch):
+    rec = _recorder(multi, monkeypatch)
+    _ready(rec)
+    _enable(rec)
+    multi.select_axis(7)
+    _pump(multi, 0.3)
+    assert multi.motor.node == 6 and rec.warnings
+    _page(multi).do_disable_voltage()
+    _until(multi, lambda: not _page(multi).active())
+    multi.select_axis(7)
+    assert multi.motor.node == 7
+
+
+def test_cia402_language_change_is_refused_while_the_drive_is_enabled(cia):
+    from dexmart_hmi.i18n import lang
+
+    app = cia.app
+    _ready(cia)
+    _enable(cia)
+    app.set_language("en")
+    _pump(app, 0.3)
+    assert cia.warnings and lang() == "zh_TW" and app.motor is not None
+
+
+def test_cia402_fault_reset_sends_the_two_word_sequence_without_asking(cia):
+    app = cia.app
+    drive = _ready(cia)
+    drive.od[(0x6041, 0)] = 0x0008  # fault
+    _page(app).do_fault_reset()
+    _until(app, lambda: drive.controlwords[-2:] == [0x00, 0x80])
+    assert cia.asked == [] and cia.errors == []
+
+
+def test_cia402_estimated_angle_uses_the_stated_factors():
+    from dexmart_hmi.pages import estimated_output_deg
+
+    assert estimated_output_deg(0) == 0.0 and estimated_output_deg(180000) == 360.0
+    assert estimated_output_deg(500) == 1.0  # 20000 inc per motor rev x gear ratio 9
+
+
+def test_cia402_failed_stop_stays_reported_as_a_box(cia, monkeypatch):
+    app = cia.app
+    _ready(cia)
+    _enable(cia)
+
+    def link_down(*args, **kwargs):
+        raise OSError("link down")
+
+    monkeypatch.setattr(app.motor.cia402(), "quick_stop", link_down)
+    _page(app).do_quick_stop()
+    _until(app, lambda: cia.errors)  # reported by _tick, on the Tk thread
+    _pump(app, 0.5)  # the polls that follow must not hide it (a status-bar note would be overwritten)
+    assert len(cia.errors) == 1 and "Quick stop" in cia.errors[0] and "link down" in cia.errors[0]
+
+
+def _log_rows(path):
+    import csv
+
+    with path.open(encoding="utf-8", newline="") as f:
+        return list(csv.DictReader(f))
+
+
+def test_cia402_log_gets_poll_enable_and_move_rows(cia, tmp_path, monkeypatch):
+    import re
+
+    from dexmart_hmi import pages
+
+    path = tmp_path / "hmi_cia402.csv"
+    monkeypatch.setattr(pages, "cia402_log_path", lambda: path)
+    app = cia.app
+    drive = _ready(cia)
+    drive.od[(0x6064, 0)] = 12345
+    _enable(cia)
+    _set(_page(app).target, "12845")
+    _page(app).do_move()
+    _until(app, lambda: any(r["event"] == "move" and r["detail"] == "ok" for r in _log_rows(path)))
+    _until(app, lambda: any(r["position"] == "12845" for r in _log_rows(path) if r["event"] == "poll"))
+    rows = _log_rows(path)
+    assert path.read_text(encoding="utf-8").splitlines()[0] == (
+        "time,node,event,state,statusword,mode,position,target_reached,center,detail"
+    )
+    assert [r["detail"] for r in rows if r["event"] == "enable"] == ["start vmax=1000 acc=2000", "ok"]
+    assert [r["detail"] for r in rows if r["event"] == "move"] == ["start target=12845 N=500", "ok"]
+    enable_ok = [r for r in rows if r["event"] == "enable"][-1]
+    assert enable_ok["node"] == "6" and enable_ok["center"] == "12345" and enable_ok["state"] == ""
+    poll = [r for r in rows if r["event"] == "poll"]
+    assert poll and all(r["detail"] == "" and r["node"] == "6" for r in poll)
+    assert all(re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}", r["time"]) for r in rows)
+    assert all(re.fullmatch(r"[0-9A-F]{4}h", r["statusword"]) for r in poll)
+    running = [r for r in poll if r["state"] == "operation_enabled"]
+    assert running and running[-1]["mode"] == "1" and running[-1]["center"] == "12345"
+    assert running[-1]["position"] == "12845"
+
+
+def test_cia402_log_write_failure_is_reported_once_and_stop_still_works(cia, tmp_path, monkeypatch, capsys):
+    from dexmart_hmi import pages
+
+    blocker = tmp_path / "a_file"
+    blocker.write_text("not a directory")
+    # the log's parent is a regular file, so mkdir raises an OSError
+    monkeypatch.setattr(pages, "cia402_log_path", lambda: blocker / "hmi_cia402.csv")
+    monkeypatch.setattr(pages, "_cia402_log_warned", False)
+    app = cia.app
+    drive = _ready(cia)
+    _enable(cia)
+    pages._cia402_log("poll", 6, None)  # a direct call must not raise
+    _page(app).do_quick_stop()
+    _until(app, lambda: drive.controlwords[-1:] == [0x02])
+    _pump(app, 0.5)  # several poll ticks, each one fails to log
+    err = capsys.readouterr().err
+    assert err.count("hmi_cia402.csv") == 1 and "Traceback" not in err
+    assert cia.errors == [] and cia.warnings == []
+
+
+def test_cia402_angle_and_target_show_the_offset_from_the_center(cia):
+    from dexmart_hmi.i18n import T
+    from dexmart_hmi.pages import estimated_output_deg
+
+    app = cia.app
+    drive = _ready(cia)
+    page = _page(app)
+    drive.od[(0x6064, 0)] = 12345
+    _set(page.target, "12845")
+    _until(
+        app, lambda: page.readout["pos"].cget("text") == "12345 inc" and page.target_deg.cget("text") == "—"
+    )
+    assert page.readout["deg"].cget("text") == "—"  # no center before Enable
+    _enable(cia)  # center = 12345
+    offset = T("相對中心 {x} inc ≈ {y}°（估算，未驗證）", x="+500", y=f"{estimated_output_deg(500):+.2f}")
+    drive.od[(0x6064, 0)] = 12845
+    _until(app, lambda: page.readout["deg"].cget("text") == offset)
+    assert page.target_deg.cget("text") == offset
+    before = drive.od[(0x607A, 0)]
+    cia.answer = False  # decline the Move dialog: the text is checked, nothing is sent
+    page.do_move()
+    assert offset in cia.asked[-1] and drive.od[(0x607A, 0)] == before

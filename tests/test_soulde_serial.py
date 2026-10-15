@@ -1,6 +1,7 @@
 """SOULDE USB2CAN serial transport: codec vectors from the bench, the deframer rules, and the real termios path
 through a pty whose master side plays the adapter in front of a MockDrive (offline; not the real adapter)."""
 
+import logging
 import os
 import select
 import sys
@@ -10,6 +11,8 @@ import time
 import pytest
 
 from dexmart import Controller, mit
+from dexmart import controller as controller_mod
+from dexmart.errors import SafetyError
 from dexmart.frame import Frame
 from dexmart.transport import soulde_serial
 from dexmart.transport.mock import MockDrive
@@ -625,4 +628,261 @@ def test_single_channel_spacing_is_the_min_gap_only(monkeypatch):
         assert len(starts) == 2 and 0.009 <= starts[1] - starts[0] < 0.03
     finally:
         transport.close()
+        adapter.unplug()
+
+
+# SOULDE auto Pre-operational (Controller.soulde_serial, auto_preop): nothing is sent at open. NMT Enter
+# Pre-operational to node 0 goes out on the channel of a TPDO, at most once a second per channel (controller.py).
+PREOP = Frame(0x000, b"\x80\x00")
+START = Frame(0x000, b"\x01\x06")
+
+
+def two_drive_adapter() -> TwoBusAdapter:
+    return TwoBusAdapter({1: MockDrive(6, firmware_version=FW), 2: MockDrive(5, firmware_version=FW)})
+
+
+def settle(seconds: float = 0.15) -> None:
+    """The adapter threads read the pty asynchronously: a frame that must not appear would show up in this time."""
+    time.sleep(seconds)
+
+
+def wait_dropped(controller, count: int, timeout: float = 2.0) -> None:
+    """Until the RX thread has routed `count` frames that had no handler, so an injected frame went through the tap."""
+    deadline = time.monotonic() + timeout
+    while controller.session.dropped < count and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert controller.session.dropped >= count
+
+
+class FakeClock:
+    now = 100.0
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """Moves the controller's clock (controller._monotonic) only; pacing and the polling loops keep the real one."""
+    fake = FakeClock()
+    monkeypatch.setattr(controller_mod, "_monotonic", lambda: fake.now)
+    return fake
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="pty")
+@pytest.mark.parametrize("channel", [1, 2, BOTH])
+def test_open_sends_no_pre_operational_and_a_tpdo_sends_one_on_its_channel(channel):
+    adapter = two_drive_adapter()
+    controller = Controller.soulde_serial(adapter.path, channel, sdo_timeout=2.0)
+    try:
+        settle()
+        assert adapter.sent == []  # nothing at open, whichever channel was selected
+        tpdo_channel = 2 if channel == 2 else 1
+        adapter.inject(tpdo_channel, 0x184, bytes(8))  # the first TPDO is answered at once
+        wait_sent(adapter, 1)
+        settle()
+        assert adapter.sent == [(tpdo_channel, PREOP)]
+    finally:
+        controller.close()
+        adapter.unplug()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="pty")
+def test_first_tpdo_after_open_is_answered_at_once_and_the_next_one_waits_a_second(clock):
+    adapter = two_drive_adapter()
+    controller = Controller.soulde_serial(adapter.path, BOTH, sdo_timeout=2.0)
+    try:
+        settle()
+        assert adapter.sent == []  # no broadcast at open, so no earlier send on channel 1 to wait for
+        adapter.inject(1, 0x184, bytes(8))  # TPDO1 of node 4 is answered at once
+        wait_sent(adapter, 1)
+        settle()
+        assert adapter.sent == [(1, PREOP)]
+        adapter.inject(1, 0x184, bytes(8))  # same second: nothing
+        wait_dropped(controller, 2)
+        settle()
+        assert adapter.sent == [(1, PREOP)]
+        clock.advance(1.1)
+        adapter.inject(1, 0x184, bytes(8))
+        wait_sent(adapter, 2)
+        settle()
+        assert adapter.sent[1:] == [(1, PREOP)]
+    finally:
+        controller.close()
+        adapter.unplug()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="pty")
+def test_tpdo_re_sends_pre_operational_on_its_channel_at_most_once_a_second(clock, caplog):
+    caplog.set_level(logging.WARNING, logger="dexmart.controller")
+    adapter = two_drive_adapter()
+    controller = Controller.soulde_serial(adapter.path, BOTH, sdo_timeout=2.0)
+    try:
+        adapter.inject(1, 0x184, bytes(8))
+        wait_sent(adapter, 1)
+        settle()
+        assert adapter.sent == [(1, PREOP)]  # only on the channel the TPDO came in on
+        adapter.inject(1, 0x184, bytes(8))  # same channel, same second: nothing
+        wait_dropped(controller, 2)
+        settle()
+        assert adapter.sent == [(1, PREOP)]
+        adapter.inject(2, 0x284, bytes(8))  # channel 2 has its own timer
+        wait_sent(adapter, 2)
+        settle()
+        assert adapter.sent[1:] == [(2, PREOP)]
+        clock.advance(1.1)
+        adapter.inject(1, 0x184, bytes(8))  # more than a second after the first re-send
+        wait_sent(adapter, 3)
+        settle()
+        assert adapter.sent[2:] == [(1, PREOP)]
+    finally:
+        controller.close()
+        adapter.unplug()
+    resent = [r.getMessage() for r in caplog.records if "re-sent" in r.getMessage()]
+    assert len(resent) == 3 and "channel 1" in resent[0] and "0x184" in resent[0]
+    assert "channel 2" in resent[1] and "0x284" in resent[1]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="pty")
+def test_nmt_start_turns_the_re_send_off_for_this_controller(clock):
+    adapter = two_drive_adapter()
+    controller = Controller.soulde_serial(adapter.path, 1, sdo_timeout=2.0)
+    try:
+        adapter.inject(1, 0x184, bytes(8))
+        wait_sent(adapter, 1)
+        settle()
+        assert adapter.sent == [(1, PREOP)]  # the re-send works until nmt_start
+        clock.advance(1.1)
+        adapter.inject(1, 0x184, bytes(8))
+        wait_sent(adapter, 2)
+        settle()
+        assert adapter.sent[1:] == [(1, PREOP)]
+        controller.nmt_start(6, confirm=True)  # the caller wants Operational (PDOs) on purpose
+        mark = len(adapter.sent)
+        wait_sent(adapter, mark + 1)
+        clock.advance(1.1)
+        adapter.inject(1, 0x184, bytes(8))
+        wait_dropped(controller, 3)
+        settle()
+        assert adapter.sent[mark:] == [(1, START)]  # the START only; no Pre-operational after it
+    finally:
+        controller.close()
+        adapter.unplug()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="pty")
+def test_refused_nmt_start_leaves_the_re_send_on(clock):
+    adapter = two_drive_adapter()
+    controller = Controller.soulde_serial(adapter.path, 1, sdo_timeout=2.0)
+    try:
+        settle()
+        with pytest.raises(SafetyError):
+            controller.nmt_start(6)  # no confirm: refused before anything is sent
+        clock.advance(1.1)
+        adapter.inject(1, 0x184, bytes(8))
+        wait_sent(adapter, 1)
+        settle()
+        assert adapter.sent == [(1, PREOP)]  # the refused START sent nothing, and the re-send is still on
+    finally:
+        controller.close()
+        adapter.unplug()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="pty")
+def test_auto_preop_false_sends_nothing_at_open_or_on_a_tpdo(clock):
+    adapter = two_drive_adapter()
+    controller = Controller.soulde_serial(adapter.path, BOTH, auto_preop=False, sdo_timeout=2.0)
+    try:
+        settle()
+        assert adapter.sent == []
+        clock.advance(5.0)
+        adapter.inject(1, 0x184, bytes(8))
+        wait_dropped(controller, 1)
+        settle()
+        assert adapter.sent == []
+    finally:
+        controller.close()
+        adapter.unplug()
+
+
+# node-0 "TPDO", RPDO, EMCY, SDO reply and heartbeat ids: none of them may trigger a re-send
+@pytest.mark.skipif(sys.platform == "win32", reason="pty")
+@pytest.mark.parametrize("can_id", [0x180, 0x205, 0x085, 0x0FF, 0x586, 0x5FF, 0x706, 0x77F])
+def test_frames_that_are_not_tpdos_do_not_trigger_a_re_send(clock, can_id):
+    adapter = two_drive_adapter()
+    controller = Controller.soulde_serial(adapter.path, 1, sdo_timeout=2.0)
+    try:
+        settle()
+        clock.advance(1.1)
+        adapter.inject(1, can_id, bytes(8))
+        wait_dropped(controller, 1)
+        settle()
+        assert adapter.sent == []  # not a TPDO: nothing is sent at open or for this frame
+        adapter.inject(1, 0x184, bytes(8))  # control: a TPDO on the same channel does trigger
+        wait_sent(adapter, 1)
+        settle()
+        assert adapter.sent == [(1, PREOP)]
+    finally:
+        controller.close()
+        adapter.unplug()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="pty")
+def test_tpdo_of_an_added_motor_still_triggers_the_re_send(clock, verified_model):
+    adapter = two_drive_adapter()
+    controller = Controller.soulde_serial(adapter.path, 1, sdo_timeout=2.0)
+    try:
+        controller.add_motor(4, verified_model)  # subscribes 0x184, so that frame takes the handler branch
+        settle()
+        assert adapter.sent == []
+        clock.advance(1.1)
+        adapter.inject(1, 0x184, bytes(8))
+        wait_sent(adapter, 1)
+        settle()
+        assert adapter.sent == [(1, PREOP)]
+    finally:
+        controller.close()
+        adapter.unplug()
+
+
+@pytest.mark.parametrize(
+    "can_id, is_tpdo",
+    [
+        (0x180, False),
+        (0x181, True),
+        (0x1FF, True),
+        (0x200, False),
+        (0x280, False),
+        (0x281, True),
+        (0x2FF, True),
+        (0x300, False),
+        (0x380, False),
+        (0x381, True),
+        (0x3FF, True),
+        (0x400, False),
+        (0x480, False),
+        (0x481, True),
+        (0x4FF, True),
+        (0x500, False),
+    ],
+)
+def test_tpdo_cob_id_ranges(can_id, is_tpdo):
+    assert controller_mod._is_tpdo_cob(can_id) is is_tpdo
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="pty")
+def test_open_writes_nothing_so_an_adapter_that_refuses_frames_still_opens(monkeypatch):
+    adapter = two_drive_adapter()
+
+    def refuse(self, frame, channel):
+        raise OSError("adapter refused the frame")
+
+    monkeypatch.setattr(SouldeSerialTransport, "send_on_channel", refuse)
+    controller = Controller.soulde_serial(adapter.path, 1, sdo_timeout=2.0)  # no write at open, so no error
+    try:
+        settle()
+        assert adapter.sent == []
+    finally:
+        monkeypatch.undo()
+        controller.close()
         adapter.unplug()

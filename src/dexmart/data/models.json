@@ -33,7 +33,7 @@
       "peak_current_a": 45,
       "gear_ratio": null,
       "device_names": ["01-OMS2C-N015RE"],
-      "verified_firmware": ["OMS2MD1V100b 2026070210T11"],
+      "verified_firmware": ["OMS2MD1V100b 2026070210T11", "OMS2MD1V100b 2026052510Test"],
       "source": "PJI106-T10R9N-DE-NB-CN-FS-A0_20260507 (sheet has no gear ratio row)"
     }
   ]

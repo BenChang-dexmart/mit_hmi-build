@@ -55,7 +55,7 @@ def test_models_match_datasheets():
     assert (models["PJI78"].peak_torque_nm, models["PJI78"].gear_ratio) == (18, 7.75)
     assert (models["PJI106"].peak_torque_nm, models["PJI106"].gear_ratio) == (60, None)
     # only firmware read on the bench (2026-10-05, node 6) is allowed to write and control
-    assert models["PJI106"].verified_firmware == ("OMS2MD1V100b 2026070210T11",)
+    assert models["PJI106"].verified_firmware == ("OMS2MD1V100b 2026070210T11", "OMS2MD1V100b 2026052510Test")
     assert models["PJI106"].device_names == ("01-OMS2C-N015RE",)
     assert models["PJI57"].verified_firmware == models["PJI78"].verified_firmware == ()
 

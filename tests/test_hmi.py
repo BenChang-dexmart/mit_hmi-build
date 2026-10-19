@@ -210,6 +210,16 @@ def test_scan_finds_the_answering_nodes(app, monkeypatch):
     assert app_mod.scan_nodes(dict(app.settings)) == [3, 6]
 
 
+def test_scan_finds_nodes_above_15_and_counts_an_abort(app, monkeypatch):
+    from dexmart import MockDrive
+    from dexmart_hmi import app as app_mod
+
+    no_1001 = MockDrive(20)
+    del no_1001.od[(0x1001, 0)]  # answers abort 06020000: the node is there
+    monkeypatch.setattr(app_mod, "_mock_drives", lambda nodes: [MockDrive(6), no_1001])
+    assert app_mod.scan_nodes(dict(app.settings)) == [6, 20]
+
+
 def _drive(app):
     return next(iter(app.controller.transport.drives.values()))
 
@@ -1265,3 +1275,67 @@ def test_cia402_angle_and_target_show_the_offset_from_the_center(cia):
     cia.answer = False  # decline the Move dialog: the text is checked, nothing is sent
     page.do_move()
     assert offset in cia.asked[-1] and drive.od[(0x607A, 0)] == before
+
+
+def test_connect_picks_model_from_device_name(app, monkeypatch):
+    from dexmart import MockDrive
+    from dexmart_hmi import app as app_mod
+
+    monkeypatch.setattr(app_mod, "_mock_drives", lambda nodes: [MockDrive(6)])
+    app.settings["model"] = "PJI78"  # the dialog says PJI78; the drive answers 01-OMS2C-N015RE
+    _connect(app)
+    assert app.motor.model.name == "PJI106" and app.model_source[6] == "device_name"
+
+
+def test_connect_with_firmware_abort_is_online_raw_only(app, monkeypatch):
+    from dexmart import MockDrive
+    from dexmart_hmi import app as app_mod
+
+    drive = MockDrive(6)
+    del drive.strings[0x100A]  # firmware string answers abort 06020000
+    monkeypatch.setattr(app_mod, "_mock_drives", lambda nodes: [drive])
+    _connect(app)
+    text = app.conn_text.cget("text")
+    assert 6 in app.online and "UNKNOWN" in text and "原始" in text
+    params = app.pages["params"]
+    _pump(app, 0.5)
+    rows = params.tree.get_children()
+    assert rows == ("no-file",) and "參數檔" in str(params.tree.item("no-file", "values"))
+    _until(app, lambda: app.pages["monitor"].tree.exists("no-ddi2"), 5.0)
+
+
+def test_unverified_firmware_with_ddi2_and_known_device_has_full_control(app, monkeypatch):
+    from dexmart import MockDrive
+    from dexmart_hmi import app as app_mod
+
+    monkeypatch.setattr(
+        app_mod, "_mock_drives", lambda nodes: [MockDrive(6, firmware_version="OMS2MD1V100b 2099010100X")]
+    )
+    _connect(app)
+    assert "不可控制" not in app.conn_text.cget("text") and app.motor.control_allowed
+
+
+def test_unknown_device_name_says_parameters_but_no_control(app, monkeypatch):
+    from dexmart import MockDrive
+    from dexmart_hmi import app as app_mod
+
+    drive = MockDrive(6)
+    drive.strings[0x1008] = "01-XXXXX-N000RE"  # no model lists it
+    monkeypatch.setattr(app_mod, "_mock_drives", lambda nodes: [drive])
+    _connect(app)
+    assert "不可控制" in app.conn_text.cget("text") and app.motor.catalog is not None
+
+
+def test_connect_with_duplicate_external_file_still_connects(app, monkeypatch, tmp_path):
+    from importlib.resources import files
+
+    import dexmart.driverlist as driverlist
+
+    bundled = files("dexmart").joinpath("data", "driverlist", "OMS2MD1_V0100_Note_CH.mdi2")
+    for name in ("X.mdi2", "X (1).mdi2"):
+        (tmp_path / name).write_text(bundled.read_text(encoding="utf-8-sig"), encoding="utf-8")
+    monkeypatch.setattr(driverlist, "EXTERNAL_DIR", tmp_path)
+    _connect(app)
+    assert "原始" in app.conn_text.cget("text") and "duplicate" in app.motor.driver_error
+    _pump(app, 0.5)
+    assert app.pages["params"].tree.exists("no-file")  # on_connected ran

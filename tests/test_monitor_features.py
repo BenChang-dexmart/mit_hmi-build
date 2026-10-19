@@ -27,12 +27,14 @@ def test_configure_clears_prepare(bench):
     assert drive.maintenance == [0x0027] and motor.limits is None
 
 
-def test_maintenance_needs_verified_firmware(bench):
-    _, drive, transport, session = bench
+def test_maintenance_without_driver_file_is_refused(bench):
+    # 2026-10-16: maintenance and Net IO writes are gated by the DRIVERLIST file, not verified_firmware
+    _, drive, _, session = bench
+    drive.strings[0x100A] = "ZZZ9MD1V999"  # no file for this firmware
     motor = Motor(session, 6, replace(get_model("PJI106"), verified_firmware=()), load_params())
-    with pytest.raises(SafetyError, match="verified_firmware"):
+    with pytest.raises(ConfigError, match="no DRIVERLIST file"):
         motor.alarm_reset(confirm=True)
-    with pytest.raises(SafetyError, match="verified_firmware"):
+    with pytest.raises(ConfigError, match="no DRIVERLIST file"):
         motor.write_net_io(1, confirm=True)
     assert drive.maintenance == [] and drive.od[(0x3014, 0)] == 0
 

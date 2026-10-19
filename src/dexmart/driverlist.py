@@ -2,9 +2,13 @@
 
 import csv
 import io
+import itertools
 import re
+import sys
 from dataclasses import dataclass, field
 from importlib.resources import files
+from importlib.resources.abc import Traversable
+from pathlib import Path, PurePath
 
 from .errors import ConfigError
 
@@ -12,6 +16,11 @@ from .errors import ConfigError
 _MAPPED_HIGH = frozenset([0x00, *range(0x01, 0x0A), 0x33, *range(0x3D, 0x4B)])
 _FIRMWARE = re.compile(r"(OM[A-Z]\d)(MD\d)V0*(\d+)")
 _PARAM_ROW = re.compile(r"(\d\d-\d\d):")
+_BAD_FILE = (OSError, ValueError, IndexError, KeyError, csv.Error)  # what a broken .mdi2 or .ddi2 raises
+# The folder next to the frozen exe; when run from source, driverlist/ under the working directory.
+EXTERNAL_DIR = (
+    Path(sys.executable).parent / "driverlist" if getattr(sys, "frozen", False) else Path("driverlist")
+)
 
 
 def modbus_to_sdo(address: int) -> tuple[int, int]:
@@ -81,13 +90,16 @@ class DriverFile:
     fw: str
     version: int
     params: dict[str, FileParam]
-    dynamic: dict[int, list[DataItem]]
-    monitor_user: list[DataItem]
-    monitor_engineer: list[DataItem]
-    alarm_history: list[DataItem]
-    com_error_history: list[DataItem]
-    diagnosis: list[DiagItem]
+    dynamic: dict[int, list[DataItem]] = field(default_factory=dict)  # all empty without a .ddi2
+    monitor_user: list[DataItem] = field(default_factory=list)
+    monitor_engineer: list[DataItem] = field(default_factory=list)
+    alarm_history: list[DataItem] = field(default_factory=list)
+    com_error_history: list[DataItem] = field(default_factory=list)
+    diagnosis: list[DiagItem] = field(default_factory=list)
     groups: dict[int, str] = field(default_factory=dict)  # 1 -> "Motor", the .mdi2 section titles
+    origin: str = ""  # "external" (EXTERNAL_DIR) or "bundled"
+    source: str = ""  # the .mdi2 path, or its file name when bundled
+    has_ddi2: bool = True
 
 
 def parse_firmware(firmware: str) -> tuple[str, str, int] | None:
@@ -96,12 +108,16 @@ def parse_firmware(firmware: str) -> tuple[str, str, int] | None:
     return (m[1], m[2], int(m[3])) if m else None
 
 
-def _header(rows: list[list[str]]) -> tuple[str, str, int]:
+def _header(rows: list[list[str]]) -> tuple[str, str, int] | None:
+    """(Model, FW, Version) from the first 8 rows, or None when one of them is missing or not an integer."""
     head = {r[0]: r[1] for r in rows[:8] if len(r) > 1}
-    return head["Model"], head["FW"], int(head["Version"])
+    try:
+        return head["Model"], head["FW"], int(head["Version"])
+    except (KeyError, ValueError):
+        return None
 
 
-def parse_mdi2(text: str) -> tuple[tuple[str, str, int], dict[str, FileParam]]:
+def parse_mdi2(text: str) -> tuple[tuple[str, str, int] | None, dict[str, FileParam]]:
     rows = list(csv.reader(io.StringIO(text)))
     params = {}
     for r in rows:
@@ -182,26 +198,124 @@ def parse_ddi2(text: str) -> dict:
     return out
 
 
-def _read(name: str) -> str | None:
-    path = files("dexmart").joinpath("data", "driverlist", name)
-    return path.read_text(encoding="utf-8-sig") if path.is_file() else None
+def _text(path: Path | Traversable) -> str:
+    return path.read_text(encoding="utf-8-sig")
 
 
-def load_driver_file(model: str, fw: str, version: int) -> DriverFile | None:
-    """The bundled files for this exact model, FW and version, or None."""
-    stem = f"{model}{fw}_V{version:04d}_Note_CH"
-    mdi2, ddi2 = _read(stem + ".mdi2"), _read(stem + ".ddi2")
-    if mdi2 is None or ddi2 is None:
-        return None
-    header, params = parse_mdi2(mdi2)
-    if header != (model, fw, version):
-        raise ConfigError(f"{stem}.mdi2 header {header} does not match its file name")
-    return DriverFile(model, fw, version, params, **parse_ddi2(ddi2), groups=parse_group_titles(mdi2))
+@dataclass(frozen=True)
+class FileSet:
+    """One DRIVERLIST file set: the .mdi2, and the .ddi2 with the same Model/FW/Version header, if any."""
+
+    model: str
+    fw: str
+    version: int
+    mdi2: Path | Traversable
+    ddi2: Path | Traversable | None
+    origin: str  # "external" or "bundled"
 
 
-def driver_file_for(firmware: str) -> DriverFile | None:
-    """Exact model, FW and version only, with no fallback to a nearby version (spec A §4). The revision letter
-    and build stamp after the version ('b 2026070210T11') are ignored here: the files carry none. The
-    verified_firmware gate in models.json compares the full string."""
-    parsed = parse_firmware(firmware)
-    return load_driver_file(*parsed) if parsed else None
+@dataclass
+class ScanResult:
+    files: dict[tuple[str, str, int], FileSet]
+    problems: list[str]  # skipped files as "path: reason", shown in the log and the info window
+
+
+def _scan_dir(
+    directory: Path | Traversable, origin: str, problems: list[str]
+) -> dict[tuple[str, str, int], FileSet]:
+    """The .mdi2 files of one folder, keyed by header. Unreadable files and files without a header go to
+    problems. Only the first 8 rows are read here; a broken body raises in _load() when the file is used."""
+    found: dict[tuple[str, str, int], FileSet] = {}
+    try:
+        entries = sorted(directory.iterdir(), key=lambda p: p.name)
+    except OSError as exc:
+        problems.append(f"{directory}: {exc}")
+        return found
+
+    def read_header(path):
+        try:
+            header = _header(list(itertools.islice(csv.reader(io.StringIO(_text(path))), 8)))
+        except _BAD_FILE as exc:
+            problems.append(f"{path}: {type(exc).__name__}: {exc}")
+            return None
+        if header is None:
+            problems.append(f"{path}: no Model, FW or Version row in the first 8 rows")
+        return header
+
+    # a .ddi2 pairs with the .mdi2 of the same header (user 2026-10-19: same model, both files); the same stem
+    # is preferred, so _Note_CH.mdi2 takes _Note_CH.ddi2 when two languages are present
+    ddi2s = [(p, read_header(p)) for p in entries if PurePath(p.name).suffix.lower() == ".ddi2"]
+    for path in entries:
+        if PurePath(path.name).suffix.lower() != ".mdi2":
+            continue
+        header = read_header(path)
+        if header is None:
+            continue
+        if header in found:
+            prior = found[header].mdi2
+            raise ConfigError(
+                f"duplicate driver file for {header[0]}{header[1]} V{header[2]:04d}: {prior} and {path}"
+            )
+        stem = PurePath(path.name).stem
+        same = [p for p, h in ddi2s if h == header]
+        ddi2 = next((p for p in same if PurePath(p.name).stem == stem), same[0] if same else None)
+        for p, h in ddi2s:
+            if PurePath(p.name).stem == stem and h is not None and h != header:
+                problems.append(f"{p}: header {h[0]}{h[1]} V{h[2]:04d} does not match {path.name}; not used")
+        found[header] = FileSet(*header, path, ddi2, origin)
+    return found
+
+
+def scan_files(external: Path | None = None) -> ScanResult:
+    """The external folder (EXTERNAL_DIR unless given) and the bundled files. An external file with the same
+    header replaces the bundled one. A missing external folder is skipped."""
+    external = EXTERNAL_DIR if external is None else external  # read at call time: tests replace EXTERNAL_DIR
+    problems: list[str] = []
+    outside = _scan_dir(external, "external", problems) if external.is_dir() else {}
+    bundled = _scan_dir(files("dexmart").joinpath("data", "driverlist"), "bundled", problems)
+    return ScanResult(files={**bundled, **outside}, problems=problems)
+
+
+def firmware_matches(firmware: str, model: str, fw: str, version: int) -> bool:
+    """True when the 100Ah string starts with this model, FW and version. The version must not run on into
+    more digits: V02000 is not V200. The revision letter and build stamp after it are ignored."""
+    return re.match(rf"{re.escape(model)}{re.escape(fw)}V0*{version}(?!\d)", firmware) is not None
+
+
+def _load(found: FileSet) -> DriverFile:
+    """Parse one file set. A broken file raises ConfigError naming it: the scan checked only the headers."""
+    source = str(found.mdi2) if found.origin == "external" else found.mdi2.name
+    try:
+        text = _text(found.mdi2)
+        data = parse_ddi2(_text(found.ddi2)) if found.ddi2 is not None else {}
+        return DriverFile(
+            found.model,
+            found.fw,
+            found.version,
+            parse_mdi2(text)[1],
+            **data,
+            groups=parse_group_titles(text),
+            origin=found.origin,
+            source=source,
+            has_ddi2=found.ddi2 is not None,
+        )
+    except _BAD_FILE as exc:
+        raise ConfigError(
+            f"{source}: cannot parse this DRIVERLIST file: {type(exc).__name__}: {exc}"
+        ) from exc
+
+
+def driver_file_for(firmware: str, external: Path | None = None) -> DriverFile | None:
+    """The file set whose header matches this exact 100Ah string, or None. No fallback to a nearby version
+    (spec A §4). The revision letter and build stamp after the version ('b 2026070210T11') are ignored here:
+    the files carry none. The verified_firmware list in models.json compares the full string."""
+    for key, found in scan_files(external).files.items():
+        if firmware_matches(firmware, *key):
+            return _load(found)
+    return None
+
+
+def load_driver_file(model: str, fw: str, version: int, external: Path | None = None) -> DriverFile | None:
+    """The file set for this exact model, FW and version, or None."""
+    found = scan_files(external).files.get((model, fw, version))
+    return None if found is None else _load(found)

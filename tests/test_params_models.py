@@ -1,7 +1,7 @@
 import pytest
 
 from dexmart.errors import ConfigError
-from dexmart.models import get_model, load_models, load_params
+from dexmart.models import get_model, load_models, load_params, model_for_device
 from dexmart.params import ParamId
 
 
@@ -65,6 +65,11 @@ def test_get_model_unknown():
         get_model("PJI999")
 
 
+def test_model_for_device():
+    assert model_for_device("01-OMS2C-N015RE").name == "PJI106"
+    assert model_for_device("nope") is None
+
+
 def test_overlay_json():
     params = load_params()
     assert params["07-23"].zero_means == 12.5 and params["07-23"].raw_max == 65535
@@ -92,5 +97,5 @@ def test_versions_agree():
     from dexmart_hmi.app import APP_VERSION
 
     toml = (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8")
-    assert re.search(r'^version = "([^"]+)"', toml, re.M)[1] == dexmart.__version__ == "1.0.0"
+    assert re.search(r'^version = "([^"]+)"', toml, re.M)[1] == dexmart.__version__ == "1.1.0"
     assert APP_VERSION.endswith(dexmart.__version__)

@@ -6,12 +6,21 @@ import logging
 import threading
 import time
 
-from .errors import ConfigError, SafetyError, SessionClosedError, StaleStateError
+from .errors import (
+    ConfigError,
+    SafetyError,
+    SdoAbortError,
+    SdoProtocolError,
+    SdoTimeoutError,
+    SessionClosedError,
+    StaleStateError,
+)
 from .frame import Frame
 from .models import ModelSpec, get_model, load_params
 from .motor import WATCHDOG_DEFAULT, Motor, MotorState
 from .nmt import NMT_ID, NmtCommand
 from .pdo import SYNC_ID
+from .sdo import SdoClient
 from .session import Session
 
 log = logging.getLogger(__name__)
@@ -160,6 +169,19 @@ class Controller:
         motor = Motor(self._session, node, spec, self._params, watchdog=watchdog)
         self._motors[node] = motor
         return motor
+
+    def probe_node(self, node: int) -> bool:
+        """One SDO read of 1001h, no retry: True if the node answered (an abort or a malformed reply counts),
+        False on timeout. No Motor is created and nothing is subscribed."""
+        s = self._session
+        client = SdoClient(s.sdo_exchange, node, s.node_lock(node), send=s.sdo_send, upload_retries=0)
+        try:
+            client.read_u8(0x1001, 0)
+        except (SdoAbortError, SdoProtocolError):
+            pass
+        except SdoTimeoutError:
+            return False
+        return True
 
     def send_mit_many(self, commands: dict[int, tuple[float, float, float, float, float]]) -> dict[int, bool]:
         """One MIT frame per motor, all sent before any reply is awaited. Each goes through Motor.send_mit

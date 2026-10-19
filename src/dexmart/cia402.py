@@ -214,7 +214,7 @@ class Cia402:
     # state
     def prepare(self) -> str:
         m = self._motor
-        m._require_verified()
+        m._require_control()
         generation = m._mode_generation()
         m._require_mode_applied()
         mode = m.read_raw("01-11", "ram")

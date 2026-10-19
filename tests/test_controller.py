@@ -205,3 +205,12 @@ def test_params_error_closes_the_transport(monkeypatch):
     with pytest.raises(ValueError):
         Controller(transport)
     assert transport.closed
+
+
+def test_probe_node_counts_abort_as_alive(rig):
+    controller, _, drive = rig
+    assert controller.probe_node(6) is True
+    del drive.od[(0x1001, 0)]
+    assert controller.probe_node(6) is True
+    assert controller.probe_node(9) is False
+    assert 9 not in controller.motors

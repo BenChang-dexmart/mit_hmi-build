@@ -208,6 +208,31 @@ class CalcDialog(tk.Toplevel):
 
 
 # --------------------------------------------------------------------------- 參數 (A_HMI §3)
+def pick_model(motor, ident) -> str:
+    """Switch the motor to the model whose device_names lists 1008h; returns "device_name" or "dialog"."""
+    from dexmart.models import model_for_device
+
+    spec = model_for_device(ident.device_name)
+    if spec is None:
+        return "dialog"
+    motor.model = spec
+    return "device_name"
+
+
+def _no_data_file(tree, motor, columns) -> bool:
+    """True (and one message row in the given columns) when the drive has no .ddi2 file: nothing is read."""
+    driver = motor.driver
+    if driver is not None and driver.has_ddi2:
+        return False
+    if not tree.exists("no-ddi2"):
+        tree.delete(*tree.get_children())
+        values = [""] * len(tree["columns"])
+        for c in columns:
+            values[c] = T("沒有 .ddi2 資料檔：監視／診斷不可用")
+        tree.insert("", "end", iid="no-ddi2", values=values, tags=("section",))
+    return True
+
+
 class ParamsPage(Page):
     def __init__(self, master, app):
         super().__init__(master, app)
@@ -266,7 +291,17 @@ class ParamsPage(Page):
     def _fill(self):
         self.tree.delete(*self.tree.get_children())
         m = self.motor
-        if m is None or m.catalog is None:
+        if m is None:
+            return
+        if m.catalog is None:
+            from dexmart.driverlist import EXTERNAL_DIR
+
+            text = T(
+                "此韌體（{fw}）沒有對應的參數檔；把 A_HMI 的 .mdi2／.ddi2 放到 {d} 後重新連線",
+                fw=m.identity.firmware_version,
+                d=EXTERNAL_DIR.resolve(),
+            )
+            self.tree.insert("", "end", iid="no-file", values=("", "", text), tags=("section",))
             return
         group = None
         for pid, e in sorted(m.catalog.items()):
@@ -670,7 +705,7 @@ class MonitorPage(Page):
         return lambda: {f"W{i + 1:02d}": v for i, v in enumerate(m.read_warning_history_raw())}
 
     def refresh(self):
-        if self.motor is None or self._pending:
+        if self.motor is None or self._pending or _no_data_file(self.tree, self.motor, (2,)):
             return
         reader = self._reader()
         self._pending = True
@@ -914,7 +949,7 @@ class DiagnosisPage(Page):
 
     def refresh(self):
         m = self.motor
-        if m is None or self._pending:
+        if m is None or self._pending or _no_data_file(self.tree, m, (0,)):
             return
         self._pending = True
 
@@ -1580,9 +1615,15 @@ class OverviewWindow(tk.Toplevel):
             if now - self._last_try.get(node, 0.0) < self.retry_s:
                 return
             self._last_try[node] = now
+
             # a real SDO read: identity is cached after the first success (bench 2026-10-07: a dead node
             # looked online again); identity itself was read at connect or by an earlier retry
-            job = lambda: (motor.read_error_register(), motor.identity)  # noqa: E731
+            def job():
+                motor.read_error_register()
+                source = pick_model(motor, motor.identity)  # as at connect: model from 1008h, file loaded
+                motor.driver
+                return source
+
         else:
             job = lambda: motor.read_monitor(keys=self.KEYS)  # noqa: E731
         self._pending = True
@@ -1598,6 +1639,7 @@ class OverviewWindow(tk.Toplevel):
             if isinstance(result, BaseException):
                 return  # the status bar shows the error; the row keeps its last values
             if node not in self.app.online:
+                self.app.model_source[node] = result
                 self.app.mark_online(node)
                 return
             for key, col in zip(self.KEYS, ("d01", "d02", "d08")):

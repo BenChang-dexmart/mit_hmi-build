@@ -1,3 +1,5 @@
+from importlib.resources import files
+
 import pytest
 
 from dexmart.driverlist import (
@@ -5,6 +7,7 @@ from dexmart.driverlist import (
     load_driver_file,
     modbus_to_sdo,
     parse_firmware,
+    scan_files,
 )
 from dexmart.errors import ConfigError
 
@@ -90,3 +93,86 @@ def test_no_fallback_to_other_versions():
     assert driver_file_for("OMS3MD1V0100") is None
     assert driver_file_for("garbage") is None
     assert driver_file_for("OMS2MD1V100c 2099").version == 100  # revision letter and stamp are not matched
+
+
+def _copy_bundled(tmp_path, stem_from, stem_to, ddi2=True):
+    src = files("dexmart").joinpath("data", "driverlist")
+    text = src.joinpath(f"{stem_from}.mdi2").read_text(encoding="utf-8-sig")
+    (tmp_path / f"{stem_to}.mdi2").write_text(text, encoding="utf-8")
+    if ddi2:
+        text = src.joinpath(f"{stem_from}.ddi2").read_text(encoding="utf-8-sig")
+        (tmp_path / f"{stem_to}.ddi2").write_text(text, encoding="utf-8")
+
+
+def test_external_file_matches_by_header_not_name(tmp_path):
+    _copy_bundled(tmp_path, "OMS2MD1_V0100_Note_CH", "whatever (1)")
+    d = driver_file_for("OMS2MD1V100b 2026070210T11", external=tmp_path)
+    assert (d.origin, d.has_ddi2) == ("external", True) and d.source.endswith("whatever (1).mdi2")
+
+
+def test_external_overrides_bundled_and_mdi2_only_is_accepted(tmp_path):
+    _copy_bundled(tmp_path, "OMS2MD1_V0100_Note_CH", "x", ddi2=False)
+    d = driver_file_for("OMS2MD1V100b", external=tmp_path)
+    assert d.origin == "external" and not d.has_ddi2 and d.dynamic == {} and d.diagnosis == []
+    assert len(d.params) == 288
+
+
+def test_duplicate_external_header_is_an_error(tmp_path):
+    _copy_bundled(tmp_path, "OMS2MD1_V0100_Note_CH", "a")
+    _copy_bundled(tmp_path, "OMS2MD1_V0100_Note_CH", "b")
+    with pytest.raises(ConfigError, match="duplicate"):
+        scan_files(tmp_path)
+
+
+def test_bad_external_file_is_skipped_and_reported(tmp_path):
+    (tmp_path / "junk.mdi2").write_text("not,a,header\n", encoding="utf-8")
+    r = scan_files(tmp_path)
+    assert ("OMS2", "MD1", 100) in r.files and r.problems and "junk.mdi2" in r.problems[0]
+
+
+def test_broken_external_body_raises_config_error_naming_the_file(tmp_path):
+    # the scan checks only the header; a broken parameter row fails when the file is loaded
+    (tmp_path / "broken.mdi2").write_text("Model,OMS2\nFW,MD1\nVersion,100\n01-01:,1\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match="broken.mdi2"):
+        driver_file_for("OMS2MD1V100b", external=tmp_path)
+
+
+def test_other_series_firmware_matches_its_header(tmp_path):
+    text = files("dexmart").joinpath("data", "driverlist", "OMS2MD1_V0100_Note_CH.mdi2")
+    text = text.read_text(encoding="utf-8-sig")
+    # anchored on the row keys: line 1 is "Profile,MD1,..."
+    text = text.replace("\nModel,OMS2,", "\nModel,M01,", 1).replace("\nFW,MD1,", "\nFW,VDU1,", 1)
+    text = text.replace("\nVersion,100,", "\nVersion,200,", 1)
+    (tmp_path / "m01.mdi2").write_text(text, encoding="utf-8")
+    assert driver_file_for("M01VDU1V0200b 2023120610 ", external=tmp_path) is not None
+    assert driver_file_for("M01VDU1V02000", external=tmp_path) is None  # (?!\d)
+
+
+def test_mdi2_suffix_is_case_insensitive_and_ddi2_pairs_by_stem(tmp_path):
+    _copy_bundled(tmp_path, "OMS2MD1_V0100_Note_CH", "upper")
+    (tmp_path / "upper.mdi2").rename(tmp_path / "upper.MDI2")
+    d = driver_file_for("OMS2MD1V100b", external=tmp_path)
+    assert d.has_ddi2 and d.source.endswith("upper.MDI2")
+
+
+def test_missing_external_dir_falls_back_to_bundled(tmp_path):
+    assert driver_file_for("OMJ1MD1V0100", external=tmp_path / "none").origin == "bundled"
+
+
+def test_ddi2_pairs_by_header_not_by_name(tmp_path):
+    """User 2026-10-19: control needs the .mdi2 and the .ddi2 of the same model; the file name does not count."""
+    _copy_bundled(tmp_path, "OMS1MD1_V0101_Note_CH", "OMS1MD1_V0101_Note_CH", ddi2=False)
+    src = files("dexmart").joinpath("data", "driverlist")
+    wrong = src.joinpath("OMS1MD1_V0100_Note_CH.ddi2").read_text(encoding="utf-8-sig")
+    (tmp_path / "OMS1MD1_V0101_Note_CH.ddi2").write_text(wrong, encoding="utf-8")  # V0100 data, V0101 name
+    r = scan_files(tmp_path)
+    assert r.files[("OMS1", "MD1", 101)].origin == "external" and r.files[("OMS1", "MD1", 101)].ddi2 is None
+    assert any("does not match" in p for p in r.problems)
+    right = src.joinpath("OMS1MD1_V0101_Note_CH.ddi2").read_text(encoding="utf-8-sig")
+    (tmp_path / "other-name.ddi2").write_text(right, encoding="utf-8")
+    assert scan_files(tmp_path).files[("OMS1", "MD1", 101)].ddi2.name == "other-name.ddi2"
+
+
+def test_every_bundled_file_set_has_its_ddi2(tmp_path):
+    r = scan_files(tmp_path / "none")
+    assert r.problems == [] and all(f.ddi2 is not None for f in r.files.values())

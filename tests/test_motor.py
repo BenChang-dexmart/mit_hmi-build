@@ -2,6 +2,7 @@ import math
 import threading
 import time
 from dataclasses import replace
+from importlib.resources import files
 
 import pytest
 
@@ -37,15 +38,96 @@ def test_invalid_node_id(bench):
         assert not Motor(session, node, get_model("PJI106"), load_params()).mit_capable
 
 
-def test_unverified_firmware_is_read_only(bench):
+def test_unverified_firmware_with_ddi2_and_listed_device_can_control(bench):
+    # user decision 2026-10-19: a DRIVERLIST file with its .ddi2 plus a 1008h listed for the model gives full
+    # control; verified_firmware is no longer required for it
     _, drive, _, session = bench
     motor = Motor(session, 6, replace(get_model("PJI106"), verified_firmware=()), load_params())
-    assert motor.read_param("07-23", "ram") == 12.5
-    with pytest.raises(SafetyError, match="verified_firmware"):
-        motor.prepare()
-    with pytest.raises(SafetyError, match="verified_firmware"):
-        motor.write_param("07-23", 3.3, "ram")
-    assert drive.ram[(7, 23)] == 0
+    assert not motor.verified and motor.control_allowed
+    assert motor.write_raw("01-04", 4000, "ram") == 4000 and drive.ram[(1, 4)] == 4000
+    motor.prepare()
+    motor.write_net_io(0, confirm=True)
+
+
+def test_unlisted_device_name_can_write_but_not_control(bench):
+    # the tau cap comes from the model: a device name that names no model must not get control
+    _, drive, _, session = bench
+    motor = Motor(session, 6, get_model("PJI78"), load_params())  # drive answers 01-OMS2C-N015RE
+    assert motor.driver.has_ddi2 and not motor.control_allowed
+    assert motor.write_raw("01-04", 4000, "ram") == 4000
+    for call in (motor.prepare, lambda: motor.multidrive().prepare(), lambda: motor.cia402().prepare()):
+        with pytest.raises(SafetyError, match="device_names"):
+            call()
+    with pytest.raises(SafetyError, match="device_names"):
+        motor.write_net_io(0, confirm=True)
+    assert drive.od[(0x3014, 0)] == 0
+
+
+def test_unknown_firmware_without_file_refuses_every_write(bench, verified_model):
+    _, _, _, session = bench
+    from dexmart.transport.mock import MockDrive
+
+    drive = MockDrive(7, firmware_version="ZZZ9MD1V999")
+    session.transport.drives[7] = drive
+    motor = Motor(session, 7, replace(verified_model, verified_firmware=()), load_params())
+    assert motor.driver is None and motor.read_raw("01-04", "ram") == drive.ram[(1, 4)]
+    with pytest.raises(ConfigError, match="no DRIVERLIST file"):
+        motor.write_net_io(0, confirm=True)
+    with pytest.raises(ConfigError, match="no DRIVERLIST file"):
+        motor.configure(confirm=True)
+    assert drive.maintenance == [] and drive.od[(0x3014, 0)] == 0
+
+
+def test_identity_partial_failure_keeps_firmware(bench, verified_model):
+    _, drive, _, session = bench
+    del drive.strings[0x1008]  # the mock answers SDO abort 06020000 for a missing string object
+    motor = Motor(session, 6, verified_model, load_params())
+    ident = motor.identity
+    assert ident.device_name == "UNKNOWN" and ident.firmware_version.startswith("OMS2MD1V100b")
+    assert list(motor.identity_errors) == ["1008h"] and motor.driver is not None
+    assert motor.write_raw("01-04", 4000, "ram") == 4000
+
+
+def test_identity_timeout_still_raises(bench, verified_model):
+    _, drive, transport, session = bench
+    del transport.drives[6]
+    motor = Motor(session, 6, verified_model, load_params())
+    with pytest.raises(SdoTimeoutError):
+        motor.identity
+    transport.drives[6] = drive  # a timeout is not cached: the next access reads again
+    assert motor.identity.firmware_version.startswith("OMS2MD1V100b")
+
+
+def test_duplicate_external_file_gives_no_driver_and_a_reason(bench, verified_model, tmp_path, monkeypatch):
+    import dexmart.driverlist as driverlist
+
+    _, _, _, session = bench
+    bundled = files("dexmart").joinpath("data", "driverlist", "OMS2MD1_V0100_Note_CH.mdi2")
+    for name in ("a.mdi2", "b.mdi2"):
+        (tmp_path / name).write_text(bundled.read_text(encoding="utf-8-sig"), encoding="utf-8")
+    monkeypatch.setattr(driverlist, "EXTERNAL_DIR", tmp_path)
+    motor = Motor(session, 6, replace(verified_model, verified_firmware=()), load_params())
+    assert motor.driver is None and "duplicate" in motor.driver_error
+    with pytest.raises(ConfigError, match="no DRIVERLIST file"):
+        motor.write_raw("01-04", 4000, "ram")
+
+
+def test_mdi2_only_driver_refuses_monitor(bench, verified_model, tmp_path, monkeypatch):
+    import dexmart.driverlist as driverlist
+
+    _, drive, _, session = bench
+    bundled = files("dexmart").joinpath("data", "driverlist", "OMS2MD1_V0100_Note_CH.mdi2")
+    (tmp_path / "OMS2MD1_V0100.mdi2").write_text(bundled.read_text(encoding="utf-8-sig"), encoding="utf-8")
+    monkeypatch.setattr(driverlist, "EXTERNAL_DIR", tmp_path)  # scan_files reads it at call time
+    motor = Motor(session, 6, verified_model, load_params())
+    assert motor.driver.has_ddi2 is False
+    for read in (motor.read_monitor, motor.read_diagnosis, lambda: motor.read_dynamic(0)):
+        with pytest.raises(ConfigError, match="ddi2"):
+            read()
+    assert motor.read_param("01-04", "ram") == drive.ram[(1, 4)]
+    motor.model = replace(get_model("PJI106"), verified_firmware=())
+    with pytest.raises(SafetyError, match="ddi2"):
+        motor.prepare()  # no .ddi2: parameters only
 
 
 def test_device_name_mismatch_is_refused(bench, verified_model):
@@ -647,10 +729,11 @@ def _gated_calls():
 @pytest.mark.parametrize("call", _gated_calls())
 def test_unverified_firmware_refuses_every_gated_call(bench, call):
     _, drive, transport, session = bench
+    drive.strings[0x100A] = "ZZZ9MD1V999"  # no file: with a file these SDO writes pass (2026-10-16)
     motor = Motor(session, 6, replace(get_model("PJI106"), verified_firmware=()), load_params())
     motor.read_pdo("rpdo", 1)  # so send_rpdo reaches its gate
     n = len(transport.sent)
-    with pytest.raises(SafetyError, match="verified_firmware"):
+    with pytest.raises(ConfigError, match="no DRIVERLIST file"):
         call(motor)
     assert [f for f in transport.sent[n:] if f.can_id == 0x606 and f.data[0] >> 5 == 1] == []  # no download
     assert [f for f in transport.sent[n:] if f.can_id == 0x206] == []

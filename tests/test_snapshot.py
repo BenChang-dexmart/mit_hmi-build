@@ -166,8 +166,9 @@ def test_write_many_checks_firmware_and_block_before_any_write(bench, verified_m
     from dexmart.motor import Motor
 
     motor, drive, transport, session = bench
+    drive.strings[0x100A] = "ZZZ9MD1V999"  # no DRIVERLIST file: refused before any frame (2026-10-16)
     unverified = Motor(session, 6, replace(verified_model, verified_firmware=()), load_params())
-    with pytest.raises(SafetyError, match="verified_firmware"):
+    with pytest.raises(ConfigError, match="no DRIVERLIST file"):
         unverified.write_many({"01-04": 4000}, "ram")
     assert not [f for f in transport.sent if f.data[:1] == b"\x2b"]
 

@@ -1,0 +1,147 @@
+{
+  "status_after_connect": "連線正常",
+  "connection": "soulde_serial:/dev/ttyACM0@1   Node 3   01-OMS1C-N010RE   OMS1MD1V101b 2026080210T3   （韌體未驗證：唯讀）",
+  "param_rows_with_ram": 288,
+  "param_01_11": {
+    "eep": 6,
+    "ram": 6
+  },
+  "monitor_rows": 32,
+  "monitor_sample": [
+    [
+      "4600h",
+      "Data01",
+      "M1: 馬達狀態",
+      "6",
+      "0 = Stop, 1 = Starting, 2 = Running, 3 = Breaking, 4 = Freeing, 5 = Fault, 6 = Servo Off, 7 = Moving, 8 = SPK, 9 = STO"
+    ],
+    [
+      "4601h",
+      "Data02",
+      "M1: 報警狀態",
+      "0",
+      "0 = 正常, 1=過電流, 2=過載, 3=Hall, 4=過電壓, 5=低電壓, 6=Mos OT, 7=啟動不良, 8=EEP, 9=RGN OT, 10=Motor OT, 12=過速, 13=Encoder Error, 14=PWR ON RUN, 15=EXT Error, 16=PowLoss(MotorNFault), 20=Hall序列, 21=指令, 22=參數(EEP), 其他=保留"
+    ],
+    [
+      "4602h",
+      "Data03",
+      "M1: 運轉段數",
+      "0",
+      "M1 x 2 + M0"
+    ],
+    [
+      "4603h",
+      "Data04",
+      "M1: 目標轉速",
+      "0",
+      "單位: RPM"
+    ],
+    [
+      "4604h",
+      "Data05",
+      "M1: 當前轉速",
+      "0",
+      "單位: RPM"
+    ],
+    [
+      "4605h",
+      "Data06",
+      "實體I/O X狀態",
+      "65535",
+      "將此數值轉換至二進制後，Bit 0~14表示X0~X14的狀態"
+    ],
+    [
+      "4606h",
+      "Data07",
+      "M1: 輸出功率",
+      "0",
+      "單位: W"
+    ],
+    [
+      "4607h",
+      "Data08",
+      "M1: 驅動電壓",
+      "2404",
+      "單位: 0.01V"
+    ]
+  ],
+  "monitor_changed_rows_in_2s": 1,
+  "diag_rows": 28,
+  "diag_sample": [
+    [
+      "Motor State",
+      "",
+      "",
+      ""
+    ],
+    [
+      "M1: 馬達狀態",
+      "NA",
+      "6",
+      "用來指示馬達工作狀態"
+    ],
+    [
+      "M1: 異常狀態",
+      "NA",
+      "0",
+      "異常指引"
+    ],
+    [
+      "Monitor Data",
+      "",
+      "",
+      ""
+    ],
+    [
+      "BusV電壓",
+      "B+輸入電壓",
+      "2404",
+      "單位: 0.01V"
+    ],
+    [
+      "M1: 輸出電流",
+      "NA",
+      "12",
+      "單位: 0.01A"
+    ],
+    [
+      "M1: 馬達實際轉速",
+      "馬達回饋訊號",
+      "0",
+      "單位: RPM"
+    ],
+    [
+      "M1: 外加Encoder實際轉速",
+      "外加Encoder回饋訊號",
+      "0",
+      "單位: RPM"
+    ]
+  ],
+  "diag_changed_rows_in_2s": 1,
+  "lang_en": {
+    "menu0": "File",
+    "tab0": "Parameters",
+    "status": "Fine",
+    "connected": true
+  },
+  "lang_zh_CN": {
+    "menu0": "文件",
+    "tab0": "参数",
+    "status": "连线正常",
+    "connected": true
+  },
+  "lang_zh_TW": {
+    "menu0": "檔案",
+    "tab0": "參數",
+    "status": "連線正常",
+    "connected": true
+  },
+  "status_after_disconnect": "連接埠未開啟",
+  "frames_refused": [],
+  "frames_sent": {
+    "SDO cmd 40": 8489,
+    "SDO cmd 60": 4,
+    "SDO cmd 70": 4,
+    "FD": 1
+  }
+}

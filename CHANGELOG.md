@@ -1,6 +1,15 @@
 # 變更紀錄
 
-## 未發布
+## 1.1.0 — 2026-10-19
+
+- 參數檔資料夾：執行檔旁的 `driverlist/`放 A_HMI 的 `.mdi2`／`.ddi2`，重新連線就認得；依檔頭 Model／FW／Version 比對韌體字串，檔名不限；`.ddi2` 依檔頭與 `.mdi2` 配對；同一資料夾檔頭重複或檔案壞掉時該 node 當成沒有參數檔，原因顯示在資訊視窗。只在 mock 驗證；外部資料夾在實機 UNKNOWN。
+- 權限分層（使用者決定 2026-10-19）：有參數檔＝可讀寫參數；控制（MIT、Multi-Drive、CiA 402、Net IO X）需要同一型號的 `.mdi2` 與 `.ddi2`，且 1008h device name 列在該型號的 `device_names`（或韌體在 `verified_firmware`）。device name 對不到型號＝只能讀寫參數。
+- 型號依 1008h device name 自動選；PJI78 登記 `01-OMS1C-N010RE`（實機只讀讀到，2026-10-19）。PJI78 的參數寫入與控制在實機未執行（UNKNOWN）。
+- 連線：識別字串讀取被拒時該欄顯示 UNKNOWN，node 仍算上線；掃描 node 1–32（讀 1001h，回錯誤也算有 node）；參數／監視／診斷頁沒有檔案時顯示說明。只在 mock 驗證；實機只讀檢查 PJI78 node 3。
+- SOULDE 在 Linux 權限不足時，錯誤訊息列出 udev 規則與 dialout 兩種修法。
+- 發布：`scripts/build_app.sh` 一次建 `app/`（Windows exe、Linux 執行檔（可雙擊）、`driverlist/`、udev 規則、說明）；Windows exe 未在 Windows 上跑過。
+
+## 未發布（1.1.0 之前，已含在 1.1.0）
 
 - 新增 `soulde_serial` 傳輸層：SOULDE Studio／DingLAB USB2CAN（USB 序列埠，VID `1483`，兩路 CAN，固定 1 Mbps）。SDK：`Controller.soulde_serial(port, channel)`；HMI：介面選 `soulde_serial`，通道寫成 `<序列埠>@<1|2>`。每幀一次 write，幀與幀至少間隔 1 ms（板子連續收超過 4 幀會無聲丟棄；兩筆回覆太接近時板子會掉一筆，實機量測）。驗證：Linux 實機唯讀（PJI106，2026-10-12，`hmi_readonly_check.py --backend soulde_serial`）與單顆 MIT（操作員，`bench_operator.py --channel <port>@1` 的 `prepare`／`enable-zero`／`mit-move`）；參數寫入、資料長度小於 8 的幀、Windows 未驗證。`bench_operator.py` 的 `--channel` 接受 `<序列埠>@<1|2>`。exe 尚未重建。
 - `soulde_serial` 雙埠模式：通道 `<序列埠>@1+2`（`Controller.soulde_serial(port, 0)`）讓一個 Controller 同時用板上的 CAN1、CAN2。node 走哪個埠由 SDO 回覆學到；未知 node 只放行 SDO 讀取與 FD，同一個 node 在兩個埠都回覆時只放行 FD，所以兩條匯流排的 node ID 不能重複。連續兩次 write 送往不同埠時間隔 1 ms（`_CROSS_GAP`）：板子在兩個埠幾乎同時收到幀時會掉一幀（實機量測）。HMI 的通道清單多一項 `CAN1+CAN2`。

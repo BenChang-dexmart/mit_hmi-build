@@ -174,26 +174,18 @@ def pick_detected(rows, current: str, backend: str):
     return next(((c, n) for c, n in with_nodes if selected(c)), None) or next(iter(with_nodes), None)
 
 
-SCAN_NODES = list(range(1, 16))  # the MIT ids that 09-19 (Max 32) can hold
+SCAN_NODES = list(range(1, 33))  # 09-19 (node id) Max 32
 
 
 def scan_nodes(s: dict) -> list[int]:
-    """Nodes 1-15 that answer an SDO read of 1001h within 0.1 s. Not while connected (gs_usb opens once)."""
-    from dexmart.errors import DexmartError
-
+    """Nodes 1-32 that answer an SDO read of 1001h within 0.1 s (an abort counts). Not while connected
+    (gs_usb opens once)."""
     # read-only: no NMT Pre-operational on soulde_serial (Controller.soulde_serial auto_preop)
     controller = _open_controller({**s, "auto_preop": False}, SCAN_NODES, 0.1)
-    found = []
     try:
-        for n in SCAN_NODES:
-            try:
-                controller.add_motor(n, get_model(s["model"])).read_error_register()
-                found.append(n)
-            except DexmartError:
-                pass
+        return [n for n in SCAN_NODES if controller.probe_node(n)]
     finally:
         controller.close()
-    return found
 
 
 class ConnectDialog(tk.Toplevel):
@@ -240,7 +232,7 @@ class ConnectDialog(tk.Toplevel):
             (comm, "Node IDs", ttk.Entry(comm, textvariable=self.vars["nodes"], width=16)),
             (
                 comm,
-                T("型號"),
+                T("型號（device name 對不到時使用）"),
                 ttk.Combobox(
                     comm, values=model_names(), state="readonly", textvariable=self.vars["model"], width=14
                 ),
@@ -307,7 +299,7 @@ class ConnectDialog(tk.Toplevel):
         title = T("偵測通道與 Node")
         self.configure(cursor="watch")
         self.update_idletasks()
-        try:  # ponytail: blocks the dialog ~1.5 s per channel; move to the worker if that ever matters
+        try:  # ponytail: blocks the dialog up to 3.2 s per channel (32 nodes x 0.1 s); move to the worker if that ever matters
             rows = detect_nodes(s)
         except Exception as exc:
             messagebox.showerror(title, f"{type(exc).__name__}: {exc}", parent=self)
@@ -388,6 +380,7 @@ class App(tk.Tk):
         self.controller: Controller | None = None
         self.motor = None
         self.online: set[int] = set()
+        self.model_source: dict[int, str] = {}  # node -> "device_name" (1008h matched) or "dialog"
         self.overview = None
         self.axis_windows: dict = {}
         self.stop_gen = (
@@ -634,26 +627,32 @@ class App(tk.Tk):
         s = dict(self.settings)
 
         def open_bus():
-            from dexmart.errors import DexmartError, SdoTimeoutError
+            from dexmart.errors import SdoTimeoutError
+
+            from .pages import pick_model
 
             nodes = parse_nodes(s["nodes"])
             controller = _open_controller(s, nodes, s["sdo_timeout"])
+            fallback = get_model(s["model"])
             try:
-                online = []
+                online, sources = [], {}
                 for n in nodes:
-                    motor = controller.add_motor(n, get_model(s["model"]))
+                    motor = controller.add_motor(n, fallback)  # offline nodes are kept, the overview retries
                     try:
-                        motor.identity  # first SDO exchange: proves the node answers
-                        online.append(n)
-                    except DexmartError:
-                        pass  # offline: kept, the overview retries it
+                        # with upload retries (SOULDE drops replies); an abort or protocol error gives UNKNOWN
+                        ident = motor.identity
+                    except SdoTimeoutError:
+                        continue
+                    online.append(n)
+                    sources[n] = pick_model(motor, ident)
+                    motor.driver  # load here, off the Tk thread; a bad file sets driver_error
                 if not online:
                     raise SdoTimeoutError(f"no node answered: {', '.join(map(str, nodes))}")
             except BaseException:
                 controller.close()
                 raise
             current = s.get("current") if s.get("current") in online else online[0]
-            return controller, online, current
+            return controller, online, current, sources
 
         def done(result):
             self._connecting = False
@@ -663,7 +662,7 @@ class App(tk.Tk):
                 if not isinstance(result, JobCancelled):
                     messagebox.showerror(T("連線"), f"{type(result).__name__}: {result}")
                 return
-            self.controller, online, current = result
+            self.controller, online, current, self.model_source = result
             self.online = set(online)
             self.motor = self.controller.motors[current]
             self.settings["current"] = current
@@ -678,11 +677,17 @@ class App(tk.Tk):
         self.worker.submit(open_bus, done, done)
 
     def _show_connection(self):
-        s, ident = self.connected_with, self.motor.identity
-        verified = ident.firmware_version in self.motor.model.verified_firmware
+        s, m = self.connected_with, self.motor
+        ident = m.identity
+        if m.driver is None:
+            mark = "   " + T("（無參數檔：只能原始讀取）")
+        elif not m.control_allowed:
+            mark = "   " + T("（可讀寫參數，不可控制）")
+        else:
+            mark = ""
         self.conn_text.configure(
-            text=f"{s['backend']}:{s['channel']}   Node {self.motor.node}   {ident.device_name}   {ident.firmware_version}"
-            + ("" if verified else "   " + T("（韌體未驗證：唯讀）"))
+            text=f"{s['backend']}:{s['channel']}   Node {m.node}   {m.model.name}   {ident.device_name}"
+            f"   {ident.firmware_version}{mark}"
         )
 
     def _refresh_axis_box(self):
@@ -806,8 +811,21 @@ class App(tk.Tk):
             return
 
         def read():
+            from dexmart.driverlist import EXTERNAL_DIR, scan_files
+
             ident = m.identity
             driver = m.driver
+            folder = EXTERNAL_DIR.resolve()
+            source = (
+                "device name (1008h)" if self.model_source.get(m.node) == "device_name" else T("連線設定")
+            )
+            extra = [T("識別讀取失敗：{e}", e=f"{k} {v}") for k, v in m.identity_errors.items()]
+            if m.driver_error:
+                extra.append(T("參數檔資料夾問題：{e}", e=m.driver_error))
+            try:
+                extra += [T("參數檔資料夾問題：{e}", e=p) for p in scan_files().problems]
+            except Exception as exc:  # a duplicate file raises ConfigError; show it, do not fail the dialog
+                extra.append(T("參數檔資料夾問題：{e}", e=exc))
             return "\n".join(
                 [
                     f"Device name (1008h): {ident.device_name}",
@@ -819,11 +837,16 @@ class App(tk.Tk):
                         if driver
                         else T("無（只能原始讀寫）"),
                     ),
-                    T("型號：{m}（峰值力矩 {t} Nm）", m=m.model.name, t=m.model.peak_torque_nm),
+                    T("參數檔來源：{p}", p=f"{driver.source} ({driver.origin})" if driver else "-"),
                     T(
-                        "韌體已驗證：{v}",
-                        v=T("是") if ident.firmware_version in m.model.verified_firmware else T("否（唯讀）"),
+                        "外部參數檔資料夾：{d}",
+                        d=f"{folder}" + ("" if folder.is_dir() else " " + T("（不存在）")),
                     ),
+                    T("型號：{m}（峰值力矩 {t} Nm）", m=m.model.name, t=m.model.peak_torque_nm),
+                    T("型號來源：{s}", s=source),
+                    T("韌體已驗證：{v}", v=T("是") if m.verified else T("否")),
+                    T("可控制（MIT 等）：{v}", v=T("是") if m.control_allowed else T("否")),
+                    *extra,
                     f"Error register (1001h): {m.read_error_register():#04x}",
                     f"Heartbeat (1017h): {m.read_heartbeat_time()} ms",
                 ]

@@ -272,6 +272,16 @@ def test_controller_over_pty_reads_identity_on_channel_2(verified_model):
         adapter.unplug()
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="termios")
+def test_permission_denied_names_the_fix(monkeypatch):
+    def deny(*args):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(soulde_serial.os, "open", deny)
+    with pytest.raises(PermissionError, match="udev rule.*dialout"):
+        soulde_serial._open_tty("/dev/ttyACM9", 115200)
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="pty")
 def test_port_has_one_owner_and_is_free_again_after_close():
     adapter = FakeAdapter(MockDrive(6, firmware_version=FW))

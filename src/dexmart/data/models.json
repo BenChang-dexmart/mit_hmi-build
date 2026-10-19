@@ -20,9 +20,9 @@
       "rated_current_a": 2.5,
       "peak_current_a": 20,
       "gear_ratio": 7.75,
-      "device_names": [],
+      "device_names": ["01-OMS1C-N010RE"],
       "verified_firmware": [],
-      "source": "PJI78-T6R7N-DE-NB-CN-FS-A0_20260507"
+      "source": "PJI78-T6R7N-DE-NB-CN-FS-A0_20260507; device name read on hardware 2026-10-19 (node 3, firmware OMS1MD1V101b 2026080210T3, bench_evidence/20261019-soulde-pji78-node3-readonly.json)"
     },
     {
       "name": "PJI106",

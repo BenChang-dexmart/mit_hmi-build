@@ -12,3 +12,4 @@ artifacts/
 tech file/
 .build-venv*/
 .wine-build/
+app/

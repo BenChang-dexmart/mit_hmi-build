@@ -5,7 +5,7 @@ Dexmart 關節模組（PJI106、PJI78、PJI57 CAN 版）的控制軟體，公司
 - **dexmart SDK**：純 Python（只用標準函式庫），OMX MIT 控制與 CANopen（SDO 參數、PDO、NMT、EMCY、Multi-Drive、CiA 402），多顆馬達共用一條匯流排。
 - **Dexmart HMI**：tkinter 視窗程式，功能對照 A_HMI（參數、監視、診斷、參數檔），另加 MIT 控制、Net IO、多軸總覽。
 
-驗證狀態：只有 PJI106（韌體 `OMS2MD1V100b 2026070210T11`）在實機驗證過，可以寫入與控制；PJI78、PJI57 的韌體字串還沒登記，只能讀取。Windows exe 只確認過 gs_usb 連線與讀取（2026-10-07，人工觀察）。各項目的實機／mock／未驗證狀態見 [CHANGELOG.md](CHANGELOG.md) 與 [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md)。
+驗證狀態：只有 PJI106（韌體 `OMS2MD1V100b 2026070210T11`）的控制在實機驗證過。**PJI78（`01-OMS1C-N010RE`，韌體 `OMS1MD1V101b`）依 2026-10-19 規則已可寫入與控制（Enable 會讓馬達出力），但寫入與控制都還沒在實機跑過**，只做過只讀檢查。PJI57 的 device name 未知，只能讀寫參數。Windows exe 只確認過 gs_usb 連線與讀取（2026-10-07，人工觀察）。各項目的實機／mock／未驗證狀態見 [CHANGELOG.md](CHANGELOG.md) 與 [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md)。
 
 ## 安裝與啟動
 
@@ -16,7 +16,7 @@ Dexmart 關節模組（PJI106、PJI78、PJI57 CAN 版）的控制軟體，公司
 | Linux | `scripts/hmi_linux.sh`（可加 `--channel can1 --nodes 10-12`） | SocketCAN，介面要先 `sudo ip link set can0 type can bitrate 1000000 && sudo ip link set can0 up` |
 | SOULDE／DingLAB USB2CAN（Linux／Windows） | 介面選 `soulde_serial`，通道選 `/dev/ttyACM0@2` 或 `COM3@2`（`@1`／`@2` 是板上的 CAN 埠，`@1+2` 是兩個埠一起用）；命令列 `--backend soulde_serial --channel /dev/ttyACM0@2` | 列舉名稱 `SOULDE Studio USB2CAN`（VID `1483`）的板子（USB 序列埠，不必刷 gs_usb）。Linux 上裝 `scripts/99-dexmart-soulde.rules`（安裝指令在檔案開頭）後，任何本機使用者都能開，不必加入 `dialout`。固定 1 Mbps；一塊板只能被一個程式開啟，`@1+2` 時兩條匯流排的 node ID 不能重複。Linux 實機驗證過讀取、單顆 MIT 使能／位置移動／放鬆，以及兩個埠各一顆同時 MIT 位置移動（PJI106，2026-10-12）；參數寫入、Multi-Drive、CiA 402、NMT、Windows 未驗證（見 `docs/ACCEPTANCE.md`）。HMI 連線（`Controller.soulde_serial`，預設 `auto_preop=True`）開啟時不送任何 NMT；某通道收到 TPDO 時，對 node 0 在該通道送一次 NMT Pre-operational（每通道每秒最多一次），因為 TPDO 流量會讓轉接器丟掉 SDO 回覆（2026-10-15 實機：未送時 1.3–2.2% 遺失，手動送後 4291 次讀取 0 次遺失）；HMI 掃描與 `hmi_readonly_check.py` 用 `auto_preop=False`，不送。要用 PDO 控制時呼叫 `nmt_start`（需 `confirm=True`，之後不再自動送）。Pre-operational 下 CiA 402 經 SDO 的實機紀錄只有一次（操作員執行，桌上 node 6，無負載，PP 目標 +200 inc，實走 191 inc，5 s 內 target reached 未設位，轉動看不出來，原始輸出未存檔）：見 `../robot_dog/docs/evidence/2026-10-15_soulde_cia402_pdo_loss.md`「桌上 node 6」一節。自動送出的程式路徑目前只有離線測試；其餘限制見「NMT、EMCY、心跳」一節。 |
 | Windows（有 Python） | `scripts\hmi_windows.bat`，第一次先 `py -m pip install --require-hashes -r requirements-windows.txt` | gs_usb（InnoMaker／candleLight），經 python-can；要用 Zadig 把裝置綁成 WinUSB 驅動 |
-| Windows（沒有 Python） | `DexmartHMI-py311.exe`／`-py312.exe`／`-py313.exe`（三個功能相同，依建置用的 Python 版本命名；用 `SHA256SUMS.txt` 核對） | 同上；**未在 Windows 實機驗證**，SmartScreen 會警告（沒有簽章） |
+| Windows／Linux（不裝 Python） | `app/DexmartHMI-<版本>-Windows.exe`、`app/DexmartHMI-<版本>-Linux`（可雙擊）（`bash scripts/build_app.sh` 建置；`app/README.txt` 是給使用者的說明，`app/driverlist/` 放參數檔） | Windows exe **未在 Windows 上跑過**（Wine 建置）；用 `app/SHA256SUMS.txt` 核對 |
 | 任何平台 | `python -m dexmart_hmi --backend mock` | 模擬，不需硬體 |
 
 SDK 的用法從下面「快速開始」開始；HMI 操作見「視窗程式」。
@@ -86,7 +86,7 @@ with Controller.socketcan("can0") as bus:
 
 `enable()` 之後，超過 0.1 秒沒有呼叫 `send_mit`，SDK 會自動送 FD（Exit Motor Mode）；送失敗會重試到送出為止。之後 `send_mit` 會被拒絕，直到再呼叫 `enable()`，或 `disable()` 成功送出 FD（`disable()` 送失敗時看門狗保持 arm）。`send_mit` 送失敗不算餵狗。寫參數、`prepare()`、`read_pdo()` 期間 `send_mit` 會等待，SDO 逾時可能觸發看門狗：控制迴圈執行時不要在其他執行緒做這些事。控制迴圈較慢時用 `add_motor(node, model, watchdog=0.5)` 調整，或 `watchdog=None` 關閉；之後用 `set_watchdog(0.1)` 再打開時，若馬達已 enable 或送過 MIT，會立即開始計時。驅動器自己的通訊逾時預設關閉，而且會被 SDO 流量重置（見下文），所以不要只靠它。
 
-型號的 `verified_firmware` 還沒填時，只能讀取。在 `src/dexmart/data/models.json` 填入實機讀到的精確韌體字串後，才允許寫入與控制。實機步驟見 [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md)。
+控制（MIT、Multi-Drive、CiA 402、Net IO X）的條件：同一型號的 `.mdi2` 與 `.ddi2`（檔頭 Model／FW／Version 相同）都在、且 1008h device name 列在該型號的 `device_names`，或韌體在 `verified_firmware`。只有 `.mdi2`、`.ddi2` 不是同一型號、或 device name 對不到型號時，只能讀寫參數；沒有 `.mdi2` 時只能原始讀取（2026-10-19 使用者決定）。實機步驟見 [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md)。
 
 ### 多馬達（同一條匯流排，mock 驗證）
 
@@ -246,7 +246,7 @@ c.enable_operation(confirm=True); c.set_velocity(2000, confirm=True); c.disable_
 - CAN 匯流排沒有身分驗證：接在同一條匯流排上的任何裝置都能對馬達下指令。SDK 與 HMI 只用在可信任、沒有橋接到外部網路的獨立匯流排。
 - HMI 不開任何網路連線埠，只讀寫 `~/.config/dexmart_hmi/settings.json`（Windows：`%APPDATA%\dexmart_hmi\`）、使用者選的參數檔與數據紀錄檔。
 - 參數檔（PELB／JSON）在寫回驅動器前會檢查格式與範圍，每筆寫入都要確認；仍然只開啟來源可信的檔案。
-- Windows exe 沒有程式碼簽章，SmartScreen 會警告；用 `dist/SHA256SUMS.txt` 核對檔案。Windows 路徑的相依套件在 `requirements-windows.txt` 鎖定版本與雜湊。
+- Windows exe 沒有程式碼簽章，SmartScreen 會警告；用 `app/SHA256SUMS.txt` 核對檔案。Windows 路徑的相依套件在 `requirements-windows.txt` 鎖定版本與雜湊。
 
 ## 已知限制與未驗證項目
 

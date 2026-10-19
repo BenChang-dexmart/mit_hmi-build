@@ -27,14 +27,14 @@
 ## 下一版候選
 
 - 多軸運轉上實機（需要沒有連桿相連的馬達）。
-- PJI78／PJI57 韌體登記與實機。
+- PJI57（OMJ1）device name 登記；PJI78 參數寫入與控制的實機（操作員）。
 - HMI 在 ERROR-PASSIVE 時自動重設介面；參數頁在多軸時降低重讀頻率（目前軸占大部分 SDO）。
 - 未解決的 UNKNOWN：`docs/ACCEPTANCE.md`「待查」。
 
-## 發布資料夾（2026-10-08）
+## 發布資料夾（2026-10-19）
 
-- `../Dexmart_cancontrol/`（不在 git）：2026-10-08 15:16 改為含 dm_serial 的第五版（dm_serial 已於 2026-10-12 從原始碼移除，改為 `soulde_serial`；這個 exe 尚未重建，對 SOULDE 板無效）（`f7d0ec7`＋py-utlx 改鎖 2.5.3）：`Dexmart-cancontrol_windows.exe`（= `DexmartHMI-py313.exe`，sha256 `ee59bed2…`，**尚未在 Windows 上跑過**；Wine 下 mock 啟動、`--sdo-timeout nan` exit 2、pyserial 與 libusb DLL 已打包）。Windows 重測過的第四版（`0fcca5d9…`）與舊 .sh 備份在 `dist/release-1.0.0-backup/`（不在 git）、`Dexmart_cancontrol_linux.sh`（自解壓 shell header＋`dist/linux/DexmartHMI` onefile，解到 `~/.cache/dexmart_cancontrol/`）、`README.txt`、`LICENSE`。
-- Linux 檔在本機測過 `--help`、mock 啟動、cache 重用與損壞修復、symlink／`sh`／`bash` 啟動（mock）；包成 .sh 後的實機連線未測。重建：`scripts/build_linux_smoke.sh` 的 onefile 指令，再 `sed "s/@SHA@/<payload sha256>/" packaging/linux_sh_header.sh` 並在後面接上執行檔。
+- `app/`（不在 git，`bash scripts/build_app.sh` 重建）：`DexmartHMI-<ver>-Windows.exe`（Wine＋Python 3.13 建置，**未在 Windows 上跑過**）、`DexmartHMI-<ver>-Linux`（PyInstaller onefile ELF，GNOME Files 可雙擊；舊的自解壓 `.sh` 已移除，因為 Nautilus 43 以後不能雙擊執行腳本）、`driverlist/`（內建的 8 個 A_HMI 檔）、`99-dexmart-soulde.rules`、`README.txt`、`LICENSE`、`SHA256SUMS.txt`。建置後 `dist/`、`build/` 會刪掉。
+- 舊的 `../Dexmart_cancontrol/`（1.0.0＋dm_serial，不支援 SOULDE）與 `dist/` 舊建置已於 2026-10-19 依使用者決定刪除。
 
 ## 紀錄位置
 

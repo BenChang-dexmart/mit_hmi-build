@@ -374,6 +374,13 @@ def _open_tty(port: str, baud: int) -> int:
     except OSError as exc:
         if exc.errno == errno.EBUSY:  # TIOCEXCL set by the owner
             raise OSError(exc.errno, f"{port} is in use by another program") from exc
+        if exc.errno == errno.EACCES:  # tty is root:dialout 660 without the udev rule
+            raise PermissionError(
+                exc.errno,
+                f"{port}: permission denied. Install the udev rule once (sudo cp 99-dexmart-soulde.rules "
+                "/etc/udev/rules.d/ && sudo udevadm control --reload && sudo udevadm trigger), or add the "
+                "user to dialout (sudo usermod -aG dialout $USER, then log in again)",
+            ) from exc
         raise
     try:
         # One owner: a second reader would split the byte stream (lost replies, broken framing) and its

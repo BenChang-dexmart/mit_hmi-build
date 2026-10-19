@@ -197,7 +197,7 @@ SDK 的 MIT 看門狗預設 0.1 秒（2026-10-05 加入）：手動逐行執行 
 - FD 是否能停住 Net IO X（3014h）啟動的 FWD／REV／SERVO-ON（模式 0／1／2）：急停與 close 都只送 FD。
 - Net IO 視窗（2026-10-07 簡化，mock 驗證）：3014h 是否依 09-16 反向（HMI 遇到反向設定直接拒送）；ALM-RST／EBRAKE/ALM-RST 在 FWD 已開啟時解除 alarm 會不會恢復運轉；FREE、EBRAKE 是否放掉保持力；取消 STOP／STOP-MODE／CW-LIMIT／CCW-LIMIT 時若 FWD／REV 仍開啟會不會開始轉。HMI 只把 FWD、REV、SERVO-ON、HOME 和說明裡沒列的代碼標紅。
 - 零增益時回饋 tau 有約 +0.3 Nm 的量測偏移（停用時也有）：確定是量測偏移，來源 UNKNOWN（原記於 STATUS.md）。
-- PJI78、PJI57 的韌體字串未登記（`models.json` 空清單＝只能讀）；PJI57 CAN 版精確型號未知。
+- PJI78（`01-OMS1C-N010RE`／`OMS1MD1V101b 2026080210T3`，node 3，2026-10-19 只讀檢查）依 2026-10-19 規則（同一型號的 `.mdi2` 與 `.ddi2`（檔頭 Model／FW／Version 相同）都在、且 1008h device name 列在該型號的 `device_names`，或韌體在 `verified_firmware`）已可寫入與控制：參數寫入、MIT、Multi-Drive、CiA 402、Net IO X 在實機都 UNKNOWN（未執行）。1008h 是驅動器名稱：別的馬達是否回同一字串 UNKNOWN（會被當成 PJI78，tau 上限 18 Nm）。同版號不同 build 的行為差異 UNKNOWN（比對不看版本字母與 build stamp）。PJI57 CAN 版 device name 與精確型號未知。
 - vcan 測試只在 2026-10-05 跑過一次（主機 vcan0，1 passed）；之後的修改沒有再跑 vcan。
 - OMJ1／OMS1 驅動器自己的 Max／Min 表未讀過（只有 OMS2 讀過）。
 - A_HMI 能否開啟 SDK 產生的 PELB：未試。

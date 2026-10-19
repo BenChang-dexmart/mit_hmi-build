@@ -20,7 +20,9 @@ class ModelSpec:
     peak_current_a: float | None = None
     gear_ratio: float | None = None
     device_names: tuple[str, ...] = ()  # expected 1008h strings; empty = not checked
-    verified_firmware: tuple[str, ...] = ()  # exact 100Ah strings allowed to write and control
+    verified_firmware: tuple[
+        str, ...
+    ] = ()  # exact 100Ah strings bench-verified; one way through Motor._require_control()
     source: str = ""
 
 
@@ -51,6 +53,11 @@ def get_model(name: str) -> ModelSpec:
     if name not in models:
         raise ConfigError(f"unknown model {name!r}; known: {', '.join(sorted(models))}")
     return models[name]
+
+
+def model_for_device(device_name: str) -> ModelSpec | None:
+    """The first model whose device_names list contains this 1008h string, or None."""
+    return next((m for m in load_models().values() if device_name in m.device_names), None)
 
 
 def _param(entry: dict) -> ParamSpec:

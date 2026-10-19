@@ -40,6 +40,7 @@ LIMIT_PARAMS = ("07-23", "07-24", "07-25")
 WATCHDOG_DEFAULT = 0.1  # s without send_mit after enable before the SDK sends FD (user decision 2026-10-05)
 NODE_ID_PARAM = "09-19"  # RS485/CAN node id
 MAINTENANCE_INDEX = 0x300A  # CANopen v8 §14.3, write-only, sub 00h
+UNKNOWN = "UNKNOWN"  # identity string the drive did not give (SDO abort or protocol error); Motor.identity
 ALARM_RESET, CLEAR_ALARM_HISTORY, CLEAR_COM_ERROR_HISTORY, CONFIGURE = 0x0000, 0x0022, 0x0026, 0x0027
 NET_IO_X, NET_IO_Y = 0x3014, 0x301E  # VAR objects, sub 00h
 # controlword, targets, offsets (§17)
@@ -152,6 +153,8 @@ class Motor:
             send=session.sdo_send,
         )
         self._identity: Identity | None = None
+        self.driver_error = ""  # why the DRIVERLIST lookup failed (duplicate or broken file), else ""
+        self.identity_errors: dict[str, str] = {}  # "1008h" etc. -> reason, for each string read as UNKNOWN
         self._driver = _UNSET  # DriverFile | None once the identity is known
         self._catalog: dict[str, Entry] | None = None
         self._limits: mit.MitLimits | None = None
@@ -199,31 +202,70 @@ class Motor:
     # identity
     @property
     def identity(self) -> Identity:
+        """1008h, 1009h, 100Ah. An SDO abort or protocol error makes that string UNKNOWN (reason in
+        identity_errors). A timeout propagates and nothing is cached, so the next access reads again."""
         if self._identity is None:
-            self._identity = Identity(
-                *(self._sdo.read_string(index, 0) for index in (0x1008, 0x1009, 0x100A))
-            )
+            values, errors = [], {}
+            for index in (0x1008, 0x1009, 0x100A):
+                try:
+                    values.append(self._sdo.read_string(index, 0))
+                except (SdoAbortError, SdoProtocolError) as exc:
+                    values.append(UNKNOWN)
+                    errors[f"{index:04X}h"] = str(exc)
+            self.identity_errors = errors
+            self._identity = Identity(*values)
         return self._identity
 
-    def _require_verified(self) -> None:
+    def _require_control(self) -> None:
+        """Gate for every path that can make the motor produce force: MIT prepare(), Multi-Drive and CiA 402
+        prepare(), Net IO X. Allowed when the firmware is verified, or (user decision 2026-10-19) when the
+        DRIVERLIST file has its .ddi2 and 1008h names this model, so the tau cap is the right model's."""
+        if self.verified:
+            return
         ident = self.identity
-        if self.model.device_names and ident.device_name not in self.model.device_names:
+        if ident.device_name not in self.model.device_names:
             raise SafetyError(
                 f"node {self.node}: device {ident.device_name!r} is not listed for {self.model.name} "
-                f"{list(self.model.device_names)}"
+                f"{list(self.model.device_names)} and firmware {ident.firmware_version!r} is not in "
+                "verified_firmware; control needs the device name in models.json device_names"
             )
-        if ident.firmware_version not in self.model.verified_firmware:
+        driver = self.driver
+        if driver is None or not driver.has_ddi2:
             raise SafetyError(
                 f"node {self.node}: firmware {ident.firmware_version!r} is not in {self.model.name} "
-                "verified_firmware; the motor is read-only until it is added to models.json"
+                "verified_firmware and has no DRIVERLIST file with a .ddi2; control is refused"
             )
+
+    @property
+    def verified(self) -> bool:
+        """Device name (when the model lists any) and firmware string are both on the model's lists. This only
+        answers: _require_control() raises for the control paths. An identity SDO timeout still propagates."""
+        ident = self.identity
+        if self.model.device_names and ident.device_name not in self.model.device_names:
+            return False
+        return ident.firmware_version in self.model.verified_firmware
+
+    @property
+    def control_allowed(self) -> bool:
+        """True when _require_control() passes. Reads the identity and the DRIVERLIST file if not cached."""
+        try:
+            self._require_control()
+        except SafetyError:
+            return False
+        return True
 
     # parameters
     @property
     def driver(self) -> DriverFile | None:
-        """DRIVERLIST file for this drive's exact firmware, or None (then only read_raw is available)."""
+        """DRIVERLIST file for this drive's exact firmware, or None (then only read_raw is available). Nothing
+        is searched while the firmware string is UNKNOWN. A duplicate or broken file gives None and driver_error."""
         if self._driver is _UNSET:
-            driver = driver_file_for(self.identity.firmware_version)
+            firmware = self.identity.firmware_version
+            try:
+                driver = None if firmware == UNKNOWN else driver_file_for(firmware)
+            except ConfigError as exc:  # duplicate or broken DRIVERLIST file: no file, writes stay refused
+                self.driver_error = str(exc)
+                driver = None
             self._catalog = build_catalog(driver, self._params) if driver else None
             self._driver = driver
         return self._driver
@@ -239,6 +281,16 @@ class Motor:
             raise ConfigError(
                 f"node {self.node}: no DRIVERLIST file for firmware {self.identity.firmware_version!r}; "
                 "only read_raw() is available"
+            )
+        return driver
+
+    def _require_data_file(self) -> DriverFile:
+        """The .ddi2 pages (monitor, history, diagnosis, dynamic). An .mdi2 file alone gives parameters."""
+        driver = self._require_driver()
+        if not driver.has_ddi2:
+            raise ConfigError(
+                f"node {self.node}: firmware {self.identity.firmware_version!r} has no .ddi2 data file; "
+                "monitor, history, diagnosis and dynamic pages are unavailable"
             )
         return driver
 
@@ -274,8 +326,9 @@ class Motor:
             return self._write_locked(pid, mask, index, sub, raw, target, invalidate)
 
     def _check_writable(self) -> None:
-        """Gates shared by every gated SDO download: session not closing, no earlier unknown result,
-        verified firmware. Stop paths (CiA 402 stop words) do not come through here."""
+        """Gates shared by every gated SDO download: session not closing, no earlier unknown result, and a
+        DRIVERLIST file or verified firmware (2026-10-16: the file enables SDO writes; motion paths go through
+        _require_control()). Stop paths (CiA 402 stop words) do not come through here."""
         if self._session.control_stopped:
             raise SessionClosedError("session is closing; SDO writes are refused")
         if self._write_blocked:
@@ -283,7 +336,11 @@ class Motor:
                 f"node {self.node}: an earlier write ended with its result unknown; "
                 "create a new Controller and re-read before writing"
             )
-        self._require_verified()
+        if self.driver is None and not self.verified:
+            raise ConfigError(
+                f"node {self.node}: no DRIVERLIST file for firmware {self.identity.firmware_version!r} and "
+                "firmware not verified; SDO writes are refused"
+            )
 
     def _download(self, index: int, sub: int, value: int, what: str, size: int = 2) -> None:
         """Gated SDO download: refused once close() has started, as one step with the send (see
@@ -422,20 +479,21 @@ class Motor:
             raise ConfigError(f"Net IO value {x!r} outside 0..65535")
         with self._op_lock:
             self._check_writable()
+            self._require_control()  # X can start motion (user decision 2026-10-19)
             self.enable_attempted = True  # X functions can start the motor; close() then sends FD
             self._download(NET_IO_X, 0, x, f"Net IO X = {x:04X}h")
 
     # monitoring (.ddi2 pages)
     def read_monitor(self, keys: tuple[str, ...] | None = None) -> dict[str, "_monitor.Reading"]:
         """User monitor items (Data01..); keys limits the read to those items (one SDO each)."""
-        items = self._require_driver().monitor_user
+        items = self._require_data_file().monitor_user
         if keys is not None:
             items = [i for i in items if i.key in keys]
         return _monitor.read_items(self._sdo, items)
 
     def read_monitor_engineer(self) -> dict[str, "_monitor.Reading"]:
         try:
-            return _monitor.read_items(self._sdo, self._require_driver().monitor_engineer)
+            return _monitor.read_items(self._sdo, self._require_data_file().monitor_engineer)
         except SdoAbortError as exc:
             if exc.code != 0x06020000:
                 raise
@@ -445,21 +503,21 @@ class Motor:
             ) from exc
 
     def read_alarm_history(self) -> dict[str, "_monitor.Reading"]:
-        return _monitor.read_items(self._sdo, self._require_driver().alarm_history)
+        return _monitor.read_items(self._sdo, self._require_data_file().alarm_history)
 
     def read_com_error_history(self) -> dict[str, "_monitor.Reading"]:
-        return _monitor.read_items(self._sdo, self._require_driver().com_error_history)
+        return _monitor.read_items(self._sdo, self._require_data_file().com_error_history)
 
     def read_warning_history_raw(self) -> list[int]:
         """3047h sub 1..32. The .ddi2 files do not describe this page, so values stay raw."""
         return [self._sdo.read_u16(0x3047, sub) for sub in range(1, 33)]
 
     def read_diagnosis(self) -> list["_monitor.DiagReading"]:
-        return _monitor.read_diagnosis(self._sdo, self._require_driver().diagnosis)
+        return _monitor.read_diagnosis(self._sdo, self._require_data_file().diagnosis)
 
     def read_dynamic(self, page: int) -> dict[str, "_monitor.Reading"]:
         """Select a dynamic page with RAM 09-17, then read 3000h. Does not clear prepare()."""
-        driver = self._require_driver()
+        driver = self._require_data_file()
         if page not in driver.dynamic:
             raise ConfigError(f"page {page} not in {sorted(driver.dynamic)}")
         self._catalog["09-17"].check_raw(page)  # the file limits 09-17 to 0..3
@@ -808,6 +866,8 @@ class Motor:
                     "apply the speed limit and send FREE before NMT and at close()"
                 )
             self._check_writable()
+            if any(e.index == NET_IO_X for e in known[0].entries):
+                self._require_control()  # Net IO X can start motion, as write_net_io
             cia = None
             if any(e.index in _CIA402_COMMANDS for e in known[0].entries):
                 cia = self.cia402()
@@ -935,7 +995,7 @@ class Motor:
             return self._prepare_locked()
 
     def _prepare_locked(self) -> mit.MitLimits:
-        self._require_verified()
+        self._require_control()
         generation = self._mode_generation()
         self._require_mode_applied()
         mode = self.read_raw("01-11", "ram")

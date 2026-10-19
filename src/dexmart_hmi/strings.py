@@ -151,7 +151,27 @@ TABLE: dict[str, tuple[str, str]] = {
     "{what} 失敗": ("{what} 失败", "{what} failed"),
     "錯誤": ("错误", "Error"),
     "連線中…": ("连线中…", "Connecting…"),
-    "（韌體未驗證：唯讀）": ("（固件未验证：只读）", "(firmware not verified: read-only)"),
+    "（可讀寫參數，不可控制）": ("（可读写参数，不可控制）", "(parameters read/write, no control)"),
+    "可控制（MIT 等）：{v}": ("可控制（MIT 等）：{v}", "Control (MIT etc.): {v}"),
+    "（無參數檔：只能原始讀取）": ("（无参数文件：只能原始读取）", "(no parameter file: raw reads only)"),
+    "型號（device name 對不到時使用）": (
+        "型号（device name 对不上时使用）",
+        "Model (used when the device name has no match)",
+    ),
+    "識別讀取失敗：{e}": ("识别读取失败：{e}", "Identity read failed: {e}"),
+    "參數檔資料夾問題：{e}": ("参数文件夹问题：{e}", "Parameter folder problem: {e}"),
+    "參數檔來源：{p}": ("参数文件来源：{p}", "Parameter file source: {p}"),
+    "外部參數檔資料夾：{d}": ("外部参数文件夹：{d}", "External parameter folder: {d}"),
+    "（不存在）": ("（不存在）", "(does not exist)"),
+    "型號來源：{s}": ("型号来源：{s}", "Model from: {s}"),
+    "此韌體（{fw}）沒有對應的參數檔；把 A_HMI 的 .mdi2／.ddi2 放到 {d} 後重新連線": (
+        "此固件（{fw}）没有对应的参数文件；把 A_HMI 的 .mdi2／.ddi2 放到 {d} 后重新连线",
+        "No parameter file for this firmware ({fw}); put the A_HMI .mdi2/.ddi2 in {d} and reconnect",
+    ),
+    "沒有 .ddi2 資料檔：監視／診斷不可用": (
+        "没有 .ddi2 数据文件：监视／诊断不可用",
+        "No .ddi2 data file: monitor and diagnosis unavailable",
+    ),
     "{v}\n介面依 A_HMI V3.00（UM-01-S0281）\n參數說明檔只有繁體中文版：參數、監視與診斷的名稱和說明以繁體中文顯示。": (
         "{v}\n界面依 A_HMI V3.00（UM-01-S0281）\n参数说明文件只有繁体中文版：参数、监视与诊断的名称和说明以繁体中文显示。",
         "{v}\nLayout after A_HMI V3.00 (UM-01-S0281)\nThe parameter description files exist in Traditional Chinese "
@@ -162,7 +182,6 @@ TABLE: dict[str, tuple[str, str]] = {
     "型號：{m}（峰值力矩 {t} Nm）": ("型号：{m}（峰值力矩 {t} Nm）", "Model: {m} (peak torque {t} Nm)"),
     "韌體已驗證：{v}": ("固件已验证：{v}", "Firmware verified: {v}"),
     "是": ("是", "yes"),
-    "否（唯讀）": ("否（只读）", "no (read-only)"),
     "送出 Alarm Reset？\n解除後驅動器是否恢復運轉：UNKNOWN。\n通訊逾時（alarm 21）無法用此解除，需 Reset Drive。": (
         "送出 Alarm Reset？\n解除后驱动器是否恢复运转：UNKNOWN。\n通讯超时（alarm 21）无法用此解除，需 Reset Drive。",
         "Send Alarm Reset?\nWhether the drive resumes motion afterwards is UNKNOWN.\n"

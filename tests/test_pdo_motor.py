@@ -352,3 +352,23 @@ def test_rpdo_treats_m2_multidrive_like_m1(rig):
     assert drive.rpdo_log == []
     motor.send_rpdo(2, [99, 0, 0], confirm=True)  # M2 NULL still asks for the echo
     assert len(drive.rpdo_log) == 1
+
+
+def test_rpdo_with_net_io_x_follows_the_control_gate(rig):
+    """Net IO X can start motion (FWD/REV/SERVO-ON): an RPDO carrying 3014h passes _require_control(), the
+    same as write_net_io (user decision 2026-10-19)."""
+    from dataclasses import replace
+
+    from dexmart.models import get_model
+
+    controller, motor, drive = rig
+    controller.nmt_pre_operational(6, confirm=True)
+    motor.set_pdo_mapping("rpdo", 2, [pdo.MapEntry(0x3014, 0, 16)], confirm=True)
+    controller.nmt_start(6, confirm=True)
+    motor.model = replace(motor.model, verified_firmware=())  # TEST106 lists no device name
+    with pytest.raises(SafetyError, match="device_names"):
+        motor.send_rpdo(2, [1], confirm=True)
+    assert drive.rpdo_log == [] and drive.od[(0x3014, 0)] == 0
+    motor.model = replace(get_model("PJI106"), verified_firmware=())  # listed device name + bundled .ddi2
+    motor.send_rpdo(2, [1], confirm=True)
+    assert drive.rpdo_log

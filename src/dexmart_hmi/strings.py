@@ -141,6 +141,9 @@ TABLE: dict[str, tuple[str, str]] = {
     "進階": ("进阶", "Advanced"),
     "語言": ("语言", "Language"),
     "人機版本資訊": ("人机版本信息", "About"),
+    "匯出診斷包…": ("导出诊断包…", "Export diagnostics…"),
+    "已存到 {p}": ("已存到 {p}", "Saved to {p}"),
+    "程式錯誤": ("程序错误", "Program error"),
     "幫助": ("帮助", "Help"),
     "MIT 控制執行中，請先停止再切換語言。": (
         "MIT 控制执行中，请先停止再切换语言。",

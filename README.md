@@ -98,4 +98,4 @@ tests/              自動測試（mock）
 bench_evidence/     實機量測紀錄
 ```
 
-測試：`bash scripts/check.sh`（ruff 加 pytest，用 mock）。mock 測試通過，不代表實機驗證過。
+測試：`bash scripts/check.sh`（ruff 加 pytest，用 mock）；GitHub Actions 在每次 push 也跑同一套，打 `v<版本>` tag 會自動建置 Linux／Windows 執行檔並掛到 Release 草稿。mock 測試通過，不代表實機驗證過。

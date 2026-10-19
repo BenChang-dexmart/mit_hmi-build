@@ -16,7 +16,7 @@ from dexmart.errors import ConfigError, SafetyError, SdoTimeoutError
 from dexmart.motor import NODE_ID_PARAM
 from dexmart.snapshot import Snapshot, load_pelb, save_pelb
 
-from . import theme
+from . import log, theme
 from .i18n import T
 from .worker import JobCancelled, MitStreamer
 
@@ -1350,8 +1350,10 @@ class Cia402Page(Page):
                 result = fn()
             except Exception as exc:
                 _cia402_log(event, m.node, self.center, detail=f"error: {type(exc).__name__}: {exc}")
+                log.info(f"cia402 {event}", node=m.node, detail=start, error=f"{type(exc).__name__}: {exc}")
                 raise
             _cia402_log(event, m.node, self.center, detail="ok")
+            log.info(f"cia402 {event}", node=m.node, detail=start, ok=True)
             return result
 
         return job
@@ -1888,6 +1890,7 @@ class MitPage(ToolPage):
             if cancelled():
                 return None
             m.enable()
+            log.info("mit enable", node=m.node, kp=kp, kd=kd, tau=tau)
             pos = m.wait_state(0.3, after_seq=seq).pos
             streamer.set_target(pos, 0.0, kp, kd, tau)
             if not cancelled():
@@ -1920,6 +1923,7 @@ class MitPage(ToolPage):
         self.stop_stream()
         if self.motor is not None:
             self.motor.disable()  # lock-free, on the Tk thread
+            log.info("mit disable", node=self.motor.node)  # after the FD: a slow log write must not delay it
 
     def hold_here(self):
         if self.motor is not None and self.motor.state is not None:

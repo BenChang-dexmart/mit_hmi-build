@@ -540,8 +540,9 @@ def test_both_mode_second_reply_on_the_other_channel_marks_a_conflict():
     adapter = TwoBusAdapter({1: MockDrive(6, firmware_version=FW)})
     transport = SouldeSerialTransport(adapter.path, BOTH)
     try:
-        transport.send(Frame(0x606, UPLOAD_1000H))
+        transport.send(Frame(0x606, UPLOAD_1000H))  # unknown node: the upload goes out on both channels
         recv_until(transport, 0x586)
+        wait_sent(adapter, 2)  # the adapter thread must have read both uploads before `mark` counts below
         assert transport.route == {6: 1}
         adapter.inject(2, 0x586, bytes.fromhex("43 00 10 00 92 01 02 00"))  # node 6 also answers on channel 2
         frame = transport.recv(1.0)

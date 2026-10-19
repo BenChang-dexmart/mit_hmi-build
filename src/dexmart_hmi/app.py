@@ -3,15 +3,19 @@ quick toolbar down the right edge, connection status bottom-left. Single motor; 
 as separate windows from the 工具 menu and the IO button. 語言 switches the interface live."""
 
 import json
+import platform
 import sys
 import threading
+import time
 import tkinter as tk
+import zipfile
+from pathlib import Path
 from tkinter import messagebox, ttk
 
 from dexmart import Controller, __version__
 from dexmart.models import get_model
 
-from . import detect, theme
+from . import detect, log, theme
 from .i18n import LANGS, T, lang, set_lang
 from .worker import (
     CANCELLED,
@@ -302,10 +306,13 @@ class ConnectDialog(tk.Toplevel):
         try:  # ponytail: blocks the dialog up to 3.2 s per channel (32 nodes x 0.1 s); move to the worker if that ever matters
             rows = detect_nodes(s)
         except Exception as exc:
+            log.info("scan", backend=s["backend"], error=f"{type(exc).__name__}: {exc}")
             messagebox.showerror(title, f"{type(exc).__name__}: {exc}", parent=self)
             return
         finally:
             self.configure(cursor="")
+        for c, nodes in rows:
+            log.info("scan", backend=s["backend"], channel=c.channel, up=c.up, nodes=nodes)
         if not rows:
             self._refresh_channels()
             messagebox.showinfo(title, self.note.cget("text") or T("無"), parent=self)
@@ -388,6 +395,16 @@ class App(tk.Tk):
         )
         self._connecting = False
         self.worker = Worker(self, self._set_status)
+        log.setup(log.log_dir())
+        self._crash_box_open = False
+        log.install_crash_handlers(self, self._show_crash)
+        log.info(
+            "start",
+            app=APP_VERSION,
+            python=platform.python_version(),
+            os=platform.platform(),
+            **self.settings,
+        )
         self.body = None
         self._build_menu()
         self._build()
@@ -396,6 +413,18 @@ class App(tk.Tk):
 
     def save(self):
         theme.save_settings({"lang": lang(), "connection": self.settings})
+
+    def _show_crash(self, text: str):
+        """After the traceback is logged: status bar while MIT runs (a modal box would hide the stop button,
+        same rule as App.run), one dialog at a time otherwise (a failing periodic callback must not stack them)."""
+        if self.mit.active() or self._crash_box_open:
+            self.note(T("程式錯誤") + f"：{text.splitlines()[0]}", theme.DANGER)
+            return
+        self._crash_box_open = True
+        try:
+            messagebox.showerror(T("程式錯誤"), text)
+        finally:
+            self._crash_box_open = False
 
     # ------------------------------------------------------------------ layout
     def _build(self):
@@ -530,7 +559,7 @@ class App(tk.Tk):
             )
         menu.add_cascade(label=T("語言") + " (Language)", menu=lang_menu)
         self._lang_index = menu.index("end")
-        cascade("幫助", [("人機版本資訊", self.show_about)])
+        cascade("幫助", [("人機版本資訊", self.show_about), ("匯出診斷包…", self.export_diagnostics_dialog)])
         self.configure(menu=menu)
 
     def _label_menu(self):
@@ -600,12 +629,19 @@ class App(tk.Tk):
         def error(exc):
             if isinstance(exc, JobCancelled):
                 return  # dropped by the emergency stop: nothing for the operator to dismiss
+            log.info("action", what=what, error=f"{type(exc).__name__}: {exc}")
             if self.mit.active():  # no modal box while MIT runs: it would hide the stop button
                 self._set_status(T("{what} 失敗", what=what or T("錯誤")), exc)
                 return
             messagebox.showerror(what or T("錯誤"), f"{type(exc).__name__}: {exc}")
 
-        self.worker.submit(fn, done, error, keep=keep)
+        def ok(result):
+            if what:
+                log.info("action", what=what, ok=True)
+            if done is not None:
+                done(result)
+
+        self.worker.submit(fn, ok, error, keep=keep)
 
     def confirm(self, title: str, text: str) -> bool:
         return messagebox.askyesno(title, text, icon="warning")
@@ -642,10 +678,23 @@ class App(tk.Tk):
                         # with upload retries (SOULDE drops replies); an abort or protocol error gives UNKNOWN
                         ident = motor.identity
                     except SdoTimeoutError:
+                        log.info(f"node={n} offline")
                         continue
                     online.append(n)
                     sources[n] = pick_model(motor, ident)
                     motor.driver  # load here, off the Tk thread; a bad file sets driver_error
+                    log.info(
+                        f"node={n} online",
+                        model=motor.model.name,
+                        source=sources[n],
+                        device=ident.device_name,
+                        hw=ident.hardware_version,
+                        fw=ident.firmware_version,
+                        driver=motor.driver.source if motor.driver else None,
+                        driver_error=motor.driver_error,
+                        control=motor.control_allowed,
+                        **{f"identity_{k}": v for k, v in motor.identity_errors.items()},
+                    )
                 if not online:
                     raise SdoTimeoutError(f"no node answered: {', '.join(map(str, nodes))}")
             except BaseException:
@@ -660,8 +709,10 @@ class App(tk.Tk):
                 self._update_buttons()
                 self._set_status(READY, None)
                 if not isinstance(result, JobCancelled):
+                    log.info("connect", error=f"{type(result).__name__}: {result}")
                     messagebox.showerror(T("連線"), f"{type(result).__name__}: {result}")
                 return
+            log.info("connect", backend=s["backend"], channel=s["channel"], online=list(result[1]))
             self.controller, online, current, self.model_source = result
             self.online = set(online)
             self.motor = self.controller.motors[current]
@@ -736,6 +787,7 @@ class App(tk.Tk):
         if self.controller is None:
             return
         self.emergency_stop()
+        log.info("disconnect")  # after the FD
         self._close_axis_windows()
         for page in self._listeners:
             page.on_disconnected()
@@ -804,6 +856,64 @@ class App(tk.Tk):
                 v=APP_VERSION,
             ),
         )
+
+    def export_diagnostics_dialog(self):
+        from tkinter import filedialog
+
+        dest = filedialog.asksaveasfilename(
+            title=T("匯出診斷包…"),
+            defaultextension=".zip",
+            initialfile=time.strftime("dexmart-hmi-diag-%Y%m%d-%H%M%S.zip"),
+            filetypes=[("zip", "*.zip")],
+        )
+        if not dest:
+            return
+        try:
+            self.export_diagnostics(Path(dest))
+        except OSError as exc:
+            messagebox.showerror(T("匯出診斷包…"), f"{type(exc).__name__}: {exc}")
+            return
+        messagebox.showinfo(T("匯出診斷包…"), T("已存到 {p}", p=dest))
+
+    def export_diagnostics(self, dest: Path) -> Path:
+        """A zip for a bug report: the log files, settings.json, and what the window knows right now."""
+        from dexmart.driverlist import EXTERNAL_DIR, scan_files
+
+        lines = [
+            APP_VERSION,
+            f"python {platform.python_version()}",
+            platform.platform(),
+            f"exe {sys.executable}",
+        ]
+        lines += [f"settings {json.dumps(self.settings, ensure_ascii=False)}", f"log {log.path}"]
+        try:
+            scan = scan_files()
+            lines += [f"driverlist {EXTERNAL_DIR.resolve()}: {len(scan.files)} file sets"]
+            lines += [f"driverlist problem: {p}" for p in scan.problems]
+        except Exception as exc:  # a duplicate file: say so, do not fail the export
+            lines.append(f"driverlist problem: {exc}")
+        for n, m in sorted(self.controller.motors.items()) if self.controller else []:
+            if n not in self.online:
+                lines.append(f"node={n} offline")
+                continue
+            ident = m.identity  # cached once read; no bus traffic here
+            lines.append(
+                f"node={n} model={m.model.name} source={self.model_source.get(n)} device={ident.device_name!r} "
+                f"hw={ident.hardware_version!r} fw={ident.firmware_version!r} "
+                f"driver={m.driver.source if m.driver else None} driver_error={m.driver_error!r} "
+                f"control={m.control_allowed} identity_errors={m.identity_errors}"
+            )
+        self.save()  # settings.json shows the connection as it is now
+        with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("info.txt", "\n".join(lines) + "\n")
+            settings = theme._settings_path()
+            if settings.is_file():
+                z.write(settings, "settings.json")
+            if log.path is not None:
+                for file in sorted(log.path.parent.glob("hmi-*.log")):
+                    z.write(file, f"logs/{file.name}")
+        log.info("diagnostics exported", path=str(dest))
+        return dest
 
     def show_info(self):
         m = self.require_motor()
@@ -892,19 +1002,22 @@ class App(tk.Tk):
         self.worker.clear()  # dropped jobs get JobCancelled: their pending flags and buttons reset themselves
         controller = self.controller
         self.mit._enabling = False
-        # FD first, to every motor: nothing below may delay or skip it
+        # FD first, to every motor: nothing below may delay or skip it (the log line comes after)
         fd_errors = controller.disable_all(stops=False) if controller is not None else {}
+        if controller is not None:
+            log.info("emergency stop", nodes=sorted(controller.motors), fd_errors=fd_errors or None)
         try:
             self.mit.stop_stream()  # frames after the FD meet a disabled drive
         except Exception:
             pass
         if controller is None:
             return
-        if fd_errors:
-            detail = "; ".join(f"Node {n}: {', '.join(e)}" for n, e in sorted(fd_errors.items()))
-            messagebox.showerror(T("緊急停止"), T("FD 送出失敗：{e}\n請直接切斷電源。", e=detail))
         motors = list(controller.motors.values())
         threading.Thread(target=lambda: controller.run_stops(motors), name="hmi-estop", daemon=True).start()
+        if fd_errors:
+            detail = "; ".join(f"Node {n}: {', '.join(e)}" for n, e in sorted(fd_errors.items()))
+            log.error("emergency stop: FD not sent", detail=detail)
+            messagebox.showerror(T("緊急停止"), T("FD 送出失敗：{e}\n請直接切斷電源。", e=detail))
         self.note(T("已送出停止（FD）"), theme.DANGER)
 
     def _quit(self):

@@ -1,5 +1,14 @@
 # 變更紀錄
 
+## 未發布
+
+- HMI 日誌：`~/.config/dexmart_hmi/logs/hmi-<日期>.log`（Windows：`%APPDATA%\dexmart_hmi\logs\`），每天一檔、保留 14 天。記錄啟動（版本、OS、Python、連線設定）、掃描結果、每個 node 的連線結果（型號、device name、韌體、參數檔來源與問題）、斷線、緊急停止、參數寫入、Alarm Reset／Configure／Reset Drive／Set Zero、MIT Enable／Disable、CiA 402 命令、Net IO 送出，以及 SDK 的警告（看門狗、關閉時的停止失敗）。目錄不可寫時照常啟動、不寫日誌。
+- 程式錯誤不再無聲消失：Tk 回呼、工作執行緒與主執行緒的未捕捉例外都寫進日誌（含 traceback）並跳出「程式錯誤」對話框（列出日誌檔路徑；MIT 執行中改寫在狀態列，不開對話框，以免蓋住停止鈕）。
+- 幫助 → 匯出診斷包…：另存 zip，內含日誌、`settings.json` 與 `info.txt`（版本、OS、Python、連線設定、參數檔資料夾與問題、每個 node 的識別資訊與權限）。回報問題時附這個檔。
+- CI（GitHub Actions）：每次 push 跑 ruff 與全部 pytest（Python 3.11、3.13，Tk 在 xvfb 下）；打 `v<版本>` tag 時在 ubuntu-22.04 建 Linux 執行檔、在 Windows runner 建 exe 並以 mock 開 10 秒確認不閃退，組成 `app/` 的 zip 掛到 Release 草稿。mock 開啟不是硬體驗證。
+- `scripts/assemble_app.sh`：從建好的 exe 與 Linux 執行檔組 `app/`（`build_app.sh` 與 CI 共用）。
+- 測試：`test_both_mode_second_reply_on_the_other_channel_marks_a_conflict` 偶發失敗（約 30%）的原因是測試在轉接器執行緒讀完兩筆上傳前就取計數；已改成先等。
+
 ## 1.1.0 — 2026-10-19
 
 - 參數檔資料夾：執行檔旁的 `driverlist/`放 A_HMI 的 `.mdi2`／`.ddi2`，重新連線就認得；依檔頭 Model／FW／Version 比對韌體字串，檔名不限；`.ddi2` 依檔頭與 `.mdi2` 配對；同一資料夾檔頭重複或檔案壞掉時該 node 當成沒有參數檔，原因顯示在資訊視窗。只在 mock 驗證；外部資料夾在實機 UNKNOWN。

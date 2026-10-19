@@ -126,6 +126,7 @@ tkinter 視窗，功能對照 A_HMI（手冊 UM-01-S0281；A_HMI 的多軸功能
 - 診斷頁：依群組分段，持續更新；藍色的「參數 xx-xx」雙擊直接開小算盤修改。
 - 工具 → MIT 控制：獨立視窗；Enable 後立刻以 200 Hz 連續送出（目標先設成目前位置），關閉視窗會停止並送 FD。工具列 IO：Net IO 視窗，只列有指定功能（09-01～09-15 非 0）的輸入，勾選後按「送出訊號」；會讓馬達運轉的功能是紅字；09-16 設成反向邏輯或沒有參數檔時不能送出；送出前會重讀 09-01～09-16，被改過就不送。
 - 語言（選單「語言 (Language)」）：中文(繁)／中文(简)／English，切換時連線不中斷（MIT 執行中不能切）。參數、監視、診斷的名稱與說明來自參數檔，只有繁中版，所以維持繁中（與 A_HMI 相同）。語言與連線設定存在 `~/.config/dexmart_hmi/settings.json`（Windows：`%APPDATA%\dexmart_hmi\`）。
+- 日誌與回報問題：每次啟動、掃描、連線、寫入、Enable／Disable、緊急停止與程式錯誤都寫進 `~/.config/dexmart_hmi/logs/hmi-<日期>.log`（Windows：`%APPDATA%\dexmart_hmi\logs\`），保留 14 天。程式發生未預期的錯誤時會跳出「程式錯誤」對話框並列出日誌路徑。回報問題時用「幫助 → 匯出診斷包…」另存 zip（日誌、settings.json、版本與每個 node 的識別資訊）一起附上。
 - `hmi_linux.sh` 預設關掉輸入法（`XMODIFIERS=@im=none`）：Tk 經 ibus 時開啟與切換語言要 20 秒以上，關掉約 0.5 秒（本機實測）；要打中文就用 `HMI_IME=1 scripts/hmi_linux.sh`。
 - 多軸：連線設定的 Node IDs 可填 `6` 或 `1-4,6`，「通道」是下拉選單，開啟時自動列出插著的通道（Linux：`can0 (UP)`、`can1 (DOWN)`；Windows：gs_usb 轉接器 `0`、`1`…）並選好一個；Linux 介面未啟用時會顯示要執行的 `ip link` 指令，Windows 找不到轉接器時提示 Zadig／WinUSB。兩種寫法都接受（Windows 填 `can0` 等於 `0`）。「偵測通道與 Node」對每個通道掃 node 1～15（只送 SDO 讀取，只在未連線時可用），把第一個有 node 的通道和 Node IDs 帶入。沒回應的 node 標「離線」，總覽每 10 秒重試。上方「目前軸」切換參數、監視、診斷、MIT、Net IO 針對的馬達（MIT 執行中不能切）。「檢視 → 多軸總覽」（工具列 ▦）開獨立視窗，每顆一列、只讀，每 0.5 秒輪流讀一顆；雙擊開該顆的單軸監視視窗（可同時開多個，不含 Dynamic）。所有 SDO 依序執行：開越多視窗，每個更新越慢（約 視窗數 × 單次讀取時間，實際數字待上機量）。急停（■、Esc）對全部馬達送 FD。型號設定套用到所有 node。多軸的連線、總覽、單軸視窗、切換軸、斷線偵測在實機（can1，PJI106 node 10～12，2026-10-07，唯讀）驗證過；多軸同時運轉與多軸急停只在 mock 上測過。
 - 驗證狀態：Linux mock 上自動測試過（`tests/test_hmi.py`）。實機（Linux SocketCAN，PJI106）只跑過唯讀檢查：單顆 node 6（2026-10-06，`scripts/hmi_readonly_check.py`：連線、參數 288 列、監視、診斷、三種語言切換、中斷）與多顆 node 10～12（2026-10-07，見上）。HMI 的 MIT 控制、參數寫入、Net IO 送出沒在實機跑過；Windows 只確認過 exe 以 gs_usb（Zadig 綁 WinUSB）連線並讀到數值；Windows 上 gs_usb 的通道號是第幾支轉接器（從 0 起），不是 can0／can1。
@@ -246,7 +247,7 @@ c.enable_operation(confirm=True); c.set_velocity(2000, confirm=True); c.disable_
 ### 資訊安全
 
 - CAN 匯流排沒有身分驗證：接在同一條匯流排上的任何裝置都能對馬達下指令。SDK 與 HMI 只用在可信任、沒有橋接到外部網路的獨立匯流排。
-- HMI 不開任何網路連線埠，只讀寫 `~/.config/dexmart_hmi/settings.json`（Windows：`%APPDATA%\dexmart_hmi\`）、使用者選的參數檔與數據紀錄檔。
+- HMI 不開任何網路連線埠，只讀寫 `~/.config/dexmart_hmi/`（settings.json 與 `logs/`；Windows：`%APPDATA%\dexmart_hmi\`）、使用者選的參數檔、數據紀錄檔與診斷包。
 - 參數檔（PELB／JSON）在寫回驅動器前會檢查格式與範圍，每筆寫入都要確認；仍然只開啟來源可信的檔案。
 - Windows exe 沒有程式碼簽章，SmartScreen 會警告；用 `app/SHA256SUMS.txt` 核對檔案。Windows 路徑的相依套件在 `requirements-windows.txt` 鎖定版本與雜湊。
 

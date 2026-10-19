@@ -1,0 +1,79 @@
+# Tag v<version> (matching src/dexmart/__init__.py) → Linux build on ubuntu-22.04 (older glibc, runs on more
+# machines than a build from a new desktop), Windows build and mock smoke run on a real Windows runner, then the
+# app/ zip and single files on the GitHub Release. A mock run is not a hardware test: run the exe with an adapter.
+name: release
+on:
+  push:
+    tags: ["v*"]
+jobs:
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: sudo apt-get update -q && sudo apt-get install -y -q xvfb
+      - run: python -m pip install -q "pyinstaller==$(sed -n 's/^pyinstaller==\([^ ]*\).*/\1/p' requirements-build-windows.txt)"
+      - run: pyinstaller --noconfirm --clean --distpath dist/linux packaging/dexmart_hmi.spec
+      - run: dist/linux/DexmartHMI --help
+      - name: mock smoke run (the window must stay open 8 s and the log must show a clean start)
+        run: |
+          rc=0
+          timeout 8 env XMODIFIERS=@im=none xvfb-run -a dist/linux/DexmartHMI --backend mock || rc=$?
+          test "$rc" = 124 || { echo "mock run exited early: $rc"; exit 1; }
+          cat ~/.config/dexmart_hmi/logs/hmi-*.log
+          grep -q " start " ~/.config/dexmart_hmi/logs/hmi-*.log
+          ! grep -q "uncaught exception" ~/.config/dexmart_hmi/logs/hmi-*.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: dist/linux/DexmartHMI
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -m pip install --require-hashes -r requirements-windows.txt -r requirements-build-windows.txt
+      - run: pyinstaller --noconfirm --clean packaging/dexmart_hmi.spec
+      - name: mock smoke run (the window must stay open 10 s and the log must show a clean start)
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath dist\DexmartHMI.exe -ArgumentList '--backend','mock' -PassThru
+          Start-Sleep -Seconds 10
+          if ($p.HasExited) { throw "DexmartHMI.exe exited early: $($p.ExitCode)" }
+          Stop-Process -Id $p.Id
+          $log = Get-Content "$env:APPDATA\dexmart_hmi\logs\hmi-*.log" -Raw
+          Write-Output $log
+          if ($log -notmatch " start ") { throw "no start line in the log" }
+          if ($log -match "uncaught exception") { throw "uncaught exception in the log" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/DexmartHMI.exe
+  release:
+    needs: [linux, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: built
+      - name: tag must match __version__
+        run: |
+          ver=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' src/dexmart/__init__.py)
+          test "v$ver" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME, __version__ $ver"; exit 1; }
+      - run: bash scripts/assemble_app.sh built/windows/DexmartHMI.exe built/linux/DexmartHMI
+      - run: |
+          ver=${GITHUB_REF_NAME#v}
+          ( cd app && zip -qr "../DexmartHMI-$ver.zip" . )
+          mkdir release && cp app/DexmartHMI-* "DexmartHMI-$ver.zip" release/
+          ( cd release && sha256sum DexmartHMI-* > SHA256SUMS.txt && cat SHA256SUMS.txt )  # the assets only
+      - uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          files: release/*

@@ -90,8 +90,16 @@ def app(tmp_path, monkeypatch):
     except tk.TclError:
         pytest.skip("no display")
     window.withdraw()
+    import sys
+    import threading
+
+    hooks = sys.excepthook, threading.excepthook
     yield window
     window._quit()
+    from dexmart_hmi import log
+
+    log.setup(None)
+    sys.excepthook, threading.excepthook = hooks
     import gc
 
     gc.collect()  # free this App's cycles now; the MIT watchdog test flaked without it (GC cause inferred)
@@ -1339,3 +1347,114 @@ def test_connect_with_duplicate_external_file_still_connects(app, monkeypatch, t
     assert "原始" in app.conn_text.cget("text") and "duplicate" in app.motor.driver_error
     _pump(app, 0.5)
     assert app.pages["params"].tree.exists("no-file")  # on_connected ran
+
+
+# ---------------------------------------------------------------- log file, crash handler, diagnostics bundle
+
+
+def test_log_setup_writes_daily_file_and_prunes_old(tmp_path):
+    import logging
+
+    from dexmart_hmi import log
+
+    (tmp_path / "hmi-20200101.log").write_text("old", encoding="utf-8")
+    path = log.setup(tmp_path)
+    assert path.parent == tmp_path and path.name == time.strftime("hmi-%Y%m%d.log")
+    assert not (tmp_path / "hmi-20200101.log").exists()  # older than 14 days: pruned
+    log.info("scan", channel="can0", nodes=[6])
+    logging.getLogger("dexmart.motor").warning("sdk warning")  # the SDK loggers land in the same file
+    text = path.read_text(encoding="utf-8")
+    assert "scan channel='can0' nodes=[6]" in text and "sdk warning" in text
+    log.setup(None)  # detach, so later tests do not keep writing here
+
+
+def test_log_setup_unwritable_returns_none(tmp_path):
+    from dexmart_hmi import log
+
+    (tmp_path / "f.txt").write_text("", encoding="utf-8")
+    assert log.setup(tmp_path / "f.txt" / "logs") is None
+
+
+def _log_text(tmp_path):
+    return "".join(
+        p.read_text(encoding="utf-8") for p in (tmp_path / "dexmart_hmi" / "logs").glob("hmi-*.log")
+    )
+
+
+def test_connect_writes_log_with_identity(app, tmp_path):
+    _connect(app)
+    text = _log_text(tmp_path)
+    assert "start" in text and "Dexmart HMI" in text
+    assert "node=6 online" in text and "model='PJI106'" in text and "OMS2MD1V100b" in text
+
+
+def test_run_logs_action_outcome(app, tmp_path, monkeypatch):
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda *a, **k: None)
+    done = []
+    app.run(lambda: 1 / 0, None, "Alarm Reset")
+    app.run(lambda: done.append(1), None, "Set Zero")
+    _until(app, lambda: done, 5.0)
+    text = _log_text(tmp_path)
+    assert (
+        "action what='Alarm Reset' error='ZeroDivisionError" in text and "action what='Set Zero' ok" in text
+    )
+
+
+def test_tk_callback_exception_is_logged_and_shown(app, tmp_path, monkeypatch):
+    shown = []
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda title, text, **k: shown.append(text))
+    try:
+        raise ValueError("boom in a callback")
+    except ValueError:
+        import sys
+
+        app.report_callback_exception(*sys.exc_info())
+    text = _log_text(tmp_path)
+    assert "Traceback" in text and "boom in a callback" in text
+    assert shown and "boom in a callback" in shown[0] and "hmi-" in shown[0]  # the dialog names the log file
+
+
+def test_crash_while_mit_runs_goes_to_the_status_bar_not_a_modal(app, tmp_path, monkeypatch):
+    shown = []
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda *a, **k: shown.append(a))
+    monkeypatch.setattr(app.mit, "active", lambda: True)  # a modal box would hide the stop button
+    try:
+        raise ValueError("boom while streaming")
+    except ValueError:
+        import sys
+
+        app.report_callback_exception(*sys.exc_info())
+    assert not shown and "boom while streaming" in app.status_label.cget("text")
+    assert "boom while streaming" in _log_text(tmp_path)
+
+
+def test_crash_dialog_is_not_nested(app, monkeypatch):
+    """A periodic callback that fails every time must not stack one dialog on another."""
+    import sys
+
+    shown = []
+
+    def showerror(title, text, **k):
+        shown.append(text)
+        if len(shown) == 1:  # while the first dialog is open, the next error arrives
+            app.report_callback_exception(ValueError, ValueError("second"), None)
+
+    monkeypatch.setattr("tkinter.messagebox.showerror", showerror)
+    try:
+        raise ValueError("first")
+    except ValueError:
+        app.report_callback_exception(*sys.exc_info())
+    assert len(shown) == 1 and "first" in shown[0]
+
+
+def test_export_diagnostics_bundle(app, tmp_path):
+    import zipfile
+
+    _connect(app)
+    dest = tmp_path / "diag.zip"
+    assert app.export_diagnostics(dest) == dest
+    with zipfile.ZipFile(dest) as z:
+        names = z.namelist()
+        assert any(n.startswith("logs/hmi-") for n in names) and "settings.json" in names
+        info = z.read("info.txt").decode("utf-8")
+    assert "Dexmart HMI" in info and "OMS2MD1V100b" in info and "node=6" in info

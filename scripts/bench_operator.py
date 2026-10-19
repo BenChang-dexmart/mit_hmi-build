@@ -11,8 +11,9 @@ the SOULDE path (--channel <port>@1, @2 or @1+2), so the JSON in bench_evidence/
 Each step prints what it will send and waits for "YES". --yes skips that and is accepted only with --mock.
 Results go to bench_evidence/.
 
-The model's verified_firmware in src/dexmart/data/models.json must list the drive's exact firmware first;
-otherwise every step stops with SafetyError before anything is sent.
+Control steps pass Motor._require_control() first (firmware in verified_firmware, or the same model's .mdi2
+and .ddi2 plus 1008h listed in the model's device_names); otherwise they stop with SafetyError before anything
+that moves the motor is sent.
 """
 
 import argparse

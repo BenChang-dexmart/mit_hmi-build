@@ -1,0 +1,27 @@
+{
+  "step": "eep-readback",
+  "node": 3,
+  "nodes": [
+    3
+  ],
+  "channel": "/dev/ttyACM0@1",
+  "started": "2026-10-19T16:26:26",
+  "identity": {
+    "device_name": "01-OMS1C-N010RE",
+    "hardware_version": "02",
+    "firmware_version": "OMS1MD1V101b 2026080210T3"
+  },
+  "ram_eep_differences": [
+    [
+      "07-21",
+      0,
+      163
+    ],
+    [
+      "07-22",
+      0,
+      819
+    ]
+  ],
+  "result": "Refused: RAM and EEP differ at ['07-21', '07-22']; nothing sent. Resolve these first."
+}

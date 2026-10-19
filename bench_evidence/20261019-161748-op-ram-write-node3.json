@@ -1,0 +1,20 @@
+{
+  "step": "ram-write",
+  "node": 3,
+  "nodes": [
+    3
+  ],
+  "channel": "/dev/ttyACM0@1",
+  "started": "2026-10-19T16:17:48",
+  "identity": {
+    "device_name": "01-OMS1C-N010RE",
+    "hardware_version": "02",
+    "firmware_version": "OMS1MD1V101b 2026080210T3"
+  },
+  "original": 0,
+  "written": 1,
+  "readback": 1,
+  "eep_unchanged": 0,
+  "restored": 0,
+  "result": "completed"
+}

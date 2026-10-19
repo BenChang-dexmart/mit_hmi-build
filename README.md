@@ -5,7 +5,7 @@ Dexmart 關節模組（PJI106、PJI78、PJI57 CAN 版）的控制軟體，公司
 - **dexmart SDK**：純 Python（只用標準函式庫），OMX MIT 控制與 CANopen（SDO 參數、PDO、NMT、EMCY、Multi-Drive、CiA 402），多顆馬達共用一條匯流排。
 - **Dexmart HMI**：tkinter 視窗程式，功能對照 A_HMI（參數、監視、診斷、參數檔），另加 MIT 控制、Net IO、多軸總覽。
 
-驗證狀態：只有 PJI106（韌體 `OMS2MD1V100b 2026070210T11`）的控制在實機驗證過。**PJI78（`01-OMS1C-N010RE`，韌體 `OMS1MD1V101b`）依 2026-10-19 規則已可寫入與控制（Enable 會讓馬達出力），但寫入與控制都還沒在實機跑過**，只做過只讀檢查。PJI57 的 device name 未知，只能讀寫參數。Windows exe 只確認過 gs_usb 連線與讀取（2026-10-07，人工觀察）。各項目的實機／mock／未驗證狀態見 [CHANGELOG.md](CHANGELOG.md) 與 [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md)。
+驗證狀態：PJI106（韌體 `OMS2MD1V100b 2026070210T11`）的控制在實機驗證過。**PJI78（`01-OMS1C-N010RE`，韌體 `OMS1MD1V101b`）依 2026-10-19 規則可寫入與控制（Enable 會讓馬達出力）**：操作員實機跑過 RAM／EEP 參數寫入、單顆 MIT enable／位置步階／disable、CiA 402 homing（method 37）與 PP 移動／halt／quick stop（2026-10-19，無負載）；Multi-Drive、Net IO、有負載、多顆同時未驗證。PJI57 的 device name 未知，只能讀寫參數。Windows exe 只確認過 gs_usb 連線與讀取（2026-10-07，人工觀察）。各項目的實機／mock／未驗證狀態見 [CHANGELOG.md](CHANGELOG.md) 與 [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md)。
 
 ## 安裝與啟動
 

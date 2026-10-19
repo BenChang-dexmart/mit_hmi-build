@@ -1,0 +1,19 @@
+{
+  "step": "eep-readback",
+  "node": 3,
+  "nodes": [
+    3
+  ],
+  "channel": "/dev/ttyACM0@1",
+  "started": "2026-10-19T16:29:20",
+  "identity": {
+    "device_name": "01-OMS1C-N010RE",
+    "hardware_version": "02",
+    "firmware_version": "OMS1MD1V101b 2026080210T3"
+  },
+  "ram_eep_differences": [],
+  "original": 0,
+  "written": 1,
+  "readback_after_0_5s": 1,
+  "result": "completed"
+}

@@ -1,0 +1,22 @@
+{
+  "step": "reset-node",
+  "node": 3,
+  "nodes": [
+    3
+  ],
+  "channel": "/dev/ttyACM0@1",
+  "started": "2026-10-19T16:29:15",
+  "identity": {
+    "device_name": "01-OMS1C-N010RE",
+    "hardware_version": "02",
+    "firmware_version": "OMS1MD1V101b 2026080210T3"
+  },
+  "heartbeats_after_reset": [
+    [
+      0,
+      1
+    ]
+  ],
+  "boot_up_seen": true,
+  "result": "completed"
+}

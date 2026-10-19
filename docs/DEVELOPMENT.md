@@ -1,6 +1,6 @@
 # 開發說明
 
-給要修改、測試或發布 `dexmart` SDK 與 Dexmart HMI 的工程師。使用方式見 [README.md](../README.md)，實機驗證結果與未解決事項見 [ACCEPTANCE.md](ACCEPTANCE.md)，進度見 [STATUS.md](STATUS.md)。
+給要修改、測試或發布 `dexmart` SDK 與 Dexmart HMI 的工程師。使用方式見 [README.md](../README.md) 與 [GUIDE.md](GUIDE.md)，實機驗證結果與未解決事項見 [ACCEPTANCE.md](ACCEPTANCE.md)，進度見 [STATUS.md](STATUS.md)。
 
 ## 架構
 

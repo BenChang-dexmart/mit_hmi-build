@@ -1390,10 +1390,10 @@ def test_connect_writes_log_with_identity(app, tmp_path):
 
 def test_run_logs_action_outcome(app, tmp_path, monkeypatch):
     monkeypatch.setattr("tkinter.messagebox.showerror", lambda *a, **k: None)
-    done = []
     app.run(lambda: 1 / 0, None, "Alarm Reset")
-    app.run(lambda: done.append(1), None, "Set Zero")
-    _until(app, lambda: done, 5.0)
+    app.run(lambda: None, None, "Set Zero")
+    # the outcome is logged by the Tk-thread callback, so wait for the log line, not for the job
+    _until(app, lambda: "what='Set Zero' ok" in _log_text(tmp_path), 5.0)
     text = _log_text(tmp_path)
     assert (
         "action what='Alarm Reset' error='ZeroDivisionError" in text and "action what='Set Zero' ok" in text

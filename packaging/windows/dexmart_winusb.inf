@@ -1,0 +1,36 @@
+; WinUSB for gs_usb CAN adapters (InnoMaker USB2CAN, candleLight: USB 1D50:606F), so Zadig is not needed.
+; Only the inbox winusb.sys is used. The catalog is signed in CI by a self-signed certificate whose private
+; key is discarded after signing; Setup puts the public certificate in Root and TrustedPublisher (as Zadig/libwdi do).
+[Version]
+Signature   = "$Windows NT$"
+Class       = USBDevice
+ClassGUID   = {88BAE032-5A81-49f0-BC3D-A4FF138216D6}
+Provider    = %Mfg%
+CatalogFile = dexmart_winusb.cat
+DriverVer   = 11/05/2026,1.2.0.0
+PnpLockdown = 1
+
+[Manufacturer]
+%Mfg% = Devices,NTamd64
+
+[Devices.NTamd64]
+%Dev% = USB_Install, USB\VID_1D50&PID_606F&MI_00
+%Dev% = USB_Install, USB\VID_1D50&PID_606F
+
+[USB_Install]
+Include = winusb.inf
+Needs   = WINUSB.NT
+
+[USB_Install.Services]
+Include = winusb.inf
+Needs   = WINUSB.NT.Services
+
+[USB_Install.HW]
+AddReg = Dev_AddReg
+
+[Dev_AddReg]
+HKR,,DeviceInterfaceGUIDs,0x10000,"{e066158c-cff7-4a6b-9307-1d334bb85ef3}"
+
+[Strings]
+Mfg = "Dexmart"
+Dev = "gs_usb CAN adapter (WinUSB, Dexmart HMI)"

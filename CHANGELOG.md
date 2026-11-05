@@ -2,6 +2,13 @@
 
 ## 未發布
 
+## 1.2.0 — 2026-11-05
+
+- 安裝檔：Windows `DexmartHMI-1.2.0-Windows-Setup.exe`（安裝到 Program Files、開始選單與桌面捷徑、解除安裝；一起安裝 gs_usb 轉接器 InnoMaker／candleLight `1D50:606F` 的 WinUSB 驅動，不用 Zadig）；Linux `dexmart-hmi_1.2.0_amd64.deb`（`/opt/dexmart-hmi`、應用程式選單、udev 規則安裝後馬上生效、建議安裝中文字型）。由 GitHub Actions 建置並在 runner 上靜默安裝測試；runner 沒有接轉接器，驅動實際綁定要在公司電腦上確認。
+- Linux 執行檔改在 Ubuntu 22.04 建置，CI 檢查需要的 glibc ≤ 2.35（本機 26.04 建的版本需要 2.42，22.04／24.04 打不開）。
+- WinUSB 驅動的 catalog 由 CI 產生的自簽憑證簽章，私鑰不離開 runner；安裝時把公開憑證放進「受信任的根憑證」與「受信任的發行者」（與 Zadig 相同做法），解除安裝時移除憑證、驅動留在系統。
+- HMI 開啟時自動偵測轉接器與 node 並連線（只送 SDO 讀取，不送 NMT）；gs_usb 自動啟用規則與 `install-linux.sh`（免安裝版）。
+
 - HMI 日誌：`~/.config/dexmart_hmi/logs/hmi-<日期>.log`（Windows：`%APPDATA%\dexmart_hmi\logs\`），每天一檔、保留 14 天。記錄啟動（版本、OS、Python、連線設定）、掃描結果、每個 node 的連線結果（型號、device name、韌體、參數檔來源與問題）、斷線、緊急停止、參數寫入、Alarm Reset／Configure／Reset Drive／Set Zero、MIT Enable／Disable、CiA 402 命令、Net IO 送出，以及 SDK 的警告（看門狗、關閉時的停止失敗）。目錄不可寫時照常啟動、不寫日誌。
 - 程式錯誤不再無聲消失：Tk 回呼、工作執行緒與主執行緒的未捕捉例外都寫進日誌（含 traceback）並跳出「程式錯誤」對話框（列出日誌檔路徑；MIT 執行中改寫在狀態列，不開對話框，以免蓋住停止鈕）。
 - 幫助 → 匯出診斷包…：另存 zip，內含日誌、`settings.json` 與 `info.txt`（版本、OS、Python、連線設定、參數檔資料夾與問題、每個 node 的識別資訊與權限）。回報問題時附這個檔。

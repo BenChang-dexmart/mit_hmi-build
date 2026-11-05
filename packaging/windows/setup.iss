@@ -1,0 +1,61 @@
+﻿; Dexmart HMI Windows installer (Inno Setup 6). Built by .github/workflows/release.yml:
+;   iscc /DAppVersion=1.2.0 /DCertThumb=<sha1> packaging\windows\setup.iss
+; Expects app\DexmartHMI-<ver>-Windows.exe, app\driverlist\, and packaging\windows\driver\ (inf, signed cat, cer).
+#ifndef AppVersion
+  #error AppVersion is required
+#endif
+#ifndef CertThumb
+  #error CertThumb is required
+#endif
+
+[Setup]
+AppId={{c2c5a986-8a5d-4dcb-afef-1a359fc6fdff}
+AppName=Dexmart HMI
+AppVersion={#AppVersion}
+AppPublisher=Dexmart
+DefaultDirName={autopf}\Dexmart HMI
+DefaultGroupName=Dexmart HMI
+DisableProgramGroupPage=yes
+PrivilegesRequired=admin
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+OutputDir=..\..\release
+OutputBaseFilename=DexmartHMI-{#AppVersion}-Windows-Setup
+Compression=lzma2
+SolidCompression=yes
+WizardStyle=modern
+UninstallDisplayIcon={app}\DexmartHMI.exe
+LicenseFile=..\..\LICENSE
+
+[Languages]
+#if FileExists(AddBackslash(CompilerPath) + "Languages\ChineseTraditional.isl")
+Name: "zh_TW"; MessagesFile: "compiler:Languages\ChineseTraditional.isl"
+#endif
+Name: "en"; MessagesFile: "compiler:Default.isl"
+
+[Tasks]
+Name: "winusb"; Description: "安裝 gs_usb 轉接器（InnoMaker／candleLight）的 WinUSB 驅動（不用 Zadig）"
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"
+
+[Files]
+Source: "..\..\app\DexmartHMI-{#AppVersion}-Windows.exe"; DestDir: "{app}"; DestName: "DexmartHMI.exe"; Flags: ignoreversion
+Source: "..\..\app\driverlist\*"; DestDir: "{app}\driverlist"; Flags: ignoreversion
+Source: "..\..\app\README.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "driver\*"; DestDir: "{app}\driver"; Flags: ignoreversion
+
+[Icons]
+Name: "{group}\Dexmart HMI"; Filename: "{app}\DexmartHMI.exe"
+Name: "{group}\README"; Filename: "{app}\README.txt"
+Name: "{autodesktop}\Dexmart HMI"; Filename: "{app}\DexmartHMI.exe"; Tasks: desktopicon
+
+[Run]
+Filename: "{sys}\certutil.exe"; Parameters: "-f -addstore Root ""{app}\driver\dexmart_winusb.cer"""; Flags: runhidden waituntilterminated; Tasks: winusb; StatusMsg: "WinUSB driver: certificate"
+Filename: "{sys}\certutil.exe"; Parameters: "-f -addstore TrustedPublisher ""{app}\driver\dexmart_winusb.cer"""; Flags: runhidden waituntilterminated; Tasks: winusb
+Filename: "{sys}\pnputil.exe"; Parameters: "/add-driver ""{app}\driver\dexmart_winusb.inf"" /install"; Flags: runhidden waituntilterminated; Tasks: winusb; StatusMsg: "WinUSB driver: install"
+Filename: "{app}\DexmartHMI.exe"; Description: "{cm:LaunchProgram,Dexmart HMI}"; Flags: nowait postinstall skipifsilent
+
+[UninstallRun]
+; the driver stays in the driver store (Windows keeps using it for the adapter); only the certificate goes
+Filename: "{sys}\certutil.exe"; Parameters: "-delstore Root {#CertThumb}"; Flags: runhidden; RunOnceId: "delroot"
+Filename: "{sys}\certutil.exe"; Parameters: "-delstore TrustedPublisher {#CertThumb}"; Flags: runhidden; RunOnceId: "delpub"

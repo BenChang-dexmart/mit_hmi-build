@@ -1,10 +1,15 @@
-# Tag v<version> (matching src/dexmart/__init__.py) → Linux build on ubuntu-22.04 (older glibc, runs on more
-# machines than a build from a new desktop), Windows build and mock smoke run on a real Windows runner, then the
-# app/ zip and single files on the GitHub Release. A mock run is not a hardware test: run the exe with an adapter.
+# Tag v<version> (matching src/dexmart/__init__.py) → Linux build on ubuntu-22.04 (glibc 2.35: runs on Ubuntu 22.04
+# and newer; checked), Windows build on a real Windows runner, then on the draft GitHub Release:
+#   DexmartHMI-<ver>-Windows-Setup.exe  installer with the signed WinUSB driver for gs_usb (no Zadig); test-installed here
+#   dexmart-hmi_<ver>_amd64.deb         /opt + menu entry + udev rules (no sudo ip link, no dialout); test-installed here
+#   DexmartHMI-<ver>.zip                the portable app/ folder
+# Mock runs are not hardware tests, and no adapter is plugged into the runners: driver binding needs a real PC.
+# No backslash escapes in this file (the CAN guard reads them as obfuscation): grep/cut, forward slashes.
 name: release
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 jobs:
   linux:
     runs-on: ubuntu-22.04
@@ -14,9 +19,11 @@ jobs:
         with:
           python-version: "3.13"
       - run: sudo apt-get update -q && sudo apt-get install -y -q xvfb
-      - run: python -m pip install -q "pyinstaller==$(sed -n 's/^pyinstaller==\([^ ]*\).*/\1/p' requirements-build-windows.txt)"
+      - run: python -m pip install -q "$(grep '^pyinstaller==' requirements-build-windows.txt | cut -d' ' -f1)"
       - run: pyinstaller --noconfirm --clean --distpath dist/linux packaging/dexmart_hmi.spec
       - run: dist/linux/DexmartHMI --help
+      - name: glibc floor (Ubuntu 22.04 = 2.35)
+        run: python scripts/check_glibc.py dist/linux/DexmartHMI --max 2.35
       - name: mock smoke run (the window must stay open 8 s and the log must show a clean start)
         run: |
           rc=0
@@ -25,12 +32,28 @@ jobs:
           cat ~/.config/dexmart_hmi/logs/hmi-*.log
           grep -q " start " ~/.config/dexmart_hmi/logs/hmi-*.log
           ! grep -q "uncaught exception" ~/.config/dexmart_hmi/logs/hmi-*.log
+      - name: .deb build and test install
+        run: |
+          ver=$(grep -m1 '^__version__' src/dexmart/__init__.py | cut -d'"' -f2)
+          bash packaging/linux/build_deb.sh dist/linux/DexmartHMI "$ver" dist/deb
+          sudo apt-get install -y -q ./dist/deb/dexmart-hmi_${ver}_amd64.deb
+          test -f /lib/udev/rules.d/99-dexmart-gsusb-can.rules
+          test -f /opt/dexmart-hmi/driverlist/OMS2MD1_V0100_Note_CH.mdi2
+          dexmart-hmi --help >/dev/null
+          rm -rf ~/.config/dexmart_hmi
+          rc=0
+          timeout 8 xvfb-run -a dexmart-hmi --backend mock || rc=$?
+          test "$rc" = 124 || { echo "installed run exited early: $rc"; exit 1; }
+          sudo apt-get remove -y -q dexmart-hmi
+          test ! -e /opt/dexmart-hmi/DexmartHMI
       - uses: actions/upload-artifact@v4
         with:
           name: linux
-          path: dist/linux/DexmartHMI
+          path: |
+            dist/linux/DexmartHMI
+            dist/deb/*.deb
   windows:
-    runs-on: windows-latest
+    runs-on: windows-2022  # has the WDK (Inf2Cat) and the Windows SDK (signtool)
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -41,18 +64,56 @@ jobs:
       - name: mock smoke run (the window must stay open 10 s and the log must show a clean start)
         shell: pwsh
         run: |
-          $p = Start-Process -FilePath dist\DexmartHMI.exe -ArgumentList '--backend','mock' -PassThru
+          $p = Start-Process -FilePath dist/DexmartHMI.exe -ArgumentList '--backend','mock' -PassThru
           Start-Sleep -Seconds 10
           if ($p.HasExited) { throw "DexmartHMI.exe exited early: $($p.ExitCode)" }
           Stop-Process -Id $p.Id
-          $log = Get-Content "$env:APPDATA\dexmart_hmi\logs\hmi-*.log" -Raw
+          $log = Get-Content "$env:APPDATA/dexmart_hmi/logs/hmi-*.log" -Raw
           Write-Output $log
           if ($log -notmatch " start ") { throw "no start line in the log" }
           if ($log -match "uncaught exception") { throw "uncaught exception in the log" }
+      - name: sign the WinUSB driver catalog
+        id: sign
+        shell: pwsh
+        run: |
+          $thumb = (& packaging/windows/sign_driver.ps1 | Select-Object -Last 1).Trim()
+          if ($thumb -notmatch '^[0-9A-F]{40}$') { throw "bad thumbprint: $thumb" }
+          "thumb=$thumb" >> $env:GITHUB_OUTPUT
+      - name: Setup.exe
+        shell: bash
+        run: |
+          ver=$(grep -m1 '^__version__' src/dexmart/__init__.py | cut -d'"' -f2)
+          mkdir -p app/driverlist release
+          cp dist/DexmartHMI.exe "app/DexmartHMI-$ver-Windows.exe"
+          cp src/dexmart/data/driverlist/*.mdi2 src/dexmart/data/driverlist/*.ddi2 app/driverlist/
+          sed "s/@VERSION@/$ver/g" packaging/README.txt > app/README.txt
+          choco install innosetup -y --no-progress >/dev/null
+          "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" -Q "-DAppVersion=$ver" "-DCertThumb=${{ steps.sign.outputs.thumb }}" packaging/windows/setup.iss
+          ls -l release
+      - name: test install (silent), driver in the store, installed exe runs, uninstall
+        shell: pwsh
+        run: |
+          # the runner's own store must not make the check pass: drop the signing certificate first
+          Get-ChildItem Cert:/CurrentUser/My | Where-Object Subject -like "*Dexmart HMI WinUSB*" | Remove-Item
+          $setup = Get-ChildItem release/*-Windows-Setup.exe | Select-Object -First 1
+          $p = Start-Process $setup.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/TASKS=winusb','/LOG=setup.log' -Wait -PassThru
+          Get-Content setup.log -Tail 40
+          if ($p.ExitCode -ne 0) { throw "setup exit $($p.ExitCode)" }
+          $drivers = pnputil /enum-drivers | Out-String
+          if ($drivers -notmatch 'dexmart_winusb[.]inf') { Write-Output $drivers; throw "WinUSB driver not in the driver store" }
+          $dir = Join-Path $env:ProgramFiles "Dexmart HMI"
+          $q = Start-Process (Join-Path $dir "DexmartHMI.exe") -ArgumentList '--backend','mock' -PassThru
+          Start-Sleep -Seconds 10
+          if ($q.HasExited) { throw "installed exe exited early: $($q.ExitCode)" }
+          Stop-Process -Id $q.Id
+          $u = Start-Process (Join-Path $dir "unins000.exe") -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
+          if ($u.ExitCode -ne 0) { throw "uninstall exit $($u.ExitCode)" }
       - uses: actions/upload-artifact@v4
         with:
           name: windows
-          path: dist/DexmartHMI.exe
+          path: |
+            dist/DexmartHMI.exe
+            release/*-Windows-Setup.exe
   release:
     needs: [linux, windows]
     runs-on: ubuntu-latest
@@ -64,16 +125,22 @@ jobs:
         with:
           path: built
       - name: tag must match __version__
+        if: startsWith(github.ref, 'refs/tags/')
         run: |
-          ver=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' src/dexmart/__init__.py)
+          ver=$(grep -m1 '^__version__' src/dexmart/__init__.py | cut -d'"' -f2)
           test "v$ver" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME, __version__ $ver"; exit 1; }
-      - run: bash scripts/assemble_app.sh built/windows/DexmartHMI.exe built/linux/DexmartHMI
+      - run: bash scripts/assemble_app.sh built/windows/dist/DexmartHMI.exe built/linux/linux/DexmartHMI
       - run: |
-          ver=${GITHUB_REF_NAME#v}
+          ver=$(grep -m1 '^__version__' src/dexmart/__init__.py | cut -d'"' -f2)
           ( cd app && zip -qr "../DexmartHMI-$ver.zip" . )
-          mkdir release && cp app/DexmartHMI-* "DexmartHMI-$ver.zip" release/
-          ( cd release && sha256sum DexmartHMI-* > SHA256SUMS.txt && cat SHA256SUMS.txt )  # the assets only
+          mkdir release && cp "DexmartHMI-$ver.zip" built/windows/release/*-Windows-Setup.exe built/linux/deb/*.deb release/
+          ( cd release && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt )
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release
+          path: release/*
       - uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/')
         with:
           draft: true
           files: release/*

@@ -1,10 +1,17 @@
 Dexmart HMI @VERSION@
 Dexmart 關節模組（PJI57／PJI78／PJI106）的參數、監視、診斷與 MIT 控制。公司內部使用（見 LICENSE）。
 
-快速開始
+快速開始（建議用安裝檔，在 GitHub Release 下載）
+  Windows：執行 DexmartHMI-@VERSION@-Windows-Setup.exe，按「是」允許系統管理員權限。
+           會一起裝好 gs_usb 轉接器（InnoMaker／candleLight）的 WinUSB 驅動，不用 Zadig；裝完從開始選單開啟。
+           安裝檔沒有程式碼簽章：若出現「Windows 已保護您的電腦」，按「其他資訊」→「仍要執行」。
+  Linux（Ubuntu 22.04 以上）：雙擊 dexmart-hmi_@VERSION@_amd64.deb 用軟體中心安裝，
+           或 sudo apt install ./dexmart-hmi_@VERSION@_amd64.deb。轉接器規則與中文字型一起裝好，從應用程式選單開啟。
+  接好轉接器、CAN 線，馬達上電，再開程式：會自動找到馬達並連線。
+
+免安裝版（這個資料夾）
   Windows：直接執行 DexmartHMI-@VERSION@-Windows.exe。gs_usb 轉接器第一次要用 Zadig 綁 WinUSB（見下）。
   Linux：第一次在這個資料夾執行一次 bash install-linux.sh（要輸入 sudo 密碼），之後雙擊 DexmartHMI-@VERSION@-Linux。
-  接好轉接器、CAN 線，馬達上電，再開程式：會自動找到馬達並連線。
 
 檔案
   DexmartHMI-@VERSION@-Windows.exe   Windows 10/11 x64，直接執行，不需安裝 Python。
@@ -28,7 +35,7 @@ Dexmart 關節模組（PJI57／PJI78／PJI106）的參數、監視、診斷與 M
     Windows：插上會出現 COM 埠，不用 Zadig。「⚙ 連線設定」介面選 soulde_serial，通道選 COM3@1（@1／@2 是板上的 CAN 埠，@1+2 兩個一起用）。
     Linux：install-linux.sh 跑過一次就能開，任何帳號都可以；沒跑時會顯示 permission denied。通道寫 /dev/ttyACM0@1。
   gs_usb（InnoMaker、candleLight）
-    Windows：第一次用 Zadig 把轉接器綁成 WinUSB。介面選 gs_usb。
+    Windows：用 Setup.exe 安裝時已綁好 WinUSB；免安裝版第一次要用 Zadig 綁。介面選 gs_usb（預設）。
     Linux：介面選 socketcan，通道 can0（預設）。install-linux.sh 跑過一次後，插上就是 1 Mbps、UP，拔插也一樣。
     沒跑時要手動執行：sudo ip link set can0 type can bitrate 1000000 && sudo ip link set can0 up
   開啟時會自動掃描介面上的 node 1–32（只讀取），找到就連線。沒找到時，狀態列會寫原因。

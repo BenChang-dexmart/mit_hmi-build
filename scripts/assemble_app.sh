@@ -13,7 +13,7 @@ cp "$win_src" "app/DexmartHMI-$ver-Windows.exe"
 cp "$lin_src" "app/DexmartHMI-$ver-Linux"  # an ELF: GNOME Files runs it on double-click, a .sh it does not
 chmod 755 "app/DexmartHMI-$ver-Linux"
 cp src/dexmart/data/driverlist/*.mdi2 src/dexmart/data/driverlist/*.ddi2 app/driverlist/
-cp scripts/99-dexmart-soulde.rules LICENSE packaging/README.txt app/
+cp scripts/99-dexmart-soulde.rules scripts/99-dexmart-gsusb-can.rules scripts/install-linux.sh LICENSE packaging/README.txt app/
 sed -i "s/@VERSION@/$ver/g" app/README.txt
-( cd app && sha256sum DexmartHMI-* driverlist/* 99-dexmart-soulde.rules > SHA256SUMS.txt && cat SHA256SUMS.txt )
+( cd app && sha256sum DexmartHMI-* driverlist/* 99-dexmart-*.rules > SHA256SUMS.txt && cat SHA256SUMS.txt )
 echo "app/ ready ($ver)"

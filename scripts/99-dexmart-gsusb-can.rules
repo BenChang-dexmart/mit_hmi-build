@@ -1,0 +1,5 @@
+# gs_usb CAN adapters (InnoMaker, candleLight) on Linux: bring every new canN up at 1 Mbps on plug-in, so a
+# replugged adapter works without sudo ip link. No restart-ms: with it the command failed on gs_usb (exit 2, 2026-11-05);
+# after BUS-OFF run ip link set canN down && up.
+# Install: sudo cp 99-dexmart-gsusb-can.rules /etc/udev/rules.d/ && sudo udevadm control --reload, then replug.
+ACTION=="add", SUBSYSTEM=="net", KERNEL=="can*", DRIVERS=="gs_usb", RUN+="/usr/bin/ip link set %k type can bitrate 1000000", RUN+="/usr/bin/ip link set %k up"

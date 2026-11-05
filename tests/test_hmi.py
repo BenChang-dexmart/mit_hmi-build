@@ -1458,3 +1458,29 @@ def test_export_diagnostics_bundle(app, tmp_path):
         assert any(n.startswith("logs/hmi-") for n in names) and "settings.json" in names
         info = z.read("info.txt").decode("utf-8")
     assert "Dexmart HMI" in info and "OMS2MD1V100b" in info and "node=6" in info
+
+
+def test_auto_connect_scans_and_connects_without_a_dialog(app):
+    app.settings["nodes"] = "40"  # saved node does not answer: the scan fills in what does (mock: every node)
+    app.auto_connect()
+    _until(app, lambda: app.motor is not None, 15.0)
+    assert app.settings["nodes"] == ",".join(map(str, range(1, 33)))
+    assert "OMS2MD1V100b" in app.conn_text.cget("text")
+
+
+def test_auto_connect_reason_names_the_down_interface_or_the_checklist():
+    from dexmart_hmi import detect
+    from dexmart_hmi.app import _no_node_reason
+
+    s = {"backend": "socketcan", "channel": "can0", "bitrate": 1_000_000}
+    down = _no_node_reason(s, [(detect.Channel("can0", "can0  (DOWN)", False), None)])
+    assert "sudo ip link set can0 type can bitrate 1000000" in down
+    assert "README" in _no_node_reason(s, [(detect.Channel("can0", "can0  (UP)", True), [])])
+
+
+def test_auto_connect_is_dropped_after_an_emergency_stop(app):
+    app.auto_connect()
+    app.emergency_stop()  # pressed while the scan runs: no connect afterwards
+    _until(app, lambda: not app._connecting, 15.0)
+    _pump(app, 0.5)
+    assert app.controller is None and app.settings["nodes"] == "6"

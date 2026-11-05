@@ -2,6 +2,15 @@
 every T("...") in the HMI has a row here."""
 
 TABLE: dict[str, tuple[str, str]] = {
+    # start-up auto connect
+    "自動偵測轉接器與 Node…": ("自动侦测转接器与 Node…", "Detecting adapter and nodes…"),
+    "自動連線失敗：{e}": ("自动连线失败：{e}", "Auto connect failed: {e}"),
+    "自動連線已取消。": ("自动连线已取消。", "Auto connect cancelled."),
+    "找不到轉接器。": ("找不到转接器。", "No adapter found."),
+    "轉接器正常，但沒有 node 回應：檢查馬達電源、CAN 線、終端電阻與通道（README「連不上時」），再到 ⚙ 按「偵測通道與 Node」。": (
+        "转接器正常，但没有 node 回应：检查马达电源、CAN 线、终端电阻与通道（README「连不上时」），再到 ⚙ 按「侦测通道与 Node」。",
+        "Adapter OK but no node answers: check motor power, CAN cable, termination and channel (README), then scan again in ⚙.",
+    ),
     # multi-motor
     "已按緊急停止，Node {n} 的 Net IO 沒有送出。": (
         "已按紧急停止，Node {n} 的 Net IO 没有送出。",

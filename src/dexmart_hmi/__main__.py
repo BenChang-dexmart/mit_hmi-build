@@ -68,7 +68,8 @@ def main(argv=None) -> int:
     settings = merge_settings(defaults, saved, args)
     if args["lang"]:
         theme.save_settings({**saved, "lang": args["lang"]})
-    App(settings).mainloop()
+    # start-up scan and connect, unless the command line names the bus (scripts and explicit setups)
+    App(settings, auto_connect=args["channel"] is None and args["nodes"] is None).mainloop()
     return 0
 
 

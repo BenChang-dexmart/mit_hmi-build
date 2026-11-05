@@ -377,8 +377,9 @@ def _open_tty(port: str, baud: int) -> int:
         if exc.errno == errno.EACCES:  # tty is root:dialout 660 without the udev rule
             raise PermissionError(
                 exc.errno,
-                f"{port}: permission denied. Install the udev rule once (sudo cp 99-dexmart-soulde.rules "
-                "/etc/udev/rules.d/ && sudo udevadm control --reload && sudo udevadm trigger), or add the "
+                f"{port}: permission denied. Run once from the HMI folder: bash install-linux.sh (installs the "
+                "udev rule; or sudo cp 99-dexmart-soulde.rules /etc/udev/rules.d/ && sudo udevadm control --reload "
+                "&& sudo udevadm trigger), or add the "
                 "user to dialout (sudo usermod -aG dialout $USER, then log in again)",
             ) from exc
         raise

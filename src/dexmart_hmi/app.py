@@ -178,6 +178,24 @@ def pick_detected(rows, current: str, backend: str):
     return next(((c, n) for c, n in with_nodes if selected(c)), None) or next(iter(with_nodes), None)
 
 
+def _no_node_reason(s: dict, rows) -> str:
+    """Status-bar text when the start-up scan found no node: the first concrete cause, else the checklist."""
+    if not rows:
+        return channel_choices(s["backend"], str(s["channel"]), int(s["bitrate"]))[2] or T("找不到轉接器。")
+    for c, nodes in rows:
+        if nodes is None:
+            return (
+                T("{c} 未啟用，請在終端機執行：", c=c.channel)
+                + " "
+                + detect.down_hint(c.channel, int(s["bitrate"]))
+            )
+        if isinstance(nodes, str):
+            return f"{c.channel}：{nodes}"
+    return T(
+        "轉接器正常，但沒有 node 回應：檢查馬達電源、CAN 線、終端電阻與通道（README「連不上時」），再到 ⚙ 按「偵測通道與 Node」。"
+    )
+
+
 SCAN_NODES = list(range(1, 33))  # 09-19 (node id) Max 32
 
 
@@ -377,7 +395,7 @@ class AdvancedDialog(tk.Toplevel):
 
 
 class App(tk.Tk):
-    def __init__(self, settings: dict):
+    def __init__(self, settings: dict, auto_connect: bool = False):
         super().__init__()
         self.settings = dict(settings)  # __main__ merged the saved connection under the command line
         set_lang(theme.load_settings().get("lang", "zh_TW"))
@@ -410,6 +428,8 @@ class App(tk.Tk):
         self._build()
         self.bind_all("<Escape>", lambda _e: self.emergency_stop(), add="+")
         self.protocol("WM_DELETE_WINDOW", self._quit)
+        if auto_connect:
+            self.after(300, self.auto_connect)
 
     def save(self):
         theme.save_settings({"lang": lang(), "connection": self.settings})
@@ -654,13 +674,14 @@ class App(tk.Tk):
             self.settings.update(dialog.result)
             self.save()
 
-    def connect(self):
+    def connect(self, **extra):
+        """extra overrides settings for this connect only (auto_connect passes auto_preop=False)."""
         if self.controller is not None or self._connecting:
             return
         self._connecting = True
         self._update_buttons()
         self.note(T("連線中…"), theme.MUTED)
-        s = dict(self.settings)
+        s = {**self.settings, **extra}
 
         def open_bus():
             from dexmart.errors import SdoTimeoutError
@@ -726,6 +747,42 @@ class App(tk.Tk):
                 page.on_connected(self.motor)
 
         self.worker.submit(open_bus, done, done)
+
+    def auto_connect(self):
+        """Start-up: scan every channel of the saved interface (SDO reads of 1001h only, nodes 1-32) and connect
+        to the first one with nodes, so plugging in the adapter and opening the HMI is enough. Nothing found:
+        the status bar says why; no dialog."""
+        if self.controller is not None or self._connecting:
+            return
+        self._connecting = True
+        self._update_buttons()
+        self.note(T("自動偵測轉接器與 Node…"), theme.MUTED)
+        s = dict(self.settings)
+        stop_gen = self.stop_gen
+
+        def done(rows):
+            self._connecting = False
+            self._update_buttons()
+            if (
+                self.settings != s or self.stop_gen != stop_gen
+            ):  # ⚙ changed the settings or ■ was pressed meanwhile
+                self.note(T("自動連線已取消。"), theme.MUTED)
+                return
+            if isinstance(rows, BaseException):
+                log.info("scan", backend=s["backend"], error=f"{type(rows).__name__}: {rows}")
+                self.note(T("自動連線失敗：{e}", e=f"{type(rows).__name__}: {rows}"), theme.DANGER)
+                return
+            for c, nodes in rows:
+                log.info("scan", backend=s["backend"], channel=c.channel, up=c.up, nodes=nodes)
+            best = pick_detected(rows, str(s["channel"]), s["backend"])
+            if best is None:
+                self.note(_no_node_reason(s, rows), theme.DANGER)
+                return
+            self.settings.update(channel=best[0].channel, nodes=",".join(map(str, best[1])))
+            self.save()
+            self.connect(auto_preop=False)  # start-up sends no NMT: only the operator's ✔ may (soulde_serial)
+
+        self.worker.submit(lambda: detect_nodes(s), done, done)
 
     def _show_connection(self):
         s, m = self.connected_with, self.motor

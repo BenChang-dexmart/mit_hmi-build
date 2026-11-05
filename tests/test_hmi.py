@@ -1484,3 +1484,12 @@ def test_auto_connect_is_dropped_after_an_emergency_stop(app):
     _until(app, lambda: not app._connecting, 15.0)
     _pump(app, 0.5)
     assert app.controller is None and app.settings["nodes"] == "6"
+
+
+def test_connect_dialog_offers_only_this_os_interfaces(monkeypatch):
+    from dexmart_hmi import app as hmi_app
+
+    monkeypatch.setattr(hmi_app.sys, "platform", "linux")
+    assert hmi_app.user_backends() == ["socketcan", "soulde_serial"]
+    monkeypatch.setattr(hmi_app.sys, "platform", "win32")
+    assert hmi_app.user_backends() == ["gs_usb", "soulde_serial"]

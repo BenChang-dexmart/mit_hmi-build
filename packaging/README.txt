@@ -60,7 +60,7 @@ Dexmart 關節模組（PJI57／PJI78／PJI106）的參數、監視、診斷與 M
   7. 還是不行：用 幫助 → 匯出診斷包…，附上 zip 回報。
 
 試用與設定
-  不接硬體：加參數 --backend mock。全部參數：--help。
+  全部命令列參數：--help。
   設定檔：Windows %APPDATA%\dexmart_hmi\settings.json，Linux ~/.config/dexmart_hmi/settings.json。出問題可刪掉。
   資訊視窗（驅動器資料）列出型號來源、參數檔來源、外部資料夾路徑與讀取失敗原因。
   日誌：Linux ~/.config/dexmart_hmi/logs/、Windows %APPDATA%\dexmart_hmi\logs\，每天一檔，保留 14 天。

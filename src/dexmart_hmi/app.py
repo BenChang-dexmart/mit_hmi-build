@@ -196,6 +196,12 @@ def _no_node_reason(s: dict, rows) -> str:
     )
 
 
+def user_backends() -> list[str]:
+    """Interfaces offered in 連線設定: what works on this OS. mock stays a command-line option (--backend mock)
+    for tests and demos; socketcan is Linux only, gs_usb is offered on Windows (on Linux it detaches can0)."""
+    return ["gs_usb" if sys.platform == "win32" else "socketcan", "soulde_serial"]
+
+
 SCAN_NODES = list(range(1, 33))  # 09-19 (node id) Max 32
 
 
@@ -232,7 +238,7 @@ class ConnectDialog(tk.Toplevel):
                 T("介面"),
                 ttk.Combobox(
                     port,
-                    values=["socketcan", "gs_usb", "soulde_serial", "mock"],
+                    values=user_backends(),
                     state="readonly",
                     textvariable=self.vars["backend"],
                     width=14,

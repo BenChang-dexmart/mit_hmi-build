@@ -2,6 +2,10 @@
 
 ## 未發布
 
+## 1.2.1 — 2026-11-05
+
+- 連線設定的「介面」只列出這台電腦能用的：Linux 為 socketcan、soulde_serial，Windows 為 gs_usb、soulde_serial。mock 從清單移除（仍可用命令列 `--backend mock` 測試）。
+
 ## 1.2.0 — 2026-11-05
 
 - 安裝檔：Windows `DexmartHMI-1.2.0-Windows-Setup.exe`（安裝到 Program Files、開始選單與桌面捷徑、解除安裝；一起安裝 gs_usb 轉接器 InnoMaker／candleLight `1D50:606F` 的 WinUSB 驅動，不用 Zadig）；Linux `dexmart-hmi_1.2.0_amd64.deb`（`/opt/dexmart-hmi`、應用程式選單、udev 規則安裝後馬上生效、建議安裝中文字型）。由自動建置產生，並在建置機上靜默安裝測試；建置機沒有接轉接器，驅動實際綁定要在公司電腦上確認。

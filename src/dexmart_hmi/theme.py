@@ -142,6 +142,12 @@ def apply(root, lang: str) -> dict:
     return {"mono": mono, "family": family}
 
 
+def em(n: float) -> int:
+    """Width of n CJK characters of the default font, in pixels. Wrap widths use it so lines break at the
+    same text whatever the font size or screen scaling (a fixed pixel width breaks early when the font grows)."""
+    return round(n * tkfont.nametofont("TkDefaultFont").measure("字"))
+
+
 def modal(win, master):
     """transient + grab once the window is mapped (grab_set on an unmapped window raises 'not viewable')."""
     win.transient(master)

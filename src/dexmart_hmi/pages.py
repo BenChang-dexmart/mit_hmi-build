@@ -219,7 +219,7 @@ class CalcDialog(tk.Toplevel):
             ttk.Label(
                 outer,
                 text="  ".join(f"{k} = {v}" for k, v in entry.enum.items()),
-                wraplength=460,
+                wraplength=theme.em(35),
                 style="Muted.TLabel",
             ).grid(row=1, column=0, columnspan=2, pady=(10, 0), sticky="w")
         self.bind("<Return>", lambda _e: self._ok())
@@ -589,7 +589,7 @@ class FileWindow(tk.Toplevel):
         body.pack(fill="both", expand=True)
         side = ttk.Frame(body, padding=(10, 0, 0, 0))
         side.pack(side="right", fill="y")
-        ttk.Label(side, text=T("雙擊一列：只寫入該參數"), style="Muted.TLabel", wraplength=150).pack(
+        ttk.Label(side, text=T("雙擊一列：只寫入該參數"), style="Muted.TLabel", wraplength=theme.em(12)).pack(
             anchor="w"
         )
         ttk.Button(side, text=T("寫入驅動器"), command=self.write_all).pack(side="bottom", fill="x", pady=4)
@@ -780,7 +780,7 @@ class MonitorPage(Page):
         logger.pack(side="bottom", fill="x", pady=(0, 4))
         self.log_btn = ttk.Button(logger, text=T("開始"), command=self.toggle_logger)
         self.log_btn.pack(ipady=8, fill="x")
-        self.log_info = ttk.Label(logger, text="", style="Muted.TLabel", wraplength=170)
+        self.log_info = ttk.Label(logger, text="", style="Muted.TLabel", wraplength=theme.em(13))
         self.log_info.pack(anchor="w", pady=(6, 0))
         self.tree = theme.table(
             self,
@@ -1381,7 +1381,7 @@ class Cia402Page(ToolPage):
                 gear=GEAR_RATIO,
             ),
             style="Muted.TLabel",
-            wraplength=240,
+            wraplength=theme.em(18),
         ).grid(row=2 * len(rows), column=0, sticky="w")
 
         center = ttk.Frame(body, padding=(12, 0))
@@ -1408,7 +1408,7 @@ class Cia402Page(ToolPage):
                 + T(record)
                 + "\n"
                 + T("開放條件：新版 driverlist 與操作員實機驗收。"),
-                wraplength=480,
+                wraplength=theme.em(37),
                 justify="left",
             ).pack(anchor="w", pady=(12, 0))
             return panel
@@ -1448,7 +1448,7 @@ class Cia402Page(ToolPage):
                 "N 1～50000（預設 500）；vmax 1～10000 inc/s（預設 1000）；加減速 1～20000 inc/s²（預設 2000）。超出範圍會拒絕，不會自動截斷。Halt 後驅動器仍是 operation enabled：要先按 Disable Voltage，才能再 Enable。"
             ),
             style="Muted.TLabel",
-            wraplength=480,
+            wraplength=theme.em(37),
             justify="left",
         ).pack(anchor="w", pady=(10, 0))
         return panel
@@ -1942,6 +1942,7 @@ class ToolWindow(tk.Toplevel):
         super().__init__(app)
         self.title(title)
         self.geometry(geometry)
+        self._size: tuple[int, int] | None = tuple(int(v) for v in geometry.split("x"))
         self.configure(background=theme.BG)
         self.page = page_cls(self, app)
         self.page.pack(fill="both", expand=True)
@@ -1949,6 +1950,12 @@ class ToolWindow(tk.Toplevel):
         self.withdraw()
 
     def show(self):
+        if self._size:  # first show: grow to the content (larger fonts or scaling), never past the screen
+            self.update_idletasks()
+            w = min(max(self._size[0], self.winfo_reqwidth()), self.winfo_screenwidth())
+            h = min(max(self._size[1], self.winfo_reqheight()), self.winfo_screenheight() - 60)
+            self.geometry(f"{w}x{h}")
+            self._size = None
         self.deiconify()
         self.lift()
 
@@ -2111,7 +2118,9 @@ class MitPage(ToolPage):
             "只能 Reset Drive）；速度上限約 1.75 rad/s；回饋力矩約有 +0.3 Nm 偏移。"
             "看門狗 0.1 s：Enable 後自動連續送出；按停止連續送出，驅動器 0.1 s 後會被送 FD。"
         )
-        ttk.Label(self, text=note, wraplength=880, foreground=theme.WARN).pack(anchor="w", pady=(10, 0))
+        ttk.Label(self, text=note, wraplength=theme.em(68), foreground=theme.WARN).pack(
+            anchor="w", pady=(10, 0)
+        )
         self.streamer: MitStreamer | None = None
         self._enabling = False
         self.visible = False  # set by MitWindow; the check runs only while shown
@@ -2394,11 +2403,11 @@ class NetIoPage(ToolPage):
             self,
             text=T("勾選要開啟的功能，按「送出訊號」。紅字功能會讓馬達運轉；黃色＝尚未送出。"),
             style="Muted.TLabel",
-            wraplength=480,
+            wraplength=theme.em(37),
         ).pack(anchor="w", pady=(2, 8))
         self.box = ttk.Frame(self)
         self.box.pack(fill="both", expand=True)
-        self.note = ttk.Label(self, text="", style="Muted.TLabel", wraplength=480)
+        self.note = ttk.Label(self, text="", style="Muted.TLabel", wraplength=theme.em(37))
         self.note.pack(anchor="w", pady=(6, 0))
         bar = ttk.Frame(self)
         bar.pack(fill="x", pady=(10, 0))

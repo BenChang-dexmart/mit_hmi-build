@@ -286,7 +286,7 @@ class ConnectDialog(tk.Toplevel):
             counts[frame] = r + 1
             ttk.Label(frame, text=label, width=14).grid(row=r, column=0, sticky="w", pady=3)
             widget.grid(row=r, column=1, sticky="w", pady=3)
-        self.note = ttk.Label(port, style="Muted.TLabel", wraplength=320, justify="left")
+        self.note = ttk.Label(port, style="Muted.TLabel", wraplength=theme.em(25), justify="left")
         self.note.grid(row=counts[port], column=0, columnspan=2, sticky="w", pady=(4, 0))
         self._refresh_channels()
         self.vars["backend"].trace_add("write", lambda *_: self._refresh_channels())

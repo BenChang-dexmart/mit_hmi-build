@@ -1750,3 +1750,23 @@ def test_file_window_offline_names_rows_from_the_offline_file(app):
     pid = next(p for p in sorted(catalog) if win.tree.exists(p))
     assert win.tree.item(pid, "values")[2] == catalog[pid].name
     win.destroy()
+
+
+def test_wrap_width_follows_the_font_and_tool_windows_grow_to_their_content(app):
+    from tkinter import font as tkfont
+
+    from dexmart_hmi import theme
+
+    f = tkfont.nametofont("TkDefaultFont")
+    size = f.cget("size")
+    small = theme.em(10)
+    try:
+        f.configure(size=size * 2)
+        assert theme.em(10) > small * 1.5
+        app.open_cia402()  # with the doubled font the content is wider than the 1100 px default
+        _pump(app, 0.2)
+        width = int(app.cia402.geometry().split("x")[0])
+        assert width > 1100  # grown past the default to the content at show time
+    finally:
+        f.configure(size=size)
+        app.cia402._close()

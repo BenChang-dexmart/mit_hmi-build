@@ -142,6 +142,7 @@ class Motor:
         self.node = node
         self.model = model
         self.enable_attempted = False
+        self._name_warned = False  # the unlisted device name warning is logged once
         self._session = session
         self._params = params
         self._sdo = SdoClient(session.sdo_exchange, node, session.node_lock(node), send=session.sdo_send)
@@ -219,21 +220,27 @@ class Motor:
     def _require_control(self) -> None:
         """Gate for every path that can make the motor produce force: MIT prepare(), Multi-Drive and CiA 402
         prepare(), Net IO X. Allowed when the firmware is verified, or (user decision 2026-10-19) when the
-        DRIVERLIST file has its .ddi2 and 1008h names this model, so the tau cap is the right model's."""
-        if self.verified:
-            return
+        DRIVERLIST file has its .ddi2. The 1008h device name does not gate (user decision 2026-11-09: test
+        drives carry names like "test"); the tau cap is then the model the caller gave, so a wrong model gives
+        a wrong cap. A name that no model lists is logged once per motor."""
         ident = self.identity
-        if ident.device_name not in self.model.device_names:
-            raise SafetyError(
-                f"node {self.node}: device {ident.device_name!r} is not listed for {self.model.name} "
-                f"{list(self.model.device_names)} and firmware {ident.firmware_version!r} is not in "
-                "verified_firmware; control needs the device name in models.json device_names"
-            )
-        driver = self.driver
-        if driver is None or not driver.has_ddi2:
-            raise SafetyError(
-                f"node {self.node}: firmware {ident.firmware_version!r} is not in {self.model.name} "
-                "verified_firmware and has no DRIVERLIST file with a .ddi2; control is refused"
+        if ident.firmware_version not in self.model.verified_firmware:
+            driver = self.driver
+            if driver is None or not driver.has_ddi2:
+                raise SafetyError(
+                    f"node {self.node}: firmware {ident.firmware_version!r} is not in {self.model.name} "
+                    "verified_firmware and has no DRIVERLIST file with a .ddi2; control is refused"
+                )
+        if ident.device_name not in self.model.device_names and not self._name_warned:
+            self._name_warned = True
+            log.warning(
+                "node %d: device name %r is not listed for %s %s; control uses %s limits (peak torque %s Nm)",
+                self.node,
+                ident.device_name,
+                self.model.name,
+                list(self.model.device_names),
+                self.model.name,
+                self.model.peak_torque_nm,
             )
 
     @property

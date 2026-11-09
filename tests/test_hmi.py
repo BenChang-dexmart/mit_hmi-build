@@ -390,7 +390,7 @@ def test_net_io_follows_the_axis_switch_and_names_the_node(multi, monkeypatch):
     _until(multi, lambda: page._read_node == 7)
     assert not page.x_vars[3].get()  # node 7's word, not node 6's
     asked = []
-    monkeypatch.setattr(multi, "confirm", lambda title, text: asked.append(text) or False)
+    monkeypatch.setattr(multi, "confirm", lambda title, text, motor=None: asked.append(text) or False)
     page.write()
     assert asked and "Node 7" in asked[0]
 
@@ -528,7 +528,7 @@ def test_net_io_marks_unwritten_changes_and_all_off_clears_x(multi, monkeypatch)
     page.x_vars[1].set(True)
     assert page.pending_bits() == {1}
     asked = []
-    monkeypatch.setattr(multi, "confirm", lambda title, text: asked.append(text) or True)
+    monkeypatch.setattr(multi, "confirm", lambda title, text, motor=None: asked.append(text) or True)
     page.all_off()
     _pump(multi, 1.0)
     assert drive.od[(0x3014, 0)] == 0 and "Node 6" in asked[0]
@@ -858,7 +858,7 @@ def test_saved_backend_that_no_longer_exists_falls_back_to_defaults(monkeypatch)
 def _recorder(app, monkeypatch):
     """Dialogs are recorded instead of shown; confirm answers rec.answer (yes by default)."""
     rec = SimpleNamespace(app=app, asked=[], errors=[], warnings=[], answer=True)
-    monkeypatch.setattr(app, "confirm", lambda title, text: rec.asked.append(text) or rec.answer)
+    monkeypatch.setattr(app, "confirm", lambda title, text, motor=None: rec.asked.append(text) or rec.answer)
     monkeypatch.setattr(
         "tkinter.messagebox.showerror", lambda title, text=None, **k: rec.errors.append(text or title)
     )
@@ -1358,15 +1358,26 @@ def test_unverified_firmware_with_ddi2_and_known_device_has_full_control(app, mo
     assert "不可控制" not in app.conn_text.cget("text") and app.motor.control_allowed
 
 
-def test_unknown_device_name_says_parameters_but_no_control(app, monkeypatch):
+def test_unknown_device_name_controls_with_the_settings_model_and_warns(app, monkeypatch):
+    # user decision 2026-11-09: the device name no longer gates control; the model (tau cap) comes from the
+    # connection settings, the status bar says so and every control confirm names the model and its peak torque
     from dexmart import MockDrive
     from dexmart_hmi import app as app_mod
 
     drive = MockDrive(6)
-    drive.strings[0x1008] = "01-XXXXX-N000RE"  # no model lists it
+    drive.strings[0x1008] = "test"  # no model lists it
     monkeypatch.setattr(app_mod, "_mock_drives", lambda nodes: [drive])
     _connect(app)
-    assert "不可控制" in app.conn_text.cget("text") and app.motor.catalog is not None
+    m = app.motor
+    assert m.control_allowed and m.model.name == "PJI106" and app.model_source[6] == "dialog"
+    assert "型號取自連線設定" in app.conn_text.cget("text")
+    asked = []
+    monkeypatch.setattr(app_mod.messagebox, "askyesno", lambda title, text, **k: asked.append(text) or False)
+    assert app.confirm("Enable", "go?", m) is False
+    assert "test" in asked[0] and "PJI106" in asked[0] and "60" in asked[0]
+    app.model_source[6] = "device_name"
+    app.confirm("Enable", "go?", m)
+    assert asked[1] == "go?"
 
 
 def test_connect_with_duplicate_external_file_still_connects(app, monkeypatch, tmp_path):

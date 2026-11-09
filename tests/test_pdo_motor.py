@@ -359,16 +359,15 @@ def test_rpdo_with_net_io_x_follows_the_control_gate(rig):
     same as write_net_io (user decision 2026-10-19)."""
     from dataclasses import replace
 
-    from dexmart.models import get_model
-
     controller, motor, drive = rig
     controller.nmt_pre_operational(6, confirm=True)
     motor.set_pdo_mapping("rpdo", 2, [pdo.MapEntry(0x3014, 0, 16)], confirm=True)
     controller.nmt_start(6, confirm=True)
-    motor.model = replace(motor.model, verified_firmware=())  # TEST106 lists no device name
-    with pytest.raises(SafetyError, match="device_names"):
+    motor.model = replace(motor.model, verified_firmware=())
+    motor._driver = replace(motor.driver, has_ddi2=False)  # not verified and no .ddi2: no control
+    with pytest.raises(SafetyError, match="ddi2"):
         motor.send_rpdo(2, [1], confirm=True)
     assert drive.rpdo_log == [] and drive.od[(0x3014, 0)] == 0
-    motor.model = replace(get_model("PJI106"), verified_firmware=())  # listed device name + bundled .ddi2
+    motor._driver = replace(motor.driver, has_ddi2=True)  # bundled .ddi2
     motor.send_rpdo(2, [1], confirm=True)
     assert drive.rpdo_log

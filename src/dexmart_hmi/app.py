@@ -698,8 +698,32 @@ class App(tk.Tk):
 
         self.worker.submit(fn, ok, error, keep=keep)
 
-    def confirm(self, title: str, text: str) -> bool:
-        return messagebox.askyesno(title, text, icon="warning")
+    def confirm(self, title: str, text: str, motor=None) -> bool:
+        """Yes/no warning. With a motor (control paths), a model taken from the connection settings instead of
+        1008h is named with its peak torque, and the answer is logged with the model."""
+        note = self.model_note(motor) if motor is not None else ""
+        answer = messagebox.askyesno(title, text + note, icon="warning")
+        if motor is not None:
+            log.info(
+                "confirm",
+                what=title,
+                node=motor.node,
+                model=motor.model.name,
+                source=self.model_source.get(motor.node, "dialog"),
+                answer=answer,
+            )
+        return answer
+
+    def model_note(self, m) -> str:
+        """ "" when 1008h named the model; else a warning that the tau cap follows the connection settings."""
+        if self.model_source.get(m.node) == "device_name":
+            return ""
+        return "\n\n" + T(
+            "注意：驅動名稱 {d} 不在型號清單，型號取自連線設定：{m}（峰值力矩 {t} Nm）。型號選錯時力矩上限會錯。",
+            d=m.identity.device_name,
+            m=m.model.name,
+            t=m.model.peak_torque_nm,
+        )
 
     # ------------------------------------------------------------------ connection
     def edit_settings(self):
@@ -826,6 +850,8 @@ class App(tk.Tk):
             mark = "   " + T("（無參數檔：只能原始讀取）")
         elif not m.control_allowed:
             mark = "   " + T("（可讀寫參數，不可控制）")
+        elif self.model_source.get(m.node) != "device_name":
+            mark = "   " + T("（型號取自連線設定）")
         else:
             mark = ""
         self.conn_text.configure(

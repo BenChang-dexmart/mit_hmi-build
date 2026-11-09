@@ -49,16 +49,34 @@ def test_unverified_firmware_with_ddi2_and_listed_device_can_control(bench):
     motor.write_net_io(0, confirm=True)
 
 
-def test_unlisted_device_name_can_write_but_not_control(bench):
-    # the tau cap comes from the model: a device name that names no model must not get control
+def test_unlisted_device_name_with_ddi2_can_control_and_caps_tau_by_the_given_model(bench, caplog):
+    # user decision 2026-11-09: the device name no longer gates control (test drives carry names like "test");
+    # the tau cap is the model the caller gave, and the unlisted name is logged once
     _, drive, _, session = bench
-    motor = Motor(session, 6, get_model("PJI78"), load_params())  # drive answers 01-OMS2C-N015RE
-    assert motor.driver.has_ddi2 and not motor.control_allowed
-    assert motor.write_raw("01-04", 4000, "ram") == 4000
+    motor = Motor(session, 6, get_model("PJI57"), load_params())  # drive answers 01-OMS2C-N015RE
+    assert motor.driver.has_ddi2 and motor.control_allowed
+    motor.prepare()  # MIT; Multi-Drive and CiA 402 share _require_control but need another 01-11
+    motor.write_net_io(0, confirm=True)
+    assert sum("not listed for PJI57" in r.getMessage() for r in caplog.records) == 1
+    with pytest.raises(SafetyError, match="PJI57 peak torque 14"):
+        motor.send_mit(0.0, 0.0, 0.0, 0.0, 15.0)
+    assert drive.mit_frames == []
+
+
+def test_unlisted_device_name_without_ddi2_or_verified_firmware_is_refused(bench, tmp_path, monkeypatch):
+    import dexmart.driverlist as driverlist
+
+    _, drive, _, session = bench
+    del drive.strings[0x1008]  # read as UNKNOWN: the same as an unlisted name
+    bundled = files("dexmart").joinpath("data", "driverlist", "OMS2MD1_V0100_Note_CH.mdi2")
+    (tmp_path / "OMS2MD1_V0100.mdi2").write_text(bundled.read_text(encoding="utf-8-sig"), encoding="utf-8")
+    monkeypatch.setattr(driverlist, "EXTERNAL_DIR", tmp_path)
+    motor = Motor(session, 6, get_model("PJI57"), load_params())
+    assert motor.identity.device_name == "UNKNOWN" and not motor.control_allowed
     for call in (motor.prepare, lambda: motor.multidrive().prepare(), lambda: motor.cia402().prepare()):
-        with pytest.raises(SafetyError, match="device_names"):
+        with pytest.raises(SafetyError, match="ddi2"):
             call()
-    with pytest.raises(SafetyError, match="device_names"):
+    with pytest.raises(SafetyError, match="ddi2"):
         motor.write_net_io(0, confirm=True)
     assert drive.od[(0x3014, 0)] == 0
 
@@ -130,11 +148,10 @@ def test_mdi2_only_driver_refuses_monitor(bench, verified_model, tmp_path, monke
         motor.prepare()  # no .ddi2: parameters only
 
 
-def test_device_name_mismatch_is_refused(bench, verified_model):
+def test_device_name_mismatch_with_verified_firmware_can_control(bench, verified_model):
     _, _, _, session = bench
     model = replace(verified_model, device_names=("01-OMS1C-N010RE",))
-    with pytest.raises(SafetyError, match="device"):
-        Motor(session, 6, model, load_params()).prepare()
+    Motor(session, 6, model, load_params()).prepare()
 
 
 def test_read_param_and_raw(bench):

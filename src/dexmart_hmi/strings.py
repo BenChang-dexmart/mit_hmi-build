@@ -530,4 +530,10 @@ TABLE: dict[str, tuple[str, str]] = {
         "数值与 Ram 显示「？」；默认、最大、最小来自参数文件",
         "Value and Ram show ?; default, max and min come from the file",
     ),
+    "注意：驅動名稱 {d} 不在型號清單，型號取自連線設定：{m}（峰值力矩 {t} Nm）。型號選錯時力矩上限會錯。": (
+        "注意：驱动名称 {d} 不在型号清单，型号取自连接设置：{m}（峰值力矩 {t} Nm）。型号选错时力矩上限会错。",
+        "Note: device name {d} is not in the model list; the model comes from the connection settings: {m} "
+        "(peak torque {t} Nm). A wrong model gives a wrong torque limit.",
+    ),
+    "（型號取自連線設定）": ("（型号取自连接设置）", "(model from connection settings)"),
 }

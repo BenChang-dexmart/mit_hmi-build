@@ -7,7 +7,7 @@ Dexmart 關節模組（PJI106、PJI78、PJI57 CAN 版）的控制軟體，公司
 - **dexmart SDK**：純 Python（只用標準函式庫），OMX MIT 控制與 CANopen（SDO 參數、PDO、NMT、EMCY、Multi-Drive、CiA 402），多顆馬達共用一條匯流排。
 - **Dexmart HMI**：tkinter 視窗程式，功能對照 A_HMI（參數、監視、診斷、參數檔），另加 MIT 控制、CiA 402 控制、Net IO、多軸總覽。
 
-驗證狀態：PJI106（韌體 `OMS2MD1V100b 2026070210T11`）的控制在實機驗證過。**PJI78（`01-OMS1C-N010RE`，韌體 `OMS1MD1V101b`）依 2026-10-19 規則可寫入與控制（Enable 會讓馬達出力）**：操作員實機跑過 RAM／EEP 參數寫入、單顆 MIT enable／位置步階／disable、CiA 402 homing（method 37）與 PP 移動／halt／quick stop（2026-10-19，無負載）；Multi-Drive、Net IO、有負載、多顆同時未驗證。PJI57 的 device name 未知，只能讀寫參數。Windows exe 只確認過 gs_usb 連線與讀取（2026-10-07，人工觀察）。各項目的實機／mock／未驗證狀態見 [CHANGELOG.md](../CHANGELOG.md) 與 [docs/ACCEPTANCE.md](ACCEPTANCE.md)。
+驗證狀態：PJI106（韌體 `OMS2MD1V100b 2026070210T11`）的控制在實機驗證過。**PJI78（`01-OMS1C-N010RE`，韌體 `OMS1MD1V101b`）依 2026-10-19 規則可寫入與控制（Enable 會讓馬達出力）**：操作員實機跑過 RAM／EEP 參數寫入、單顆 MIT enable／位置步階／disable、CiA 402 homing（method 37）與 PP 移動／halt／quick stop（2026-10-19，無負載）；Multi-Drive、Net IO、有負載、多顆同時未驗證。PJI57 的 device name 未知：有 `.mdi2`＋`.ddi2` 時可控制，型號要在連線設定選 PJI57（未實機驗證）。Windows exe 只確認過 gs_usb 連線與讀取（2026-10-07，人工觀察）。各項目的實機／mock／未驗證狀態見 [CHANGELOG.md](../CHANGELOG.md) 與 [docs/ACCEPTANCE.md](ACCEPTANCE.md)。
 
 ## 安裝與啟動
 
@@ -88,7 +88,7 @@ with Controller.socketcan("can0") as bus:
 
 `enable()` 之後，超過 0.1 秒沒有呼叫 `send_mit`，SDK 會自動送 FD（Exit Motor Mode）；送失敗會重試到送出為止。之後 `send_mit` 會被拒絕，直到再呼叫 `enable()`，或 `disable()` 成功送出 FD（`disable()` 送失敗時看門狗保持 arm）。`send_mit` 送失敗不算餵狗。寫參數、`prepare()`、`read_pdo()` 期間 `send_mit` 會等待，SDO 逾時可能觸發看門狗：控制迴圈執行時不要在其他執行緒做這些事。控制迴圈較慢時用 `add_motor(node, model, watchdog=0.5)` 調整，或 `watchdog=None` 關閉；之後用 `set_watchdog(0.1)` 再打開時，若馬達已 enable 或送過 MIT，會立即開始計時。驅動器自己的通訊逾時預設關閉，而且會被 SDO 流量重置（見下文），所以不要只靠它。
 
-控制（MIT、Multi-Drive、CiA 402、Net IO X）的條件：同一型號的 `.mdi2` 與 `.ddi2`（檔頭 Model／FW／Version 相同）都在、且 1008h device name 列在該型號的 `device_names`，或韌體在 `verified_firmware`。只有 `.mdi2`、`.ddi2` 不是同一型號、或 device name 對不到型號時，只能讀寫參數；沒有 `.mdi2` 時只能原始讀取（2026-10-19 使用者決定）。實機步驟見 [docs/ACCEPTANCE.md](ACCEPTANCE.md)。
+控制（MIT、Multi-Drive、CiA 402、Net IO X）的條件：同一型號的 `.mdi2` 與 `.ddi2`（檔頭 Model／FW／Version 相同）都在，或韌體在 `verified_firmware`。只有 `.mdi2`、或 `.ddi2` 不是同一型號時，只能讀寫參數；沒有 `.mdi2` 時只能原始讀取（2026-10-19 使用者決定）。1008h device name 不再限制控制（2026-11-09 使用者決定：測試用馬達常燒「test」等名稱）：名稱列在某型號的 `device_names` 時用該型號，否則用連線設定選的型號；力矩上限跟著這個型號，選錯時上限會錯（例如 PJI57 當成 PJI106，上限 60 Nm 而不是 14 Nm）。HMI 狀態列這時標「型號取自連線設定」，MIT Enable、CiA 402 Enable、Net IO 送出的確認框會寫出型號與峰值力矩，回答記入日誌；SDK 對每顆馬達記一次警告。實機步驟見 [docs/ACCEPTANCE.md](ACCEPTANCE.md)。
 
 ### 多馬達（同一條匯流排，mock 驗證）
 

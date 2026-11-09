@@ -1657,6 +1657,7 @@ class Cia402Page(ToolPage):
                 v=vmax,
                 a=acc,
             ),
+            m,
         ):
             return
         gen = self.app.stop_gen
@@ -2222,6 +2223,7 @@ class MitPage(ToolPage):
                 kd=self.vars["kd"].get(),
                 tau=self.vars["tau"].get(),
             ),
+            m,
         ):
             return
         self.stop_stream()
@@ -2560,6 +2562,7 @@ class NetIoPage(ToolPage):
             T("寫入 Net IO X"),
             T("Node {n}：送出訊號？\n開啟：{on}", n=m.node, on=", ".join(on) or T("無"))
             + ("\n\n" + T("會讓馬達運轉：{f}", f=", ".join(moving)) if moving else ""),
+            m,
         ):
             return
         self._send(m, x)

@@ -270,7 +270,7 @@ def test_every_interface_string_has_simplified_and_english():
 
     src = Path(__file__).resolve().parents[1] / "src" / "dexmart_hmi"
     missing = []
-    for path in (src / "app.py", src / "pages.py"):
+    for path in (src / "app.py", src / "pages.py", src / "copy_params.py"):
         for m in re.finditer(r'T\(\s*((?:"(?:[^"\\]|\\.)*"\s*)+)', path.read_text(encoding="utf-8")):
             text = "".join(ast.literal_eval(p) for p in re.findall(r'"(?:[^"\\]|\\.)*"', m.group(1)))
             if text not in TABLE:
@@ -1789,3 +1789,58 @@ def test_diagnosis_rows_without_a_parameter_explain_why_instead_of_opening_the_k
         assert words in shown[-1]
     _pump(app, 0.2)
     assert not [w for w in app.winfo_children() if isinstance(w, CalcDialog)]
+
+
+def test_copy_params_writes_eep_to_the_chosen_targets_with_backup_and_read_back(multi, monkeypatch, tmp_path):
+    import json
+
+    from dexmart_hmi import copy_params
+
+    drives = multi.controller.transport.drives
+    src, dst = drives[6], drives[7]
+    for pid, e in multi.controller.motors[6].catalog.items():  # the mock EEP starts at 0; make it a valid set
+        key = (int(pid[:2]), int(pid[3:]))
+        if key in src.eep and not e.raw_min <= src.eep[key] <= e.raw_max:
+            src.eep[key] = e.default
+    src.eep[(1, 4)] = 3500
+    src.eep[(9, 1)] = 5  # communication group: left out by default
+    before_comm = dst.eep[(9, 1)]
+    monkeypatch.setattr(copy_params, "backup_dir", lambda: tmp_path)
+    monkeypatch.setattr(copy_params.messagebox, "askyesno", lambda *a, **k: True)
+    dialog = copy_params.CopyDialog(multi)
+    assert list(dialog.targets) == [7]  # node 8 is offline, node 6 is the source
+    dialog.targets[7].set(True)
+    dialog.extra.insert(0, "01-07")
+    dialog.start()
+    _until(multi, lambda: not dialog.busy, 60.0)
+    text = dialog.result.get("1.0", "end")
+    assert "Node 7" in text and "讀回與來源相同" in text, text
+    assert dst.eep[(1, 4)] == 3500 and dst.eep[(9, 1)] == before_comm
+    backup = next(tmp_path.glob("eep-node7-*.json"))
+    assert json.loads(backup.read_text(encoding="utf-8"))["values"]["01-04"] != 3500
+    dialog.destroy()
+
+
+def test_copy_params_marks_and_confirms_another_model(multi, monkeypatch):
+    from dataclasses import replace
+
+    from dexmart_hmi import copy_params
+
+    m7 = multi.controller.motors[7]
+    m7.model = replace(m7.model, name="PJI78")
+    asked = []
+    monkeypatch.setattr(copy_params.messagebox, "askyesno", lambda t, text, **k: asked.append(text) or False)
+    dialog = copy_params.CopyDialog(multi)
+    assert dialog.mismatch[7] == "型號不同"
+    dialog.targets[7].set(True)
+    dialog.start()
+    assert "型號不同" in asked[0] and not dialog.busy  # refused at the confirm: nothing was written
+    dialog.destroy()
+
+
+def test_parse_excluded_rejects_a_bad_id():
+    from dexmart_hmi.copy_params import parse_excluded
+
+    assert parse_excluded("01-07, 05-02，06-01") == {"01-07", "05-02", "06-01"}
+    with pytest.raises(ValueError, match="1-7"):
+        parse_excluded("1-7")

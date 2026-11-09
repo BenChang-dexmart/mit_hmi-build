@@ -1,0 +1,250 @@
+"""Copy the EEP parameters of the current axis to other drives on the bus (golden-sample copy, HMI-CR-11).
+
+Per target: back up its EEP to JSON, write the source values with Motor.write_many (every check runs before
+the first frame, stops at the first failure), read EEP again and list what still differs. 09-19 (node id) is
+never copied; 09-xx and any ids the user lists can be left out. A target of another model or firmware is
+selectable but marked red and confirmed again. Parameter writes only: nothing here makes a motor move."""
+
+import re
+import tkinter as tk
+from datetime import datetime
+from tkinter import messagebox, ttk
+
+from dexmart.motor import NODE_ID_PARAM
+
+from . import log as hlog
+from . import theme
+from .i18n import T
+
+_PID = re.compile(r"^\d\d-\d\d$")
+
+
+def backup_dir():
+    return hlog.log_dir().parent / "backups"
+
+
+def parse_excluded(text: str) -> set[str]:
+    """'01-07, 05-02' -> {'01-07', '05-02'}; raises ValueError naming the bad item."""
+    out = set()
+    for item in re.split(r"[,\s，、]+", text.strip()):
+        if not item:
+            continue
+        if not _PID.match(item):
+            raise ValueError(T("不是參數編號（GG-II）：{v}", v=item))
+        out.add(item)
+    return out
+
+
+def mismatch(source, target) -> str:
+    """ "" when the target is the same model and firmware as the source, else why not."""
+    why = []
+    if target.model.name != source.model.name:
+        why.append(T("型號不同"))
+    if target.identity.firmware_version != source.identity.firmware_version:
+        why.append(T("韌體不同"))
+    return "、".join(why)
+
+
+def copy_values(snapshot, excluded: set[str], skip_comm: bool) -> dict[str, int]:
+    values = snapshot.writable_values()
+    return {
+        k: v
+        for k, v in values.items()
+        if k != NODE_ID_PARAM and k not in excluded and not (skip_comm and k.startswith("09-"))
+    }
+
+
+def copy_to(values: dict[str, int], target, stamp: str) -> dict:
+    """One target: backup, write, read back. Returns a report dict; raises nothing for a failed write."""
+    report = {
+        "node": target.node,
+        "backup": "",
+        "written": 0,
+        "unchanged": 0,
+        "not_run": 0,
+        "error": "",
+        "diff": [],
+    }
+    before = target.read_all("eep")
+    folder = backup_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"eep-node{target.node}-{stamp}.json"
+    before.save_json(path)
+    report["backup"] = str(path)
+    try:
+        results = target.write_many(values, "eep", confirm=True)
+    except Exception as exc:  # refused before the first frame (range, mask, gate): nothing was written
+        report["error"] = f"{type(exc).__name__}: {exc}"
+        return report
+    for r in results:
+        if r.status == "failed":
+            report["error"] = f"{r.id}: {r.error}"
+        elif r.status in report:
+            report[r.status] += 1
+    after = target.read_all("eep")
+    report["diff"] = [
+        (k, v, after.values.get(k)) for k, v in sorted(values.items()) if after.values.get(k) != v
+    ]
+    return report
+
+
+def report_text(rep: dict) -> str:
+    head = T(
+        "Node {n}：寫入 {w}、相同 {u}、未執行 {x}",
+        n=rep["node"],
+        w=rep["written"],
+        u=rep["unchanged"],
+        x=rep["not_run"],
+    )
+    lines = [head + ("　" + T("失敗：{e}", e=rep["error"]) if rep["error"] else "")]
+    if rep["diff"]:
+        lines.append(
+            "　"
+            + T("讀回仍不同 {k} 列：", k=len(rep["diff"]))
+            + ", ".join(f"{k} {v}→{b}" for k, v, b in rep["diff"][:12])
+            + (" …" if len(rep["diff"]) > 12 else "")
+        )
+    elif not rep["error"]:
+        lines.append("　" + T("讀回與來源相同"))
+    if rep["backup"]:
+        lines.append("　" + T("備份：{p}", p=rep["backup"]))
+    return "\n".join(lines)
+
+
+class CopyDialog(tk.Toplevel):
+    def __init__(self, app):
+        super().__init__(app)
+        self.app = app
+        self.source = app.motor
+        self.title(T("參數複製到多顆馬達"))
+        self.configure(background=theme.BG)
+        outer = ttk.Frame(self, padding=14)
+        outer.pack(fill="both", expand=True)
+        src = self.source
+        ttk.Label(
+            outer,
+            text=T(
+                "來源：Node {n}  {m}  {d}  {f}（讀取 EEP）",
+                n=src.node,
+                m=src.model.name,
+                d=src.identity.device_name,
+                f=src.identity.firmware_version,
+            ),
+            font=("TkHeadingFont",),
+        ).pack(anchor="w")
+        box = ttk.LabelFrame(outer, text=T("目標馬達（可多選）"), padding=8)
+        box.pack(fill="x", pady=(10, 0))
+        self.targets: dict[int, tk.BooleanVar] = {}
+        self.mismatch: dict[int, str] = {}
+        others = [n for n in sorted(app.controller.motors) if n != src.node and n in app.online]
+        if not others:
+            ttk.Label(box, text=T("匯流排上沒有其他在線的馬達。"), style="Muted.TLabel").pack(anchor="w")
+        for n in others:
+            m = app.controller.motors[n]
+            why = mismatch(src, m)
+            self.mismatch[n] = why
+            var = self.targets[n] = tk.BooleanVar(value=False)
+            row = ttk.Frame(box)
+            row.pack(fill="x", pady=1)
+            ttk.Checkbutton(row, variable=var).pack(side="left")
+            text = f"Node {n}   {m.model.name}   {m.identity.device_name}   {m.identity.firmware_version}"
+            tk.Label(
+                row,
+                text=text + (f"   ⚠ {why}" if why else ""),
+                bg=theme.BG,
+                fg=theme.DANGER if why else "#1f2328",
+                anchor="w",
+            ).pack(side="left", fill="x")
+        ex = ttk.LabelFrame(outer, text=T("不複製"), padding=8)
+        ex.pack(fill="x", pady=(10, 0))
+        ttk.Label(ex, text=T("09-19 Node ID：一律不複製")).pack(anchor="w")
+        self.skip_comm = tk.BooleanVar(value=True)
+        ttk.Checkbutton(ex, text=T("通訊設定 09-xx"), variable=self.skip_comm).pack(anchor="w")
+        row = ttk.Frame(ex)
+        row.pack(fill="x", pady=(4, 0))
+        ttk.Label(row, text=T("其他參數（逗號分隔，例如 01-07, 05-02）：")).pack(side="left")
+        self.extra = ttk.Entry(row, width=30)
+        self.extra.pack(side="left", fill="x", expand=True, padx=(6, 0))
+        ttk.Label(
+            outer,
+            text=T(
+                "寫入目標的 EEP，每顆先備份成 JSON。寫入後重新讀取並列出與來源不同的列。驅動器重新上電後才生效。"
+            ),
+            style="Muted.TLabel",
+            wraplength=theme.em(56),
+            justify="left",
+        ).pack(anchor="w", pady=(10, 0))
+        self.result = tk.Text(outer, height=10, width=90, wrap="word", relief="flat")
+        self.result.pack(fill="both", expand=True, pady=(8, 0))
+        self.result.configure(state="disabled")
+        buttons = ttk.Frame(outer)
+        buttons.pack(fill="x", pady=(10, 0))
+        self.go_btn = ttk.Button(buttons, text=T("開始複製"), style="Accent.TButton", command=self.start)
+        self.go_btn.pack(side="right")
+        ttk.Button(buttons, text=T("關閉"), command=self.destroy).pack(side="right", padx=(0, 8))
+        self.busy = False
+
+    def _show(self, text: str):
+        self.result.configure(state="normal")
+        self.result.delete("1.0", "end")
+        self.result.insert("end", text)
+        self.result.configure(state="disabled")
+
+    def start(self):
+        if self.busy:
+            return
+        chosen = [n for n, v in self.targets.items() if v.get()]
+        if not chosen:
+            messagebox.showwarning(T("參數複製"), T("請勾選目標馬達。"), parent=self)
+            return
+        try:
+            excluded = parse_excluded(self.extra.get())
+        except ValueError as exc:
+            messagebox.showwarning(T("參數複製"), str(exc), parent=self)
+            return
+        text = T("把 Node {s} 的 EEP 參數寫入 Node {t}？", s=self.source.node, t=", ".join(map(str, chosen)))
+        odd = [f"Node {n}：{self.mismatch[n]}" for n in chosen if self.mismatch[n]]
+        if odd:
+            text += "\n\n" + T("注意，下列目標與來源不同：") + "\n" + "\n".join(odd)
+        if not messagebox.askyesno(T("參數複製"), text, icon="warning", parent=self):
+            return
+        hlog.info("copy params", source=self.source.node, targets=chosen, excluded=sorted(excluded), odd=odd)
+        source, motors, skip_comm = self.source, self.app.controller.motors, self.skip_comm.get()
+        gen = self.app.stop_gen
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        self.busy = True
+        self.go_btn.state(["disabled"])
+        self._show(T("進行中，請耐心等待…"))
+
+        def job():
+            snapshot = source.read_all("eep")
+            values = copy_values(snapshot, excluded, skip_comm)
+            reports = []
+            for n in chosen:
+                if self.app.stop_gen != gen:  # e-stop: no further target is written
+                    reports.append({"node": n, "stopped": True})
+                    continue
+                reports.append(copy_to(values, motors[n], stamp))
+            return reports
+
+        def done(reports):
+            self.busy = False
+            if not self.winfo_exists():
+                return
+            self.go_btn.state(["!disabled"])
+            if isinstance(reports, BaseException):
+                self._show(f"{type(reports).__name__}: {reports}")
+                return
+            lines = [
+                T("Node {n}：已按緊急停止，未寫入", n=r["node"]) if r.get("stopped") else report_text(r)
+                for r in reports
+            ]
+            self._show("\n\n".join(lines))
+            for r in reports:
+                hlog.info(
+                    "copy params result",
+                    **{k: v for k, v in r.items() if k != "diff"},
+                    diff=len(r.get("diff", [])),
+                )
+
+        self.app.worker.submit(job, done, done)

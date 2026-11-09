@@ -600,6 +600,7 @@ class App(tk.Tk):
                 ("MIT 控制", self.open_mit),
                 ("CiA 402 控制", self.open_cia402),
                 ("Net IO", self.open_netio),
+                ("參數複製到多顆馬達…", self.open_copy),
                 None,
                 ("清除歷史紀錄", lambda: self.pages["monitor"].clear_history()),
                 ("Reset Drive（NMT Reset Node）", self.reset_node),
@@ -697,6 +698,13 @@ class App(tk.Tk):
                 done(result)
 
         self.worker.submit(fn, ok, error, keep=keep)
+
+    def open_copy(self):
+        if self.require_motor() is None:
+            return
+        from .copy_params import CopyDialog
+
+        CopyDialog(self)
 
     def confirm(self, title: str, text: str, motor=None) -> bool:
         """Yes/no warning. With a motor (control paths), a model taken from the connection settings instead of

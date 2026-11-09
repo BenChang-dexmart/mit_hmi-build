@@ -54,8 +54,14 @@ def copy_values(snapshot, excluded: set[str], skip_comm: bool) -> dict[str, int]
     }
 
 
-def copy_to(values: dict[str, int], target, stamp: str) -> dict:
-    """One target: backup, write, read back. Returns a report dict; raises nothing for a failed write."""
+def offset_ids(catalog) -> list[str]:
+    """Rows whose parameter-file name says Offset (encoder, Hall, phase offsets): likely per-motor calibration
+    (UNKNOWN on hardware), so they are left out by default."""
+    return sorted(pid for pid, e in (catalog or {}).items() if "offset" in e.name.lower())
+
+
+def copy_to(values: dict[str, int], target, stamp: str, stop=None) -> dict:
+    """One target: backup, write, read back. Every failure goes into the report; nothing raises."""
     report = {
         "node": target.node,
         "backup": "",
@@ -65,14 +71,18 @@ def copy_to(values: dict[str, int], target, stamp: str) -> dict:
         "error": "",
         "diff": [],
     }
-    before = target.read_all("eep")
-    folder = backup_dir()
-    folder.mkdir(parents=True, exist_ok=True)
-    path = folder / f"eep-node{target.node}-{stamp}.json"
-    before.save_json(path)
+    try:
+        before = target.read_all("eep")
+        folder = backup_dir()
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / f"eep-node{target.node}-{stamp}.json"
+        before.save_json(path)
+    except Exception as exc:  # no backup: nothing is written to this target
+        report["error"] = T("備份失敗，未寫入：{e}", e=f"{type(exc).__name__}: {exc}")
+        return report
     report["backup"] = str(path)
     try:
-        results = target.write_many(values, "eep", confirm=True)
+        results = target.write_many(values, "eep", confirm=True, stop=stop)
     except Exception as exc:  # refused before the first frame (range, mask, gate): nothing was written
         report["error"] = f"{type(exc).__name__}: {exc}"
         return report
@@ -81,7 +91,13 @@ def copy_to(values: dict[str, int], target, stamp: str) -> dict:
             report["error"] = f"{r.id}: {r.error}"
         elif r.status in report:
             report[r.status] += 1
-    after = target.read_all("eep")
+    try:
+        after = target.read_all("eep")
+    except Exception as exc:
+        report["error"] = (report["error"] + "; " if report["error"] else "") + T(
+            "讀回失敗：{e}", e=f"{type(exc).__name__}: {exc}"
+        )
+        return report
     report["diff"] = [
         (k, v, after.values.get(k)) for k, v in sorted(values.items()) if after.values.get(k) != v
     ]
@@ -160,6 +176,14 @@ class CopyDialog(tk.Toplevel):
         ttk.Label(ex, text=T("09-19 Node ID：一律不複製")).pack(anchor="w")
         self.skip_comm = tk.BooleanVar(value=True)
         ttk.Checkbutton(ex, text=T("通訊設定 09-xx"), variable=self.skip_comm).pack(anchor="w")
+        self.offsets = offset_ids(src.catalog)
+        self.skip_offsets = tk.BooleanVar(value=bool(self.offsets))
+        ttk.Checkbutton(
+            ex,
+            text=T("偏移類（參數名含 Offset，可能是每顆的校正值）：{p}", p=", ".join(self.offsets) or "-"),
+            variable=self.skip_offsets,
+            state="normal" if self.offsets else "disabled",
+        ).pack(anchor="w")
         row = ttk.Frame(ex)
         row.pack(fill="x", pady=(4, 0))
         ttk.Label(row, text=T("其他參數（逗號分隔，例如 01-07, 05-02）：")).pack(side="left")
@@ -193,12 +217,19 @@ class CopyDialog(tk.Toplevel):
     def start(self):
         if self.busy:
             return
+        controller = self.app.controller
+        if controller is None or controller.motors.get(self.source.node) is not self.source:
+            messagebox.showwarning(T("參數複製"), T("連線已變更，請重新開啟此視窗。"), parent=self)
+            self.destroy()
+            return
         chosen = [n for n, v in self.targets.items() if v.get()]
         if not chosen:
             messagebox.showwarning(T("參數複製"), T("請勾選目標馬達。"), parent=self)
             return
         try:
-            excluded = parse_excluded(self.extra.get())
+            excluded = parse_excluded(self.extra.get()) | (
+                set(self.offsets) if self.skip_offsets.get() else set()
+            )
         except ValueError as exc:
             messagebox.showwarning(T("參數複製"), str(exc), parent=self)
             return
@@ -209,8 +240,9 @@ class CopyDialog(tk.Toplevel):
         if not messagebox.askyesno(T("參數複製"), text, icon="warning", parent=self):
             return
         hlog.info("copy params", source=self.source.node, targets=chosen, excluded=sorted(excluded), odd=odd)
-        source, motors, skip_comm = self.source, self.app.controller.motors, self.skip_comm.get()
+        source, motors, skip_comm = self.source, controller.motors, self.skip_comm.get()
         gen = self.app.stop_gen
+        app = self.app
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         self.busy = True
         self.go_btn.state(["disabled"])
@@ -221,30 +253,34 @@ class CopyDialog(tk.Toplevel):
             values = copy_values(snapshot, excluded, skip_comm)
             reports = []
             for n in chosen:
-                if self.app.stop_gen != gen:  # e-stop: no further target is written
+                if app.stop_gen != gen:  # e-stop: no further target is written
                     reports.append({"node": n, "stopped": True})
                     continue
-                reports.append(copy_to(values, motors[n], stamp))
+                # an e-stop during a target leaves its remaining rows not_run
+                reports.append(copy_to(values, motors[n], stamp, stop=lambda: app.stop_gen != gen))
             return reports
 
         def done(reports):
             self.busy = False
+            if isinstance(reports, BaseException):  # only the source read can raise: nothing was written
+                hlog.info("copy params", error=f"{type(reports).__name__}: {reports}")
+            else:
+                for r in reports:  # logged even when the dialog was closed meanwhile
+                    hlog.info(
+                        "copy params result",
+                        **{k: v for k, v in r.items() if k != "diff"},
+                        diff=len(r.get("diff", [])),
+                    )
             if not self.winfo_exists():
                 return
             self.go_btn.state(["!disabled"])
             if isinstance(reports, BaseException):
-                self._show(f"{type(reports).__name__}: {reports}")
+                self._show(T("讀取來源失敗，未寫入：{e}", e=f"{type(reports).__name__}: {reports}"))
                 return
             lines = [
                 T("Node {n}：已按緊急停止，未寫入", n=r["node"]) if r.get("stopped") else report_text(r)
                 for r in reports
             ]
             self._show("\n\n".join(lines))
-            for r in reports:
-                hlog.info(
-                    "copy params result",
-                    **{k: v for k, v in r.items() if k != "diff"},
-                    diff=len(r.get("diff", [])),
-                )
 
         self.app.worker.submit(job, done, done)

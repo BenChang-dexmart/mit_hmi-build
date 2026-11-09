@@ -1866,3 +1866,31 @@ def test_diagnosis_opens_in_its_own_window_and_never_edits_another_axis(multi, m
     assert "離線" in w.title()
     w.close()
     assert (7, "diag") not in multi.axis_windows
+
+
+def test_copy_params_reports_a_failed_backup_and_writes_nothing(multi, monkeypatch, tmp_path):
+    from dexmart_hmi import copy_params
+
+    blocked = tmp_path / "file"
+    blocked.write_text("x")
+    monkeypatch.setattr(copy_params, "backup_dir", lambda: blocked)  # mkdir fails: a file is in the way
+    target = multi.controller.motors[7]
+    rep = copy_params.copy_to({"01-04": 3500}, target, "t")
+    assert "備份失敗" in rep["error"] and rep["written"] == 0 and _drive_of(multi, 7).eep[(1, 4)] != 3500
+
+
+def test_copy_params_dialog_refuses_after_a_reconnect(multi, monkeypatch):
+    from dexmart_hmi import copy_params
+
+    dialog = copy_params.CopyDialog(multi)
+    dialog.targets[7].set(True)
+    multi.disconnect()
+    _pump(multi, 0.5)
+    warned = []
+    monkeypatch.setattr(copy_params.messagebox, "showwarning", lambda t, text, **k: warned.append(text))
+    dialog.start()
+    assert warned and not dialog.winfo_exists()
+
+
+def _drive_of(app, node):
+    return app.controller.transport.drives[node]

@@ -598,4 +598,18 @@ TABLE: dict[str, tuple[str, str]] = {
         "要修改请先把当前轴切换到 Node {n}。",
         "To edit, switch the current axis to Node {n} first.",
     ),
+    "偏移類（參數名含 Offset，可能是每顆的校正值）：{p}": (
+        "偏移类（参数名含 Offset，可能是每台的校正值）：{p}",
+        "Offsets (name contains Offset, may be per-motor calibration): {p}",
+    ),
+    "連線已變更，請重新開啟此視窗。": (
+        "连接已变更，请重新打开此窗口。",
+        "The connection changed; open this window again.",
+    ),
+    "備份失敗，未寫入：{e}": ("备份失败，未写入：{e}", "Backup failed, not written: {e}"),
+    "讀回失敗：{e}": ("读回失败：{e}", "Read-back failed: {e}"),
+    "讀取來源失敗，未寫入：{e}": (
+        "读取来源失败，未写入：{e}",
+        "Reading the source failed, nothing written: {e}",
+    ),
 }

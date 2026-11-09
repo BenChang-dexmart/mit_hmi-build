@@ -852,3 +852,15 @@ def test_reset_communication_from_another_master_keeps_the_pending_write(rig, ta
     motor.wait_heartbeat(1.0, after_seq=seq)
     with pytest.raises(SafetyError, match="not applied"):
         motor.prepare()
+
+
+def test_write_many_stop_leaves_the_remaining_rows_not_run(bench):
+    motor, drive, *_ = bench
+    calls = []
+
+    def stop():
+        calls.append(1)
+        return len(calls) > 1  # stop before the second row
+
+    results = motor.write_many({"01-04": 4000, "01-05": 1}, "ram", stop=stop)
+    assert [r.status for r in results] == ["written", "not_run"] and drive.ram[(1, 4)] == 4000

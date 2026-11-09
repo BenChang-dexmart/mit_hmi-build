@@ -951,9 +951,17 @@ class Motor:
         return errors
 
     def write_many(
-        self, values: dict[str, int], target: str, *, confirm: bool = False, skip_unchanged: bool = True
+        self,
+        values: dict[str, int],
+        target: str,
+        *,
+        confirm: bool = False,
+        skip_unchanged: bool = True,
+        stop=None,
     ) -> list[WriteResult]:
-        """Write raw values in id order. Everything is validated before the first frame; stops at the first failure."""
+        """Write raw values in id order. Everything is validated before the first frame; stops at the first failure.
+        stop: optional callable checked before each row; when it returns True the remaining rows are not_run
+        (the HMI passes its emergency-stop check)."""
         if target not in WRITE_TARGETS:
             raise ConfigError(f"writes go to 'ram' or 'eep', not {target!r}")
         if target == "eep" and not confirm:
@@ -974,6 +982,9 @@ class Motor:
                     self._check_drive_range(pid, raw)
         results: list[WriteResult] = []
         for n, (pid, raw) in enumerate(plan):
+            if stop is not None and stop():
+                results.extend(WriteResult(p, "not_run", r) for p, r in plan[n:])
+                break
             try:
                 if skip_unchanged and self.read_raw(pid, target) == raw:
                     results.append(WriteResult(pid, "unchanged", raw))

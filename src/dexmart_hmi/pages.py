@@ -63,8 +63,24 @@ class Page(ttk.Frame):
         return str(self.app.notebook.select()) == str(self)
 
 
-def _group_title(motor, group: int) -> str:
-    return (motor.driver.groups.get(group) if motor and motor.driver else None) or f"P{group}"
+def _group_title(groups: dict[int, str], group: int) -> str:
+    return groups.get(group) or f"P{group}"
+
+
+def offline_files() -> tuple[dict[str, object], str]:
+    """Parameter files for the offline view: {label: FileSet}, plus a problem text ("" when none).
+    Reads the folders only; no interface is opened."""
+    from dexmart.driverlist import scan_files
+
+    try:
+        found = scan_files()
+    except Exception as exc:  # a duplicate file set raises; the offline view then shows why
+        return {}, f"{type(exc).__name__}: {exc}"
+    labels = {}
+    for (model, fw, version), fs in sorted(found.files.items()):
+        where = T("內建") if fs.origin == "bundled" else T("外部")
+        labels[f"{model}{fw} V{version:04d}（{where}）"] = fs
+    return labels, ""
 
 
 def _desc_box(parent):
@@ -301,8 +317,21 @@ def _no_data_file(tree, motor, columns) -> bool:
 
 
 class ParamsPage(Page):
+    """Parameters of the current axis. Offline (no connection) a parameter file can be picked to see every row:
+    the drive columns show ？ and default/max/min come from the file. Offline nothing is written or read."""
+
     def __init__(self, master, app):
         super().__init__(master, app)
+        self.offline_catalog = None  # {pid: Entry} built from the picked file while not connected
+        self.offline_groups: dict[int, str] = {}
+        self.offline_bar = ttk.Frame(self, padding=(0, 0, 0, 4))
+        ttk.Label(self.offline_bar, text=T("離線檢視（未連線）：參數檔")).pack(side="left")
+        self.offline_box = ttk.Combobox(self.offline_bar, state="readonly", width=34)
+        self.offline_box.pack(side="left", padx=(6, 0))
+        self.offline_box.bind("<<ComboboxSelected>>", lambda _e: self._offline_picked())
+        self.offline_note = ttk.Label(self.offline_bar, text="", style="Muted.TLabel")
+        self.offline_note.pack(side="left", padx=(10, 0))
+        self._offline_files: dict[str, object] = {}
         self.tree = theme.table(
             self,
             [
@@ -319,6 +348,7 @@ class ParamsPage(Page):
         self.desc = _desc_box(self)
         self.desc.pack(side="bottom", fill="x", pady=(4, 0))
         self.tree.frame.pack(side="top", fill="both", expand=True)
+        self._show_offline()
         self.tree.bind("<<TreeviewSelect>>", self._show_desc)
         self.tree.bind("<Double-1>", self._edit)
         self.hold = tk.BooleanVar(value=False)
@@ -327,8 +357,46 @@ class ParamsPage(Page):
         self._job = None
         self._pending = False
 
+    def _show_offline(self):
+        """Offline bar and table; the last picked file (settings 'offline_file') is shown again."""
+        self.offline_bar.pack(side="top", fill="x", before=self.tree.frame)
+        self._offline_files, problem = offline_files()
+        labels = list(self._offline_files)
+        self.offline_box.configure(values=labels)
+        wanted = self.app.settings.get("offline_file")
+        pick = wanted if wanted in labels else (labels[0] if labels else "")
+        self.offline_box.set(pick)
+        self.offline_note.configure(text=problem)
+        if pick:
+            self._offline_picked()
+
+    def _offline_picked(self):
+        from dexmart.catalog import build_catalog
+        from dexmart.driverlist import _load
+        from dexmart.models import load_params
+
+        label = self.offline_box.get()
+        try:
+            driver = _load(self._offline_files[label])
+        except Exception as exc:
+            self.offline_catalog, self.offline_groups = None, {}
+            self.offline_note.configure(text=f"{type(exc).__name__}: {exc}")
+        else:
+            self.offline_catalog = build_catalog(driver, load_params())
+            self.offline_groups = driver.groups
+            self.offline_note.configure(text=T("數值與 Ram 顯示「？」；預設、最大、最小來自參數檔"))
+            self.app.settings["offline_file"] = label
+        if self.motor is None:
+            self._fill()
+
+    def _catalog(self):
+        if self.motor is not None:
+            return self.motor.catalog
+        return self.offline_catalog
+
     def on_connected(self, motor):
         super().on_connected(motor)
+        self.offline_bar.pack_forget()
         self.values = {}
         self._fill()
         m = motor
@@ -353,12 +421,15 @@ class ParamsPage(Page):
             self.after_cancel(self._job)
             self._job = None
         super().on_disconnected()
+        self.values = {}
         self.tree.delete(*self.tree.get_children())
+        self._show_offline()
 
     def _fill(self):
         self.tree.delete(*self.tree.get_children())
         m = self.motor
         if m is None:
+            self._fill_offline()
             return
         if m.catalog is None:
             from dexmart.driverlist import EXTERNAL_DIR
@@ -370,19 +441,27 @@ class ParamsPage(Page):
             )
             self.tree.insert("", "end", iid="no-file", values=("", "", text), tags=("section",))
             return
+        self._fill_rows(m.catalog, m.driver.groups if m.driver else {}, ("",) * 5)
+        self._update_cells(("eep", "ram", "default", "max", "min"))
+
+    def _fill_offline(self):
+        if self.offline_catalog:
+            self._fill_rows(self.offline_catalog, self.offline_groups, None)
+
+    def _fill_rows(self, catalog, groups, cells):
+        """Section rows and parameter rows. cells None (offline) shows ？ for the drive values and the file's
+        default/max/min."""
         group = None
-        for pid, e in sorted(m.catalog.items()):
+        for pid, e in sorted(catalog.items()):
             g = int(pid[:2])
             if g != group:
                 group = g
                 self.tree.insert(
-                    "", "end", iid=f"g{g}", values=("", "", _group_title(m, g)), tags=("section",)
+                    "", "end", iid=f"g{g}", values=("", "", _group_title(groups, g)), tags=("section",)
                 )
-            self.tree.insert(
-                "", "end", iid=pid, values=(f"{e.eep_modbus:04X}h", f"{pid}:", e.name, "", "", "", "", "")
-            )
+            row = cells or ("？", e.default, e.raw_max, e.raw_min, "？")
+            self.tree.insert("", "end", iid=pid, values=(f"{e.eep_modbus:04X}h", f"{pid}:", e.name, *row))
         _stripe(self.tree)
-        self._update_cells(("eep", "ram", "default", "max", "min"))
 
     def _update_cells(self, columns):
         for col in columns:
@@ -392,9 +471,10 @@ class ParamsPage(Page):
 
     def _show_desc(self, _event=None):
         sel = self.tree.selection()
-        if not sel or self.motor is None or sel[0] not in (self.motor.catalog or {}):
+        catalog = self._catalog() or {}
+        if not sel or sel[0] not in catalog:
             return
-        e = self.motor.catalog[sel[0]]
+        e = catalog[sel[0]]
         text = f"{sel[0]}  {e.name}\n{e.description}"
         if e.apply:
             text += "　" + T("（生效方式 {a}）", a=e.apply)
@@ -554,7 +634,9 @@ class FileWindow(tk.Toplevel):
         diff = diff or set()
         self.tree.delete(*self.tree.get_children())
         m = self.app.motor
-        catalog = (m.catalog if m else None) or {}
+        params = self.app.pages["params"]
+        catalog = (m.catalog if m else params.offline_catalog) or {}
+        groups = (m.driver.groups if m.driver else {}) if m else params.offline_groups
         pids = sorted(set().union(*(snap.values for snap in self.columns.values())))
         group = None
         for pid in pids:
@@ -562,7 +644,7 @@ class FileWindow(tk.Toplevel):
             if g != group:
                 group = g
                 self.tree.insert(
-                    "", "end", iid=f"g{g}", values=("", "", _group_title(m, g)), tags=("section",)
+                    "", "end", iid=f"g{g}", values=("", "", _group_title(groups, g)), tags=("section",)
                 )
             e = catalog.get(pid)
             row = [f"{e.eep_modbus:04X}h" if e else "", f"{pid}:", e.name if e else ""]

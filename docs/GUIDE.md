@@ -147,6 +147,7 @@ m.alarm_reset(confirm=True); m.configure(confirm=True)
 ```
 
 - 參數檔內的參數都可寫，範圍依檔案 Max／Min，與 A_HMI 相同；標「保留」的列只能寫 0。MIT 相關參數（07-23～25 等）的範圍取自 MIT v7，但寫入前會再讀驅動器自己的 Max／Min，超出就不送出。PJI106 韌體 `OMS2MD1V100b 2026070210T11` 的 07-23～25 是 0..0，所以 MIT 範圍固定為 12.5 / 65 / 18（2026-10-05 實機）。
+- HMI 未連線時，參數分頁上方可選一個參數檔（內建或外部資料夾），離線查看全部參數的名稱、說明與檔案的預設／最大／最小值；數值與 Ram 欄顯示「？」，不能寫入。也可在未連線時開啟 PELB 檔比對。連線後這一列隱藏。
 - `configure(confirm=True)` 讓 Apply 為 C 的 RAM 值生效，不會把 RAM 存進 EEP（2026-10-05 實機，05-23）。
 - `read_monitor_engineer()`：上述韌體沒有 3049h，會丟 `ConfigError`。
 - 韌體沒有相符的參數檔時，只能用 `read_raw()` 讀取，但 MIT 控制照常可用。

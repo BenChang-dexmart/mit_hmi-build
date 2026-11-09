@@ -520,4 +520,14 @@ TABLE: dict[str, tuple[str, str]] = {
         "Out-of-range values are refused, never clamped. After Halt the drive stays operation enabled: press "
         "Disable Voltage before Enable.",
     ),
+    "離線檢視（未連線）：參數檔": (
+        "离线查看（未连接）：参数文件",
+        "Offline view (not connected): parameter file",
+    ),
+    "內建": ("内置", "bundled"),
+    "外部": ("外部", "external"),
+    "數值與 Ram 顯示「？」；預設、最大、最小來自參數檔": (
+        "数值与 Ram 显示「？」；默认、最大、最小来自参数文件",
+        "Value and Ram show ?; default, max and min come from the file",
+    ),
 }

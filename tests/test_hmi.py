@@ -1703,3 +1703,39 @@ def test_keypad_has_no_bit_row_for_an_enum_row(app):
         assert d.bits == [] and d.display.get() == "6"
     finally:
         d.destroy()
+
+
+def test_params_page_offline_view_shows_a_file_and_hides_when_connected(app):
+    params = app.pages["params"]
+    labels = params.offline_box.cget("values")
+    assert labels and params.offline_box.get() in labels
+    assert params.offline_bar.winfo_manager() == "pack"
+    pid = next(iter(sorted(params.offline_catalog)))
+    row = params.tree.item(pid, "values")
+    e = params.offline_catalog[pid]
+    assert row[3] == "？" and row[7] == "？" and row[4] == str(e.default)
+    params.tree.selection_set(pid)
+    _pump(app, 0.1)
+    assert e.name in params.desc.cget("text")
+    assert app.settings["offline_file"] == params.offline_box.get()
+
+    _connect(app)
+    _until(app, lambda: params.offline_bar.winfo_manager() == "")
+    assert params.tree.item(pid, "values")[3] != "？"
+    app.disconnect()
+    _until(app, lambda: params.offline_bar.winfo_manager() == "pack")
+    assert params.tree.item(pid, "values")[3] == "？"
+
+
+def test_file_window_offline_names_rows_from_the_offline_file(app):
+    from pathlib import Path
+
+    from dexmart.snapshot import load_pelb
+    from dexmart_hmi.pages import FileWindow
+
+    path = Path(__file__).parent / "data" / "106.PELB"
+    win = FileWindow(app, str(path), load_pelb(path))
+    catalog = app.pages["params"].offline_catalog
+    pid = next(p for p in sorted(catalog) if win.tree.exists(p))
+    assert win.tree.item(pid, "values")[2] == catalog[pid].name
+    win.destroy()

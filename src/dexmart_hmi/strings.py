@@ -536,4 +536,13 @@ TABLE: dict[str, tuple[str, str]] = {
         "(peak torque {t} Nm). A wrong model gives a wrong torque limit.",
     ),
     "（型號取自連線設定）": ("（型号取自连接设置）", "(model from connection settings)"),
+    "此列來自 03／04 組目前使用的段落；對應規則尚未確認，請到參數分頁修改 03-xx／04-xx。": (
+        "此列来自 03／04 组目前使用的段落；对应规则尚未确认，请到参数分页修改 03-xx／04-xx。",
+        "This row comes from the 03/04 segment in use; the mapping is not confirmed yet, so edit 03-xx/04-xx "
+        "on the Parameters tab.",
+    ),
+    "此項為量測值，無法修改。": (
+        "此项为测量值，无法修改。",
+        "This is a measured value and cannot be edited.",
+    ),
 }

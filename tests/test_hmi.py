@@ -1770,3 +1770,22 @@ def test_wrap_width_follows_the_font_and_tool_windows_grow_to_their_content(app)
     finally:
         f.configure(size=size)
         app.cia402._close()
+
+
+def test_diagnosis_rows_without_a_parameter_explain_why_instead_of_opening_the_keypad(app, monkeypatch):
+    from dexmart_hmi import pages
+    from dexmart_hmi.pages import CalcDialog
+
+    _connect(app)
+    diag = app.pages["diag"]
+    diag.refresh()
+    _until(app, lambda: any((r.source or "") == "Table03" for r in diag.rows.values()), 10.0)
+    shown = []
+    monkeypatch.setattr(pages.messagebox, "showinfo", lambda title, text, **k: shown.append(text))
+    for source, words in (("Table03", "03-xx"), ("NA", "量測值")):
+        key = next(k for k, r in diag.rows.items() if r.source == source)
+        diag.tree.selection_set(key)
+        diag._edit(None)
+        assert words in shown[-1]
+    _pump(app, 0.2)
+    assert not [w for w in app.winfo_children() if isinstance(w, CalcDialog)]

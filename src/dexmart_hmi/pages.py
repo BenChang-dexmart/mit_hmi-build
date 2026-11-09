@@ -1150,15 +1150,27 @@ class DiagnosisPage(Page):
         sel = self.tree.selection()
         r = self.rows.get(sel[0]) if sel else None
         if r is not None:
-            hint = "　" + T("（雙擊可修改此參數）") if _PID.search(r.source or "") else ""
+            hint = "　" + (T("（雙擊可修改此參數）") if _PID.search(r.source or "") else self._why_not(r))
             self.desc.configure(text=f"{r.name}\n{r.description}{hint}")
+
+    @staticmethod
+    def _why_not(r) -> str:
+        """Why a row without a parameter number cannot be edited here. Table03 rows come from a 03-xx/04-xx
+        segment picked by the drive; the rule (ReadOpTable, Diag07..09) is not parsed, so no row is guessed."""
+        if (r.source or "").startswith("Table03"):
+            return T("此列來自 03／04 組目前使用的段落；對應規則尚未確認，請到參數分頁修改 03-xx／04-xx。")
+        return T("此項為量測值，無法修改。")
 
     def _edit(self, _event):
         sel = self.tree.selection()
         r = self.rows.get(sel[0]) if sel else None
-        match = _PID.search(r.source or "") if r else None
+        if r is None:
+            return
+        match = _PID.search(r.source or "")
         if match and self.motor and self.motor.catalog and match[0] in self.motor.catalog:
             self.app.pages["params"].edit(match[0])
+        elif not match:
+            messagebox.showinfo(r.name, self._why_not(r), parent=self)
 
 
 # --------------------------------------------------------------------------- CiA 402 (§17 over SDO)

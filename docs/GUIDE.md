@@ -88,7 +88,7 @@ with Controller.socketcan("can0") as bus:
 
 `enable()` 之後，超過 0.1 秒沒有呼叫 `send_mit`，SDK 會自動送 FD（Exit Motor Mode）；送失敗會重試到送出為止。之後 `send_mit` 會被拒絕，直到再呼叫 `enable()`，或 `disable()` 成功送出 FD（`disable()` 送失敗時看門狗保持 arm）。`send_mit` 送失敗不算餵狗。寫參數、`prepare()`、`read_pdo()` 期間 `send_mit` 會等待，SDO 逾時可能觸發看門狗：控制迴圈執行時不要在其他執行緒做這些事。控制迴圈較慢時用 `add_motor(node, model, watchdog=0.5)` 調整，或 `watchdog=None` 關閉；之後用 `set_watchdog(0.1)` 再打開時，若馬達已 enable 或送過 MIT，會立即開始計時。驅動器自己的通訊逾時預設關閉，而且會被 SDO 流量重置（見下文），所以不要只靠它。
 
-控制（MIT、Multi-Drive、CiA 402、Net IO X）的條件：同一型號的 `.mdi2` 與 `.ddi2`（檔頭 Model／FW／Version 相同）都在，或韌體在 `verified_firmware`。只有 `.mdi2`、或 `.ddi2` 不是同一型號時，只能讀寫參數；沒有 `.mdi2` 時只能原始讀取（2026-10-19 使用者決定）。1008h device name 不再限制控制（2026-11-09 使用者決定：測試用馬達常燒「test」等名稱）：名稱列在某型號的 `device_names` 時用該型號，否則用連線設定選的型號；力矩上限跟著這個型號，選錯時上限會錯（例如 PJI57 當成 PJI106，上限 60 Nm 而不是 14 Nm）。HMI 狀態列這時標「型號取自連線設定」，MIT Enable、CiA 402 Enable、Net IO 送出的確認框會寫出型號與峰值力矩，回答記入日誌；SDK 對每顆馬達記一次警告。實機步驟見 [docs/ACCEPTANCE.md](ACCEPTANCE.md)。
+控制（MIT、Multi-Drive、CiA 402、Net IO X）的條件：同一型號的 `.mdi2` 與 `.ddi2`（檔頭 Model／FW／Version 相同）都在，或韌體在 `verified_firmware`。只有 `.mdi2`、或 `.ddi2` 不是同一型號時，只能讀寫參數；沒有 `.mdi2` 時只能原始讀取（2026-10-19 使用者決定）。1008h device name 不再限制控制（2026-11-09 使用者決定：測試用馬達常燒「test」等名稱）：名稱列在某型號的 `device_names` 時用該型號，否則用連線設定選的型號；力矩上限跟著這個型號，選錯時上限會錯（例如 PJI57 當成 PJI106，上限 60 Nm 而不是 14 Nm）。HMI 狀態列這時標「型號取自連線設定」，MIT Enable、CiA 402 Enable、Net IO 送出的確認框會寫出型號與峰值力矩，回答記入日誌；SDK 對每顆馬達記一次警告。例外：名稱列在別的型號、而指定的型號也有自己的名稱清單時仍拒絕（例如 PJI106 的馬達被指定成 PJI78）。實機步驟見 [docs/ACCEPTANCE.md](ACCEPTANCE.md)。
 
 ### 多馬達（同一條匯流排，mock 驗證）
 

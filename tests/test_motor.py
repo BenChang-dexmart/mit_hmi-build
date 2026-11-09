@@ -53,7 +53,8 @@ def test_unlisted_device_name_with_ddi2_can_control_and_caps_tau_by_the_given_mo
     # user decision 2026-11-09: the device name no longer gates control (test drives carry names like "test");
     # the tau cap is the model the caller gave, and the unlisted name is logged once
     _, drive, _, session = bench
-    motor = Motor(session, 6, get_model("PJI57"), load_params())  # drive answers 01-OMS2C-N015RE
+    drive.strings[0x1008] = "test"  # no model lists it
+    motor = Motor(session, 6, get_model("PJI57"), load_params())
     assert motor.driver.has_ddi2 and motor.control_allowed
     motor.prepare()  # MIT; Multi-Drive and CiA 402 share _require_control but need another 01-11
     motor.write_net_io(0, confirm=True)
@@ -148,10 +149,14 @@ def test_mdi2_only_driver_refuses_monitor(bench, verified_model, tmp_path, monke
         motor.prepare()  # no .ddi2: parameters only
 
 
-def test_device_name_mismatch_with_verified_firmware_can_control(bench, verified_model):
+def test_device_name_listed_for_another_model_is_refused(bench, verified_model):
+    # 2026-11-09 the unlisted names are allowed; a name another model lists still names the wrong model
     _, _, _, session = bench
-    model = replace(verified_model, device_names=("01-OMS1C-N010RE",))
-    Motor(session, 6, model, load_params()).prepare()
+    for model in (get_model("PJI78"), replace(verified_model, device_names=("01-OMS1C-N010RE",))):
+        motor = Motor(session, 6, model, load_params())  # drive answers 01-OMS2C-N015RE (PJI106)
+        assert not motor.control_allowed
+        with pytest.raises(SafetyError, match="listed for PJI106"):
+            motor.prepare()
 
 
 def test_read_param_and_raw(bench):

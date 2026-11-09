@@ -29,7 +29,7 @@ from .errors import (
     StaleStateError,
 )
 from .frame import Frame
-from .models import ModelSpec
+from .models import ModelSpec, model_for_device
 from .params import EEP_BASE, MAX_BASE, MIN_BASE, RAM_BASE, READ_TARGETS, WRITE_TARGETS, ParamId, ParamSpec
 from .sdo import SdoClient
 from .snapshot import Snapshot
@@ -222,8 +222,16 @@ class Motor:
         prepare(), Net IO X. Allowed when the firmware is verified, or (user decision 2026-10-19) when the
         DRIVERLIST file has its .ddi2. The 1008h device name does not gate (user decision 2026-11-09: test
         drives carry names like "test"); the tau cap is then the model the caller gave, so a wrong model gives
-        a wrong cap. A name that no model lists is logged once per motor."""
+        a wrong cap. A name that no model lists is logged once per motor. A name that another model lists is
+        still refused when this model lists names of its own (PJI78 given for a PJI106 drive): that drive is
+        known to be the other model. A model without names (PJI57 so far, test models) is not compared."""
         ident = self.identity
+        named = model_for_device(ident.device_name)
+        if named is not None and self.model.device_names and ident.device_name not in self.model.device_names:
+            raise SafetyError(
+                f"node {self.node}: device {ident.device_name!r} is listed for {named.name}, not {self.model.name}; "
+                f"use the {named.name} model (its peak torque sets the tau cap)"
+            )
         if ident.firmware_version not in self.model.verified_firmware:
             driver = self.driver
             if driver is None or not driver.has_ddi2:

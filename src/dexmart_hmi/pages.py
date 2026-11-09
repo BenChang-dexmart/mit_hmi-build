@@ -393,13 +393,32 @@ class ParamsPage(Page):
         if self.motor is None:
             self._fill()
 
+    def _offline_mismatch_note(self, motor):
+        """Connecting from the offline view: say so when the drive uses another parameter file than the one shown."""
+        fs = self._offline_files.get(self.offline_box.get())
+        d = motor.driver
+        if fs is None or (d is not None and (d.model, d.fw, d.version) == (fs.model, fs.fw, fs.version)):
+            return
+        now = f"{d.model}{d.fw} V{d.version:04d}" if d else T("無（只能原始讀寫）")
+        self.app.note(
+            T(
+                "離線檢視的參數檔是 {a}；Node {n} 用的是 {b}，已改用馬達的參數檔。",
+                a=self.offline_box.get(),
+                n=motor.node,
+                b=now,
+            )
+        )
+
     def _catalog(self):
         if self.motor is not None:
             return self.motor.catalog
         return self.offline_catalog
 
     def on_connected(self, motor):
+        was_offline = self.motor is None
         super().on_connected(motor)
+        if was_offline:
+            self._offline_mismatch_note(motor)
         self.offline_bar.pack_forget()
         self.values = {}
         self._fill()
@@ -582,7 +601,12 @@ class FileWindow(tk.Toplevel):
         self.app = app
         self.columns = columns
         self.motor = app.motor  # bound at open: a later axis switch must not redirect its writes
-        self.title(f"{path}   Node {self.motor.node}" if self.motor else path)
+        offline = app.pages["params"].offline_box.get()
+        self.title(
+            f"{path}   Node {self.motor.node}"
+            if self.motor
+            else f"{path}   " + T("離線，參數檔：{f}", f=offline or "-")
+        )
         self.geometry("980x600")
         self.configure(background=theme.BG)
         status = ttk.Frame(self, style="Status.TFrame", padding=(8, 3))
@@ -596,10 +620,12 @@ class FileWindow(tk.Toplevel):
         ttk.Label(side, text=T("雙擊一列：只寫入該參數"), style="Muted.TLabel", wraplength=theme.em(12)).pack(
             anchor="w"
         )
-        ttk.Button(side, text=T("寫入驅動器"), command=self.write_all).pack(side="bottom", fill="x", pady=4)
-        ttk.Button(side, text=T("跟驅動器參數比較"), command=self.compare).pack(
-            side="bottom", fill="x", pady=4
-        )
+        self.drive_buttons = [
+            ttk.Button(side, text=T("寫入驅動器"), command=self.write_all),
+            ttk.Button(side, text=T("跟驅動器參數比較"), command=self.compare),
+        ]
+        for b in self.drive_buttons:
+            b.pack(side="bottom", fill="x", pady=4)
         self.tree = theme.table(
             body,
             [
@@ -616,6 +642,16 @@ class FileWindow(tk.Toplevel):
         self.tree.frame.pack(side="left", fill="both", expand=True)
         self.tree.bind("<Double-1>", self._write_one)
         self._fill()
+        self._sync_buttons()
+
+    def _sync_buttons(self):
+        """Write and compare need a connection: disabled while offline, enabled once connected."""
+        if not self.winfo_exists():
+            return
+        state = ["disabled"] if self.app.motor is None else ["!disabled"]
+        for b in self.drive_buttons:
+            b.state(state)
+        self.after(500, self._sync_buttons)
 
     def _bound_motor(self):
         """The motor this window was opened (or first used) with; None after an axis switch."""

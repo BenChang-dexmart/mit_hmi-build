@@ -1903,3 +1903,32 @@ def test_copy_params_marks_a_model_from_the_connection_settings(multi):
     dialog = copy_params.CopyDialog(multi)
     assert "型號未確認" in dialog.mismatch[7]
     dialog.destroy()
+
+
+def test_offline_file_window_names_its_file_and_disables_drive_buttons_until_connected(app):
+    from pathlib import Path
+
+    from dexmart.snapshot import load_pelb
+    from dexmart_hmi.pages import FileWindow
+
+    params = app.pages["params"]
+    win = FileWindow(
+        app,
+        str(Path(__file__).parent / "data" / "106.PELB"),
+        load_pelb(Path(__file__).parent / "data" / "106.PELB"),
+    )
+    _pump(app, 0.1)
+    assert params.offline_box.get() in win.title()
+    assert all(b.instate(["disabled"]) for b in win.drive_buttons)
+    _connect(app)
+    _until(app, lambda: all(not b.instate(["disabled"]) for b in win.drive_buttons), 3.0)
+    win.destroy()
+
+
+def test_connecting_from_another_offline_file_says_which_file_is_used(app):
+    params = app.pages["params"]
+    other = next(label for label in params.offline_box.cget("values") if not label.startswith("OMS2"))
+    params.offline_box.set(other)
+    params._offline_picked()
+    _connect(app)
+    assert other in app.status_label.cget("text") and "OMS2MD1 V0100" in app.status_label.cget("text")

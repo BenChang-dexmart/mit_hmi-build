@@ -613,4 +613,9 @@ TABLE: dict[str, tuple[str, str]] = {
         "Reading the source failed, nothing written: {e}",
     ),
     "型號未確認": ("型号未确认", "model not confirmed"),
+    "離線檢視的參數檔是 {a}；Node {n} 用的是 {b}，已改用馬達的參數檔。": (
+        "离线查看的参数文件是 {a}；Node {n} 用的是 {b}，已改用电机的参数文件。",
+        "The offline view used {a}; Node {n} uses {b}, so the motor's file is shown now.",
+    ),
+    "離線，參數檔：{f}": ("离线，参数文件：{f}", "offline, parameter file: {f}"),
 }

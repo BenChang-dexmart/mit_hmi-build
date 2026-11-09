@@ -160,7 +160,7 @@ class CalcDialog(tk.Toplevel):
         ).grid(row=1, column=0, columnspan=2, sticky="w", pady=(0, 6))
         self.bits: list[tk.IntVar] = []
         if not entry.enum:
-            bits = ttk.LabelFrame(right, text=T("Bit 15 … 0（點一下切換 0／1）"), padding=(6, 2))
+            bits = ttk.LabelFrame(right, text="Bit", padding=(6, 2))
             bits.grid(row=2, column=0, columnspan=4, sticky="ew", pady=(0, 6))
             self.bits = [tk.IntVar(value=0) for _ in range(16)]
             self.bit_labels: dict[int, tk.Label] = {}

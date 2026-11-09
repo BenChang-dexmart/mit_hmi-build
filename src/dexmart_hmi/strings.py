@@ -618,5 +618,4 @@ TABLE: dict[str, tuple[str, str]] = {
         "The offline view used {a}; Node {n} uses {b}, so the motor's file is shown now.",
     ),
     "離線，參數檔：{f}": ("离线，参数文件：{f}", "offline, parameter file: {f}"),
-    "Bit 15 … 0（點一下切換 0／1）": ("Bit 15 … 0（点一下切换 0／1）", "Bit 15 … 0 (click to flip 0/1)"),
 }

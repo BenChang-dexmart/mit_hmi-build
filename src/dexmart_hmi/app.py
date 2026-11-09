@@ -1,6 +1,6 @@
 """Main window, laid out like A_HMI V3.00 (manual UM-01-S0281 §1): menu bar, tabs 參數／監視資料／診斷,
-quick toolbar down the right edge, connection status bottom-left. Single motor; MIT control and Net IO open
-as separate windows from the 工具 menu and the IO button. 語言 switches the interface live."""
+quick toolbar down the right edge, connection status bottom-left. MIT control, CiA 402 control and Net IO open
+as separate windows from the 工具 menu and the toolbar (MIT, 402, IO). 語言 switches the interface live."""
 
 import json
 import platform
@@ -207,6 +207,19 @@ BACKEND_LABELS = {"socketcan": "gs_usb（SocketCAN）"}  # on Linux the gs_usb a
 
 def backend_label(backend: str) -> str:
     return BACKEND_LABELS.get(backend, backend)
+
+
+def action_outcome(result) -> dict:
+    """Log fields for a finished job. A batch write (write_many) returns one result per row: it is ok only when
+    no row failed or was left unrun, and the counts and failures go to the log."""
+    if isinstance(result, list) and result and all(hasattr(r, "status") and hasattr(r, "id") for r in result):
+        counts: dict[str, int] = {}
+        for r in result:
+            counts[r.status] = counts.get(r.status, 0) + 1
+        failed = "; ".join(f"{r.id}: {r.error}" for r in result if r.status == "failed")
+        bad = counts.get("failed", 0) + counts.get("not_run", 0)
+        return {"ok": bad == 0, "rows": counts, **({"failed": failed} if failed else {})}
+    return {"ok": True}
 
 
 SCAN_NODES = list(range(1, 33))  # 09-19 (node id) Max 32
@@ -482,7 +495,7 @@ class App(tk.Tk):
         tools = tk.Frame(self.body, bg=theme.PANEL, highlightthickness=1, highlightbackground=theme.BORDER)
         tools.pack(side="right", fill="y")
 
-        def tool(text, cmd, fg, bg=theme.BG):
+        def tool(text, cmd, fg, bg=theme.BG, width=2):
             b = tk.Button(
                 tools,
                 text=text,
@@ -491,9 +504,9 @@ class App(tk.Tk):
                 bg=bg,
                 activebackground=bg,
                 activeforeground=fg,
-                width=2,
+                width=width,
                 height=1,
-                font=("TkHeadingFont", 13),
+                font=("TkHeadingFont", 13 if width == 2 else 10),
                 relief="flat",
                 bd=0,
                 highlightthickness=1,
@@ -507,6 +520,8 @@ class App(tk.Tk):
         top = [
             self.btn_connect,
             self.btn_disconnect,
+            tool("MIT", self.open_mit, "#ffffff", theme.ACCENT, width=3),
+            tool("402", self.open_cia402, "#ffffff", theme.ACCENT, width=3),
             tool("IO", self.open_netio, "#ffffff", theme.ACCENT),
             tool("▦", self.open_overview, theme.ACCENT),
             tool("⚙", self.edit_settings, theme.ACCENT),
@@ -532,21 +547,21 @@ class App(tk.Tk):
         self.notebook = ttk.Notebook(self.body)
         self.notebook.pack(side="left", fill="both", expand=True, padx=(6, 4), pady=(4, 2))
 
-        from .pages import Cia402Page, DiagnosisPage, MitWindow, MonitorPage, NetIoWindow, ParamsPage
+        from .pages import Cia402Window, DiagnosisPage, MitWindow, MonitorPage, NetIoWindow, ParamsPage
 
         self.pages = {}
         for key, title, cls in (
             ("params", T("參數"), ParamsPage),
             ("monitor", T("監視資料"), MonitorPage),
             ("diag", T("診斷"), DiagnosisPage),
-            ("cia402", T("CiA402"), Cia402Page),
         ):
             page = cls(self.notebook, self)
             self.notebook.add(page, text=title)
             self.pages[key] = page
         self.mit = MitWindow(self)  # tool windows exist all the time, hidden until opened
+        self.cia402 = Cia402Window(self)
         self.netio = NetIoWindow(self)
-        self._listeners = [*self.pages.values(), self.mit, self.netio]
+        self._listeners = [*self.pages.values(), self.mit, self.cia402, self.netio]
         self._update_buttons()
         self._set_status(FINE if self.controller else READY, None)
         self._refresh_axis_box()
@@ -583,6 +598,7 @@ class App(tk.Tk):
             "工具",
             [
                 ("MIT 控制", self.open_mit),
+                ("CiA 402 控制", self.open_cia402),
                 ("Net IO", self.open_netio),
                 None,
                 ("清除歷史紀錄", lambda: self.pages["monitor"].clear_history()),
@@ -614,7 +630,7 @@ class App(tk.Tk):
             messagebox.showwarning(T("語言"), T("MIT 控制執行中，請先停止再切換語言。"))
             self.lang_var.set(lang())
             return
-        if self.pages["cia402"].active():  # the rebuild would drop the page while the drive stays enabled
+        if self.cia402.active():  # the rebuild would drop the window while the drive stays enabled
             messagebox.showwarning(
                 T("語言"), T("CiA402 仍啟用或有指令未完成，請先按 Disable Voltage 再切換語言。")
             )
@@ -629,7 +645,7 @@ class App(tk.Tk):
         self._close_axis_windows()  # reopened in the new language on demand
         for page in self._listeners:
             page.on_disconnected()
-        for win in (self.mit, self.netio, self.body):
+        for win in (self.mit, self.cia402, self.netio, self.body):
             win.destroy()  # before the fonts change, so the old widgets are not laid out again
         self._label_menu()
         self._build()
@@ -676,7 +692,7 @@ class App(tk.Tk):
 
         def ok(result):
             if what:
-                log.info("action", what=what, ok=True)
+                log.info("action", what=what, **action_outcome(result))
             if done is not None:
                 done(result)
 
@@ -845,7 +861,7 @@ class App(tk.Tk):
         if self.mit.active():
             messagebox.showwarning(T("目前軸"), T("MIT 控制執行中，請先停止再切換軸。"))
             return
-        if self.pages["cia402"].active():  # same as MIT: the drive stays enabled and its page would be gone
+        if self.cia402.active():  # same as MIT: the drive stays enabled and its window would be gone
             messagebox.showwarning(
                 T("目前軸"), T("CiA402 仍啟用或有指令未完成，請先按 Disable Voltage 再切換軸。")
             )
@@ -877,6 +893,9 @@ class App(tk.Tk):
     # ------------------------------------------------------------------ menu / toolbar actions
     def open_mit(self):
         self.mit.show()
+
+    def open_cia402(self):
+        self.cia402.show()
 
     def open_netio(self):
         self.netio.show()

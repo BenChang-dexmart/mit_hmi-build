@@ -2,6 +2,80 @@
 every T("...") in the HMI has a row here."""
 
 TABLE: dict[str, tuple[str, str]] = {
+    # MIT ready line
+    "重新檢查": ("重新检查", "Check again"),
+    "運轉中：連續送出 MIT": ("运转中：连续送出 MIT", "Running: streaming MIT"),
+    "Enable 中…": ("Enable 中…", "Enabling…"),
+    "已 Enable，未連續送出": ("已 Enable，未连续送出", "Enabled, not streaming"),
+    "看門狗已送 FD：要再 Enable 才能送出": (
+        "看门狗已送 FD：要再 Enable 才能送出",
+        "Watchdog sent FD: Enable again to send",
+    ),
+    "未就緒：{e}": ("未就绪：{e}", "Not ready: {e}"),
+    "檢查中…": ("检查中…", "Checking…"),
+    "參數已變更，按「重新檢查」或直接 Enable": (
+        "参数已变更，按「重新检查」或直接 Enable",
+        "Parameters changed: press Check again, or Enable",
+    ),
+    "就緒：按 Enable 開始。範圍 P ±{p}  V ±{v}  T ±{t}": (
+        "就绪：按 Enable 开始。范围 P ±{p}  V ±{v}  T ±{t}",
+        "Ready: press Enable to start. Range P ±{p}  V ±{v}  T ±{t}",
+    ),
+    "請先按 Enable": ("请先按 Enable", "Press Enable first"),
+    # CiA 402 window
+    "已寫入 {w} 列，相同略過 {u} 列，未執行 {n} 列。": (
+        "已写入 {w} 列，相同略过 {u} 列，未执行 {n} 列。",
+        "Written {w} rows, {u} unchanged, {n} not run.",
+    ),
+    "寫入失敗": ("写入失败", "Write failed"),
+    "模式": ("模式", "Mode"),
+    "驅動器狀態（約 0.2 秒讀取一次）": (
+        "驱动器状态（约 0.2 秒读取一次）",
+        "Drive state (read about every 0.2 s)",
+    ),
+    "本視窗尚未開放此模式。": ("本窗口尚未开放此模式。", "This mode is not open in this window yet."),
+    "開放條件：新版 driverlist 與操作員實機驗收。": (
+        "开放条件：新版 driverlist 与操作员实机验收。",
+        "To open it: a new driverlist and an operator test on hardware.",
+    ),
+    "僅模擬測試，未實機驗收": ("仅模拟测试，未实机验收", "Simulation tested only, not accepted on hardware"),
+    "尚未開放": ("尚未开放", "Not open yet"),
+    "CiA402 仍啟用或有指令未完成，請先按 Disable Voltage 再切換模式。": (
+        "CiA402 仍启用或有指令未完成，请先按 Disable Voltage 再切换模式。",
+        "CiA402 is still enabled or a command is pending. Press Disable Voltage before changing the mode.",
+    ),
+    "CiA 402 控制": ("CiA 402 控制", "CiA 402 control"),
+    "PP 位置（Profile Position）": ("PP 位置（Profile Position）", "PP position (Profile Position)"),
+    "PV 速度（Profile Velocity）": ("PV 速度（Profile Velocity）", "PV velocity (Profile Velocity)"),
+    "PT 力矩（Profile Torque）": ("PT 力矩（Profile Torque）", "PT torque (Profile Torque)"),
+    "Homing 原點復歸": ("Homing 原点复归", "Homing"),
+    "CSP 週期位置": ("CSP 周期位置", "CSP cyclic position"),
+    "CSV 週期速度": ("CSV 周期速度", "CSV cyclic velocity"),
+    "CST 週期力矩": ("CST 周期力矩", "CST cyclic torque"),
+    "SDK 腳本已在 PJI106、PJI78 實機跑過；本視窗只做過模擬測試。": (
+        "SDK 脚本已在 PJI106、PJI78 实机跑过；本窗口只做过模拟测试。",
+        "SDK scripts ran on PJI106 and PJI78 hardware; this window is simulation tested only.",
+    ),
+    "SDK 腳本已在 PJI106 實機跑過（2026-10-05）。": (
+        "SDK 脚本已在 PJI106 实机跑过（2026-10-05）。",
+        "SDK scripts ran on PJI106 hardware (2026-10-05).",
+    ),
+    "實機結果不足：6071h 換算基準未知。": (
+        "实机结果不足：6071h 换算基准未知。",
+        "Not enough hardware results: the 6071h scale is unknown.",
+    ),
+    "method 37 已在 PJI106、PJI78 實機跑過；其他 method 未測。": (
+        "method 37 已在 PJI106、PJI78 实机跑过；其他 method 未测。",
+        "Method 37 ran on PJI106 and PJI78 hardware; other methods are untested.",
+    ),
+    "SDK 腳本已在 PJI106 實機跑過；需要週期性送目標。": (
+        "SDK 脚本已在 PJI106 实机跑过；需要周期性送目标。",
+        "SDK scripts ran on PJI106 hardware; needs a cyclic target.",
+    ),
+    "實機結果不足：力矩換算未知。": (
+        "实机结果不足：力矩换算未知。",
+        "Not enough hardware results: the torque scale is unknown.",
+    ),
     # start-up auto connect
     "自動偵測轉接器與 Node…": ("自动侦测转接器与 Node…", "Detecting adapter and nodes…"),
     "自動連線失敗：{e}": ("自动连线失败：{e}", "Auto connect failed: {e}"),

@@ -11,7 +11,17 @@ from datetime import datetime
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
-from dexmart.cia402 import MODES, PROFILE_POSITION, decode_state
+from dexmart.cia402 import (
+    CSP,
+    CST,
+    CSV,
+    HOMING,
+    MODES,
+    PROFILE_POSITION,
+    PROFILE_TORQUE,
+    PROFILE_VELOCITY,
+    decode_state,
+)
 from dexmart.errors import ConfigError, SafetyError, SdoTimeoutError
 from dexmart.motor import NODE_ID_PARAM
 from dexmart.snapshot import Snapshot, load_pelb, save_pelb
@@ -565,9 +575,16 @@ class FileWindow(tk.Toplevel):
 
         def done(results):
             failed = [f"{r.id}: {r.error}" for r in results if r.status == "failed"]
-            self.status.configure(text=T("完成"))
+            count = {k: sum(r.status == k for r in results) for k in ("written", "unchanged", "not_run")}
+            summary = T(
+                "已寫入 {w} 列，相同略過 {u} 列，未執行 {n} 列。",
+                w=count["written"],
+                u=count["unchanged"],
+                n=count["not_run"],
+            )
+            self.status.configure(text=(T("寫入失敗") if failed else T("完成")) + "　" + summary)
             if failed:
-                messagebox.showerror(T("寫入驅動器"), "\n".join(failed), parent=self)
+                messagebox.showerror(T("寫入驅動器"), "\n".join(failed) + "\n\n" + summary, parent=self)
             else:
                 messagebox.showinfo(T("提示資訊"), T("完成!\n驅動器需要重新上電才會生效"), parent=self)
 
@@ -1014,6 +1031,31 @@ VMAX_DEFAULT, VMAX_MAX = 1000, 10000  # inc/s
 ACC_DEFAULT, ACC_MAX = 2000, 20000  # inc/s^2
 POS_MIN, POS_MAX = -(1 << 31), (1 << 31) - 1  # 6064h and 607Ah are signed 32-bit
 
+# CiA 402 window mode list: (key, 6060h value, title, open in the HMI, record). Only PP is open in the HMI;
+# the others show why and what the SDK bench record says (docs/ACCEPTANCE.md). To open a mode, give it a panel
+# in Cia402Page._mode_panel and an Enable setup in Cia402Page._enable_setup, then mark it open here.
+CIA402_MODES = (
+    (
+        "pp",
+        PROFILE_POSITION,
+        "PP 位置（Profile Position）",
+        True,
+        "SDK 腳本已在 PJI106、PJI78 實機跑過；本視窗只做過模擬測試。",
+    ),
+    (
+        "pv",
+        PROFILE_VELOCITY,
+        "PV 速度（Profile Velocity）",
+        False,
+        "SDK 腳本已在 PJI106 實機跑過（2026-10-05）。",
+    ),
+    ("pt", PROFILE_TORQUE, "PT 力矩（Profile Torque）", False, "實機結果不足：6071h 換算基準未知。"),
+    ("hm", HOMING, "Homing 原點復歸", False, "method 37 已在 PJI106、PJI78 實機跑過；其他 method 未測。"),
+    ("csp", CSP, "CSP 週期位置", False, "SDK 腳本已在 PJI106 實機跑過；需要週期性送目標。"),
+    ("csv", CSV, "CSV 週期速度", False, "SDK 腳本已在 PJI106 實機跑過；需要週期性送目標。"),
+    ("cst", CST, "CST 週期力矩", False, "實機結果不足：力矩換算未知。"),
+)
+
 
 def estimated_output_deg(inc: int) -> float:
     """Output angle from an encoder count. UNVERIFIED: depends on the two ESTIMATE constants above."""
@@ -1099,8 +1141,22 @@ def _cia402_log(event, node, center, detail="", reading=None, when=None) -> None
             print(f"hmi_cia402.csv: not written ({exc}); later write errors are not shown", file=sys.stderr)
 
 
-class Cia402Page(Page):
-    """CiA 402 for the current axis, over SDO. While shown and connected, the drive state is read about every
+class ToolPage(ttk.Frame):
+    def __init__(self, master, app):
+        super().__init__(master, padding=12)
+        self.app = app
+        self.motor = None
+
+    def on_connected(self, motor):
+        self.motor = motor
+
+    def on_disconnected(self):
+        self.motor = None
+
+
+class Cia402Page(ToolPage):
+    """CiA 402 tool window for the current axis, over SDO. Modes are listed on the left (CIA402_MODES); only the
+    open ones can be enabled. While the window is shown and connected, the drive state is read about every
     0.2 s. Halt, Quick stop and Disable Voltage run on a side thread, not the Worker queue (as the app's emergency
     stop does). Enable and Move check app.stop_gen, so a stop that lands first makes them refuse to run.
     Enable records the actual position as the safety window center; Move stays within center +/- N inc.
@@ -1118,15 +1174,17 @@ class Cia402Page(Page):
         self._backoff = 0
         self._stop_error = None  # (what, exc) from a stop thread; _tick shows it on the Tk thread
         self._pos = None  # last position shown (None: dashes); the offset estimate is computed from it
-        # ttk.Entry and ttk.Label widgets only: this page holds no tk.StringVar
+        # ttk.Entry and ttk.Label widgets only: this page holds no tk.StringVar (read on the worker would be unsafe)
         self.readout: dict[str, ttk.Label] = {}
+
+        self.visible = False  # set by Cia402Window: the drive is read only while the window is shown
+        self.mode_key = "pp"
 
         bar = ttk.Frame(self)
         bar.pack(fill="x")
         ttk.Button(bar, text=T("Prepare"), command=self.do_prepare).pack(side="left")
-        ttk.Button(bar, text=T("Enable"), style="Accent.TButton", command=self.do_enable).pack(
-            side="left", padx=6
-        )
+        self.enable_btn = ttk.Button(bar, text=T("Enable"), style="Accent.TButton", command=self.do_enable)
+        self.enable_btn.pack(side="left", padx=6)
         ttk.Button(bar, text=T("Fault reset"), command=self.do_fault_reset).pack(side="left")
         stops = ttk.Frame(bar)
         stops.pack(side="right")
@@ -1134,6 +1192,7 @@ class Cia402Page(Page):
             (T("Halt"), self.do_halt),
             (T("Quick stop"), self.do_quick_stop),
             (T("Disable Voltage"), self.do_disable_voltage),
+            ("■ " + T("緊急停止 (Esc)"), app.emergency_stop),
         ):
             tk.Button(
                 stops,
@@ -1148,8 +1207,19 @@ class Cia402Page(Page):
                 pady=3,
             ).pack(side="left", padx=(6, 0))
 
-        status = ttk.LabelFrame(self, text=T("驅動器狀態（每約 0.2 秒以 SDO 讀取）"), padding=10)
-        status.pack(fill="x", pady=(10, 0))
+        body = ttk.Frame(self)
+        body.pack(fill="both", expand=True, pady=(10, 0))
+
+        modes = ttk.LabelFrame(body, text=T("模式"), padding=8)
+        modes.pack(side="left", fill="y")
+        self.mode_buttons: dict[str, ttk.Button] = {}
+        for key, number, title, is_open, _record in CIA402_MODES:
+            b = ttk.Button(modes, text=T(title), width=24, command=lambda k=key: self.pick_mode(k))
+            b.pack(fill="x", pady=(0, 4))
+            self.mode_buttons[key] = b
+
+        status = ttk.LabelFrame(body, text=T("驅動器狀態（約 0.2 秒讀取一次）"), padding=10)
+        status.pack(side="right", fill="y")
         rows = (
             ("state", T("狀態")),
             ("sw", T("Statusword（6041h）")),
@@ -1160,33 +1230,59 @@ class Cia402Page(Page):
             ("emcy", T("最後 EMCY")),
         )
         for r, (key, label) in enumerate(rows):
-            ttk.Label(status, text=label, width=24).grid(row=r, column=0, sticky="w", pady=2)
+            ttk.Label(status, text=label, style="Muted.TLabel").grid(row=2 * r, column=0, sticky="w")
             value = ttk.Label(status, text="—", font=(app.fonts["mono"], 11))
-            value.grid(row=r, column=1, sticky="w", padx=8)
+            value.grid(row=2 * r + 1, column=0, sticky="w", pady=(0, 6))
             self.readout[key] = value
-            if key == "deg":
-                ttk.Label(
-                    status,
-                    text=T(
-                        "估算（未驗證：假設 {inc} inc/馬達圈、減速比 {gear}）",
-                        inc=INC_PER_MOTOR_REV,
-                        gear=GEAR_RATIO,
-                    ),
-                    style="Muted.TLabel",
-                ).grid(row=r, column=2, sticky="w")
+        ttk.Label(
+            status,
+            text=T(
+                "估算（未驗證：假設 {inc} inc/馬達圈、減速比 {gear}）",
+                inc=INC_PER_MOTOR_REV,
+                gear=GEAR_RATIO,
+            ),
+            style="Muted.TLabel",
+            wraplength=240,
+        ).grid(row=2 * len(rows), column=0, sticky="w")
 
-        move = ttk.LabelFrame(self, text=T("移動（絕對位置，inc）"), padding=10)
+        center = ttk.Frame(body, padding=(12, 0))
+        center.pack(side="left", fill="both", expand=True)
+        head = ttk.Frame(center)
+        head.pack(fill="x")
+        self.mode_title = ttk.Label(head, text="", font=("TkHeadingFont", 13))
+        self.mode_title.pack(side="left")
+        self.mode_badge = ttk.Label(head, text="", style="Muted.TLabel")
+        self.mode_badge.pack(side="left", padx=(12, 0))
+        self.panels: dict[str, ttk.Frame] = {}
+        for key, number, title, is_open, record in CIA402_MODES:
+            self.panels[key] = self._mode_panel(center, key, title, is_open, record)
+        self.pick_mode("pp")
+
+    def _mode_panel(self, parent, key, title, is_open, record) -> ttk.Frame:
+        """One frame per mode, shown by pick_mode. A mode that is not open shows why."""
+        panel = ttk.Frame(parent)
+        if key != "pp":
+            ttk.Label(
+                panel,
+                text=T("本視窗尚未開放此模式。")
+                + "\n"
+                + T(record)
+                + "\n"
+                + T("開放條件：新版 driverlist 與操作員實機驗收。"),
+                wraplength=480,
+                justify="left",
+            ).pack(anchor="w", pady=(12, 0))
+            return panel
+        move = ttk.LabelFrame(panel, text=T("移動（絕對位置，inc）"), padding=10)
         move.pack(fill="x", pady=(10, 0))
-        ttk.Label(move, text=T("目標位置 (inc)"), width=24).grid(row=0, column=0, sticky="w")
+        ttk.Label(move, text=T("目標位置 (inc)"), width=22).grid(row=0, column=0, sticky="w")
         self.target = ttk.Entry(move, width=12)
         self.target.grid(row=0, column=1, sticky="w", padx=8)
+        ttk.Button(move, text=T("Move"), style="Accent.TButton", command=self.do_move).grid(row=0, column=2)
         self.target_deg = ttk.Label(move, text="", style="Muted.TLabel")
-        self.target_deg.grid(row=0, column=2, sticky="w")
-        ttk.Button(move, text=T("Move"), style="Accent.TButton", command=self.do_move).grid(
-            row=0, column=3, padx=(16, 0)
-        )
+        self.target_deg.grid(row=1, column=0, columnspan=3, sticky="w", pady=(4, 0))
 
-        limits = ttk.LabelFrame(self, text=T("安全窗口與速度上限（Enable 時套用）"), padding=10)
+        limits = ttk.LabelFrame(panel, text=T("安全窗口與速度上限（Enable 時套用）"), padding=10)
         limits.pack(fill="x", pady=(10, 0))
         self.window_inc = ttk.Entry(limits, width=10)
         self.vmax_inc = ttk.Entry(limits, width=10)
@@ -1198,27 +1294,42 @@ class Cia402Page(Page):
                 (T("加減速 (inc/s²)"), self.acc_inc, ACC_DEFAULT),
             )
         ):
-            ttk.Label(limits, text=label, width=24).grid(row=r, column=0, sticky="w", pady=2)
+            ttk.Label(limits, text=label, width=22).grid(row=r, column=0, sticky="w", pady=2)
             entry.insert(0, str(default))
             entry.grid(row=r, column=1, sticky="w", padx=8)
         self.center_text = ttk.Label(limits, text="", style="Muted.TLabel")
-        self.center_text.grid(row=0, column=2, rowspan=3, sticky="w", padx=(16, 0))
+        self.center_text.grid(row=3, column=0, columnspan=2, sticky="w", pady=(6, 0))
         ttk.Label(
-            self,
+            panel,
             text=T(
                 "只做絕對位置移動（PP）；不允許相對移動（60F2h 參考 UNKNOWN）。Enable 時把目前位置記為安全窗口中心，之後只能移到中心 ± N inc 之內。"
-            ),
-            style="Muted.TLabel",
-            wraplength=900,
-        ).pack(anchor="w", pady=(10, 0))
-        ttk.Label(
-            self,
-            text=T(
+            )
+            + "\n"
+            + T(
                 "N 1～50000（預設 500）；vmax 1～10000 inc/s（預設 1000）；加減速 1～20000 inc/s²（預設 2000）。超出範圍會拒絕，不會自動截斷。Halt 後驅動器仍是 operation enabled：要先按 Disable Voltage，才能再 Enable。"
             ),
             style="Muted.TLabel",
-            wraplength=900,
-        ).pack(anchor="w", pady=(4, 0))
+            wraplength=480,
+            justify="left",
+        ).pack(anchor="w", pady=(10, 0))
+        return panel
+
+    def pick_mode(self, key: str) -> None:
+        """Shows one mode's panel. Refused while the drive may be energized: the mode is set by Enable."""
+        if key != self.mode_key and self.active():
+            return self._warn(T("CiA402 仍啟用或有指令未完成，請先按 Disable Voltage 再切換模式。"))
+        self.mode_key = key
+        for k, panel in self.panels.items():
+            panel.pack_forget()
+            self.mode_buttons[k].configure(style="Accent.TButton" if k == key else "TButton")
+        _key, number, title, is_open, _record = next(m for m in CIA402_MODES if m[0] == key)
+        self.panels[key].pack(fill="both", expand=True)
+        self.mode_title.configure(text=f"{T(title)}　6060h = {number}")
+        self.mode_badge.configure(text=T("僅模擬測試，未實機驗收") if is_open else T("尚未開放"))
+        self.enable_btn.state(["!disabled"] if is_open else ["disabled"])
+
+    def shown(self) -> bool:
+        return self.visible
 
     # connection: App.select_axis and the connect/disconnect paths call these like every other page
     def on_connected(self, motor):
@@ -1393,6 +1504,8 @@ class Cia402Page(Page):
             return self._warn(T("CiA402 仍啟用：請先按 Disable Voltage。"))
         if not c.prepared:
             return self._warn(T("請先 Prepare"))
+        if not next(m[3] for m in CIA402_MODES if m[0] == self.mode_key):
+            return self._warn(T("本視窗尚未開放此模式。"))
         try:
             vmax = _int_in(self.vmax_inc.get(), 1, VMAX_MAX, T("速度上限 vmax (inc/s)"))
             acc = _int_in(self.acc_inc.get(), 1, ACC_MAX, T("加減速 (inc/s²)"))
@@ -1711,7 +1824,11 @@ class ToolWindow(tk.Toplevel):
 
 class MitWindow(ToolWindow):
     def __init__(self, app):
-        super().__init__(app, T("MIT 控制"), MitPage, "940x480")
+        super().__init__(app, T("MIT 控制"), MitPage, "940x520")
+
+    def show(self):
+        self.page.visible = True
+        super().show()
 
     def active(self) -> bool:
         return self.page.active()
@@ -1728,8 +1845,27 @@ class MitWindow(ToolWindow):
         self.page._enabling = value
 
     def _close(self):  # closing the MIT window stops it: no hidden window keeps a motor in motor mode
-        if self.page.active():
+        if self.page.active() or self.page.can_send():
             self.page.disable()
+        self.page.visible = False
+        self.withdraw()
+
+
+class Cia402Window(ToolWindow):
+    def __init__(self, app):
+        super().__init__(app, T("CiA 402 控制"), Cia402Page, "1100x620")
+
+    def show(self):
+        self.page.visible = True
+        super().show()
+
+    def active(self) -> bool:
+        return self.page.active()
+
+    def _close(self):  # closing stops it, as MIT does: no hidden window keeps the drive energized
+        if self.page.active():
+            self.page.do_disable_voltage()
+        self.page.visible = False
         self.withdraw()
 
 
@@ -1741,19 +1877,6 @@ class NetIoWindow(ToolWindow):
         super().show()
         if self.page.motor is not None:
             self.page.refresh()
-
-
-class ToolPage(ttk.Frame):
-    def __init__(self, master, app):
-        super().__init__(master, padding=12)
-        self.app = app
-        self.motor = None
-
-    def on_connected(self, motor):
-        self.motor = motor
-
-    def on_disconnected(self):
-        self.motor = None
 
 
 # --------------------------------------------------------------------------- MIT control
@@ -1794,15 +1917,24 @@ class MitPage(ToolPage):
         ttk.Button(top, text="Disable (FD)", command=self.disable).pack(side="left", padx=6)
         ttk.Button(top, text=T("目前位置當目標"), command=self.hold_here).pack(side="left")
         ttk.Button(top, text="Set Zero…", command=self.set_zero).pack(side="left", padx=6)
-        ttk.Button(top, text="Prepare", command=self.prepare).pack(side="left")
-        right = ttk.Frame(top)
+        # ready line, with the stream controls on its right: the check (Motor.prepare, reads only) runs by itself
+        # while the window is shown
+        ready = ttk.Frame(self)
+        ready.pack(fill="x", pady=(8, 0))
+        self.ready_dot = tk.Label(ready, text="●", bg=theme.BG, font=("TkDefaultFont", 12))
+        self.ready_dot.pack(side="left")
+        self.ready_text = ttk.Label(ready, text="")
+        self.ready_text.pack(side="left", padx=(4, 0))
+        right = ttk.Frame(ready)
         right.pack(side="right")
+        ttk.Button(right, text=T("重新檢查"), command=self.recheck).pack(side="left", padx=(0, 12))
         self.stream_btn = ttk.Button(right, text=T("開始連續送出"), command=self.toggle_stream)
         self.stream_btn.pack(side="left")
         ttk.Label(right, text="Hz").pack(side="left", padx=(8, 2))
         self.rate = tk.IntVar(value=200)
         ttk.Spinbox(right, from_=20, to=500, increment=10, textvariable=self.rate, width=5).pack(side="left")
-        ttk.Button(right, text=T("送一幀"), command=self.send_once).pack(side="left", padx=(8, 0))
+        self.once_btn = ttk.Button(right, text=T("送一幀"), command=self.send_once)
+        self.once_btn.pack(side="left", padx=(8, 0))
 
         grid = ttk.LabelFrame(self, text=T("目標（改動立即套用到連續送出）"), padding=10)
         grid.pack(fill="x", pady=10)
@@ -1842,6 +1974,10 @@ class MitPage(ToolPage):
         ttk.Label(self, text=note, wraplength=880, foreground=theme.WARN).pack(anchor="w", pady=(10, 0))
         self.streamer: MitStreamer | None = None
         self._enabling = False
+        self.visible = False  # set by MitWindow; the check runs only while shown
+        self._enabled_gen = None  # app.stop_gen at the last successful Enable; any stop makes it stale
+        self._enabled_motor = None
+        self._check: tuple[str, str] | None = None  # ("ok" | "fail" | "busy", text) for self.motor
         self.after(100, self._update_feedback)
 
     def on_disconnected(self):
@@ -1864,16 +2000,68 @@ class MitPage(ToolPage):
         if self.streamer is not None:
             self.streamer.set_target(*self._target())
 
-    def prepare(self):
-        m = self.app.require_motor()
-        if m:
-            self.app.run(
-                m.prepare,
-                lambda lim: self.fb_text.set(
-                    T("範圍 P ±{p}  V ±{v}  T ±{t}", p=lim.p_max, v=lim.v_max, t=lim.t_max)
-                ),
-                "Prepare",
-            )
+    def on_connected(self, motor):
+        super().on_connected(motor)
+        self._check = None
+
+    def recheck(self):
+        if self._check is None or self._check[0] != "busy":
+            self._check = None
+        self._auto_check()
+
+    def _auto_check(self):
+        """Motor.prepare() (reads only: MIT id, control gate, RAM 01-11 = 6, P/V/T ranges) once per motor while
+        the window is shown and nothing runs. Its result is the ready line; a failure is not retried by itself."""
+        m = self.motor
+        if m is None or not self.visible or self.active() or self._check is not None:
+            return
+        self._check = ("busy", "")
+
+        def done(result):
+            if self.motor is not m or isinstance(result, JobCancelled):
+                self._check = None
+                return
+            if isinstance(result, BaseException):
+                self._check = ("fail", f"{type(result).__name__}: {result}")
+            else:
+                self._check = ("ok", "")
+
+        self.app.worker.submit(m.prepare, done, done)
+
+    def can_send(self) -> bool:
+        """MIT frames go out only after an Enable from this window that no stop, FD or watchdog has ended."""
+        m = self.motor
+        return (
+            m is not None
+            and self._enabled_motor is m
+            and self._enabled_gen == self.app.stop_gen
+            and not m.watchdog_tripped
+        )
+
+    def _ready_state(self) -> tuple[str, str]:
+        """(colour, text) for the ready line."""
+        m = self.motor
+        if m is None:
+            return theme.MUTED, T("未連線")
+        if self.streamer is not None and self.streamer.running:
+            return theme.OK, T("運轉中：連續送出 MIT")
+        if self._enabling:
+            return theme.WARN, T("Enable 中…")
+        if self.can_send():
+            return theme.WARN, T("已 Enable，未連續送出")
+        if m.watchdog_tripped:
+            return theme.DANGER, T("看門狗已送 FD：要再 Enable 才能送出")
+        kind, text = self._check or ("busy", "")
+        if kind == "fail":
+            return theme.DANGER, T("未就緒：{e}", e=text)
+        if kind == "busy":
+            return theme.MUTED, T("檢查中…")
+        if m.limits is None:
+            return theme.MUTED, T("參數已變更，按「重新檢查」或直接 Enable")
+        lim = m.limits
+        return theme.OK, T(
+            "就緒：按 Enable 開始。範圍 P ±{p}  V ±{v}  T ±{t}", p=lim.p_max, v=lim.v_max, t=lim.t_max
+        )
 
     def active(self) -> bool:
         return self._enabling or (self.streamer is not None and self.streamer.running)
@@ -1936,6 +2124,8 @@ class MitPage(ToolPage):
                 return
             if pos is None:
                 return
+            self._enabled_gen, self._enabled_motor = gen, m
+            self._check = ("ok", "")
             self.vars["pos"].set(round(pos, 4))
             self.vars["vel"].set(0.0)
             self.stream_btn.configure(text=T("停止連續送出"))
@@ -1943,6 +2133,7 @@ class MitPage(ToolPage):
         self.app.worker.submit(go, done, done)
 
     def disable(self):
+        self._enabled_gen = None
         self.app.stop_gen += 1
         self.stop_stream()
         if self.motor is not None:
@@ -1975,6 +2166,9 @@ class MitPage(ToolPage):
 
     def send_once(self):
         m = self.app.require_motor()
+        if m and not self.can_send():
+            messagebox.showwarning("MIT", T("請先按 Enable"))
+            return
         if m:
             target = self._target()
             self.app.run(lambda: m.send_mit(*target), None, T("送出 MIT"))
@@ -1987,8 +2181,8 @@ class MitPage(ToolPage):
         if m is None or self._enabling:
             return
         self.stop_stream()
-        if m.limits is None:
-            messagebox.showwarning("MIT", T("請先 Prepare 或 Enable"))
+        if not self.can_send() or m.limits is None:
+            messagebox.showwarning("MIT", T("請先按 Enable"))
             return
         self.streamer = MitStreamer(m, self._rate())
         self.streamer.set_target(*self._target())
@@ -2001,6 +2195,13 @@ class MitPage(ToolPage):
         self.stream_btn.configure(text=T("開始連續送出"))
 
     def _update_feedback(self):
+        self._auto_check()
+        colour, text = self._ready_state()
+        self.ready_dot.configure(fg=colour)
+        self.ready_text.configure(text=text)
+        running = self.streamer is not None and self.streamer.running
+        self.once_btn.state(["!disabled"] if self.can_send() and not running else ["disabled"])
+        self.stream_btn.state(["!disabled"] if running or self.can_send() else ["disabled"])
         m = self.motor
         if m is not None and m.state is not None:
             s = m.state

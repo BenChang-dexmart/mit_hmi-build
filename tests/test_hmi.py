@@ -874,7 +874,7 @@ def cia(app, monkeypatch):
 
 
 def _page(app):
-    return app.pages["cia402"]
+    return app.cia402.page
 
 
 def _set(entry, text):
@@ -890,7 +890,7 @@ def _ready(rec):
         _connect(app)
     drive = app.controller.transport.drives[app.motor.node]
     drive.ram[(1, 11)] = 5  # CIA402_CAN
-    app.notebook.select(_page(app))
+    app.open_cia402()
     _page(app).do_prepare()
     _until(app, lambda: app.motor.cia402().prepared)
     return drive
@@ -910,11 +910,46 @@ def _spy(calls, name, fn):
     return wrapper
 
 
-def test_cia402_tab_is_the_fourth_page(cia):
+def test_cia402_is_a_tool_window_not_a_tab(cia):
     app = cia.app
     _connect(app)
-    assert app.notebook.tab(3, "text") == "CiA402"
+    assert [app.notebook.tab(i, "text") for i in range(app.notebook.index("end"))] == [
+        "參數",
+        "監視資料",
+        "診斷",
+    ]
     assert _page(app).motor is app.motor and _page(app).center is None and not _page(app).active()
+    assert not _page(app).shown()  # hidden: no SDO poll
+    app.open_cia402()
+    assert _page(app).shown() and app.cia402.state() == "normal"
+    app.cia402._close()
+    assert not _page(app).shown() and app.cia402.state() == "withdrawn"
+
+
+def test_cia402_only_open_modes_can_be_enabled_and_modes_lock_while_active(cia):
+    from dexmart_hmi.pages import CIA402_MODES
+
+    app = cia.app
+    drive = _ready(cia)
+    page = _page(app)
+    assert [m[0] for m in CIA402_MODES if m[3]] == ["pp"]
+    page.pick_mode("pv")
+    assert page.mode_key == "pv" and "disabled" in page.enable_btn.state()
+    page.do_enable()  # the button is disabled; a direct call is refused too
+    assert cia.warnings and cia.asked == [] and drive.controlwords == []
+    page.pick_mode("pp")
+    _enable(cia)
+    page.pick_mode("hm")  # refused while enabled
+    assert page.mode_key == "pp" and "Disable Voltage" in cia.warnings[-1]
+
+
+def test_cia402_closing_the_window_while_enabled_sends_disable_voltage(cia):
+    app = cia.app
+    drive = _ready(cia)
+    _enable(cia)
+    app.cia402._close()
+    _until(app, lambda: drive.controlwords[-1] == 0x00)  # disable voltage
+    assert _page(app).center is None and not _page(app).shown()
 
 
 def test_cia402_prepare_refuses_ram_01_11_other_than_5(cia):
@@ -1123,7 +1158,7 @@ def test_cia402_withdrawal_still_runs_when_position_fails_after_a_stop(cia, monk
     assert _page(app).center is None and not _page(app).active()
 
 
-def test_cia402_polling_runs_only_while_the_tab_is_shown(cia, monkeypatch):
+def test_cia402_polling_runs_only_while_the_window_is_shown(cia, monkeypatch):
     from dexmart.cia402 import Cia402
 
     app = cia.app
@@ -1132,10 +1167,10 @@ def test_cia402_polling_runs_only_while_the_tab_is_shown(cia, monkeypatch):
     real = Cia402.statusword
     monkeypatch.setattr(Cia402, "statusword", lambda self: reads.append(1) or real(self))
     _pump(app, 0.6)
-    assert reads == []  # the parameter tab is shown: no CiA 402 read
-    app.notebook.select(_page(app))
+    assert reads == []  # the CiA 402 window is hidden: no CiA 402 read
+    app.open_cia402()
     _until(app, lambda: len(reads) >= 3)  # about 5 Hz
-    app.notebook.select(0)
+    app.cia402._close()
     _pump(app, 0.5)
     hidden = len(reads)
     _pump(app, 0.8)
@@ -1570,3 +1605,61 @@ def test_mit_page_fields_slider_snaps_and_feedback_digits(app):
     finally:
         page.motor = None
         page.destroy()
+
+
+def test_action_outcome_reports_failed_batch_rows_instead_of_ok():
+    from dexmart.motor import WriteResult
+    from dexmart_hmi.app import action_outcome
+
+    assert action_outcome(None) == {"ok": True}
+    assert action_outcome([WriteResult("01-01", "written", 1), WriteResult("01-02", "unchanged", 2)]) == {
+        "ok": True,
+        "rows": {"written": 1, "unchanged": 1},
+    }
+    out = action_outcome(
+        [
+            WriteResult("01-01", "written", 1),
+            WriteResult("01-02", "failed", 2, "abort"),
+            WriteResult("01-03", "not_run", 3),
+        ]
+    )
+    assert out == {"ok": False, "rows": {"written": 1, "failed": 1, "not_run": 1}, "failed": "01-02: abort"}
+
+
+def test_mit_window_checks_by_itself_and_sends_only_after_enable(app, monkeypatch):
+    from dexmart import mit as mit_codec
+
+    warnings = []
+    monkeypatch.setattr("tkinter.messagebox.showwarning", lambda *a, **k: warnings.append(a))
+    monkeypatch.setattr(app, "confirm", lambda *a: True)
+    _connect(app)
+    page = app.mit.page
+    drive = _drive(app)
+    _pump(app, 0.5)
+    assert app.motor.limits is None  # hidden window: no check
+    app.open_mit()
+    _until(app, lambda: page.ready_text.cget("text").startswith("就緒"))
+    assert "disabled" in page.once_btn.state() and "disabled" in page.stream_btn.state()
+    page.send_once()
+    page.toggle_stream()
+    _pump(app, 0.3)
+    commands = [f for f in drive.mit_frames if f[:7] != mit_codec.COMMAND_PREFIX]
+    assert len(warnings) == 2 and commands == [] and not drive.enabled  # nothing sent without Enable
+    page.enable()
+    _until(app, lambda: page.can_send() and page.streamer is not None and page.streamer.running)
+    _until(app, lambda: page.ready_text.cget("text").startswith("運轉中"))
+    page.disable()
+    _pump(app, 0.3)
+    assert not page.can_send() and not drive.enabled
+    app.mit._close()
+    assert not page.visible
+
+
+def test_mit_window_shows_why_it_is_not_ready(app):
+    _connect(app)
+    _drive(app).ram[(1, 11)] = 5  # CiA 402, not MIT
+    page = app.mit.page
+    app.open_mit()
+    _until(app, lambda: page.ready_text.cget("text").startswith("未就緒"))
+    assert "01-11" in page.ready_text.cget("text")
+    app.mit._close()

@@ -1102,7 +1102,10 @@ class App(tk.Tk):
                     ),
                     T("型號：{m}（峰值力矩 {t} Nm）", m=m.model.name, t=m.model.peak_torque_nm),
                     T("型號來源：{s}", s=source),
-                    T("韌體已驗證：{v}", v=T("是") if m.verified else T("否")),
+                    T(
+                        "韌體已驗證：{v}",
+                        v=T("是") if ident.firmware_version in m.model.verified_firmware else T("否"),
+                    ),
                     T("可控制（MIT 等）：{v}", v=T("是") if m.control_allowed else T("否")),
                     *extra,
                     f"Error register (1001h): {m.read_error_register():#04x}",

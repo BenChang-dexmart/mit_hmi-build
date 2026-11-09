@@ -612,4 +612,5 @@ TABLE: dict[str, tuple[str, str]] = {
         "读取来源失败，未写入：{e}",
         "Reading the source failed, nothing written: {e}",
     ),
+    "型號未確認": ("型号未确认", "model not confirmed"),
 }

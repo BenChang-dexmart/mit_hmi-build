@@ -1894,3 +1894,12 @@ def test_copy_params_dialog_refuses_after_a_reconnect(multi, monkeypatch):
 
 def _drive_of(app, node):
     return app.controller.transport.drives[node]
+
+
+def test_copy_params_marks_a_model_from_the_connection_settings(multi):
+    from dexmart_hmi import copy_params
+
+    multi.model_source[7] = "dialog"  # 1008h named no model: PJI106 only because the settings say so
+    dialog = copy_params.CopyDialog(multi)
+    assert "型號未確認" in dialog.mismatch[7]
+    dialog.destroy()

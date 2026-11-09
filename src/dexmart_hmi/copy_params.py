@@ -35,9 +35,12 @@ def parse_excluded(text: str) -> set[str]:
     return out
 
 
-def mismatch(source, target) -> str:
-    """ "" when the target is the same model and firmware as the source, else why not."""
+def mismatch(source, target, confirmed=lambda m: True) -> str:
+    """Empty when the target is the same model and firmware as the source, else why not. confirmed(motor) is
+    False when the model came from the connection settings, not 1008h: two such drives may differ."""
     why = []
+    if not (confirmed(source) and confirmed(target)):
+        why.append(T("型號未確認"))
     if target.model.name != source.model.name:
         why.append(T("型號不同"))
     if target.identity.firmware_version != source.identity.firmware_version:
@@ -131,6 +134,7 @@ class CopyDialog(tk.Toplevel):
     def __init__(self, app):
         super().__init__(app)
         self.app = app
+        self._confirmed = lambda m: app.model_source.get(m.node) == "device_name"
         self.source = app.motor
         self.title(T("參數複製到多顆馬達"))
         self.configure(background=theme.BG)
@@ -145,7 +149,8 @@ class CopyDialog(tk.Toplevel):
                 m=src.model.name,
                 d=src.identity.device_name,
                 f=src.identity.firmware_version,
-            ),
+            )
+            + ("" if self._confirmed(src) else "  " + T("（型號取自連線設定）")),
             font=("TkHeadingFont",),
         ).pack(anchor="w")
         box = ttk.LabelFrame(outer, text=T("目標馬達（可多選）"), padding=8)
@@ -157,7 +162,7 @@ class CopyDialog(tk.Toplevel):
             ttk.Label(box, text=T("匯流排上沒有其他在線的馬達。"), style="Muted.TLabel").pack(anchor="w")
         for n in others:
             m = app.controller.motors[n]
-            why = mismatch(src, m)
+            why = mismatch(src, m, self._confirmed)
             self.mismatch[n] = why
             var = self.targets[n] = tk.BooleanVar(value=False)
             row = ttk.Frame(box)

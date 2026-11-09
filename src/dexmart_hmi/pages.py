@@ -77,7 +77,10 @@ def _desc_box(parent):
 
 # --------------------------------------------------------------------------- 小算盤 (A_HMI §3.2)
 class CalcDialog(tk.Toplevel):
-    """Keypad dialog. 數值 writes EEP, Ram writes RAM; 預設值／最大值／最小值 are shown, not writable."""
+    """Keypad dialog. 數值 writes EEP, Ram writes RAM; 預設值／最大值／最小值 are shown, not writable.
+    Rows without an enum get a bit row (bits 15..0) above the keypad, kept in step with the number; bits outside
+    the row's writable mask are disabled (Motor refuses to change them). The number starts at the chosen
+    target's current value, so a bit can be flipped without retyping the rest."""
 
     def __init__(self, app, pid: str, values: dict, on_written=None):
         super().__init__(app)
@@ -102,13 +105,20 @@ class CalcDialog(tk.Toplevel):
             )
         ):
             ttk.Radiobutton(
-                left, text=label, variable=self.target, value=key, state="normal" if writable else "disabled"
+                left,
+                text=label,
+                variable=self.target,
+                value=key,
+                state="normal" if writable else "disabled",
+                command=self._target_picked,
             ).grid(row=r, column=0, sticky="w", pady=5)
             ttk.Label(left, text=str(values.get(key, "—")), width=8, anchor="e").grid(
                 row=r, column=1, sticky="e"
             )
         right = ttk.Frame(outer)
         right.grid(row=0, column=1)
+        self.values = values
+        self._fresh = False
         self.display = tk.StringVar(value="")
         disp = tk.Entry(
             right,
@@ -121,23 +131,43 @@ class CalcDialog(tk.Toplevel):
             highlightthickness=0,
         )
         disp.grid(row=0, column=0, columnspan=4, sticky="ew", pady=(0, 4), ipady=4)
+        self.disp = disp
         disp.focus_set()
+        self.hex_text = ttk.Label(right, text="", style="Muted.TLabel")
+        self.hex_text.grid(row=1, column=2, columnspan=2, sticky="e", pady=(0, 6))
         ttk.Label(
             right, text=T("範圍 {lo} ~ {hi}", lo=entry.raw_min, hi=entry.raw_max), style="Muted.TLabel"
-        ).grid(row=1, column=0, columnspan=4, sticky="w", pady=(0, 6))
+        ).grid(row=1, column=0, columnspan=2, sticky="w", pady=(0, 6))
+        self.bits: list[tk.IntVar] = []
+        if not entry.enum:
+            bits = ttk.LabelFrame(right, text=T("Bit（勾選＝1）"), padding=(6, 2))
+            bits.grid(row=2, column=0, columnspan=4, sticky="ew", pady=(0, 6))
+            self.bits = [tk.IntVar(value=0) for _ in range(16)]
+            for b in range(15, -1, -1):
+                col, row = 7 - b % 8, 0 if b >= 8 else 2
+                ttk.Label(bits, text=str(b), style="Muted.TLabel", width=2, anchor="center").grid(
+                    row=row, column=col
+                )
+                ttk.Checkbutton(
+                    bits,
+                    variable=self.bits[b],
+                    command=self._bit_toggled,
+                    state="normal" if entry.writable_mask >> b & 1 else "disabled",
+                ).grid(row=row + 1, column=col)
+        self.display.trace_add("write", lambda *_a: self._show_bits())
         keys = [
-            ("-", 2, 0),
-            ("C", 2, 1),
-            ("Back", 2, 2),
-            ("7", 3, 0),
-            ("8", 3, 1),
-            ("9", 3, 2),
-            ("4", 4, 0),
-            ("5", 4, 1),
-            ("6", 4, 2),
-            ("1", 5, 0),
-            ("2", 5, 1),
-            ("3", 5, 2),
+            ("-", 3, 0),
+            ("C", 3, 1),
+            ("Back", 3, 2),
+            ("7", 4, 0),
+            ("8", 4, 1),
+            ("9", 4, 2),
+            ("4", 5, 0),
+            ("5", 5, 1),
+            ("6", 5, 2),
+            ("1", 6, 0),
+            ("2", 6, 1),
+            ("3", 6, 2),
         ]
         style = dict(
             width=5,
@@ -154,7 +184,7 @@ class CalcDialog(tk.Toplevel):
                 row=r, column=c, padx=2, pady=2
             )
         tk.Button(right, text="0", command=lambda: self._key("0"), **{**style, "width": 11}).grid(
-            row=6, column=0, columnspan=2, sticky="ew", padx=2, pady=2
+            row=7, column=0, columnspan=2, sticky="ew", padx=2, pady=2
         )
         tk.Button(
             right,
@@ -167,7 +197,8 @@ class CalcDialog(tk.Toplevel):
             activebackground="#0550ae",
             activeforeground="#ffffff",
             font=("TkHeadingFont",),
-        ).grid(row=2, column=3, rowspan=5, sticky="ns", padx=(6, 2), pady=2)
+        ).grid(row=3, column=3, rowspan=5, sticky="ns", padx=(6, 2), pady=2)
+        self._target_picked()
         if entry.enum:
             ttk.Label(
                 outer,
@@ -180,8 +211,34 @@ class CalcDialog(tk.Toplevel):
         theme.center(self, app)
         theme.modal(self, app)
 
+    def _target_picked(self):
+        """The number starts at the chosen target's current value (blank when it was not read)."""
+        current = self.values.get(self.target.get())
+        self.display.set("" if current is None else str(current))
+        self._fresh = True  # the first digit replaces the shown value, as on a calculator
+        self.disp.select_range(0, "end")
+
+    def _show_bits(self):
+        try:
+            raw = int(self.display.get())
+        except ValueError:
+            raw = None
+        ok = raw is not None and 0 <= raw <= 0xFFFF
+        self.hex_text.configure(text=f"0x{raw:04X}" if ok else "")
+        if ok:
+            for b, var in enumerate(self.bits):
+                if var.get() != raw >> b & 1:
+                    var.set(raw >> b & 1)
+
+    def _bit_toggled(self):
+        self.display.set(str(sum(var.get() << b for b, var in enumerate(self.bits))))
+        self._fresh = False
+
     def _key(self, text):
         value = self.display.get()
+        if self._fresh and text not in ("C", "Back", "-"):
+            value = ""
+        self._fresh = False
         if text == "C":
             value = ""
         elif text == "Back":

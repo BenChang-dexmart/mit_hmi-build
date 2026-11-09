@@ -1663,3 +1663,43 @@ def test_mit_window_shows_why_it_is_not_ready(app):
     _until(app, lambda: page.ready_text.cget("text").startswith("未就緒"))
     assert "01-11" in page.ready_text.cget("text")
     app.mit._close()
+
+
+def test_keypad_bit_row_follows_the_value_and_respects_the_mask(app):
+    from dexmart_hmi.pages import CalcDialog
+
+    _connect(app)
+    m = app.motor
+    params = app.pages["params"]
+    _until(app, lambda: params.values.get("eep", {}).get("05-30") is not None, 10.0)
+    d = CalcDialog(app, "05-30", {"eep": 5, "ram": 1})
+    try:
+        assert d.display.get() == "5" and d.hex_text.cget("text") == "0x0005"
+        assert [v.get() for v in d.bits[:4]] == [1, 0, 1, 0]
+        mask = m.catalog["05-30"].writable_mask
+        boxes = [w for w in _all_widgets(d) if w.winfo_class() == "TCheckbutton"]
+        enabled = sum("disabled" not in b.state() for b in boxes)
+        assert len(boxes) == 16 and enabled == bin(mask).count("1")
+        d.bits[0].set(0)
+        d._bit_toggled()
+        assert d.display.get() == "4"
+        d._key("7")  # after a bit toggle digits append
+        assert d.display.get() == "47"
+        d.target.set("ram")
+        d._target_picked()
+        assert d.display.get() == "1"
+        d._key("3")  # the first digit replaces the shown value
+        assert d.display.get() == "3" and [v.get() for v in d.bits[:2]] == [1, 1]
+    finally:
+        d.destroy()
+
+
+def test_keypad_has_no_bit_row_for_an_enum_row(app):
+    from dexmart_hmi.pages import CalcDialog
+
+    _connect(app)
+    d = CalcDialog(app, "01-11", {"eep": 6, "ram": 6})
+    try:
+        assert d.bits == [] and d.display.get() == "6"
+    finally:
+        d.destroy()

@@ -2,6 +2,8 @@
 every T("...") in the HMI has a row here."""
 
 TABLE: dict[str, tuple[str, str]] = {
+    # keypad bit row
+    "Bit（勾選＝1）": ("Bit（勾选＝1）", "Bits (ticked = 1)"),
     # MIT ready line
     "重新檢查": ("重新检查", "Check again"),
     "運轉中：連續送出 MIT": ("运转中：连续送出 MIT", "Running: streaming MIT"),

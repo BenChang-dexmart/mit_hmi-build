@@ -167,10 +167,7 @@ class CalcDialog(tk.Toplevel):
             for b in range(15, -1, -1):
                 col = (15 - b) + (15 - b) // 4  # a spacer column after every 4 bits
                 if b % 4 == 3 and b != 15:
-                    tk.Frame(bits, width=8, bg=theme.BG).grid(row=0, column=col - 1)
-                ttk.Label(bits, text=str(b), style="Muted.TLabel", font=("TkDefaultFont", 7)).grid(
-                    row=0, column=col
-                )
+                    tk.Frame(bits, width=8, bg=theme.BG).grid(row=1, column=col - 1)
                 writable = bool(entry.writable_mask >> b & 1)
                 cell = tk.Label(
                     bits,

@@ -60,6 +60,10 @@ class Page(ttk.Frame):
         self.motor = None
 
     def shown(self) -> bool:
+        """The selected tab, or a page in a window of its own (AxisMonitorWindow) while that window is shown."""
+        top = self.winfo_toplevel()
+        if top is not self.app:
+            return top.state() != "withdrawn"
         return str(self.app.notebook.select()) == str(self)
 
 
@@ -1167,7 +1171,12 @@ class DiagnosisPage(Page):
         if r is None:
             return
         match = _PID.search(r.source or "")
-        if match and self.motor and self.motor.catalog and match[0] in self.motor.catalog:
+        if match and self.motor is not None and self.motor is not self.app.motor:
+            # the keypad writes the current axis: a window of another node must not open it
+            messagebox.showinfo(
+                r.name, T("要修改請先把目前軸切換到 Node {n}。", n=self.motor.node), parent=self
+            )
+        elif match and self.motor and self.motor.catalog and match[0] in self.motor.catalog:
             self.app.pages["params"].edit(match[0])
         elif not match:
             messagebox.showinfo(r.name, self._why_not(r), parent=self)
@@ -1923,27 +1932,31 @@ class OverviewWindow(tk.Toplevel):
 
 
 class AxisMonitorWindow(tk.Toplevel):
-    """單軸監視: the Monitor page bound to one motor, independent of the current axis. No Dynamic (it
-    writes RAM 09-17)."""
+    """單軸監視 or 單軸診斷: the Monitor (kind "monitor", no Dynamic: it writes RAM 09-17) or Diagnosis page
+    bound to one motor, independent of the current axis."""
 
-    def __init__(self, app, motor):
+    def __init__(self, app, motor, kind: str = "monitor"):
         super().__init__(app)
         self.app = app
         self.node = motor.node
-        self.title(T("Node {n} 監視", n=motor.node))
+        self.kind = kind
+        self.title(self._title())
         self.geometry("900x560")
         self.configure(background=theme.BG)
-        self.page = MonitorPage(self, app, dynamic=False)
+        self.page = MonitorPage(self, app, dynamic=False) if kind == "monitor" else DiagnosisPage(self, app)
         self.page.pack(fill="both", expand=True)
         self.protocol("WM_DELETE_WINDOW", self.close)
         self.page.on_connected(motor)
 
+    def _title(self) -> str:
+        return T("Node {n} 監視", n=self.node) if self.kind == "monitor" else T("Node {n} 診斷", n=self.node)
+
     def show_online(self, online: bool):
-        self.title(T("Node {n} 監視", n=self.node) + ("" if online else "  " + T("（離線）")))
+        self.title(self._title() + ("" if online else "  " + T("（離線）")))
 
     def close(self):
         self.page.on_disconnected()
-        self.app.axis_windows.pop(self.node, None)
+        self.app.axis_windows.pop(self.node if self.kind == "monitor" else (self.node, self.kind), None)
         self.destroy()
 
 

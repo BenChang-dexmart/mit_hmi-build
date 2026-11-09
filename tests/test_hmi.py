@@ -1844,3 +1844,25 @@ def test_parse_excluded_rejects_a_bad_id():
     assert parse_excluded("01-07, 05-02，06-01") == {"01-07", "05-02", "06-01"}
     with pytest.raises(ValueError, match="1-7"):
         parse_excluded("1-7")
+
+
+def test_diagnosis_opens_in_its_own_window_and_never_edits_another_axis(multi, monkeypatch):
+    from dexmart_hmi import pages
+    from dexmart_hmi.pages import CalcDialog
+
+    multi.select_axis(6)
+    multi.open_axis_monitor(7, "diag")
+    w = multi.axis_windows[(7, "diag")]
+    assert w.page.motor.node == 7 and w.page.shown()
+    _until(multi, lambda: any("01-11" in (r.source or "") for r in w.page.rows.values()), 10.0)
+    shown = []
+    monkeypatch.setattr(pages.messagebox, "showinfo", lambda t, text, **k: shown.append(text))
+    key = next(k for k, r in w.page.rows.items() if "01-11" in (r.source or ""))
+    w.page.tree.selection_set(key)
+    w.page._edit(None)
+    _pump(multi, 0.2)
+    assert "Node 7" in shown[-1] and not [c for c in multi.winfo_children() if isinstance(c, CalcDialog)]
+    multi.mark_offline(7)
+    assert "離線" in w.title()
+    w.close()
+    assert (7, "diag") not in multi.axis_windows

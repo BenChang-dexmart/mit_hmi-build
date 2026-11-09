@@ -593,7 +593,16 @@ class App(tk.Tk):
                 ("離開", self._quit),
             ],
         )
-        cascade("檢視", [("驅動器資料", self.show_info), ("多軸總覽", self.open_overview)])
+        cascade(
+            "檢視",
+            [
+                ("驅動器資料", self.show_info),
+                ("多軸總覽", self.open_overview),
+                None,
+                ("監視資料（另開視窗）", lambda: self.detach("monitor")),
+                ("診斷（另開視窗）", lambda: self.detach("diag")),
+            ],
+        )
         cascade(
             "工具",
             [
@@ -943,7 +952,9 @@ class App(tk.Tk):
             return
         self.overview = OverviewWindow(self)
 
-    def open_axis_monitor(self, node: int):
+    def open_axis_monitor(self, node: int, kind: str = "monitor"):
+        """A window of one axis's 監視資料 (kind "monitor") or 診斷 ("diag"), independent of the current axis.
+        Keyed by node for the monitor, (node, "diag") for diagnosis."""
         from .pages import AxisMonitorWindow
 
         if self.controller is None or node not in self.controller.motors:
@@ -951,24 +962,32 @@ class App(tk.Tk):
         if node not in self.online:
             messagebox.showwarning(T("多軸總覽"), T("Node {n} 離線，不能切換。", n=node))
             return
-        window = self.axis_windows.get(node)
+        key = node if kind == "monitor" else (node, kind)
+        window = self.axis_windows.get(key)
         if window is not None:
             window.deiconify()
             window.lift()
             return
-        self.axis_windows[node] = AxisMonitorWindow(self, self.controller.motors[node])
+        self.axis_windows[key] = AxisMonitorWindow(self, self.controller.motors[node], kind)
+
+    def detach(self, kind: str):
+        m = self.require_motor()
+        if m is not None:
+            self.open_axis_monitor(m.node, kind)
 
     def mark_online(self, node: int):
         self.online.add(node)
         self._refresh_axis_box()
-        if node in self.axis_windows:
-            self.axis_windows[node].show_online(True)
+        for window in list(self.axis_windows.values()):
+            if window.node == node:
+                window.show_online(True)
 
     def mark_offline(self, node: int):
         self.online.discard(node)
         self._refresh_axis_box()
-        if node in self.axis_windows:
-            self.axis_windows[node].show_online(False)
+        for window in list(self.axis_windows.values()):
+            if window.node == node:
+                window.show_online(False)
 
     def _close_axis_windows(self):
         for window in list(self.axis_windows.values()):

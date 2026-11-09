@@ -591,4 +591,11 @@ TABLE: dict[str, tuple[str, str]] = {
         "Node {n}：已按紧急停止，未写入",
         "Node {n}: emergency stop pressed, not written",
     ),
+    "監視資料（另開視窗）": ("监视数据（另开窗口）", "Monitor (new window)"),
+    "診斷（另開視窗）": ("诊断（另开窗口）", "Diagnosis (new window)"),
+    "Node {n} 診斷": ("Node {n} 诊断", "Node {n} diagnosis"),
+    "要修改請先把目前軸切換到 Node {n}。": (
+        "要修改请先把当前轴切换到 Node {n}。",
+        "To edit, switch the current axis to Node {n} first.",
+    ),
 }

@@ -59,6 +59,7 @@ SDK 的 MIT 看門狗預設 0.1 秒（2026-10-05 加入）：手動逐行執行 
 19. （選做，01-11 ∈ {0, 2}）`multidrive-jog`：確認 SVON、JG、ISTOP、FREE 的 echo 內容，以及作動條件不滿足時驅動器在 CAN 上如何回應（UNKNOWN）。
 20. （選做，01-11 = 5）`cia402-velocity`：確認狀態機轉換、PV 實際速度、Disable voltage；記錄 Factor group 的預設值。
 21. （1.3.0，驅動名稱放行）1008h 不在任何型號清單的馬達（例如「test」）：HMI 連線設定選對型號，確認狀態列標「型號取自連線設定」、MIT Enable 確認框寫出型號與峰值力矩；Enable、小幅移動、Disable。UNKNOWN：實機上名稱對不到時的行為只有 mock 測過。
+22. （Homing 33／34）`cia402-homing --method 33`、`--method 34`（01-11 = 5，空載）：確認 homing attained、轉動不超過約一圈、6064h 歸原後的值；UNKNOWN：PJI 的編碼器 Z 相位置與 33／34 實際方向。
 
 ### B 部分實機結果（2026-10-05，PJI106，node 6，操作員執行）
 

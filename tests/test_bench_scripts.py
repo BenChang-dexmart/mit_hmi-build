@@ -556,3 +556,34 @@ def test_disable_all_tries_every_motor_and_records_the_failure():
     assert motors[5].disabled == 1 and motors[6].disabled == 1
     assert "bus gone" in log["disable_errors"][5] and 6 not in log["disable_errors"]
     assert log["status_after_disable"] == {5: 6, 6: 6}
+
+
+@pytest.mark.parametrize("method", [33, 34])
+def test_cia402_homing_z_methods_set_slow_speeds_and_record_supported_methods(tmp_path, monkeypatch, method):
+    code, report = _run(tmp_path, monkeypatch, _cia402_mode, "--method", str(method), "cia402-homing")
+    assert code == 0, report["result"]
+    assert report["method"] == method and method in report["supported_60E3h"]
+    assert report["homing_speeds"] == [10000, 10000]
+    assert report["state_after"] == "switch_on_disabled"
+
+
+def test_cia402_homing_refuses_switch_methods(tmp_path, monkeypatch):
+    with pytest.raises(SystemExit, match="limit or home switches"):
+        _run(tmp_path, monkeypatch, _cia402_mode, "--method", "1", "cia402-homing")
+
+
+def test_set_homing_speeds_is_capped_by_the_velocity_limit(rig):
+    from dexmart.errors import SafetyError
+
+    controller, motor, drive = rig
+    drive.ram[(1, 11)] = 5
+    drive.od[(0x3046, 1)] = 6
+    c = motor.cia402()
+    c.prepare()
+    c.set_velocity_limit(10000)
+    with pytest.raises(SafetyError, match="exceeds"):
+        c.set_homing_speeds(20000, 5000, confirm=True)
+    with pytest.raises(SafetyError, match="confirm"):
+        c.set_homing_speeds(5000, 5000)
+    c.set_homing_speeds(8000, 4000, confirm=True)
+    assert (drive.od[(0x6099, 1)], drive.od[(0x6099, 2)]) == (8000, 4000)

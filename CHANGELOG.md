@@ -2,6 +2,8 @@
 
 ## 未發布
 
+- SDK：`Cia402.set_homing_speeds(search, zero, confirm=True)` 設定 6099h（受 `set_velocity_limit` 限制）；`OBJECTS` 加 60E3h（支援的歸原方法）。mock 的 60E3h 依 PJI78 node 3 實機讀值（31 種：1–14、17–30、33、34、37）。
+- `bench_operator.py cia402-homing --method 33|34`：只找 Z 相的歸原（不需接開關），歸原速度設 10000 inc/s，5 秒未完成或行程超過 30000 inc 就 Quick stop；記錄 60E3h、60FDh、6099h、607Ch、6064h。1–30 需要限位或原點開關，腳本拒絕。只在 mock 測過。
 - 參數鍵盤的 Bit 列改成一列二進位「0000 0000 0000 0000」（Bit 15 → 0，每 4 位一組），點一下該位就在 0／1 之間切換，數值與 16 進位同步；寫入遮罩外的位顯示為灰色、不能點。
 
 ## 1.3.0 — 2026-11-09

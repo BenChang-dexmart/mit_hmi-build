@@ -1120,28 +1120,61 @@ def s_cia402_pp(m, log, args):
         log["state_after_fault_reset"] = c.state()
 
 
+HOMING_METHODS = (37, 33, 34)  # 37: no motion; 33/34: Z pulse only (§17.6.5.8), no switch wiring needed
+HOMING_SPEED = 10000  # inc/s for 33/34: 0.5 motor rev/s at 20000 inc/rev
+HOMING_TIMEOUT = 5.0  # s: not attained by then -> quick stop
+HOMING_TRAVEL = (
+    30000  # inc: 1.5 motor revs; a Z pulse comes once per rev, so more travel means something is wrong
+)
+
+
 @step(
     "cia402-homing",
-    "E3 (needs RAM 01-11 = 5; no motion): homing method 37 (current position becomes home, §17.6.5.9); "
-    "record 6064h before and after; disable voltage.",
+    "E3 (needs RAM 01-11 = 5): homing --method 37 (default; current position becomes home, no motion), or 33/34 "
+    "(Z pulse only, negative/positive, §17.6.5.8; the motor turns up to about one motor rev at 10000 inc/s, "
+    "quick stop after 5 s or 30000 inc of travel). Records 60E3h, 60FDh, 6099h, 6064h; disable voltage.",
 )
 def s_cia402_homing(m, log, args):
+    method = args.method
+    if method not in HOMING_METHODS:
+        raise SystemExit(f"--method must be one of {HOMING_METHODS} (others need limit or home switches)")
+    log["method"] = method
     c = _cia_prepare(m, log)
-    log["homing_speeds"] = [c.read_object(0x6099, 1), c.read_object(0x6099, 2)]
-    if max(log["homing_speeds"]) > CIA_VEL:
-        c.set_velocity_limit(max(log["homing_speeds"]))  # method 37 does not move; the guard still records it
-        log["note"] = "6099h above 60000 inc/s; cap raised for method 37 only (no motion)"
+    n = c.read_object(0x60E3, 0)
+    log["supported_60E3h"] = [c.read_object(0x60E3, i) for i in range(1, n + 1)]
+    if method not in log["supported_60E3h"]:
+        raise SystemExit(f"method {method} is not in 60E3h {log['supported_60E3h']}")
+    log["digital_inputs_60FDh"] = c.read_object(0x60FD)
+    log["homing_speeds_before"] = [c.read_object(0x6099, 1), c.read_object(0x6099, 2)]
+    log["home_offset_607Ch"] = c.read_object(0x607C)
+    if method == 37:
+        if max(log["homing_speeds_before"]) > CIA_VEL:
+            c.set_velocity_limit(max(log["homing_speeds_before"]))  # method 37 does not move
+            log["note"] = "6099h above 60000 inc/s; cap raised for method 37 only (no motion)"
+    else:
+        c.set_velocity_limit(HOMING_SPEED)
+        c.set_homing_speeds(HOMING_SPEED, HOMING_SPEED, confirm=True)
+        log["homing_speeds"] = [c.read_object(0x6099, 1), c.read_object(0x6099, 2)]
+    timeout = 2.0 if method == 37 else HOMING_TIMEOUT
     with _cia_disabled_after(c, log):
         c.set_mode(cia402.HOMING, confirm=True)
         c.enable_operation(confirm=True)
-        log["pos_before"] = c.position()
-        c.start_homing(37, confirm=True)
+        log["pos_before"] = p0 = c.position()
+        c.start_homing(method, confirm=True)
         trace = log["trace"] = []
-        _cia_guard(
-            m, c, trace, 2.0, until=lambda: c.homing_status() in ("attained", "error_moving", "error_stopped")
-        )
-        log["homing_status"] = c.homing_status()
+
+        def done():
+            if abs(c.position() - p0) > HOMING_TRAVEL:
+                c.quick_stop()
+                raise RuntimeError(f"travel above {HOMING_TRAVEL} inc without a home: quick stop sent")
+            return c.homing_status() in ("attained", "error_moving", "error_stopped")
+
+        _cia_guard(m, c, trace, timeout, until=done)
+        log["homing_status"] = status = c.homing_status()
         log["pos_after"] = c.position()
+        if status != "attained":
+            c.quick_stop()
+            log["note"] = f"not attained within {timeout} s ({status}): quick stop sent"
 
 
 @step(
@@ -2128,6 +2161,7 @@ def main(argv=None) -> int:
         help="s without MIT before the SDK sends FD (steps pace slowly)",
     )
     ap.add_argument("--mode", type=int, default=None, help="mode-set only: RAM 01-11 value")
+    ap.add_argument("--method", type=int, default=37, help="cia402-homing only: 37, 33 or 34")
     ap.add_argument("--timeout-ms", type=int, default=500, help="timeout-chain only: RAM 05-23 value (ms)")
     ap.add_argument(
         "--trip-watchdog",

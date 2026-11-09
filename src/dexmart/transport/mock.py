@@ -183,6 +183,11 @@ class MockDrive:
                 if index not in read_only:
                     self.od_writable.add((index, sub))
         self.od[(0x6041, 0)] = 0x0240  # switch on disabled, remote
+        # 60E3h as read from PJI78 node 3, OMS1MD1V101b (bench 2026-11-09)
+        supported = [*range(1, 15), *range(17, 31), 33, 34, 37]
+        self.od_writable.discard((0x60E3, 0))
+        for i, method in enumerate([len(supported), *supported]):
+            self.od[(0x60E3, i)], self.od_size[(0x60E3, i)] = method, 1
         self.od[(0x6075, 0)] = 15000  # mA, PJI106 bench 2026-10-06
         self.od[(0x605A, 0)], self.od_size[(0x605A, 0)] = 2, 2  # quick stop option, PJI106 bench 2026-10-06
         self.controlwords: list[int] = []

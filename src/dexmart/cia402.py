@@ -82,6 +82,7 @@ OBJECTS = {
     0x6099: (4, False),
     0x609A: (4, False),
     0x60CB: (4, True),
+    0x60E3: (1, True),  # supported homing methods: sub 0 count, subs 1.. method numbers (§17.6.6.2)
     0x60E0: (2, False),
     0x60E1: (2, False),
     0x60F4: (4, True),
@@ -423,6 +424,19 @@ class Cia402:
         for index, value in ((0x6081, velocity), (0x6083, acceleration), (0x6084, deceleration)):
             if value is not None:
                 self._write(index, 0, value, f"{index:04X}h = {value}")
+
+    def set_homing_speeds(self, search: int, zero: int, *, confirm: bool = False) -> None:
+        """6099h sub 1 (switch search, the faster one) and sub 2 (zero search), each within set_velocity_limit().
+        Not motion by itself; start_homing() checks both again against the cap."""
+        if not confirm:
+            raise SafetyError("set_homing_speeds needs confirm=True")
+        self._require_prepared()
+        for sub, value in ((1, search), (2, zero)):
+            if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+                raise ConfigError(f"homing speed must be a positive int, not {value!r}")
+            self._check_velocity(value)
+        self._write(0x6099, 1, search, f"6099h:01h = {search}")
+        self._write(0x6099, 2, zero, f"6099h:02h = {zero}")
 
     def move_to(
         self, position: int, *, relative: bool = False, immediate: bool = True, timeout: float = 1.0,

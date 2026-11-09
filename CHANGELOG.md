@@ -2,6 +2,8 @@
 
 ## 未發布
 
+- Linux 連線設定的「介面」與狀態列把 socketcan 顯示為「gs_usb（SocketCAN）」，說明 gs_usb 轉接器在 Linux 透過 can0 使用；設定檔仍存 socketcan。
+
 ## 1.2.1 — 2026-11-05
 
 - 連線設定的「介面」只列出這台電腦能用的：Linux 為 socketcan、soulde_serial，Windows 為 gs_usb、soulde_serial。mock 從清單移除（仍可用命令列 `--backend mock` 測試）。

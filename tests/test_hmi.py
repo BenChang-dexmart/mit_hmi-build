@@ -1493,3 +1493,30 @@ def test_connect_dialog_offers_only_this_os_interfaces(monkeypatch):
     assert hmi_app.user_backends() == ["socketcan", "soulde_serial"]
     monkeypatch.setattr(hmi_app.sys, "platform", "win32")
     assert hmi_app.user_backends() == ["gs_usb", "soulde_serial"]
+    assert hmi_app.backend_label("socketcan") == "gs_usb（SocketCAN）"
+    assert hmi_app.backend_label("gs_usb") == "gs_usb"
+
+
+def test_connect_dialog_shows_labels_and_keeps_backend_names(app, monkeypatch):
+    from dexmart_hmi import app as hmi_app
+
+    monkeypatch.setattr(hmi_app.sys, "platform", "linux")
+    dialog = hmi_app.ConnectDialog(app, {**app.settings, "backend": "socketcan"})
+    try:
+        boxes = [w for w in _all_widgets(dialog) if w.winfo_class() == "TCombobox" and w.cget("width") == 18]
+        box = boxes[0]
+        assert box.get() == "gs_usb（SocketCAN）"
+        box.current(1)
+        box.event_generate("<<ComboboxSelected>>")
+        assert dialog.vars["backend"].get() == "soulde_serial"
+        box.current(0)
+        box.event_generate("<<ComboboxSelected>>")
+        assert dialog.vars["backend"].get() == "socketcan"
+    finally:
+        dialog.destroy()
+
+
+def _all_widgets(w):
+    for c in w.winfo_children():
+        yield c
+        yield from _all_widgets(c)

@@ -202,6 +202,13 @@ def user_backends() -> list[str]:
     return ["gs_usb" if sys.platform == "win32" else "socketcan", "soulde_serial"]
 
 
+BACKEND_LABELS = {"socketcan": "gs_usb（SocketCAN）"}  # on Linux the gs_usb adapter is used through can0
+
+
+def backend_label(backend: str) -> str:
+    return BACKEND_LABELS.get(backend, backend)
+
+
 SCAN_NODES = list(range(1, 33))  # 09-19 (node id) Max 32
 
 
@@ -236,13 +243,7 @@ class ConnectDialog(tk.Toplevel):
             (
                 port,
                 T("介面"),
-                ttk.Combobox(
-                    port,
-                    values=user_backends(),
-                    state="readonly",
-                    textvariable=self.vars["backend"],
-                    width=14,
-                ),
+                self._backend_box(port),
             ),
             (port, T("通道"), self._channel_box(port)),
             (
@@ -291,6 +292,18 @@ class ConnectDialog(tk.Toplevel):
         self.bind("<Escape>", lambda _e: self.destroy())
         theme.center(self, master)
         theme.modal(self, master)
+
+    def _backend_box(self, parent):
+        """Shows labels (gs_usb（SocketCAN）); vars["backend"] keeps the backend name."""
+        names = user_backends()
+        self.backend_shown = shown = tk.StringVar(
+            value=backend_label(self.vars["backend"].get())
+        )  # keep a reference
+        box = ttk.Combobox(
+            parent, values=[backend_label(b) for b in names], state="readonly", textvariable=shown, width=18
+        )
+        box.bind("<<ComboboxSelected>>", lambda _e: self.vars["backend"].set(names[box.current()]))
+        return box
 
     def _channel_box(self, parent):
         self.channel_box = ttk.Combobox(parent, textvariable=self.vars["channel"], width=30)
@@ -800,7 +813,7 @@ class App(tk.Tk):
         else:
             mark = ""
         self.conn_text.configure(
-            text=f"{s['backend']}:{s['channel']}   Node {m.node}   {m.model.name}   {ident.device_name}"
+            text=f"{backend_label(s['backend'])}:{s['channel']}   Node {m.node}   {m.model.name}   {ident.device_name}"
             f"   {ident.firmware_version}{mark}"
         )
 

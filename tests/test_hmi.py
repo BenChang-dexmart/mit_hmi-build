@@ -1688,12 +1688,13 @@ def test_keypad_bit_row_follows_the_value_and_respects_the_mask(app):
         assert d.display.get() == "5" and d.hex_text.cget("text") == "0x0005"
         assert [v.get() for v in d.bits[:4]] == [1, 0, 1, 0]
         mask = m.catalog["05-30"].writable_mask
-        boxes = [w for w in _all_widgets(d) if w.winfo_class() == "TCheckbutton"]
-        enabled = sum("disabled" not in b.state() for b in boxes)
-        assert len(boxes) == 16 and enabled == bin(mask).count("1")
-        d.bits[0].set(0)
-        d._bit_toggled()
-        assert d.display.get() == "4"
+        assert len(d.bit_labels) == 16
+        assert sorted(b for b, c in d.bit_labels.items() if c.cget("cursor") == "hand2") == [
+            b for b in range(16) if mask >> b & 1
+        ]
+        assert str(d.bit_labels[0].cget("text")) == "1"
+        d.bit_labels[0].event_generate("<Button-1>")  # click flips the digit and the number at once
+        assert d.display.get() == "4" and str(d.bit_labels[0].cget("text")) == "0"
         d._key("7")  # after a bit toggle digits append
         assert d.display.get() == "47"
         d.target.set("ram")

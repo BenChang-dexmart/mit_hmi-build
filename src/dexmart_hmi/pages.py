@@ -160,20 +160,31 @@ class CalcDialog(tk.Toplevel):
         ).grid(row=1, column=0, columnspan=2, sticky="w", pady=(0, 6))
         self.bits: list[tk.IntVar] = []
         if not entry.enum:
-            bits = ttk.LabelFrame(right, text=T("Bit（勾選＝1）"), padding=(6, 2))
+            bits = ttk.LabelFrame(right, text=T("Bit 15 … 0（點一下切換 0／1）"), padding=(6, 2))
             bits.grid(row=2, column=0, columnspan=4, sticky="ew", pady=(0, 6))
             self.bits = [tk.IntVar(value=0) for _ in range(16)]
+            self.bit_labels: dict[int, tk.Label] = {}
             for b in range(15, -1, -1):
-                col, row = 7 - b % 8, 0 if b >= 8 else 2
-                ttk.Label(bits, text=str(b), style="Muted.TLabel", width=2, anchor="center").grid(
-                    row=row, column=col
+                col = (15 - b) + (15 - b) // 4  # a spacer column after every 4 bits
+                if b % 4 == 3 and b != 15:
+                    tk.Frame(bits, width=8, bg=theme.BG).grid(row=0, column=col - 1)
+                ttk.Label(bits, text=str(b), style="Muted.TLabel", font=("TkDefaultFont", 7)).grid(
+                    row=0, column=col
                 )
-                ttk.Checkbutton(
+                writable = bool(entry.writable_mask >> b & 1)
+                cell = tk.Label(
                     bits,
-                    variable=self.bits[b],
-                    command=self._bit_toggled,
-                    state="normal" if entry.writable_mask >> b & 1 else "disabled",
-                ).grid(row=row + 1, column=col)
+                    textvariable=self.bits[b],
+                    font=("TkFixedFont", 15, "bold"),
+                    bg=theme.BG,
+                    fg=theme.ACCENT if writable else theme.BORDER,
+                    cursor="hand2" if writable else "",
+                    padx=1,
+                )
+                cell.grid(row=1, column=col)
+                if writable:
+                    cell.bind("<Button-1>", lambda _e, b=b: self._flip(b))
+                self.bit_labels[b] = cell
         self.display.trace_add("write", lambda *_a: self._show_bits())
         keys = [
             ("-", 3, 0),
@@ -249,6 +260,10 @@ class CalcDialog(tk.Toplevel):
             for b, var in enumerate(self.bits):
                 if var.get() != raw >> b & 1:
                     var.set(raw >> b & 1)
+
+    def _flip(self, b: int):
+        self.bits[b].set(1 - self.bits[b].get())
+        self._bit_toggled()
 
     def _bit_toggled(self):
         self.display.set(str(sum(var.get() << b for b, var in enumerate(self.bits))))

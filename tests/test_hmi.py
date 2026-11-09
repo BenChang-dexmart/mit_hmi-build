@@ -1520,3 +1520,53 @@ def _all_widgets(w):
     for c in w.winfo_children():
         yield c
         yield from _all_widgets(c)
+
+
+def test_mit_snap_value_keeps_the_step_and_drops_float_noise():
+    from dexmart_hmi.pages import snap_value
+
+    assert snap_value(0.48684210526315796, 0.001, 4) == 0.487
+    assert snap_value(1.23456, 0.1, 2) == 1.2
+    assert snap_value(42.6, 1.0, 1) == 43.0
+    assert snap_value(-0.0001, 0.001, 4) == 0.0
+    assert str(snap_value(-0.0001, 0.001, 4)) == "0.0"  # no "-0.0"
+    assert snap_value(0.3, 0.1, 2) == 0.3  # 0.30000000000000004 before rounding
+
+
+def test_mit_page_fields_slider_snaps_and_feedback_digits(app):
+    from types import SimpleNamespace
+
+    from dexmart_hmi.pages import MitPage
+
+    page = MitPage(app, app)
+    try:
+        spins = [w for w in _all_widgets(page) if w.winfo_class() == "TSpinbox"][-5:]
+        scales = [w for w in _all_widgets(page) if w.winfo_class() == "TScale"]
+        assert [float(s.cget("increment")) for s in spins] == [0.001, 0.1, 1.0, 0.01, 0.01]
+        assert [s.cget("format") for s in spins] == ["%.4f", "%.2f", "%.1f", "%.3f", "%.3f"]
+
+        scales[0].tk.call(scales[0].cget("command"), "0.48684210526315796")  # a drag on the pos slider
+        assert page.vars["pos"].get() == 0.487
+        assert spins[0].get() == "0.487"
+        scales[4].tk.call(scales[4].cget("command"), "-1.2345678")
+        assert page.vars["tau"].get() == -1.23
+
+        state = SimpleNamespace(
+            pos=1.23456789,
+            vel=-0.0317,
+            tau=0.0088,
+            error_code=0,
+            error_name="ok",
+            mos_temp_raw=30,
+            motor_temp_raw=31,
+            age=0.01,
+        )
+        page.motor = SimpleNamespace(state=state, watchdog_tripped=False)
+        page._update_feedback()
+        line = page.fb_text.get()
+        assert "pos  +1.2346 rad" in line
+        assert "vel  -0.03 rad/s" in line
+        assert "tau  +0.009 Nm" in line
+    finally:
+        page.motor = None
+        page.destroy()

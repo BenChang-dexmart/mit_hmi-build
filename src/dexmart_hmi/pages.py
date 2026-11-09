@@ -1757,13 +1757,21 @@ class ToolPage(ttk.Frame):
 
 
 # --------------------------------------------------------------------------- MIT control
+def snap_value(value: float, step: float, digits: int) -> float:
+    """Nearest multiple of step, rounded to digits so it prints without float noise."""
+    return round(round(value / step) * step, digits) + 0.0  # + 0.0 turns -0.0 into 0.0
+
+
 class MitPage(ToolPage):
+    # key, label, lo, hi, init, decimals, step. Decimals follow the MIT v7 packet resolution
+    # (range / (2^bits - 1) at the default ranges: pos 3.8e-4, vel 0.032, kp 0.12, kd 1.2e-3, tau 8.8e-3);
+    # more digits carry no information. Steps: user decision 2026-11-09.
     FIELDS = [
-        ("pos", "位置 rad", -12.0, 12.0, 0.0),
-        ("vel", "速度 rad/s", -1.75, 1.75, 0.0),
-        ("kp", "Kp", 0.0, 100.0, 0.0),
-        ("kd", "Kd", 0.0, 5.0, 0.0),
-        ("tau", "前饋力矩 Nm", -5.0, 5.0, 0.0),
+        ("pos", "位置 rad", -12.0, 12.0, 0.0, 4, 0.001),
+        ("vel", "速度 rad/s", -1.75, 1.75, 0.0, 2, 0.1),
+        ("kp", "Kp", 0.0, 100.0, 0.0, 1, 1.0),
+        ("kd", "Kd", 0.0, 5.0, 0.0, 3, 0.01),
+        ("tau", "前饋力矩 Nm", -5.0, 5.0, 0.0, 3, 0.01),
     ]
 
     def __init__(self, master, app):
@@ -1799,17 +1807,24 @@ class MitPage(ToolPage):
         grid = ttk.LabelFrame(self, text=T("目標（改動立即套用到連續送出）"), padding=10)
         grid.pack(fill="x", pady=10)
         self.vars = {}
-        for r, (key, label, lo, hi, init) in enumerate(self.FIELDS):
+        for r, (key, label, lo, hi, init, digits, step) in enumerate(self.FIELDS):
             var = tk.DoubleVar(value=init)
             self.vars[key] = var
             ttk.Label(grid, text=T(label), width=14).grid(row=r, column=0, sticky="w", pady=3)
             ttk.Label(grid, text=f"{lo:g}", style="Muted.TLabel").grid(row=r, column=1, sticky="e")
-            ttk.Scale(grid, from_=lo, to=hi, variable=var, command=lambda _v: self._push()).grid(
+            ttk.Scale(grid, from_=lo, to=hi, variable=var, command=self._slid(var, step, digits)).grid(
                 row=r, column=2, sticky="ew", padx=6
             )
             ttk.Label(grid, text=f"{hi:g}", style="Muted.TLabel").grid(row=r, column=3, sticky="w")
             spin = ttk.Spinbox(
-                grid, from_=lo, to=hi, increment=0.01, textvariable=var, width=9, command=self._push
+                grid,
+                from_=lo,
+                to=hi,
+                increment=step,
+                format=f"%.{digits}f",
+                textvariable=var,
+                width=9,
+                command=self._push,
             )
             spin.grid(row=r, column=4, padx=(10, 0))
             spin.bind("<Return>", lambda _e: self._push())
@@ -1835,6 +1850,15 @@ class MitPage(ToolPage):
 
     def _target(self):
         return tuple(float(self.vars[k].get()) for k, *_ in self.FIELDS)
+
+    def _slid(self, var, step, digits):
+        """Scale callback: snap the dragged value to the step so the field shows no long float."""
+
+        def snap(value):
+            var.set(snap_value(float(value), step, digits))
+            self._push()
+
+        return snap
 
     def _push(self):
         if self.streamer is not None:
@@ -1981,7 +2005,7 @@ class MitPage(ToolPage):
         if m is not None and m.state is not None:
             s = m.state
             line = (
-                f"pos {s.pos:+8.4f} rad   vel {s.vel:+7.3f} rad/s   tau {s.tau:+6.2f} Nm\n"
+                f"pos {s.pos:+8.4f} rad   vel {s.vel:+6.2f} rad/s   tau {s.tau:+7.3f} Nm\n"
                 f"error {s.error_code:#x} {s.error_name}   MOS {s.mos_temp_raw}   motor {s.motor_temp_raw}   "
                 f"age {s.age * 1000:5.0f} ms"
             )

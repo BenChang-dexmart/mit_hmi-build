@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from tkinter import messagebox, ttk
 
 from dexmart import multidrive as md
-from dexmart.errors import ConfigError
+from dexmart.errors import ConfigError, SafetyError
 
 from . import theme
 from .i18n import T
@@ -131,6 +131,7 @@ class MultiDrivePage(ttk.Frame):
         self._busy = False
         self._gen = 0  # raised by 全部 ISTOP and by closing the window: a running send stops sending motion
         self._undo = "free"  # the stop a motion command that raced that stop gets afterwards
+        self.driven: set[int] = set()  # nodes this window sent motion to since it was last closed (worker)
         self.commands = LITE_COMMANDS if lite else MD_COMMANDS
         top = ttk.Frame(self)
         top.pack(fill="x")
@@ -306,20 +307,11 @@ class MultiDrivePage(ttk.Frame):
             return
         motion = [r for r in rows if r.motion]
         # one drive takes motion from one window: the other command set goes to another RPDO of the same drive
-        other = getattr(self.app, "md_window" if self.lite else "md_lite_window", None)
-        if other is not None and other.state() != "withdrawn":
-            for r in motion:
-                m = self.app.controller.motors[r.node]
-                if (m.multidrive() if self.lite else m.multidrive_lite()).motion_sent:
-                    messagebox.showerror(
-                        title,
-                        T(
-                            "Node {n} 已由另一個 Multi-Drive 視窗送過運轉指令：請先關閉那個視窗（會送 FREE）。",
-                            n=r.node,
-                        ),
-                        parent=self,
-                    )
-                    return
+        busy = self._other_driven()
+        for r in motion:
+            if r.node in busy:
+                messagebox.showerror(title, self._other_text(r.node), parent=self)
+                return
         if motion:
             lines = "\n".join(f"Node {r.node}：{r.name}  {r.data1}  {r.data2}" for r in motion)
             motors = self.app.controller.motors
@@ -354,7 +346,11 @@ class MultiDrivePage(ttk.Frame):
                 obj, m = objs[r.node], controller.motors[r.node]
                 before = m.tpdo(obj.rpdo)
                 try:
+                    if r.motion and r.node in self._other_driven():  # checked again on the worker queue
+                        raise SafetyError(self._other_text(r.node))
                     send_row(obj, r)
+                    if r.motion:
+                        self.driven.add(r.node)
                 except Exception as exc:  # refused or failed: report what went out, send nothing after it
                     out.append((r, SendFailed(f"{type(exc).__name__}: {exc}")))
                     out.extend((x, JobCancelled(T("前一列失敗，未送出"))) for x in rows[len(out) :])
@@ -425,10 +421,20 @@ class MultiDrivePage(ttk.Frame):
             return False
         return any(self._object(m).motion_sent for m in controller.motors.values())
 
+    def _other_driven(self) -> set[int]:
+        """Nodes the other Multi-Drive window drives: one drive takes motion from one window, since the other
+        command set goes to another RPDO of the same drive."""
+        other = getattr(self.app, "md_window" if self.lite else "md_lite_window", None)
+        return set(other.page.driven) if other is not None else set()
+
+    def _other_text(self, node: int) -> str:
+        return T("Node {n} 已由另一個 Multi-Drive 視窗送過運轉指令：請先關閉那個視窗（會送 FREE）。", n=node)
+
     def close_stop(self):
         """FREE to every drive that got a motion command from this command set (window closed); a running send
         stops sending motion and frees what it sends after this."""
         self._undo, self._gen = "free", self._gen + 1
+        self.driven.clear()
         for _node, obj in self._stop_targets(lambda o: o.motion_sent and o.rpdo is not None):
             try:
                 obj.free()

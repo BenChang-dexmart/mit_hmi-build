@@ -2,6 +2,21 @@
 every T("...") in the HMI has a row here."""
 
 TABLE: dict[str, tuple[str, str]] = {
+    "送出 CiA402 Enable？\n模式 {mode}（{n}）；{limits}。\n安全窗口中心會記為目前位置。\n請確認軸周圍淨空。": (
+        "发送 CiA402 Enable？\n模式 {mode}（{n}）；{limits}。\n安全窗口中心会记为当前位置。\n请确认轴周围净空。",
+        "Send CiA402 Enable?\nMode {mode} ({n}); {limits}.\nThe present position becomes the safety window center.\nMake sure the axis is clear.",
+    ),
+    "力矩上限 {t}‰（另受峰值電流限制）": (
+        "力矩上限 {t}‰（另受峰值电流限制）",
+        "torque cap {t}‰ (also limited by the peak current)",
+    ),
+    "速度上限 {v} inc/s": ("速度上限 {v} inc/s", "velocity cap {v} inc/s"),
+    "加減速 {a} inc/s²": ("加减速 {a} inc/s²", "acceleration {a} inc/s²"),
+    "Homing 速度 {s}／{z} inc/s": ("Homing 速度 {s}／{z} inc/s", "homing speeds {s} / {z} inc/s"),
+    "沒有加減速（驅動器直接跟目標）": (
+        "没有加减速（驱动器直接跟目标）",
+        "no acceleration ramp (the drive follows the target directly)",
+    ),
     "前一列失敗，未送出": ("前一列失败，未发送", "Not sent: an earlier row failed"),
     "未送出：{e}": ("未发送：{e}", "Not sent: {e}"),
     "Node {n} 已由另一個 Multi-Drive 視窗送過運轉指令：請先關閉那個視窗（會送 FREE）。": (

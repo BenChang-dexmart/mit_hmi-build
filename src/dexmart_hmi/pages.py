@@ -1780,12 +1780,10 @@ class Cia402Page(ToolPage):
         if not self.app.confirm(
             T("CiA402 Enable"),
             T(
-                "送出 CiA402 Enable？\n模式 {mode}（{n}）；速度上限 {v} inc/s；加減速 {a} inc/s²；力矩上限 {t}‰。\n安全窗口中心會記為目前位置。\n請確認軸周圍淨空。",
+                "送出 CiA402 Enable？\n模式 {mode}（{n}）；{limits}。\n安全窗口中心會記為目前位置。\n請確認軸周圍淨空。",
                 mode=T(title),
                 n=number,
-                v=vmax,
-                a=acc,
-                t=torque,
+                limits=self._limits_text(key, vmax, acc, torque),
             ),
             m,
         ):
@@ -1841,6 +1839,20 @@ class Cia402Page(ToolPage):
 
         detail = f"start mode={number} vmax={vmax} acc={acc} torque={torque}"
         self.app.worker.submit(self._logged("enable", m, detail, job), done, done)
+
+    @staticmethod
+    def _limits_text(key: str, vmax: int, acc: int, torque: int) -> str:
+        """Only the limits Enable applies in this mode."""
+        if key in TORQUE_MODES:
+            return T("力矩上限 {t}‰（另受峰值電流限制）", t=torque)
+        parts = [T("速度上限 {v} inc/s", v=vmax)]
+        if key in ("pp", "pv"):
+            parts.append(T("加減速 {a} inc/s²", a=acc))
+        elif key == "hm":
+            parts.append(T("Homing 速度 {s}／{z} inc/s", s=vmax, z=max(1, vmax // 4)))
+        else:  # CSV writes 60FFh once with no ramp; CSP ramps vmax x 10 ms per step
+            parts.append(T("沒有加減速（驅動器直接跟目標）"))
+        return "；".join(parts)
 
     def _submit(self, m, event: str, detail: str, title: str, fn, ok_text: str) -> None:
         """Worker job for a set-point: refused if a stop landed since the click; fn gets a stopped() check."""
@@ -1969,9 +1981,9 @@ class Cia402Page(ToolPage):
             if pos is None:
                 raise SafetyError(T("請先 Enable"))
             while pos != target:
-                if stopped():
-                    raise SafetyError(T("已按停止：未送出。"))
                 time.sleep(CSP_PERIOD)
+                if stopped():  # after the sleep: a stop during it sends no further step
+                    raise SafetyError(T("已按停止：未送出。"))
                 pos += max(-step, min(step, target - pos))
                 c.set_position(pos, confirm=True)
                 controller.send_sync(confirm=True)

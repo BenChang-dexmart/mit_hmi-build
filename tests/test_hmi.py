@@ -2305,3 +2305,35 @@ def test_multidrive_istop_all_reaches_drives_no_longer_in_the_rows(multi, monkey
     page._enable_rows()
     page.stop_all()
     assert d7.rpdo_log[-1][1][(0x3051, 1)] == 0
+
+
+def test_cia402_enable_confirm_lists_only_the_limits_the_mode_applies(cia):
+    from dexmart_hmi.pages import Cia402Page
+
+    text = Cia402Page._limits_text
+    assert "加減速" in text("pv", 1000, 2000, 100) and "力矩" not in text("pv", 1000, 2000, 100)
+    assert "力矩上限 100‰" in text("cst", 1000, 2000, 100) and "inc/s" not in text("cst", 1000, 2000, 100)
+    assert "沒有加減速" in text("csv", 1000, 2000, 100) and "250" in text("hm", 1000, 2000, 100)
+
+
+def test_multidrive_exclusivity_is_checked_again_on_the_worker(app, monkeypatch):
+    errors = []
+    monkeypatch.setattr(app, "confirm", lambda *a: True)
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda *a, **k: errors.append(a[1]))
+    _connect(app)
+    drive = _drive(app)
+    drive.ram[(1, 11)] = 2
+    app.controller.nmt_start(6, confirm=True)
+    lite, full = app.md_lite_window, app.md_window
+    lite.page.rows[0]["cmd"].set(dict(lite.page.commands)["SVON"])
+    full.page.rows[0]["cmd"].set(dict(full.page.commands)["SVON"])
+    lite.page.send_commands()
+    full.page.send_commands()  # queued behind the Lite send, before Lite marked node 6
+    _until(app, lambda: not lite.page._busy and not full.page._busy)
+    assert lite.page.driven == {6} and full.page.driven == set()
+    assert "另一個 Multi-Drive 視窗" in errors[-1]
+    lite._close()
+    assert lite.page.driven == set()
+    full.page.send_commands()
+    _until(app, lambda: not full.page._busy and full.page.driven == {6})
+    full._close()

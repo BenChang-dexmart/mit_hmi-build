@@ -13,6 +13,7 @@ from pathlib import Path
 from tkinter import messagebox, ttk
 
 from dexmart import Controller, __version__
+from dexmart.errors import ConfigError
 from dexmart.models import get_model
 
 from . import detect, log, theme
@@ -52,6 +53,31 @@ def model_names() -> list[str]:
 
     data = json.loads(files("dexmart").joinpath("data/models.json").read_text(encoding="utf-8"))
     return [m["name"] for m in data["models"]]
+
+
+CUSTOM = (
+    "custom"  # settings["model"] for a customer's own motor; figures per node in settings["custom_motors"]
+)
+CUSTOM_FIELDS = (
+    ("peak_torque_nm", "峰值力矩 (Nm)"),
+    ("rated_current_a", "額定電流 (A)"),
+    ("peak_current_a", "峰值電流 (A)"),
+)
+
+
+def model_for_node(s: dict, node: int):
+    """The model a node uses when its 1008h name matches no model: the chosen datasheet model, or for CUSTOM the
+    figures entered for this node. A custom node without valid figures gets peak torque 0: read-only, since
+    Motor._require_control refuses control."""
+    from dexmart.models import ModelSpec, custom_model
+
+    if s.get("model") != CUSTOM:
+        return get_model(s["model"])
+    values = (s.get("custom_motors") or {}).get(str(node))
+    try:
+        return custom_model(T("自訂馬達"), **values)
+    except (ConfigError, TypeError):
+        return ModelSpec(name=T("自訂馬達（未填數值）"), peak_torque_nm=0.0)
 
 
 def parse_nodes(text: str) -> list[int]:
@@ -208,7 +234,10 @@ class ConnectDialog(tk.Toplevel):
         self.resizable(False, False)
         self.configure(background=theme.BG)
         self.result = None
-        self.vars = {k: tk.StringVar(value=str(v)) for k, v in settings.items()}
+        self.vars = {k: tk.StringVar(value=str(v)) for k, v in settings.items() if k != "custom_motors"}
+        self.custom = {
+            k: dict(v) for k, v in (settings.get("custom_motors") or {}).items() if isinstance(v, dict)
+        }
         outer = ttk.Frame(self, padding=12)
         outer.pack(fill="both", expand=True)
         port = ttk.LabelFrame(outer, text=T("連接埠"), padding=10)
@@ -235,12 +264,11 @@ class ConnectDialog(tk.Toplevel):
             ),
             (comm, T("通訊協議"), ttk.Label(comm, text="CANopen + MIT")),
             (comm, "Node IDs", ttk.Entry(comm, textvariable=self.vars["nodes"], width=16)),
+            (comm, T("型號（device name 對不到時使用）"), self._model_box(comm)),
             (
                 comm,
-                T("型號（device name 對不到時使用）"),
-                ttk.Combobox(
-                    comm, values=model_names(), state="readonly", textvariable=self.vars["model"], width=14
-                ),
+                "",
+                ttk.Button(comm, text=T("自訂馬達數值…"), command=self._edit_custom),
             ),
         ]
         counts: dict = {}
@@ -281,6 +309,30 @@ class ConnectDialog(tk.Toplevel):
         box.bind("<<ComboboxSelected>>", lambda _e: self.vars["backend"].set(names[box.current()]))
         return box
 
+    def _model_box(self, parent):
+        """Datasheet models plus 自訂馬達 (a customer's motor on our drive board); vars["model"] keeps the key."""
+        names = [*model_names(), CUSTOM]
+        label = {CUSTOM: T("自訂馬達")}
+        self.model_shown = shown = tk.StringVar(
+            value=label.get(self.vars["model"].get(), self.vars["model"].get())
+        )
+        box = ttk.Combobox(
+            parent, values=[label.get(n, n) for n in names], state="readonly", textvariable=shown, width=14
+        )
+        box.bind("<<ComboboxSelected>>", lambda _e: self.vars["model"].set(names[box.current()]))
+        return box
+
+    def _edit_custom(self):
+        try:
+            nodes = parse_nodes(self.vars["nodes"].get())
+        except ValueError as exc:
+            messagebox.showerror(T("自訂馬達"), T("數值錯誤：{e}", e=exc), parent=self)
+            return
+        dialog = CustomMotorDialog(self, nodes, self.custom)
+        self.wait_window(dialog)
+        if dialog.result is not None:
+            self.custom = dialog.result
+
     def _channel_box(self, parent):
         self.channel_box = ttk.Combobox(parent, textvariable=self.vars["channel"], width=30)
         return self.channel_box
@@ -302,6 +354,7 @@ class ConnectDialog(tk.Toplevel):
                 "bitrate": theme.bitrate(self.vars["bitrate"].get()),
                 "nodes": ",".join(map(str, parse_nodes(self.vars["nodes"].get()))),
                 "model": self.vars["model"].get(),
+                "custom_motors": self.custom,
                 "sdo_timeout": theme.sdo_timeout(self.vars["sdo_timeout"].get()),
             }
         except ValueError as exc:
@@ -344,6 +397,66 @@ class ConnectDialog(tk.Toplevel):
             self.vars["channel"].set(best[0].label)
             self.vars["nodes"].set(",".join(map(str, best[1])))
         messagebox.showinfo(title, "\n".join(lines), parent=self)
+
+
+class CustomMotorDialog(tk.Toplevel):
+    """Peak torque and currents of a customer's own motor, one row per node (user 2026-11-11). They set the MIT
+    tau cap and the CiA 402 torque cap; a node left empty stays read-only."""
+
+    def __init__(self, master, nodes: list[int], current: dict):
+        super().__init__(master)
+        self.title(T("自訂馬達"))
+        self.resizable(False, False)
+        self.configure(background=theme.BG)
+        self.result = None
+        self.nodes = nodes
+        outer = ttk.Frame(self, padding=12)
+        outer.pack(fill="both", expand=True)
+        ttk.Label(
+            outer,
+            text=T("客戶自己的馬達：填馬達規格書的值。沒填的 Node 只能讀取，不能控制。"),
+            style="Muted.TLabel",
+            wraplength=theme.em(30),
+            justify="left",
+        ).grid(row=0, column=0, columnspan=4, sticky="w", pady=(0, 8))
+        ttk.Label(outer, text="Node").grid(row=1, column=0, sticky="w")
+        for c, (_key, title) in enumerate(CUSTOM_FIELDS, start=1):
+            ttk.Label(outer, text=T(title)).grid(row=1, column=c, sticky="w", padx=(8, 0))
+        self.vars: dict[int, dict[str, tk.StringVar]] = {}
+        for r, node in enumerate(nodes, start=2):
+            ttk.Label(outer, text=str(node)).grid(row=r, column=0, sticky="w", pady=2)
+            saved = current.get(str(node), {})
+            self.vars[node] = {}
+            for c, (key, _title) in enumerate(CUSTOM_FIELDS, start=1):
+                var = tk.StringVar(value="" if saved.get(key) is None else str(saved[key]))
+                ttk.Entry(outer, textvariable=var, width=10).grid(row=r, column=c, padx=(8, 0), pady=2)
+                self.vars[node][key] = var
+        self.others = {k: v for k, v in current.items() if not k.isdigit() or int(k) not in nodes}
+        bar = ttk.Frame(outer)
+        bar.grid(row=len(nodes) + 2, column=0, columnspan=4, sticky="e", pady=(12, 0))
+        ttk.Button(bar, text=T("取消"), command=self.destroy).pack(side="right")
+        ttk.Button(bar, text="OK", style="Accent.TButton", command=self._ok).pack(side="right", padx=6)
+        self.bind("<Escape>", lambda _e: self.destroy())
+        theme.center(self, master)
+        theme.modal(self, master)
+
+    def _ok(self):
+        from dexmart.models import custom_model
+
+        out = dict(self.others)  # nodes not in the list now keep their figures
+        for node, fields in self.vars.items():
+            texts = {k: v.get().strip() for k, v in fields.items()}
+            if not any(texts.values()):
+                continue  # left empty: read-only
+            try:
+                values = {k: float(t) for k, t in texts.items()}
+                custom_model("", **values)
+            except (ValueError, ConfigError) as exc:
+                messagebox.showerror(T("自訂馬達"), f"Node {node}: {exc}", parent=self)
+                return
+            out[str(node)] = values
+        self.result = out
+        self.destroy()
 
 
 class AdvancedDialog(tk.Toplevel):
@@ -730,11 +843,12 @@ class App(tk.Tk):
 
             nodes = parse_nodes(s["nodes"])
             controller = _open_controller(s, nodes, s["sdo_timeout"])
-            fallback = get_model(s["model"])
             try:
                 online, sources = [], {}
                 for n in nodes:
-                    motor = controller.add_motor(n, fallback)  # offline nodes are kept, the overview retries
+                    motor = controller.add_motor(
+                        n, model_for_node(s, n)
+                    )  # offline nodes are kept, the overview retries
                     try:
                         # with upload retries; an abort or protocol error gives UNKNOWN
                         ident = motor.identity

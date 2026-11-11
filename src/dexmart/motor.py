@@ -225,6 +225,14 @@ class Motor:
         a wrong cap. A name that no model lists is logged once per motor. A name that another model lists is
         still refused when this model lists names of its own (PJI78 given for a PJI106 drive): that drive is
         known to be the other model. A model without names (PJI57 so far, test models) is not compared."""
+        if not (
+            isinstance(self.model.peak_torque_nm, (int, float))
+            and 0 < self.model.peak_torque_nm < float("inf")
+        ):
+            raise SafetyError(  # a custom motor without its figures (models.custom_model)
+                f"node {self.node}: model {self.model.name} has no peak torque; enter the motor's peak torque and "
+                "currents before control"
+            )
         ident = self.identity
         named = model_for_device(ident.device_name)
         if named is not None and self.model.device_names and ident.device_name not in self.model.device_names:

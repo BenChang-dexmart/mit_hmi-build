@@ -9,7 +9,15 @@ from .theme import BITRATES, bitrate, sdo_timeout
 
 # Saved connection values are used only when they have the right type and a sane range (a hand-edited
 # settings.json must not crash the start-up, nor block the worker for 1e9 s on the first SDO).
-_TYPES = {"backend": str, "channel": str, "bitrate": int, "nodes": str, "current": int, "model": str}
+_TYPES = {
+    "backend": str,
+    "channel": str,
+    "bitrate": int,
+    "nodes": str,
+    "current": int,
+    "model": str,
+    "custom_motors": dict,  # checked again when used (app.model_for_node)
+}
 BACKENDS = ("socketcan", "gs_usb", "mock")
 
 
@@ -50,6 +58,7 @@ def main(argv=None) -> int:
         "nodes": "6",
         "current": None,
         "model": "PJI106",
+        "custom_motors": {},
         "sdo_timeout": 1.0,
     }
     ap = argparse.ArgumentParser(prog="dexmart_hmi", description=__doc__)

@@ -2,6 +2,17 @@
 every T("...") in the HMI has a row here."""
 
 TABLE: dict[str, tuple[str, str]] = {
+    # custom motor (a customer's motor on our drive board)
+    "自訂馬達": ("自订马达", "Custom motor"),
+    "自訂馬達（未填數值）": ("自订马达（未填数值）", "Custom motor (no figures)"),
+    "自訂馬達數值…": ("自订马达数值…", "Custom motor figures…"),
+    "峰值力矩 (Nm)": ("峰值力矩 (Nm)", "Peak torque (Nm)"),
+    "額定電流 (A)": ("额定电流 (A)", "Rated current (A)"),
+    "峰值電流 (A)": ("峰值电流 (A)", "Peak current (A)"),
+    "客戶自己的馬達：填馬達規格書的值。沒填的 Node 只能讀取，不能控制。": (
+        "客户自己的马达：填马达规格书的值。没填的 Node 只能读取，不能控制。",
+        "Your own motor: enter the figures from its datasheet. A node left empty is read-only.",
+    ),
     # keypad bit row
     "Bit（勾選＝1）": ("Bit（勾选＝1）", "Bits (ticked = 1)"),
     # MIT ready line

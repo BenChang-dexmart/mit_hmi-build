@@ -719,7 +719,7 @@ def test_settings_dialogs_refuse_a_bad_sdo_timeout(app, monkeypatch, value):
     AdvancedDialog._ok(SimpleNamespace(app=app, sdo=Var(value), destroy=lambda: None))
     assert app.settings["sdo_timeout"] == before and errors
     s = {**app.settings, "sdo_timeout": value}
-    dialog = SimpleNamespace(vars={k: Var(str(v)) for k, v in s.items()}, result=None)
+    dialog = SimpleNamespace(vars={k: Var(str(v)) for k, v in s.items()}, result=None, custom={})
     dialog.destroy = lambda: None
     ConnectDialog._ok(dialog)
     assert dialog.result is None and len(errors) == 2
@@ -1826,3 +1826,65 @@ def test_connecting_from_another_offline_file_says_which_file_is_used(app):
     params._offline_picked()
     _connect(app)
     assert other in app.status_label.cget("text") and "OMS2MD1 V0100" in app.status_label.cget("text")
+
+
+def test_custom_motor_model_per_node():
+    from dexmart_hmi.app import CUSTOM, model_for_node
+
+    s = {
+        "model": CUSTOM,
+        "custom_motors": {"6": {"peak_torque_nm": 9, "rated_current_a": 3, "peak_current_a": 12}},
+    }
+    assert model_for_node(s, 6).peak_torque_nm == 9.0 and model_for_node(s, 6).peak_current_a == 12.0
+    assert model_for_node(s, 7).peak_torque_nm == 0.0  # no figures: read-only
+    s["custom_motors"]["7"] = {"peak_torque_nm": "x"}  # hand-edited settings.json
+    assert model_for_node(s, 7).peak_torque_nm == 0.0
+    assert model_for_node({"model": "PJI78"}, 6).name == "PJI78"
+
+
+def test_custom_motor_settings_survive_a_restart():
+    from dexmart_hmi.__main__ import merge_settings
+
+    figures = {"6": {"peak_torque_nm": 9, "rated_current_a": 3, "peak_current_a": 12}}
+    saved = {"connection": {"model": "custom", "custom_motors": figures}}
+    merged = merge_settings({"model": "PJI106", "custom_motors": {}}, saved, {})
+    assert merged == {"model": "custom", "custom_motors": figures}
+    assert merge_settings({"custom_motors": {}}, {"connection": {"custom_motors": "x"}}, {}) == {
+        "custom_motors": {}
+    }
+
+
+def test_custom_motor_dialog_checks_the_figures(app, monkeypatch):
+    from dexmart_hmi import app as hmi_app
+
+    errors = []
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda *a, **k: errors.append(a))
+    dialog = hmi_app.CustomMotorDialog(app, [6, 7], {"9": {"peak_torque_nm": 1}})
+    dialog.vars[6]["peak_torque_nm"].set("9")
+    dialog._ok()  # the currents are missing
+    assert dialog.result is None and errors and "Node 6" in errors[0][1]
+    dialog.vars[6]["rated_current_a"].set("3")
+    dialog.vars[6]["peak_current_a"].set("12")
+    dialog._ok()  # node 7 left empty stays read-only; node 9 (not listed now) keeps its figures
+    assert dialog.result == {
+        "6": {"peak_torque_nm": 9.0, "rated_current_a": 3.0, "peak_current_a": 12.0},
+        "9": {"peak_torque_nm": 1},
+    }
+
+
+def test_connect_dialog_model_box_keeps_the_custom_key(app):
+    from dexmart_hmi import app as hmi_app
+
+    dialog = hmi_app.ConnectDialog(app, {**app.settings, "model": "custom", "custom_motors": {}})
+    try:
+        assert dialog.model_shown.get() == "自訂馬達"
+        box = next(
+            w
+            for w in _all_widgets(dialog)
+            if w.winfo_class() == "TCombobox" and "自訂馬達" in w.cget("values")
+        )
+        box.current(0)
+        box.event_generate("<<ComboboxSelected>>")
+        assert dialog.vars["model"].get() == hmi_app.model_names()[0]
+    finally:
+        dialog.destroy()

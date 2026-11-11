@@ -296,6 +296,21 @@ class MultiDrivePage(ttk.Frame):
             messagebox.showerror(title, str(exc), parent=self)
             return
         motion = [r for r in rows if r.motion]
+        # one drive takes motion from one window: the other command set goes to another RPDO of the same drive
+        other = getattr(self.app, "md_window" if self.lite else "md_lite_window", None)
+        if other is not None and other.state() != "withdrawn":
+            for r in motion:
+                m = self.app.controller.motors[r.node]
+                if (m.multidrive() if self.lite else m.multidrive_lite()).motion_sent:
+                    messagebox.showerror(
+                        title,
+                        T(
+                            "Node {n} 已由另一個 Multi-Drive 視窗送過運轉指令：請先關閉那個視窗（會送 FREE）。",
+                            n=r.node,
+                        ),
+                        parent=self,
+                    )
+                    return
         if motion:
             lines = "\n".join(f"Node {r.node}：{r.name}  {r.data1}  {r.data2}" for r in motion)
             motors = self.app.controller.motors

@@ -2199,3 +2199,27 @@ def test_minimaster_ends_a_segmented_upload_it_started(app):
     reply = plan(app.controller, parse_cansend("606#4008100000000000"))[2]()  # 1008h device name: segmented
     assert reply[0] & 0x02 == 0 and ("tx", 0x606, b"\x80") in sent  # client abort, as SdoClient sends
     assert app.motor.read_raw("01-11", "ram") == 6  # the next SDK read is clean
+
+
+def test_multidrive_motion_from_both_windows_to_one_drive_is_refused(app, monkeypatch):
+    errors = []
+    monkeypatch.setattr(app, "confirm", lambda *a: True)
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda *a, **k: errors.append(a[1]))
+    _connect(app)
+    drive = _drive(app)
+    drive.ram[(1, 11)] = 2
+    app.controller.nmt_start(6, confirm=True)
+    lite, full = app.md_lite_window, app.md_window
+    lite.show()
+    full.show()
+    lite.page.rows[0]["cmd"].set(dict(lite.page.commands)["SVON"])
+    lite.page.send_commands()
+    _until(app, lambda: not lite.page._busy and app.motor.multidrive_lite().motion_sent)
+    full.page.rows[0]["cmd"].set(dict(full.page.commands)["SVON"])
+    sent = len(drive.rpdo_log)
+    full.page.send_commands()
+    assert "另一個 Multi-Drive 視窗" in errors[-1] and len(drive.rpdo_log) == sent
+    lite._close()  # FREE from the Lite window, then the other window may send
+    full.page.send_commands()
+    _until(app, lambda: not full.page._busy and app.motor.multidrive().motion_sent)
+    full._close()

@@ -2,6 +2,69 @@
 every T("...") in the HMI has a row here."""
 
 TABLE: dict[str, tuple[str, str]] = {
+    # CiA 402 modes
+    "Homing 狀態": ("Homing 状态", "Homing status"),
+    "斜坡移動（絕對位置，inc）": ("斜坡移动（绝对位置，inc）", "Ramp move (absolute position, inc)"),
+    "原點復歸": ("原点复归", "Homing"),
+    "Homing method（6098h）": ("Homing method（6098h）", "Homing method (6098h)"),
+    "開始 Homing": ("开始 Homing", "Start homing"),
+    "目標速度（60FFh）": ("目标速度（60FFh）", "Target velocity (60FFh)"),
+    "目標速度 (inc/s)": ("目标速度 (inc/s)", "Target velocity (inc/s)"),
+    "送出": ("发送", "Send"),
+    "歸零": ("归零", "Zero"),
+    "目標力矩（6071h）": ("目标力矩（6071h）", "Target torque (6071h)"),
+    "目標力矩 (‰)": ("目标力矩 (‰)", "Target torque (‰)"),
+    "力矩上限 (‰)": ("力矩上限 (‰)", "Torque cap (‰)"),
+    "PP／CSP 只做絕對位置移動；不允許相對移動（60F2h 參考 UNKNOWN）。Enable 時把目前位置記為安全窗口中心，之後只能移到中心 ± N inc 之內。": (
+        "PP／CSP 只做绝对位置移动；不允许相对移动（60F2h 参考 UNKNOWN）。Enable 时把当前位置记为安全窗口中心，之后只能移到中心 ± N inc 之内。",
+        "PP and CSP make absolute moves only; relative moves are not allowed (60F2h reference UNKNOWN). Enable records the present position as the safety window center; moves stay within center ± N inc.",
+    ),
+    "N 1～50000（預設 500）；vmax 1～10000 inc/s（預設 1000，PV／CSV 目標速度與 Homing 速度都不能超過）；加減速 1～20000 inc/s²（預設 2000）；力矩上限 1～1000‰（預設 100，另受峰值電流限制）。超出範圍會拒絕，不會自動截斷。Halt 後驅動器仍是 operation enabled：要先按 Disable Voltage，才能再 Enable。": (
+        "N 1～50000（默认 500）；vmax 1～10000 inc/s（默认 1000，PV／CSV 目标速度与 Homing 速度都不能超过）；加减速 1～20000 inc/s²（默认 2000）；力矩上限 1～1000‰（默认 100，另受峰值电流限制）。超出范围会拒绝，不会自动截断。Halt 后驱动器仍是 operation enabled：要先按 Disable Voltage，才能再 Enable。",
+        "N 1 to 50000 (default 500); vmax 1 to 10000 inc/s (default 1000; PV/CSV target velocity and homing speeds cannot exceed it); acceleration 1 to 20000 inc/s² (default 2000); torque cap 1 to 1000‰ (default 100, also limited by the peak current). Values out of range are refused, never clipped. After Halt the drive is still operation enabled: press Disable Voltage before the next Enable.",
+    ),
+    "送出 CiA402 Enable？\n模式 {mode}（{n}）；速度上限 {v} inc/s；加減速 {a} inc/s²；力矩上限 {t}‰。\n安全窗口中心會記為目前位置。\n請確認軸周圍淨空。": (
+        "发送 CiA402 Enable？\n模式 {mode}（{n}）；速度上限 {v} inc/s；加减速 {a} inc/s²；力矩上限 {t}‰。\n安全窗口中心会记为当前位置。\n请确认轴周围净空。",
+        "Send CiA402 Enable?\nMode {mode} ({n}); velocity cap {v} inc/s; acceleration {a} inc/s²; torque cap {t}‰.\nThe present position becomes the safety window center.\nMake sure the axis is clear.",
+    ),
+    "型號沒有額定／峰值電流：沒有力矩上限，不能 Enable PT／CST。": (
+        "型号没有额定／峰值电流：没有力矩上限，不能 Enable PT／CST。",
+        "The model has no rated or peak current: no torque cap, so PT/CST cannot be enabled.",
+    ),
+    "已按停止：未送出。": ("已按停止：未发送。", "A stop was pressed: not sent."),
+    "送出{name} = {v}{u}？\n請確認軸周圍淨空。": (
+        "发送{name} = {v}{u}？\n请确认轴周围净空。",
+        "Send {name} = {v}{u}?\nMake sure the axis is clear.",
+    ),
+    "已送出{name} = {v}{u}": ("已发送{name} = {v}{u}", "Sent {name} = {v}{u}"),
+    "開始 Homing（method {n}）？\n只有 method 37 在實機跑過。\n請確認軸周圍淨空。": (
+        "开始 Homing（method {n}）？\n只有 method 37 在实机跑过。\n请确认轴周围净空。",
+        "Start homing (method {n})?\nOnly method 37 has run on hardware.\nMake sure the axis is clear.",
+    ),
+    "CSP 需要速度上限 vmax ≥ 100 inc/s（每 10 ms 至少 1 inc）。": (
+        "CSP 需要速度上限 vmax ≥ 100 inc/s（每 10 ms 至少 1 inc）。",
+        "CSP needs a velocity cap vmax ≥ 100 inc/s (at least 1 inc per 10 ms).",
+    ),
+    "CSP 斜坡移動到 {t} inc？每 10 ms 一步 {s} inc，每步送 SYNC。\n{off}\n請確認軸周圍淨空。": (
+        "CSP 斜坡移动到 {t} inc？每 10 ms 一步 {s} inc，每步发送 SYNC。\n{off}\n请确认轴周围净空。",
+        "CSP ramp to {t} inc? One step of {s} inc every 10 ms, with a SYNC after each.\n{off}\nMake sure the axis is clear.",
+    ),
+    "PJI106 實機 100‰ 只動了 30～90 inc 就停住：6071h 換算基準 UNKNOWN，不要依賴 PT。": (
+        "PJI106 实机 100‰ 只动了 30～90 inc 就停住：6071h 换算基准 UNKNOWN，不要依赖 PT。",
+        "On a PJI106, 100‰ moved only 30 to 90 inc and stopped: the 6071h base is UNKNOWN; do not rely on PT.",
+    ),
+    "驅動器在 CSP 沒有軌跡：本視窗每 10 ms 送一步 607Ah 再送 SYNC（同 SDK 實機腳本），一步最多 vmax × 10 ms。": (
+        "驱动器在 CSP 没有轨迹：本窗口每 10 ms 发送一步 607Ah 再发送 SYNC（同 SDK 实机脚本），一步最多 vmax × 10 ms。",
+        "The drive has no trajectory in CSP: this window sends one 607Ah step and a SYNC every 10 ms (as the SDK bench script did), at most vmax × 10 ms per step.",
+    ),
+    "PJI106 實機不送 SYNC 也會跟 60FFh；本視窗只寫一次目標速度。": (
+        "PJI106 实机不发送 SYNC 也会跟 60FFh；本窗口只写一次目标速度。",
+        "A PJI106 follows 60FFh without SYNC; this window writes the target velocity once.",
+    ),
+    "PJI106 實機 30‰ 不足以轉動：6071h 換算基準 UNKNOWN。": (
+        "PJI106 实机 30‰ 不足以转动：6071h 换算基准 UNKNOWN。",
+        "On a PJI106, 30‰ did not turn the motor: the 6071h base is UNKNOWN.",
+    ),
     # Mini-Master
     "只能送 SDO 讀取請求（600h+Node，第一個位元組 40）、MIT FD，以及已準備的 Multi-Drive／Lite FREE、ISTOP。其他幀可能讓馬達運轉，不送出。": (
         "只能送 SDO 读取请求（600h+Node，第一个字节 40）、MIT FD，以及已准备的 Multi-Drive／Lite FREE、ISTOP。其他帧可能让马达运转，不送出。",

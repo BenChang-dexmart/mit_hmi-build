@@ -21,6 +21,7 @@ from dexmart.cia402 import (
     PROFILE_TORQUE,
     PROFILE_VELOCITY,
     decode_state,
+    homing_status,
 )
 from dexmart.errors import ConfigError, SafetyError, SdoTimeoutError
 from dexmart.motor import NODE_ID_PARAM
@@ -1242,10 +1243,11 @@ WINDOW_DEFAULT, WINDOW_MAX = 500, 50000  # inc: safety window half-width
 VMAX_DEFAULT, VMAX_MAX = 1000, 10000  # inc/s
 ACC_DEFAULT, ACC_MAX = 2000, 20000  # inc/s^2
 POS_MIN, POS_MAX = -(1 << 31), (1 << 31) - 1  # 6064h and 607Ah are signed 32-bit
+TORQUE_DEFAULT, TORQUE_MAX = 100, 1000  # per mille of 6071h; the SDK cap (peak current) applies too
+CSP_PERIOD = 0.01  # s between CSP ramp steps (the bench script's 10 ms SYNC); one step = vmax x 10 ms
 
-# CiA 402 window mode list: (key, 6060h value, title, open in the HMI, record). Only PP is open in the HMI;
-# the others show why and what the SDK bench record says (docs/ACCEPTANCE.md). To open a mode, give it a panel
-# in Cia402Page._mode_panel and an Enable setup in Cia402Page._enable_setup, then mark it open here.
+# CiA 402 window mode list: (key, 6060h value, title, open in the HMI, record). Every mode is open (user decision
+# 2026-11-11, #5); the record line says what the SDK bench showed. The window itself is tested on the mock only.
 CIA402_MODES = (
     (
         "pp",
@@ -1258,15 +1260,28 @@ CIA402_MODES = (
         "pv",
         PROFILE_VELOCITY,
         "PV 速度（Profile Velocity）",
-        False,
+        True,
         "SDK 腳本已在 PJI106 實機跑過（2026-10-05）。",
     ),
-    ("pt", PROFILE_TORQUE, "PT 力矩（Profile Torque）", False, "實機結果不足：6071h 換算基準未知。"),
-    ("hm", HOMING, "Homing 原點復歸", False, "method 37 已在 PJI106、PJI78 實機跑過；其他 method 未測。"),
-    ("csp", CSP, "CSP 週期位置", False, "SDK 腳本已在 PJI106 實機跑過；需要週期性送目標。"),
-    ("csv", CSV, "CSV 週期速度", False, "SDK 腳本已在 PJI106 實機跑過；需要週期性送目標。"),
-    ("cst", CST, "CST 週期力矩", False, "實機結果不足：力矩換算未知。"),
+    (
+        "pt",
+        PROFILE_TORQUE,
+        "PT 力矩（Profile Torque）",
+        True,
+        "PJI106 實機 100‰ 只動了 30～90 inc 就停住：6071h 換算基準 UNKNOWN，不要依賴 PT。",
+    ),
+    ("hm", HOMING, "Homing 原點復歸", True, "method 37 已在 PJI106、PJI78 實機跑過；其他 method 未測。"),
+    (
+        "csp",
+        CSP,
+        "CSP 週期位置",
+        True,
+        "驅動器在 CSP 沒有軌跡：本視窗每 10 ms 送一步 607Ah 再送 SYNC（同 SDK 實機腳本），一步最多 vmax × 10 ms。",
+    ),
+    ("csv", CSV, "CSV 週期速度", True, "PJI106 實機不送 SYNC 也會跟 60FFh；本視窗只寫一次目標速度。"),
+    ("cst", CST, "CST 週期力矩", True, "PJI106 實機 30‰ 不足以轉動：6071h 換算基準 UNKNOWN。"),
 )
+SPEED_MODES, TORQUE_MODES = ("pv", "csv"), ("pt", "cst")
 
 
 def estimated_output_deg(inc: int) -> float:
@@ -1386,6 +1401,8 @@ class Cia402Page(ToolPage):
         self._backoff = 0
         self._stop_error = None  # (what, exc) from a stop thread; _tick shows it on the Tk thread
         self._pos = None  # last position shown (None: dashes); the offset estimate is computed from it
+        self.torque_cap: int | None = None  # |6071h| allowed in this window, set by a PT/CST Enable
+        self.inputs: dict[str, ttk.Entry] = {}  # the set-point entry of each mode panel but PP (self.target)
         # ttk.Entry and ttk.Label widgets only: this page holds no tk.StringVar (read on the worker would be unsafe)
         self.readout: dict[str, ttk.Label] = {}
 
@@ -1439,6 +1456,7 @@ class Cia402Page(ToolPage):
             ("pos", T("位置（6064h）")),
             ("deg", T("估算輸出角度")),
             ("reached", T("目標到達（6041h bit 10）")),
+            ("homing", T("Homing 狀態")),
             ("emcy", T("最後 EMCY")),
         )
         for r, (key, label) in enumerate(rows):
@@ -1465,66 +1483,98 @@ class Cia402Page(ToolPage):
         self.mode_title.pack(side="left")
         self.mode_badge = ttk.Label(head, text="", style="Muted.TLabel")
         self.mode_badge.pack(side="left", padx=(12, 0))
+        area = ttk.Frame(center)
+        area.pack(fill="x")
         self.panels: dict[str, ttk.Frame] = {}
         for key, number, title, is_open, record in CIA402_MODES:
-            self.panels[key] = self._mode_panel(center, key, title, is_open, record)
+            self.panels[key] = self._mode_panel(area, key, title, is_open, record)
+        self._limits_panel(center)
         self.pick_mode("pp")
 
     def _mode_panel(self, parent, key, title, is_open, record) -> ttk.Frame:
-        """One frame per mode, shown by pick_mode. A mode that is not open shows why."""
+        """One frame per mode, shown by pick_mode: the set-point row and the bench record."""
         panel = ttk.Frame(parent)
-        if key != "pp":
+        if not is_open:
             ttk.Label(
                 panel,
-                text=T("本視窗尚未開放此模式。")
-                + "\n"
-                + T(record)
-                + "\n"
-                + T("開放條件：新版 driverlist 與操作員實機驗收。"),
+                text=T("本視窗尚未開放此模式。") + "\n" + T(record),
                 wraplength=theme.em(37),
                 justify="left",
             ).pack(anchor="w", pady=(12, 0))
             return panel
-        move = ttk.LabelFrame(panel, text=T("移動（絕對位置，inc）"), padding=10)
-        move.pack(fill="x", pady=(10, 0))
-        ttk.Label(move, text=T("目標位置 (inc)"), width=22).grid(row=0, column=0, sticky="w")
-        self.target = ttk.Entry(move, width=12)
-        self.target.grid(row=0, column=1, sticky="w", padx=8)
-        ttk.Button(move, text=T("Move"), style="Accent.TButton", command=self.do_move).grid(row=0, column=2)
-        self.target_deg = ttk.Label(move, text="", style="Muted.TLabel")
-        self.target_deg.grid(row=1, column=0, columnspan=3, sticky="w", pady=(4, 0))
+        rows = {
+            "pp": (T("移動（絕對位置，inc）"), T("目標位置 (inc)"), ((T("Move"), self.do_move),)),
+            "csp": (T("斜坡移動（絕對位置，inc）"), T("目標位置 (inc)"), ((T("Move"), self.do_csp_move),)),
+            "hm": (T("原點復歸"), T("Homing method（6098h）"), ((T("開始 Homing"), self.do_homing),)),
+        }
+        for k in SPEED_MODES:
+            rows[k] = (
+                T("目標速度（60FFh）"),
+                T("目標速度 (inc/s)"),
+                ((T("送出"), self.do_setpoint), (T("歸零"), lambda: self.do_setpoint(zero=True))),
+            )
+        for k in TORQUE_MODES:
+            rows[k] = (
+                T("目標力矩（6071h）"),
+                T("目標力矩 (‰)"),
+                ((T("送出"), self.do_setpoint), (T("歸零"), lambda: self.do_setpoint(zero=True))),
+            )
+        frame_title, label, buttons = rows[key]
+        box = ttk.LabelFrame(panel, text=frame_title, padding=10)
+        box.pack(fill="x", pady=(10, 0))
+        ttk.Label(box, text=label, width=22).grid(row=0, column=0, sticky="w")
+        entry = ttk.Entry(box, width=12)
+        entry.grid(row=0, column=1, sticky="w", padx=8)
+        for col, (text, cmd) in enumerate(buttons, start=2):
+            style = "Accent.TButton" if col == 2 else "TButton"
+            ttk.Button(box, text=text, style=style, command=cmd).grid(row=0, column=col, padx=(0, 6))
+        if key == "pp":
+            self.target = entry
+            self.target_deg = ttk.Label(box, text="", style="Muted.TLabel")
+            self.target_deg.grid(row=1, column=0, columnspan=4, sticky="w", pady=(4, 0))
+        else:
+            self.inputs[key] = entry
+            if key == "hm":
+                entry.insert(0, "37")
+        ttk.Label(panel, text=T(record), style="Muted.TLabel", wraplength=theme.em(37), justify="left").pack(
+            anchor="w", pady=(6, 0)
+        )
+        return panel
 
-        limits = ttk.LabelFrame(panel, text=T("安全窗口與速度上限（Enable 時套用）"), padding=10)
+    def _limits_panel(self, parent) -> None:
+        """Shared by every mode and applied by Enable."""
+        limits = ttk.LabelFrame(parent, text=T("安全窗口與速度上限（Enable 時套用）"), padding=10)
         limits.pack(fill="x", pady=(10, 0))
         self.window_inc = ttk.Entry(limits, width=10)
         self.vmax_inc = ttk.Entry(limits, width=10)
         self.acc_inc = ttk.Entry(limits, width=10)
+        self.torque_pm = ttk.Entry(limits, width=10)
         for r, (label, entry, default) in enumerate(
             (
                 (T("安全窗口 ±N (inc)"), self.window_inc, WINDOW_DEFAULT),
                 (T("速度上限 vmax (inc/s)"), self.vmax_inc, VMAX_DEFAULT),
                 (T("加減速 (inc/s²)"), self.acc_inc, ACC_DEFAULT),
+                (T("力矩上限 (‰)"), self.torque_pm, TORQUE_DEFAULT),
             )
         ):
             ttk.Label(limits, text=label, width=22).grid(row=r, column=0, sticky="w", pady=2)
             entry.insert(0, str(default))
             entry.grid(row=r, column=1, sticky="w", padx=8)
         self.center_text = ttk.Label(limits, text="", style="Muted.TLabel")
-        self.center_text.grid(row=3, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        self.center_text.grid(row=4, column=0, columnspan=2, sticky="w", pady=(6, 0))
         ttk.Label(
-            panel,
+            parent,
             text=T(
-                "只做絕對位置移動（PP）；不允許相對移動（60F2h 參考 UNKNOWN）。Enable 時把目前位置記為安全窗口中心，之後只能移到中心 ± N inc 之內。"
+                "PP／CSP 只做絕對位置移動；不允許相對移動（60F2h 參考 UNKNOWN）。Enable 時把目前位置記為安全窗口中心，之後只能移到中心 ± N inc 之內。"
             )
             + "\n"
             + T(
-                "N 1～50000（預設 500）；vmax 1～10000 inc/s（預設 1000）；加減速 1～20000 inc/s²（預設 2000）。超出範圍會拒絕，不會自動截斷。Halt 後驅動器仍是 operation enabled：要先按 Disable Voltage，才能再 Enable。"
+                "N 1～50000（預設 500）；vmax 1～10000 inc/s（預設 1000，PV／CSV 目標速度與 Homing 速度都不能超過）；加減速 1～20000 inc/s²（預設 2000）；力矩上限 1～1000‰（預設 100，另受峰值電流限制）。超出範圍會拒絕，不會自動截斷。Halt 後驅動器仍是 operation enabled：要先按 Disable Voltage，才能再 Enable。"
             ),
             style="Muted.TLabel",
             wraplength=theme.em(37),
             justify="left",
         ).pack(anchor="w", pady=(10, 0))
-        return panel
 
     def pick_mode(self, key: str) -> None:
         """Shows one mode's panel. Refused while the drive may be energized: the mode is set by Enable."""
@@ -1626,6 +1676,7 @@ class Cia402Page(ToolPage):
             r["mode"].configure(text=f"{mode} ({MODES.get(mode, '—')})")
             r["pos"].configure(text=f"{pos} inc")
             r["reached"].configure(text=T("是") if sw & (1 << 10) else T("否"))
+            r["homing"].configure(text=homing_status(sw) if mode == HOMING else "—")
         self._show_deg()
         emcy = m.last_emcy if m is not None else None
         r["emcy"].configure(text=f"{emcy.error_code:04X}h" if emcy is not None else T("無"))
@@ -1704,8 +1755,8 @@ class Cia402Page(ToolPage):
         )
 
     def do_enable(self):
-        """Walk shutdown -> switch on -> enable operation in PP. Confirmed. The window center is recorded here,
-        on the worker, at the end of a successful walk."""
+        """Walk shutdown -> switch on -> enable operation in the chosen mode, with that mode's setup first.
+        Confirmed. The window center is recorded here, on the worker, at the end of a successful walk."""
         m = self.app.require_motor()
         if m is None:
             return
@@ -1716,19 +1767,25 @@ class Cia402Page(ToolPage):
             return self._warn(T("CiA402 仍啟用：請先按 Disable Voltage。"))
         if not c.prepared:
             return self._warn(T("請先 Prepare"))
-        if not next(m[3] for m in CIA402_MODES if m[0] == self.mode_key):
+        key = self.mode_key
+        _key, number, title, is_open, _record = next(x for x in CIA402_MODES if x[0] == key)
+        if not is_open:
             return self._warn(T("本視窗尚未開放此模式。"))
         try:
             vmax = _int_in(self.vmax_inc.get(), 1, VMAX_MAX, T("速度上限 vmax (inc/s)"))
             acc = _int_in(self.acc_inc.get(), 1, ACC_MAX, T("加減速 (inc/s²)"))
+            torque = _int_in(self.torque_pm.get(), 1, TORQUE_MAX, T("力矩上限 (‰)"))
         except ValueError as exc:
             return self._warn(str(exc))
         if not self.app.confirm(
             T("CiA402 Enable"),
             T(
-                "送出 CiA402 Enable？\n模式 PP（1）；速度上限 {v} inc/s；加減速 {a} inc/s²。\n安全窗口中心會記為目前位置。\n請確認軸周圍淨空。",
+                "送出 CiA402 Enable？\n模式 {mode}（{n}）；速度上限 {v} inc/s；加減速 {a} inc/s²；力矩上限 {t}‰。\n安全窗口中心會記為目前位置。\n請確認軸周圍淨空。",
+                mode=T(title),
+                n=number,
                 v=vmax,
                 a=acc,
+                t=torque,
             ),
             m,
         ):
@@ -1738,6 +1795,7 @@ class Cia402Page(ToolPage):
 
         def job():
             self.center = None  # the old window is void from here on: a failed walk must not keep it
+            self.torque_cap = None
 
             def check():  # a stop that landed first (or during the walk) ends the Enable
                 if self.app.stop_gen != gen:
@@ -1745,14 +1803,26 @@ class Cia402Page(ToolPage):
 
             try:
                 check()
+                cap = None
+                if key in TORQUE_MODES:  # read before anything is written: no cap, no Enable
+                    limit = c.torque_limit()
+                    if limit is None:
+                        raise SafetyError(T("型號沒有額定／峰值電流：沒有力矩上限，不能 Enable PT／CST。"))
+                    cap = min(torque, limit)
                 c.set_velocity_limit(vmax)
-                c.set_mode(PROFILE_POSITION, confirm=True)
+                c.set_mode(number, confirm=True)
                 check()
-                c.set_profile(velocity=vmax, acceleration=acc, deceleration=acc, confirm=True)
+                if key == "pp":
+                    c.set_profile(velocity=vmax, acceleration=acc, deceleration=acc, confirm=True)
+                elif key == "pv":
+                    c.set_profile(acceleration=acc, deceleration=acc, confirm=True)
+                elif key == "hm":
+                    c.set_homing_speeds(vmax, max(1, vmax // 4), confirm=True)
                 check()
                 c.enable_operation(confirm=True)
                 pos = c.position()
                 check()
+                self.torque_cap = cap
                 self.center = pos  # set on the worker so a Move queued right behind sees the new center
                 return pos
             finally:  # a stop during the job is undone even when the walk raised, as MitPage.enable does
@@ -1769,7 +1839,151 @@ class Cia402Page(ToolPage):
                 self.app.note(T("CiA402 已 Enable：安全窗口中心 {c} inc", c=result), theme.OK)
             self._set_center_text()
 
-        self.app.worker.submit(self._logged("enable", m, f"start vmax={vmax} acc={acc}", job), done, done)
+        detail = f"start mode={number} vmax={vmax} acc={acc} torque={torque}"
+        self.app.worker.submit(self._logged("enable", m, detail, job), done, done)
+
+    def _submit(self, m, event: str, detail: str, title: str, fn, ok_text: str) -> None:
+        """Worker job for a set-point: refused if a stop landed since the click; fn gets a stopped() check."""
+        gen = self.app.stop_gen
+        self._busy = True
+
+        def job():
+            if self.app.stop_gen != gen:
+                raise SafetyError(T("已按停止：未送出。"))
+            return fn(lambda: self.app.stop_gen != gen)
+
+        def done(result):
+            self._busy = False
+            if isinstance(result, JobCancelled):
+                return
+            if isinstance(result, BaseException):
+                self._error(title, result)
+            else:
+                self.app.note(ok_text, theme.OK)
+
+        self.app.worker.submit(self._logged(event, m, detail, job), done, done)
+
+    def _enabled_motor(self):
+        """The motor when a set-point may be sent now; None after showing why not."""
+        m = self.app.require_motor()
+        if m is None:
+            return None
+        if self._busy:
+            return self._warn(T("上一個 CiA402 指令還沒完成，請稍候。"))
+        if not m.cia402().enabled:
+            return self._warn(T("請先 Enable"))
+        return m
+
+    def do_setpoint(self, zero: bool = False):
+        """PV/CSV 60FFh or PT/CST 6071h, within the caps applied at Enable. Zero is sent without asking."""
+        key = self.mode_key
+        m = self._enabled_motor()
+        if m is None:
+            return
+        c = m.cia402()
+        torque = key in TORQUE_MODES
+        name = T("目標力矩 (‰)") if torque else T("目標速度 (inc/s)")
+        cap = self.torque_cap if torque else c.max_velocity
+        if cap is None:
+            return self._warn(T("請先 Enable"))
+        try:
+            value = 0 if zero else _int_in(self.inputs[key].get(), -cap, cap, name)
+        except ValueError as exc:
+            return self._warn(str(exc))
+        unit = "‰" if torque else " inc/s"
+        if value and not self.app.confirm(
+            T("CiA402"), T("送出{name} = {v}{u}？\n請確認軸周圍淨空。", name=name, v=value, u=unit)
+        ):
+            return
+        send = c.set_torque if torque else c.set_velocity
+        self._submit(
+            m,
+            "torque" if torque else "velocity",
+            f"start {value}",
+            T("CiA402"),
+            lambda _stopped: send(value, confirm=True),
+            T("已送出{name} = {v}{u}", name=name, v=value, u=unit),
+        )
+
+    def do_homing(self):
+        m = self._enabled_motor()
+        if m is None:
+            return
+        try:
+            method = _int_in(self.inputs["hm"].get(), -128, 127, T("Homing method（6098h）"))
+        except ValueError as exc:
+            return self._warn(str(exc))
+        if not self.app.confirm(
+            T("CiA402"),
+            T("開始 Homing（method {n}）？\n只有 method 37 在實機跑過。\n請確認軸周圍淨空。", n=method),
+        ):
+            return
+        c = m.cia402()
+        self._submit(
+            m,
+            "homing",
+            f"start method={method}",
+            T("CiA402"),
+            lambda _stopped: c.start_homing(method, confirm=True),
+            T("已送出 {what}", what=T("開始 Homing")),
+        )
+
+    def do_csp_move(self):
+        """CSP ramp to an absolute target inside center +/- N: one 607Ah step of vmax x 10 ms, then SYNC,
+        every 10 ms. A stop ends the ramp (the SDK refuses the next step)."""
+        m = self._enabled_motor()
+        if m is None:
+            return
+        c = m.cia402()
+        try:
+            window = _int_in(self.window_inc.get(), 1, WINDOW_MAX, T("安全窗口 ±N (inc)"))
+            target = _int_in(self.inputs["csp"].get(), POS_MIN, POS_MAX, T("目標位置 (inc)"))
+        except ValueError as exc:
+            return self._warn(str(exc))
+        center = self.center
+        if center is None:
+            return self._warn(T("尚未 Enable：沒有安全窗口中心，未送出。"))
+        if abs(target - center) > window:
+            return self._warn(
+                T("目標 {t} inc 超出安全窗口（中心 {c} ± {n} inc），未送出。", t=target, c=center, n=window)
+            )
+        step = int((c.max_velocity or 0) * CSP_PERIOD)
+        if step < 1:
+            return self._warn(T("CSP 需要速度上限 vmax ≥ 100 inc/s（每 10 ms 至少 1 inc）。"))
+        if not self.app.confirm(
+            T("CiA402 Move"),
+            T(
+                "CSP 斜坡移動到 {t} inc？每 10 ms 一步 {s} inc，每步送 SYNC。\n{off}\n請確認軸周圍淨空。",
+                t=target,
+                s=step,
+                off=self._offset_text(target),
+            ),
+        ):
+            return
+        controller = self.app.controller
+
+        def ramp(stopped):
+            if self.center is None or abs(target - self.center) > window:
+                raise SafetyError(T("目標 {t} inc 超出安全窗口，未送出。", t=target))
+            pos = c.csp_target
+            if pos is None:
+                raise SafetyError(T("請先 Enable"))
+            while pos != target:
+                if stopped():
+                    raise SafetyError(T("已按停止：未送出。"))
+                time.sleep(CSP_PERIOD)
+                pos += max(-step, min(step, target - pos))
+                c.set_position(pos, confirm=True)
+                controller.send_sync(confirm=True)
+
+        self._submit(
+            m,
+            "csp_move",
+            f"start target={target} step={step} N={window}",
+            T("CiA402 Move"),
+            ramp,
+            T("已送出移動到 {t} inc", t=target),
+        )
 
     def do_move(self):
         """Absolute PP move, only inside center +/- N. Refused (nothing sent) outside the window or without Enable."""

@@ -108,6 +108,46 @@ def test_velocity_torque_and_wrong_mode(cia):
     assert c.read_object(0x6071) == -50
 
 
+def test_cyclic_modes_use_the_same_caps(cia, monkeypatch):
+    controller, motor, drive, c = cia
+    c.set_mode(cia402.CSV, confirm=True)
+    c.enable_operation(confirm=True)
+    with pytest.raises(SafetyError, match="exceeds"):
+        c.set_velocity(1001, confirm=True)
+    c.set_velocity(-200, confirm=True)
+    assert c.velocity() == -200
+    with pytest.raises(SafetyError, match="mode"):
+        c.set_torque(10, confirm=True)
+    c.disable_voltage()
+    c.set_mode(cia402.CST, confirm=True)
+    c.enable_operation(confirm=True)
+    c.set_torque(20, confirm=True)
+    assert c.read_object(0x6071) == 20
+    c.disable_voltage()
+
+
+def test_csp_steps_at_most_one_period_of_the_velocity_cap(cia, monkeypatch):
+    controller, motor, drive, c = cia
+    now = [128.0]
+    monkeypatch.setattr(cia402.time, "monotonic", lambda: now[0])
+    drive.od[(0x6064, 0)] = 5000
+    c.set_mode(cia402.CSP, confirm=True)
+    with pytest.raises(SafetyError, match="operation_enabled"):
+        c.set_position(5000, confirm=True)
+    c.enable_operation(confirm=True)
+    assert c.read_object(0x607A) == 5000
+    now[0] += 1.0  # a pause does not allow a bigger step: 1000 inc/s x 10 ms = 10 inc
+    with pytest.raises(SafetyError, match="more than 10"):
+        c.set_position(5011, confirm=True)
+    c.set_position(5010, confirm=True)
+    now[0] += 2**-7  # under one period: 7.8 inc
+    with pytest.raises(SafetyError, match="more than 8"):
+        c.set_position(5018, confirm=True)
+    c.set_position(5003, confirm=True)
+    assert c.position() == 5003
+    c.disable_voltage()
+
+
 def test_homing(cia):
     controller, motor, drive, c = cia
     c.set_mode(cia402.HOMING, confirm=True)

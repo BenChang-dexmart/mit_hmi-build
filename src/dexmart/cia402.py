@@ -16,6 +16,7 @@ from .sdo import TX_BASE, download_u16_request
 log = logging.getLogger(__name__)
 
 PROFILE_POSITION, PROFILE_VELOCITY, PROFILE_TORQUE, HOMING, CSP, CSV, CST = 1, 3, 4, 6, 8, 9, 10
+CSP_STEP_S = 0.01  # set_position: one step of the velocity cap per 10 ms at most
 MODES = {
     1: "profile position",
     3: "profile velocity",
@@ -149,6 +150,8 @@ class Cia402:
         self.enabled = False
         self._stopped = False  # a stop was sent: motion writes stay refused until enable_operation()
         self.max_velocity: int | None = None  # |60FFh| and 6081h cap in drive units; None refuses both
+        self.csp_target: int | None = None  # last 607Ah written in CSP (set_position steps from it)
+        self._csp_time = 0.0
         self._last_stop: int | None = None
         self._strong_stop = False  # quick stop / disable voltage sent: a halt word must not follow it
         self._stop_lock = threading.Lock()  # one stop frame at a time; stops never take _op_lock
@@ -331,6 +334,7 @@ class Cia402:
             self._stopped = False
             self._last_stop = None  # an older stop word must never be re-sent after this point
             self._strong_stop = False
+        self.csp_target = None
         state = self.state()
         if state in ("fault", "fault_reaction_active"):
             raise SafetyError(f"drive is in {state}; call fault_reset() first")
@@ -350,7 +354,9 @@ class Cia402:
         if target is not None:  # an old set-point must not act the moment operation is enabled
             self._write(target, 0, 0, f"{target:04X}h = 0 before enable operation", motion=True)
         elif mode == 8:  # CSP: an old 607Ah would be a step to it; hold the present position instead
-            self._write(0x607A, 0, self.position(), "607Ah = 6064h before enable operation", motion=True)
+            pos = self.position()
+            self._write(0x607A, 0, pos, "607Ah = 6064h before enable operation", motion=True)
+            self.csp_target, self._csp_time = pos, time.monotonic()
         self._control(ENABLE_OPERATION, "controlword enable operation", motion=True)
         self._wait_state("operation_enabled", timeout)
 
@@ -372,13 +378,15 @@ class Cia402:
     def mode_display(self) -> int:
         return self.read_object(0x6061)
 
-    def _require(self, mode: int, confirm: bool) -> None:
+    def _require(self, modes: int | tuple[int, ...], confirm: bool) -> None:
         if not confirm:
             raise SafetyError("this set-point can move the motor: pass confirm=True")
         self._require_prepared()
+        modes = (modes,) if isinstance(modes, int) else modes
         shown = self.mode_display()
-        if shown != mode:
-            raise SafetyError(f"mode display is {shown}; this needs mode {mode} ({MODES[mode]})")
+        if shown not in modes:
+            need = " or ".join(f"{m} ({MODES[m]})" for m in modes)
+            raise SafetyError(f"mode display is {shown}; this needs mode {need}")
         if self.state() != "operation_enabled":
             raise SafetyError("drive is not in operation_enabled")
         self.enabled = True  # enabled elsewhere or not: close() must disable voltage
@@ -468,18 +476,33 @@ class Cia402:
 
     def set_velocity(self, velocity: int, *, confirm: bool = False) -> None:
         self._check_velocity(velocity)
-        self._require(PROFILE_VELOCITY, confirm)
+        self._require((PROFILE_VELOCITY, CSV), confirm)
         self._write(0x60FF, 0, velocity, f"target velocity {velocity}", motion=True)
 
     def set_torque(self, torque: int, *, confirm: bool = False) -> None:
-        """6071h, per mille of rated current (§17.9), capped at the model's peak/rated current."""
+        """PT or CST 6071h, per mille of rated current (§17.9), capped at the model's peak/rated current."""
         limit = self.torque_limit()
         if limit is None:
             raise SafetyError(f"{self._motor.model.name}: peak or rated current UNKNOWN, no torque cap")
         if isinstance(torque, int) and not isinstance(torque, bool) and abs(torque) > limit:
             raise SafetyError(f"torque {torque} per mille exceeds the peak current cap {limit}")
-        self._require(PROFILE_TORQUE, confirm)
+        self._require((PROFILE_TORQUE, CST), confirm)
         self._write(0x6071, 0, torque, f"target torque {torque}", motion=True)
+
+    def set_position(self, position: int, *, confirm: bool = False) -> None:
+        """CSP 607Ah. The drive has no trajectory in CSP (§17.4.7), so each target may move at most
+        set_velocity_limit() x min(time since the last target, 10 ms) from the last one (6064h at
+        enable_operation). Callers ramp in steps of about 10 ms."""
+        self._check_velocity(0)
+        self._require(CSP, confirm)
+        last = self.csp_target
+        if last is None:
+            raise SafetyError("no CSP target yet: call enable_operation(confirm=True) in CSP first")
+        allowed = self.max_velocity * min(time.monotonic() - self._csp_time, CSP_STEP_S)
+        if isinstance(position, bool) or not isinstance(position, int) or abs(position - last) > allowed:
+            raise SafetyError(f"CSP target {position!r} is more than {allowed:.0f} inc from the last {last}")
+        self._write(0x607A, 0, position, f"CSP target position {position}", motion=True)
+        self.csp_target, self._csp_time = position, time.monotonic()
 
     def start_homing(self, method: int | None = None, *, confirm: bool = False) -> None:
         self._require(HOMING, confirm)

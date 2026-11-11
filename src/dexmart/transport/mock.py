@@ -206,8 +206,11 @@ class MockDrive:
             return
         state = decode_state(self.od[(0x6041, 0)])
         mode = self._signed(self.od[(0x6061, 0)], 8)
-        if index == 0x60FF and state == "operation_enabled" and mode == 3:
+        if index == 0x60FF and state == "operation_enabled" and mode in (3, 9):  # PV, CSV
             self.od[(0x606C, 0)] = value
+            return
+        if index == 0x607A and state == "operation_enabled" and mode == 8:  # CSP: no trajectory, jumps there
+            self.od[(0x6064, 0)] = value
             return
         if index != 0x6040:
             return

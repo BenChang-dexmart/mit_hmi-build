@@ -1,6 +1,6 @@
 # CiA 402 控制視窗（Dexmart HMI）
 
-狀態：mock／離線測試通過（`tests/test_hmi.py` 中 `cia402` 開頭的 22 個測試，含 2026-10-16 新增的 CSV 紀錄、寫入失敗、偏移顯示 3 個）。**頁面本身沒有在實機跑過。** 同順序的 SDK 腳本（NMT Pre-operational → prepare → 速度上限 → PP → Profile → Enable → 絕對移動 → Disable Voltage）在 2026-10-15 由操作員對桌上 PJI106 node 6 跑過：目標 +200 inc，實走 191 inc，5 s 內 target reached 位元未設（原因 UNKNOWN）。證據：`../robot_dog/docs/evidence/2026-10-15_soulde_cia402_pdo_loss.md`「桌上 node 6」段。
+狀態：mock／離線測試通過（`tests/test_hmi.py` 中 `cia402` 開頭的測試，含 2026-10-16 新增的 CSV 紀錄、寫入失敗、偏移顯示 3 個）。**頁面本身沒有在實機跑過。** 同順序的 SDK 腳本（NMT Pre-operational → prepare → 速度上限 → PP → Profile → Enable → 絕對移動 → Disable Voltage）在 2026-10-15 由操作員對桌上 PJI106 node 6 跑過：目標 +200 inc，實走 191 inc，5 s 內 target reached 位元未設（原因 UNKNOWN）。證據：`../robot_dog/docs/evidence/2026-10-15_soulde_cia402_pdo_loss.md`「桌上 node 6」段。
 
 ## 位置
 
@@ -8,14 +8,26 @@
 
 版面：上方是 Prepare／Enable／Fault reset 與停止按鈕（Halt、Quick stop、Disable Voltage、緊急停止）；左側是模式清單；中間是所選模式的操作；右側固定顯示驅動器狀態。
 
-模式（`CIA402_MODES`）：PP、PV、PT、Homing、CSP、CSV、CST。只有 PP 在本視窗開放；其他模式選了只顯示 SDK 實機紀錄與開放條件，Enable 停用。驅動器可能仍激磁時不能切換模式。開放一個新模式要：在 `Cia402Page._mode_panel` 加面板、在 Enable 加該模式的設定、把 `CIA402_MODES` 的開放欄改成 True，並經操作員實機驗收。
+模式（`CIA402_MODES`）：PP、PV、PT、Homing、CSP、CSV、CST，全部開放（使用者 2026-11-11，需求 #5）。每個模式的面板下方寫出 SDK 實機紀錄；標題旁標「僅模擬測試，未實機驗收」，直到操作員在實機跑過本視窗。驅動器可能仍激磁時不能切換模式。
+
+| 模式 | Enable 前的設定 | 面板 | 實機狀況 |
+|---|---|---|---|
+| PP（1） | `set_profile(vmax, acc, acc)` | Move（絕對位置，中心 ± N） | SDK 腳本跑過 |
+| PV（3） | `set_profile(acceleration=acc, deceleration=acc)` | 目標速度 60FFh：送出（確認）、歸零（不確認） | SDK 腳本跑過 |
+| PT（4） | 讀 `torque_limit()`，沒有額定／峰值電流就拒絕 Enable | 目標力矩 6071h：送出、歸零 | 6071h 換算基準 UNKNOWN |
+| Homing（6） | `set_homing_speeds(vmax, vmax // 4)` | method（預設 37）、開始 Homing | method 37 跑過，其他未測 |
+| CSP（8） | 無（`enable_operation` 把 607Ah 設成 6064h） | Move（斜坡）：每 10 ms 一步 607Ah＋SYNC，一步 vmax × 10 ms | SDK 腳本跑過（同樣的斜坡） |
+| CSV（9） | 無 | 同 PV（寫一次 60FFh，不送 SYNC） | PJI106 不送 SYNC 也會跟 |
+| CST（10） | 同 PT | 同 PT | 30‰ 不足以轉動 |
+
+速度上限 vmax 用於 PV／CSV 目標速度與 Homing 速度（SDK `set_velocity_limit`）。力矩上限（‰，預設 100、最大 1000）在 Enable 時取 min(輸入值, SDK 的峰值電流上限)。CSP 的單步上限也在 SDK（`Cia402.set_position`：一步不超過 vmax × min(距上一步時間, 10 ms)），vmax 小於 100 inc/s 時 CSP 不能移動。CSP 斜坡期間按任何停止，SDK 拒絕下一步，斜坡中斷。
 
 ## 按鈕
 
 | 按鈕 | 行為 | 確認 |
 |---|---|---|
 | Prepare | `prepare()`。RAM 01-11 不是 5 時顯示錯誤，不送出任何東西。 | 否 |
-| Enable | `set_velocity_limit(vmax)`、`set_mode(1)`、`set_profile(vmax, acc, acc)`、`enable_operation()`。成功後把目前位置記為安全窗口中心。 | 是 |
+| Enable | `set_velocity_limit(vmax)`、`set_mode(所選模式)`、該模式的設定（見上表）、`enable_operation()`。成功後把目前位置記為安全窗口中心。 | 是 |
 | Move | 絕對目標 `move_to(target, relative=False)`。目標必須在中心 ± N 之內，否則不送出。 | 是 |
 | Halt／Quick stop／Disable Voltage | 停止。不經 Worker 佇列，在背景執行緒送出（與 App 的緊急停止相同）。排隊中的 Enable／Move 會因停止而不執行。 | 否 |
 | Fault reset | 送 `0x00` 再 `0x80`，不會激磁，所以不確認。 | 否 |
@@ -33,6 +45,7 @@
 | 安全窗口 N（inc） | 1～50000 | 500 | Move 時檢查 |
 | vmax（inc/s） | 1～10000 | 1000 | Enable 時套用 |
 | 加減速（inc/s²） | 1～20000 | 2000 | Enable 時套用 |
+| 力矩上限（‰） | 1～1000 | 100 | PT／CST Enable 時套用 |
 
 安全窗口中心在每次 Enable 開始時清除，按 Disable Voltage 時也清除；只有 Enable 成功時才記錄實際位置。Enable 失敗，或 Enable 在最後一次停止檢查之前被停止，中心就是空的，Move 會被拒絕，直到下一次 Enable 成功。Halt 與 Quick stop 不清除中心。App 的緊急停止不經過本頁按鈕，中心不會在那時清除，但下一次 Enable 開始時會清除。
 
@@ -66,7 +79,9 @@
 
 - 估算輸出角度（見上）。
 - 60F2h 參考（為何相對移動不允許）。
-- 實機上此頁的按鈕：未驗證（只有上面的 SDK 腳本跑過實機）。
+- 實機上此頁的按鈕：未驗證（只有上面的 SDK 腳本跑過實機）。PV、PT、Homing、CSP、CSV、CST 面板（2026-11-11）只在 mock 測過。
+- 6071h（PT／CST）的換算基準：UNKNOWN（見 `docs/ACCEPTANCE.md`）。
+- CSP 不送 SYNC 時驅動器是否跟 607Ah：UNKNOWN（本視窗照實機腳本每步送 SYNC；SYNC 是廣播，會讓其他節點的同步 PDO 也回應）。
 - EMCY 顯示：沒有自動測試，只在程式碼中讀取 `Motor.last_emcy`。
 - CSV 紀錄在實機上的內容與寫入行為：未驗證（只有 mock 測試）。
 - **殘留風險（SDK 行為，未修改）**：Enable 的最後一次停止檢查之後、SDK 清除停止紀錄（`enable_operation` 開頭）之前送出的停止，會被這次 Enable 蓋過。Enable 期間只要有停止，就會嘗試送出撤回（Disable Voltage），包括 `position()` 或 Enable 拋錯的情況，所以驅動器只在 Enable 期間可能是激磁的，撤回後才關掉（時間約等於一次 Enable 步驟的 SDO 往返；撤回若沒有回覆，只是未確認，`enabled` 保持 True）。

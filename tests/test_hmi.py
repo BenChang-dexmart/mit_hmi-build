@@ -828,21 +828,124 @@ def test_cia402_is_a_tool_window_not_a_tab(cia):
     assert not _page(app).shown() and app.cia402.state() == "withdrawn"
 
 
-def test_cia402_only_open_modes_can_be_enabled_and_modes_lock_while_active(cia):
+def test_cia402_every_mode_is_open_and_modes_lock_while_active(cia):
     from dexmart_hmi.pages import CIA402_MODES
 
     app = cia.app
-    drive = _ready(cia)
+    _ready(cia)
     page = _page(app)
-    assert [m[0] for m in CIA402_MODES if m[3]] == ["pp"]
+    assert all(m[3] for m in CIA402_MODES)
     page.pick_mode("pv")
-    assert page.mode_key == "pv" and "disabled" in page.enable_btn.state()
-    page.do_enable()  # the button is disabled; a direct call is refused too
-    assert cia.warnings and cia.asked == [] and drive.controlwords == []
+    assert page.mode_key == "pv" and "disabled" not in page.enable_btn.state()
     page.pick_mode("pp")
     _enable(cia)
     page.pick_mode("hm")  # refused while enabled
     assert page.mode_key == "pp" and "Disable Voltage" in cia.warnings[-1]
+
+
+def _enable_mode(rec, key):
+    page = _page(rec.app)
+    page.pick_mode(key)
+    _enable(rec)
+    assert not rec.errors and rec.app.motor.cia402().enabled
+
+
+def test_cia402_pv_and_csv_send_velocity_within_vmax(cia):
+    app = cia.app
+    drive = _ready(cia)
+    page = _page(app)
+    for key, mode in (("pv", 3), ("csv", 9)):
+        _enable_mode(cia, key)
+        assert drive.od[(0x6061, 0)] == mode
+        _set(page.inputs[key], "1001")  # vmax 1000
+        page.do_setpoint()
+        assert "1000" in cia.warnings[-1] and drive.od[(0x606C, 0)] == 0
+        _set(page.inputs[key], "-400")
+        page.do_setpoint()
+        _until(app, lambda: drive.od[(0x606C, 0)] == (-400) & 0xFFFFFFFF and not page._busy)
+        asked = len(cia.asked)
+        page.do_setpoint(zero=True)  # zero goes out without asking
+        _until(app, lambda: drive.od[(0x606C, 0)] == 0 and not page._busy)
+        assert len(cia.asked) == asked
+        page.do_disable_voltage()
+        _until(app, lambda: not app.motor.cia402().enabled)
+    assert drive.od[(0x6083, 0)] == 2000  # PV profile acceleration
+
+
+def test_cia402_pt_and_cst_torque_is_capped_by_the_window_and_the_model(cia):
+    app = cia.app
+    drive = _ready(cia)
+    page = _page(app)
+    for key in ("pt", "cst"):
+        _enable_mode(cia, key)
+        assert page.torque_cap == 100
+        _set(page.inputs[key], "101")
+        page.do_setpoint()
+        assert "100" in cia.warnings[-1]
+        _set(page.inputs[key], "-60")
+        page.do_setpoint()
+        _until(app, lambda: drive.od[(0x6071, 0)] == (-60) & 0xFFFF and not page._busy)
+        page.do_disable_voltage()
+        _until(app, lambda: not app.motor.cia402().enabled)
+
+
+def test_cia402_pt_enable_is_refused_without_model_currents(cia, monkeypatch):
+    app = cia.app
+    drive = _ready(cia)
+    page = _page(app)
+    monkeypatch.setattr(app.motor.cia402(), "torque_limit", lambda: None)
+    page.pick_mode("pt")
+    page.do_enable()
+    _until(app, lambda: cia.errors and not page._busy)
+    assert "PT" in cia.errors[-1] and drive.controlwords == [] and drive.od[(0x6061, 0)] == 0
+
+
+def test_cia402_homing_sets_speeds_from_vmax_and_starts_the_method(cia):
+    app = cia.app
+    drive = _ready(cia)
+    page = _page(app)
+    _enable_mode(cia, "hm")
+    assert drive.od[(0x6099, 1)] == 1000 and drive.od[(0x6099, 2)] == 250
+    _set(page.inputs["hm"], "200")
+    page.do_homing()
+    assert "-128" in cia.warnings[-1]
+    _set(page.inputs["hm"], "37")
+    page.do_homing()
+    _until(app, lambda: app.motor.cia402().homing_status() == "attained" and not page._busy)
+    assert drive.od[(0x6098, 0)] == 37 and "37" in cia.asked[-1]
+
+
+def test_cia402_csp_ramps_inside_the_window_with_sync(cia, monkeypatch):
+    app = cia.app
+    drive = _ready(cia)
+    page = _page(app)
+    drive.od[(0x6064, 0)] = 1000
+    _enable_mode(cia, "csp")
+    syncs = []
+    real = app.controller.send_sync
+    monkeypatch.setattr(app.controller, "send_sync", lambda **k: syncs.append(1) or real(**k))
+    _set(page.inputs["csp"], "1501")  # window 500
+    page.do_csp_move()
+    assert "1501" in cia.warnings[-1]
+    _set(page.inputs["csp"], "1045")  # vmax 1000: 10 inc per step
+    page.do_csp_move()
+    _until(app, lambda: drive.od[(0x6064, 0)] == 1045 and not page._busy)
+    assert len(syncs) == 5 and not cia.errors
+
+
+def test_cia402_stop_ends_a_csp_ramp(cia):
+    app = cia.app
+    drive = _ready(cia)
+    page = _page(app)
+    drive.od[(0x6064, 0)] = 0
+    _enable_mode(cia, "csp")
+    _set(page.inputs["csp"], "500")  # 50 steps, about 0.5 s
+    page.do_csp_move()
+    _until(app, lambda: drive.od[(0x6064, 0)] >= 30)
+    page.do_quick_stop()
+    _until(app, lambda: not page._busy)
+    _until(app, lambda: cia.errors)
+    assert drive.od[(0x6064, 0)] < 500
 
 
 def test_cia402_closing_the_window_while_enabled_sends_disable_voltage(cia):
@@ -1166,7 +1269,10 @@ def test_cia402_log_gets_poll_enable_and_move_rows(cia, tmp_path, monkeypatch):
     assert path.read_text(encoding="utf-8").splitlines()[0] == (
         "time,node,event,state,statusword,mode,position,target_reached,center,detail"
     )
-    assert [r["detail"] for r in rows if r["event"] == "enable"] == ["start vmax=1000 acc=2000", "ok"]
+    assert [r["detail"] for r in rows if r["event"] == "enable"] == [
+        "start mode=1 vmax=1000 acc=2000 torque=100",
+        "ok",
+    ]
     assert [r["detail"] for r in rows if r["event"] == "move"] == ["start target=12845 N=500", "ok"]
     enable_ok = [r for r in rows if r["event"] == "enable"][-1]
     assert enable_ok["node"] == "6" and enable_ok["center"] == "12345" and enable_ok["state"] == ""

@@ -610,6 +610,8 @@ class App(tk.Tk):
             self.lang_var.set(lang())
             return
         set_lang(code)
+        for motor in (self.controller.motors if self.controller else {}).values():
+            motor.reload_driver_texts()
         self.save()
         # rebuild after the menu callback returns: replacing the menubar from its own command loses it on X11
         self.after_idle(self._rebuild)

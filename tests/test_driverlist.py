@@ -203,3 +203,86 @@ def test_bundled_monitor_sections_are_user_and_engineer():
     d = load_driver_file("OMS2", "MD1", 100)
     assert list(d.monitor) == ["User", "Engineer"]
     assert d.monitor["User"] is d.monitor_user and d.monitor["Engineer"] is d.monitor_engineer
+
+
+def test_every_bundled_file_set_loads():
+    from dexmart.driverlist import _load
+
+    r = scan_files()
+    assert len(r.files) >= 100 and all(_load(f).params for f in r.files.values())
+
+
+@pytest.mark.parametrize(
+    "name, lang",
+    [
+        ("OMS2MD1_V0101_Note_EN.mdi2", "EN"),
+        ("E02VDU1_V0402_Note_CHS.mdi2", "CHS"),
+        ("OMS2MD1_V0101_Note_CH.ddi2", "CH"),
+        ("F02MDB_V0500_Note_CH-1.mdi2", "CH"),
+        ("H05MDS1_V0300_CH_Node.mdi2", "CH"),
+        ("I02MDS1_V0100_Note.mdi2", "CH"),
+    ],
+)
+def test_file_language(name, lang):
+    from dexmart.driverlist import file_language
+
+    assert file_language(name) == lang
+
+
+def test_english_texts_but_chinese_numbers(tmp_path):
+    """Some EN files carry other ranges than their CH file; the language must never change a write range."""
+    from dexmart import driverlist
+
+    _copy_bundled(tmp_path, "OMS2MD1_V0101_Note_CH", "OMS2MD1_V0101_Note_CH")
+    src = files("dexmart").joinpath("data", "driverlist")
+    en = src.joinpath("OMS2MD1_V0101_Note_EN.mdi2").read_text(encoding="utf-8-sig")
+    row = next(line for line in en.splitlines() if line.startswith("01-11:"))
+    cells = row.split(",")
+    cells[3] = "2"  # Max 5 -> 2 in the EN copy only
+    (tmp_path / "OMS2MD1_V0101_Note_EN.mdi2").write_text(en.replace(row, ",".join(cells)), encoding="utf-8")
+    en_ddi2 = src.joinpath("OMS2MD1_V0101_Note_EN.ddi2").read_text(encoding="utf-8-sig")
+    (tmp_path / "OMS2MD1_V0101_Note_EN.ddi2").write_text(en_ddi2, encoding="utf-8")
+
+    ch = load_driver_file("OMS2", "MD1", 101, external=tmp_path)
+    driverlist.set_language("EN")
+    d = load_driver_file("OMS2", "MD1", 101, external=tmp_path)
+    assert d.params["01-11"].name.startswith("M1: Control Mode") and d.params["01-11"].max == 5
+    assert d.params["01-18"].reserved and ch.params["01-18"].reserved  # "Reserved" counts as 保留
+    assert [(p.default, p.max, p.min) for p in d.params.values()] == [
+        (p.default, p.max, p.min) for p in ch.params.values()
+    ]
+    assert d.monitor_user[0].name != ch.monitor_user[0].name and d.monitor["User"] is d.monitor_user
+    assert [i.signed for i in d.monitor_user] == [i.signed for i in ch.monitor_user]
+    driverlist.set_language("CHS")  # no CHS file: CH texts
+    assert (
+        load_driver_file("OMS2", "MD1", 101, external=tmp_path).params["01-11"].name
+        == ch.params["01-11"].name
+    )
+
+
+def test_two_files_of_one_language_and_header_are_a_duplicate(tmp_path):
+    _copy_bundled(tmp_path, "OMS2MD1_V0101_Note_EN", "a_EN")
+    _copy_bundled(tmp_path, "OMS2MD1_V0101_Note_EN", "b_EN")
+    with pytest.raises(ConfigError, match="duplicate"):
+        scan_files(tmp_path)
+
+
+def test_motor_reloads_texts_after_a_language_change():
+    from dexmart import driverlist
+    from dexmart.models import ModelSpec, load_params
+    from dexmart.motor import Motor
+    from dexmart.session import Session
+    from dexmart.transport.mock import MockDrive, MockTransport
+
+    session = Session(
+        MockTransport([MockDrive(6, firmware_version="OMS2MD1V101b 2026110110")]), sdo_timeout=0.2
+    )
+    try:
+        motor = Motor(session, 6, ModelSpec(name="T", peak_torque_nm=1.0), load_params())
+        ch_name, ch_max = motor.driver.params["01-11"].name, motor.catalog["01-11"].raw_max
+        driverlist.set_language("EN")
+        motor.reload_driver_texts()
+        assert ch_name != "M1: Control Mode" and motor.driver.params["01-11"].name == "M1: Control Mode"
+        assert motor.catalog["01-11"].name == "M1: Control Mode" and motor.catalog["01-11"].raw_max == ch_max
+    finally:
+        session.close()

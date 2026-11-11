@@ -285,6 +285,19 @@ class Motor:
             self._driver = driver
         return self._driver
 
+    def reload_driver_texts(self) -> None:
+        """Load the DRIVERLIST file again after driverlist.set_language(). Only names and descriptions change:
+        the numbers always come from the CH file. Does nothing before the file was first loaded."""
+        if self._driver is _UNSET or self._driver is None:
+            return
+        try:
+            driver = driver_file_for(self.identity.firmware_version)
+        except ConfigError:
+            return  # keep the file already in use
+        if driver is not None:
+            self._catalog = build_catalog(driver, self._params)
+            self._driver = driver
+
     @property
     def catalog(self) -> dict[str, Entry] | None:
         self.driver

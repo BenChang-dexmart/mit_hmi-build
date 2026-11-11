@@ -1,7 +1,7 @@
 """Interface language. Source strings are Traditional Chinese; T() looks up Simplified Chinese and English.
 
-Parameter, monitor and diagnosis texts come from the DRIVERLIST files, which ship in Traditional Chinese only
-for these drives: like A_HMI, they stay as they are when no file in the chosen language exists."""
+Parameter, monitor and diagnosis texts come from the DRIVERLIST files. A model with an _EN (or _CHS) file shows
+its texts in that language; others stay in Traditional Chinese, like A_HMI."""
 
 from .strings import TABLE
 
@@ -12,6 +12,9 @@ _lang = "zh_TW"
 def set_lang(lang: str) -> None:
     global _lang
     _lang = lang if isinstance(lang, str) and lang in LANGS else "zh_TW"
+    from dexmart import driverlist  # DRIVERLIST names and descriptions follow the interface (numbers stay CH)
+
+    driverlist.set_language({"zh_TW": "CH", "zh_CN": "CHS", "en": "EN"}[_lang])
 
 
 def lang() -> str:

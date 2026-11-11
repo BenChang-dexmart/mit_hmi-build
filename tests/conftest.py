@@ -37,3 +37,13 @@ def rig(verified_model):
     motor = controller.add_motor(6, verified_model)
     yield controller, motor, drive
     controller.close()
+
+
+@pytest.fixture(autouse=True)
+def _driverlist_language_ch():
+    """An HMI test that switches to English sets the module-wide DRIVERLIST language; start each test at CH."""
+    from dexmart import driverlist
+
+    driverlist.set_language("CH")
+    yield
+    driverlist.set_language("CH")

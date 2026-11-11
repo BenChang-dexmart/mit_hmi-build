@@ -5,7 +5,7 @@ import io
 import itertools
 import re
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from importlib.resources import files
 from importlib.resources.abc import Traversable
 from pathlib import Path, PurePath
@@ -17,6 +17,28 @@ _MAPPED_HIGH = frozenset([0x00, *range(0x01, 0x0A), 0x33, *range(0x3D, 0x4B)])
 _FIRMWARE = re.compile(r"(OM[A-Z]\d)(MD\d)V0*(\d+)")
 _PARAM_ROW = re.compile(r"(\d\d-\d\d):")
 _BAD_FILE = (OSError, ValueError, IndexError, KeyError, csv.Error)  # what a broken .mdi2 or .ddi2 raises
+# File languages by the stem's _CH / _CHS / _EN token. Numbers (Default/Max/Min, registers, signedness) always
+# come from the CH file: some EN files carry other ranges (E02VDU1 V0405, I04VDU1 V0503, J06VDU1 V0204), and the
+# interface language must never change a write range. The chosen language only supplies names and descriptions.
+LANGUAGES = ("CH", "CHS", "EN")
+_LANG_TOKEN = re.compile(r"_(CHS|CH|EN)(?![A-Z])")
+_language = "CH"
+
+
+def set_language(code: str) -> None:
+    """Text language for files loaded from now on: CH, CHS or EN (falls back to CH when a model has none)."""
+    global _language
+    if code not in LANGUAGES:
+        raise ConfigError(f"DRIVERLIST language must be one of {LANGUAGES}, not {code!r}")
+    _language = code
+
+
+def file_language(name: str) -> str:
+    """'EN' for 'OMS2MD1_V0101_Note_EN.mdi2'; files without a token count as CH."""
+    m = _LANG_TOKEN.search(PurePath(name).stem)
+    return m[1] if m else "CH"
+
+
 # The folder next to the frozen exe; when run from source, driverlist/ under the working directory.
 EXTERNAL_DIR = (
     Path(sys.executable).parent / "driverlist" if getattr(sys, "frozen", False) else Path("driverlist")
@@ -52,7 +74,7 @@ class FileParam:
 
     @property
     def reserved(self) -> bool:
-        return self.description == "保留" and self.max == 0 and self.min == 0
+        return self.description in ("保留", "Reserved") and self.max == 0 and self.min == 0
 
 
 @dataclass(frozen=True)
@@ -217,6 +239,9 @@ class FileSet:
     mdi2: Path | Traversable
     ddi2: Path | Traversable | None
     origin: str  # "external" or "bundled"
+    # same header in the chosen language: names and descriptions only (see LANGUAGES)
+    text_mdi2: Path | Traversable | None = None
+    text_ddi2: Path | Traversable | None = None
 
 
 @dataclass
@@ -250,24 +275,38 @@ def _scan_dir(
     # a .ddi2 pairs with the .mdi2 of the same header (user 2026-10-19: same model, both files); the same stem
     # is preferred, so _Note_CH.mdi2 takes _Note_CH.ddi2 when two languages are present
     ddi2s = [(p, read_header(p)) for p in entries if PurePath(p.name).suffix.lower() == ".ddi2"]
+    by_header: dict[tuple[str, str, int], dict[str, Path | Traversable]] = {}
     for path in entries:
         if PurePath(path.name).suffix.lower() != ".mdi2":
             continue
         header = read_header(path)
         if header is None:
             continue
-        if header in found:
-            prior = found[header].mdi2
+        langs = by_header.setdefault(header, {})
+        lang = file_language(path.name)
+        if lang in langs:
             raise ConfigError(
-                f"duplicate driver file for {header[0]}{header[1]} V{header[2]:04d}: {prior} and {path}"
+                f"duplicate driver file for {header[0]}{header[1]} V{header[2]:04d}: {langs[lang]} and {path}"
             )
+        langs[lang] = path
         stem = PurePath(path.name).stem
-        same = [p for p, h in ddi2s if h == header]
-        ddi2 = next((p for p in same if PurePath(p.name).stem == stem), same[0] if same else None)
         for p, h in ddi2s:
             if PurePath(p.name).stem == stem and h is not None and h != header:
                 problems.append(f"{p}: header {h[0]}{h[1]} V{h[2]:04d} does not match {path.name}; not used")
-        found[header] = FileSet(*header, path, ddi2, origin)
+
+    def pair(header, mdi2):
+        stem = PurePath(mdi2.name).stem
+        same = [p for p, h in ddi2s if h == header]
+        by_lang = [p for p in same if file_language(p.name) == file_language(mdi2.name)]
+        return next((p for p in same if PurePath(p.name).stem == stem), (by_lang or same or [None])[0])
+
+    for header, langs in by_header.items():
+        base = langs.get("CH") or next(iter(langs.values()))
+        text = langs.get(_language)
+        text = None if text is base else text
+        found[header] = FileSet(
+            *header, base, pair(header, base), origin, text, pair(header, text) if text else None
+        )
     return found
 
 
@@ -287,19 +326,63 @@ def firmware_matches(firmware: str, model: str, fw: str, version: int) -> bool:
     return re.match(rf"{re.escape(model)}{re.escape(fw)}V0*{version}(?!\d)", firmware) is not None
 
 
+def _texts_from(base: list, other: list) -> list:
+    """Base items with the name and description of the other language's item with the same key and register."""
+    names = {(i.key, i.modbus): i for i in other}
+    out = []
+    for item in base:
+        o = names.get((item.key, item.modbus))
+        out.append(replace(item, name=o.name, description=o.description) if o else item)
+    return out
+
+
+def _localize(params: dict, groups: dict, data: dict, found: FileSet) -> None:
+    """Replace names and descriptions with the chosen language's file, in these (copied) containers. Numbers
+    stay from the base."""
+    text = _text(found.text_mdi2)
+    other = parse_mdi2(text)[1]
+    for pid, p in params.items():
+        o = other.get(pid)
+        if o is not None and not p.reserved:  # reserved keeps its base text: the flag is read from it
+            params[pid] = replace(p, name=o.name, description=o.description)
+    groups.update(parse_group_titles(text))
+    if found.ddi2 is None or found.text_ddi2 is None:
+        return
+    odata = parse_ddi2(_text(found.text_ddi2))
+    for key in ("monitor_user", "monitor_engineer", "alarm_history", "com_error_history", "diagnosis"):
+        data[key] = _texts_from(data[key], odata[key])
+    data["monitor"] = {
+        g: _texts_from(items, odata["monitor"].get(g, [])) for g, items in data["monitor"].items()
+    }
+    for g, items in data["monitor"].items():  # keep monitor_user/engineer the same lists as monitor[...]
+        if g in ("User", "Engineer"):
+            data[f"monitor_{g.lower()}"] = items
+    data["dynamic"] = {
+        pg: _texts_from(items, odata["dynamic"].get(pg, [])) for pg, items in data["dynamic"].items()
+    }
+
+
 def _load(found: FileSet) -> DriverFile:
     """Parse one file set. A broken file raises ConfigError naming it: the scan checked only the headers."""
     source = str(found.mdi2) if found.origin == "external" else found.mdi2.name
     try:
         text = _text(found.mdi2)
         data = parse_ddi2(_text(found.ddi2)) if found.ddi2 is not None else {}
+        params, groups = parse_mdi2(text)[1], parse_group_titles(text)
+        if found.text_mdi2 is not None:
+            p2, g2, d2 = dict(params), dict(groups), dict(data)
+            try:
+                _localize(p2, g2, d2, found)
+                params, groups, data = p2, g2, d2
+            except _BAD_FILE:
+                pass  # a broken translation keeps the base (CH) texts; numbers never come from it
         return DriverFile(
             found.model,
             found.fw,
             found.version,
-            parse_mdi2(text)[1],
+            params,
             **data,
-            groups=parse_group_titles(text),
+            groups=groups,
             origin=found.origin,
             source=source,
             has_ddi2=found.ddi2 is not None,

@@ -2,6 +2,66 @@
 every T("...") in the HMI has a row here."""
 
 TABLE: dict[str, tuple[str, str]] = {
+    # Multi-Drive / Lite windows
+    "ISTOP（立即停止）": ("ISTOP（立即停止）", "ISTOP (immediate stop)"),
+    "FREE（自由停止）": ("FREE（自由停止）", "FREE (coast stop)"),
+    "SVON（伺服開啟）": ("SVON（伺服开启）", "SVON (servo on)"),
+    "SVOFF（伺服關閉）": ("SVOFF（伺服关闭）", "SVOFF (servo off)"),
+    "ALM-RST（警報重置）": ("ALM-RST（警报重置）", "ALM-RST (alarm reset)"),
+    "BRAKE（剎車）": ("BRAKE（刹车）", "BRAKE"),
+    "JG（速度運轉）": ("JG（速度运转）", "JG (jog at speed)"),
+    "IMR（中斷移動）": ("IMR（中断移动）", "IMR (interrupt move)"),
+    "CS（設定目前位置）": ("CS（设定目前位置）", "CS (set current position)"),
+    "CMR（相對移動）": ("CMR（相对移动）", "CMR (relative move)"),
+    "CMA（絕對移動）": ("CMA（绝对移动）", "CMA (absolute move)"),
+    "SO（設定原點，OMS1）": ("SO（设定原点，OMS1）", "SO (set origin, OMS1)"),
+    "NULL（無動作）": ("NULL（无动作）", "NULL (no action)"),
+    "{w} 要是 {lo} ~ {hi} 的整數（目前：「{v}」）": (
+        "{w} 要是 {lo} ~ {hi} 的整数（目前：「{v}」）",
+        '{w} must be an integer from {lo} to {hi} (now: "{v}")',
+    ),
+    "{w}：請選 SubID": ("{w}：请选 SubID", "{w}: pick a SubID"),
+    "Data 是 JG 的轉速（Duty 模式為 0.1 %）或 NET-IO 的位元；其他指令 Data 要是 0。": (
+        "Data 是 JG 的转速（Duty 模式为 0.1 %）或 NET-IO 的位元；其他指令 Data 要是 0。",
+        "Data is the JG speed (0.1 % in Duty mode) or the NET-IO bits; other commands need Data 0.",
+    ),
+    "JG：Data1 = 0、Data2 = 轉速；IMR／CMR／CMA／CS／SO：Data1 = 位置 High、Data2 = 位置 Low；NET-IO：Data2 = 位元；其他指令 Data 要是 0。不勾 Echo = 指令碼加 100，驅動器不回傳。": (
+        "JG：Data1 = 0、Data2 = 转速；IMR／CMR／CMA／CS／SO：Data1 = 位置 High、Data2 = 位置 Low；NET-IO：Data2 = 位元；其他指令 Data 要是 0。不勾 Echo = 指令码加 100，驱动器不回传。",
+        "JG: Data1 = 0, Data2 = speed; IMR/CMR/CMA/CS/SO: Data1 = position high word, Data2 = low word; NET-IO: Data2 = bits; other commands need Data 0. Echo unticked = command code + 100, the drive does not answer.",
+    ),
+    "傳送（Sent Data）": ("传送（Sent Data）", "Sent data"),
+    "接收（Received Data）": ("接收（Received Data）", "Received data"),
+    "{w}：{c} 不是 Multi-Drive Lite 指令": (
+        "{w}：{c} 不是 Multi-Drive Lite 指令",
+        "{w}: {c} is not a Multi-Drive Lite command",
+    ),
+    "{w} Data2 要是 -32768 ~ 32767 的整數（目前：「{v}」）": (
+        "{w} Data2 要是 -32768 ~ 32767 的整数（目前：「{v}」）",
+        '{w} Data2 must be an integer from -32768 to 32767 (now: "{v}")',
+    ),
+    "Step 1：驅動器數量": ("Step 1：驱动器数量", "Step 1: number of drives"),
+    "Step 2：個別驅動器指令": ("Step 2：个别驱动器指令", "Step 2: command per drive"),
+    "同一個 SubID 選了兩次": ("同一个 SubID 选了两次", "The same SubID is picked twice"),
+    "{w}：{c} 的 Data1 要是 0": ("{w}：{c} 的 Data1 要是 0", "{w}: {c} needs Data1 0"),
+    "{w}：{c} 的 Data 要是 0": ("{w}：{c} 的 Data 要是 0", "{w}: {c} needs Data 0"),
+    "JG 速度上限": ("JG 速度上限", "JG speed limit"),
+    "以下指令可能讓馬達運轉：\n{l}\n\n請確認軸周圍淨空。": (
+        "以下指令可能让马达运转：\n{l}\n\n请确认轴周围净空。",
+        "These commands can make motors run:\n{l}\n\nMake sure the axes are clear.",
+    ),
+    "全部 ISTOP": ("全部 ISTOP", "ISTOP all"),
+    "r/min（Lite Duty：0.1 %）\n沒填不能送 JG": (
+        "r/min（Lite Duty：0.1 %）\n没填不能送 JG",
+        "r/min (Lite Duty: 0.1 %)\nJG needs it",
+    ),
+    "傳送指令": ("传送指令", "Send commands"),
+    "Node {n}：JG {v} 超過速度上限 {m}": (
+        "Node {n}：JG {v} 超过速度上限 {m}",
+        "Node {n}: JG {v} exceeds the speed limit {m}",
+    ),
+    "已按停止": ("已按停止", "Stop pressed"),
+    "無回應：{e}": ("无回应：{e}", "No answer: {e}"),
+    "已按停止，未送出": ("已按停止，未送出", "Stop pressed: not sent"),
     # custom motor (a customer's motor on our drive board)
     "自訂馬達": ("自订马达", "Custom motor"),
     "自訂馬達（未填數值）": ("自订马达（未填数值）", "Custom motor (no figures)"),

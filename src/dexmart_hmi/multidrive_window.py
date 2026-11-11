@@ -1,0 +1,421 @@
+"""Multi-Drive and Multi-Drive Lite tool windows (A_HMI 工具 → Multi-Drive / Multi-Drive Lite, user 2026-11-11).
+
+A_HMI sends one Modbus frame (FC 101 / 65) to many drives. On CAN each drive gets its own RPDO (CANopen v8 §15,
+§16.1), through the SDK's MultiDrive object, so every SDK rule applies: prepare() checks the control gate, RAM
+01-11 and the RPDO mapping; motion commands need a confirm; JG needs a speed limit; stops bypass every gate;
+close() and the emergency stop send FREE to every drive that got a motion command. SubIDs are the connected
+nodes only (user 2026-11-11)."""
+
+import tkinter as tk
+from dataclasses import dataclass
+from tkinter import messagebox, ttk
+
+from dexmart import multidrive as md
+from dexmart.errors import ConfigError
+
+from . import theme
+from .i18n import T
+from .worker import JobCancelled
+
+ROWS = 8
+ECHO_TIMEOUT = 0.3  # s per drive; the echo carries the state from before the command (bench 2026-10-05)
+
+MD_COMMANDS = (  # (SDK name, A_HMI label), in A_HMI's order
+    ("ISTOP", "ISTOP（立即停止）"),
+    ("FREE", "FREE（自由停止）"),
+    ("SVON", "SVON（伺服開啟）"),
+    ("SVOFF", "SVOFF（伺服關閉）"),
+    ("ALM_RST", "ALM-RST（警報重置）"),
+    ("BRAKE", "BRAKE（剎車）"),
+    ("JG", "JG（速度運轉）"),
+    ("IMR", "IMR（中斷移動）"),
+    ("CS", "CS（設定目前位置）"),
+    ("CMR", "CMR（相對移動）"),
+    ("CMA", "CMA（絕對移動）"),
+    ("NET_IO", "NET-IO"),
+    ("SO", "SO（設定原點，OMS1）"),
+    ("NULL", "NULL（無動作）"),
+)
+LITE_COMMANDS = tuple(c for c in MD_COMMANDS if c[0] in md.LITE)
+POSITION = {"IMR": "interrupt_move", "CS": "set_position", "CMR": "move_relative", "CMA": "move_absolute"}
+POSITION["SO"] = "set_origin"
+STOP_CALLS = {"ISTOP": "istop", "FREE": "free", "SVOFF": "svoff", "BRAKE": "brake"}
+
+
+@dataclass(frozen=True)
+class Row:
+    node: int
+    name: str
+    echo: bool
+    data1: int
+    data2: int
+
+    @property
+    def motion(self) -> bool:
+        return self.name in md.MOTION or self.name == "ALM_RST"
+
+
+def _int(text: str, lo: int, hi: int, what: str) -> int:
+    try:
+        value = int(text.strip() or "0")
+    except ValueError:
+        value = None
+    if value is None or not lo <= value <= hi:
+        raise ValueError(T("{w} 要是 {lo} ~ {hi} 的整數（目前：「{v}」）", w=what, lo=lo, hi=hi, v=text))
+    return value
+
+
+def parse_row(index: int, node: str, name: str, echo: bool, d1: str, d2: str, lite: bool) -> Row:
+    """One table row as A_HMI's notes define it. Raises ValueError naming the row."""
+    where = f"Driver {index}"
+    if not node.strip():
+        raise ValueError(T("{w}：請選 SubID", w=where))
+    data1 = 0 if lite else _int(d1, -32768, 32767, f"{where} Data1")
+    data2 = _int(d2, -32768, 65535 if name == "NET_IO" else 32767, f"{where} Data{'' if lite else '2'}")
+    if name in POSITION:
+        if lite:
+            raise ValueError(T("{w}：{c} 不是 Multi-Drive Lite 指令", w=where, c=name))
+        if data2 > 32767:
+            raise ValueError(T("{w} Data2 要是 -32768 ~ 32767 的整數（目前：「{v}」）", w=where, v=d2))
+    elif name in ("JG", "NET_IO"):
+        if data1:
+            raise ValueError(T("{w}：{c} 的 Data1 要是 0", w=where, c=name))
+    elif data1 or data2:
+        raise ValueError(T("{w}：{c} 的 Data 要是 0", w=where, c=name))
+    try:
+        md.code(name, echo, lite)  # NoEcho SO / NULL do not fit the 8-bit CMD
+    except ConfigError as exc:
+        raise ValueError(f"{where}: {exc}") from None
+    return Row(int(node), name, echo, data1, data2)
+
+
+def position_value(row: Row) -> int:
+    """Data1 = position high word, Data2 = low word (A_HMI note 4), as one signed 32-bit value."""
+    return row.data1 * 65536 + (row.data2 & 0xFFFF)
+
+
+def send_row(obj, row: Row) -> None:
+    """One command through the SDK object (prepared by the caller). Motion is already confirmed by the operator."""
+    echo = {} if obj.lite else {"echo": row.echo}
+    if row.name in STOP_CALLS:
+        getattr(obj, STOP_CALLS[row.name])(**echo)
+    elif row.name == "NULL":
+        obj.null(**echo)
+    elif row.name == "ALM_RST":
+        obj.alarm_reset(confirm=True, **echo)
+    elif row.name == "SVON":
+        obj.svon(confirm=True, **echo)
+    elif row.name == "JG":
+        obj.jog(row.data2, confirm=True, **echo)
+    elif row.name == "NET_IO":
+        obj.net_io(row.data2 & 0xFFFF, confirm=True, **echo)
+    else:
+        getattr(obj, POSITION[row.name])(position_value(row), confirm=True, **echo)
+
+
+class MultiDrivePage(ttk.Frame):
+    """Step 1: how many drives; Step 2: SubID, Echo, CMD and Data per drive; 傳送指令 sends them in order."""
+
+    def __init__(self, master, app, lite: bool):
+        super().__init__(master, padding=12)
+        self.app = app
+        self.lite = lite
+        self.motor = None
+        self._busy = False
+        self.commands = LITE_COMMANDS if lite else MD_COMMANDS
+        top = ttk.Frame(self)
+        top.pack(fill="x")
+        tk.Button(
+            top,
+            text="■ " + T("緊急停止 (Esc)"),
+            command=app.emergency_stop,
+            fg="#ffffff",
+            bg="#8c0000",
+            activebackground="#8c0000",
+            activeforeground="#ffffff",
+            font=("TkHeadingFont", 12),
+            padx=12,
+            pady=4,
+        ).pack(side="right")
+        ttk.Button(top, text=T("全部 ISTOP"), command=self.stop_all).pack(side="right", padx=6)
+        note = (
+            T("Data 是 JG 的轉速（Duty 模式為 0.1 %）或 NET-IO 的位元；其他指令 Data 要是 0。")
+            if lite
+            else T(
+                "JG：Data1 = 0、Data2 = 轉速；IMR／CMR／CMA／CS／SO：Data1 = 位置 High、Data2 = 位置 Low；"
+                "NET-IO：Data2 = 位元；其他指令 Data 要是 0。不勾 Echo = 指令碼加 100，驅動器不回傳。"
+            )
+        )
+        ttk.Label(top, text=note, style="Muted.TLabel", wraplength=theme.em(44), justify="left").pack(
+            side="left", fill="x", expand=True
+        )
+        steps = ttk.Frame(self)
+        steps.pack(fill="x", pady=(10, 0))
+        step1 = ttk.LabelFrame(steps, text=T("Step 1：驅動器數量"), padding=8)
+        step1.pack(side="left", fill="y")
+        self.count = tk.StringVar(value="1")
+        self.count_box = ttk.Combobox(step1, textvariable=self.count, state="readonly", width=4, values=["1"])
+        self.count_box.pack(anchor="w")
+        self.count_box.bind("<<ComboboxSelected>>", lambda _e: self._enable_rows())
+        ttk.Label(step1, text=T("JG 速度上限"), style="Muted.TLabel").pack(anchor="w", pady=(12, 0))
+        self.limit = tk.StringVar(value="")
+        ttk.Entry(step1, textvariable=self.limit, width=8).pack(anchor="w")
+        ttk.Label(
+            step1,
+            text=T("r/min（Lite Duty：0.1 %）\n沒填不能送 JG"),
+            style="Muted.TLabel",
+            justify="left",
+        ).pack(anchor="w")
+        step2 = ttk.LabelFrame(steps, text=T("Step 2：個別驅動器指令"), padding=8)
+        step2.pack(side="left", fill="both", expand=True, padx=(10, 0))
+        heads = (
+            ["", "SubID", "Echo", "CMD", "Data"] if lite else ["", "SubID", "Echo", "CMD", "Data1", "Data2"]
+        )
+        for c, text in enumerate(heads):
+            ttk.Label(step2, text=text).grid(row=0, column=c, sticky="w", padx=3)
+        self.rows = []
+        labels = [label for _n, label in self.commands]
+        for r in range(ROWS):
+            node = tk.StringVar(value="")
+            echo = tk.BooleanVar(value=True)
+            cmd = tk.StringVar(value=labels[0])
+            d1, d2 = tk.StringVar(value="0"), tk.StringVar(value="0")
+            widgets: list = [ttk.Label(step2, text=f"Driver {r + 1}")]
+            widgets.append(ttk.Combobox(step2, textvariable=node, state="readonly", width=5))
+            check = ttk.Checkbutton(step2, variable=echo)
+            if lite:
+                check.state(["disabled"])  # §15.2 lists no NoEcho codes
+            widgets.append(check)
+            widgets.append(ttk.Combobox(step2, textvariable=cmd, values=labels, state="readonly", width=22))
+            if not lite:
+                widgets.append(ttk.Entry(step2, textvariable=d1, width=8))
+            widgets.append(ttk.Entry(step2, textvariable=d2, width=8))
+            for c, w in enumerate(widgets):
+                w.grid(row=r + 1, column=c, sticky="w", padx=3, pady=2)
+            self.rows.append({"node": node, "echo": echo, "cmd": cmd, "d1": d1, "d2": d2, "widgets": widgets})
+        ttk.Button(step2, text=T("傳送指令"), style="Accent.TButton", command=self.send_commands).grid(
+            row=ROWS + 1, column=len(heads) - 1, sticky="e", pady=(8, 0)
+        )
+        logs = ttk.Frame(self)
+        logs.pack(fill="both", expand=True, pady=(10, 0))
+        self.sent = self._log_box(logs, T("傳送（Sent Data）"))
+        self.received = self._log_box(logs, T("接收（Received Data）"))
+        self._enable_rows()
+
+    def _log_box(self, parent, title):
+        frame = ttk.LabelFrame(parent, text=title, padding=4)
+        frame.pack(side="left", fill="both", expand=True, padx=(0, 6))
+        text = tk.Text(frame, height=8, width=40, state="disabled", font="TkFixedFont")
+        text.pack(fill="both", expand=True)
+        ttk.Button(frame, text=T("清除"), command=lambda: self._clear(text)).pack(anchor="e", pady=(4, 0))
+        return text
+
+    @staticmethod
+    def _clear(text):
+        text.configure(state="normal")
+        text.delete("1.0", "end")
+        text.configure(state="disabled")
+
+    @staticmethod
+    def _append(text, line: str):
+        text.configure(state="normal")
+        text.insert("end", line + "\n")
+        text.see("end")
+        text.configure(state="disabled")
+
+    # ---------------------------------------------------------------- connection
+    def nodes(self) -> list[int]:
+        controller = self.app.controller
+        return sorted(n for n in (controller.motors if controller else {}) if n in self.app.online)
+
+    def on_connected(self, motor):
+        self.motor = motor
+        nodes = [str(n) for n in self.nodes()]
+        self.count_box.configure(values=[str(i) for i in range(1, min(ROWS, len(nodes)) + 1)] or ["1"])
+        for i, row in enumerate(self.rows):
+            row["widgets"][1].configure(values=nodes)
+            if row["node"].get() not in nodes:
+                row["node"].set(nodes[i] if i < len(nodes) else "")
+        if int(self.count.get()) > len(nodes):
+            self.count.set(str(max(1, len(nodes))))
+        self._enable_rows()
+
+    def on_disconnected(self):
+        self.motor = None
+
+    def _enable_rows(self):
+        n = int(self.count.get())
+        for i, row in enumerate(self.rows):
+            for w in row["widgets"][1:]:
+                if self.lite and w is row["widgets"][2]:
+                    continue
+                w.state(["!disabled"] if i < n else ["disabled"])
+
+    # ---------------------------------------------------------------- commands
+    def _command(self, label: str) -> str:
+        return next(name for name, text in self.commands if text == label)
+
+    def parsed_rows(self) -> list[Row]:
+        out = []
+        for i, row in enumerate(self.rows[: int(self.count.get())]):
+            out.append(
+                parse_row(
+                    i + 1,
+                    row["node"].get(),
+                    self._command(row["cmd"].get()),
+                    self.lite or row["echo"].get(),
+                    row["d1"].get(),
+                    row["d2"].get(),
+                    self.lite,
+                )
+            )
+        nodes = [r.node for r in out]
+        if len(set(nodes)) != len(nodes):
+            raise ValueError(T("同一個 SubID 選了兩次"))
+        return out
+
+    def _object(self, motor):
+        return motor.multidrive_lite() if self.lite else motor.multidrive()
+
+    def send_commands(self):
+        if self.app.controller is None:
+            messagebox.showwarning(T("未連線"), T("請先連線"), parent=self)
+            return
+        if self._busy:
+            return
+        title = "Multi-Drive Lite" if self.lite else "Multi-Drive"
+        try:
+            rows = self.parsed_rows()
+            limit = None
+            if any(r.name == "JG" for r in rows) or self.limit.get().strip():
+                limit = _int(self.limit.get(), 1, 32767, T("JG 速度上限"))
+            for r in rows:  # checked again by the SDK; here so no drive gets a command before a refusal
+                if r.name == "JG" and abs(r.data2) > limit:
+                    raise ValueError(T("Node {n}：JG {v} 超過速度上限 {m}", n=r.node, v=r.data2, m=limit))
+        except ValueError as exc:
+            messagebox.showerror(title, str(exc), parent=self)
+            return
+        motion = [r for r in rows if r.motion]
+        if motion:
+            lines = "\n".join(f"Node {r.node}：{r.name}  {r.data1}  {r.data2}" for r in motion)
+            motors = self.app.controller.motors
+            if not self.app.confirm(
+                title,
+                T("以下指令可能讓馬達運轉：\n{l}\n\n請確認軸周圍淨空。", l=lines),
+                motors[motion[0].node],
+            ):
+                return
+        gen = self.app.stop_gen
+        controller = self.app.controller
+        lite = self.lite
+        self._busy = True
+
+        def job():
+            objs = {}
+            for r in rows:  # prepare every drive first: a refusal sends nothing
+                obj = self._object(controller.motors[r.node])
+                if not obj.prepared:
+                    obj.prepare()
+                if limit is not None:
+                    obj.set_speed_limit(limit)
+                objs[r.node] = obj
+            out = []
+            for r in rows:
+                if self.app.stop_gen != gen and r.motion:  # a stop landed: no more motion from this send
+                    out.append((r, JobCancelled(T("已按停止，未送出"))))
+                    continue
+                obj, m = objs[r.node], controller.motors[r.node]
+                before = m.tpdo(obj.rpdo)
+                send_row(obj, r)
+                echo = None
+                if r.echo:
+                    try:
+                        echo = obj.wait_echo(ECHO_TIMEOUT, before.seq if before else 0)
+                    except Exception as exc:  # no echo: the drive may be pre-operational or 09-27 differs
+                        echo = exc
+                out.append((r, echo))
+            return out
+
+        def done(result):
+            self._busy = False
+            if isinstance(result, JobCancelled):
+                self.app.note(str(result) or T("已按停止"), theme.DANGER)
+                return
+            if isinstance(result, BaseException):
+                messagebox.showerror(title, f"{type(result).__name__}: {result}", parent=self)
+                return
+            for r, echo in result:
+                data = f"{r.data2}" if lite else f"{r.data1} {r.data2}"
+                if isinstance(echo, JobCancelled):
+                    self._append(self.sent, f"Node {r.node}  {r.name}  {echo}")
+                    continue
+                self._append(self.sent, f"Node {r.node}  {r.name}{'' if r.echo else '（NoEcho）'}  {data}")
+                if echo is None:
+                    continue
+                if isinstance(echo, BaseException):
+                    self._append(self.received, f"Node {r.node}  " + T("無回應：{e}", e=echo))
+                else:
+                    values = echo.values or {}
+                    shown = "  ".join(f"{i:04X}h.{s:02X}={v}" for (i, s), v in values.items()) or echo.raw
+                    self._append(self.received, f"Node {r.node}  {shown}")
+
+        self.app.worker.submit(job, done, done)
+
+    def stop_all(self):
+        """ISTOP to every row's drive right away, on the Tk thread (best-effort frames, no queue)."""
+        controller = self.app.controller
+        if controller is None:
+            return
+        for row in self.rows[: int(self.count.get())]:
+            node = row["node"].get()
+            if not node or int(node) not in controller.motors:
+                continue
+            obj = self._object(controller.motors[int(node)])
+            if obj.rpdo is not None:  # never prepared: no command was sent to it either
+                obj.istop()
+                self._append(self.sent, f"Node {node}  ISTOP")
+
+    def active(self) -> bool:
+        controller = self.app.controller
+        if controller is None:
+            return False
+        return any(self._object(m).motion_sent for m in controller.motors.values())
+
+    def close_stop(self):
+        """FREE to every drive that got a motion command from this command set (window closed)."""
+        controller = self.app.controller
+        if controller is None:
+            return
+        for m in controller.motors.values():
+            obj = self._object(m)
+            if obj.motion_sent and obj.rpdo is not None:
+                obj.free()
+
+
+class MultiDriveWindow(tk.Toplevel):
+    """Hidden until opened; closing sends FREE to drives that got a motion command (as MIT closing sends FD)."""
+
+    def __init__(self, app, lite: bool):
+        super().__init__(app)
+        self.title("Multi-Drive Lite" if lite else "Multi-Drive")
+        self.configure(background=theme.BG)
+        self.page = MultiDrivePage(self, app, lite)
+        self.page.pack(fill="both", expand=True)
+        self.protocol("WM_DELETE_WINDOW", self._close)
+        self.withdraw()
+
+    def show(self):
+        self.deiconify()
+        self.lift()
+
+    def _close(self):
+        try:
+            self.page.close_stop()
+        finally:
+            self.withdraw()
+
+    def on_connected(self, motor):
+        self.page.on_connected(motor)
+
+    def on_disconnected(self):
+        self.page.on_disconnected()

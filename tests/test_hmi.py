@@ -1908,3 +1908,84 @@ def test_copy_between_custom_motors_compares_only_the_firmware():
     )
     assert mismatch(motor(a), motor(b, "OMS2MD1V100b"), unconfirmed) == "韌體不同"
     assert mismatch(motor(get_model("PJI106")), motor(a), unconfirmed) == "型號未確認、型號不同"
+
+
+def test_multidrive_rows_follow_the_a_hmi_notes():
+    from dexmart_hmi.multidrive_window import parse_row, position_value
+
+    assert parse_row(1, "6", "JG", True, "0", "-50", False).data2 == -50
+    row = parse_row(1, "6", "CMA", False, "1", "-1", False)
+    assert position_value(row) == 0x1FFFF and not row.echo
+    assert parse_row(1, "6", "NET_IO", True, "0", "65535", False).data2 == 65535
+    for args in [
+        ("", "ISTOP", True, "0", "0", False),  # no SubID
+        ("6", "ISTOP", True, "0", "5", False),  # stops need Data 0
+        ("6", "JG", True, "3", "50", False),  # JG: Data1 0
+        ("6", "CMA", True, "0", "1", True),  # not a Lite command
+        ("6", "SO", False, "0", "0", False),  # NoEcho SO does not fit the 8-bit CMD
+        ("6", "JG", True, "0", "40000", False),
+    ]:
+        with pytest.raises(ValueError):
+            parse_row(1, *args)
+
+
+def test_multidrive_window_sends_confirms_and_frees_on_close(app, monkeypatch):
+    confirms, errors = [], []
+    monkeypatch.setattr(app, "confirm", lambda *a: confirms.append(a[1]) or True)
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda *a, **k: errors.append(a[1]))
+    _connect(app)
+    drive = _drive(app)
+    drive.ram[(1, 11)] = 2  # position mode: Multi-Drive mapping (§16)
+    app.controller.nmt_start(6, confirm=True)  # the mock powers on pre-operational; the bench drive does not
+    win = app.md_window
+    win.show()
+    page = win.page
+    labels = dict(page.commands)
+    assert page.rows[0]["node"].get() == "6"
+    page.rows[0]["cmd"].set(labels["NULL"])
+    page.send_commands()
+    _until(app, lambda: "Node 6" in page.received.get("1.0", "end"))
+    assert confirms == []  # NULL cannot move the motor
+    page.rows[0]["cmd"].set(labels["JG"])
+    page.rows[0]["d2"].set("50")
+    page.send_commands()
+    assert (
+        errors and "JG" in errors[-1] and drive.rpdo_log[-1][1][(0x3051, 1)] == 99
+    )  # no speed limit: refused
+    page.limit.set("40")
+    page.send_commands()
+    assert "超過速度上限" in errors[-1]
+    page.limit.set("100")
+    page.send_commands()
+    _until(app, lambda: drive.rpdo_log[-1][1][(0x3051, 1)] == 10)
+    assert "Node 6：JG" in confirms[-1]
+    _until(app, lambda: not page._busy)
+    win._close()  # closing sends FREE to drives that got a motion command
+    assert drive.rpdo_log[-1][1][(0x3051, 1)] == 5 and win.state() == "withdrawn"
+
+
+def test_multidrive_lite_window_offers_only_lite_commands_and_istop_all(app, monkeypatch):
+    monkeypatch.setattr(app, "confirm", lambda *a: True)
+    _connect(app)
+    drive = _drive(app)
+    drive.ram[(1, 11)] = 2
+    app.controller.nmt_start(6, confirm=True)
+    page = app.md_lite_window.page
+    assert [n for n, _l in page.commands] == [
+        "ISTOP",
+        "FREE",
+        "SVON",
+        "SVOFF",
+        "ALM_RST",
+        "BRAKE",
+        "JG",
+        "NET_IO",
+        "NULL",
+    ]
+    page.rows[0]["cmd"].set(dict(page.commands)["SVON"])
+    page.send_commands()
+    _until(app, lambda: drive.rpdo_log and drive.rpdo_log[-1] == (4, {(0x305B, 1): 6, (0x305B, 2): 0}))
+    _until(app, lambda: not page._busy)
+    page.stop_all()
+    _until(app, lambda: drive.rpdo_log[-1] == (4, {(0x305B, 1): 0, (0x305B, 2): 0}))
+    assert "Node 6  ISTOP" in page.sent.get("1.0", "end")

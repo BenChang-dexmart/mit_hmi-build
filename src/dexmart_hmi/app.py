@@ -637,7 +637,18 @@ class App(tk.Tk):
         self.mit = MitWindow(self)  # tool windows exist all the time, hidden until opened
         self.cia402 = Cia402Window(self)
         self.netio = NetIoWindow(self)
-        self._listeners = [*self.pages.values(), self.mit, self.cia402, self.netio]
+        from .multidrive_window import MultiDriveWindow
+
+        self.md_window = MultiDriveWindow(self, lite=False)
+        self.md_lite_window = MultiDriveWindow(self, lite=True)
+        self._listeners = [
+            *self.pages.values(),
+            self.mit,
+            self.cia402,
+            self.netio,
+            self.md_window,
+            self.md_lite_window,
+        ]
         self._update_buttons()
         self._set_status(FINE if self.controller else READY, None)
         self._refresh_axis_box()
@@ -685,6 +696,8 @@ class App(tk.Tk):
                 ("MIT 控制", self.open_mit),
                 ("CiA 402 控制", self.open_cia402),
                 ("Net IO", self.open_netio),
+                ("Multi-Drive", lambda: self.md_window.show()),
+                ("Multi-Drive Lite", lambda: self.md_lite_window.show()),
                 ("參數複製到多顆馬達…", self.open_copy),
                 None,
                 ("清除歷史紀錄", lambda: self.pages["monitor"].clear_history()),
@@ -733,7 +746,7 @@ class App(tk.Tk):
         self._close_axis_windows()  # reopened in the new language on demand
         for page in self._listeners:
             page.on_disconnected()
-        for win in (self.mit, self.cia402, self.netio, self.body):
+        for win in (self.mit, self.cia402, self.netio, self.md_window, self.md_lite_window, self.body):
             win.destroy()  # before the fonts change, so the old widgets are not laid out again
         self._label_menu()
         self._build()

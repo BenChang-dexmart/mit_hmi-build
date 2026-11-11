@@ -1241,7 +1241,9 @@ INC_PER_MOTOR_REV = 20000  # 608Fh = 20000/1 on PJI106 (bench 2026-10-15); motor
 GEAR_RATIO = 9  # MIT gear ratio 01-29/30 = 9/1
 WINDOW_DEFAULT, WINDOW_MAX = 500, 50000  # inc: safety window half-width
 VMAX_DEFAULT, VMAX_MAX = 1000, 10000  # inc/s
-ACC_DEFAULT, ACC_MAX = 2000, 20000  # inc/s^2
+# inc/s^2. 2000 left the PV speed demand (606Bh) at 0 on PJI106 and PJI78 (bench 2026-11-11); 200000 ran PP on
+# PJI78 (2026-10-19) and the PJI106 default is 500000. Why 2000 does not ramp: UNKNOWN.
+ACC_DEFAULT, ACC_MAX = 200000, 1000000
 POS_MIN, POS_MAX = -(1 << 31), (1 << 31) - 1  # 6064h and 607Ah are signed 32-bit
 TORQUE_DEFAULT, TORQUE_MAX = 100, 1000  # per mille of 6071h; the SDK cap (peak current) applies too
 CSP_PERIOD = 0.01  # s between CSP ramp steps (the bench script's 10 ms SYNC); one step = vmax x 10 ms
@@ -1569,7 +1571,7 @@ class Cia402Page(ToolPage):
             )
             + "\n"
             + T(
-                "N 1～50000（預設 500）；vmax 1～10000 inc/s（預設 1000，PV／CSV 目標速度與 Homing 速度都不能超過）；加減速 1～20000 inc/s²（預設 2000）；力矩上限 1～1000‰（預設 100，另受峰值電流限制）。超出範圍會拒絕，不會自動截斷。Halt 後驅動器仍是 operation enabled：要先按 Disable Voltage，才能再 Enable。"
+                "N 1～50000（預設 500）；vmax 1～10000 inc/s（預設 1000，PV／CSV 目標速度與 Homing 速度都不能超過）；加減速 1～1000000 inc/s²（預設 200000）；力矩上限 1～1000‰（預設 100，另受峰值電流限制）。超出範圍會拒絕，不會自動截斷。Halt 後驅動器仍是 operation enabled：要先按 Disable Voltage，才能再 Enable。"
             ),
             style="Muted.TLabel",
             wraplength=theme.em(37),

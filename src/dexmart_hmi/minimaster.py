@@ -101,7 +101,9 @@ class MiniMasterWindow(tk.Toplevel):
             outer,
             text=T(
                 "cansend 格式，例如 603#4000100000000000。只送不會讓馬達運轉的幀：SDO 讀取、FD、FREE／ISTOP。"
-            ),
+            )
+            + "\n"
+            + T("視窗開著並勾選「監聽」時才記錄；關閉視窗就停止記錄。"),
             style="Muted.TLabel",
             wraplength=theme.em(44),
             justify="left",

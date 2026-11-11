@@ -869,7 +869,7 @@ def test_cia402_pv_and_csv_send_velocity_within_vmax(cia):
         assert len(cia.asked) == asked
         page.do_disable_voltage()
         _until(app, lambda: not app.motor.cia402().enabled)
-    assert drive.od[(0x6083, 0)] == 2000  # PV profile acceleration
+    assert drive.od[(0x6083, 0)] == 200000  # PV profile acceleration
 
 
 def test_cia402_pt_and_cst_torque_is_capped_by_the_window_and_the_model(cia):
@@ -983,10 +983,10 @@ def test_cia402_enable_sends_the_documented_sequence_and_records_the_center(cia)
         "enable_operation",
     ]
     assert calls[0][1] == (1000,) and calls[1][1] == (1,) and calls[1][2] == {"confirm": True}
-    assert calls[2][2] == {"velocity": 1000, "acceleration": 2000, "deceleration": 2000, "confirm": True}
+    assert calls[2][2] == {"velocity": 1000, "acceleration": 200000, "deceleration": 200000, "confirm": True}
     assert calls[3][2] == {"confirm": True}
     assert drive.od[(0x6061, 0)] == 1 and drive.od[(0x6081, 0)] == 1000
-    assert drive.od[(0x6083, 0)] == 2000 and drive.od[(0x6084, 0)] == 2000
+    assert drive.od[(0x6083, 0)] == 200000 and drive.od[(0x6084, 0)] == 200000
     assert drive.controlwords == [0x06, 0x07, 0x0F]  # shutdown, switch on, enable operation
     assert _page(app).center == 12345 and c.enabled and len(cia.asked) == 1
 
@@ -1043,7 +1043,7 @@ def test_cia402_vmax_and_acc_limits_are_refused_before_anything_is_sent(cia):
     for var, value in (
         (page.vmax_inc, "10001"),
         (page.vmax_inc, "0"),
-        (page.acc_inc, "20001"),
+        (page.acc_inc, "1000001"),
         (page.acc_inc, "2.0"),
     ):
         _set(var, value)
@@ -1270,7 +1270,7 @@ def test_cia402_log_gets_poll_enable_and_move_rows(cia, tmp_path, monkeypatch):
         "time,node,event,state,statusword,mode,position,target_reached,center,detail"
     )
     assert [r["detail"] for r in rows if r["event"] == "enable"] == [
-        "start mode=1 vmax=1000 acc=2000 torque=None",
+        "start mode=1 vmax=1000 acc=200000 torque=None",
         "ok",
     ]
     assert [r["detail"] for r in rows if r["event"] == "move"] == ["start target=12845 N=500", "ok"]

@@ -44,7 +44,7 @@
 |---|---|---|---|
 | 安全窗口 N（inc） | 1～50000 | 500 | Move 時檢查 |
 | vmax（inc/s） | 1～10000 | 1000 | Enable 時套用 |
-| 加減速（inc/s²） | 1～20000 | 2000 | Enable 時套用 |
+| 加減速（inc/s²） | 1～1000000 | 200000 | PP／PV Enable 時套用（2000 在 PJI106、PJI78 上讓 606Bh 停在 0，2026-11-11） |
 | 力矩上限（‰） | 1～1000 | 100 | PT／CST Enable 時套用 |
 
 安全窗口中心在每次 Enable 開始時清除，按 Disable Voltage 時也清除；只有 Enable 成功時才記錄實際位置。Enable 失敗，或 Enable 在最後一次停止檢查之前被停止，中心就是空的，Move 會被拒絕，直到下一次 Enable 成功。Halt 與 Quick stop 不清除中心。App 的緊急停止不經過本頁按鈕，中心不會在那時清除，但下一次 Enable 開始時會清除。

@@ -241,6 +241,13 @@ SDK 的 MIT 看門狗預設 0.1 秒（2026-10-05 加入）：手動逐行執行 
 - **兩顆同時 MIT（操作員，`bench_operator.py --channel /dev/ttyACM0@1+2 --nodes 5,6 multi-mit-move`，兩顆無連桿）**：第一次（15:19，間隔還是 0.3 ms）第 9 個週期 node 5 沒有回饋，程式中止並對兩顆送 FD，兩顆 status 6（`bench_evidence/20261012-151943-op-multi-mit-move-node5.json`）。加上 `_CROSS_GAP` 後（15:42）completed：兩顆各 903 筆回饋、沒有漏、error code 全為 0；終點誤差 node 5 −0.005／+0.004／−0.015／+0.002 rad，node 6 +0.004／−0.015／−0.005／+0.015 rad；回饋間隔平均 6.6 ms、最大 9.9 ms；放鬆後兩顆 status 6（`bench_evidence/20261012-154243-op-multi-mit-move-node5.json`）。`multi-mit-move` 在任一顆 0.2 s 內沒有回饋時中止並放鬆全部。
 - UNKNOWN：DLC < 8 時（收、送兩個方向）是固定 17 bytes 還是 9+DLC（說明書範例與 FD 版函式庫是 9+DLC，USB2CAN 版函式庫固定 17；`soulde_serial` 送出固定 17、接收兩種都接受）。若板子要 9+DLC，NMT、SYNC、Multi-Drive RPDO、Lite 會無聲丟失；SDO、FC、FD、MIT 都是 8 bytes。可把板子的 CAN1、CAN2 對接（不接馬達）來量；匯流排沒有 ACK 或忙碌時板內佇列的行為；長時間、多顆馬達 MIT 速率下的掉幀率；擴展幀；匯流排錯誤狀態；沒有 ACK 時的行為；Windows（usbser 是否會把連續的 write 併成一包）；10-08 那塊板（序號 `397D35583035`）兩個方向都不轉發的原因；同一個埠上多顆馬達連續回覆時會不會掉幀（一條匯流排串 3 顆的接法）；雙埠模式下往沒有節點 ACK 的埠送廣播幀（未知 node 的 SDO 讀取、NMT、SYNC、FD）時板子的行為；雙埠衝突或換線後，FD 以外的停止命令（Multi-Drive FREE、CiA 402 停止字）會被擋或送到舊的埠；兩塊板同時使用。
 
+### 1.5.0 HMI 實機驗收（2026-11-11，PJI78，node 3，韌體 OMS1MD1V101b，can0 1 Mbps，操作員執行）
+
+- 步驟 25 Mini-Master：通過。監聽 127 s 記錄 65402 幀（603h／583h SDO 各約 28667、TPDO1 183h 每 10 ms 一幀 8069）。`603#4018100100000000` 回覆 `583#431810015A050000`（1018h:01 廠商 ID = 0000055Ah）。SDO 寫入 `603#2300100000000000` 與 `203#0100000000000000` 被拒，紀錄中沒有這兩幀。存檔 `bench_evidence/20261111-minimaster-node3.log`，`log2asc -I` 解析 65402 行全數通過。
+- 步驟 26 自訂馬達：未執行（操作員 2026-11-11 決定先不做）。這顆的 1008h `01-OMS1C-N010RE` 對得到 PJI78，自訂數值本來就不會生效；自訂路徑只有 mock 測試。
+- 步驟 23 CiA 402 PV（PJI78 node 3，RAM 01-11 = 5，HMI 加減速 2000）：未通過，原因 UNKNOWN。Enable 到 operation_enabled、6061h = 3；60FFh = 200 與 2000 inc/s 都被接受，但 6064h 在 30～90 s 內只變化 9～15 inc，6041h 一直是 1737h（PV 的 bit 10 目標到達、bit 12 速度為 0 都是 1）。對照 PJI106 2026-10-05 在 6083h／6084h = 500000 時 2000 inc/s 實轉 6 rpm。懷疑 HMI 寫入的 6083h／6084h = 2000 太小或單位不同，未讀回確認（馬達被借去展覽）。證據：`bench_evidence/20261111-hmi-cia402-pv-node3.csv`（HMI CiA 402 紀錄）。
+- 步驟 23 CiA 402 PV（PJI106 node 3，OMS2，RAM 01-11 = 5，HMI 加減速 2000，2026-11-11 16:49～16:53）：同樣不轉。60FFh = 2000 送出後讀 606Bh（速度命令）= 0、6083h = 2000、606Ch = 0：驅動器的速度斜坡沒有起步，目標到達位元因命令 = 實際 = 0 而亮。2026-10-05 同型號在 6083h／6084h = 500000 時 2000 inc/s 實轉 6 rpm。HMI 預設加減速改為 200000（上限 1000000），待操作員重測。為何 2000 不起步（單位或每週期取整）：UNKNOWN。Mini-Master 只在視窗開著時記錄，這次的存檔沒有錄到送出 60FFh 與第二次 Enable。證據：`bench_evidence/20261111-minimaster-pv-node6.log`（檔名寫 node6，實際是 node 3）。
+
 ## 已知限制（1.0.0）
 
 不修、等上機或下一版才處理的行為（來源：2026-10-05 全面審查的 🟢 與「已知限制」、各子專案 ledger 核對後仍開放的項目、1.0.0 最終審查）：

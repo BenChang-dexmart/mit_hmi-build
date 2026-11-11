@@ -2,6 +2,10 @@
 every T("...") in the HMI has a row here."""
 
 TABLE: dict[str, tuple[str, str]] = {
+    "視窗開著並勾選「監聽」時才記錄；關閉視窗就停止記錄。": (
+        "窗口开着并勾选「监听」时才记录；关闭窗口就停止记录。",
+        "Frames are recorded only while this window is open and Listen is on; closing the window stops recording.",
+    ),
     "送出 CiA402 Enable？\n模式 {mode}（{n}）；{limits}。\n安全窗口中心會記為目前位置。\n請確認軸周圍淨空。": (
         "发送 CiA402 Enable？\n模式 {mode}（{n}）；{limits}。\n安全窗口中心会记为当前位置。\n请确认轴周围净空。",
         "Send CiA402 Enable?\nMode {mode} ({n}); {limits}.\nThe present position becomes the safety window center.\nMake sure the axis is clear.",
@@ -40,9 +44,9 @@ TABLE: dict[str, tuple[str, str]] = {
         "PP／CSP 只做绝对位置移动；不允许相对移动（60F2h 参考 UNKNOWN）。Enable 时把当前位置记为安全窗口中心，之后只能移到中心 ± N inc 之内。",
         "PP and CSP make absolute moves only; relative moves are not allowed (60F2h reference UNKNOWN). Enable records the present position as the safety window center; moves stay within center ± N inc.",
     ),
-    "N 1～50000（預設 500）；vmax 1～10000 inc/s（預設 1000，PV／CSV 目標速度與 Homing 速度都不能超過）；加減速 1～20000 inc/s²（預設 2000）；力矩上限 1～1000‰（預設 100，另受峰值電流限制）。超出範圍會拒絕，不會自動截斷。Halt 後驅動器仍是 operation enabled：要先按 Disable Voltage，才能再 Enable。": (
-        "N 1～50000（默认 500）；vmax 1～10000 inc/s（默认 1000，PV／CSV 目标速度与 Homing 速度都不能超过）；加减速 1～20000 inc/s²（默认 2000）；力矩上限 1～1000‰（默认 100，另受峰值电流限制）。超出范围会拒绝，不会自动截断。Halt 后驱动器仍是 operation enabled：要先按 Disable Voltage，才能再 Enable。",
-        "N 1 to 50000 (default 500); vmax 1 to 10000 inc/s (default 1000; PV/CSV target velocity and homing speeds cannot exceed it); acceleration 1 to 20000 inc/s² (default 2000); torque cap 1 to 1000‰ (default 100, also limited by the peak current). Values out of range are refused, never clipped. After Halt the drive is still operation enabled: press Disable Voltage before the next Enable.",
+    "N 1～50000（預設 500）；vmax 1～10000 inc/s（預設 1000，PV／CSV 目標速度與 Homing 速度都不能超過）；加減速 1～1000000 inc/s²（預設 200000）；力矩上限 1～1000‰（預設 100，另受峰值電流限制）。超出範圍會拒絕，不會自動截斷。Halt 後驅動器仍是 operation enabled：要先按 Disable Voltage，才能再 Enable。": (
+        "N 1～50000（默认 500）；vmax 1～10000 inc/s（默认 1000，PV／CSV 目标速度与 Homing 速度都不能超过）；加减速 1～1000000 inc/s²（默认 200000）；力矩上限 1～1000‰（默认 100，另受峰值电流限制）。超出范围会拒绝，不会自动截断。Halt 后驱动器仍是 operation enabled：要先按 Disable Voltage，才能再 Enable。",
+        "N 1 to 50000 (default 500); vmax 1 to 10000 inc/s (default 1000; PV/CSV target velocity and homing speeds cannot exceed it); acceleration 1 to 1000000 inc/s² (default 200000); torque cap 1 to 1000‰ (default 100, also limited by the peak current). Values out of range are refused, never clipped. After Halt the drive is still operation enabled: press Disable Voltage before the next Enable.",
     ),
     "送出 CiA402 Enable？\n模式 {mode}（{n}）；速度上限 {v} inc/s；加減速 {a} inc/s²；力矩上限 {t}‰。\n安全窗口中心會記為目前位置。\n請確認軸周圍淨空。": (
         "发送 CiA402 Enable？\n模式 {mode}（{n}）；速度上限 {v} inc/s；加减速 {a} inc/s²；力矩上限 {t}‰。\n安全窗口中心会记为当前位置。\n请确认轴周围净空。",
@@ -681,8 +685,8 @@ TABLE: dict[str, tuple[str, str]] = {
         "Absolute profile-position moves only; relative moves are not allowed (60F2h reference UNKNOWN). "
         "Enable records the current position as the safety window center; moves stay within center ± N inc.",
     ),
-    "N 1～50000（預設 500）；vmax 1～10000 inc/s（預設 1000）；加減速 1～20000 inc/s²（預設 2000）。超出範圍會拒絕，不會自動截斷。Halt 後驅動器仍是 operation enabled：要先按 Disable Voltage，才能再 Enable。": (
-        "N 1～50000（默认 500）；vmax 1～10000 inc/s（默认 1000）；加减速 1～20000 inc/s²（默认 2000）。超出范围会拒绝，不会自动截断。Halt 后驱动器仍是 operation enabled：要先按 Disable Voltage，才能再 Enable。",
+    "N 1～50000（預設 500）；vmax 1～10000 inc/s（預設 1000）；加減速 1～1000000 inc/s²（預設 200000）。超出範圍會拒絕，不會自動截斷。Halt 後驅動器仍是 operation enabled：要先按 Disable Voltage，才能再 Enable。": (
+        "N 1～50000（默认 500）；vmax 1～10000 inc/s（默认 1000）；加减速 1～1000000 inc/s²（默认 200000）。超出范围会拒绝，不会自动截断。Halt 后驱动器仍是 operation enabled：要先按 Disable Voltage，才能再 Enable。",
         "N 1..50000 (default 500); vmax 1..10000 inc/s (default 1000); acceleration 1..20000 inc/s² (default 2000). "
         "Out-of-range values are refused, never clamped. After Halt the drive stays operation enabled: press "
         "Disable Voltage before Enable.",

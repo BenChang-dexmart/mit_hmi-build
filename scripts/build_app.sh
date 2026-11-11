@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build the release folder app/ from the current source: the Windows exe (Wine + Python 3.13), the Linux
-# executable, the A_HMI driverlist files, the SOULDE udev rule and README.txt. dist/ and build/ are
+# executable, the A_HMI driverlist files, the gs_usb udev rule and README.txt. dist/ and build/ are
 # scratch and are removed at the end; app/ is not in git. Not a Windows test: run the exe on Windows.
 #   bash scripts/build_app.sh
 set -euo pipefail

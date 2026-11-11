@@ -208,7 +208,11 @@ SDK 的 MIT 看門狗預設 0.1 秒（2026-10-05 加入）：手動逐行執行 
 
 `f7d0ec7` 加入的達妙 `55 AA` 格式傳輸層只有離線測試，從未在實機通過；台架上的板子是 SOULDE 格式（見下一節），操作員決定刪除。板上元件（照片判讀，10-08 那塊）：STM32G0B1CBT6、兩顆 TJA1042/3、兩個 CAN 端子各有終端電阻撥碼、4-pin 排針、USB-C 旁 2 位撥碼（廠商說明書：用來選 USB PID 1110～1113）。實機前仍要確認：ModemManager 不會對新的 ttyACM 送 AT 指令（這塊板的介面宣告為 AT 指令型，`ID_MM_CANDIDATE=1`；2026-10-12 沒有觀察到影響）、使用者在 `dialout` 群組。
 
-### SOULDE／DingLAB USB2CAN 序列格式（2026-10-12，實機唯讀，PJI106 node 6）
+### SOULDE／DingLAB USB2CAN 序列格式（已移除，2026-11-11）
+
+`soulde_serial` 傳輸層、它的自動 NMT Pre-operational、HMI 的介面選項與 udev 規則已於 2026-11-11 移除（使用者決定：這塊板子是達妙馬達用的，不是公司馬達用的）；最後的程式在 `807f433`。以下是移除前的實機紀錄，保留作參考。
+
+#### 原紀錄（2026-10-12，實機唯讀，PJI106 node 6）
 
 10-08 與這次接上的板子都列舉成 `SOULDE Studio USB2CAN`（VID:PID `1483:1110`，cdc_acm），用的不是達妙 `55 AA` 格式；SDK 的 `soulde_serial` 傳輸層（`transport/soulde_serial.py`，通道寫成 `<序列埠>@<1|2>`）對應這個格式。來源：廠商說明書 v2.5 與 `libusb_can.so`／`libusb_fdcan.so` 反組譯（`~/Downloads/DingLab`），加上這次的實機探測（板子序號 `397E35543035`，只送 SDO 讀取 1000h；沒有第二支轉接器的 candump 佐證）。證據：`bench_evidence/20261012-soulde-query-acm0.json`、`-sdo-probe-acm0.json`、`-characterise-acm0.json`。
 

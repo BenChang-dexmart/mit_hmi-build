@@ -150,22 +150,6 @@ TABLE: dict[str, tuple[str, str]] = {
         "找不到 gs_usb 转接器：确认 USB 已插上，并用 Zadig 绑成 WinUSB 驱动。",
         "No gs_usb adapter found: check the USB cable and bind the adapter to WinUSB with Zadig.",
     ),
-    "SOULDE 轉接器需要指定 CAN 通道：在埠名後加 @1、@2（單一通道）或 @1+2（兩個通道），例如 /dev/ttyACM0@2。": (
-        "SOULDE 转接器需要指定 CAN 通道：在端口名后加 @1、@2（单一通道）或 @1+2（两个通道），例如 /dev/ttyACM0@2。",
-        "The SOULDE adapter needs a CAN channel: add @1, @2 (one channel) or @1+2 (both), e.g. /dev/ttyACM0@2.",
-    ),
-    "找不到 SOULDE / DingLAB USB2CAN 轉接器：確認已插上。": (
-        "找不到 SOULDE / DingLAB USB2CAN 转接器：确认已插上。",
-        "No SOULDE / DingLAB USB2CAN adapter found: check that it is plugged in.",
-    ),
-    "{c} 不在清單中；保留，不自動改選其他通道。": (
-        "{c} 不在列表中；保留，不自动改选其他通道。",
-        "{c} is not listed; kept as is (no other channel is picked automatically).",
-    ),
-    "CAN bitrate 固定為 1 Mbps，這裡的設定不適用。": (
-        "CAN bitrate 固定为 1 Mbps，这里的设置不适用。",
-        "The CAN bitrate is fixed at 1 Mbps; the setting here does not apply.",
-    ),
     "例：6 或 1-4,6；MIT 只能用 1～15": (
         "例：6 或 1-4,6；MIT 只能用 1～15",
         "e.g. 6 or 1-4,6; MIT needs 1-15",

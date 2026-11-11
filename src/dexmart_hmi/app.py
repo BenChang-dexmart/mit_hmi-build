@@ -78,17 +78,6 @@ def _open_controller(s: dict, nodes: list[int], sdo_timeout: float) -> Controlle
         return Controller.socketcan(channel, sdo_timeout=sdo_timeout)
     if s["backend"] == "mock":
         return Controller.mock(*_mock_drives(nodes), sdo_timeout=sdo_timeout)
-    if s["backend"] == "soulde_serial":
-        port, can_channel = detect.split_channel(channel)
-        if can_channel is None:
-            raise ValueError(
-                T(
-                    "SOULDE 轉接器需要指定 CAN 通道：在埠名後加 @1、@2（單一通道）或 @1+2（兩個通道），例如 /dev/ttyACM0@2。"
-                )
-            )
-        return Controller.soulde_serial(
-            port, can_channel, auto_preop=s.get("auto_preop", True), sdo_timeout=sdo_timeout
-        )
     return Controller.pycan(s["backend"], channel, s["bitrate"], sdo_timeout=sdo_timeout)
 
 
@@ -107,13 +96,7 @@ def channel_choices(backend: str, current: str, bitrate: int = 1_000_000) -> tup
     found = detect.channels(backend)
     values = [c.label for c in found]
     want = channel_from_text(backend, current)
-    if backend == "soulde_serial":
-        # same port AND same CAN channel; a different port or channel is never picked for the user
-        kept = next((c for c in found if detect.same_channel(c.channel, want)), None)
-        if found and not kept and detect.is_serial_port(detect.split_channel(want)[0]):
-            return values, want, T("{c} 不在清單中；保留，不自動改選其他通道。", c=want)
-    else:
-        kept = next((c for c in found if c.channel == want), None)
+    kept = next((c for c in found if c.channel == want), None)
     pick = kept or next((c for c in found if c.up), None) or (found[0] if found else None)
     replaced = (
         T("{old} 不在，改用 {new}。", old=want, new=pick.channel) + "\n" if pick and not kept and want else ""
@@ -127,21 +110,12 @@ def channel_choices(backend: str, current: str, bitrate: int = 1_000_000) -> tup
             return values, current, note + (f"\n{why}" if why else "")
         if backend == "socketcan":
             return values, current, T("找不到 CAN 介面（/sys/class/net）。")
-        if backend == "soulde_serial":
-            why = detect.last_error()
-            return (
-                values,
-                current,
-                T("找不到 SOULDE / DingLAB USB2CAN 轉接器：確認已插上。") + (f"\n{why}" if why else ""),
-            )
         return values, current, ""
     if not pick.up:
         hint = (
             T("{c} 未啟用，請在終端機執行：", c=pick.channel) + "\n" + detect.down_hint(pick.channel, bitrate)
         )
         return values, pick.label, replaced + hint
-    if backend == "soulde_serial":
-        return values, pick.label, replaced + T("CAN bitrate 固定為 1 Mbps，這裡的設定不適用。")
     return values, pick.label, replaced + T("找到 {n} 個通道", n=len(found))
 
 
@@ -149,12 +123,7 @@ def detect_nodes(s: dict) -> list[tuple["detect.Channel", "list[int] | str | Non
     """Every channel of the backend with the nodes 1-15 that answer on it; None for a channel that is down, the
     error text for one that would not open (the other channels are still scanned)."""
     rows = []
-    want = channel_from_text(s["backend"], str(s["channel"]))
     for c in detect.channels(s["backend"]):
-        if s["backend"] == "soulde_serial" and not detect.same_port(
-            detect.split_channel(c.channel)[0], detect.split_channel(want)[0]
-        ):
-            continue  # any CDC device is offered; only write to the port the user picked (both CAN channels of it)
         if not c.up:
             rows.append((c, None))
             continue
@@ -170,12 +139,7 @@ def pick_detected(rows, current: str, backend: str):
     want = channel_from_text(backend, current)
     with_nodes = [(c, n) for c, n in rows if isinstance(n, list) and n]
 
-    def selected(c) -> bool:
-        if backend == "soulde_serial":  # two rows per adapter: same port AND same CAN channel
-            return detect.same_channel(c.channel, want)
-        return c.channel == want
-
-    return next(((c, n) for c, n in with_nodes if selected(c)), None) or next(iter(with_nodes), None)
+    return next(((c, n) for c, n in with_nodes if c.channel == want), None) or next(iter(with_nodes), None)
 
 
 def _no_node_reason(s: dict, rows) -> str:
@@ -199,7 +163,7 @@ def _no_node_reason(s: dict, rows) -> str:
 def user_backends() -> list[str]:
     """Interfaces offered in 連線設定: what works on this OS. mock stays a command-line option (--backend mock)
     for tests and demos; socketcan is Linux only, gs_usb is offered on Windows (on Linux it detaches can0)."""
-    return ["gs_usb" if sys.platform == "win32" else "socketcan", "soulde_serial"]
+    return ["gs_usb" if sys.platform == "win32" else "socketcan"]
 
 
 BACKEND_LABELS = {"socketcan": "gs_usb（SocketCAN）"}  # on Linux the gs_usb adapter is used through can0
@@ -228,8 +192,7 @@ SCAN_NODES = list(range(1, 33))  # 09-19 (node id) Max 32
 def scan_nodes(s: dict) -> list[int]:
     """Nodes 1-32 that answer an SDO read of 1001h within 0.1 s (an abort counts). Not while connected
     (gs_usb opens once)."""
-    # read-only: no NMT Pre-operational on soulde_serial (Controller.soulde_serial auto_preop)
-    controller = _open_controller({**s, "auto_preop": False}, SCAN_NODES, 0.1)
+    controller = _open_controller(s, SCAN_NODES, 0.1)
     try:
         return [n for n in SCAN_NODES if controller.probe_node(n)]
     finally:
@@ -750,14 +713,13 @@ class App(tk.Tk):
             self.settings.update(dialog.result)
             self.save()
 
-    def connect(self, **extra):
-        """extra overrides settings for this connect only (auto_connect passes auto_preop=False)."""
+    def connect(self):
         if self.controller is not None or self._connecting:
             return
         self._connecting = True
         self._update_buttons()
         self.note(T("連線中…"), theme.MUTED)
-        s = {**self.settings, **extra}
+        s = dict(self.settings)
 
         def open_bus():
             from dexmart.errors import SdoTimeoutError
@@ -772,7 +734,7 @@ class App(tk.Tk):
                 for n in nodes:
                     motor = controller.add_motor(n, fallback)  # offline nodes are kept, the overview retries
                     try:
-                        # with upload retries (SOULDE drops replies); an abort or protocol error gives UNKNOWN
+                        # with upload retries; an abort or protocol error gives UNKNOWN
                         ident = motor.identity
                     except SdoTimeoutError:
                         log.info(f"node={n} offline")
@@ -856,7 +818,7 @@ class App(tk.Tk):
                 return
             self.settings.update(channel=best[0].channel, nodes=",".join(map(str, best[1])))
             self.save()
-            self.connect(auto_preop=False)  # start-up sends no NMT: only the operator's ✔ may (soulde_serial)
+            self.connect()
 
         self.worker.submit(lambda: detect_nodes(s), done, done)
 

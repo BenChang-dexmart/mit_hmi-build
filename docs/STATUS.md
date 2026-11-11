@@ -11,7 +11,7 @@
 - 2026-10-08（HMI，唯讀）：最終程式多軸重跑（can0，node 10～12）；連線設定自動偵測通道（Linux can0）。
 - 2026-10-08（Windows，人工觀察，無證據檔）：exe 第四版 `DexmartHMI-py313.exe` 偵測到 gs_usb 通道、讀值正常。
 - 2026-10-06～07（HMI，唯讀）：單顆 node 6 的參數／監視／診斷／語言切換；多顆 node 10～12 的掃描、連線、總覽、單軸視窗、切換軸、斷電偵測與上電恢復。
-- 2026-10-12（SOULDE USB2CAN，`soulde_serial`，node 5、node 6 無連桿）：唯讀、單顆 MIT（CAN1 與 CAN2 各一次）、雙埠模式 `@1+2` 下兩顆同時 MIT 位置移動（`send_mit_many`，操作員執行）。結果與板子的限制：`docs/ACCEPTANCE.md`「SOULDE／DingLAB USB2CAN 序列格式」。
+- 2026-10-12（SOULDE USB2CAN，`soulde_serial`，node 5、node 6 無連桿）：唯讀、單顆 MIT（CAN1 與 CAN2 各一次）、雙埠模式 `@1+2` 下兩顆同時 MIT 位置移動（`send_mit_many`，操作員執行）。結果與板子的限制：`docs/ACCEPTANCE.md`「SOULDE／DingLAB USB2CAN 序列格式」。`soulde_serial` 已於 2026-11-11 移除（使用者決定），只剩 gs_usb。
 
 ## 只在 mock
 
@@ -33,7 +33,7 @@
 
 ## 發布資料夾（2026-10-19）
 
-- `app/`（不在 git，`bash scripts/build_app.sh` 重建）：`DexmartHMI-<ver>-Windows.exe`（Wine＋Python 3.13 建置，**未在 Windows 上跑過**）、`DexmartHMI-<ver>-Linux`（PyInstaller onefile ELF，GNOME Files 可雙擊；舊的自解壓 `.sh` 已移除，因為 Nautilus 43 以後不能雙擊執行腳本）、`driverlist/`（內建的 8 個 A_HMI 檔）、`99-dexmart-soulde.rules`、`README.txt`、`LICENSE`、`SHA256SUMS.txt`。建置後 `dist/`、`build/` 會刪掉。
+- `app/`（不在 git，`bash scripts/build_app.sh` 重建）：`DexmartHMI-<ver>-Windows.exe`（Wine＋Python 3.13 建置，**未在 Windows 上跑過**）、`DexmartHMI-<ver>-Linux`（PyInstaller onefile ELF，GNOME Files 可雙擊；舊的自解壓 `.sh` 已移除，因為 Nautilus 43 以後不能雙擊執行腳本）、`driverlist/`（內建的 8 個 A_HMI 檔）、`99-dexmart-gsusb-can.rules`、`README.txt`、`LICENSE`、`SHA256SUMS.txt`。建置後 `dist/`、`build/` 會刪掉。
 - 舊的 `../Dexmart_cancontrol/`（1.0.0＋dm_serial，不支援 SOULDE）與 `dist/` 舊建置已於 2026-10-19 依使用者決定刪除。
 
 ## 紀錄位置

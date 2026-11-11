@@ -41,12 +41,14 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"
 Source: "..\..\app\DexmartHMI-{#AppVersion}-Windows.exe"; DestDir: "{app}"; DestName: "DexmartHMI.exe"; Flags: ignoreversion
 Source: "..\..\app\driverlist\*"; DestDir: "{app}\driverlist"; Flags: ignoreversion
 Source: "..\..\app\README.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\docs\manual\DexmartHMI-Manual.pdf"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "driver\*"; DestDir: "{app}\driver"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\Dexmart HMI"; Filename: "{app}\DexmartHMI.exe"
 Name: "{group}\README"; Filename: "{app}\README.txt"
+Name: "{group}\Manual"; Filename: "{app}\DexmartHMI-Manual.pdf"
 Name: "{autodesktop}\Dexmart HMI"; Filename: "{app}\DexmartHMI.exe"; Tasks: desktopicon
 
 [Run]

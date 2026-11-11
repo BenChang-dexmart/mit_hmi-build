@@ -3,7 +3,6 @@
 import collections
 import contextlib
 import logging
-import threading
 import time
 
 from .errors import (
@@ -29,15 +28,6 @@ log = logging.getLogger(__name__)
 BUS_BITRATE = 1_000_000
 _NO_FD = "node {node} is not a MIT id: FD cannot stop its Net IO or RPDO command; cut power if it moves"
 FRAME_BITS = 125  # 8-byte classic frame with worst-case stuffing, theoretical (not measured)
-# SOULDE auto Pre-operational (Controller.soulde_serial). Node 0 addresses every node.
-_PRE_OPERATIONAL = Frame(NMT_ID, bytes([NmtCommand.PRE_OPERATIONAL, 0x00]))
-_PREOP_GAP = 1.0  # s: at least this long between two Pre-operational frames on one channel
-_monotonic = time.monotonic  # a module name, so tests can move this clock without touching time.monotonic
-
-
-def _is_tpdo_cob(can_id: int) -> bool:
-    """TPDO1-4 default COB-IDs of nodes 1..127 (0x181-0x1FF, 0x281-0x2FF, 0x381-0x3FF, 0x481-0x4FF; pdo.py)."""
-    return (can_id & 0x780) in (0x180, 0x280, 0x380, 0x480) and (can_id & 0x7F) != 0
 
 
 class Controller:
@@ -55,9 +45,6 @@ class Controller:
         self.last_mit_errors: dict[int, Exception] = {}
         self._mit_calls: collections.deque = collections.deque()
         self._load_warned = False
-        self._auto_preop = False  # SOULDE only: set by _start_auto_preop, cleared by nmt_start and close
-        self._preop_lock = threading.Lock()  # the tap and nmt()/close() check and set _auto_preop under it
-        self._preop_sent_at: dict[int, float] = {}  # channel -> _monotonic() of its last Pre-operational
         self._session.subscribe(NMT_ID, self._on_nmt)
 
     def _on_nmt(self, frame: Frame) -> None:  # RX thread: NMT sent by another master (A_HMI, a ROS driver)
@@ -84,59 +71,6 @@ class Controller:
         from .transport.pycan import PyCanTransport
 
         return cls(PyCanTransport(interface, channel, bitrate), **kwargs)
-
-    @classmethod
-    def soulde_serial(cls, port: str, channel: int, *, auto_preop: bool = True, **kwargs) -> "Controller":
-        """Open a SOULDE USB2CAN adapter: CAN channel 1 or 2 alone, or BOTH (0) to run motors on both channels from
-        this one Controller (see transport/soulde_serial.py: BOTH routes by the node's SDO reply; node ids must be
-        unique across the two buses). The CAN bitrate is fixed at 1 Mbit/s.
-
-        auto_preop (default True): the adapter drops one of two frames that arrive close together, and a drive that
-        is Operational streams TPDOs, which made SDO replies go missing. So NMT Enter Pre-operational (node 0) is
-        sent on a channel when a TPDO is seen there, at most once a second per channel. Nothing is sent at open:
-        drives in MIT mode (01-11 = 6) send no TPDO, so they are not sent NMT (design decision 2026-10-15; whether
-        NMT affects MIT, FC or FD is UNKNOWN). nmt_start() turns the re-send off for this Controller;
-        auto_preop=False turns the feature off."""
-        from .transport.soulde_serial import SouldeSerialTransport
-
-        transport = SouldeSerialTransport(port, channel)
-        controller = cls(transport, **kwargs)
-        if auto_preop:
-            try:
-                controller._start_auto_preop(transport)
-            except BaseException:  # a failed open must not leave the port or the RX thread behind
-                controller.close()
-                raise
-        return controller
-
-    def _start_auto_preop(self, transport) -> None:
-        """SOULDE only. Nothing is sent at open: the tap sends Pre-operational when a TPDO is seen on a channel."""
-        with self._preop_lock:
-            self._auto_preop = True
-        self._session.tap = lambda frame: self._preop_on_tpdo(transport, frame)
-
-    def _preop_on_tpdo(self, transport, frame: Frame) -> None:  # RX thread: every received frame
-        if not self._auto_preop or not _is_tpdo_cob(frame.can_id):
-            return
-        channel = transport.last_rx_channel  # the channel recv() returned this frame on
-        now = _monotonic()
-        last = self._preop_sent_at.get(channel)
-        if last is not None and now - last < _PREOP_GAP:
-            return
-        with self._preop_lock:
-            if self._closed or not self._auto_preop:  # close() or nmt_start() ran after the check above
-                return
-            self._preop_sent_at[channel] = now
-            transport.send_on_channel(_PRE_OPERATIONAL, channel)
-        log.warning(
-            "SOULDE: NMT Pre-operational re-sent on CAN channel %d: TPDO COB-ID 0x%03X arrived",
-            channel,
-            frame.can_id,
-        )
-
-    def _stop_auto_preop(self) -> None:
-        with self._preop_lock:  # a re-send in flight finishes first; none starts after this returns
-            self._auto_preop = False
 
     @classmethod
     def mock(cls, *drives, **kwargs) -> "Controller":
@@ -235,8 +169,6 @@ class Controller:
             raise ConfigError(f"unknown NMT command 0x{command:02X}")
         if isinstance(node, bool) or not isinstance(node, int) or not 0 <= node <= 127:
             raise ConfigError(f"NMT node {node!r} outside 0..127")
-        if command == NmtCommand.START:  # the caller wants Operational (PDOs) on purpose
-            self._stop_auto_preop()
         affected = [m for n, m in sorted(self._motors.items()) if node in (0, n)]
         reset = command in (NmtCommand.RESET_NODE, NmtCommand.RESET_COMMUNICATION)
         with contextlib.ExitStack() as stack:
@@ -293,7 +225,6 @@ class Controller:
         if self._closed:
             return
         self._closed = True
-        self._stop_auto_preop()  # no Pre-operational re-send between the disables below
         self._session.stop_control()  # no enable/MIT/gated download can slip in after the disables below
         motors = list(self._motors.values())
         try:

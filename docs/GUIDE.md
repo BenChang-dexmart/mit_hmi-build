@@ -16,7 +16,6 @@ Dexmart 關節模組（PJI106、PJI78、PJI57 CAN 版）的控制軟體，公司
 | 平台 | 啟動 HMI | 轉接器 |
 |---|---|---|
 | Linux | `scripts/hmi_linux.sh`（可加 `--channel can1 --nodes 10-12`） | SocketCAN，介面要先 `sudo ip link set can0 type can bitrate 1000000 && sudo ip link set can0 up` |
-| SOULDE／DingLAB USB2CAN（Linux／Windows） | 介面選 `soulde_serial`，通道選 `/dev/ttyACM0@2` 或 `COM3@2`（`@1`／`@2` 是板上的 CAN 埠，`@1+2` 是兩個埠一起用）；命令列 `--backend soulde_serial --channel /dev/ttyACM0@2` | 列舉名稱 `SOULDE Studio USB2CAN`（VID `1483`）的板子（USB 序列埠，不必刷 gs_usb）。Linux 上裝 `scripts/99-dexmart-soulde.rules`（安裝指令在檔案開頭）後，任何本機使用者都能開，不必加入 `dialout`。固定 1 Mbps；一塊板只能被一個程式開啟，`@1+2` 時兩條匯流排的 node ID 不能重複。Linux 實機驗證過讀取、單顆 MIT 使能／位置移動／放鬆，以及兩個埠各一顆同時 MIT 位置移動（PJI106，2026-10-12）；參數寫入、Multi-Drive、CiA 402、NMT、Windows 未驗證（見 `docs/ACCEPTANCE.md`）。HMI 連線（`Controller.soulde_serial`，預設 `auto_preop=True`）開啟時不送任何 NMT；某通道收到 TPDO 時，對 node 0 在該通道送一次 NMT Pre-operational（每通道每秒最多一次），因為 TPDO 流量會讓轉接器丟掉 SDO 回覆（2026-10-15 實機：未送時 1.3–2.2% 遺失，手動送後 4291 次讀取 0 次遺失）；HMI 掃描與 `hmi_readonly_check.py` 用 `auto_preop=False`，不送。要用 PDO 控制時呼叫 `nmt_start`（需 `confirm=True`，之後不再自動送）。Pre-operational 下 CiA 402 經 SDO 的實機紀錄只有一次（操作員執行，桌上 node 6，無負載，PP 目標 +200 inc，實走 191 inc，5 s 內 target reached 未設位，轉動看不出來，原始輸出未存檔）：見 `../robot_dog/docs/evidence/2026-10-15_soulde_cia402_pdo_loss.md`「桌上 node 6」一節。自動送出的程式路徑目前只有離線測試；其餘限制見「NMT、EMCY、心跳」一節。 |
 | Windows（有 Python） | `scripts\hmi_windows.bat`，第一次先 `py -m pip install --require-hashes -r requirements-windows.txt` | gs_usb（InnoMaker／candleLight），經 python-can；要用 Zadig 把裝置綁成 WinUSB 驅動 |
 | Windows／Linux（不裝 Python） | `app/DexmartHMI-<版本>-Windows.exe`、`app/DexmartHMI-<版本>-Linux`（可雙擊）（`bash scripts/build_app.sh` 建置；`app/README.txt` 是給使用者的說明，`app/driverlist/` 放參數檔） | Windows exe **未在 Windows 上跑過**（Wine 建置）；用 `app/SHA256SUMS.txt` 核對 |
 | 任何平台 | `python -m dexmart_hmi --backend mock` | 模擬，不需硬體 |
@@ -164,14 +163,9 @@ m.set_heartbeat_time(100, confirm=True); m.clear_error_history(confirm=True)
 bus.nmt_start(6, confirm=True)      # node 0 = 全部；reset_node 會讓驅動器重開機
 ```
 
-EMCY 與心跳只做記錄，SDK 不據此自動送出任何封包。驅動器上電後直接進入 operational，不需要 `nmt_start`（2026-10-05 實機；`soulde_serial` 上不成立，見下段）。
+EMCY 與心跳只做記錄，SDK 不據此自動送出任何封包。驅動器上電後直接進入 operational，不需要 `nmt_start`（2026-10-05 實機）。SDK 不會自動送 NMT。
 
-`Controller.soulde_serial` 是 SDK 中唯一會自動送 NMT 的路徑（`auto_preop=True` 為預設）：開啟時不送；每個 TPDO 出現時（預設 COB-ID 0x181–0x1FF、0x281–0x2FF、0x381–0x3FF、0x481–0x4FF）該通道送一次 NMT Enter Pre-operational（node 0，資料 `80 00`），每通道每秒最多一次。不在開啟時送的理由（設計決定 2026-10-15）：MIT 模式（01-11 = 6）的驅動器不送 TPDO，所以不應收到 NMT；NMT 對 MIT、FC、FD 的影響 UNKNOWN。它不是由 EMCY 或心跳觸發。要用 PDO 時，在它之後呼叫 `nmt_start(node, confirm=True)`；之後不再自動送，`close()` 也會停止。`auto_preop=False` 關閉此行為。
-
-已知限制：
-- 自動送出不經 `nmt()`：不做它的前置停止（對有 `motion_sent` 的 Multi-Drive 送 FREE、對已啟用的 CiA 402 送 Disable voltage），也不呼叫 `Motor._forget_drive_state`（清掉快取的 MIT 範圍與回饋）。TPDO 觸發的那次送出在 RX 執行緒上寫入。對已啟用的 CiA 402 馬達，Pre-operational 會造成什麼動作：UNKNOWN（未實機量測）。
-- 單一通道（`@1`、`@2`）只看得到自己通道的 TPDO，另一通道的 TPDO 不會觸發重送。要看兩個通道時用 `@1+2`；兩條匯流排的 node ID 必須不同。開啟時不送，所以沒有開啟時的廣播。
-- NMT 狀態不保存，每次上電都要再送（`../robot_dog/docs/evidence/2026-10-15_soulde_cia402_pdo_loss.md` 結論 3）。
+SOULDE／DingLAB USB2CAN（`soulde_serial`）與它的自動 NMT Pre-operational 已於 2026-11-11 移除（使用者決定：該轉接器不是公司馬達用的）；之前的實機紀錄留在 `docs/ACCEPTANCE.md` 與 `bench_evidence/`。
 
 ### CAN 通訊逾時（05-23）
 

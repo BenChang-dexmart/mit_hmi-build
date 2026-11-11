@@ -1,7 +1,9 @@
 # 變更紀錄
 
-## 未發布
+## 1.4.0 — 2026-11-11
 
+- 移除 SOULDE／DingLAB USB2CAN 轉接器（`soulde_serial`）：這塊板子是達妙馬達用的，不是公司馬達用的（使用者決定）。連線設定的「介面」只剩 gs_usb（Linux 顯示為 gs_usb（SocketCAN））；SDK 移除 `Controller.soulde_serial` 與它的自動 NMT Pre-operational；安裝檔與免安裝版不再附 `99-dexmart-soulde.rules`，Windows 版不再帶 pyserial。設定檔裡存的介面若是 `soulde_serial`，啟動時改用預設值。之前用這塊板子量到的實機紀錄留在 `docs/ACCEPTANCE.md` 與 `bench_evidence/`。
+- 使用說明書 `DexmartHMI-Manual.pdf`（依 A_HMI 使用說明 UM-01-S0281 的章節）：介面、連線、參數、監視、診斷、MIT／CiA 402／Net IO 控制，最後一章列出尚未完成與未驗證的功能。放在免安裝版資料夾、Windows 安裝目錄（開始選單「Manual」）與 Linux `/opt/dexmart-hmi/`。原始檔與截圖腳本在 `docs/manual/`（`python3 docs/manual/build.py` 重產，需要 Google Chrome）。
 - SDK：`Cia402.set_homing_speeds(search, zero, confirm=True)` 設定 6099h（受 `set_velocity_limit` 限制）；`OBJECTS` 加 60E3h（支援的歸原方法）。mock 的 60E3h 依 PJI78 node 3 實機讀值（31 種：1–14、17–30、33、34、37）。
 - `bench_operator.py cia402-homing --method 33|34`：只找 Z 相的歸原（不需接開關），歸原速度設 10000 inc/s，5 秒未完成或行程超過 30000 inc 就 Quick stop；記錄 60E3h、60FDh、6099h、607Ch、6064h。1–30 需要限位或原點開關，腳本拒絕。只在 mock 測過。
 - 參數鍵盤的 Bit 列改成一列二進位「0000 0000 0000 0000」（Bit 15 → 0，每 4 位一組），點一下該位就在 0／1 之間切換，數值與 16 進位同步；寫入遮罩外的位顯示為灰色、不能點。

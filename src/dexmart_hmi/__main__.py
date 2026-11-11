@@ -1,4 +1,4 @@
-"""python -m dexmart_hmi [--backend socketcan|gs_usb|soulde_serial|mock] [--channel can0] [--node 6 | --nodes 1-4,6] [--model PJI106]
+"""python -m dexmart_hmi [--backend socketcan|gs_usb|mock] [--channel can0] [--node 6 | --nodes 1-4,6] [--model PJI106]
 
 Options given here win over the settings saved by the last session; the others come from that file."""
 
@@ -10,7 +10,7 @@ from .theme import BITRATES, bitrate, sdo_timeout
 # Saved connection values are used only when they have the right type and a sane range (a hand-edited
 # settings.json must not crash the start-up, nor block the worker for 1e9 s on the first SDO).
 _TYPES = {"backend": str, "channel": str, "bitrate": int, "nodes": str, "current": int, "model": str}
-BACKENDS = ("socketcan", "gs_usb", "soulde_serial", "mock")
+BACKENDS = ("socketcan", "gs_usb", "mock")
 
 
 def merge_settings(defaults: dict, saved: dict, args: dict) -> dict:
@@ -55,7 +55,7 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="dexmart_hmi", description=__doc__)
     ap.add_argument("--backend", choices=BACKENDS)
     ap.add_argument("--channel")
-    ap.add_argument("--bitrate", type=bitrate, help="gs_usb only; SocketCAN and soulde_serial keep their own")
+    ap.add_argument("--bitrate", type=bitrate, help="gs_usb only; SocketCAN keeps its own")
     ap.add_argument("--node", "--nodes", dest="nodes", help="node ids, e.g. 6 or 1-4,6")
     ap.add_argument("--model")
     ap.add_argument("--sdo-timeout", type=sdo_timeout, dest="sdo_timeout", help="seconds, 0.05..10")

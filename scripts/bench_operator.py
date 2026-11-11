@@ -3,11 +3,9 @@ drive settings. Only the operator runs this, in their own terminal, with the mot
 
 Usage:
     env -u PYTHONPATH .venv/bin/python scripts/bench_operator.py --node 6 --model PJI106 <step>
-    env -u PYTHONPATH .venv/bin/python scripts/bench_operator.py --channel /dev/ttyACM0@1 --node 6 --model PJI106 <step>
     env -u PYTHONPATH .venv/bin/python scripts/bench_operator.py --mock --yes <step>   # offline rehearsal
 
-Run `candump -L can0 > bench_evidence/<name>.log` in another terminal during every step. candump cannot see
-the SOULDE path (--channel <port>@1, @2 or @1+2), so the JSON in bench_evidence/ is the only evidence there.
+Run `candump -L can0 > bench_evidence/<name>.log` in another terminal during every step.
 Each step prints what it will send and waits for "YES". --yes skips that and is accepted only with --mock.
 Results go to bench_evidence/.
 
@@ -28,7 +26,6 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from dexmart import Controller, cia402  # noqa: E402
-from dexmart_hmi.detect import split_channel  # noqa: E402  (one parse of <port>@1, @2, @1+2)
 
 STEPS = {}
 
@@ -2146,7 +2143,7 @@ def main(argv=None) -> int:
     ap.add_argument(
         "--channel",
         default="can0",
-        help="SocketCAN interface (default can0), or SOULDE adapter port + channel as <port>@1, @2 or @1+2",
+        help="SocketCAN interface (default can0)",
     )
     ap.add_argument("--node", type=int, default=6)
     ap.add_argument("--model", default="PJI106")
@@ -2238,11 +2235,7 @@ def main(argv=None) -> int:
                 verified_firmware=(drives[0].strings[0x100A],),
             )
         else:
-            port, can_channel = split_channel(args.channel)
-            if can_channel is not None:  # SOULDE adapter: <port>@1, @2 or @1+2 (0 = both channels)
-                controller = Controller.soulde_serial(port, can_channel)
-            else:
-                controller = Controller.socketcan(args.channel)
+            controller = Controller.socketcan(args.channel)
             model = args.model
         with controller:  # close() sends FD before the error is recorded
             m = controller.add_motor(args.node, model, watchdog=args.watchdog)

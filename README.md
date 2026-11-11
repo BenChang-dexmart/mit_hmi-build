@@ -19,7 +19,7 @@ Dexmart 關節模組（PJI106／PJI78／PJI57）的設定與控制工具，分�
 | **MIT 控制** | 200 Hz 位置／速度／力矩控制；tau 上限是型號的峰值力矩；0.1 s 看門狗 |
 | **CANopen** | CiA 402（PP、PV、PT、CSP、CSV、CST、Homing）、Multi-Drive、PDO、NMT、EMCY、心跳 |
 | **多軸** | 同一條匯流排接多顆，用 `send_mit_many` 一次送出；HMI 有多軸總覽 |
-| **轉接器** | SOULDE／DingLAB USB2CAN（兩路 CAN）、gs_usb（InnoMaker、candleLight）、Linux SocketCAN |
+| **轉接器** | gs_usb（InnoMaker、candleLight）：Windows 經 WinUSB，Linux 經 SocketCAN |
 
 ## 支援的硬體
 
@@ -39,7 +39,6 @@ Dexmart 關節模組（PJI106／PJI78／PJI57）的設定與控制工具，分�
 
 ```bash
 python -m dexmart_hmi --backend mock                                           # 模擬，不需硬體
-python -m dexmart_hmi --backend soulde_serial --channel /dev/ttyACM0@1 --node 3   # SOULDE 轉接器
 python -m dexmart_hmi --backend socketcan --channel can0 --nodes 1-4,6            # Linux SocketCAN
 ```
 
@@ -52,7 +51,7 @@ python -m dexmart_hmi --backend socketcan --channel can0 --nodes 1-4,6          
 ```python
 from dexmart import Controller
 
-with Controller.soulde_serial("/dev/ttyACM0", 1) as bus:       # 或 Controller.socketcan("can0")
+with Controller.socketcan("can0") as bus:                     # Windows：Controller.pycan("gs_usb", 0)
     m = bus.add_motor(3, "PJI78")
     print(m.identity, m.read_param("01-11", "ram"))
 

@@ -1270,7 +1270,7 @@ def test_cia402_log_gets_poll_enable_and_move_rows(cia, tmp_path, monkeypatch):
         "time,node,event,state,statusword,mode,position,target_reached,center,detail"
     )
     assert [r["detail"] for r in rows if r["event"] == "enable"] == [
-        "start mode=1 vmax=1000 acc=2000 torque=100",
+        "start mode=1 vmax=1000 acc=2000 torque=None",
         "ok",
     ]
     assert [r["detail"] for r in rows if r["event"] == "move"] == ["start target=12845 N=500", "ok"]
@@ -2337,3 +2337,18 @@ def test_multidrive_exclusivity_is_checked_again_on_the_worker(app, monkeypatch)
     full.page.send_commands()
     _until(app, lambda: not full.page._busy and full.page.driven == {6})
     full._close()
+
+
+def test_cia402_enable_ignores_blank_fields_the_mode_does_not_use(cia):
+    app = cia.app
+    _ready(cia)
+    page = _page(app)
+    _set(page.torque_pm, "")
+    page.pick_mode("pv")
+    _enable(cia)  # PV does not use the torque cap
+    assert not cia.warnings and "力矩" not in cia.asked[-1]
+    page.do_disable_voltage()
+    _until(app, lambda: not app.motor.cia402().enabled)
+    page.pick_mode("pt")
+    page.do_enable()
+    assert "力矩上限" in cia.warnings[-1]

@@ -1773,8 +1773,15 @@ class Cia402Page(ToolPage):
             return self._warn(T("本視窗尚未開放此模式。"))
         try:
             vmax = _int_in(self.vmax_inc.get(), 1, VMAX_MAX, T("速度上限 vmax (inc/s)"))
-            acc = _int_in(self.acc_inc.get(), 1, ACC_MAX, T("加減速 (inc/s²)"))
-            torque = _int_in(self.torque_pm.get(), 1, TORQUE_MAX, T("力矩上限 (‰)"))
+            # only the fields this mode applies are checked: a blank unused field never blocks an Enable
+            acc = (
+                _int_in(self.acc_inc.get(), 1, ACC_MAX, T("加減速 (inc/s²)")) if key in ("pp", "pv") else None
+            )
+            torque = (
+                _int_in(self.torque_pm.get(), 1, TORQUE_MAX, T("力矩上限 (‰)"))
+                if key in TORQUE_MODES
+                else None
+            )
         except ValueError as exc:
             return self._warn(str(exc))
         if not self.app.confirm(

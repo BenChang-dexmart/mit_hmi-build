@@ -2,6 +2,34 @@
 every T("...") in the HMI has a row here."""
 
 TABLE: dict[str, tuple[str, str]] = {
+    # Mini-Master
+    "只能送 SDO 讀取請求（600h+Node，第一個位元組 40）、MIT FD，以及已準備的 Multi-Drive／Lite FREE、ISTOP。其他幀可能讓馬達運轉，不送出。": (
+        "只能送 SDO 读取请求（600h+Node，第一个字节 40）、MIT FD，以及已准备的 Multi-Drive／Lite FREE、ISTOP。其他帧可能让马达运转，不送出。",
+        "Only an SDO read request (600h+node, first byte 40), MIT FD, and FREE or ISTOP to a prepared Multi-Drive / Lite drive can be sent. Other frames can make a motor run; not sent.",
+    ),
+    "格式要像 603#4000100000000000（ID#資料，16 進位）": (
+        "格式要像 603#4000100000000000（ID#数据，16 进制）",
+        "Use the form 603#4000100000000000 (ID#data, hex)",
+    ),
+    "資料的 16 進位位數要是偶數": (
+        "数据的 16 进制位数要是偶数",
+        "The hex data needs an even number of digits",
+    ),
+    "SDO 讀取 Node {n}": ("SDO 读取 Node {n}", "SDO read node {n}"),
+    "FD 只能送給已連線、可用 MIT 的 Node": (
+        "FD 只能送给已连线、可用 MIT 的 Node",
+        "FD goes only to a connected node that can run MIT",
+    ),
+    "MIT FD（Node {n}）": ("MIT FD（Node {n}）", "MIT FD (node {n})"),
+    "已記錄 {n} 幀": ("已记录 {n} 帧", "{n} frames recorded"),
+    "存檔…": ("存档…", "Save…"),
+    "已送出：{w}": ("已送出：{w}", "Sent: {w}"),
+    "cansend 格式，例如 603#4000100000000000。只送不會讓馬達運轉的幀：SDO 讀取、FD、FREE／ISTOP。": (
+        "cansend 格式，例如 603#4000100000000000。只送不会让马达运转的帧：SDO 读取、FD、FREE／ISTOP。",
+        "cansend form, e.g. 603#4000100000000000. Only frames that cannot make a motor run are sent: SDO read, FD, FREE/ISTOP.",
+    ),
+    "監聽": ("监听", "Listen"),
+    "{w}：回覆 {r}": ("{w}：回复 {r}", "{w}: reply {r}"),
     # Multi-Drive / Lite windows
     "ISTOP（立即停止）": ("ISTOP（立即停止）", "ISTOP (immediate stop)"),
     "FREE（自由停止）": ("FREE（自由停止）", "FREE (coast stop)"),

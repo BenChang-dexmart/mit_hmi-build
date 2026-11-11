@@ -284,7 +284,13 @@ def test_every_interface_string_has_simplified_and_english():
 
     src = Path(__file__).resolve().parents[1] / "src" / "dexmart_hmi"
     missing = []
-    for path in (src / "app.py", src / "pages.py", src / "copy_params.py"):
+    for path in (
+        src / "app.py",
+        src / "pages.py",
+        src / "copy_params.py",
+        src / "multidrive_window.py",
+        src / "minimaster.py",
+    ):
         for m in re.finditer(r'T\(\s*((?:"(?:[^"\\]|\\.)*"\s*)+)', path.read_text(encoding="utf-8")):
             text = "".join(ast.literal_eval(p) for p in re.findall(r'"(?:[^"\\]|\\.)*"', m.group(1)))
             if text not in TABLE:
@@ -893,7 +899,8 @@ def test_cia402_move_inside_the_window_is_absolute(cia):
     _set(_page(app).target, "12845")  # center + 500: the window edge is allowed
     base = len(drive.controlwords)
     _page(app).do_move()
-    _until(app, lambda: drive.od[(0x6064, 0)] == 12845)
+    # the move can finish before the controlword that clears the new set-point bit: wait for both
+    _until(app, lambda: drive.od[(0x6064, 0)] == 12845 and len(drive.controlwords) >= base + 3)
     assert calls == [("move_to", (12845,), {"relative": False, "confirm": True})]
     assert drive.od[(0x607A, 0)] == 12845
     assert drive.controlwords[base:] == [0x2F, 0x3F, 0x2F]  # PP set-point, no relative bit (0x40)
@@ -1989,3 +1996,100 @@ def test_multidrive_lite_window_offers_only_lite_commands_and_istop_all(app, mon
     page.stop_all()
     _until(app, lambda: drive.rpdo_log[-1] == (4, {(0x305B, 1): 0, (0x305B, 2): 0}))
     assert "Node 6  ISTOP" in page.sent.get("1.0", "end")
+
+
+def test_minimaster_parses_cansend_and_sends_only_safe_frames(app):
+    from dexmart.frame import Frame
+    from dexmart_hmi.minimaster import candump_line, parse_cansend, plan
+
+    assert parse_cansend(" 603#40.00.10.00.00.00.00.00 ") == Frame(0x603, bytes.fromhex("4000100000000000"))
+    for bad in ("603", "800#00", "603#123", "603#00112233445566778899", "R603#"):
+        with pytest.raises(ValueError):
+            parse_cansend(bad)
+    assert candump_line(1.5, Frame(0x6, b"\xff" * 7 + b"\xfd")) == "(1.500000) can0 006#FFFFFFFFFFFFFFFD"
+    _connect(app)
+    c = app.controller
+    stop, _what, read = plan(c, parse_cansend("606#4001100000000000"))  # 1001h error register
+    assert not stop and read()[0] & 0xE0 == 0x40
+    stop, _what, fd = plan(c, parse_cansend("006#FFFFFFFFFFFFFFFD"))
+    assert stop
+    refused = [
+        "606#2B11030406000000",  # SDO download (RAM 01-11 = 6)
+        "000#0106",  # NMT start
+        "006#FFFFFFFFFFFFFFFC",  # MIT enter motor mode (FC)
+        "007#FFFFFFFFFFFFFFFD",  # FD to a node that is not connected
+        "206#0500000000",  # FREE to RPDO1 before Multi-Drive prepare(): mapping not known
+        "206#0A00003200",  # JG
+    ]
+    for text in refused:
+        with pytest.raises(ValueError):
+            plan(c, parse_cansend(text))
+    drive = _drive(app)
+    drive.ram[(1, 11)] = 2
+    c.nmt_start(6, confirm=True)
+    app.motor.multidrive().prepare()
+    assert plan(c, parse_cansend("206#0500000000"))[0] and plan(c, parse_cansend("206#6900000000"))[0]
+    with pytest.raises(ValueError):
+        plan(c, parse_cansend("206#0600000000"))  # SVON
+
+
+def test_minimaster_window_captures_both_directions_and_stops_listening_when_closed(
+    app, monkeypatch, tmp_path
+):
+    _connect(app)
+    win = app.minimaster
+    win.show()
+    session = app.controller.session
+    assert session.tap == win._on_frame
+    win.entry.set("606#4001100000000000")
+    win.send_frame()
+    _until(app, lambda: "回覆" in win.status.cget("text"))
+    _until(
+        app, lambda: "606#40 01 10 00" in win.text.get("1.0", "end") and "586#" in win.text.get("1.0", "end")
+    )
+    dump = win.candump_text()
+    assert "can0 606#4001100000000000" in dump and " can0 586#" in dump
+    win.entry.set("606#2B11030406000000")
+    errors = []
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda *a, **k: errors.append(a[1]))
+    win.send_frame()
+    assert errors and "不送出" in errors[0]
+    path = app.export_diagnostics(tmp_path / "diag.zip")
+    import zipfile
+
+    assert "candump.log" in zipfile.ZipFile(path).namelist()
+    win._close()
+    assert session.tap is None
+
+
+def test_session_tap_sees_rx_and_tx_and_a_failing_tap_is_harmless():
+    from dexmart.frame import Frame
+    from dexmart.session import Session
+    from dexmart.transport.mock import MockDrive, MockTransport
+
+    session = Session(MockTransport([MockDrive(6)]), sdo_timeout=0.5)
+    try:
+        seen = []
+        session.tap = lambda d, f: seen.append((d, f.can_id))
+        session.sdo_exchange(6, bytes.fromhex("4001100000000000"))
+        assert ("tx", 0x606) in seen and ("rx", 0x586) in seen
+
+        def boom(d, f):
+            raise RuntimeError("tap")
+
+        session.tap = boom
+        assert session.sdo_exchange(6, bytes.fromhex("4001100000000000"))[0] & 0xE0 == 0x40
+        session.send(Frame(0x7FF, b""))
+    finally:
+        session.close()
+
+
+def test_minimaster_ends_a_segmented_upload_it_started(app):
+    from dexmart_hmi.minimaster import parse_cansend, plan
+
+    _connect(app)
+    sent = []
+    app.controller.session.tap = lambda d, f: sent.append((d, f.can_id, f.data[:1]))
+    reply = plan(app.controller, parse_cansend("606#4008100000000000"))[2]()  # 1008h device name: segmented
+    assert reply[0] & 0x02 == 0 and ("tx", 0x606, b"\x80") in sent  # client abort, as SdoClient sends
+    assert app.motor.read_raw("01-11", "ram") == 6  # the next SDK read is clean

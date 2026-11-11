@@ -641,6 +641,9 @@ class App(tk.Tk):
 
         self.md_window = MultiDriveWindow(self, lite=False)
         self.md_lite_window = MultiDriveWindow(self, lite=True)
+        from .minimaster import MiniMasterWindow
+
+        self.minimaster = MiniMasterWindow(self)
         self._listeners = [
             *self.pages.values(),
             self.mit,
@@ -648,6 +651,7 @@ class App(tk.Tk):
             self.netio,
             self.md_window,
             self.md_lite_window,
+            self.minimaster,
         ]
         self._update_buttons()
         self._set_status(FINE if self.controller else READY, None)
@@ -698,6 +702,7 @@ class App(tk.Tk):
                 ("Net IO", self.open_netio),
                 ("Multi-Drive", lambda: self.md_window.show()),
                 ("Multi-Drive Lite", lambda: self.md_lite_window.show()),
+                ("Mini-Master", lambda: self.minimaster.show()),
                 ("參數複製到多顆馬達…", self.open_copy),
                 None,
                 ("清除歷史紀錄", lambda: self.pages["monitor"].clear_history()),
@@ -746,7 +751,15 @@ class App(tk.Tk):
         self._close_axis_windows()  # reopened in the new language on demand
         for page in self._listeners:
             page.on_disconnected()
-        for win in (self.mit, self.cia402, self.netio, self.md_window, self.md_lite_window, self.body):
+        for win in (
+            self.mit,
+            self.cia402,
+            self.netio,
+            self.md_window,
+            self.md_lite_window,
+            self.minimaster,
+            self.body,
+        ):
             win.destroy()  # before the fonts change, so the old widgets are not laid out again
         self._label_menu()
         self._build()
@@ -1145,6 +1158,8 @@ class App(tk.Tk):
         self.save()  # settings.json shows the connection as it is now
         with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as z:
             z.writestr("info.txt", "\n".join(lines) + "\n")
+            if self.minimaster.capture:  # Mini-Master bus capture, candump -l form
+                z.writestr("candump.log", self.minimaster.candump_text())
             settings = theme._settings_path()
             if settings.is_file():
                 z.write(settings, "settings.json")

@@ -26,6 +26,9 @@ class Session:
         self.sdo_timeout = sdo_timeout
         self.failure: BaseException | None = None
         self.dropped = 0
+        # tap("rx" | "tx", frame): every received frame (RX thread, before routing) and every sent frame (sending
+        # thread, after the send). For a bus monitor; it must be quick and it cannot change the routing.
+        self.tap: Callable[[str, Frame], None] | None = None
         self._poll = poll
         self._sdo_lock = threading.Lock()
         self._sdo_replies: queue.Queue = queue.Queue()
@@ -61,6 +64,7 @@ class Session:
                 return
             if frame is None:
                 continue
+            self._tap("rx", frame)
             if frame.can_id == self._sdo_expect:
                 self._sdo_replies.put(frame.data)
             elif (handler := self._handlers.get(frame.can_id)) is not None:
@@ -77,11 +81,19 @@ class Session:
         if self.failure is not None:
             raise TransportError(f"CAN receive failed: {self.failure}")
 
+    def _tap(self, direction: str, frame: Frame) -> None:
+        if (tap := self.tap) is not None:
+            try:  # a failing tap must not end the RX thread or fail a send that went out
+                tap(direction, frame)
+            except Exception:
+                log.exception("frame tap failed on CAN id 0x%X", frame.can_id)
+
     def _send(self, frame: Frame) -> None:
         try:
             self.transport.send(frame)
         except OSError as exc:
             raise TransportError(f"CAN send failed: {exc}") from exc
+        self._tap("tx", frame)
 
     @property
     def control_stopped(self) -> bool:

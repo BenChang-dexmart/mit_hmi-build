@@ -2,6 +2,7 @@
 
 ## 未發布
 
+- 工具 → Mini-Master（CAN 版的迷你上控）：顯示匯流排上收到與送出的每一幀；用 cansend 格式輸入（例如 `603#4000100000000000`）。只會送出不會讓馬達運轉的幀：SDO 讀取請求（600h＋Node，第一個位元組 40h）、送給已連線 Node 的 MIT FD、已準備的 Multi-Drive／Lite FREE 與 ISTOP，其他一律拒送並說明原因。這些都經由 SDK 的同一個呼叫送出（SDO 讀取排在 SDK 的 SDO 之間；讀到 segmented 物件時會送 client abort 結束傳輸）。可存成 candump -l 格式的 .log，匯出診斷包時也會附上 `candump.log`。SDK：`Session.tap`（每個收到與送出的幀）。
 - 工具 → Multi-Drive、Multi-Drive Lite（照 A_HMI 的兩個視窗）：Step 1 選驅動器數量，Step 2 每列選 SubID（只能選已連線的軸）、Echo、CMD 與 Data，按「傳送指令」依序送出，下方列出送出的指令與驅動器回傳。CAN 上每顆驅動器各送一個 RPDO（CANopen v8 §15、§16.1）。送出前每顆都先檢查（控制條件、RAM 01-11 要是 0／1／2、RPDO mapping），有一顆不通過就整批不送；會讓馬達運轉的指令（SVON、JG、位置指令、NET-IO、ALM-RST）送出前確認一次並列出各軸；JG 要先填速度上限。停止類（ISTOP、FREE、SVOFF、BRAKE）不受任何限制；「全部 ISTOP」立即送出；關閉視窗與緊急停止會對收過運轉指令的驅動器送 FREE。只在 mock 測過。
 - 參數複製：來源與目標都是自訂馬達時只比對驅動板韌體，不再標「型號未確認」或「型號不同」（HMI 無法知道客戶接的是哪顆馬達，使用者 2026-11-11 決定）。
 - 自訂馬達（別家公司用我們的驅動板接自己的馬達）：連線設定的型號多一個「自訂馬達」，按「自訂馬達數值…」為每個 Node 填峰值力矩（Nm）、額定電流與峰值電流（A）。峰值力矩是 MIT 的力矩上限，電流是 CiA 402 力矩模式的上限；數值存在設定檔，下次連線自動帶入。沒填的 Node 只能讀取，不能控制。驅動名稱對得到內建型號時仍用該型號。SDK：`models.custom_model()`；峰值力矩不是正數的型號一律拒絕控制。

@@ -861,6 +861,9 @@ class MonitorPage(Page):
         self._dynamic_ok = False  # Dynamic writes RAM 09-17: ask again for every axis
         pages = sorted(p for p in (motor.driver.dynamic if motor.driver else {}) if p <= 3)
         self.page_box.configure(values=[f"Page{p}" for p in pages])
+        groups = list(motor.driver.monitor) if motor.driver else []
+        self.user_box.configure(values=groups or ["User"])
+        self.user_box.set("User" if "User" in groups or not groups else groups[0])
         self.kind.set("monitor")
         self._source_changed()
         self._backoff = 0
@@ -889,7 +892,7 @@ class MonitorPage(Page):
         if driver is not None:
             kind = self.kind.get()
             if kind == "monitor":
-                items = driver.monitor_user
+                items = driver.monitor.get(self.user_box.get(), [])
             elif kind == "dynamic":
                 items = driver.dynamic.get(int(self.page.get()[4:] or 0), [])
             elif self.history.get() == "Alarm":
@@ -901,7 +904,8 @@ class MonitorPage(Page):
     def _reader(self):
         m, kind = self.motor, self.kind.get()
         if kind == "monitor":
-            return m.read_monitor
+            group = self.user_box.get()
+            return lambda: m.read_monitor(group=group)
         if kind == "dynamic":
             page = int(self.page.get()[4:] or 0)
             return lambda: m.read_dynamic(page)

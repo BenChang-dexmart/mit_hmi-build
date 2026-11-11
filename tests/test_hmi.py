@@ -156,6 +156,20 @@ def test_window_connects_to_mock_and_reads_parameters(app):
     assert app.motor is None and app.status_label.cget("text") == "連接埠未開啟"
 
 
+def test_monitor_section_box_lists_the_file_sections(app):
+    _connect(app)
+    monitor = app.pages["monitor"]
+    driver = app.motor.driver
+    assert tuple(monitor.user_box.cget("values")) == ("User", "Engineer") and monitor.user_box.get() == "User"
+    monitor.user_box.set("Engineer")
+    monitor._source_changed()
+    assert list(monitor.items) == [i.key for i in driver.monitor_engineer]
+    seen = []
+    app.motor.read_monitor = lambda keys=None, group="User": seen.append(group) or {}
+    monitor._reader()()
+    assert seen == ["Engineer"]
+
+
 def test_parse_nodes():
     from dexmart_hmi.app import parse_nodes
 

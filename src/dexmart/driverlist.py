@@ -93,6 +93,8 @@ class DriverFile:
     dynamic: dict[int, list[DataItem]] = field(default_factory=dict)  # all empty without a .ddi2
     monitor_user: list[DataItem] = field(default_factory=list)
     monitor_engineer: list[DataItem] = field(default_factory=list)
+    # every Monitor section by its name in file order: User, Engineer, and on some boards Motor1, Motor2, "HIMI, GW"
+    monitor: dict[str, list[DataItem]] = field(default_factory=dict)
     alarm_history: list[DataItem] = field(default_factory=list)
     com_error_history: list[DataItem] = field(default_factory=list)
     diagnosis: list[DiagItem] = field(default_factory=list)
@@ -171,6 +173,7 @@ def parse_ddi2(text: str) -> dict:
         "dynamic": {},
         "monitor_user": [],
         "monitor_engineer": [],
+        "monitor": {},
         "alarm_history": [],
         "com_error_history": [],
         "diagnosis": [],
@@ -184,8 +187,10 @@ def parse_ddi2(text: str) -> dict:
                 for page in pages:
                     out["dynamic"][page] = items
         elif kind == "Monitor":
-            key = {"User": "monitor_user", "Engineer": "monitor_engineer"}[sub]
-            out[key] = [_item(r[1], r[2], r[3], r[4], _hex(r[0])) for r in data]
+            items = [_item(r[1], r[2], r[3], r[4], _hex(r[0])) for r in data]
+            out["monitor"][sub] = items
+            if sub in ("User", "Engineer"):
+                out[f"monitor_{sub.lower()}"] = items
         elif kind == "History":
             key = {"Alarm": "alarm_history", "COM_Error": "com_error_history"}[sub]
             out[key] = [_item(r[1], r[2], r[3], "Unsigned", _hex(r[0])) for r in data]

@@ -176,3 +176,30 @@ def test_ddi2_pairs_by_header_not_by_name(tmp_path):
 def test_every_bundled_file_set_has_its_ddi2(tmp_path):
     r = scan_files(tmp_path / "none")
     assert r.problems == [] and all(f.ddi2 is not None for f in r.files.values())
+
+
+def test_monitor_sections_are_kept_by_name():
+    """K04MDS2 V0103+ files have Monitor sections named "HIMI, GW" and Motor1 instead of User/Engineer."""
+    from dexmart.driverlist import parse_ddi2
+
+    text = (
+        'DataType,Monitor,"HIMI, GW",AL0\n'
+        "Reg,Index,Item,Description,Type,Version\n"
+        "4A00h,Data01,報警狀態,,Unsigned,\n"
+        "DataEnd\n"
+        "DataType,Monitor,Motor1,AL0\n"
+        "Reg,Index,Item,Description,Type,Version\n"
+        "4600h,Data01,馬達狀態,,Unsigned,\n"
+        "4601h,Data02,速度,,Signed,\n"
+        "DataEnd\n"
+    )
+    out = parse_ddi2(text)
+    assert list(out["monitor"]) == ["HIMI, GW", "Motor1"]
+    assert [i.key for i in out["monitor"]["Motor1"]] == ["Data01", "Data02"]
+    assert out["monitor"]["Motor1"][1].signed and out["monitor_user"] == []
+
+
+def test_bundled_monitor_sections_are_user_and_engineer():
+    d = load_driver_file("OMS2", "MD1", 100)
+    assert list(d.monitor) == ["User", "Engineer"]
+    assert d.monitor["User"] is d.monitor_user and d.monitor["Engineer"] is d.monitor_engineer

@@ -52,7 +52,7 @@ def _monitor_signed(driver: DriverFile):
     """(index, sub) of signed monitor registers, from the .ddi2 file."""
     from .driverlist import modbus_to_sdo
 
-    for item in driver.monitor_user + driver.monitor_engineer:
+    for item in (i for items in driver.monitor.values() for i in items):
         if item.signed:
             yield modbus_to_sdo(item.modbus)
 
@@ -499,9 +499,15 @@ class Motor:
             self._download(NET_IO_X, 0, x, f"Net IO X = {x:04X}h")
 
     # monitoring (.ddi2 pages)
-    def read_monitor(self, keys: tuple[str, ...] | None = None) -> dict[str, "_monitor.Reading"]:
-        """User monitor items (Data01..); keys limits the read to those items (one SDO each)."""
-        items = self._require_data_file().monitor_user
+    def read_monitor(
+        self, keys: tuple[str, ...] | None = None, group: str = "User"
+    ) -> dict[str, "_monitor.Reading"]:
+        """Monitor items (Data01..) of one .ddi2 Monitor section (User by default; some boards add Motor1,
+        Motor2, "HIMI, GW"); keys limits the read to those items (one SDO each)."""
+        driver = self._require_data_file()
+        if group not in driver.monitor:
+            raise ConfigError(f"{driver.model} V{driver.version:04d} has no Monitor section {group!r}")
+        items = driver.monitor[group]
         if keys is not None:
             items = [i for i in items if i.key in keys]
         return _monitor.read_items(self._sdo, items)

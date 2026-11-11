@@ -1,5 +1,9 @@
 # 變更紀錄
 
+## 未發布
+
+- 監視資料的 Monitor 分區照參數檔（.ddi2）列出：除了 User、Engineer，新驅動板的檔案還有 Motor1、Motor2、「HIMI, GW」等分區，選單上都會出現（之前只顯示 User，遇到其他分區名稱整個檔案讀不進來）。SDK：`DriverFile.monitor`（分區名稱 → 項目）、`Motor.read_monitor(group=...)`。新驅動板未在實機上確認。
+
 ## 1.4.0 — 2026-11-11
 
 - 移除 SOULDE／DingLAB USB2CAN 轉接器（`soulde_serial`）：這塊板子是達妙馬達用的，不是公司馬達用的（使用者決定）。連線設定的「介面」只剩 gs_usb（Linux 顯示為 gs_usb（SocketCAN））；SDK 移除 `Controller.soulde_serial` 與它的自動 NMT Pre-operational；安裝檔與免安裝版不再附 `99-dexmart-soulde.rules`，Windows 版不再帶 pyserial。設定檔裡存的介面若是 `soulde_serial`，啟動時改用預設值。之前用這塊板子量到的實機紀錄留在 `docs/ACCEPTANCE.md` 與 `bench_evidence/`。

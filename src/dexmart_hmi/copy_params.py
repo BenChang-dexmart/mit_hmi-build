@@ -10,6 +10,7 @@ import tkinter as tk
 from datetime import datetime
 from tkinter import messagebox, ttk
 
+from dexmart.models import CUSTOM_SOURCE
 from dexmart.motor import NODE_ID_PARAM
 
 from . import log as hlog
@@ -37,12 +38,14 @@ def parse_excluded(text: str) -> set[str]:
 
 def mismatch(source, target, confirmed=lambda m: True) -> str:
     """Empty when the target is the same model and firmware as the source, else why not. confirmed(motor) is
-    False when the model came from the connection settings, not 1008h: two such drives may differ."""
+    False when the model came from the connection settings, not 1008h: two such drives may differ. Between two
+    custom motors only the firmware counts (user 2026-11-11): the HMI cannot know the customer's motor."""
     why = []
-    if not (confirmed(source) and confirmed(target)):
-        why.append(T("型號未確認"))
-    if target.model.name != source.model.name:
-        why.append(T("型號不同"))
+    if not (source.model.source == CUSTOM_SOURCE and target.model.source == CUSTOM_SOURCE):
+        if not (confirmed(source) and confirmed(target)):
+            why.append(T("型號未確認"))
+        if target.model.name != source.model.name:
+            why.append(T("型號不同"))
     if target.identity.firmware_version != source.identity.firmware_version:
         why.append(T("韌體不同"))
     return "、".join(why)

@@ -1888,3 +1888,23 @@ def test_connect_dialog_model_box_keeps_the_custom_key(app):
         assert dialog.vars["model"].get() == hmi_app.model_names()[0]
     finally:
         dialog.destroy()
+
+
+def test_copy_between_custom_motors_compares_only_the_firmware():
+    from types import SimpleNamespace
+
+    from dexmart.models import ModelSpec, custom_model, get_model
+    from dexmart_hmi.copy_params import mismatch
+
+    def motor(model, fw="OMS2MD1V101b"):
+        return SimpleNamespace(model=model, identity=SimpleNamespace(firmware_version=fw))
+
+    unconfirmed = lambda m: False  # noqa: E731  (custom motors never come from 1008h)
+    a, b = custom_model("自訂馬達", 9, 3, 12), custom_model("自訂馬達", 2, 1, 3)
+    empty = ModelSpec(name="自訂馬達（未填數值）", peak_torque_nm=0.0, source=a.source)
+    assert (
+        mismatch(motor(a), motor(b), unconfirmed) == ""
+        and mismatch(motor(a), motor(empty), unconfirmed) == ""
+    )
+    assert mismatch(motor(a), motor(b, "OMS2MD1V100b"), unconfirmed) == "韌體不同"
+    assert mismatch(motor(get_model("PJI106")), motor(a), unconfirmed) == "型號未確認、型號不同"

@@ -56,6 +56,9 @@ def get_model(name: str) -> ModelSpec:
     return models[name]
 
 
+CUSTOM_SOURCE = "custom motor: figures entered by the user"  # ModelSpec.source of every custom motor
+
+
 def custom_model(
     name: str, peak_torque_nm: float, rated_current_a: float, peak_current_a: float
 ) -> ModelSpec:
@@ -76,7 +79,7 @@ def custom_model(
             raise ConfigError(f"custom motor {key} must be a number > 0, not {value!r}")
     if peak_current_a < rated_current_a:
         raise ConfigError(f"custom motor peak current {peak_current_a} A is below rated {rated_current_a} A")
-    return ModelSpec(name=name, **{k: float(v) for k, v in values.items()}, source="entered by the user")
+    return ModelSpec(name=name, **{k: float(v) for k, v in values.items()}, source=CUSTOM_SOURCE)
 
 
 def model_for_device(device_name: str) -> ModelSpec | None:

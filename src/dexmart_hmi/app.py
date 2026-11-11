@@ -69,7 +69,7 @@ def model_for_node(s: dict, node: int):
     """The model a node uses when its 1008h name matches no model: the chosen datasheet model, or for CUSTOM the
     figures entered for this node. A custom node without valid figures gets peak torque 0: read-only, since
     Motor._require_control refuses control."""
-    from dexmart.models import ModelSpec, custom_model
+    from dexmart.models import CUSTOM_SOURCE, ModelSpec, custom_model
 
     if s.get("model") != CUSTOM:
         return get_model(s["model"])
@@ -77,7 +77,7 @@ def model_for_node(s: dict, node: int):
     try:
         return custom_model(T("自訂馬達"), **values)
     except (ConfigError, TypeError):
-        return ModelSpec(name=T("自訂馬達（未填數值）"), peak_torque_nm=0.0)
+        return ModelSpec(name=T("自訂馬達（未填數值）"), peak_torque_nm=0.0, source=CUSTOM_SOURCE)
 
 
 def parse_nodes(text: str) -> list[int]:

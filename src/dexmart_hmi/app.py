@@ -749,6 +749,7 @@ class App(tk.Tk):
 
     def _rebuild(self):
         self._close_axis_windows()  # reopened in the new language on demand
+        capture = self.minimaster.capture  # the bus capture outlives the window rebuild
         for page in self._listeners:
             page.on_disconnected()
         for win in (
@@ -763,6 +764,7 @@ class App(tk.Tk):
             win.destroy()  # before the fonts change, so the old widgets are not laid out again
         self._label_menu()
         self._build()
+        self.minimaster.capture = capture
         if self.motor is not None:
             self._show_connection()
             for page in self._listeners:

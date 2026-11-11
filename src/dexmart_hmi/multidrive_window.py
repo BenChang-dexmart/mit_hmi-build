@@ -6,6 +6,7 @@ A_HMI sends one Modbus frame (FC 101 / 65) to many drives. On CAN each drive get
 close() and the emergency stop send FREE to every drive that got a motion command. SubIDs are the connected
 nodes only (user 2026-11-11)."""
 
+import logging
 import tkinter as tk
 from dataclasses import dataclass
 from tkinter import messagebox, ttk
@@ -16,6 +17,8 @@ from dexmart.errors import ConfigError
 from . import theme
 from .i18n import T
 from .worker import JobCancelled
+
+log = logging.getLogger(__name__)
 
 ROWS = 8
 ECHO_TIMEOUT = 0.3  # s per drive; the echo carries the state from before the command (bench 2026-10-05)
@@ -94,6 +97,10 @@ def position_value(row: Row) -> int:
     return row.data1 * 65536 + (row.data2 & 0xFFFF)
 
 
+class SendFailed(Exception):
+    """A row the SDK refused or could not send (the rows before it went out)."""
+
+
 def send_row(obj, row: Row) -> None:
     """One command through the SDK object (prepared by the caller). Motion is already confirmed by the operator."""
     echo = {} if obj.lite else {"echo": row.echo}
@@ -122,6 +129,8 @@ class MultiDrivePage(ttk.Frame):
         self.lite = lite
         self.motor = None
         self._busy = False
+        self._gen = 0  # raised by 全部 ISTOP and by closing the window: a running send stops sending motion
+        self._undo = "free"  # the stop a motion command that raced that stop gets afterwards
         self.commands = LITE_COMMANDS if lite else MD_COMMANDS
         top = ttk.Frame(self)
         top.pack(fill="x")
@@ -320,10 +329,13 @@ class MultiDrivePage(ttk.Frame):
                 motors[motion[0].node],
             ):
                 return
-        gen = self.app.stop_gen
+        gen, own = self.app.stop_gen, self._gen
         controller = self.app.controller
         lite = self.lite
         self._busy = True
+
+        def stopped():
+            return self.app.stop_gen != gen or self._gen != own
 
         def job():
             objs = {}
@@ -336,12 +348,20 @@ class MultiDrivePage(ttk.Frame):
                 objs[r.node] = obj
             out = []
             for r in rows:
-                if self.app.stop_gen != gen and r.motion:  # a stop landed: no more motion from this send
+                if stopped() and r.motion:  # a stop landed: no more motion from this send
                     out.append((r, JobCancelled(T("已按停止，未送出"))))
                     continue
                 obj, m = objs[r.node], controller.motors[r.node]
                 before = m.tpdo(obj.rpdo)
-                send_row(obj, r)
+                try:
+                    send_row(obj, r)
+                except Exception as exc:  # refused or failed: report what went out, send nothing after it
+                    out.append((r, SendFailed(f"{type(exc).__name__}: {exc}")))
+                    out.extend((x, JobCancelled(T("前一列失敗，未送出"))) for x in rows[len(out) :])
+                    return out
+                finally:
+                    if r.motion and stopped():  # the stop may have gone out before this command: stop again
+                        getattr(obj, "istop" if self._undo == "istop" else "free")()
                 echo = None
                 if r.echo:
                     try:
@@ -364,6 +384,10 @@ class MultiDrivePage(ttk.Frame):
                 if isinstance(echo, JobCancelled):
                     self._append(self.sent, f"Node {r.node}  {r.name}  {echo}")
                     continue
+                if isinstance(echo, SendFailed):
+                    self._append(self.sent, f"Node {r.node}  {r.name}  " + T("未送出：{e}", e=echo.args[0]))
+                    messagebox.showerror(title, f"Node {r.node} {r.name}: {echo.args[0]}", parent=self)
+                    continue
                 self._append(self.sent, f"Node {r.node}  {r.name}{'' if r.echo else '（NoEcho）'}  {data}")
                 if echo is None:
                     continue
@@ -377,18 +401,23 @@ class MultiDrivePage(ttk.Frame):
         self.app.worker.submit(job, done, done)
 
     def stop_all(self):
-        """ISTOP to every row's drive right away, on the Tk thread (best-effort frames, no queue)."""
-        controller = self.app.controller
-        if controller is None:
-            return
-        for row in self.rows[: int(self.count.get())]:
-            node = row["node"].get()
-            if not node or int(node) not in controller.motors:
-                continue
-            obj = self._object(controller.motors[int(node)])
-            if obj.rpdo is not None:  # never prepared: no command was sent to it either
+        """ISTOP right away, on the Tk thread (best-effort frames, no queue), to every connected drive this
+        command set has an RPDO for, whatever the rows show now. A running send stops sending motion."""
+        self._undo, self._gen = "istop", self._gen + 1
+        for node, obj in self._stop_targets(lambda o: o.rpdo is not None):
+            try:
                 obj.istop()
                 self._append(self.sent, f"Node {node}  ISTOP")
+            except Exception as exc:  # one failure never skips another drive
+                self._append(
+                    self.sent, f"Node {node}  ISTOP  " + T("失敗：{e}", e=f"{type(exc).__name__}: {exc}")
+                )
+
+    def _stop_targets(self, keep):
+        controller = self.app.controller
+        if controller is None:
+            return []
+        return [(n, o) for n, m in controller.motors.items() if keep(o := self._object(m))]
 
     def active(self) -> bool:
         controller = self.app.controller
@@ -397,14 +426,14 @@ class MultiDrivePage(ttk.Frame):
         return any(self._object(m).motion_sent for m in controller.motors.values())
 
     def close_stop(self):
-        """FREE to every drive that got a motion command from this command set (window closed)."""
-        controller = self.app.controller
-        if controller is None:
-            return
-        for m in controller.motors.values():
-            obj = self._object(m)
-            if obj.motion_sent and obj.rpdo is not None:
+        """FREE to every drive that got a motion command from this command set (window closed); a running send
+        stops sending motion and frees what it sends after this."""
+        self._undo, self._gen = "free", self._gen + 1
+        for _node, obj in self._stop_targets(lambda o: o.motion_sent and o.rpdo is not None):
+            try:
                 obj.free()
+            except Exception:  # one failure never skips another drive
+                log.exception("Multi-Drive FREE on close failed")
 
 
 class MultiDriveWindow(tk.Toplevel):

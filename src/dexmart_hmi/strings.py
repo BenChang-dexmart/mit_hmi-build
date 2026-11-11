@@ -2,6 +2,8 @@
 every T("...") in the HMI has a row here."""
 
 TABLE: dict[str, tuple[str, str]] = {
+    "前一列失敗，未送出": ("前一列失败，未发送", "Not sent: an earlier row failed"),
+    "未送出：{e}": ("未发送：{e}", "Not sent: {e}"),
     "Node {n} 已由另一個 Multi-Drive 視窗送過運轉指令：請先關閉那個視窗（會送 FREE）。": (
         "Node {n} 已由另一个 Multi-Drive 窗口发送过运转指令：请先关闭那个窗口（会发送 FREE）。",
         "Node {n} got a motion command from the other Multi-Drive window: close that window first (it sends FREE).",

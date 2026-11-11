@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from dexmart.errors import ConfigError, SdoAbortError, SdoTimeoutError, TransportError
+from dexmart.errors import ConfigError, SafetyError, SdoAbortError, SdoTimeoutError, TransportError
 from dexmart.frame import Frame
 from dexmart_hmi import worker
 
@@ -2223,3 +2223,85 @@ def test_multidrive_motion_from_both_windows_to_one_drive_is_refused(app, monkey
     full.page.send_commands()
     _until(app, lambda: not full.page._busy and app.motor.multidrive().motion_sent)
     full._close()
+
+
+def _md_two_axes(multi, monkeypatch):
+    import threading
+
+    app = multi
+    monkeypatch.setattr(app, "confirm", lambda *a: True)
+    for n in (6, 7):
+        app.controller.transport.drives[n].ram[(1, 11)] = 2
+        app.controller.nmt_start(n, confirm=True)
+    page = app.md_window.page
+    app.md_window.show()
+    page.count.set("2")
+    page._enable_rows()
+    labels = dict(page.commands)
+    for row, node in zip(page.rows, ("6", "7")):
+        row["node"].set(node)
+        row["cmd"].set(labels["JG"])
+        row["d2"].set("10")
+    page.limit.set("100")
+    gate = threading.Event()  # node 6's echo wait blocks until the test lets it go
+    obj6 = app.controller.motors[6].multidrive()
+    real = obj6.wait_echo
+    monkeypatch.setattr(obj6, "wait_echo", lambda *a: gate.wait(5) and real(*a))
+    return app, page, gate
+
+
+def _jg_sent(drive):
+    return [v for _n, v in drive.rpdo_log if v.get((0x3051, 1)) == 10]
+
+
+def test_multidrive_istop_all_stops_the_rest_of_a_running_send(multi, monkeypatch):
+    app, page, gate = _md_two_axes(multi, monkeypatch)
+    d6, d7 = (app.controller.transport.drives[n] for n in (6, 7))
+    page.send_commands()
+    _until(app, lambda: _jg_sent(d6))
+    page.stop_all()
+    gate.set()
+    _until(app, lambda: not page._busy)
+    assert _jg_sent(d7) == []  # the second JG never went out
+    assert d6.rpdo_log[-1][1][(0x3051, 1)] == 0  # ISTOP
+    assert "已按停止" in page.sent.get("1.0", "end")
+
+
+def test_multidrive_close_during_a_send_frees_what_it_sent(multi, monkeypatch):
+    app, page, gate = _md_two_axes(multi, monkeypatch)
+    d6, d7 = (app.controller.transport.drives[n] for n in (6, 7))
+    page.send_commands()
+    _until(app, lambda: _jg_sent(d6))
+    app.md_window._close()
+    gate.set()
+    _until(app, lambda: not page._busy)
+    assert _jg_sent(d7) == [] and d6.rpdo_log[-1][1][(0x3051, 1)] == 5  # FREE
+
+
+def test_multidrive_refusal_mid_send_reports_the_rows_that_went_out(multi, monkeypatch):
+    errors = []
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda *a, **k: errors.append(a[1]))
+    app, page, gate = _md_two_axes(multi, monkeypatch)
+    gate.set()
+    obj7 = app.controller.motors[7].multidrive()
+
+    def refuse(*a, **k):
+        raise SafetyError("refused by the SDK")
+
+    monkeypatch.setattr(obj7, "jog", refuse)
+    page.send_commands()
+    _until(app, lambda: not page._busy)
+    sent = page.sent.get("1.0", "end")
+    assert "Node 6  JG" in sent and "Node 7  JG" in sent and "refused by the SDK" in errors[-1]
+
+
+def test_multidrive_istop_all_reaches_drives_no_longer_in_the_rows(multi, monkeypatch):
+    app, page, gate = _md_two_axes(multi, monkeypatch)
+    gate.set()
+    d7 = app.controller.transport.drives[7]
+    page.send_commands()
+    _until(app, lambda: not page._busy and _jg_sent(d7))
+    page.count.set("1")
+    page._enable_rows()
+    page.stop_all()
+    assert d7.rpdo_log[-1][1][(0x3051, 1)] == 0

@@ -228,6 +228,7 @@ class MiniMasterWindow(tk.Toplevel):
     def show(self):
         self.deiconify()
         self.lift()
+        theme.keep_content_size(self)
         self._tap_changed()
 
     def _close(self):

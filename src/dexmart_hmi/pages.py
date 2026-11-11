@@ -1245,7 +1245,7 @@ VMAX_DEFAULT, VMAX_MAX = 1000, 10000  # inc/s
 # PJI78 (2026-10-19) and the PJI106 default is 500000. Why 2000 does not ramp: UNKNOWN.
 ACC_DEFAULT, ACC_MAX = 200000, 1000000
 POS_MIN, POS_MAX = -(1 << 31), (1 << 31) - 1  # 6064h and 607Ah are signed 32-bit
-RUN_DEFAULT, RUN_MAX = 3, 10  # s: a PV/CSV/PT/CST set-point is set back to 0 after this (bench 2026-11-11)
+RUN_S = 3  # s: a PV/CSV/PT/CST set-point is set back to 0 after this (user 2026-11-11: fixed, no field)
 TORQUE_DEFAULT, TORQUE_MAX = 100, 1000  # per mille of 6071h; the SDK cap (peak current) applies too
 CSP_PERIOD = 0.01  # s between CSP ramp steps (the bench script's 10 ms SYNC); one step = vmax x 10 ms
 
@@ -1415,12 +1415,12 @@ class Cia402Page(ToolPage):
 
         bar = ttk.Frame(self)
         bar.pack(fill="x")
+        stops = ttk.Frame(bar)
+        stops.pack(side="right")  # packed first: a narrow window cuts the other buttons, never the stops
         ttk.Button(bar, text=T("Prepare"), command=self.do_prepare).pack(side="left")
         self.enable_btn = ttk.Button(bar, text=T("Enable"), style="Accent.TButton", command=self.do_enable)
         self.enable_btn.pack(side="left", padx=6)
         ttk.Button(bar, text=T("Fault reset"), command=self.do_fault_reset).pack(side="left")
-        stops = ttk.Frame(bar)
-        stops.pack(side="right")
         for text, cmd in (
             (T("Halt"), self.do_halt),
             (T("Quick stop"), self.do_quick_stop),
@@ -1553,21 +1553,19 @@ class Cia402Page(ToolPage):
         self.vmax_inc = ttk.Entry(limits, width=10)
         self.acc_inc = ttk.Entry(limits, width=10)
         self.torque_pm = ttk.Entry(limits, width=10)
-        self.run_s = ttk.Entry(limits, width=10)
         for r, (label, entry, default) in enumerate(
             (
                 (T("安全窗口 ±N (inc)"), self.window_inc, WINDOW_DEFAULT),
                 (T("速度上限 vmax (inc/s)"), self.vmax_inc, VMAX_DEFAULT),
                 (T("加減速 (inc/s²)"), self.acc_inc, ACC_DEFAULT),
                 (T("力矩上限 (‰)"), self.torque_pm, TORQUE_DEFAULT),
-                (T("持續秒數（PV／CSV／PT／CST）"), self.run_s, RUN_DEFAULT),
             )
         ):
             ttk.Label(limits, text=label, width=22).grid(row=r, column=0, sticky="w", pady=2)
             entry.insert(0, str(default))
             entry.grid(row=r, column=1, sticky="w", padx=8)
         self.center_text = ttk.Label(limits, text="", style="Muted.TLabel")
-        self.center_text.grid(row=5, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        self.center_text.grid(row=4, column=0, columnspan=2, sticky="w", pady=(6, 0))
         ttk.Label(
             parent,
             text=T(
@@ -1595,6 +1593,8 @@ class Cia402Page(ToolPage):
         self.mode_title.configure(text=f"{T(title)}　6060h = {number}")
         self.mode_badge.configure(text=T("僅模擬測試，未實機驗收") if is_open else T("尚未開放"))
         self.enable_btn.state(["!disabled"] if is_open else ["disabled"])
+        if self.visible:  # another panel may need more room
+            theme.keep_content_size(self.winfo_toplevel())
 
     def shown(self) -> bool:
         return self.visible
@@ -1937,12 +1937,8 @@ class Cia402Page(ToolPage):
         except ValueError as exc:
             return self._warn(str(exc))
         unit = "‰" if torque else " inc/s"
-        run = None
+        run = RUN_S if value else None
         if value:
-            try:
-                run = _int_in(self.run_s.get(), 1, RUN_MAX, T("持續秒數（PV／CSV／PT／CST）"))
-            except ValueError as exc:
-                return self._warn(str(exc))
             if not self.app.confirm(
                 T("CiA402"),
                 T(
@@ -2317,6 +2313,7 @@ class ToolWindow(tk.Toplevel):
             self._size = None
         self.deiconify()
         self.lift()
+        theme.keep_content_size(self)
 
     def _close(self):
         self.withdraw()

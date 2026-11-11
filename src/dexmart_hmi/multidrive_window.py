@@ -457,6 +457,7 @@ class MultiDriveWindow(tk.Toplevel):
     def show(self):
         self.deiconify()
         self.lift()
+        theme.keep_content_size(self)
 
     def _close(self):
         try:

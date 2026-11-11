@@ -229,9 +229,8 @@ class Motor:
             isinstance(self.model.peak_torque_nm, (int, float))
             and 0 < self.model.peak_torque_nm < float("inf")
         ):
-            raise SafetyError(  # a custom motor without its figures (models.custom_model)
-                f"node {self.node}: model {self.model.name} has no peak torque; enter the motor's peak torque and "
-                "currents before control"
+            raise SafetyError(  # no tau cap: never control
+                f"node {self.node}: model {self.model.name} has no peak torque; control is refused"
             )
         ident = self.identity
         named = model_for_device(ident.device_name)

@@ -725,7 +725,7 @@ def test_settings_dialogs_refuse_a_bad_sdo_timeout(app, monkeypatch, value):
     AdvancedDialog._ok(SimpleNamespace(app=app, sdo=Var(value), destroy=lambda: None))
     assert app.settings["sdo_timeout"] == before and errors
     s = {**app.settings, "sdo_timeout": value}
-    dialog = SimpleNamespace(vars={k: Var(str(v)) for k, v in s.items()}, result=None, custom={})
+    dialog = SimpleNamespace(vars={k: Var(str(v)) for k, v in s.items()}, result=None)
     dialog.destroy = lambda: None
     ConnectDialog._ok(dialog)
     assert dialog.result is None and len(errors) == 2
@@ -1941,88 +1941,6 @@ def test_connecting_from_another_offline_file_says_which_file_is_used(app):
     assert other in app.status_label.cget("text") and "OMS2MD1 V0100" in app.status_label.cget("text")
 
 
-def test_custom_motor_model_per_node():
-    from dexmart_hmi.app import CUSTOM, model_for_node
-
-    s = {
-        "model": CUSTOM,
-        "custom_motors": {"6": {"peak_torque_nm": 9, "rated_current_a": 3, "peak_current_a": 12}},
-    }
-    assert model_for_node(s, 6).peak_torque_nm == 9.0 and model_for_node(s, 6).peak_current_a == 12.0
-    assert model_for_node(s, 7).peak_torque_nm == 0.0  # no figures: read-only
-    s["custom_motors"]["7"] = {"peak_torque_nm": "x"}  # hand-edited settings.json
-    assert model_for_node(s, 7).peak_torque_nm == 0.0
-    assert model_for_node({"model": "PJI78"}, 6).name == "PJI78"
-
-
-def test_custom_motor_settings_survive_a_restart():
-    from dexmart_hmi.__main__ import merge_settings
-
-    figures = {"6": {"peak_torque_nm": 9, "rated_current_a": 3, "peak_current_a": 12}}
-    saved = {"connection": {"model": "custom", "custom_motors": figures}}
-    merged = merge_settings({"model": "PJI106", "custom_motors": {}}, saved, {})
-    assert merged == {"model": "custom", "custom_motors": figures}
-    assert merge_settings({"custom_motors": {}}, {"connection": {"custom_motors": "x"}}, {}) == {
-        "custom_motors": {}
-    }
-
-
-def test_custom_motor_dialog_checks_the_figures(app, monkeypatch):
-    from dexmart_hmi import app as hmi_app
-
-    errors = []
-    monkeypatch.setattr("tkinter.messagebox.showerror", lambda *a, **k: errors.append(a))
-    dialog = hmi_app.CustomMotorDialog(app, [6, 7], {"9": {"peak_torque_nm": 1}})
-    dialog.vars[6]["peak_torque_nm"].set("9")
-    dialog._ok()  # the currents are missing
-    assert dialog.result is None and errors and "Node 6" in errors[0][1]
-    dialog.vars[6]["rated_current_a"].set("3")
-    dialog.vars[6]["peak_current_a"].set("12")
-    dialog._ok()  # node 7 left empty stays read-only; node 9 (not listed now) keeps its figures
-    assert dialog.result == {
-        "6": {"peak_torque_nm": 9.0, "rated_current_a": 3.0, "peak_current_a": 12.0},
-        "9": {"peak_torque_nm": 1},
-    }
-
-
-def test_connect_dialog_model_box_keeps_the_custom_key(app):
-    from dexmart_hmi import app as hmi_app
-
-    dialog = hmi_app.ConnectDialog(app, {**app.settings, "model": "custom", "custom_motors": {}})
-    try:
-        assert dialog.model_shown.get() == "自訂馬達"
-        box = next(
-            w
-            for w in _all_widgets(dialog)
-            if w.winfo_class() == "TCombobox" and "自訂馬達" in w.cget("values")
-        )
-        box.current(0)
-        box.event_generate("<<ComboboxSelected>>")
-        assert dialog.vars["model"].get() == hmi_app.model_names()[0]
-    finally:
-        dialog.destroy()
-
-
-def test_copy_between_custom_motors_compares_only_the_firmware():
-    from types import SimpleNamespace
-
-    from dexmart.models import ModelSpec, custom_model, get_model
-    from dexmart_hmi.copy_params import mismatch
-
-    def motor(model, fw="OMS2MD1V101b"):
-        return SimpleNamespace(model=model, identity=SimpleNamespace(firmware_version=fw))
-
-    unconfirmed = lambda m: False  # noqa: E731  (custom motors never come from 1008h)
-    a, b = custom_model("自訂馬達", 9, 3, 12), custom_model("自訂馬達", 2, 1, 3)
-    empty = ModelSpec(name="自訂馬達（未填數值）", peak_torque_nm=0.0, source=a.source)
-    assert (
-        mismatch(motor(a), motor(b), unconfirmed) == ""
-        and mismatch(motor(a), motor(empty), unconfirmed) == ""
-    )
-    assert mismatch(motor(a), motor(b, "OMS2MD1V100b"), unconfirmed) == "韌體不同"
-    assert mismatch(motor(get_model("PJI106")), motor(a), unconfirmed) == "型號未確認、型號不同"
-
-
 def test_multidrive_rows_follow_the_a_hmi_notes():
     from dexmart_hmi.multidrive_window import parse_row, position_value
 
@@ -2354,17 +2272,16 @@ def test_cia402_enable_ignores_blank_fields_the_mode_does_not_use(cia):
     assert "力矩上限" in cia.warnings[-1]
 
 
-def test_cia402_velocity_goes_back_to_zero_after_the_run_time(cia):
+def test_cia402_velocity_goes_back_to_zero_after_the_run_time(cia, monkeypatch):
+    from dexmart_hmi import pages
+
+    monkeypatch.setattr(pages, "RUN_S", 1)  # 3 s on the bench
     app = cia.app
     drive = _ready(cia)
     page = _page(app)
     page.pick_mode("pv")
     _enable(cia)
-    _set(page.run_s, "11")
     _set(page.inputs["pv"], "300")
-    page.do_setpoint()
-    assert "10" in cia.warnings[-1] and drive.od[(0x606C, 0)] == 0
-    _set(page.run_s, "1")
     page.do_setpoint()
     assert "1 秒後自動歸零" in cia.asked[-1]
     _until(app, lambda: drive.od[(0x606C, 0)] == 300)

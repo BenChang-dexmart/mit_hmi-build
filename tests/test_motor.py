@@ -864,29 +864,3 @@ def test_write_many_stop_leaves_the_remaining_rows_not_run(bench):
 
     results = motor.write_many({"01-04": 4000, "01-05": 1}, "ram", stop=stop)
     assert [r.status for r in results] == ["written", "not_run"] and drive.ram[(1, 4)] == 4000
-
-
-def test_custom_model_needs_all_three_figures():
-    from dexmart.models import custom_model
-
-    spec = custom_model("mine", 9, 3.5, 12)
-    assert (spec.peak_torque_nm, spec.rated_current_a, spec.peak_current_a) == (9.0, 3.5, 12.0)
-    for bad in [(0, 3.5, 12), (9, float("nan"), 12), (9, 3.5, float("inf")), (9, 3.5, -1), (9, True, 12)]:
-        with pytest.raises(ConfigError):
-            custom_model("mine", *bad)
-    with pytest.raises(ConfigError, match="below rated"):
-        custom_model("mine", 9, 12, 3.5)
-
-
-def test_custom_motor_caps_tau_and_without_figures_is_read_only(bench):
-    from dexmart.models import ModelSpec, custom_model
-
-    _, drive, _, session = bench
-    drive.strings[0x1008] = "customer board"
-    motor = Motor(session, 6, custom_model("mine", 2.0, 1.0, 3.0), load_params())
-    motor.prepare()
-    with pytest.raises(SafetyError, match="mine peak torque 2.0"):
-        motor.send_mit(0.0, 0.0, 0.0, 0.0, 2.5)
-    empty = Motor(session, 7, ModelSpec(name="mine (empty)", peak_torque_nm=0.0), load_params())
-    with pytest.raises(SafetyError, match="no peak torque"):
-        empty._require_control()

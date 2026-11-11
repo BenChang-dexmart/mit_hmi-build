@@ -159,6 +159,17 @@ def modal(win, master):
     win.focus_set()
 
 
+def keep_content_size(win) -> None:
+    """The window can grow but not shrink below its content (capped at the screen), so widgets never overlap
+    or get cut off; a window smaller than that is enlarged."""
+    win.update_idletasks()
+    w = min(win.winfo_reqwidth(), win.winfo_screenwidth())
+    h = min(win.winfo_reqheight(), win.winfo_screenheight() - 60)
+    win.minsize(w, h)
+    if win.winfo_ismapped() and (win.winfo_width() < w or win.winfo_height() < h):
+        win.geometry(f"{max(win.winfo_width(), w)}x{max(win.winfo_height(), h)}")
+
+
 def center(win, master):
     win.update_idletasks()
     x = master.winfo_rootx() + (master.winfo_width() - win.winfo_reqwidth()) // 2

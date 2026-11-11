@@ -20,7 +20,6 @@ Dexmart 關節模組（PJI106／PJI78／PJI57）的設定與控制工具，分�
 | **CANopen** | CiA 402（PP、PV、PT、CSP、CSV、CST、Homing）、Multi-Drive、PDO、NMT、EMCY、心跳 |
 | **多軸** | 同一條匯流排接多顆，用 `send_mit_many` 一次送出；HMI 有多軸總覽 |
 | **工具** | Multi-Drive、Multi-Drive Lite 視窗（照 A_HMI）；Mini-Master 匯流排監聽（只送 SDO 讀取與停止幀，可存 candump .log）；CiA 402 視窗七種模式 |
-| **客戶馬達** | 型號選「自訂馬達」，每個 Node 填峰值力矩與額定／峰值電流，用我們的驅動板控自己的馬達 |
 | **轉接器** | gs_usb（InnoMaker、candleLight）：Windows 經 WinUSB，Linux 經 SocketCAN |
 
 ## 支援的硬體
@@ -30,7 +29,6 @@ Dexmart 關節模組（PJI106／PJI78／PJI57）的設定與控制工具，分�
 | PJI106 | OMS2 | `01-OMS2C-N015RE` | 完整控制，實機驗證過 |
 | PJI78 | OMS1 | `01-OMS1C-N010RE` | 完整控制，實機驗證過：參數寫入、MIT、CiA 402 |
 | PJI57 | OMJ1 | 尚未登記 | 只能讀寫參數 |
-| 自訂 | DRIVERLIST 內的驅動板 | 任意 | 填了峰值力矩與電流才可控制；新驅動板（OM11、OM21、RMS1 等）未實機連線過 |
 
 控制的條件：同一型號的 `.mdi2` 和 `.ddi2` 都在。device name 對不到型號時（例如測試用的「test」）仍可控制，型號與力矩上限改用連線設定選的型號，確認框會提醒。只有 `.mdi2` 時只能讀寫參數；連 `.mdi2` 都沒有時只能讀取。
 

@@ -1,7 +1,6 @@
 """Model and parameter definitions loaded from dexmart/data/*.json. Add a model by editing JSON only."""
 
 import json
-import math
 from dataclasses import dataclass
 from importlib.resources import files
 
@@ -54,32 +53,6 @@ def get_model(name: str) -> ModelSpec:
     if name not in models:
         raise ConfigError(f"unknown model {name!r}; known: {', '.join(sorted(models))}")
     return models[name]
-
-
-CUSTOM_SOURCE = "custom motor: figures entered by the user"  # ModelSpec.source of every custom motor
-
-
-def custom_model(
-    name: str, peak_torque_nm: float, rated_current_a: float, peak_current_a: float
-) -> ModelSpec:
-    """A customer's own motor on a Dexmart drive board (user 2026-11-11). All three values are required: the peak
-    torque caps MIT tau, the currents cap CiA 402 torque. They are the caller's figures, never checked."""
-    values = {
-        "peak_torque_nm": peak_torque_nm,
-        "rated_current_a": rated_current_a,
-        "peak_current_a": peak_current_a,
-    }
-    for key, value in values.items():
-        if (
-            isinstance(value, bool)
-            or not isinstance(value, (int, float))
-            or not math.isfinite(value)
-            or value <= 0
-        ):
-            raise ConfigError(f"custom motor {key} must be a number > 0, not {value!r}")
-    if peak_current_a < rated_current_a:
-        raise ConfigError(f"custom motor peak current {peak_current_a} A is below rated {rated_current_a} A")
-    return ModelSpec(name=name, **{k: float(v) for k, v in values.items()}, source=CUSTOM_SOURCE)
 
 
 def model_for_device(device_name: str) -> ModelSpec | None:

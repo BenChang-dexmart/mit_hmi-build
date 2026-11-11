@@ -343,8 +343,11 @@ def _localize(params: dict, groups: dict, data: dict, found: FileSet) -> None:
     other = parse_mdi2(text)[1]
     for pid, p in params.items():
         o = other.get(pid)
-        if o is not None and not p.reserved:  # reserved keeps its base text: the flag is read from it
-            params[pid] = replace(p, name=o.name, description=o.description)
+        if o is None:
+            continue
+        q = replace(p, name=o.name, description=o.description)
+        if q.reserved == p.reserved:  # the flag is read from the text: a translation must not flip it
+            params[pid] = q
     groups.update(parse_group_titles(text))
     if found.ddi2 is None or found.text_ddi2 is None:
         return

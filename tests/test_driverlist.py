@@ -298,3 +298,27 @@ def test_new_files_with_max_5_still_offer_mit(model, version):
     entry = build_catalog(d, load_params())["01-11"]
     assert d.params["01-11"].max == 5 and 6 in entry.enum and entry.check_raw(6) == 6
     assert entry.description.count("MIT_Mode") == 1
+
+
+def test_language_never_changes_a_catalog_number():
+    """Reviewer 2026-11-11: I04VDU1 V0503 02-21..23 are plain rows in CH but "Reserved" in EN."""
+    from dexmart import driverlist
+    from dexmart.catalog import build_catalog
+    from dexmart.models import load_params
+
+    overlay = load_params()
+
+    def numbers():
+        out = {}
+        for key, found in scan_files().files.items():
+            d = driverlist._load(found)
+            for pid, e in build_catalog(d, overlay).items():
+                out[key, pid] = (e.raw_min, e.raw_max, e.default, e.check_drive_range, e.enum, e.eep_modbus)
+            for g, items in d.monitor.items():
+                out[key, g] = [(i.key, i.modbus, i.signed) for i in items]
+        return out
+
+    ch = numbers()
+    for code in ("EN", "CHS"):
+        driverlist.set_language(code)
+        assert numbers() == ch, code

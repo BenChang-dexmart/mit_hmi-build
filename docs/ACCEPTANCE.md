@@ -60,6 +60,11 @@ SDK 的 MIT 看門狗預設 0.1 秒（2026-10-05 加入）：手動逐行執行 
 20. （選做，01-11 = 5）`cia402-velocity`：確認狀態機轉換、PV 實際速度、Disable voltage；記錄 Factor group 的預設值。
 21. （1.3.0，驅動名稱放行）1008h 不在任何型號清單的馬達（例如「test」）：HMI 連線設定選對型號，確認狀態列標「型號取自連線設定」、MIT Enable 確認框寫出型號與峰值力矩；Enable、小幅移動、Disable。UNKNOWN：實機上名稱對不到時的行為只有 mock 測過。
 22. （Homing 33／34）`cia402-homing --method 33`、`--method 34`（01-11 = 5，空載）：確認 homing attained、轉動不超過約一圈、6064h 歸原後的值；UNKNOWN：PJI 的編碼器 Z 相位置與 33／34 實際方向。
+23. （1.5.0，HMI，空載）CiA 402 視窗（01-11 = 5）：PV、CSV 各送一次小速度再歸零；Homing method 37；CSP 在安全窗口內移動 +200 inc；PT、CST 送小力矩（例如 50‰）0.5 s 再歸零。每個模式之後按 Disable Voltage。記錄 6064h、6041h 與是否轉動。通過後才拿掉該模式的「僅模擬測試，未實機驗收」。UNKNOWN：6071h 換算基準；CSP 不送 SYNC 時是否跟 607Ah。
+24. （1.5.0，HMI，01-11 ∈ {0, 2}）工具 → Multi-Drive、Multi-Drive Lite：單軸與兩軸各一次 SVON、JG（填速度上限）、ISTOP、FREE；關閉視窗確認送 FREE；兩個視窗都開時，確認另一個視窗被拒絕。
+25. （1.5.0，HMI）工具 → Mini-Master：監聽時操作其他頁面，確認收發幀都列出；送 `60X#4018100100000000`（1018h:01，X = node）看回覆；存檔後用 `canplayer -I 檔案 vcan0=can0` 或 `cat` 確認格式。
+26. （1.5.0，HMI）自訂馬達：連線設定型號選「自訂馬達」，填峰值力矩與電流；確認 MIT Enable 確認框寫出自訂數值、tau 上限等於填的峰值力矩；沒填的 Node 不能控制。
+27. （1.5.0，有新驅動板時）新 DRIVERLIST 的驅動板（OMS1 V0102、OMS2 V0101、OMJ1 V0101、OM11、OM21、RMS1 或其他系列）：連線、讀參數、Monitor 各分區、英文介面的參數名稱；有 MIT 的韌體確認 01-11 可設 6。
 
 ### B 部分實機結果（2026-10-05，PJI106，node 6，操作員執行）
 

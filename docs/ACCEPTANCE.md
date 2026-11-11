@@ -254,6 +254,7 @@ SDK 的 MIT 看門狗預設 0.1 秒（2026-10-05 加入）：手動逐行執行 
 - 步驟 23 Homing（PJI106 node 3，method 37，vmax 1000，17:56）：通過。Enable 後 6041h = 0737h；開始 Homing 後 0.3 s 內 6041h = 1737h（bit 12 attained、bit 10 target reached、bit 13 = 0），6064h 由 255788 變 0（以目前位置為原點），馬達不轉。之後 Disable Voltage 正常。
 - 步驟 23 CSP（PJI106 node 3，N 20000，vmax 10000，17:58）：通過。HMI 每 10 ms 送 607Ah（每步 100 inc）加 SYNC，0 → 20000 共 2.63 s（200 步，實際每步約 13 ms）；之後 6064h 停在 19999~20003，6041h 一直 1737h。Disable Voltage 後停在 19999。第一次 Enable 誤用 vmax 1000，Disable 後改 10000 重新 Enable。
 - 步驟 23 PT（PJI106 node 3，力矩上限 100‰，17:59）：未通過，馬達不轉。HMI 送出與 3 s 自動歸零都正常（6071h 寫入沒有 abort）。20‰：6064h 19999 → 20074（+75 inc）後停住；50‰：20074 → 20071（−3 inc）。6041h 一直 0737h。與 2026-10-06 SDK 實機結果相同（只動 30～90 inc 就停）。PT 是否真的出力、6071h 換算、是否另有力矩模式速度限制參數：UNKNOWN，要問原廠。PT 維持「未實機驗收」。
+- 步驟 23 CST（PJI106 node 3，力矩上限 100‰，18:02）：未通過，完全不動。50‰ 送出（沒有 abort），3 s 後自動歸零；6064h 一直 20074，6041h 一直 1737h。HMI 沒送 SYNC（CSV 不送 SYNC 也會動）；CST 是否需要 SYNC、是否真的出力：UNKNOWN，與 PT 一起問原廠。CST 維持「未實機驗收」。
 
 ## 已知限制（1.0.0）
 

@@ -1245,6 +1245,7 @@ VMAX_DEFAULT, VMAX_MAX = 1000, 10000  # inc/s
 # PJI78 (2026-10-19) and the PJI106 default is 500000. Why 2000 does not ramp: UNKNOWN.
 ACC_DEFAULT, ACC_MAX = 200000, 1000000
 POS_MIN, POS_MAX = -(1 << 31), (1 << 31) - 1  # 6064h and 607Ah are signed 32-bit
+RUN_DEFAULT, RUN_MAX = 3, 10  # s: a PV/CSV/PT/CST set-point is set back to 0 after this (bench 2026-11-11)
 TORQUE_DEFAULT, TORQUE_MAX = 100, 1000  # per mille of 6071h; the SDK cap (peak current) applies too
 CSP_PERIOD = 0.01  # s between CSP ramp steps (the bench script's 10 ms SYNC); one step = vmax x 10 ms
 
@@ -1403,6 +1404,7 @@ class Cia402Page(ToolPage):
         self._backoff = 0
         self._stop_error = None  # (what, exc) from a stop thread; _tick shows it on the Tk thread
         self._pos = None  # last position shown (None: dashes); the offset estimate is computed from it
+        self._auto = None  # Tk after id of the pending auto zero
         self.torque_cap: int | None = None  # |6071h| allowed in this window, set by a PT/CST Enable
         self.inputs: dict[str, ttk.Entry] = {}  # the set-point entry of each mode panel but PP (self.target)
         # ttk.Entry and ttk.Label widgets only: this page holds no tk.StringVar (read on the worker would be unsafe)
@@ -1551,19 +1553,21 @@ class Cia402Page(ToolPage):
         self.vmax_inc = ttk.Entry(limits, width=10)
         self.acc_inc = ttk.Entry(limits, width=10)
         self.torque_pm = ttk.Entry(limits, width=10)
+        self.run_s = ttk.Entry(limits, width=10)
         for r, (label, entry, default) in enumerate(
             (
                 (T("安全窗口 ±N (inc)"), self.window_inc, WINDOW_DEFAULT),
                 (T("速度上限 vmax (inc/s)"), self.vmax_inc, VMAX_DEFAULT),
                 (T("加減速 (inc/s²)"), self.acc_inc, ACC_DEFAULT),
                 (T("力矩上限 (‰)"), self.torque_pm, TORQUE_DEFAULT),
+                (T("持續秒數（PV／CSV／PT／CST）"), self.run_s, RUN_DEFAULT),
             )
         ):
             ttk.Label(limits, text=label, width=22).grid(row=r, column=0, sticky="w", pady=2)
             entry.insert(0, str(default))
             entry.grid(row=r, column=1, sticky="w", padx=8)
         self.center_text = ttk.Label(limits, text="", style="Muted.TLabel")
-        self.center_text.grid(row=4, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        self.center_text.grid(row=5, column=0, columnspan=2, sticky="w", pady=(6, 0))
         ttk.Label(
             parent,
             text=T(
@@ -1610,6 +1614,7 @@ class Cia402Page(ToolPage):
         if self._job is not None:
             self.after_cancel(self._job)
             self._job = None
+        self._cancel_auto_zero()
         super().on_disconnected()
         self.center = None
         self._set_center_text()
@@ -1711,6 +1716,7 @@ class Cia402Page(ToolPage):
             self.center_text.configure(text=T("安全窗口中心 {c} inc（Enable 時記錄）", c=self.center))
 
     def _warn(self, text: str) -> None:
+        log.info("cia402 warning", text=text)  # a box hidden behind another window still leaves a trace
         messagebox.showwarning(T("CiA402"), text, parent=self)
 
     def _error(self, title: str, exc: BaseException) -> None:
@@ -1863,7 +1869,7 @@ class Cia402Page(ToolPage):
             parts.append(T("沒有加減速（驅動器直接跟目標）"))
         return "；".join(parts)
 
-    def _submit(self, m, event: str, detail: str, title: str, fn, ok_text: str) -> None:
+    def _submit(self, m, event: str, detail: str, title: str, fn, ok_text: str, then=None) -> None:
         """Worker job for a set-point: refused if a stop landed since the click; fn gets a stopped() check."""
         gen = self.app.stop_gen
         self._busy = True
@@ -1881,15 +1887,34 @@ class Cia402Page(ToolPage):
                 self._error(title, result)
             else:
                 self.app.note(ok_text, theme.OK)
+                if then is not None:
+                    then()
 
         self.app.worker.submit(self._logged(event, m, detail, job), done, done)
 
-    def _enabled_motor(self):
-        """The motor when a set-point may be sent now; None after showing why not."""
+    def _cancel_auto_zero(self) -> None:
+        if self._auto is not None:
+            self.after_cancel(self._auto)
+            self._auto = None
+
+    def _auto_zero(self, gen: int) -> None:
+        """The run time is over: set the target back to 0, unless a stop or Disable Voltage already ended it."""
+        self._auto = None
+        m = self.motor
+        if m is None or self.app.stop_gen != gen or not m.cia402().enabled:
+            return
+        if self._busy:  # a set-point or poll is on its way: try again shortly
+            self._auto = self.after(100, lambda: self._auto_zero(gen))
+            return
+        self.do_setpoint(zero=True)
+
+    def _enabled_motor(self, *, zero: bool = False):
+        """The motor when a set-point may be sent now; None after showing why not. A zero is never held back by
+        a set-point still on its way: it is queued behind it."""
         m = self.app.require_motor()
         if m is None:
             return None
-        if self._busy:
+        if self._busy and not zero:
             return self._warn(T("上一個 CiA402 指令還沒完成，請稍候。"))
         if not m.cia402().enabled:
             return self._warn(T("請先 Enable"))
@@ -1898,7 +1923,7 @@ class Cia402Page(ToolPage):
     def do_setpoint(self, zero: bool = False):
         """PV/CSV 60FFh or PT/CST 6071h, within the caps applied at Enable. Zero is sent without asking."""
         key = self.mode_key
-        m = self._enabled_motor()
+        m = self._enabled_motor(zero=zero)
         if m is None:
             return
         c = m.cia402()
@@ -1912,11 +1937,31 @@ class Cia402Page(ToolPage):
         except ValueError as exc:
             return self._warn(str(exc))
         unit = "‰" if torque else " inc/s"
-        if value and not self.app.confirm(
-            T("CiA402"), T("送出{name} = {v}{u}？\n請確認軸周圍淨空。", name=name, v=value, u=unit)
-        ):
-            return
+        run = None
+        if value:
+            try:
+                run = _int_in(self.run_s.get(), 1, RUN_MAX, T("持續秒數（PV／CSV／PT／CST）"))
+            except ValueError as exc:
+                return self._warn(str(exc))
+            if not self.app.confirm(
+                T("CiA402"),
+                T(
+                    "送出{name} = {v}{u}，{s} 秒後自動歸零？\n請確認軸周圍淨空。",
+                    name=name,
+                    v=value,
+                    u=unit,
+                    s=run,
+                ),
+            ):
+                return
+        self._cancel_auto_zero()
         send = c.set_torque if torque else c.set_velocity
+        gen = self.app.stop_gen
+
+        def schedule():
+            if run is not None:
+                self._auto = self.after(run * 1000, lambda: self._auto_zero(gen))
+
         self._submit(
             m,
             "torque" if torque else "velocity",
@@ -1924,6 +1969,7 @@ class Cia402Page(ToolPage):
             T("CiA402"),
             lambda _stopped: send(value, confirm=True),
             T("已送出{name} = {v}{u}", name=name, v=value, u=unit),
+            schedule,
         )
 
     def do_homing(self):
@@ -2081,6 +2127,7 @@ class Cia402Page(ToolPage):
         if m is None:
             return
         clicked = datetime.now()
+        self._cancel_auto_zero()
         self.app.stop_gen += 1
         c = m.cia402()
 

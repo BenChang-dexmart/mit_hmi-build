@@ -2352,3 +2352,37 @@ def test_cia402_enable_ignores_blank_fields_the_mode_does_not_use(cia):
     page.pick_mode("pt")
     page.do_enable()
     assert "力矩上限" in cia.warnings[-1]
+
+
+def test_cia402_velocity_goes_back_to_zero_after_the_run_time(cia):
+    app = cia.app
+    drive = _ready(cia)
+    page = _page(app)
+    page.pick_mode("pv")
+    _enable(cia)
+    _set(page.run_s, "11")
+    _set(page.inputs["pv"], "300")
+    page.do_setpoint()
+    assert "10" in cia.warnings[-1] and drive.od[(0x606C, 0)] == 0
+    _set(page.run_s, "1")
+    page.do_setpoint()
+    assert "1 秒後自動歸零" in cia.asked[-1]
+    _until(app, lambda: drive.od[(0x606C, 0)] == 300)
+    _until(app, lambda: drive.od[(0x606C, 0)] == 0 and page._auto is None and not page._busy, timeout=3)
+    page.do_setpoint()  # a stop cancels the pending auto zero
+    _until(app, lambda: page._auto is not None)
+    page.do_halt()
+    assert page._auto is None
+
+
+def test_cia402_zero_is_sent_even_while_a_set_point_is_on_its_way(cia):
+    app = cia.app
+    drive = _ready(cia)
+    page = _page(app)
+    page.pick_mode("pv")
+    _enable(cia)
+    _set(page.inputs["pv"], "300")
+    page.do_setpoint()
+    page.do_setpoint(zero=True)  # clicked before the first job finished
+    _until(app, lambda: not page._busy and drive.od[(0x606C, 0)] == 0)
+    assert not any("還沒完成" in w for w in cia.warnings)

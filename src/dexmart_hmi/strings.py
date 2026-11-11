@@ -2,6 +2,11 @@
 every T("...") in the HMI has a row here."""
 
 TABLE: dict[str, tuple[str, str]] = {
+    "持續秒數（PV／CSV／PT／CST）": ("持续秒数（PV／CSV／PT／CST）", "Run time, s (PV/CSV/PT/CST)"),
+    "送出{name} = {v}{u}，{s} 秒後自動歸零？\n請確認軸周圍淨空。": (
+        "发送{name} = {v}{u}，{s} 秒后自动归零？\n请确认轴周围净空。",
+        "Send {name} = {v}{u} and set it back to 0 after {s} s?\nMake sure the axis is clear.",
+    ),
     "視窗開著並勾選「監聽」時才記錄；關閉視窗就停止記錄。": (
         "窗口开着并勾选「监听」时才记录；关闭窗口就停止记录。",
         "Frames are recorded only while this window is open and Listen is on; closing the window stops recording.",

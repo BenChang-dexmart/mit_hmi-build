@@ -2,6 +2,7 @@
 
 ## 未發布
 
+- CiA 402 PV／CSV／PT／CST：新欄位「持續秒數」（預設 3 秒，1～10），送出速度或力矩後時間到自動歸零；按停止或 Disable Voltage 會取消。「歸零」在前一個指令還沒完成時也會送出（排在它後面），不再只跳提示。CiA 402 視窗的提示訊息也寫入日誌。
 - CiA 402 視窗的加減速預設由 2000 改為 200000 inc/s²（上限由 20000 改為 1000000）：實機上 2000 讓 PV 的速度命令（606Bh）一直是 0，馬達不轉（PJI106、PJI78，2026-11-11）。Enable 只檢查所選模式用得到的欄位（之前力矩上限空著會擋住 PV）。Mini-Master 說明加上「視窗開著並勾選監聽時才記錄」。
 - CiA 402 視窗開放其他模式：PV、PT、Homing、CSP、CSV、CST（之前只有 PP）。Enable 依所選模式設定（PV 加減速、Homing 速度、PT／CST 先確認有力矩上限）；PV／CSV 送目標速度（不超過 vmax），PT／CST 送目標力矩（新欄位「力矩上限」，預設 100‰，也不超過型號峰值電流），Homing 送 method（預設 37），CSP 在安全窗口內以每 10 ms 一步、每步送 SYNC 的斜坡移動。只在 mock 測過；PT／CST 的 6071h 換算基準仍未知。SDK：`Cia402.set_velocity` 也接受 CSV、`set_torque` 也接受 CST；新增 `set_position`（CSP，單步不超過速度上限 × 10 ms）。
 - 工具 → Mini-Master（CAN 版的迷你上控）：顯示匯流排上收到與送出的每一幀；用 cansend 格式輸入（例如 `603#4000100000000000`）。只會送出不會讓馬達運轉的幀：SDO 讀取請求（600h＋Node，第一個位元組 40h）、送給已連線 Node 的 MIT FD、已準備的 Multi-Drive／Lite FREE 與 ISTOP，其他一律拒送並說明原因。這些都經由 SDK 的同一個呼叫送出（SDO 讀取排在 SDK 的 SDO 之間；讀到 segmented 物件時會送 client abort 結束傳輸）。可存成 candump -l 格式的 .log，匯出診斷包時也會附上 `candump.log`。SDK：`Session.tap`（每個收到與送出的幀）。

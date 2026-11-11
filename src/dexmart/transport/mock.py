@@ -370,6 +370,9 @@ class MockDrive:
         if self._take("sdo_abort"):
             return [self._reply(self._abort(index, sub, 0x08000000))]
         ccs = req[0] >> 5
+        if ccs == 4:  # client abort: ends the transfer, unconfirmed (CiA 301 abort SDO transfer)
+            self._upload = None
+            return []
         if ccs == 2:
             data = self._upload_initiate(index, sub)
         elif ccs == 3:

@@ -286,3 +286,15 @@ def test_motor_reloads_texts_after_a_language_change():
         assert motor.catalog["01-11"].name == "M1: Control Mode" and motor.catalog["01-11"].raw_max == ch_max
     finally:
         session.close()
+
+
+@pytest.mark.parametrize("model, version", [("OMS2", 101), ("OMJ1", 101), ("OM21", 101), ("RMS1", 101)])
+def test_new_files_with_max_5_still_offer_mit(model, version):
+    """The 2026-11-11 files list 6 = MIT_Mode in 01-11 but give Max 5 (user 2026-11-11: let 6 through)."""
+    from dexmart.catalog import build_catalog
+    from dexmart.models import load_params
+
+    d = load_driver_file(model, "MD1", version)
+    entry = build_catalog(d, load_params())["01-11"]
+    assert d.params["01-11"].max == 5 and 6 in entry.enum and entry.check_raw(6) == 6
+    assert entry.description.count("MIT_Mode") == 1

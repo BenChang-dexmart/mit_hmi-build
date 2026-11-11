@@ -66,7 +66,22 @@ class Entry:
 # Files for MIT firmware (spec A §4). OMS2/OMJ1 V0100 predate MIT in their text, so their reserved MIT rows
 # take the overlay range and 01-11 takes the MIT enum. Other reserved rows take the drive's own Max/Min. OMS1 V0101 is already MIT. OMS1 V0100 is pre-MIT:
 # no MIT overrides there.
-MIT_FILES = frozenset({("OMS2", "MD1", 100), ("OMJ1", "MD1", 100), ("OMS1", "MD1", 101)})
+# The 2026-11-11 files list "6 = MIT_Mode" in the 01-11 text, yet OMS2 V0101, OMJ1 V0101, OM21 V0101 and RMS1
+# V0101 give Max 5 (a file error, docs/ACCEPTANCE.md); the MIT enum lets 6 through, as for the older files (the
+# drive aborts values outside its own Max/Min).
+MIT_FILES = frozenset(
+    {
+        ("OMS2", "MD1", 100),
+        ("OMJ1", "MD1", 100),
+        ("OMS1", "MD1", 101),
+        ("OMS1", "MD1", 102),
+        ("OMS2", "MD1", 101),
+        ("OMJ1", "MD1", 101),
+        ("OM11", "MD1", 102),
+        ("OM21", "MD1", 101),
+        ("RMS1", "MD1", 101),
+    }
+)
 
 # Shown after the file's own text on MIT firmware: the files predate MIT (spec 2026-10-07 multi-motor).
 MIT_NOTES = {
@@ -94,7 +109,7 @@ def build_catalog(driver: DriverFile, overlay: dict[str, ParamSpec]) -> dict[str
             raw_min, raw_max = 0, 0xFFFF
             note = f"{driver.model} V{driver.version:04d} file marks {pid} reserved; the drive's own Max/Min apply"
             check_drive_range = True
-        if mit_file and pid in MIT_NOTES:
+        if mit_file and pid in MIT_NOTES and not (pid == "01-11" and "MIT" in description):
             description += MIT_NOTES[pid]
         catalog[pid] = Entry(
             id=pid,

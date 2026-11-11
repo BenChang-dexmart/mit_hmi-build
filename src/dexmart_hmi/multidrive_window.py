@@ -174,7 +174,7 @@ class MultiDrivePage(ttk.Frame):
         for c, text in enumerate(heads):
             ttk.Label(step2, text=text).grid(row=0, column=c, sticky="w", padx=3)
         self.rows = []
-        labels = [label for _n, label in self.commands]
+        labels = [T(label) for _n, label in self.commands]
         for r in range(ROWS):
             node = tk.StringVar(value="")
             echo = tk.BooleanVar(value=True)
@@ -253,7 +253,7 @@ class MultiDrivePage(ttk.Frame):
 
     # ---------------------------------------------------------------- commands
     def _command(self, label: str) -> str:
-        return next(name for name, text in self.commands if text == label)
+        return next(name for name, text in self.commands if T(text) == label)
 
     def parsed_rows(self) -> list[Row]:
         out = []

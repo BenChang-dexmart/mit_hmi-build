@@ -1270,7 +1270,13 @@ PROBE_MAX_VEL = (
     100000  # inc/s on 606Ch: 5 motor turns/s, about 33 r/min on the output shaft; above it the hold ends
 )
 PROBE_VLIMIT = 60000  # inc/s written to 60C9h (and its negative to 60C8h) in the velocity-limit variants
+BASIC_JOINT = (
+    -1
+)  # 6060h of v8 §17.12 Basic Joint Control: torque = 6071h + 60B2h + Kp x position error + Ks x
+# velocity error, then the Digital Duty limit (RAM 03-05). The probe needs Kp = Ks = 0 (RAM 07-21/22): torque only.
 PROBE_VARIANTS = (  # (label, mode, SYNC every pass, velocity limits written first)
+    ("bjc", BASIC_JOINT, False, False),
+    ("bjc_sync", BASIC_JOINT, True, False),
     ("cst", cia402.CST, False, False),
     ("cst_sync", cia402.CST, True, False),
     ("pt", cia402.PROFILE_TORQUE, False, False),
@@ -1294,22 +1300,42 @@ def _probe_hold(c, controller, rows, seconds, sync) -> bool:
     return False
 
 
-def _probe_variant(c, controller, sub, mode, torque, sync, vlimit) -> bool:
-    """One PT/CST attempt: (velocity limits,) mode, enable, torque for 1.5 s, zero, disable voltage. True when
-    the drive produced torque: the current followed the target or the shaft moved."""
+def _probe_variant(m, c, controller, sub, mode, torque, sync, vlimit) -> bool:
+    """One attempt: (velocity limits,) mode, enable, torque for 1.5 s, zero, disable voltage. True when the
+    drive produced torque: the current followed the target or the shaft moved."""
+
+    def send(value):  # set_torque() knows PT and CST only; the cap was checked by the step
+        if mode == BASIC_JOINT:
+            c._write(0x6071, 0, value, f"target torque {value}", motion=True)
+        else:
+            c.set_torque(value, confirm=True)
+
     with _cia_disabled_after(c, sub):
         if vlimit:
             c._write(0x60C9, 0, PROBE_VLIMIT, f"high velocity limit {PROBE_VLIMIT}")
             c._write(0x60C8, 0, -PROBE_VLIMIT, f"low velocity limit {-PROBE_VLIMIT}")
-        c.set_mode(mode, confirm=True)
+        if mode == BASIC_JOINT:
+            sub["kp_ks_duty"] = gains = [m.read_raw(pid, "ram") for pid in ("07-21", "07-22", "03-05")]
+            if gains[0] or gains[1]:
+                raise RuntimeError(
+                    f"RAM 07-21/07-22 = {gains[:2]}: the probe sends torque only, both must be 0"
+                )
+            c._write(0x6060, 0, BASIC_JOINT, "modes of operation = -1")
+            sub["mode_display"] = shown = c.mode_display()
+            if shown != BASIC_JOINT:
+                raise RuntimeError(f"6061h = {shown} after 6060h = -1: the drive did not take the mode")
+            for index, value in ((0x6071, 0), (0x60B2, 0), (0x60FF, 0), (0x607A, c.position())):
+                c._write(index, 0, value, f"{index:04X}h = {value} before enable operation")
+        else:
+            c.set_mode(mode, confirm=True)
         c.enable_operation(confirm=True)
         sub["idle"] = []
         _probe_hold(c, controller, sub["idle"], 0.3, sync)
         start = c.position()
-        c.set_torque(torque, confirm=True)
+        send(torque)
         sub["hold"] = rows = []
         sub["above_speed_guard"] = fast = _probe_hold(c, controller, rows, 1.5, sync)
-        c.set_torque(0, confirm=True)
+        send(0)
         if fast:
             c.quick_stop()
         sub["after"] = []
@@ -1334,8 +1360,9 @@ def _probe_variant(c, controller, sub, mode, torque, sync, vlimit) -> bool:
 @step(
     "cia402-torque-probe",
     "E6 (needs RAM 01-11 = 5; the motor MAY SPIN UP, unloaded shaft only): finds what makes PT/CST produce "
-    "torque. Up to 7 attempts of 1.5 s each with --torque per mille (default 300): CST, CST with SYNC, PT, PT "
-    "with SYNC, then the same with 60C9h/60C8h = +/-60000 inc/s. Each samples 6041h 6064h 606Ch 6071h 6074h "
+    "torque. Up to 9 attempts of 1.5 s each with --torque per mille (default 300): Basic Joint Control (6060h "
+    "= -1, v8 17.12, Kp = Ks = 0) without and with SYNC, CST, CST with SYNC, PT, PT with SYNC, then CST/PT "
+    "with 60C9h/60C8h = +/-60000 inc/s. Each samples 6041h 6064h 606Ch 6071h 6074h "
     "6077h 6078h 60CCh, zeroes the torque, disables voltage. Stops at the first attempt that produces torque "
     "(or above 100000 inc/s: quick stop). 60C8h/60C9h are written back at the end.",
 )
@@ -1353,7 +1380,7 @@ def s_cia402_torque_probe(m, log, args):
         for label, mode, sync, vlimit in PROBE_VARIANTS:
             sub = variants[label] = {}
             try:
-                worked = _probe_variant(c, args.controller, sub, mode, torque, sync, vlimit)
+                worked = _probe_variant(m, c, args.controller, sub, mode, torque, sync, vlimit)
             except Exception as exc:  # an abort on 60C9h, a refused mode: record it, try the next variant
                 sub["error"] = f"{type(exc).__name__}: {exc}"
                 worked = False

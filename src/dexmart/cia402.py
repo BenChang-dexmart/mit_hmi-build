@@ -86,6 +86,7 @@ OBJECTS = {
     0x6098: (1, True),
     0x6099: (4, False),
     0x609A: (4, False),
+    0x60B2: (2, True),  # torque offset, added to 6071h (§17.10.7, §17.12)
     # §17.10.7 velocity limits in the torque modes: PJI106 reads 60C8h = 60C9h = 0, 60CAh = 0, 60CCh = 0 while
     # disabled (bench 2026-11-12); whether they act in PT/CST is UNKNOWN
     0x60C8: (4, True),

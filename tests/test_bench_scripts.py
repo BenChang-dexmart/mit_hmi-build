@@ -596,14 +596,12 @@ def test_torque_probe_tries_every_variant_restores_the_limits_and_stops_when_tor
     code, report = _run(tmp_path, monkeypatch, _cia402_mode, "cia402-torque-probe")
     assert code == 0 and report["found"] is None  # the mock produces no torque, as the PJI106 did in PT
     assert list(report["variants"]) == [
-        "cst",
-        "cst_sync",
-        "pt",
-        "pt_sync",
-        "cst_vlimit",
-        "pt_vlimit",
-        "cst_vlimit_sync",
+        *("bjc", "bjc_sync", "cst", "cst_sync", "pt", "pt_sync"),
+        *("cst_vlimit", "pt_vlimit", "cst_vlimit_sync"),
     ]
+    assert report["variants"]["bjc"]["mode_display"] == -1 and report["variants"]["bjc"]["kp_ks_duty"][
+        :2
+    ] == [0, 0]
     assert all(v["state_after"] == "switch_on_disabled" for v in report["variants"].values())
     assert report["variants"]["pt"]["summary"]["target_readback_6071h"] == [300]
     assert report["restore"] == {
@@ -618,4 +616,14 @@ def test_torque_probe_stops_at_the_first_variant_with_current(tmp_path, monkeypa
         drive.od[(0x6078, 0)] = 290  # the drive reports current: the first attempt already counts
 
     code, report = _run(tmp_path, monkeypatch, setup, "cia402-torque-probe")
-    assert code == 0 and report["found"] == "cst" and list(report["variants"]) == ["cst"]
+    assert code == 0 and report["found"] == "bjc" and list(report["variants"]) == ["bjc"]
+
+
+def test_torque_probe_skips_basic_joint_control_when_a_gain_is_set(tmp_path, monkeypatch):
+    def setup(drive):
+        _cia402_mode(drive)
+        drive.ram[(7, 21)] = 5  # Kp: the probe would no longer be torque only
+
+    code, report = _run(tmp_path, monkeypatch, setup, "cia402-torque-probe")
+    assert code == 0 and "07-21" in report["variants"]["bjc"]["error"]
+    assert "hold" not in report["variants"]["bjc"] and "summary" in report["variants"]["cst"]

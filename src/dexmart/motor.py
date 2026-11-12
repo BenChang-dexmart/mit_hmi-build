@@ -39,6 +39,8 @@ log = logging.getLogger(__name__)
 LIMIT_PARAMS = ("07-23", "07-24", "07-25")
 WATCHDOG_DEFAULT = 0.1  # s without send_mit after enable before the SDK sends FD (user decision 2026-10-05)
 NODE_ID_PARAM = "09-19"  # RS485/CAN node id
+# 07-21 / 07-22 (Basic Joint Control Kp / Ks, v8 §17.12) in EEP and RAM
+_JOINT_GAIN_OBJECTS = frozenset((index, sub) for index in (0x3007, 0x3043) for sub in (21, 22))
 MAINTENANCE_INDEX = 0x300A  # CANopen v8 §14.3, write-only, sub 00h
 UNKNOWN = "UNKNOWN"  # identity string the drive did not give (SDO abort or protocol error); Motor.identity
 ALARM_RESET, CLEAR_ALARM_HISTORY, CLEAR_COM_ERROR_HISTORY, CONFIGURE = 0x0000, 0x0022, 0x0026, 0x0027
@@ -354,6 +356,10 @@ class Motor:
         if target == "eep" and not confirm:
             raise SafetyError("EEPROM write needs confirm=True")
         index, sub = ParamId.parse(pid).address(target)
+        if raw and (index, sub) in _JOINT_GAIN_OBJECTS and self._cia402 is not None and self._cia402.enabled:
+            # Basic Joint Control gains act at once: Ks >= 300 oscillated on the PJI106 (bench 2026-11-12), and
+            # Kp pulls the shaft back to the 607Ah recorded at enable. enable_operation() checks them only once.
+            raise SafetyError(f"{pid} (Basic Joint Control gain) is not written while CiA 402 is enabled")
         mask = self._catalog[pid].writable_mask
         # 09-17 selects the dynamic page: never between read_dynamic()'s select and read
         page_lock = self._dynamic_lock if pid == "09-17" else contextlib.nullcontext()

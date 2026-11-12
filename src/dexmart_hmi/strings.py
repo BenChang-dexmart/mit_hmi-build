@@ -14,10 +14,6 @@ TABLE: dict[str, tuple[str, str]] = {
         "发送 CiA402 Enable？\n模式 {mode}（{n}）；{limits}。\n安全窗口中心会记为当前位置。\n请确认轴周围净空。",
         "Send CiA402 Enable?\nMode {mode} ({n}); {limits}.\nThe present position becomes the safety window center.\nMake sure the axis is clear.",
     ),
-    "力矩上限 {t}‰（另受峰值電流限制）": (
-        "力矩上限 {t}‰（另受峰值电流限制）",
-        "torque cap {t}‰ (also limited by the peak current)",
-    ),
     "速度上限 {v} inc/s": ("速度上限 {v} inc/s", "velocity cap {v} inc/s"),
     "加減速 {a} inc/s²": ("加减速 {a} inc/s²", "acceleration {a} inc/s²"),
     "Homing 速度 {s}／{z} inc/s": ("Homing 速度 {s}／{z} inc/s", "homing speeds {s} / {z} inc/s"),
@@ -48,17 +44,9 @@ TABLE: dict[str, tuple[str, str]] = {
         "PP／CSP 只做绝对位置移动；不允许相对移动（60F2h 参考 UNKNOWN）。Enable 时把当前位置记为安全窗口中心，之后只能移到中心 ± N inc 之内。",
         "PP and CSP make absolute moves only; relative moves are not allowed (60F2h reference UNKNOWN). Enable records the present position as the safety window center; moves stay within center ± N inc.",
     ),
-    "N 1～50000（預設 500）；vmax 1～10000 inc/s（預設 1000，PV／CSV 目標速度與 Homing 速度都不能超過）；加減速 1～1000000 inc/s²（預設 200000）；力矩上限 1～1000‰（預設 100，另受峰值電流限制）。超出範圍會拒絕，不會自動截斷。Halt 後驅動器仍是 operation enabled：要先按 Disable Voltage，才能再 Enable。": (
-        "N 1～50000（默认 500）；vmax 1～10000 inc/s（默认 1000，PV／CSV 目标速度与 Homing 速度都不能超过）；加减速 1～1000000 inc/s²（默认 200000）；力矩上限 1～1000‰（默认 100，另受峰值电流限制）。超出范围会拒绝，不会自动截断。Halt 后驱动器仍是 operation enabled：要先按 Disable Voltage，才能再 Enable。",
-        "N 1 to 50000 (default 500); vmax 1 to 10000 inc/s (default 1000; PV/CSV target velocity and homing speeds cannot exceed it); acceleration 1 to 1000000 inc/s² (default 200000); torque cap 1 to 1000‰ (default 100, also limited by the peak current). Values out of range are refused, never clipped. After Halt the drive is still operation enabled: press Disable Voltage before the next Enable.",
-    ),
     "送出 CiA402 Enable？\n模式 {mode}（{n}）；速度上限 {v} inc/s；加減速 {a} inc/s²；力矩上限 {t}‰。\n安全窗口中心會記為目前位置。\n請確認軸周圍淨空。": (
         "发送 CiA402 Enable？\n模式 {mode}（{n}）；速度上限 {v} inc/s；加减速 {a} inc/s²；力矩上限 {t}‰。\n安全窗口中心会记为当前位置。\n请确认轴周围净空。",
         "Send CiA402 Enable?\nMode {mode} ({n}); velocity cap {v} inc/s; acceleration {a} inc/s²; torque cap {t}‰.\nThe present position becomes the safety window center.\nMake sure the axis is clear.",
-    ),
-    "型號沒有額定／峰值電流：沒有力矩上限，不能 Enable PT／CST。": (
-        "型号没有额定／峰值电流：没有力矩上限，不能 Enable PT／CST。",
-        "The model has no rated or peak current: no torque cap, so PT/CST cannot be enabled.",
     ),
     "已按停止：未送出。": ("已按停止：未发送。", "A stop was pressed: not sent."),
     "送出{name} = {v}{u}？\n請確認軸周圍淨空。": (
@@ -206,11 +194,9 @@ TABLE: dict[str, tuple[str, str]] = {
     "CiA 402 控制": ("CiA 402 控制", "CiA 402 control"),
     "PP 位置（Profile Position）": ("PP 位置（Profile Position）", "PP position (Profile Position)"),
     "PV 速度（Profile Velocity）": ("PV 速度（Profile Velocity）", "PV velocity (Profile Velocity)"),
-    "PT 力矩（Profile Torque）": ("PT 力矩（Profile Torque）", "PT torque (Profile Torque)"),
     "Homing 原點復歸": ("Homing 原点复归", "Homing"),
     "CSP 週期位置": ("CSP 周期位置", "CSP cyclic position"),
     "CSV 週期速度": ("CSV 周期速度", "CSV cyclic velocity"),
-    "CST 週期力矩": ("CST 周期力矩", "CST cyclic torque"),
     # start-up auto connect
     "自動偵測轉接器與 Node…": ("自动侦测转接器与 Node…", "Detecting adapter and nodes…"),
     "自動連線失敗：{e}": ("自动连线失败：{e}", "Auto connect failed: {e}"),
@@ -573,10 +559,6 @@ TABLE: dict[str, tuple[str, str]] = {
         "A Multi-Drive window has sent a motion command or has a command pending: close it first (it sends FREE), then change the language.",
     ),
     "已實機驗收（PJI106）": ("已实机验收（PJI106）", "Accepted on hardware (PJI106)"),
-    "實機不出力（PJI106），未驗收": (
-        "实机不出力（PJI106），未验收",
-        "No torque on hardware (PJI106); not accepted",
-    ),
     "PJI106 實機：+20000 inc 走完並亮目標到達。加減速太小（2000 inc/s²）時馬達不動。": (
         "PJI106 实机：+20000 inc 走完并亮目标到达。加减速太小（2000 inc/s²）时电机不动。",
         "PJI106 hardware: a +20000 inc move finished with target reached. With a small acceleration (2000 inc/s²) the motor does not move.",
@@ -584,10 +566,6 @@ TABLE: dict[str, tuple[str, str]] = {
     "PJI106 實機：2000 inc/s 會轉，3 秒後自動歸零停下。加減速太小（2000 inc/s²）時速度命令一直是 0。": (
         "PJI106 实机：2000 inc/s 会转，3 秒后自动归零停下。加减速太小（2000 inc/s²）时速度命令一直是 0。",
         "PJI106 hardware: 2000 inc/s turns the motor and the automatic zero stops it after 3 s. With a small acceleration (2000 inc/s²) the velocity demand stays 0.",
-    ),
-    "PJI106 實機 20～500‰ 都不轉：6071h 寫入被接受，但驅動器的力矩命令（6074h）一直是 0，沒有電流。原因 UNKNOWN，待公司回覆。不要依賴 PT。": (
-        "PJI106 实机 20～500‰ 都不转：6071h 写入被接受，但驱动器的力矩命令（6074h）一直是 0，没有电流。原因 UNKNOWN，待公司回复。不要依赖 PT。",
-        "On PJI106 hardware 20 to 500‰ do not turn the motor: the 6071h write is accepted, but the drive's torque demand (6074h) stays 0 and no current flows. The cause is UNKNOWN, waiting for the company. Do not rely on PT.",
     ),
     "PJI106 實機：method 37 把目前位置設為 0，馬達不轉；其他 method 未測。": (
         "PJI106 实机：method 37 把当前位置设为 0，电机不转；其他 method 未测。",
@@ -600,10 +578,6 @@ TABLE: dict[str, tuple[str, str]] = {
     "PJI106 實機不送 SYNC 也會跟 60FFh；本視窗只寫一次目標速度，3 秒後自動歸零。": (
         "PJI106 实机不发送 SYNC 也会跟 60FFh；本窗口只写一次目标速度，3 秒后自动归零。",
         "A PJI106 follows 60FFh without SYNC; this window writes the target velocity once and sets it back to 0 after 3 s.",
-    ),
-    "PJI106 實機 50‰ 完全不動（6071h 寫入被接受）：是否需要 SYNC、6071h 換算基準 UNKNOWN，待公司回覆。不要依賴 CST。": (
-        "PJI106 实机 50‰ 完全不动（6071h 写入被接受）：是否需要 SYNC、6071h 换算基准 UNKNOWN，待公司回复。不要依赖 CST。",
-        "On PJI106 hardware 50‰ does not move the motor at all (the 6071h write is accepted): whether SYNC is needed and the 6071h base are UNKNOWN, waiting for the company. Do not rely on CST.",
     ),
     "目標 {t} inc 超出安全窗口（中心 {c} ± {n} inc），未送出。目標是絕對位置，可填 {lo} ~ {hi}。": (
         "目标 {t} inc 超出安全窗口（中心 {c} ± {n} inc），未送出。目标是绝对位置，可填 {lo} ~ {hi}。",
@@ -781,4 +755,52 @@ TABLE: dict[str, tuple[str, str]] = {
         "The offline view used {a}; Node {n} uses {b}, so the motor's file is shown now.",
     ),
     "離線，參數檔：{f}": ("离线，参数文件：{f}", "offline, parameter file: {f}"),
+    "PT 力矩（斜坡）": (
+        "PT 力矩（斜坡）",
+        "PT torque (ramped)",
+    ),
+    "CST 力矩（直接）": (
+        "CST 力矩（直接）",
+        "CST torque (direct)",
+    ),
+    "標準 PT（6060h = 4）在 PJI106 不出力（6074h 一直是 0），本視窗改用 Basic Joint Control（6060h = −1，Kp = Ks = 0）送 6071h：單位是額定力矩的 0.1%（PJI106 實測 150 ≈ 1.46 Nm）。目標力矩由本視窗以 1000‰/s 斜坡加上去；速度接近上限時力矩自動減小，3 秒後歸零。": (
+        "标准 PT（6060h = 4）在 PJI106 不出力（6074h 一直是 0），本窗口改用 Basic Joint Control（6060h = −1，Kp = Ks = 0）发送 6071h：单位是额定力矩的 0.1%（PJI106 实测 150 ≈ 1.46 Nm）。目标力矩由本窗口以 1000‰/s 斜坡加上去；速度接近上限时力矩自动减小，3 秒后归零。",
+        "Standard PT (6060h = 4) gives no torque on the PJI106 (6074h stays 0), so this window sends 6071h in Basic Joint Control (6060h = −1, Kp = Ks = 0): the unit is 0.1% of the rated torque (PJI106 measured 150 ≈ 1.46 Nm). The window ramps the target torque at 1000‰/s, reduces it as the speed nears the limit and sets it back to 0 after 3 s.",
+    ),
+    "標準 CST（6060h = 10）在 PJI106 不出力，本視窗改用 Basic Joint Control（6060h = −1，Kp = Ks = 0）送 6071h：單位是額定力矩的 0.1%（PJI106 實測 150 ≈ 1.46 Nm）。目標力矩直接寫入，不加斜坡；速度接近上限時力矩自動減小，3 秒後歸零。": (
+        "标准 CST（6060h = 10）在 PJI106 不出力，本窗口改用 Basic Joint Control（6060h = −1，Kp = Ks = 0）发送 6071h：单位是额定力矩的 0.1%（PJI106 实测 150 ≈ 1.46 Nm）。目标力矩直接写入，不加斜坡；速度接近上限时力矩自动减小，3 秒后归零。",
+        "Standard CST (6060h = 10) gives no torque on the PJI106, so this window sends 6071h in Basic Joint Control (6060h = −1, Kp = Ks = 0): the unit is 0.1% of the rated torque (PJI106 measured 150 ≈ 1.46 Nm). The target torque is written directly with no ramp, reduced as the speed nears the limit and set back to 0 after 3 s.",
+    ),
+    "尚未在本視窗實機驗收": (
+        "尚未在本窗口实机验收",
+        "Not yet accepted on hardware in this window",
+    ),
+    "力矩模式速度上限 (inc/s)": (
+        "力矩模式速度上限 (inc/s)",
+        "Torque-mode speed limit (inc/s)",
+    ),
+    "N 1～50000（預設 500）；vmax 1～10000 inc/s（預設 1000，PV／CSV 目標速度與 Homing 速度都不能超過）；加減速 1～1000000 inc/s²（預設 200000）；力矩上限 1～1000‰（預設 100，額定力矩的 0.1%，另受峰值力矩限制）；力矩模式速度上限 1～300000 inc/s（預設 100000，PT／CST 用：速度到上限的一半開始減力矩，到上限時力矩為 0）。超出範圍會拒絕，不會自動截斷。Halt 後驅動器仍是 operation enabled：要先按 Disable Voltage，才能再 Enable。": (
+        "N 1～50000（默认 500）；vmax 1～10000 inc/s（默认 1000，PV／CSV 目标速度与 Homing 速度都不能超过）；加减速 1～1000000 inc/s²（默认 200000）；力矩上限 1～1000‰（默认 100，额定力矩的 0.1%，另受峰值力矩限制）；力矩模式速度上限 1～300000 inc/s（默认 100000，PT／CST 用：速度到上限的一半开始减力矩，到上限时力矩为 0）。超出范围会拒绝，不会自动截断。Halt 后驱动器仍是 operation enabled：要先按 Disable Voltage，才能再 Enable。",
+        "N 1 to 50000 (default 500); vmax 1 to 10000 inc/s (default 1000; PV/CSV target velocity and homing speeds cannot exceed it); acceleration 1 to 1000000 inc/s² (default 200000); torque cap 1 to 1000‰ (default 100, 0.1% of the rated torque, also limited by the peak torque); torque-mode speed limit 1 to 300000 inc/s (default 100000, for PT/CST: the torque is reduced from half the limit and is 0 at the limit). Values out of range are refused, never clipped. After Halt the drive is still operation enabled: press Disable Voltage before the next Enable.",
+    ),
+    "型號沒有額定／峰值力矩：沒有力矩上限，不能 Enable PT／CST。": (
+        "型号没有额定／峰值力矩：没有力矩上限，不能 Enable PT／CST。",
+        "The model has no rated or peak torque: no torque cap, so PT/CST cannot be enabled.",
+    ),
+    "力矩上限 {t}‰（額定力矩的 0.1%）；速度上限 {v} inc/s；Kp = Ks = 0": (
+        "力矩上限 {t}‰（额定力矩的 0.1%）；速度上限 {v} inc/s；Kp = Ks = 0",
+        "torque cap {t}‰ (0.1% of the rated torque); speed limit {v} inc/s; Kp = Ks = 0",
+    ),
+    "目標力矩 {v}‰ 已結束並歸零": (
+        "目标力矩 {v}‰ 已结束并归零",
+        "Target torque {v}‰ ended and is back at 0",
+    ),
+    "目標力矩 {v}‰ 已結束並歸零：最高速度 {s} inc/s": (
+        "目标力矩 {v}‰ 已结束并归零：最高速度 {s} inc/s",
+        "Target torque {v}‰ ended and is back at 0: highest speed {s} inc/s",
+    ),
+    "速度 {s} inc/s 超過上限 {m} inc/s 的 1.5 倍：力矩已歸零，接著送出 Quick stop。": (
+        "速度 {s} inc/s 超过上限 {m} inc/s 的 1.5 倍：力矩已归零，接着发送 Quick stop。",
+        "Speed {s} inc/s is above 1.5 times the limit {m} inc/s: the torque is back at 0 and a Quick stop follows.",
+    ),
 }

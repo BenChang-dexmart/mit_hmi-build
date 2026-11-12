@@ -15,6 +15,8 @@
 - CiA 402 視窗在 PT／CST 啟用時多讀四個值並顯示在狀態欄：力矩命令（6074h）、實際力矩（6077h）、實際電流（6078h）與力矩限制狀態（60CCh），也寫進 CiA 402 紀錄檔。用來查 PT／CST 在實機不出力停在哪一段。
 - 使用說明書更新到 1.5.0：CiA 402 七種模式與實機結果、Multi-Drive／Multi-Drive Lite、Mini-Master、Monitor 分區、參數名稱語言。
 
+- CiA 402 視窗的 PT 與 CST 面板改用 Basic Joint Control（6060h = −1，Kp = Ks = 0）送目標力矩：標準 PT（4）與 CST（10）在 PJI106 （韌體 `OMS2MD1V100b`）不出力，Basic Joint Control 實機量到 150 ≈ 1.46 Nm（單位是額定力矩的 0.1%）。PT 由視窗以 1000‰/s 斜坡加力矩，CST 直接寫入；新增「力矩模式速度上限」（預設 100000 inc/s）：速度到上限的一半開始減力矩，到上限時力矩為 0，超過 1.5 倍歸零並 Quick stop；3 秒後歸零，「歸零」立刻結束。Enable 時 RAM 07-21／07-22（Kp／Ks）不是 0 會拒絕。**這兩個面板目前只在模擬測過，實機待驗收（`docs/ACCEPTANCE.md` 步驟 30）。**
+
 ### 修正與改進
 
 - CiA 402 視窗依 2026-11-11 實機結果（PJI106）更新：PP、PV、CSV、Homing、CSP 標「已實機驗收（PJI106）」；PT、CST 標「實機不出力（PJI106），未驗收」，說明寫出實測情況（送出力矩後馬達不轉，待公司回覆）。PT／CST 的 Enable 不再檢查速度上限 vmax（用不到；空著會擋住 Enable）。目標超出安全窗口時，訊息寫出可填的絕對位置範圍。

@@ -837,9 +837,11 @@ def test_cia402_every_mode_is_open_and_modes_lock_while_active(cia):
     app = cia.app
     _ready(cia)
     page = _page(app)
-    assert [m[0] for m in CIA402_MODES if not m[3]] == ["pt", "cst"]  # bench 2026-11-11: no torque
+    # bench 2026-11-12: modes 4 and 10 give no torque, so both panels send Basic Joint Control (6060h = -1)
+    assert [(m[0], m[1]) for m in CIA402_MODES if not m[3]] == [("pt", -1), ("cst", -1)]
     page.pick_mode("pt")
-    assert "不出力" in page.mode_badge.cget("text") and "disabled" not in page.enable_btn.state()
+    assert "尚未" in page.mode_badge.cget("text") and "disabled" not in page.enable_btn.state()
+    assert "6060h = -1" in page.mode_title.cget("text")
     page.pick_mode("pv")
     assert page.mode_key == "pv" and "已實機驗收" in page.mode_badge.cget("text")
     page.pick_mode("pp")
@@ -887,9 +889,13 @@ def test_cia402_pt_and_cst_torque_is_capped_by_the_window_and_the_model(cia):
         _set(page.inputs[key], "101")
         page.do_setpoint()
         assert "100" in cia.warnings[-1]
+        assert drive.od[(0x6061, 0)] == 0xFF and page.tq_vmax == 100000  # Basic Joint Control
         _set(page.inputs[key], "-60")
         page.do_setpoint()
-        _until(app, lambda: drive.od[(0x6071, 0)] == (-60) & 0xFFFF and not page._busy)
+        _until(app, lambda: drive.od[(0x6071, 0)] == (-60) & 0xFFFF)  # PT ramps to it, CST writes it at once
+        assert page._busy  # the run holds the torque for RUN_S
+        page.do_setpoint(zero=True)  # 歸零 ends the run
+        _until(app, lambda: drive.od[(0x6071, 0)] == 0 and not page._busy)
         page.do_disable_voltage()
         _until(app, lambda: not app.motor.cia402().enabled)
 
@@ -898,7 +904,7 @@ def test_cia402_pt_enable_is_refused_without_model_currents(cia, monkeypatch):
     app = cia.app
     drive = _ready(cia)
     page = _page(app)
-    monkeypatch.setattr(app.motor.cia402(), "torque_limit", lambda: None)
+    monkeypatch.setattr(app.motor.cia402(), "torque_limit", lambda mode=None: None)
     page.pick_mode("pt")
     page.do_enable()
     _until(app, lambda: cia.errors and not page._busy)
@@ -2248,7 +2254,10 @@ def test_cia402_enable_confirm_lists_only_the_limits_the_mode_applies(cia):
 
     text = Cia402Page._limits_text
     assert "加減速" in text("pv", 1000, 2000, 100) and "力矩" not in text("pv", 1000, 2000, 100)
-    assert "力矩上限 100‰" in text("cst", 1000, 2000, 100) and "inc/s" not in text("cst", 1000, 2000, 100)
+    assert "力矩上限 100‰" in text("cst", 1000, 2000, 100) and "加減速" not in text("cst", 1000, 2000, 100)
+    assert "速度上限 1000 inc/s" in text("pt", 1000, 2000, 100) and "Kp = Ks = 0" in text(
+        "pt", 1000, 2000, 100
+    )
     assert "沒有加減速" in text("csv", 1000, 2000, 100) and "250" in text("hm", 1000, 2000, 100)
 
 
@@ -2531,5 +2540,81 @@ def test_cia402_torque_reading_of_another_size_does_not_break_the_poll(cia):
     _pump(app, 0.8)
     assert page.readout["state"].cget("text") == "operation_enabled"  # the main readings keep coming
     assert page.readout["torque"].cget("text") == "—" and "poll_error" not in cia402_log_path().read_text()
+    page.do_disable_voltage()
+    _until(app, lambda: not app.motor.cia402().enabled)
+
+
+def _torque_run(cia, monkeypatch, speed, slope=None, fail=None):
+    """Runs Cia402Page._torque_run here (not on the worker) against a shaft that turns at `speed` inc/s.
+    However the run ends, 6071h must be 0 afterwards. fail: raised by the first statusword read of the run."""
+    import dexmart_hmi.pages as pages
+
+    app = cia.app
+    _ready(cia)
+    page = _page(app)
+    _enable_mode(cia, "cst")
+    c = app.motor.cia402()
+    t0 = time.monotonic()
+    sent = []
+    send = c.set_torque
+    page._cut = False
+    try:
+        with monkeypatch.context() as mp:
+            mp.setattr(c, "position", lambda: int((time.monotonic() - t0) * speed))
+            mp.setattr(
+                c, "set_torque", lambda v, confirm=False: (sent.append(v), send(v, confirm=confirm))[1]
+            )
+            mp.setattr(pages, "RUN_S", 0.3)
+            if fail is not None:
+                mp.setattr(c, "statusword", lambda: (_ for _ in ()).throw(fail))
+            page._torque_run(app.motor, c, 100, slope, 100000, lambda: False)
+    finally:
+        assert app.controller.transport.drives[app.motor.node].od[(0x6071, 0)] == 0
+        page.do_disable_voltage()
+        _until(app, lambda: not c.enabled)
+    return page, sent
+
+
+def test_cia402_torque_run_fades_the_torque_near_the_speed_limit(cia, monkeypatch):
+    """Basic Joint Control has no damping (bench 2026-11-12): the window scales 6071h down itself."""
+    page, sent = _torque_run(cia, monkeypatch, 0)
+    assert sent == [100]  # standstill: the full torque (the closing 0 is zero_torque, checked above)
+    page, sent = _torque_run(cia, monkeypatch, 80000)
+    assert 30 <= max(sent) <= 50  # 80 % of the limit: (100000 - 80000) / 50000 of 100
+    assert 70000 < page._tq_peak < 90000
+    page, sent = _torque_run(cia, monkeypatch, -80000)
+    assert max(sent) == 100  # turning against the torque: nothing to limit
+
+
+def test_cia402_torque_run_ends_above_the_trip_speed(cia, monkeypatch):
+    with pytest.raises(SafetyError, match="1.5"):
+        _torque_run(cia, monkeypatch, 200000)
+
+
+def test_cia402_pt_ramps_the_torque(cia, monkeypatch):
+    page, sent = _torque_run(cia, monkeypatch, 0, slope=200)
+    assert sent == sorted(sent) and len(sent) > 5
+    assert max(sent) <= 60  # 200 per mille/s for 0.3 s
+
+
+def test_cia402_torque_run_zeroes_the_torque_when_a_read_fails(cia, monkeypatch):
+    """Reviewer 2026-11-12: an SDO timeout inside the run left 6071h at the last value."""
+    with pytest.raises(SdoTimeoutError):
+        _torque_run(cia, monkeypatch, 0, fail=SdoTimeoutError("no answer"))
+
+
+def test_cia402_halt_during_a_torque_run_zeroes_the_torque(cia):
+    """Reviewer 2026-11-12: Halt keeps operation enabled and what it does to 6071h in Basic Joint Control is
+    UNKNOWN, so the run writes 6071h = 0 after any stop."""
+    app = cia.app
+    drive = _ready(cia)
+    page = _page(app)
+    _enable_mode(cia, "cst")
+    _set(page.inputs["cst"], "80")
+    page.do_setpoint()
+    _until(app, lambda: drive.od[(0x6071, 0)] == 80)
+    page.do_halt()
+    _until(app, lambda: drive.od[(0x6071, 0)] == 0 and not page._busy)
+    assert app.motor.cia402().stopped and not cia.errors
     page.do_disable_voltage()
     _until(app, lambda: not app.motor.cia402().enabled)

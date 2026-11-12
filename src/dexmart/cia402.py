@@ -16,8 +16,15 @@ from .sdo import TX_BASE, download_u16_request
 log = logging.getLogger(__name__)
 
 PROFILE_POSITION, PROFILE_VELOCITY, PROFILE_TORQUE, HOMING, CSP, CSV, CST = 1, 3, 4, 6, 8, 9, 10
+# Basic Joint Control (v8 §17.12): torque = 6071h + 60B2h + Kp x (607Ah - 6064h) + Ks x (60FFh - 606Ch), with
+# Kp/Ks in RAM 07-21/07-22. On the PJI106 (OMS2MD1V100b, bench 2026-11-12) it is the only mode in which 6071h
+# produces torque (PT and CST leave 6074h at 0); 6071h is then 0.1 % of the rated torque (150 gave 1.46 Nm).
+# Ks = 300 and 1000 made the velocity loop oscillate at +/-600 per mille of current with no torque asked.
+BASIC_JOINT = -1
+BASIC_JOINT_GAINS = ("07-21", "07-22")  # Kp, Ks: enable_operation() refuses unless both read 0
 CSP_STEP_S = 0.01  # set_position: one step of the velocity cap per 10 ms at most
 MODES = {
+    -1: "basic joint control",
     1: "profile position",
     3: "profile velocity",
     4: "profile torque",
@@ -339,11 +346,17 @@ class Cia402:
         else:
             self._stop_word(QUICK_STOP)
 
-    def enable_operation(self, *, confirm: bool = False, timeout: float = 1.0) -> None:
-        """Walk shutdown -> switch on -> enable operation, checking the statusword after each step."""
+    def enable_operation(
+        self, *, confirm: bool = False, timeout: float = 1.0, allow_gains: bool = False
+    ) -> None:
+        """Walk shutdown -> switch on -> enable operation, checking the statusword after each step.
+        allow_gains: Basic Joint Control with Kp or Ks set (bench measurements only)."""
         if not confirm:
             raise SafetyError("enable_operation energizes the motor: pass confirm=True")
         self._require_prepared()
+        # Before any controlword: a refusal leaves the drive as it was. 6060h too, in case 6061h lags it.
+        if not allow_gains and BASIC_JOINT in (self.read_object(0x6060), self.mode_display()):
+            self._require_no_gains()
         # Clear the stop record before the first read: a stop landing later is then seen by every step of
         # the walk (motion=True refuses the next write; a write racing the stop re-sends it).
         with self._stop_lock:
@@ -373,8 +386,28 @@ class Cia402:
             pos = self.position()
             self._write(0x607A, 0, pos, "607Ah = 6064h before enable operation", motion=True)
             self.csp_target, self._csp_time = pos, time.monotonic()
+        elif mode == BASIC_JOINT:  # every term of the torque sum starts at 0
+            if not allow_gains:
+                self._require_no_gains()
+            for index in (0x6071, 0x60B2, 0x60FF):
+                self._write(index, 0, 0, f"{index:04X}h = 0 before enable operation", motion=True)
+            self._write(0x607A, 0, self.position(), "607Ah = 6064h before enable operation", motion=True)
         self._control(ENABLE_OPERATION, "controlword enable operation", motion=True)
         self._wait_state("operation_enabled", timeout)
+
+    def _require_no_gains(self) -> None:
+        for pid in BASIC_JOINT_GAINS:
+            gain = self._motor.read_raw(pid, "ram")
+            if gain:
+                raise SafetyError(
+                    f"RAM {pid} = {gain}: Basic Joint Control is enabled only with Kp = Ks = 0 (a gain acts "
+                    "on 607Ah/60FFh the moment operation is enabled; Ks >= 300 oscillated on the PJI106)"
+                )
+
+    def zero_torque(self) -> None:
+        """6071h = 0. Not a motion write: it goes out after a stop too (it cannot energize anything), because
+        what Halt and Quick stop do to the 6071h term in Basic Joint Control is UNKNOWN."""
+        self._write(0x6071, 0, 0, "target torque 0")
 
     def _stop_on_close(self) -> None:
         if self.enabled:
@@ -394,7 +427,7 @@ class Cia402:
     def mode_display(self) -> int:
         return self.read_object(0x6061)
 
-    def _require(self, modes: int | tuple[int, ...], confirm: bool) -> None:
+    def _require(self, modes: int | tuple[int, ...], confirm: bool) -> int:
         if not confirm:
             raise SafetyError("this set-point can move the motor: pass confirm=True")
         self._require_prepared()
@@ -406,6 +439,7 @@ class Cia402:
         if self.state() != "operation_enabled":
             raise SafetyError("drive is not in operation_enabled")
         self.enabled = True  # enabled elsewhere or not: close() must disable voltage
+        return shown
 
     def set_velocity_limit(self, max_abs: int) -> None:
         """Cap for set_velocity and the 6081h profile velocity, in drive units (inc/s with the PJI106
@@ -427,11 +461,16 @@ class Cia402:
         if value > self.max_velocity:
             raise SafetyError(f"{index:04X}h:{sub:02X}h = {value} exceeds the limit {self.max_velocity}")
 
-    def torque_limit(self) -> int | None:
+    def torque_limit(self, mode: int | None = None) -> int | None:
         """6071h cap in per mille of rated current: the model's peak current over the larger of the datasheet
         rated current and the drive's 6075h (the documented base; PJI106 reads 15 A, datasheet 5.2 A), so the
-        cap holds whichever base the drive uses. None if the model's currents are UNKNOWN."""
+        cap holds whichever base the drive uses. None if the model's currents are UNKNOWN.
+        mode=BASIC_JOINT: 6071h is 0.1 % of the rated torque there, so the cap is peak over rated torque."""
         spec = self._motor.model
+        if mode == BASIC_JOINT:
+            if not spec.peak_torque_nm or not spec.rated_torque_nm:
+                return None
+            return int(spec.peak_torque_nm / spec.rated_torque_nm * 1000)
         if not spec.peak_current_a or not spec.rated_current_a:
             return None
         base = max(spec.rated_current_a, self.read_object(0x6075) / 1000)
@@ -496,13 +535,17 @@ class Cia402:
         self._write(0x60FF, 0, velocity, f"target velocity {velocity}", motion=True)
 
     def set_torque(self, torque: int, *, confirm: bool = False) -> None:
-        """PT or CST 6071h, per mille of rated current (§17.9), capped at the model's peak/rated current."""
-        limit = self.torque_limit()
+        """6071h in PT, CST (per mille of rated current, §17.9) or Basic Joint Control (0.1 % of rated torque,
+        §17.12), capped at the model's peak over rated current or torque (torque_limit)."""
+        mode = self._require((PROFILE_TORQUE, CST, BASIC_JOINT), confirm)
+        limit = self.torque_limit(mode)
         if limit is None:
-            raise SafetyError(f"{self._motor.model.name}: peak or rated current UNKNOWN, no torque cap")
+            raise SafetyError(
+                f"{self._motor.model.name}: peak or rated current/torque UNKNOWN, no torque cap"
+            )
         if isinstance(torque, int) and not isinstance(torque, bool) and abs(torque) > limit:
-            raise SafetyError(f"torque {torque} per mille exceeds the peak current cap {limit}")
-        self._require((PROFILE_TORQUE, CST), confirm)
+            what = "torque" if mode == BASIC_JOINT else "current"
+            raise SafetyError(f"torque {torque} per mille exceeds the peak {what} cap {limit}")
         self._write(0x6071, 0, torque, f"target torque {torque}", motion=True)
 
     def set_position(self, position: int, *, confirm: bool = False) -> None:

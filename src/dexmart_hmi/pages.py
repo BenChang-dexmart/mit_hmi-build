@@ -12,6 +12,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 from dexmart.cia402 import (
+    BASIC_JOINT,
     CSP,
     CST,
     CSV,
@@ -23,7 +24,14 @@ from dexmart.cia402 import (
     decode_state,
     homing_status,
 )
-from dexmart.errors import ConfigError, SafetyError, SdoAbortError, SdoProtocolError, SdoTimeoutError
+from dexmart.errors import (
+    ConfigError,
+    SafetyError,
+    SdoAbortError,
+    SdoProtocolError,
+    SdoTimeoutError,
+    SessionClosedError,
+)
 from dexmart.motor import NODE_ID_PARAM
 from dexmart.snapshot import Snapshot, load_pelb, save_pelb
 
@@ -1246,10 +1254,19 @@ VMAX_DEFAULT, VMAX_MAX = 1000, 10000  # inc/s
 ACC_DEFAULT, ACC_MAX = 200000, 1000000
 POS_MIN, POS_MAX = -(1 << 31), (1 << 31) - 1  # 6064h and 607Ah are signed 32-bit
 RUN_S = 3  # s: a PV/CSV/PT/CST set-point is set back to 0 after this (user 2026-11-11: fixed, no field)
-TORQUE_DEFAULT, TORQUE_MAX = 100, 1000  # per mille of 6071h; the SDK cap (peak current) applies too
+# 6071h in Basic Joint Control: 0.1 % of the rated torque (PJI106: 100 = 1 Nm); the SDK cap (peak torque) too
+TORQUE_DEFAULT, TORQUE_MAX = 100, 1000
+# PT/CST panels (Basic Joint Control, Kp = Ks = 0: no damping in the drive, a free PJI106 gains about
+# 1.1e6 inc/s^2 at 150; bench 2026-11-12). The window limits the speed itself: the torque fades to 0 over the
+# top TQ_FADE of the limit, and above TQ_TRIP x the limit the run ends in a quick stop.
+TQ_VMAX_DEFAULT, TQ_VMAX_MAX = 100000, 300000  # inc/s (100000 = 5 motor rev/s)
+TQ_FADE, TQ_TRIP = 0.5, 1.5
+TQ_PERIOD = 0.005  # s between speed samples (6064h differences; 606Ch lags about 0.1 s)
+PT_SLOPE = 1000  # per mille per s: the PT panel ramps 6071h itself (the drive's 6087h reads 1000)
 CSP_PERIOD = 0.01  # s between CSP ramp steps (the bench script's 10 ms SYNC); one step = vmax x 10 ms
 
-# CiA 402 window mode list: (key, 6060h value, title, passed on hardware in this window, record). Every mode is
+# CiA 402 window mode list: (key, 6060h value, title, passed on hardware in this window (None: not run yet),
+# record). PT and CST go out as Basic Joint Control: modes 4 and 10 give no torque on the PJI106. Every mode is
 # open (user decision 2026-11-11, #5). Bench: PJI106 node 3, 2026-11-11 (docs/ACCEPTANCE.md, step 23).
 CIA402_MODES = (
     (
@@ -1268,10 +1285,10 @@ CIA402_MODES = (
     ),
     (
         "pt",
-        PROFILE_TORQUE,
-        "PT 力矩（Profile Torque）",
-        False,
-        "PJI106 實機 20～500‰ 都不轉：6071h 寫入被接受，但驅動器的力矩命令（6074h）一直是 0，沒有電流。原因 UNKNOWN，待公司回覆。不要依賴 PT。",
+        BASIC_JOINT,
+        "PT 力矩（斜坡）",
+        None,
+        "標準 PT（6060h = 4）在 PJI106 不出力（6074h 一直是 0），本視窗改用 Basic Joint Control（6060h = −1，Kp = Ks = 0）送 6071h：單位是額定力矩的 0.1%（PJI106 實測 150 ≈ 1.46 Nm）。目標力矩由本視窗以 1000‰/s 斜坡加上去；速度接近上限時力矩自動減小，3 秒後歸零。",
     ),
     (
         "hm",
@@ -1296,15 +1313,15 @@ CIA402_MODES = (
     ),
     (
         "cst",
-        CST,
-        "CST 週期力矩",
-        False,
-        "PJI106 實機 50‰ 完全不動（6071h 寫入被接受）：是否需要 SYNC、6071h 換算基準 UNKNOWN，待公司回覆。不要依賴 CST。",
+        BASIC_JOINT,
+        "CST 力矩（直接）",
+        None,
+        "標準 CST（6060h = 10）在 PJI106 不出力，本視窗改用 Basic Joint Control（6060h = −1，Kp = Ks = 0）送 6071h：單位是額定力矩的 0.1%（PJI106 實測 150 ≈ 1.46 Nm）。目標力矩直接寫入，不加斜坡；速度接近上限時力矩自動減小，3 秒後歸零。",
     ),
 )
 SPEED_MODES, TORQUE_MODES = ("pv", "csv"), ("pt", "cst")
 # read with every poll while a torque mode is enabled: torque demand, torque actual, current actual (per mille)
-# and the torque limitation status. PT/CST do not turn the PJI106 (bench 2026-11-11): these say where it stops.
+# and the torque limitation status.
 TORQUE_READOUT = (0x6074, 0x6077, 0x6078, 0x60CC)
 
 
@@ -1427,6 +1444,10 @@ class Cia402Page(ToolPage):
         self._pos = None  # last position shown (None: dashes); the offset estimate is computed from it
         self._auto = None  # Tk after id of the pending auto zero
         self.torque_cap: int | None = None  # |6071h| allowed in this window, set by a PT/CST Enable
+        self.tq_vmax: int | None = None  # speed limit of a torque run (inc/s), set by a PT/CST Enable
+        self._cut = False  # set by 歸零 (Tk thread): the torque run on the worker ends now
+        self._live = None  # (sw, mode, pos, torque) from a torque run on the worker; shown by _tick
+        self._tq_peak = 0.0  # highest |speed| of the last torque run (inc/s)
         self.inputs: dict[str, ttk.Entry] = {}  # the set-point entry of each mode panel but PP (self.target)
         # ttk.Entry and ttk.Label widgets only: this page holds no tk.StringVar (read on the worker would be unsafe)
         self.readout: dict[str, ttk.Label] = {}
@@ -1567,19 +1588,21 @@ class Cia402Page(ToolPage):
         self.vmax_inc = ttk.Entry(limits, width=10)
         self.acc_inc = ttk.Entry(limits, width=10)
         self.torque_pm = ttk.Entry(limits, width=10)
+        self.tq_vmax_inc = ttk.Entry(limits, width=10)
         for r, (label, entry, default) in enumerate(
             (
                 (T("安全窗口 ±N (inc)"), self.window_inc, WINDOW_DEFAULT),
                 (T("速度上限 vmax (inc/s)"), self.vmax_inc, VMAX_DEFAULT),
                 (T("加減速 (inc/s²)"), self.acc_inc, ACC_DEFAULT),
                 (T("力矩上限 (‰)"), self.torque_pm, TORQUE_DEFAULT),
+                (T("力矩模式速度上限 (inc/s)"), self.tq_vmax_inc, TQ_VMAX_DEFAULT),
             )
         ):
             ttk.Label(limits, text=label, width=22).grid(row=r, column=0, sticky="w", pady=2)
             entry.insert(0, str(default))
             entry.grid(row=r, column=1, sticky="w", padx=8)
         self.center_text = ttk.Label(limits, text="", style="Muted.TLabel")
-        self.center_text.grid(row=4, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        self.center_text.grid(row=5, column=0, columnspan=2, sticky="w", pady=(6, 0))
         ttk.Label(
             parent,
             text=T(
@@ -1587,7 +1610,7 @@ class Cia402Page(ToolPage):
             )
             + "\n"
             + T(
-                "N 1～50000（預設 500）；vmax 1～10000 inc/s（預設 1000，PV／CSV 目標速度與 Homing 速度都不能超過）；加減速 1～1000000 inc/s²（預設 200000）；力矩上限 1～1000‰（預設 100，另受峰值電流限制）。超出範圍會拒絕，不會自動截斷。Halt 後驅動器仍是 operation enabled：要先按 Disable Voltage，才能再 Enable。"
+                "N 1～50000（預設 500）；vmax 1～10000 inc/s（預設 1000，PV／CSV 目標速度與 Homing 速度都不能超過）；加減速 1～1000000 inc/s²（預設 200000）；力矩上限 1～1000‰（預設 100，額定力矩的 0.1%，另受峰值力矩限制）；力矩模式速度上限 1～300000 inc/s（預設 100000，PT／CST 用：速度到上限的一半開始減力矩，到上限時力矩為 0）。超出範圍會拒絕，不會自動截斷。Halt 後驅動器仍是 operation enabled：要先按 Disable Voltage，才能再 Enable。"
             ),
             style="Muted.TLabel",
             wraplength=theme.em(37),
@@ -1606,7 +1629,7 @@ class Cia402Page(ToolPage):
         self.panels[key].pack(fill="both", expand=True)
         self.mode_title.configure(text=f"{T(title)}　6060h = {number}")
         self.mode_badge.configure(
-            text=T("已實機驗收（PJI106）") if passed else T("實機不出力（PJI106），未驗收"),
+            text=T("已實機驗收（PJI106）") if passed else T("尚未在本視窗實機驗收"),
             foreground=theme.OK if passed else theme.WARN,
         )
         if self.visible:  # another panel may need more room
@@ -1649,6 +1672,9 @@ class Cia402Page(ToolPage):
             return
         self._show_target_deg()  # refreshed on the tick (no Tk trace callback on the target entry)
         self._show_deg()  # the offset estimate too, so a new Enable or Disable Voltage shows within one tick
+        live, self._live = self._live, None
+        if live is not None:  # a torque run holds the worker: its own readings stand in for the poll
+            self._show(self.motor, *live)
         if self.shown() and not self._pending:
             self._poll()
         self._job = self.after(self.POLL_MS * (1 + self._backoff), self._tick)
@@ -1670,7 +1696,7 @@ class Cia402Page(ToolPage):
             c = m.cia402()
             sw, mode, pos = c.statusword(), c.mode_display(), c.position()
             torque = None
-            if mode in (PROFILE_TORQUE, CST) and decode_state(sw) == "operation_enabled":
+            if mode in (PROFILE_TORQUE, CST, BASIC_JOINT) and decode_state(sw) == "operation_enabled":
                 try:
                     torque = tuple(c.read_object(index) for index in TORQUE_READOUT)
                 except (SdoAbortError, SdoProtocolError):
@@ -1813,7 +1839,7 @@ class Cia402Page(ToolPage):
         try:
             # only the fields this mode applies are checked: a blank unused field never blocks an Enable
             vmax = (
-                None
+                _int_in(self.tq_vmax_inc.get(), 1, TQ_VMAX_MAX, T("力矩模式速度上限 (inc/s)"))
                 if key in TORQUE_MODES
                 else _int_in(self.vmax_inc.get(), 1, VMAX_MAX, T("速度上限 vmax (inc/s)"))
             )
@@ -1843,7 +1869,7 @@ class Cia402Page(ToolPage):
 
         def job():
             self.center = None  # the old window is void from here on: a failed walk must not keep it
-            self.torque_cap = None
+            self.torque_cap = self.tq_vmax = None
 
             def check():  # a stop that landed first (or during the walk) ends the Enable
                 if self.app.stop_gen != gen:
@@ -1853,11 +1879,11 @@ class Cia402Page(ToolPage):
                 check()
                 cap = None
                 if key in TORQUE_MODES:  # read before anything is written: no cap, no Enable
-                    limit = c.torque_limit()
+                    limit = c.torque_limit(BASIC_JOINT)
                     if limit is None:
-                        raise SafetyError(T("型號沒有額定／峰值電流：沒有力矩上限，不能 Enable PT／CST。"))
+                        raise SafetyError(T("型號沒有額定／峰值力矩：沒有力矩上限，不能 Enable PT／CST。"))
                     cap = min(torque, limit)
-                if vmax is not None:  # PT/CST have no velocity set-point; the torque cap is theirs
+                else:  # PT/CST have no velocity set-point: their vmax is the window's own speed limit
                     c.set_velocity_limit(vmax)
                 c.set_mode(number, confirm=True)
                 check()
@@ -1872,6 +1898,7 @@ class Cia402Page(ToolPage):
                 pos = c.position()
                 check()
                 self.torque_cap = cap
+                self.tq_vmax = vmax if cap is not None else None
                 self.center = pos  # set on the worker so a Move queued right behind sees the new center
                 return pos
             finally:  # a stop during the job is undone even when the walk raised, as MitPage.enable does
@@ -1895,7 +1922,7 @@ class Cia402Page(ToolPage):
     def _limits_text(key: str, vmax: int, acc: int, torque: int) -> str:
         """Only the limits Enable applies in this mode."""
         if key in TORQUE_MODES:
-            return T("力矩上限 {t}‰（另受峰值電流限制）", t=torque)
+            return T("力矩上限 {t}‰（額定力矩的 0.1%）；速度上限 {v} inc/s；Kp = Ks = 0", t=torque, v=vmax)
         parts = [T("速度上限 {v} inc/s", v=vmax)]
         if key in ("pp", "pv"):
             parts.append(T("加減速 {a} inc/s²", a=acc))
@@ -2008,6 +2035,23 @@ class Cia402Page(ToolPage):
             ):
                 return
         self._cancel_auto_zero()
+        if torque:
+            self._cut = not value  # 歸零 ends a run on the worker; a new set-point starts one
+            if value:
+                vmax, slope = self.tq_vmax, PT_SLOPE if key == "pt" else None
+                return self._submit(
+                    m,
+                    "torque",
+                    f"start {value} vmax={vmax} slope={slope}",
+                    T("CiA402"),
+                    lambda stopped: self._torque_run(m, c, value, slope, vmax, stopped),
+                    T("目標力矩 {v}‰ 已結束並歸零", v=value),
+                    lambda: self.app.note(
+                        T("目標力矩 {v}‰ 已結束並歸零：最高速度 {s} inc/s", v=value, s=round(self._tq_peak)),
+                        theme.OK,
+                    ),
+                    setpoint=True,
+                )
         send = c.set_torque if torque else c.set_velocity
 
         def schedule():
@@ -2025,6 +2069,69 @@ class Cia402Page(ToolPage):
             zero=not value,
             setpoint=True,
         )
+
+    def _torque_run(self, m, c, value: int, slope: int | None, vmax: int, stopped) -> None:
+        """Worker: one PT/CST run in Basic Joint Control. 6071h goes to `value` (PT: at `slope` per mille/s), is
+        scaled down to 0 over the top TQ_FADE of `vmax` as the speed (6064h differences) nears it, and is set
+        back to 0 after RUN_S, by 歸零 or by a stop. A speed above TQ_TRIP x vmax zeroes the torque and raises:
+        _submit then sends the quick stop. The scaled torque is always between 0 and `value`. 6071h = 0 is
+        written however the run ends (Halt keeps operation enabled and its effect on the torque is UNKNOWN)."""
+        try:
+            self._torque_loop(m, c, value, slope, vmax, stopped)
+        except Exception:
+            try:
+                c.zero_torque()
+            except Exception as exc:
+                log.info(
+                    "cia402 torque zero after a failed run", node=m.node, error=f"{type(exc).__name__}: {exc}"
+                )
+            raise
+        try:
+            c.zero_torque()
+        except SessionClosedError:
+            pass  # disconnecting: Controller.close() has sent Disable Voltage
+
+    def _torque_loop(self, m, c, value: int, slope: int | None, vmax: int, stopped) -> None:
+        sign = 1 if value > 0 else -1
+        sent, self._tq_peak = 0, 0.0
+        t0 = last_t = time.monotonic()
+        last_pos = c.position()
+        show_at = t0
+        while not (self._cut or stopped() or c.stopped):
+            time.sleep(TQ_PERIOD)
+            now = time.monotonic()
+            if now - t0 >= RUN_S:
+                break
+            pos = c.position()
+            speed = (pos - last_pos) / (now - last_t)
+            last_pos, last_t = pos, now
+            self._tq_peak = max(self._tq_peak, abs(speed))
+            if abs(speed) > TQ_TRIP * vmax:
+                raise SafetyError(
+                    T(
+                        "速度 {s} inc/s 超過上限 {m} inc/s 的 1.5 倍：力矩已歸零，接著送出 Quick stop。",
+                        s=round(speed),
+                        m=vmax,
+                    )
+                )
+            goal = abs(value) if slope is None else min(abs(value), slope * (now - t0))
+            fade = (vmax - speed * sign) / (vmax * TQ_FADE)
+            want = sign * int(goal * min(1.0, max(0.0, fade)))
+            if want != sent:
+                c.set_torque(want, confirm=True)
+                sent = want
+            if now >= show_at:
+                show_at = now + self.POLL_MS / 1000
+                try:
+                    torque = tuple(c.read_object(index) for index in TORQUE_READOUT)
+                except (SdoAbortError, SdoProtocolError):
+                    torque = None
+                reading = (c.statusword(), BASIC_JOINT, pos)
+                self._live = (*reading, torque)
+                detail = f"tq sent={sent} speed={round(speed)}"
+                if torque is not None:
+                    detail += " demand={} actual={} current={} lim={:02X}h".format(*torque)
+                _cia402_log("torque_run", m.node, self.center, detail=detail, reading=reading)
 
     def do_homing(self):
         m = self._enabled_motor()

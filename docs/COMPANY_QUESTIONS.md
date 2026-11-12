@@ -14,11 +14,15 @@
   - 同一顆馬達在 MIT 模式 1 Nm 會轉。
   - 2026-11-12 唯讀（node 3，switch_on_disabled）：6502h = 000003ADh（支援 pp、pv、tq、hm、csp、csv、cst）；6076h（額定力矩）= 1000；6073h = 3000；60C8h = 60C9h（速度下限／上限）= 0；60CAh = 0；60CCh = 0；6080h = 620000；60C5h = 5000000；60B2h = 0。
   - 2026-11-12 重測（PT，6061h = 4，operation enabled，6041h = 0737h）：6071h = 150、200、300、400、500‰ 各維持 3 秒，SDO 寫入都被接受，但 **6074h（torque demand）全程是 0**，6077h／6078h 只有 ±30‰ 以內的雜訊，60CCh = 0，馬達不動。當時 6087h = 1000‰/s、6072h = 60E0h = 60E1h = 3000。紀錄：`bench_evidence/20261112-hmi-cia402-pt-node3.csv`。
+  - 2026-11-12 `cia402-torque-probe`：CST、CST＋SYNC、PT、PT＋SYNC，再加 60C8h／60C9h = ±60000，6071h = 150 都不出力（6074h = 0）。**Basic Joint Control（6060h = −1，RAM 07-21／07-22 = 0）有出力**：6071h = 150 時 6078h 約 41‰（0.62 A，約 1.46 Nm），空載 0.24 s 加速到 250000 inc/s。HMI 的 PT／CST 面板目前改用這個模式。
+  - 2026-11-12 `cia402-bjc-damping`：Basic Joint Control 下 RAM 07-22（Ks）= 1000 與 300，Enable 後目標力矩還是 0 就振盪（6078h 約 ±600‰ 逐筆變號）。
 - 請回答：
   0. 韌體 `OMS2MD1V100b` 的 PT／CST 是否已實作？6502h 回報支援（000003ADh），但 6071h 寫入後 6074h 不變。是否只接受 RPDO 送來的 6071h，或還需要其他物件／參數？
   1. 6071h 的單位與基準是什麼？CANopen 說明 Rev 8 §17.9 寫額定電流的千分比，§17.12.5 寫 0.1 % Rated Torque。6075h 讀到 15000 mA，型錄額定電流是 5.2 A。
   2. 力矩模式是否還要設定其他物件或參數才會出力（限速、限流、6087h torque slope、其他）？60C8h／60C9h = 0 而 60CAh = 0 時，力矩模式的速度有沒有被限制在 0？6076h = 1000 的單位是什麼（mNm、馬達側）？
   3. CST 是否需要 SYNC 才會採用 6071h？（CSV 不送 SYNC 也會跟 60FFh。）
+  4. Basic Joint Control 的 Kp／Ks（RAM 07-21／07-22，單位寫 0.1%）換算基準是什麼？建議值與可用範圍是多少？Ks = 300 就振盪是否正常？
+  5. Basic Joint Control 是不是這版韌體唯一能用 6071h 出力的模式？這個模式下有沒有速度上限（6080h、Duty 上限 03-05 以外）？
 - 證據：`docs/ACCEPTANCE.md`「1.5.0 HMI 實機驗收」步驟 23 PT、CST；`cia402-pt`（第七輪）。
 
 ### A-2 PP／PV 加減速太小時馬達不動

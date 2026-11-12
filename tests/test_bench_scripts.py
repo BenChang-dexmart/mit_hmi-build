@@ -639,17 +639,21 @@ def test_bjc_damping_runs_every_gain_then_the_duty_limit_and_writes_the_paramete
 
     code, report = _run(tmp_path, monkeypatch, setup, "--torque", "100", "cia402-bjc-damping")
     assert code == 0, report["result"]
-    assert list(report["runs"]) == ["ks1000", "ks300", "ks100", "ks30", "duty50"]
-    assert report["runs"]["ks300"]["ks_07_22"] == 300 and report["runs"]["duty50"]["duty_03_05"] == 50
+    assert list(report["runs"]) == ["ks3", "ks10", "ks30", "ks100", "duty50"]  # weakest gain first
+    assert report["runs"]["ks30"]["ks_07_22"] == 30 and report["runs"]["duty50"]["duty_03_05"] == 50
     assert report["restore"] == {"07-21": 0, "07-22": 0, "03-05": 1000} == report["ram_before"]
 
 
-def test_bjc_damping_skips_the_weaker_gains_after_the_guard_ended_a_hold(tmp_path, monkeypatch):
+def test_bjc_damping_stops_at_the_first_gain_that_oscillates_before_any_torque(tmp_path, monkeypatch):
+    """Bench 2026-11-12: Ks = 1000 and 300 oscillated at about 600 per mille with no torque asked."""
+
     def setup(drive):
         _cia402_mode(drive)
-        drive.od[(0x6078, 0)] = 2000  # the current guard ends the first hold
+        drive.od[(0x6078, 0)] = 600  # the current guard ends the idle time of the first gain
 
     code, report = _run(tmp_path, monkeypatch, setup, "--torque", "100", "cia402-bjc-damping")
-    assert code == 0 and report["stopped_at"] == "ks1000"
-    assert [k for k, v in report["runs"].items() if "skipped" in v] == ["ks300", "ks100", "ks30"]
-    assert report["runs"]["duty50"]["above_speed_guard"] and report["restore"]["07-22"] == 0
+    assert code == 0 and report["stopped_at"] == "ks3"
+    first = report["runs"]["ks3"]
+    assert first["ended_by"] == "current" and "hold" not in first and len(first["idle"]) == 1
+    assert [k for k, v in report["runs"].items() if "skipped" in v] == ["ks10", "ks30", "ks100"]
+    assert report["runs"]["duty50"]["ended_by"] == "current" and report["restore"]["07-22"] == 0

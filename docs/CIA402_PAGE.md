@@ -1,6 +1,6 @@
 # CiA 402 控制視窗（Dexmart HMI）
 
-狀態：2026-11-11 操作員在本視窗對 PJI106（node 3，OMS2，can0 1 Mbps，空載）逐一跑過七種模式：PP、PV、CSV、Homing（method 37）、CSP 通過；PT、CST 送出力矩後馬達不轉（6071h 寫入被接受），原因 UNKNOWN，待公司回覆。逐項紀錄在 `docs/ACCEPTANCE.md`「1.5.0 HMI 實機驗收」。其他型號、帶負載、其他 Homing method 未測。mock 測試：`tests/test_hmi.py` 中 `cia402` 開頭的測試。
+狀態：2026-11-11 操作員在本視窗對 PJI106（node 3，OMS2，can0 1 Mbps，空載）逐一跑過七種模式：PP、PV、CSV、Homing（method 37）、CSP 通過；標準 PT（6060h = 4）、CST（10）送出力矩後馬達不轉（6071h 寫入被接受，6074h 一直是 0）。2026-11-12 實機量到 Basic Joint Control（6060h = −1，Kp = Ks = 0）會出力，PT 與 CST 面板改用它送 6071h；**這兩個面板的新做法只在 mock 測過，實機待驗收（步驟 30）**。逐項紀錄在 `docs/ACCEPTANCE.md`「1.5.0 HMI 實機驗收」。其他型號、帶負載、其他 Homing method 未測。mock 測試：`tests/test_hmi.py` 中 `cia402` 開頭的測試。
 
 ## 位置
 
@@ -8,21 +8,23 @@
 
 版面：上方是 Prepare／Enable／Fault reset 與停止按鈕（Halt、Quick stop、Disable Voltage、緊急停止）；左側是模式清單；中間是所選模式的操作；右側固定顯示驅動器狀態。
 
-模式（`CIA402_MODES`）：PP、PV、PT、Homing、CSP、CSV、CST，全部開放（使用者 2026-11-11，需求 #5）。每個模式的面板下方寫出實機紀錄；標題旁標「已實機驗收（PJI106）」（綠）或「實機不出力（PJI106），未驗收」（PT、CST，黃）。驅動器可能仍激磁時不能切換模式。
+模式（`CIA402_MODES`）：PP、PV、PT、Homing、CSP、CSV、CST，全部開放（使用者 2026-11-11，需求 #5）。每個模式的面板下方寫出實機紀錄；標題旁標「已實機驗收（PJI106）」（綠）或「尚未在本視窗實機驗收」（PT、CST，黃）。驅動器可能仍激磁時不能切換模式。
 
 | 模式 | Enable 前的設定 | 面板 | 實機狀況 |
 |---|---|---|---|
 | PP（1） | `set_profile(vmax, acc, acc)` | Move（絕對位置，中心 ± N） | 通過（+20000 inc，目標到達） |
 | PV（3） | `set_profile(acceleration=acc, deceleration=acc)` | 目標速度 60FFh：送出（確認，3 秒後自動歸零）、歸零（不確認） | 通過（2000 inc/s） |
-| PT（4） | 讀 `torque_limit()`，沒有額定／峰值電流就拒絕 Enable | 目標力矩 6071h：送出（3 秒後自動歸零）、歸零 | 未通過：20‰、50‰ 不轉，6071h 換算基準 UNKNOWN |
+| PT（以 −1 送出） | 讀 `torque_limit(BASIC_JOINT)`（峰值力矩／額定力矩），沒有就拒絕 Enable；`enable_operation` 要求 RAM 07-21／07-22 = 0，並把 6071h、60B2h、60FFh 寫 0、607Ah 寫成 6064h | 目標力矩 6071h（額定力矩的 0.1%）：送出後由視窗以 1000‰/s 斜坡加上去，3 秒後歸零；歸零立刻結束 | 新做法未驗收。標準 PT（4）：20～500‰ 不出力 |
 | Homing（6） | `set_homing_speeds(vmax, vmax // 4)` | method（預設 37）、開始 Homing | method 37 通過，其他未測 |
 | CSP（8） | 無（`enable_operation` 把 607Ah 設成 6064h） | Move（斜坡）：每 10 ms 一步 607Ah＋SYNC，一步 vmax × 10 ms | 通過（20000 inc，2.6 s） |
 | CSV（9） | 無 | 同 PV（寫一次 60FFh，不送 SYNC） | 通過（不送 SYNC 也會跟） |
-| CST（10） | 同 PT | 同 PT | 未通過：50‰ 完全不動 |
+| CST（以 −1 送出） | 同 PT | 同 PT，但目標力矩直接寫入，不加斜坡 | 新做法未驗收。標準 CST（10）：不出力 |
 
-速度上限 vmax 用於 PP／PV／CSV／CSP 與 Homing 速度（SDK `set_velocity_limit`）；PT／CST 不用 vmax，Enable 時不檢查也不套用。力矩上限（‰，預設 100、最大 1000）在 Enable 時取 min(輸入值, SDK 的峰值電流上限)。CSP 的單步上限也在 SDK（`Cia402.set_position`：一步不超過 vmax × min(距上一步時間, 10 ms)），vmax 小於 100 inc/s 時 CSP 不能移動。CSP 斜坡期間按任何停止，SDK 拒絕下一步，斜坡中斷。
+速度上限 vmax 用於 PP／PV／CSV／CSP 與 Homing 速度（SDK `set_velocity_limit`）；PT／CST 不用 vmax，改用「力矩模式速度上限」。力矩上限（‰，預設 100、最大 1000）在 Enable 時取 min(輸入值, SDK 的峰值力矩上限)。
 
-PV／CSV／PT／CST 的自動歸零（送出 3 秒後）只會被本視窗的停止、Disable Voltage 或新的目標取消；`app.stop_gen` 因別處的停止（例如 MIT Disable）改變時仍會歸零。目標或歸零的寫入失敗（SDO 逾時等）而且沒有停止生效時，本視窗送 Quick stop（停止字不受寫入封鎖限制），再顯示錯誤。
+PT／CST 的一次送出是一個 worker 工作（`Cia402Page._torque_run`）：Basic Joint Control 在 Kp = Ks = 0 時驅動器沒有阻尼（空載 150 約 1.1×10⁶ inc/s²），所以視窗每約 5 ms 讀 6064h 算速度，順著力矩方向的速度到上限的一半開始把 6071h 按比例減小，到上限時為 0（送出的力矩永遠在 0 與目標之間）；速度超過上限 1.5 倍時寫 0 並送 Quick stop；滿 3 秒、按「歸零」或任何停止就結束並寫 0。期間每 0.2 s 讀力矩讀數顯示在狀態欄並記到 CSV（事件 `torque_run`）。這段時間 worker 被佔用，其他讀取要等它結束；停止按鈕走旁路執行緒，不受影響。驅動器的 Ks（07-22）不使用：300 與 1000 在實機上振盪。CSP 的單步上限也在 SDK（`Cia402.set_position`：一步不超過 vmax × min(距上一步時間, 10 ms)），vmax 小於 100 inc/s 時 CSP 不能移動。CSP 斜坡期間按任何停止，SDK 拒絕下一步，斜坡中斷。
+
+PV／CSV 的自動歸零（送出 3 秒後）只會被本視窗的停止、Disable Voltage 或新的目標取消；`app.stop_gen` 因別處的停止（例如 MIT Disable）改變時仍會歸零。目標或歸零的寫入失敗（SDO 逾時等）而且沒有停止生效時，本視窗送 Quick stop（停止字不受寫入封鎖限制），再顯示錯誤。
 
 ## 按鈕
 
@@ -47,7 +49,8 @@ PV／CSV／PT／CST 的自動歸零（送出 3 秒後）只會被本視窗的停
 | 安全窗口 N（inc） | 1～50000 | 500 | Move 時檢查 |
 | vmax（inc/s） | 1～10000 | 1000 | Enable 時套用 |
 | 加減速（inc/s²） | 1～1000000 | 200000 | PP／PV Enable 時套用（2000 在 PJI106、PJI78 上讓 606Bh 停在 0，2026-11-11） |
-| 力矩上限（‰） | 1～1000 | 100 | PT／CST Enable 時套用 |
+| 力矩上限（‰，額定力矩的 0.1%） | 1～1000 | 100 | PT／CST Enable 時套用 |
+| 力矩模式速度上限（inc/s） | 1～300000 | 100000 | PT／CST Enable 時套用 |
 
 安全窗口中心在每次 Enable 開始時清除，按 Disable Voltage 時也清除；只有 Enable 成功時才記錄實際位置。Enable 失敗，或 Enable 在最後一次停止檢查之前被停止，中心就是空的，Move 會被拒絕，直到下一次 Enable 成功。Halt 與 Quick stop 不清除中心。App 的緊急停止不經過本頁按鈕，中心不會在那時清除，但下一次 Enable 開始時會清除。
 
@@ -82,7 +85,8 @@ PV／CSV／PT／CST 的自動歸零（送出 3 秒後）只會被本視窗的停
 - 估算輸出角度（見上）。
 - 60F2h 參考（為何相對移動不允許）。
 - 實機上此頁的按鈕：未驗證（只有上面的 SDK 腳本跑過實機）。PV、PT、Homing、CSP、CSV、CST 面板（2026-11-11）只在 mock 測過。
-- 6071h（PT／CST）的換算基準：UNKNOWN（見 `docs/ACCEPTANCE.md`）。
+- 6071h 的換算基準：Basic Joint Control 是額定力矩的 0.1%（PJI106 實測一點：150 ≈ 1.46 Nm）；標準 PT／CST 不出力，基準 UNKNOWN。
+- Basic Joint Control 的 Kp／Ks 可用範圍：UNKNOWN（Ks = 300、1000 振盪）。
 - CSP 不送 SYNC 時驅動器是否跟 607Ah：UNKNOWN（本視窗照實機腳本每步送 SYNC；SYNC 是廣播，會讓其他節點的同步 PDO 也回應）。
 - EMCY 顯示：沒有自動測試，只在程式碼中讀取 `Motor.last_emcy`。
 - CSV 紀錄在實機上的內容與寫入行為：未驗證（只有 mock 測試）。

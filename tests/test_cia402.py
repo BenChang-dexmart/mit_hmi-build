@@ -1,3 +1,5 @@
+import dataclasses
+
 import pytest
 
 from dexmart import cia402
@@ -584,3 +586,55 @@ def test_torque_cap_uses_the_datasheet_rated_current_when_6075h_is_lower(cia):
     controller, motor, drive, c = cia
     drive.od[(0x6075, 0)] = 1000  # 1 A: a smaller base would loosen the cap
     assert c.torque_limit() == int(motor.model.peak_current_a / motor.model.rated_current_a * 1000)
+
+
+def test_basic_joint_control_sends_torque_only_with_zero_gains(cia):
+    """Bench 2026-11-12 (PJI106): 6071h produces torque only with 6060h = -1; Ks = 300 oscillated."""
+    controller, motor, drive, c = cia
+    assert c.torque_limit(cia402.BASIC_JOINT) is None  # the test model has no rated torque: no cap, no torque
+    motor.model = dataclasses.replace(motor.model, rated_torque_nm=4.0)
+    limit = c.torque_limit(cia402.BASIC_JOINT)
+    assert limit == 2500  # peak 10 Nm over rated 4 Nm, in 0.1 %
+    c.set_mode(cia402.BASIC_JOINT, confirm=True)
+    drive.ram[(7, 22)] = 30
+    sent = len(drive.controlwords)
+    with pytest.raises(SafetyError, match="07-22"):
+        c.enable_operation(confirm=True)
+    assert len(drive.controlwords) == sent and not c.enabled  # refused before any controlword
+    drive.ram[(7, 22)] = 0
+    for index in (0x6071, 0x60B2, 0x60FF):
+        drive.od[(index, 0)] = 77  # an old term must not act the moment operation is enabled
+    drive.od[(0x6064, 0)] = 1234
+    c.enable_operation(confirm=True)
+    assert [drive.od[(i, 0)] for i in (0x6071, 0x60B2, 0x60FF, 0x607A)] == [0, 0, 0, 1234]
+    with pytest.raises(SafetyError, match="peak torque cap"):
+        c.set_torque(limit + 1, confirm=True)
+    c.set_torque(-150, confirm=True)
+    assert c.read_object(0x6071) == -150
+    c.disable_voltage()
+
+
+def test_basic_joint_gains_are_refused_while_enabled_and_zero_torque_passes_a_stop(cia):
+    """Reviewer 2026-11-12: the Kp = Ks = 0 check ran only at enable; a stop left 6071h where it was."""
+    controller, motor, drive, c = cia
+    motor.model = dataclasses.replace(motor.model, rated_torque_nm=4.0)
+    for key in ((7, 21), (7, 22)):
+        drive.max[key] = 1000
+    c.set_mode(cia402.BASIC_JOINT, confirm=True)
+    c.enable_operation(confirm=True)
+    for pid in ("07-21", "07-22"):
+        with pytest.raises(SafetyError, match="Basic Joint Control gain"):
+            motor.write_raw(pid, 30, "ram")
+        assert motor.write_raw(pid, 0, "ram") == 0
+    c.set_torque(50, confirm=True)
+    c.halt()
+    with pytest.raises(SafetyError, match="stop"):
+        c.set_torque(0, confirm=True)
+    c.zero_torque()
+    assert drive.od[(0x6071, 0)] == 0
+    c.disable_voltage()
+    assert motor.write_raw("07-22", 30, "ram") == 30  # not enabled: the bench step sets gains here
+    with pytest.raises(SafetyError, match="07-22"):
+        c.enable_operation(confirm=True)
+    c.enable_operation(confirm=True, allow_gains=True)
+    c.disable_voltage()

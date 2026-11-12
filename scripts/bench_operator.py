@@ -1403,15 +1403,19 @@ def s_cia402_torque_probe(m, log, args):
     print("found:", log["found"], "| restored:", restore)
 
 
-BJC_KS = (1000, 300, 100, 30)  # RAM 07-22 values tried in this order: strongest damping first
+# RAM 07-22 values tried in this order, weakest first. Bench 2026-11-12 (PJI106): 1000 and 300 made the
+# velocity loop oscillate at +/-600 per mille of current as soon as operation was enabled, target torque 0.
+BJC_KS = (3, 10, 30, 100)
 BJC_DUTY = 50  # RAM 03-05 (0.1 %) for the duty-limit attempt: 5 %
-BJC_MAX_CURRENT = 1500  # per mille on 6078h: a gain that makes the loop oscillate ends the hold too
+# per mille on 6078h: --torque 100 needs about 30; more means the gain drives the current (oscillation). The
+# 2026-11-12 oscillation stayed near 600, under the old guard of 1500, and ran until Ctrl-C.
+BJC_MAX_CURRENT = 300
 
 
-def _bjc_hold(c, rows, seconds) -> bool:
-    """Sample 6064h, 6077h, 6078h for `seconds`; True when the speed worked out from 6064h is above
-    PROBE_MAX_VEL (606Ch lags by about 0.1 s on the PJI106: bench 2026-11-12) or the current is above
-    BJC_MAX_CURRENT."""
+def _bjc_hold(c, rows, seconds) -> str | None:
+    """Sample 6064h, 6077h, 6078h for `seconds`; "speed" when the speed worked out from 6064h is above
+    PROBE_MAX_VEL (606Ch lags by about 0.1 s on the PJI106: bench 2026-11-12), "current" when 6078h is above
+    BJC_MAX_CURRENT, None when the time ran out."""
     t0 = time.monotonic()
     while time.monotonic() - t0 < seconds:
         row = [round(time.monotonic() - t0, 3), c.position(), c.read_object(0x6077), c.read_object(0x6078)]
@@ -1420,14 +1424,17 @@ def _bjc_hold(c, rows, seconds) -> bool:
         else:
             row.append(0)
         rows.append(row)
-        if abs(row[4]) > PROBE_MAX_VEL or abs(row[3]) > BJC_MAX_CURRENT:
-            return True
-    return False
+        if abs(row[3]) > BJC_MAX_CURRENT:
+            return "current"
+        if abs(row[4]) > PROBE_MAX_VEL:
+            return "speed"
+    return None
 
 
-def _bjc_run(m, c, sub, torque, ks, duty) -> bool:
-    """Basic Joint Control with Kp = 0: set Ks (and the duty limit), enable, torque for 1.5 s, zero for 0.7 s,
-    disable voltage. True when the speed guard ended the hold."""
+def _bjc_run(m, c, sub, torque, ks, duty) -> str | None:
+    """Basic Joint Control with Kp = 0: set Ks (and the duty limit), enable, 0.5 s with no torque, torque for
+    1.5 s, zero for 0.7 s, disable voltage. Returns what ended it early: "current" (the gain oscillates; this
+    ends the idle time too, before any torque) or "speed"."""
     with _cia_disabled_after(c, sub):
         m.write_raw("07-21", 0, "ram")
         sub["ks_07_22"] = m.write_raw("07-22", ks, "ram")
@@ -1438,14 +1445,16 @@ def _bjc_run(m, c, sub, torque, ks, duty) -> bool:
             raise RuntimeError("6061h is not -1 after 6060h = -1")
         for index, value in ((0x6071, 0), (0x60B2, 0), (0x60FF, 0), (0x607A, c.position())):
             c._write(index, 0, value, f"{index:04X}h = {value} before enable operation")
-        c.enable_operation(confirm=True)
+        c.enable_operation(confirm=True, allow_gains=True)
         sub["idle"] = []
-        _bjc_hold(c, sub["idle"], 0.5)
+        sub["ended_by"] = ended = _bjc_hold(c, sub["idle"], 0.5)
+        if ended:  # oscillating with no torque asked: disable voltage now (the context manager)
+            return ended
         c._write(0x6071, 0, torque, f"target torque {torque}", motion=True)
         sub["hold"] = rows = []
-        sub["above_speed_guard"] = fast = _bjc_hold(c, rows, 1.5)
+        sub["ended_by"] = ended = _bjc_hold(c, rows, 1.5)
         c._write(0x6071, 0, 0, "target torque 0", motion=True)
-        if fast:
+        if ended:
             c.quick_stop()
         sub["after"] = []
         _bjc_hold(c, sub["after"], 0.7)
@@ -1459,42 +1468,44 @@ def _bjc_run(m, c, sub, torque, ks, duty) -> bool:
             "torque_mean_6077h": round(sum(r[2] for r in rows) / len(rows), 1),
             "speed_0p5s_after_zero": sub["after"][-1][4],
         }
-        return fast
+        return ended
 
 
 @step(
     "cia402-bjc-damping",
     "E7 (needs RAM 01-11 = 5; the motor TURNS, unloaded shaft only): how fast Basic Joint Control (6060h = "
     "-1) turns the free motor with --torque (default 300, use 100) and a velocity gain. RAM 07-22 (Ks) = "
-    "1000, 300, 100, 30 in that order with 60FFh = 0, 1.5 s each; then Ks = 0 with RAM 03-05 (duty limit) = "
-    "50. A hold ends above 100000 inc/s or 1500 per mille of current (quick stop); weaker gains are then "
-    "skipped. Writes 07-21, 07-22 and 03-05 back.",
+    "3, 10, 30, 100 in that order (weakest first) with 60FFh = 0, 1.5 s each; then Ks = 0 with RAM 03-05 (duty "
+    "limit) = 50. A hold ends above 100000 inc/s or 300 per mille of current; a current trip means the gain "
+    "oscillates, and the stronger gains are then skipped. Writes 07-21, 07-22 and 03-05 back.",
 )
 def s_cia402_bjc_damping(m, log, args):
     c = _cia_prepare(m, log)
     torque = args.torque
-    limit = c.torque_limit()
+    limit = c.torque_limit(cia402.BASIC_JOINT)
     if limit is None or not 0 < torque <= limit:
-        raise RuntimeError(f"--torque {torque} must be 1..{limit} per mille (the model's peak current cap)")
+        raise RuntimeError(
+            f"--torque {torque} must be 1..{limit} (0.1 % of rated torque, the peak torque cap)"
+        )
     log["torque_per_mille"] = torque
     log["ram_before"] = before = {pid: m.read_raw(pid, "ram") for pid in ("07-21", "07-22", "03-05")}
     print("before:", before)
     log["runs"] = runs = {}
     try:
         for label, ks, duty in [(f"ks{k}", k, None) for k in BJC_KS] + [(f"duty{BJC_DUTY}", 0, BJC_DUTY)]:
-            if duty is None and "stopped_at" in log:  # weaker damping would only be faster
+            if duty is None and "stopped_at" in log:  # a stronger gain would only oscillate harder
                 runs[label] = {"skipped": f"after {log['stopped_at']}"}
                 continue
             sub = runs[label] = {}
             try:
-                fast = _bjc_run(m, c, sub, torque, ks, duty)
+                ended = _bjc_run(m, c, sub, torque, ks, duty)
             except Exception as exc:
                 sub["error"] = f"{type(exc).__name__}: {exc}"
-                fast = True  # unknown outcome: do not go on to weaker damping
-            print(f"{label}: {sub.get('summary') or sub.get('error')}")
+                ended = "current"  # unknown outcome: do not go on to a stronger gain
+            print(f"{label}: {sub.get('summary') or sub.get('error') or sub.get('ended_by')}")
             if sub.get("state_after") != "switch_on_disabled":
                 raise RuntimeError(f"{label}: not switch_on_disabled afterwards; stopping")
-            if duty is None and fast:
+            if duty is None and ended == "current":
                 log["stopped_at"] = label  # the remaining gains are skipped; the duty attempt still runs
             if duty is not None:  # the duty limit goes back before anything else runs
                 m.write_raw("03-05", before["03-05"], "ram")
@@ -2486,6 +2497,7 @@ def main(argv=None) -> int:
             model = ModelSpec(
                 name="MOCK",
                 peak_torque_nm=10.0,
+                rated_torque_nm=2.0,
                 rated_current_a=5.2,
                 peak_current_a=45.0,
                 verified_firmware=(drives[0].strings[0x100A],),

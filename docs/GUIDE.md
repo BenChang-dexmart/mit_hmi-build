@@ -211,7 +211,7 @@ c.enable_operation(confirm=True); c.set_velocity(2000, confirm=True); c.disable_
 - Encoder 馬達的 Multi-Drive JG 要 01-11 = **2**。模式 0 會回 echo 但不轉，也不回例外應答。
 - echo 反映的是處理指令**之前**的狀態，要看下一筆 echo 才看得到指令效果。
 - CiA 402 PV 的速度單位是 inc/s：2000 = 6 rpm。
-- 01-11 只改 RAM 再 `configure()` 就會生效；`reset_node` 會回到 EEP 的值。寫 RAM 01-11 後，在 `configure()`、NMT reset node 或重開機之前，所有 `prepare()` 都會拒絕（reset communication 不算，其他主站在匯流排上送的也一樣）。其他工具或先前的 Controller 寫的 RAM 01-11 偵測不到。寫 01-11、`configure()`、重開機後，Multi-Drive 與 CiA 402 物件都要重新 `prepare()`，PDO mapping 也要重新 `read_pdo()`（停止指令不受影響）。
+- 01-11 只改 RAM 再 `configure()` 就會生效，但 **PDO 對應不會跟著換**：對應在上電時依 EEP 01-11 建立（0／1／2 是 MultiCMD，5 是 CiA 402 CAN）。EEP 01-11 = 5 的驅動器要用 Multi-Drive，得寫 EEP 01-11 = 2 再 `reset_node` 或重新上電（2026-11-12 實機）；EEP 是 6（MIT）時上電的對應就是 MultiCMD，只改 RAM 即可（2026-10-06 實機）。`reset_node` 會回到 EEP 的值。寫 RAM 01-11 後，在 `configure()`、NMT reset node 或重開機之前，所有 `prepare()` 都會拒絕（reset communication 不算，其他主站在匯流排上送的也一樣）。其他工具或先前的 Controller 寫的 RAM 01-11 偵測不到。寫 01-11、`configure()`、重開機後，Multi-Drive 與 CiA 402 物件都要重新 `prepare()`，PDO mapping 也要重新 `read_pdo()`（停止指令不受影響）。
 - CiA 402：`move_to` 與歸原會先讀驅動器的 6081h／6099h，超過 `set_velocity_limit` 就拒絕；PV／PT／CSV／CST 模式 `enable_operation` 前先把 60FFh／6071h 寫 0，CSP 把 607Ah 設成目前位置；operation enabled 時不能 `set_mode`；`switch_on` 要 `confirm=True`。
 - Multi-Drive：ALM_RST 要 `confirm=True`；NMT pre-op／stop／reset 前，SDK 會先對送過運轉指令的 Multi-Drive 送 FREE、對已啟用的 CiA 402 送 Disable voltage。
 - `set_torque` 的上限是峰值電流／max(型錄額定電流, 驅動器 6075h)（‰）；PJI106 的 6075h 是 15 A，上限 3000‰。驅動器實際用哪個基準：UNKNOWN，所以取較大者，上限不會超過峰值電流。

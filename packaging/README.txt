@@ -64,5 +64,5 @@ Dexmart 關節模組（PJI57／PJI78／PJI106）的參數、監視、診斷與 M
 安全
   ■ 按鈕或 Esc 對全部馬達送停止（FD，釋放扭力）。這不是硬體急停：必須能隨時切斷馬達電源。
   讓馬達出力前，確認機構與負載安全；有負載時 FD 會讓負載落下。
-  未在實機驗證：Multi-Drive／Multi-Drive Lite 視窗、Net IO、有負載、多顆同時運轉、新版參數檔的驅動板、外部 driverlist 資料夾。
+  未在實機驗證：Multi-Drive／Multi-Drive Lite 的多軸操作、Net IO、有負載、多顆同時運轉、新版參數檔的驅動板、外部 driverlist 資料夾。
   CiA 402 的 PT／CST 在 PJI106 實機送出力矩後馬達不轉，不要依賴。詳見 DexmartHMI-Manual.pdf 第 8 章。第一次使用先只讀取。

@@ -10,21 +10,21 @@
 | 步驟 | 內容 | 結果 |
 |---|---|---|
 | 23 | CiA 402 視窗七種模式（PJI106 node 3，空載，2026-11-11） | PP、PV、CSV、Homing（method 37）、CSP 通過；PT、CST 馬達不轉（待公司回覆） |
-| 24 | Multi-Drive／Multi-Drive Lite 視窗 | 未執行（要先由操作員把 RAM 01-11 改成 0 或 2） |
+| 24 | Multi-Drive／Multi-Drive Lite 視窗（PJI106 node 3，2026-11-12） | 單軸通過：SVON、JG、ISTOP、FREE、全部 ISTOP、關窗 FREE、兩視窗互斥、Lite。兩軸未執行（只有一顆馬達）。要先寫 EEP 01-11 = 2 再重置驅動器 |
 | 25 | Mini-Master（PJI78 node 3，2026-11-11） | 通過 |
 | 26 | 自訂馬達 | 功能已移除（使用者 2026-11-11） |
 | 27 | 新版參數檔的驅動板 | 未執行（手邊沒有新板子） |
 
 ## 已驗證（實機）
 
-- PJI106（`OMS2MD1V100b`）：MIT、參數讀寫、監控、Configure、Alarm Reset、NMT、通訊逾時、PDO echo、看門狗、set zero、維護功能；SDK 的 Multi-Drive JG／位置／Net IO／Lite（2026-10-05～06）；HMI CiA 402 視窗五種模式（2026-11-11）。
+- PJI106（`OMS2MD1V100b`）：MIT、參數讀寫、監控、Configure、Alarm Reset、NMT、通訊逾時、PDO echo、看門狗、set zero、維護功能；SDK 的 Multi-Drive JG／位置／Net IO／Lite（2026-10-05～06）；HMI CiA 402 視窗五種模式（2026-11-11）；HMI Multi-Drive／Lite 視窗單軸（2026-11-12）。
 - PJI78（`OMS1MD1V101b`）：參數寫入、單顆 MIT、CiA 402 Homing（method 37）與 PP（SDK 腳本，2026-10-19）；Mini-Master（2026-11-11）。
 - HMI 唯讀：單顆與三顆（node 10～12）的掃描、連線、總覽、單軸視窗、斷電偵測與恢復（2026-10-06～08）。
 - Windows：gs_usb 連線與讀值（人工觀察，2026-10-07、10-08）。
 
 ## 只在 mock
 
-- Multi-Drive／Multi-Drive Lite 視窗；參數複製到多顆馬達；多軸急停；HMI 的 Net IO 送出；外部 driverlist 資料夾；新版參數檔的 Monitor 分區與英文／簡體名稱。
+- Multi-Drive／Multi-Drive Lite 視窗的兩軸操作；參數複製到多顆馬達；多軸急停；HMI 的 Net IO 送出；外部 driverlist 資料夾；新版參數檔的 Monitor 分區與英文／簡體名稱。
 
 ## 未驗證或未解決
 

@@ -265,6 +265,7 @@ SDK 的 MIT 看門狗預設 0.1 秒（2026-10-05 加入）：手動逐行執行 
   - 中斷連線（10:36:54）：對兩種指令集都送 FREE（`203#05…`、`503#05…`）。
   - 兩軸：未執行（只有一顆馬達）。
   - 證據：`bench_evidence/20261112-hmi-multidrive-node3-candump.log`（去掉 SDO 讀取）。
+  - 還原（約 10:50）：操作員把 EEP 01-11 寫回 5 並 Reset Drive；讀回 EEP 01-11 = 5、RAM 01-11 = 5、1600h:01 = 60400010h（CiA 402 CAN 對應）。
 
 ## 已知限制（1.0.0）
 
@@ -278,6 +279,7 @@ SDK 的 MIT 看門狗預設 0.1 秒（2026-10-05 加入）：手動逐行執行 
 - 轉接器進入 ERROR-PASSIVE（例如拔插馬達電源）後，HMI 不會自動復原介面，要 `ip link set canX down && up`。
 - `PdoMapping.pack(values, signed=None)` 與沒傳 `signed` 的 `send_rpdo` 接受有號與無號範圍的聯集（i16 欄位可寫 40000，會以 -25536 送出）；只有 Multi-Drive 路徑傳入 `SIGNED` 做嚴格檢查（ledger C 核對，2026-10-07 仍開放）。
 - 經 `send_rpdo` 送出的 CiA 402 欄位（60FFh、6071h、607Ah）沒有速度或力矩上限；上限只套用在 `set_velocity`、`set_torque`（README 已註明）。
+- mock 的 PDO 對應固定是 MultiCMD（§16.1），不隨 01-11 改變；實機在上電時依 EEP 01-11 建立對應（01-11 = 5 時是 CiA 402 CAN 對應，Configure 不重建，2026-11-12）。所以 mock 上「RAM 01-11 = 2 + Configure 後 Multi-Drive 可用」在實機不成立，要寫 EEP 再重置。
 - mock：dynamic 選頁（寫 09-17）立即生效，實機切換時機 UNKNOWN；沒有 TPDO event timer（與 bench 驅動器一致，TPDO 只在 SYNC 或 RPDO echo 時送出）。mock 在 NMT Stopped 下回應 MIT，與 2026-10-06 實機一致（SDO 不回的部分 mock 未模擬）。
 - `bench_operator.py` 的 `_disabled_after`／`_cia_disabled_after`：停止指令本身丟例外時不會記錄 `state_after`／`status_after_disable`（JSON 仍寫出，例外文字在 `result`）。
 - 1.0.0 最終審查（2026-10-07，三個 reviewer，mock）已修：SDO 分段上傳遇到空段無限迴圈、設定檔型別錯誤讓程式起不來、python-can 收到超過 8 byte 的 frame 會結束 RX、急停時正在執行中的 Net IO 寫入仍會送出、`send_rpdo` 的 `expect_mapping` 可繞過 Multi-Drive 檢查、MIT 頻率欄位未限制、急停丟掉排隊工作後參數／診斷頁與連線按鈕卡住、Disconnect 的 close 被急停丟掉、Dynamic 確認只問一次。未修（🟢）：`toggle_logger` 開檔失敗只記到 `report_callback_exception`（exe 看不到）；`test_language_switch_with_a_monitor_read_in_flight_keeps_the_worker_alive` 沒有真的讓舊回呼丟例外。

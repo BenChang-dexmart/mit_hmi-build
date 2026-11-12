@@ -763,13 +763,13 @@ TABLE: dict[str, tuple[str, str]] = {
         "CST 力矩（直接）",
         "CST torque (direct)",
     ),
-    "標準 PT（6060h = 4）在 PJI106 不出力（6074h 一直是 0），本視窗改用 Basic Joint Control（6060h = −1，Kp = Ks = 0）送 6071h：單位是額定力矩的 0.1%（PJI106 實測 150 ≈ 1.46 Nm）。目標力矩由本視窗以 1000‰/s 斜坡加上去；速度接近上限時力矩自動減小，3 秒後歸零。": (
-        "标准 PT（6060h = 4）在 PJI106 不出力（6074h 一直是 0），本窗口改用 Basic Joint Control（6060h = −1，Kp = Ks = 0）发送 6071h：单位是额定力矩的 0.1%（PJI106 实测 150 ≈ 1.46 Nm）。目标力矩由本窗口以 1000‰/s 斜坡加上去；速度接近上限时力矩自动减小，3 秒后归零。",
-        "Standard PT (6060h = 4) gives no torque on the PJI106 (6074h stays 0), so this window sends 6071h in Basic Joint Control (6060h = −1, Kp = Ks = 0): the unit is 0.1% of the rated torque (PJI106 measured 150 ≈ 1.46 Nm). The window ramps the target torque at 1000‰/s, reduces it as the speed nears the limit and sets it back to 0 after 3 s.",
+    "標準 PT（6060h = 4）在 PJI106 不出力（6074h 一直是 0），本視窗改用 Basic Joint Control（6060h = −1，Kp = Ks = 0）送 6071h：單位是額定力矩的 0.1%（PJI106 實測 150 ≈ 1.46 Nm）。目標力矩由本視窗以 1000‰/s 斜坡加上去；速度接近上限時力矩自動減小，3 秒後歸零。PJI106 實機（空載，50‰，速度上限 100000）：加速後穩在約 90000 inc/s，歸零後滑行約 60000 inc 停下。": (
+        "标准 PT（6060h = 4）在 PJI106 不出力（6074h 一直是 0），本窗口改用 Basic Joint Control（6060h = −1，Kp = Ks = 0）发送 6071h：单位是额定力矩的 0.1%（PJI106 实测 150 ≈ 1.46 Nm）。目标力矩由本窗口以 1000‰/s 斜坡加上去；速度接近上限时力矩自动减小，3 秒后归零。PJI106 实机（空载，50‰，速度上限 100000）：加速后稳在约 90000 inc/s，归零后滑行约 60000 inc 停下。",
+        "Standard PT (6060h = 4) gives no torque on the PJI106 (6074h stays 0), so this window sends 6071h in Basic Joint Control (6060h = −1, Kp = Ks = 0): the unit is 0.1% of the rated torque (PJI106 measured 150 ≈ 1.46 Nm). The window ramps the target torque at 1000‰/s, reduces it as the speed nears the limit and sets it back to 0 after 3 s. PJI106 hardware (no load, 50‰, speed limit 100000): it settles near 90000 inc/s and coasts about 60000 inc after the zero.",
     ),
-    "標準 CST（6060h = 10）在 PJI106 不出力，本視窗改用 Basic Joint Control（6060h = −1，Kp = Ks = 0）送 6071h：單位是額定力矩的 0.1%（PJI106 實測 150 ≈ 1.46 Nm）。目標力矩直接寫入，不加斜坡；速度接近上限時力矩自動減小，3 秒後歸零。": (
-        "标准 CST（6060h = 10）在 PJI106 不出力，本窗口改用 Basic Joint Control（6060h = −1，Kp = Ks = 0）发送 6071h：单位是额定力矩的 0.1%（PJI106 实测 150 ≈ 1.46 Nm）。目标力矩直接写入，不加斜坡；速度接近上限时力矩自动减小，3 秒后归零。",
-        "Standard CST (6060h = 10) gives no torque on the PJI106, so this window sends 6071h in Basic Joint Control (6060h = −1, Kp = Ks = 0): the unit is 0.1% of the rated torque (PJI106 measured 150 ≈ 1.46 Nm). The target torque is written directly with no ramp, reduced as the speed nears the limit and set back to 0 after 3 s.",
+    "標準 CST（6060h = 10）在 PJI106 不出力，本視窗改用 Basic Joint Control（6060h = −1，Kp = Ks = 0）送 6071h：單位是額定力矩的 0.1%（PJI106 實測 150 ≈ 1.46 Nm）。目標力矩直接寫入，不加斜坡；速度接近上限時力矩自動減小，3 秒後歸零。PJI106 實機（空載，50‰，速度上限 100000）：加速後穩在約 90000 inc/s，歸零後滑行約 60000 inc 停下。": (
+        "标准 CST（6060h = 10）在 PJI106 不出力，本窗口改用 Basic Joint Control（6060h = −1，Kp = Ks = 0）发送 6071h：单位是额定力矩的 0.1%（PJI106 实测 150 ≈ 1.46 Nm）。目标力矩直接写入，不加斜坡；速度接近上限时力矩自动减小，3 秒后归零。PJI106 实机（空载，50‰，速度上限 100000）：加速后稳在约 90000 inc/s，归零后滑行约 60000 inc 停下。",
+        "Standard CST (6060h = 10) gives no torque on the PJI106, so this window sends 6071h in Basic Joint Control (6060h = −1, Kp = Ks = 0): the unit is 0.1% of the rated torque (PJI106 measured 150 ≈ 1.46 Nm). The target torque is written directly with no ramp, reduced as the speed nears the limit and set back to 0 after 3 s. PJI106 hardware (no load, 50‰, speed limit 100000): it settles near 90000 inc/s and coasts about 60000 inc after the zero.",
     ),
     "尚未在本視窗實機驗收": (
         "尚未在本窗口实机验收",

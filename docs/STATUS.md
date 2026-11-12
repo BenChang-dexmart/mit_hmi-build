@@ -9,7 +9,7 @@
 
 | 步驟 | 內容 | 結果 |
 |---|---|---|
-| 23 | CiA 402 視窗七種模式（PJI106 node 3，空載，2026-11-11） | PP、PV、CSV、Homing（method 37）、CSP 通過；PT、CST 馬達不轉（待公司回覆） |
+| 23 | CiA 402 視窗七種模式（PJI106 node 3，空載，2026-11-11） | PP、PV、CSV、Homing（method 37）、CSP 通過；標準 PT（4）、CST（10）不出力。2026-11-12 PT／CST 面板改用 Basic Joint Control（6060h = −1）後通過（步驟 30：50‰、空載） |
 | 24 | Multi-Drive／Multi-Drive Lite 視窗（PJI106 node 3，2026-11-12） | 通過。單軸（node 3）：SVON、JG、ISTOP、FREE、全部 ISTOP、關窗 FREE、兩視窗互斥、Lite。兩軸（node 3、6）：兩個視窗的 SVON、JG、全部 ISTOP、FREE、關窗 FREE。要先寫 EEP 01-11 = 2 再重置驅動器 |
 | 25 | Mini-Master（PJI78 node 3，2026-11-11） | 通過 |
 | 26 | 自訂馬達 | 功能已移除（使用者 2026-11-11） |
@@ -28,7 +28,7 @@
 
 ## 未驗證或未解決
 
-- CiA 402 PT／CST 不出力、6071h 換算基準；PP／PV 加減速 2000 不起步的原因（要問公司的問題整理在 `docs/COMPANY_QUESTIONS.md`）。
+- 標準 PT（4）／CST（10）不出力的原因、Basic Joint Control 的 Kp／Ks 可用範圍（Ks = 300 振盪）；HMI 力矩模式的負方向、大於 100‰、帶負載未測；PP／PV 加減速 2000 不起步的原因（要問公司的問題整理在 `docs/COMPANY_QUESTIONS.md`）。
 - PJI57；帶負載；同一條匯流排多顆同時運轉。
 - Windows：Setup.exe 的 WinUSB 在實際電腦上自動綁定、程式碼簽章、100%／125%／150% 縮放版面、寫入與控制。
 - 其他 UNKNOWN：`docs/ACCEPTANCE.md`「待查」與「已知限制」。

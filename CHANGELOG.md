@@ -15,7 +15,7 @@
 - CiA 402 視窗在 PT／CST 啟用時多讀四個值並顯示在狀態欄：力矩命令（6074h）、實際力矩（6077h）、實際電流（6078h）與力矩限制狀態（60CCh），也寫進 CiA 402 紀錄檔。用來查 PT／CST 在實機不出力停在哪一段。
 - 使用說明書更新到 1.5.0：CiA 402 七種模式與實機結果、Multi-Drive／Multi-Drive Lite、Mini-Master、Monitor 分區、參數名稱語言。
 
-- CiA 402 視窗的 PT 與 CST 面板改用 Basic Joint Control（6060h = −1，Kp = Ks = 0）送目標力矩：標準 PT（4）與 CST（10）在 PJI106 （韌體 `OMS2MD1V100b`）不出力，Basic Joint Control 實機量到 150 ≈ 1.46 Nm（單位是額定力矩的 0.1%）。PT 由視窗以 1000‰/s 斜坡加力矩，CST 直接寫入；新增「力矩模式速度上限」（預設 100000 inc/s）：速度到上限的一半開始減力矩，到上限時力矩為 0，超過 1.5 倍歸零並 Quick stop；3 秒後歸零，「歸零」立刻結束。Enable 時 RAM 07-21／07-22（Kp／Ks）不是 0 會拒絕。**這兩個面板目前只在模擬測過，實機待驗收（`docs/ACCEPTANCE.md` 步驟 30）。**
+- CiA 402 視窗的 PT 與 CST 面板改用 Basic Joint Control（6060h = −1，Kp = Ks = 0）送目標力矩：標準 PT（4）與 CST（10）在 PJI106 （韌體 `OMS2MD1V100b`）不出力，Basic Joint Control 實機量到 150 ≈ 1.46 Nm（單位是額定力矩的 0.1%）。PT 由視窗以 1000‰/s 斜坡加力矩，CST 直接寫入；新增「力矩模式速度上限」（預設 100000 inc/s）：速度到上限的一半開始減力矩，到上限時力矩為 0，超過 1.5 倍歸零並 Quick stop；3 秒後歸零，「歸零」立刻結束。Enable 時 RAM 07-21／07-22（Kp／Ks）不是 0 會拒絕。實機（PJI106，空載，50‰）通過：加速後穩在約 90000 inc/s，歸零後滑行停下。
 
 ### 修正與改進
 
@@ -38,7 +38,7 @@
 
 ### 實機驗證（2026-11-11～12，操作員執行，PJI106 韌體 `OMS2MD1V100b`，空載）
 
-- CiA 402 視窗：PP、PV、CSV、CSP、Homing（method 37）通過；PV 的 3 秒自動歸零、PP 轉動中按緊急停止通過。**PT、CST 送出力矩後馬達不轉**（6071h 寫入被接受），原因待公司回覆，不要依賴。
+- CiA 402 視窗：PP、PV、CSV、CSP、Homing（method 37）通過；PV 的 3 秒自動歸零、PP 轉動中按緊急停止通過。標準 PT（6060h = 4）、CST（10）送出力矩後馬達不轉（6071h 寫入被接受，6074h 一直是 0），原因待公司回覆；PT／CST 面板改用 Basic Joint Control（6060h = −1）後通過（50‰：CST、PT、中途歸零、中途 Halt）。
 - Multi-Drive 與 Multi-Drive Lite 視窗：單軸與兩軸（node 3、node 6）的 SVON、JG、ISTOP、FREE、全部 ISTOP、關窗送 FREE、兩個視窗互斥、兩顆轉動中按緊急停止通過。Lite 在 09-27 的預設值下沒有回傳。「各列先送出再等回傳」只在 Multi-Drive 視窗看到效果（兩顆相隔 0.14 ms），Lite 上沒有重測。
 - Mini-Master（PJI78）：監聽、送 SDO 讀取、拒送寫入、存檔格式通過。
 - 參數複製到第二顆馬達（PJI106 → PJI106，同韌體）通過：只寫入不同的一列，讀回與來源相同，寫入前有備份。
@@ -48,8 +48,8 @@
 ### 未驗證
 
 - 新版參數檔的驅動板（OMS1 V0102、OMS2 V0101、OMJ1 V0101、OM11、OM21、RMS1 與其他系列）：沒有在實機連線過；Monitor 的新分區與英文／簡體名稱只在 mock 測過。
-- CiA 402：PJI106 以外的型號、其他 Homing method、帶負載。Multi-Drive：三顆以上。
-- 只在 mock：2026-11-12 審查後的修正（自動歸零與其他停止的競態、目標送出失敗時的 Quick stop、切換語言的限制、關窗競態）、CiA 402 視窗隨狀態文字放大、Lite 的 Data 自動清零。
+- CiA 402：PJI106 以外的型號、其他 Homing method、帶負載；PT／CST 的負方向、大於 100‰、超速跳脫。Multi-Drive：三顆以上。
+- 只在 mock：2026-11-12 審查後的修正（自動歸零與其他停止的競態、目標送出失敗時的 Quick stop、切換語言的限制、關窗競態）、力矩運轉中按停止不再跳錯誤框、CiA 402 視窗隨狀態文字放大、Lite 的 Data 自動清零。
 - Windows：本版的新視窗沒有在 Windows 上操作過。
 - 要問公司的問題：`docs/COMPANY_QUESTIONS.md`。
 

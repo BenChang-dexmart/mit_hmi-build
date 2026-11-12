@@ -1265,7 +1265,8 @@ TQ_PERIOD = 0.005  # s between speed samples (6064h differences; 606Ch lags abou
 PT_SLOPE = 1000  # per mille per s: the PT panel ramps 6071h itself (the drive's 6087h reads 1000)
 CSP_PERIOD = 0.01  # s between CSP ramp steps (the bench script's 10 ms SYNC); one step = vmax x 10 ms
 
-# CiA 402 window mode list: (key, 6060h value, title, passed on hardware in this window (None: not run yet),
+# CiA 402 window mode list: (key, 6060h value, title, passed on hardware in this window (None: not run yet;
+# PT/CST passed 2026-11-12 at 50 per mille, no load),
 # record). PT and CST go out as Basic Joint Control: modes 4 and 10 give no torque on the PJI106. Every mode is
 # open (user decision 2026-11-11, #5). Bench: PJI106 node 3, 2026-11-11 (docs/ACCEPTANCE.md, step 23).
 CIA402_MODES = (
@@ -1287,8 +1288,8 @@ CIA402_MODES = (
         "pt",
         BASIC_JOINT,
         "PT 力矩（斜坡）",
-        None,
-        "標準 PT（6060h = 4）在 PJI106 不出力（6074h 一直是 0），本視窗改用 Basic Joint Control（6060h = −1，Kp = Ks = 0）送 6071h：單位是額定力矩的 0.1%（PJI106 實測 150 ≈ 1.46 Nm）。目標力矩由本視窗以 1000‰/s 斜坡加上去；速度接近上限時力矩自動減小，3 秒後歸零。",
+        True,
+        "標準 PT（6060h = 4）在 PJI106 不出力（6074h 一直是 0），本視窗改用 Basic Joint Control（6060h = −1，Kp = Ks = 0）送 6071h：單位是額定力矩的 0.1%（PJI106 實測 150 ≈ 1.46 Nm）。目標力矩由本視窗以 1000‰/s 斜坡加上去；速度接近上限時力矩自動減小，3 秒後歸零。PJI106 實機（空載，50‰，速度上限 100000）：加速後穩在約 90000 inc/s，歸零後滑行約 60000 inc 停下。",
     ),
     (
         "hm",
@@ -1315,8 +1316,8 @@ CIA402_MODES = (
         "cst",
         BASIC_JOINT,
         "CST 力矩（直接）",
-        None,
-        "標準 CST（6060h = 10）在 PJI106 不出力，本視窗改用 Basic Joint Control（6060h = −1，Kp = Ks = 0）送 6071h：單位是額定力矩的 0.1%（PJI106 實測 150 ≈ 1.46 Nm）。目標力矩直接寫入，不加斜坡；速度接近上限時力矩自動減小，3 秒後歸零。",
+        True,
+        "標準 CST（6060h = 10）在 PJI106 不出力，本視窗改用 Basic Joint Control（6060h = −1，Kp = Ks = 0）送 6071h：單位是額定力矩的 0.1%（PJI106 實測 150 ≈ 1.46 Nm）。目標力矩直接寫入，不加斜坡；速度接近上限時力矩自動減小，3 秒後歸零。PJI106 實機（空載，50‰，速度上限 100000）：加速後穩在約 90000 inc/s，歸零後滑行約 60000 inc 停下。",
     ),
 )
 SPEED_MODES, TORQUE_MODES = ("pv", "csv"), ("pt", "cst")
@@ -2118,7 +2119,12 @@ class Cia402Page(ToolPage):
             fade = (vmax - speed * sign) / (vmax * TQ_FADE)
             want = sign * int(goal * min(1.0, max(0.0, fade)))
             if want != sent:
-                c.set_torque(want, confirm=True)
+                try:
+                    c.set_torque(want, confirm=True)
+                except SafetyError:
+                    if c.stopped:  # a stop landed after the loop check (bench 2026-11-12: Halt): a normal end
+                        break
+                    raise
                 sent = want
             if now >= show_at:
                 show_at = now + self.POLL_MS / 1000

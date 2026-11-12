@@ -838,9 +838,10 @@ def test_cia402_every_mode_is_open_and_modes_lock_while_active(cia):
     _ready(cia)
     page = _page(app)
     # bench 2026-11-12: modes 4 and 10 give no torque, so both panels send Basic Joint Control (6060h = -1)
-    assert [(m[0], m[1]) for m in CIA402_MODES if not m[3]] == [("pt", -1), ("cst", -1)]
+    assert [m[0] for m in CIA402_MODES if m[1] == -1] == ["pt", "cst"]
+    assert all(m[3] for m in CIA402_MODES)  # PT/CST passed on the PJI106 through 6060h = -1 (2026-11-12)
     page.pick_mode("pt")
-    assert "尚未" in page.mode_badge.cget("text") and "disabled" not in page.enable_btn.state()
+    assert "已實機驗收" in page.mode_badge.cget("text") and "disabled" not in page.enable_btn.state()
     assert "6060h = -1" in page.mode_title.cget("text")
     page.pick_mode("pv")
     assert page.mode_key == "pv" and "已實機驗收" in page.mode_badge.cget("text")
@@ -2618,3 +2619,25 @@ def test_cia402_halt_during_a_torque_run_zeroes_the_torque(cia):
     assert app.motor.cia402().stopped and not cia.errors
     page.do_disable_voltage()
     _until(app, lambda: not app.motor.cia402().enabled)
+
+
+def test_cia402_torque_run_ends_quietly_when_a_stop_beats_its_next_write(cia, monkeypatch):
+    """Bench 2026-11-12: Halt during a CST run raised "a stop was sent" from the next set_torque, and the
+    error box held the window for 19 s."""
+    app = cia.app
+    drive = _ready(cia)
+    page = _page(app)
+    _enable_mode(cia, "cst")
+    c = app.motor.cia402()
+    send = c.set_torque
+
+    def halt_first(value, confirm=False):
+        c.halt()  # the stop lands between the loop check and the write
+        return send(value, confirm=confirm)
+
+    monkeypatch.setattr(c, "set_torque", halt_first)
+    page._cut = False
+    page._torque_run(app.motor, c, 100, None, 100000, lambda: False)  # no exception
+    assert drive.od[(0x6071, 0)] == 0 and c.stopped
+    page.do_disable_voltage()
+    _until(app, lambda: not c.enabled)

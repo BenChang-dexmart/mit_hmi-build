@@ -1,6 +1,6 @@
 # CiA 402 控制視窗（Dexmart HMI）
 
-狀態：2026-11-11 操作員在本視窗對 PJI106（node 3，OMS2，can0 1 Mbps，空載）逐一跑過七種模式：PP、PV、CSV、Homing（method 37）、CSP 通過；標準 PT（6060h = 4）、CST（10）送出力矩後馬達不轉（6071h 寫入被接受，6074h 一直是 0）。2026-11-12 實機量到 Basic Joint Control（6060h = −1，Kp = Ks = 0）會出力，PT 與 CST 面板改用它送 6071h；**這兩個面板的新做法只在 mock 測過，實機待驗收（步驟 30）**。逐項紀錄在 `docs/ACCEPTANCE.md`「1.5.0 HMI 實機驗收」。其他型號、帶負載、其他 Homing method 未測。mock 測試：`tests/test_hmi.py` 中 `cia402` 開頭的測試。
+狀態：2026-11-11 操作員在本視窗對 PJI106（node 3，OMS2，can0 1 Mbps，空載）逐一跑過七種模式：PP、PV、CSV、Homing（method 37）、CSP 通過；標準 PT（6060h = 4）、CST（10）送出力矩後馬達不轉（6071h 寫入被接受，6074h 一直是 0）。2026-11-12 實機量到 Basic Joint Control（6060h = −1，Kp = Ks = 0）會出力，PT 與 CST 面板改用它送 6071h；2026-11-12 14:10 實機通過（步驟 30：50‰、空載；負方向、大於 100‰、帶負載未測）。逐項紀錄在 `docs/ACCEPTANCE.md`「1.5.0 HMI 實機驗收」。其他型號、帶負載、其他 Homing method 未測。mock 測試：`tests/test_hmi.py` 中 `cia402` 開頭的測試。
 
 ## 位置
 
@@ -8,17 +8,17 @@
 
 版面：上方是 Prepare／Enable／Fault reset 與停止按鈕（Halt、Quick stop、Disable Voltage、緊急停止）；左側是模式清單；中間是所選模式的操作；右側固定顯示驅動器狀態。
 
-模式（`CIA402_MODES`）：PP、PV、PT、Homing、CSP、CSV、CST，全部開放（使用者 2026-11-11，需求 #5）。每個模式的面板下方寫出實機紀錄；標題旁標「已實機驗收（PJI106）」（綠）或「尚未在本視窗實機驗收」（PT、CST，黃）。驅動器可能仍激磁時不能切換模式。
+模式（`CIA402_MODES`）：PP、PV、PT、Homing、CSP、CSV、CST，全部開放（使用者 2026-11-11，需求 #5）。每個模式的面板下方寫出實機紀錄；標題旁標「已實機驗收（PJI106）」（綠）或「尚未在本視窗實機驗收」（黃；目前七種都已驗收）。驅動器可能仍激磁時不能切換模式。
 
 | 模式 | Enable 前的設定 | 面板 | 實機狀況 |
 |---|---|---|---|
 | PP（1） | `set_profile(vmax, acc, acc)` | Move（絕對位置，中心 ± N） | 通過（+20000 inc，目標到達） |
 | PV（3） | `set_profile(acceleration=acc, deceleration=acc)` | 目標速度 60FFh：送出（確認，3 秒後自動歸零）、歸零（不確認） | 通過（2000 inc/s） |
-| PT（以 −1 送出） | 讀 `torque_limit(BASIC_JOINT)`（峰值力矩／額定力矩），沒有就拒絕 Enable；`enable_operation` 要求 RAM 07-21／07-22 = 0，並把 6071h、60B2h、60FFh 寫 0、607Ah 寫成 6064h | 目標力矩 6071h（額定力矩的 0.1%）：送出後由視窗以 1000‰/s 斜坡加上去，3 秒後歸零；歸零立刻結束 | 新做法未驗收。標準 PT（4）：20～500‰ 不出力 |
+| PT（以 −1 送出） | 讀 `torque_limit(BASIC_JOINT)`（峰值力矩／額定力矩），沒有就拒絕 Enable；`enable_operation` 要求 RAM 07-21／07-22 = 0，並把 6071h、60B2h、60FFh 寫 0、607Ah 寫成 6064h | 目標力矩 6071h（額定力矩的 0.1%）：送出後由視窗以 1000‰/s 斜坡加上去，3 秒後歸零；歸零立刻結束 | 通過（50‰：穩在約 90000 inc/s）。標準 PT（4）：20～500‰ 不出力 |
 | Homing（6） | `set_homing_speeds(vmax, vmax // 4)` | method（預設 37）、開始 Homing | method 37 通過，其他未測 |
 | CSP（8） | 無（`enable_operation` 把 607Ah 設成 6064h） | Move（斜坡）：每 10 ms 一步 607Ah＋SYNC，一步 vmax × 10 ms | 通過（20000 inc，2.6 s） |
 | CSV（9） | 無 | 同 PV（寫一次 60FFh，不送 SYNC） | 通過（不送 SYNC 也會跟） |
-| CST（以 −1 送出） | 同 PT | 同 PT，但目標力矩直接寫入，不加斜坡 | 新做法未驗收。標準 CST（10）：不出力 |
+| CST（以 −1 送出） | 同 PT | 同 PT，但目標力矩直接寫入，不加斜坡 | 通過（50‰，中途歸零與 Halt）。標準 CST（10）：不出力 |
 
 速度上限 vmax 用於 PP／PV／CSV／CSP 與 Homing 速度（SDK `set_velocity_limit`）；PT／CST 不用 vmax，改用「力矩模式速度上限」。力矩上限（‰，預設 100、最大 1000）在 Enable 時取 min(輸入值, SDK 的峰值力矩上限)。
 

@@ -12,6 +12,7 @@
 AppId={{c2c5a986-8a5d-4dcb-afef-1a359fc6fdff}
 AppName=Dexmart HMI
 AppVersion={#AppVersion}
+VersionInfoVersion={#AppVersion}
 AppPublisher=Dexmart
 DefaultDirName={autopf}\Dexmart HMI
 DefaultGroupName=Dexmart HMI
@@ -36,6 +37,11 @@ Name: "en"; MessagesFile: "compiler:Default.isl"
 [Tasks]
 Name: "winusb"; Description: "安裝 gs_usb 轉接器（InnoMaker／candleLight）的 WinUSB 驅動（不用 Zadig）"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"
+
+[InstallDelete]
+; an upgrade must not keep parameter files that a newer version dropped or renamed: a file left here
+; overrides the bundled one, and two files with one header make an older build refuse them all
+Type: files; Name: "{app}\driverlist\*"
 
 [Files]
 Source: "..\..\app\DexmartHMI-{#AppVersion}-Windows.exe"; DestDir: "{app}"; DestName: "DexmartHMI.exe"; Flags: ignoreversion

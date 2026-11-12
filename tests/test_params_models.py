@@ -99,3 +99,10 @@ def test_versions_agree():
     toml = (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8")
     assert re.search(r'^version = "([^"]+)"', toml, re.M)[1] == dexmart.__version__ == "1.5.0"
     assert APP_VERSION.endswith(dexmart.__version__)
+    root = Path(__file__).resolve().parents[1]  # hand-typed copies of the version a customer sees
+    readme = (root / "README.md").read_text(encoding="utf-8")
+    assert re.search(r"badge/version-([0-9.]+)-", readme)[1] == dexmart.__version__
+    changelog = (root / "CHANGELOG.md").read_text(encoding="utf-8")
+    assert re.search(r"^## ([0-9.]+)", changelog, re.M)[1] == dexmart.__version__
+    manual = (root / "docs" / "manual" / "manual.html").read_text(encoding="utf-8")
+    assert set(re.findall(r"DexmartHMI ([0-9]+\.[0-9]+\.[0-9]+)", manual)) == {dexmart.__version__}

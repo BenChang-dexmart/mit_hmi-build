@@ -1,5 +1,5 @@
 Dexmart HMI @VERSION@
-Dexmart 關節模組（PJI57／PJI78／PJI106）的參數、監視、診斷與 MIT 控制。公司內部使用（見 LICENSE）。
+Dexmart 關節模組（PJI57／PJI78／PJI106）的參數、監視、診斷與 控制（MIT、CiA 402、Multi-Drive）。授權條款見 LICENSE。
 
 快速開始（建議用安裝檔，從 Release 頁面下載）
   Windows：執行 DexmartHMI-@VERSION@-Windows-Setup.exe，按「是」允許系統管理員權限。
@@ -10,7 +10,7 @@ Dexmart 關節模組（PJI57／PJI78／PJI106）的參數、監視、診斷與 M
   接好轉接器、CAN 線，馬達上電，再開程式：會自動找到馬達並連線。
 
 免安裝版（這個資料夾）
-  Windows：直接執行 DexmartHMI-@VERSION@-Windows.exe。gs_usb 轉接器第一次要用 Zadig 綁 WinUSB（見下）。
+  Windows：直接執行 DexmartHMI-@VERSION@-Windows.exe。gs_usb 轉接器第一次要用 Zadig 綁 WinUSB（見「轉接器」）。
   Linux：第一次在這個資料夾執行一次 bash install-linux.sh（要輸入 sudo 密碼），之後雙擊 DexmartHMI-@VERSION@-Linux。
 
 檔案
@@ -20,7 +20,7 @@ Dexmart 關節模組（PJI57／PJI78／PJI106）的參數、監視、診斷與 M
   driverlist/                        A_HMI 參數檔（.mdi2 參數、.ddi2 監視／診斷）。新韌體：把它的兩個檔放進來，重新連線。
   install-linux.sh                   Linux 第一次使用的設定（裝下面的規則，馬上生效）。
   99-dexmart-gsusb-can.rules         Linux 用 gs_usb 時，插上就自動把 can0 設成 1 Mbps 並啟用。
-  DexmartHMI-Manual.pdf              使用說明書（介面、操作步驟、尚未完成與未驗證的功能）。
+  DexmartHMI-Manual.pdf              使用說明書（介面、操作步驟、緊急處置、已知限制）。先讀第 6 章開頭的安全注意事項。
   SHA256SUMS.txt                     檔案校驗碼。
 
 能做什麼（依參數檔）
@@ -34,6 +34,8 @@ Dexmart 關節模組（PJI57／PJI78／PJI106）的參數、監視、診斷與 M
 轉接器
   gs_usb（InnoMaker、candleLight）
     Windows：用 Setup.exe 安裝時已綁好 WinUSB；免安裝版第一次要用 Zadig 綁。介面選 gs_usb（預設）。
+      Zadig（https://zadig.akeo.ie）：插上轉接器 → Options → List All Devices → 選轉接器（名稱通常含 CAN，
+      例如 candleLight 或 USB2CAN）→ 右邊的驅動選 WinUSB → Replace Driver（或 Install Driver）。只需做一次。
     Linux：介面選 socketcan，通道 can0（預設）。install-linux.sh 跑過一次後，插上就是 1 Mbps、UP，拔插也一樣。
     沒跑時要手動執行：sudo ip link set can0 type can bitrate 1000000 && sudo ip link set can0 up
   開啟時會自動掃描介面上的 node 1–32（只讀取），找到就連線。沒找到時，狀態列會寫原因。
@@ -50,9 +52,9 @@ Dexmart 關節模組（PJI57／PJI78／PJI106）的參數、監視、診斷與 M
      - 通道對嗎？接了兩支轉接器時，用「偵測通道與 Node」找出馬達在哪一個。
      - CAN_H／CAN_L 有沒有接反？線要接牢。匯流排兩端各要一個 120 Ω 終端。
      - 驅動器的 CAN 速率要是 1 Mbps。
-  4. 以上都對還是沒回應：先拔插轉接器 USB，再把馬達斷電重開，然後重掃。實機看過換線加拔插 USB 後才回應的例子，原因未確認。
+  4. 以上都對還是沒回應：先拔插轉接器 USB，再把馬達斷電重開，然後重掃。
   5. ip -details link show can0 要是 UP、ERROR-ACTIVE。如果是 ERROR-PASSIVE 或 BUS-OFF，執行 sudo ip link set can0 down && sudo ip link set can0 up。
-  6. 還是不行：用 幫助 → 匯出診斷包…，附上 zip 回報。
+  6. 還是不行：用 幫助 → 匯出診斷包…，把 zip 連同操作步驟交給 Dexmart 的聯絡窗口。
 
 試用與設定
   全部命令列參數：--help。
@@ -62,7 +64,13 @@ Dexmart 關節模組（PJI57／PJI78／PJI106）的參數、監視、診斷與 M
   回報問題：幫助 → 匯出診斷包…，把存出的 zip（日誌、設定、版本與各 node 的識別資訊）附上。
 
 安全
-  ■ 按鈕或 Esc 對全部馬達送停止（FD，釋放扭力）。這不是硬體急停：必須能隨時切斷馬達電源。
-  讓馬達出力前，確認機構與負載安全；有負載時 FD 會讓負載落下。
-  未在實機驗證：Net IO、有負載、多顆同時運轉、新版參數檔的驅動板、外部 driverlist 資料夾。
-  CiA 402 視窗的 PT／CST 以 Basic Joint Control（6060h = -1）送力矩，實機只測過空載 50‰：空載時馬達會加速到「力矩模式速度上限」。詳見 DexmartHMI-Manual.pdf 第 8 章。第一次使用先只讀取。
+  緊急處置：1. 立即切斷馬達電源。2. 按 ■ 或 Esc（對全部馬達送停止，釋放扭力）。
+  ■／Esc 只送停止命令，不是硬體急停：必須能隨時切斷馬達電源。Esc 在任何視窗都是緊急停止。
+  下列情況 ■／Esc 可能停不住，只能斷電：Net IO 下令的運轉；程式當掉或 CAN 斷線後的 CiA 402 力矩模式
+  （驅動器保持最後的力矩）；轉接器被拔掉；程式跳出「停止命令沒有送出／沒有確認」的訊息。
+  讓馬達出力前，確認機構與負載安全；有負載時，停止會讓負載落下。
+  力矩模式（CiA 402 的 PT、CST）不保持位置：Enable 後軸可以自由轉動，「歸零」只放掉力矩，不煞車。
+  每個控制視窗的標題與確認框的第一行都寫出 Node 與型號：按「是」之前先確認是要動的那一顆。
+  寫入 EEP 前會先詢問；寫入整個參數檔前會先備份驅動器的 EEP（設定資料夾的 backups/）。
+  尚未在實機測試：Net IO、有負載、多顆同時 MIT、新版參數檔的驅動板、外部 driverlist 資料夾。
+  第一次使用先只讀取，再空載、低速、低力矩測試。已知限制見 DexmartHMI-Manual.pdf 第 8 章。

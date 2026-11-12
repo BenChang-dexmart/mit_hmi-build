@@ -3,7 +3,7 @@
 ## 版本
 
 - 已發布：1.4.0（2026-11-11，tag `v1.4.0`）。
-- 開發中：1.5.0（計畫 `docs/superpowers/plans/2026-11-11-release-1.5.0.md`）。程式與 mock 測試完成；版本號未改，等操作員實機紀錄補齊。內容見 `CHANGELOG.md`「未發布」。
+- 1.5.0（2026-11-12）：版本號已改、CHANGELOG 已整理，**尚未打 tag、尚未 push**（由操作員決定）。計畫：`docs/superpowers/plans/2026-11-11-release-1.5.0.md`。
 
 ## 1.5.0 實機驗收（`docs/ACCEPTANCE.md` 步驟 23～27）
 

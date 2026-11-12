@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dexmart"
-version = "1.4.0"
+version = "1.5.0"
 description = "Dexmart motor SDK: OMX MIT control and CANopen SDO parameters over SocketCAN"
 requires-python = ">=3.11"
 dependencies = []

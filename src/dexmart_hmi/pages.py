@@ -441,7 +441,7 @@ class ParamsPage(Page):
         else:
             self.offline_catalog = build_catalog(driver, load_params())
             self.offline_groups = driver.groups
-            self.offline_note.configure(text=T("數值與 Ram 顯示「？」；預設、最大、最小來自參數檔"))
+            self.offline_note.configure(text="")  # the manual (3.5) explains the ？ cells
             self.app.settings["offline_file"] = label
         if self.motor is None:
             self._fill()

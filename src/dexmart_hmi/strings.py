@@ -599,10 +599,6 @@ TABLE: dict[str, tuple[str, str]] = {
     ),
     "內建": ("内置", "bundled"),
     "外部": ("外部", "external"),
-    "數值與 Ram 顯示「？」；預設、最大、最小來自參數檔": (
-        "数值与 Ram 显示「？」；默认、最大、最小来自参数文件",
-        "Value and Ram show ?; default, max and min come from the file",
-    ),
     "注意：型號未自動辨識（device name：{d}）。力矩上限依進階設定的 {m}（峰值力矩 {t} Nm）；型號不對請按「否」。": (
         "注意：型号未自动识别（device name：{d}）。力矩上限按高级设置的 {m}（峰值力矩 {t} Nm）；型号不对请按「否」。",
         "Warning: the model was not identified (device name: {d}). The torque limit follows {m} from Advanced settings (peak torque {t} Nm); press No if that is not this motor.",

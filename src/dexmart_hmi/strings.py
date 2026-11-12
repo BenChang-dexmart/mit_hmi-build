@@ -78,22 +78,6 @@ TABLE: dict[str, tuple[str, str]] = {
         "CSP 斜坡移动到 {t} inc？每 10 ms 一步 {s} inc，每步发送 SYNC。\n{off}\n请确认轴周围净空。",
         "CSP ramp to {t} inc? One step of {s} inc every 10 ms, with a SYNC after each.\n{off}\nMake sure the axis is clear.",
     ),
-    "PJI106 實機 100‰ 只動了 30～90 inc 就停住：6071h 換算基準 UNKNOWN，不要依賴 PT。": (
-        "PJI106 实机 100‰ 只动了 30～90 inc 就停住：6071h 换算基准 UNKNOWN，不要依赖 PT。",
-        "On a PJI106, 100‰ moved only 30 to 90 inc and stopped: the 6071h base is UNKNOWN; do not rely on PT.",
-    ),
-    "驅動器在 CSP 沒有軌跡：本視窗每 10 ms 送一步 607Ah 再送 SYNC（同 SDK 實機腳本），一步最多 vmax × 10 ms。": (
-        "驱动器在 CSP 没有轨迹：本窗口每 10 ms 发送一步 607Ah 再发送 SYNC（同 SDK 实机脚本），一步最多 vmax × 10 ms。",
-        "The drive has no trajectory in CSP: this window sends one 607Ah step and a SYNC every 10 ms (as the SDK bench script did), at most vmax × 10 ms per step.",
-    ),
-    "PJI106 實機不送 SYNC 也會跟 60FFh；本視窗只寫一次目標速度。": (
-        "PJI106 实机不发送 SYNC 也会跟 60FFh；本窗口只写一次目标速度。",
-        "A PJI106 follows 60FFh without SYNC; this window writes the target velocity once.",
-    ),
-    "PJI106 實機 30‰ 不足以轉動：6071h 換算基準 UNKNOWN。": (
-        "PJI106 实机 30‰ 不足以转动：6071h 换算基准 UNKNOWN。",
-        "On a PJI106, 30‰ did not turn the motor: the 6071h base is UNKNOWN.",
-    ),
     # Mini-Master
     "只能送 SDO 讀取請求（600h+Node，第一個位元組 40）、MIT FD，以及已準備的 Multi-Drive／Lite FREE、ISTOP。其他幀可能讓馬達運轉，不送出。": (
         "只能送 SDO 读取请求（600h+Node，第一个字节 40）、MIT FD，以及已准备的 Multi-Drive／Lite FREE、ISTOP。其他帧可能让马达运转，不送出。",
@@ -215,13 +199,6 @@ TABLE: dict[str, tuple[str, str]] = {
         "驱动器状态（约 0.2 秒读取一次）",
         "Drive state (read about every 0.2 s)",
     ),
-    "本視窗尚未開放此模式。": ("本窗口尚未开放此模式。", "This mode is not open in this window yet."),
-    "開放條件：新版 driverlist 與操作員實機驗收。": (
-        "开放条件：新版 driverlist 与操作员实机验收。",
-        "To open it: a new driverlist and an operator test on hardware.",
-    ),
-    "僅模擬測試，未實機驗收": ("仅模拟测试，未实机验收", "Simulation tested only, not accepted on hardware"),
-    "尚未開放": ("尚未开放", "Not open yet"),
     "CiA402 仍啟用或有指令未完成，請先按 Disable Voltage 再切換模式。": (
         "CiA402 仍启用或有指令未完成，请先按 Disable Voltage 再切换模式。",
         "CiA402 is still enabled or a command is pending. Press Disable Voltage before changing the mode.",
@@ -234,30 +211,6 @@ TABLE: dict[str, tuple[str, str]] = {
     "CSP 週期位置": ("CSP 周期位置", "CSP cyclic position"),
     "CSV 週期速度": ("CSV 周期速度", "CSV cyclic velocity"),
     "CST 週期力矩": ("CST 周期力矩", "CST cyclic torque"),
-    "SDK 腳本已在 PJI106、PJI78 實機跑過；本視窗只做過模擬測試。": (
-        "SDK 脚本已在 PJI106、PJI78 实机跑过；本窗口只做过模拟测试。",
-        "SDK scripts ran on PJI106 and PJI78 hardware; this window is simulation tested only.",
-    ),
-    "SDK 腳本已在 PJI106 實機跑過（2026-10-05）。": (
-        "SDK 脚本已在 PJI106 实机跑过（2026-10-05）。",
-        "SDK scripts ran on PJI106 hardware (2026-10-05).",
-    ),
-    "實機結果不足：6071h 換算基準未知。": (
-        "实机结果不足：6071h 换算基准未知。",
-        "Not enough hardware results: the 6071h scale is unknown.",
-    ),
-    "method 37 已在 PJI106、PJI78 實機跑過；其他 method 未測。": (
-        "method 37 已在 PJI106、PJI78 实机跑过；其他 method 未测。",
-        "Method 37 ran on PJI106 and PJI78 hardware; other methods are untested.",
-    ),
-    "SDK 腳本已在 PJI106 實機跑過；需要週期性送目標。": (
-        "SDK 脚本已在 PJI106 实机跑过；需要周期性送目标。",
-        "SDK scripts ran on PJI106 hardware; needs a cyclic target.",
-    ),
-    "實機結果不足：力矩換算未知。": (
-        "实机结果不足：力矩换算未知。",
-        "Not enough hardware results: the torque scale is unknown.",
-    ),
     # start-up auto connect
     "自動偵測轉接器與 Node…": ("自动侦测转接器与 Node…", "Detecting adapter and nodes…"),
     "自動連線失敗：{e}": ("自动连线失败：{e}", "Auto connect failed: {e}"),
@@ -606,15 +559,48 @@ TABLE: dict[str, tuple[str, str]] = {
     ),
     "請先 Prepare": ("请先 Prepare", "Prepare first"),
     "請先 Enable": ("请先 Enable", "Enable first"),
+    "已實機驗收（PJI106）": ("已实机验收（PJI106）", "Accepted on hardware (PJI106)"),
+    "實機不出力（PJI106），未驗收": (
+        "实机不出力（PJI106），未验收",
+        "No torque on hardware (PJI106); not accepted",
+    ),
+    "PJI106 實機：+20000 inc 走完並亮目標到達。加減速太小（2000 inc/s²）時馬達不動。": (
+        "PJI106 实机：+20000 inc 走完并亮目标到达。加减速太小（2000 inc/s²）时电机不动。",
+        "PJI106 hardware: a +20000 inc move finished with target reached. With a small acceleration (2000 inc/s²) the motor does not move.",
+    ),
+    "PJI106 實機：2000 inc/s 會轉，3 秒後自動歸零停下。加減速太小（2000 inc/s²）時速度命令一直是 0。": (
+        "PJI106 实机：2000 inc/s 会转，3 秒后自动归零停下。加减速太小（2000 inc/s²）时速度命令一直是 0。",
+        "PJI106 hardware: 2000 inc/s turns the motor and the automatic zero stops it after 3 s. With a small acceleration (2000 inc/s²) the velocity demand stays 0.",
+    ),
+    "PJI106 實機 20‰、50‰ 都不轉（6071h 寫入被接受，位置只動 0～75 inc）：驅動器是否出力、6071h 換算基準 UNKNOWN，待公司回覆。不要依賴 PT。": (
+        "PJI106 实机 20‰、50‰ 都不转（6071h 写入被接受，位置只动 0～75 inc）：驱动器是否出力、6071h 换算基准 UNKNOWN，待公司回复。不要依赖 PT。",
+        "On PJI106 hardware 20‰ and 50‰ do not turn the motor (the 6071h write is accepted, the position moves 0 to 75 inc): whether the drive outputs torque and the 6071h base are UNKNOWN, waiting for the company. Do not rely on PT.",
+    ),
+    "PJI106 實機：method 37 把目前位置設為 0，馬達不轉；其他 method 未測。": (
+        "PJI106 实机：method 37 把当前位置设为 0，电机不转；其他 method 未测。",
+        "PJI106 hardware: method 37 sets the current position to 0 without turning the motor; other methods are untested.",
+    ),
+    "驅動器在 CSP 沒有軌跡：本視窗每 10 ms 送一步 607Ah 再送 SYNC，一步最多 vmax × 10 ms。PJI106 實機：20000 inc 約 2.6 秒走完。": (
+        "驱动器在 CSP 没有轨迹：本窗口每 10 ms 发送一步 607Ah 再发送 SYNC，一步最多 vmax × 10 ms。PJI106 实机：20000 inc 约 2.6 秒走完。",
+        "The drive has no trajectory in CSP: this window sends one 607Ah step and a SYNC every 10 ms, at most vmax × 10 ms per step. PJI106 hardware: 20000 inc took about 2.6 s.",
+    ),
+    "PJI106 實機不送 SYNC 也會跟 60FFh；本視窗只寫一次目標速度，3 秒後自動歸零。": (
+        "PJI106 实机不发送 SYNC 也会跟 60FFh；本窗口只写一次目标速度，3 秒后自动归零。",
+        "A PJI106 follows 60FFh without SYNC; this window writes the target velocity once and sets it back to 0 after 3 s.",
+    ),
+    "PJI106 實機 50‰ 完全不動（6071h 寫入被接受）：是否需要 SYNC、6071h 換算基準 UNKNOWN，待公司回覆。不要依賴 CST。": (
+        "PJI106 实机 50‰ 完全不动（6071h 写入被接受）：是否需要 SYNC、6071h 换算基准 UNKNOWN，待公司回复。不要依赖 CST。",
+        "On PJI106 hardware 50‰ does not move the motor at all (the 6071h write is accepted): whether SYNC is needed and the 6071h base are UNKNOWN, waiting for the company. Do not rely on CST.",
+    ),
+    "目標 {t} inc 超出安全窗口（中心 {c} ± {n} inc），未送出。目標是絕對位置，可填 {lo} ~ {hi}。": (
+        "目标 {t} inc 超出安全窗口（中心 {c} ± {n} inc），未送出。目标是绝对位置，可填 {lo} ~ {hi}。",
+        "Target {t} inc is outside the safety window (center {c} ± {n} inc); not sent. The target is an absolute position: {lo} to {hi}.",
+    ),
     "已按停止：CiA402 沒有 Enable。": (
         "已按停止：CiA402 没有 Enable。",
         "Stop pressed: CiA402 was not enabled.",
     ),
     "已按停止：CiA402 沒有移動。": ("已按停止：CiA402 没有移动。", "Stop pressed: CiA402 did not move."),
-    "目標 {t} inc 超出安全窗口（中心 {c} ± {n} inc），未送出。": (
-        "目标 {t} inc 超出安全窗口（中心 {c} ± {n} inc），未送出。",
-        "Target {t} inc is outside the safety window (center {c} ± {n} inc); not sent.",
-    ),
     "目標 {t} inc 超出安全窗口，未送出。": (
         "目标 {t} inc 超出安全窗口，未送出。",
         "Target {t} inc is outside the safety window; not sent.",

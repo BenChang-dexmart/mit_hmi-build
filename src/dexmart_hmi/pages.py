@@ -1249,40 +1249,58 @@ RUN_S = 3  # s: a PV/CSV/PT/CST set-point is set back to 0 after this (user 2026
 TORQUE_DEFAULT, TORQUE_MAX = 100, 1000  # per mille of 6071h; the SDK cap (peak current) applies too
 CSP_PERIOD = 0.01  # s between CSP ramp steps (the bench script's 10 ms SYNC); one step = vmax x 10 ms
 
-# CiA 402 window mode list: (key, 6060h value, title, open in the HMI, record). Every mode is open (user decision
-# 2026-11-11, #5); the record line says what the SDK bench showed. The window itself is tested on the mock only.
+# CiA 402 window mode list: (key, 6060h value, title, passed on hardware in this window, record). Every mode is
+# open (user decision 2026-11-11, #5). Bench: PJI106 node 3, 2026-11-11 (docs/ACCEPTANCE.md, step 23).
 CIA402_MODES = (
     (
         "pp",
         PROFILE_POSITION,
         "PP 位置（Profile Position）",
         True,
-        "SDK 腳本已在 PJI106、PJI78 實機跑過；本視窗只做過模擬測試。",
+        "PJI106 實機：+20000 inc 走完並亮目標到達。加減速太小（2000 inc/s²）時馬達不動。",
     ),
     (
         "pv",
         PROFILE_VELOCITY,
         "PV 速度（Profile Velocity）",
         True,
-        "SDK 腳本已在 PJI106 實機跑過（2026-10-05）。",
+        "PJI106 實機：2000 inc/s 會轉，3 秒後自動歸零停下。加減速太小（2000 inc/s²）時速度命令一直是 0。",
     ),
     (
         "pt",
         PROFILE_TORQUE,
         "PT 力矩（Profile Torque）",
-        True,
-        "PJI106 實機 100‰ 只動了 30～90 inc 就停住：6071h 換算基準 UNKNOWN，不要依賴 PT。",
+        False,
+        "PJI106 實機 20‰、50‰ 都不轉（6071h 寫入被接受，位置只動 0～75 inc）：驅動器是否出力、6071h 換算基準 UNKNOWN，待公司回覆。不要依賴 PT。",
     ),
-    ("hm", HOMING, "Homing 原點復歸", True, "method 37 已在 PJI106、PJI78 實機跑過；其他 method 未測。"),
+    (
+        "hm",
+        HOMING,
+        "Homing 原點復歸",
+        True,
+        "PJI106 實機：method 37 把目前位置設為 0，馬達不轉；其他 method 未測。",
+    ),
     (
         "csp",
         CSP,
         "CSP 週期位置",
         True,
-        "驅動器在 CSP 沒有軌跡：本視窗每 10 ms 送一步 607Ah 再送 SYNC（同 SDK 實機腳本），一步最多 vmax × 10 ms。",
+        "驅動器在 CSP 沒有軌跡：本視窗每 10 ms 送一步 607Ah 再送 SYNC，一步最多 vmax × 10 ms。PJI106 實機：20000 inc 約 2.6 秒走完。",
     ),
-    ("csv", CSV, "CSV 週期速度", True, "PJI106 實機不送 SYNC 也會跟 60FFh；本視窗只寫一次目標速度。"),
-    ("cst", CST, "CST 週期力矩", True, "PJI106 實機 30‰ 不足以轉動：6071h 換算基準 UNKNOWN。"),
+    (
+        "csv",
+        CSV,
+        "CSV 週期速度",
+        True,
+        "PJI106 實機不送 SYNC 也會跟 60FFh；本視窗只寫一次目標速度，3 秒後自動歸零。",
+    ),
+    (
+        "cst",
+        CST,
+        "CST 週期力矩",
+        False,
+        "PJI106 實機 50‰ 完全不動（6071h 寫入被接受）：是否需要 SYNC、6071h 換算基準 UNKNOWN，待公司回覆。不要依賴 CST。",
+    ),
 )
 SPEED_MODES, TORQUE_MODES = ("pv", "csv"), ("pt", "cst")
 
@@ -1385,8 +1403,8 @@ class ToolPage(ttk.Frame):
 
 
 class Cia402Page(ToolPage):
-    """CiA 402 tool window for the current axis, over SDO. Modes are listed on the left (CIA402_MODES); only the
-    open ones can be enabled. While the window is shown and connected, the drive state is read about every
+    """CiA 402 tool window for the current axis, over SDO. Modes are listed on the left (CIA402_MODES); the badge
+    says which ones passed on hardware. While the window is shown and connected, the drive state is read about every
     0.2 s. Halt, Quick stop and Disable Voltage run on a side thread, not the Worker queue (as the app's emergency
     stop does). Enable and Move check app.stop_gen, so a stop that lands first makes them refuse to run.
     Enable records the actual position as the safety window center; Move stays within center +/- N inc.
@@ -1446,7 +1464,7 @@ class Cia402Page(ToolPage):
         modes = ttk.LabelFrame(body, text=T("模式"), padding=8)
         modes.pack(side="left", fill="y")
         self.mode_buttons: dict[str, ttk.Button] = {}
-        for key, number, title, is_open, _record in CIA402_MODES:
+        for key, _number, title, _passed, _record in CIA402_MODES:
             b = ttk.Button(modes, text=T(title), width=24, command=lambda k=key: self.pick_mode(k))
             b.pack(fill="x", pady=(0, 4))
             self.mode_buttons[key] = b
@@ -1490,22 +1508,14 @@ class Cia402Page(ToolPage):
         area = ttk.Frame(center)
         area.pack(fill="x")
         self.panels: dict[str, ttk.Frame] = {}
-        for key, number, title, is_open, record in CIA402_MODES:
-            self.panels[key] = self._mode_panel(area, key, title, is_open, record)
+        for key, _number, _title, _passed, record in CIA402_MODES:
+            self.panels[key] = self._mode_panel(area, key, record)
         self._limits_panel(center)
         self.pick_mode("pp")
 
-    def _mode_panel(self, parent, key, title, is_open, record) -> ttk.Frame:
+    def _mode_panel(self, parent, key, record) -> ttk.Frame:
         """One frame per mode, shown by pick_mode: the set-point row and the bench record."""
         panel = ttk.Frame(parent)
-        if not is_open:
-            ttk.Label(
-                panel,
-                text=T("本視窗尚未開放此模式。") + "\n" + T(record),
-                wraplength=theme.em(37),
-                justify="left",
-            ).pack(anchor="w", pady=(12, 0))
-            return panel
         rows = {
             "pp": (T("移動（絕對位置，inc）"), T("目標位置 (inc)"), ((T("Move"), self.do_move),)),
             "csp": (T("斜坡移動（絕對位置，inc）"), T("目標位置 (inc)"), ((T("Move"), self.do_csp_move),)),
@@ -1588,11 +1598,13 @@ class Cia402Page(ToolPage):
         for k, panel in self.panels.items():
             panel.pack_forget()
             self.mode_buttons[k].configure(style="Accent.TButton" if k == key else "TButton")
-        _key, number, title, is_open, _record = next(m for m in CIA402_MODES if m[0] == key)
+        _key, number, title, passed, _record = next(m for m in CIA402_MODES if m[0] == key)
         self.panels[key].pack(fill="both", expand=True)
         self.mode_title.configure(text=f"{T(title)}　6060h = {number}")
-        self.mode_badge.configure(text=T("僅模擬測試，未實機驗收") if is_open else T("尚未開放"))
-        self.enable_btn.state(["!disabled"] if is_open else ["disabled"])
+        self.mode_badge.configure(
+            text=T("已實機驗收（PJI106）") if passed else T("實機不出力（PJI106），未驗收"),
+            foreground=theme.OK if passed else theme.WARN,
+        )
         if self.visible:  # another panel may need more room
             theme.keep_content_size(self.winfo_toplevel())
 
@@ -1776,12 +1788,14 @@ class Cia402Page(ToolPage):
         if not c.prepared:
             return self._warn(T("請先 Prepare"))
         key = self.mode_key
-        _key, number, title, is_open, _record = next(x for x in CIA402_MODES if x[0] == key)
-        if not is_open:
-            return self._warn(T("本視窗尚未開放此模式。"))
+        _key, number, title, _passed, _record = next(x for x in CIA402_MODES if x[0] == key)
         try:
-            vmax = _int_in(self.vmax_inc.get(), 1, VMAX_MAX, T("速度上限 vmax (inc/s)"))
             # only the fields this mode applies are checked: a blank unused field never blocks an Enable
+            vmax = (
+                None
+                if key in TORQUE_MODES
+                else _int_in(self.vmax_inc.get(), 1, VMAX_MAX, T("速度上限 vmax (inc/s)"))
+            )
             acc = (
                 _int_in(self.acc_inc.get(), 1, ACC_MAX, T("加減速 (inc/s²)")) if key in ("pp", "pv") else None
             )
@@ -1822,7 +1836,8 @@ class Cia402Page(ToolPage):
                     if limit is None:
                         raise SafetyError(T("型號沒有額定／峰值電流：沒有力矩上限，不能 Enable PT／CST。"))
                     cap = min(torque, limit)
-                c.set_velocity_limit(vmax)
+                if vmax is not None:  # PT/CST have no velocity set-point; the torque cap is theirs
+                    c.set_velocity_limit(vmax)
                 c.set_mode(number, confirm=True)
                 check()
                 if key == "pp":
@@ -2008,7 +2023,14 @@ class Cia402Page(ToolPage):
             return self._warn(T("尚未 Enable：沒有安全窗口中心，未送出。"))
         if abs(target - center) > window:
             return self._warn(
-                T("目標 {t} inc 超出安全窗口（中心 {c} ± {n} inc），未送出。", t=target, c=center, n=window)
+                T(
+                    "目標 {t} inc 超出安全窗口（中心 {c} ± {n} inc），未送出。目標是絕對位置，可填 {lo} ~ {hi}。",
+                    t=target,
+                    c=center,
+                    n=window,
+                    lo=center - window,
+                    hi=center + window,
+                )
             )
         step = int((c.max_velocity or 0) * CSP_PERIOD)
         if step < 1:
@@ -2066,7 +2088,14 @@ class Cia402Page(ToolPage):
             return self._warn(T("尚未 Enable：沒有安全窗口中心，未送出。"))
         if abs(target - center) > window:
             return self._warn(
-                T("目標 {t} inc 超出安全窗口（中心 {c} ± {n} inc），未送出。", t=target, c=center, n=window)
+                T(
+                    "目標 {t} inc 超出安全窗口（中心 {c} ± {n} inc），未送出。目標是絕對位置，可填 {lo} ~ {hi}。",
+                    t=target,
+                    c=center,
+                    n=window,
+                    lo=center - window,
+                    hi=center + window,
+                )
             )
         if not c.enabled:
             return self._warn(T("請先 Enable"))

@@ -834,9 +834,11 @@ def test_cia402_every_mode_is_open_and_modes_lock_while_active(cia):
     app = cia.app
     _ready(cia)
     page = _page(app)
-    assert all(m[3] for m in CIA402_MODES)
+    assert [m[0] for m in CIA402_MODES if not m[3]] == ["pt", "cst"]  # bench 2026-11-11: no torque
+    page.pick_mode("pt")
+    assert "不出力" in page.mode_badge.cget("text") and "disabled" not in page.enable_btn.state()
     page.pick_mode("pv")
-    assert page.mode_key == "pv" and "disabled" not in page.enable_btn.state()
+    assert page.mode_key == "pv" and "已實機驗收" in page.mode_badge.cget("text")
     page.pick_mode("pp")
     _enable(cia)
     page.pick_mode("hm")  # refused while enabled
@@ -1020,6 +1022,7 @@ def test_cia402_move_outside_the_window_is_refused_and_sends_nothing(cia):
         _page(app).do_move()
     _pump(app, 0.3)
     assert len(cia.warnings) == 2 and cia.errors == []
+    assert "11845 ~ 12845" in cia.warnings[-1]  # the refusal names the range that can be entered
     assert (list(drive.controlwords), drive.od[(0x607A, 0)], len(cia.asked)) == before
 
 
@@ -2270,6 +2273,14 @@ def test_cia402_enable_ignores_blank_fields_the_mode_does_not_use(cia):
     page.pick_mode("pt")
     page.do_enable()
     assert "力矩上限" in cia.warnings[-1]
+    _set(page.torque_pm, "100")
+    _set(page.vmax_inc, "")  # bench 2026-11-11: a blank vmax blocked a CST Enable
+    _set(page.acc_inc, "")
+    n = len(cia.warnings)
+    _enable(cia)
+    assert len(cia.warnings) == n and app.motor.cia402().enabled
+    page.do_disable_voltage()
+    _until(app, lambda: not app.motor.cia402().enabled)
 
 
 def test_cia402_velocity_goes_back_to_zero_after_the_run_time(cia, monkeypatch):

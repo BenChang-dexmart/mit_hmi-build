@@ -237,7 +237,7 @@ class ConnectDialog(tk.Toplevel):
             (comm, "Node IDs", ttk.Entry(comm, textvariable=self.vars["nodes"], width=16)),
             (
                 comm,
-                T("型號（device name 對不到時使用）"),
+                T("型號"),
                 ttk.Combobox(
                     comm, values=model_names(), state="readonly", textvariable=self.vars["model"], width=14
                 ),
@@ -257,9 +257,12 @@ class ConnectDialog(tk.Toplevel):
         scan.grid(row=counts[comm], column=1, sticky="w", pady=(4, 0))
         if master.controller is not None or master._connecting:  # gs_usb opens once
             scan.state(["disabled"])
-        ttk.Label(comm, text=T("例：6 或 1-4,6；MIT 只能用 1～15"), style="Muted.TLabel").grid(
-            row=counts[comm] + 1, column=0, columnspan=2, sticky="w", pady=(4, 0)
-        )
+        ttk.Label(
+            comm,
+            text=T("例：6 或 1-4,6；MIT 只能用 1～15") + "\n" + T("型號只在 device name 對不到時使用"),
+            style="Muted.TLabel",
+            justify="left",
+        ).grid(row=counts[comm] + 1, column=0, columnspan=2, sticky="w", pady=(4, 0))
         bar = ttk.Frame(outer)
         bar.pack(fill="x", pady=(12, 0))
         ttk.Button(bar, text=T("取消"), command=self.destroy).pack(side="right")

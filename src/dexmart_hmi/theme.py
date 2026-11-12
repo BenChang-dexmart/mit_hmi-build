@@ -209,7 +209,7 @@ def _settings_path() -> Path:
 def load_settings() -> dict:
     try:
         data = json.loads(_settings_path().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):  # RecursionError: a very deeply nested file
         return {}
     return data if isinstance(data, dict) else {}  # a file of another shape must not stop the app
 

@@ -616,6 +616,9 @@ def test_settings_file_of_the_wrong_shape_is_ignored(tmp_path, monkeypatch):
     path.parent.mkdir(parents=True)
     path.write_text("[]", encoding="utf-8")
     assert theme.load_settings() == {}
+    path.write_text("[" * 100000 + "]" * 100000, encoding="utf-8")  # RecursionError inside json
+    assert theme.load_settings() == {}
+    path.write_text("[]", encoding="utf-8")
     defaults = {
         "backend": "socketcan",
         "channel": "can0",

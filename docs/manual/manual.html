@@ -8,7 +8,7 @@
   size: A4;
   margin: 22mm 18mm 20mm 18mm;
   @top-right { content: "DexmartHMI 1.5.0　使用說明"; font: 8pt "Noto Sans CJK TC"; color: #555; }
-  @bottom-left { content: "Revision 1.0　　Release Date 2026-11-11"; font: 8pt "Noto Sans CJK TC"; color: #555; }
+  @bottom-left { content: "Revision 1.1　　Release Date 2026-11-12"; font: 8pt "Noto Sans CJK TC"; color: #555; }
   @bottom-center { content: "創盟電子工業股份有限公司　內部測試用"; font: 8pt "Noto Sans CJK TC"; color: #555; }
   @bottom-right { content: "Page " counter(page) " of " counter(pages); font: 8pt "Noto Sans CJK TC"; color: #555; }
 }
@@ -57,7 +57,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
   <div>
     <div class="t1">DexmartHMI 1.5.0</div>
     <div class="t2">使用說明</div>
-    <div class="t3">Revision 1.0 — 2026-11-11　（內部測試版）</div>
+    <div class="t3">Revision 1.1 — 2026-11-12　（內部測試版）</div>
     <div class="t3">適用馬達：PJI106（OMS2）、PJI78（OMS1）、PJI57 CAN 版（OMJ1）</div>
   </div>
   <div class="foot">本說明書依 A_HMI V3.00 使用說明（UM-01-S0281）的章節編排。<br>
@@ -341,7 +341,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <tr><td>Move</td><td>—</td><td>確認後移動到目標位置。目標超出安全窗口、或尚未 Enable 時拒絕，不送出；訊息會寫出可填的範圍。</td></tr>
 <tr><td>目標速度 (inc/s)</td><td>−vmax～vmax</td><td>PV、CSV。</td></tr>
 <tr><td>目標力矩 (‰)</td><td>± 力矩上限</td><td>PT、CST。千分比的基準（額定電流或額定力矩）尚未確認。</td></tr>
-<tr><td>送出</td><td>—</td><td>確認後送出目標速度或力矩。3 秒後自動送 0；按停止、Disable Voltage 或送出新目標會取消這次自動歸零。</td></tr>
+<tr><td>送出</td><td>—</td><td>確認後送出目標速度或力矩。3 秒後自動送 0；按本視窗的停止、Disable Voltage 或送出新目標會取消這次自動歸零。目標或歸零送出失敗時（例如通訊逾時），程式會立即送 Quick stop。</td></tr>
 <tr><td>歸零</td><td>—</td><td>立即把目標設回 0，不需確認。前一個指令還沒完成時也會送出。</td></tr>
 <tr><td>Homing method</td><td>37</td><td>6098h 的歸原方法。</td></tr>
 <tr><td>安全窗口 ±N (inc)</td><td>1～50000（500）</td><td>PP、CSP 只能移到「中心 ± N」之內。中心在 Enable 時記錄。</td></tr>
@@ -412,7 +412,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <tr><td>Echo</td><td>勾選時驅動器回傳狀態，顯示在「接收」；不勾選驅動器不回傳。Lite 固定回傳。</td></tr>
 <tr><td>CMD</td><td>指令。Multi-Drive：ISTOP、FREE、SVON、SVOFF、ALM-RST、BRAKE、JG、IMR、CS、CMR、CMA、NET-IO、SO、NULL。Lite：ISTOP、FREE、SVON、SVOFF、ALM-RST、BRAKE、JG、NET-IO、NULL。</td></tr>
 <tr><td>Data1／Data2（Lite：Data）</td><td>JG：Data1 = 0、Data2 = 轉速。IMR／CMR／CMA／CS／SO：Data1 = 位置 High、Data2 = 位置 Low。NET-IO：Data2 = 位元。其他指令要是 0。</td></tr>
-<tr><td>傳送指令</td><td>依序送出各列。送出前每顆都先檢查（控制權限、01-11、RPDO 對應），有一顆不通過就整批不送。會讓馬達運轉的指令（SVON、JG、位置指令、NET-IO、ALM-RST）先跳確認框並列出各軸。</td></tr>
+<tr><td>傳送指令</td><td>依序送出各列。送出前每顆都先檢查（控制權限、01-11、RPDO 對應），有一顆不通過就整批不送。會讓馬達運轉的指令（SVON、JG、位置指令、NET-IO、ALM-RST）先跳確認框並列出各軸；位置指令另外顯示 Data1／Data2 合成的位置（Data1 = 0、Data2 = -100 是 +65436，不是 -100）。</td></tr>
 <tr><td>全部 ISTOP</td><td>立即對各列的驅動器送 ISTOP，不需確認、不受任何檢查限制。</td></tr>
 <tr><td>傳送／接收</td><td>送出的指令與驅動器的回傳。回傳的是指令執行前的狀態。</td></tr>
 </table>
@@ -448,7 +448,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 </ul>
 <figure><img src="img/advanced.png" style="width:30%"><figcaption>圖 7-1　進階設定</figcaption></figure>
 <h2 id="s7-3">7.3 語言</h2>
-<p>語言 (Language) 選單：中文(繁)、中文(简)、English。切換時連線不中斷；MIT 執行中或 CiA 402 仍啟用時不能切換。參數、監視、診斷的名稱與說明來自參數檔：該型號有英文或簡體檔時跟著介面語言，沒有時顯示繁體中文。預設值與最大／最小值一律取自繁體中文檔，切換語言不會改變寫入範圍。語言與連線設定存在 <code>~/.config/dexmart_hmi/settings.json</code>（Windows：<code>%APPDATA%\dexmart_hmi\</code>）。</p>
+<p>語言 (Language) 選單：中文(繁)、中文(简)、English。切換時連線不中斷；MIT 執行中、CiA 402 仍啟用、或 Multi-Drive 視窗送過運轉指令（先關閉該視窗）時不能切換。參數、監視、診斷的名稱與說明來自參數檔：該型號有英文或簡體檔時跟著介面語言，沒有時顯示繁體中文。預設值與最大／最小值一律取自繁體中文檔，切換語言不會改變寫入範圍。語言與連線設定存在 <code>~/.config/dexmart_hmi/settings.json</code>（Windows：<code>%APPDATA%\dexmart_hmi\</code>）。</p>
 <h2 id="s7-4">7.4 日誌與回報問題</h2>
 <p>啟動、掃描、連線、寫入、Enable／Disable、緊急停止與程式錯誤都記錄在日誌：Linux <code>~/.config/dexmart_hmi/logs/</code>，Windows <code>%APPDATA%\dexmart_hmi\logs\</code>，每天一檔，保留 14 天。程式發生錯誤時會跳出「程式錯誤」對話框並寫出日誌路徑。</p>
 <p><b>回報問題時</b>：點擊 幫助 → 匯出診斷包…，另存 zip（內含日誌、設定、版本與每個 Node 的識別資訊），連同操作步驟與發生時間一起交給開發人員。</p>
@@ -472,7 +472,6 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <tr><td>I01SMD1 參數檔</td><td>公司檔案的 09-09 預設值有錯（<code>#REF!</code>），四個版本未內建，等公司修正。</td></tr>
 <tr><td>Windows 安裝檔簽章</td><td>Setup.exe 沒有程式碼簽章，會出現 SmartScreen 警告。</td></tr>
 <tr><td>PJI57</td><td>device name 尚未登記，需在連線設定手動選 PJI57；未實機驗證。</td></tr>
-<tr><td>介面小問題</td><td>連線設定的「型號（device name 對不到時使用）」標籤被截斷；圖表視窗右側的即時數值顯示過多小數位。</td></tr>
 </table>
 
 <h2>8.2 只在模擬下測過（未實機驗證）</h2>

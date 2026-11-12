@@ -359,9 +359,9 @@ TABLE: dict[str, tuple[str, str]] = {
     "（可讀寫參數，不可控制）": ("（可读写参数，不可控制）", "(parameters read/write, no control)"),
     "可控制（MIT 等）：{v}": ("可控制（MIT 等）：{v}", "Control (MIT etc.): {v}"),
     "（無參數檔：只能原始讀取）": ("（无参数文件：只能原始读取）", "(no parameter file: raw reads only)"),
-    "型號（device name 對不到時使用）": (
-        "型号（device name 对不上时使用）",
-        "Model (used when the device name has no match)",
+    "型號只在 device name 對不到時使用": (
+        "型号只在 device name 对不上时使用",
+        "The model is used only when the device name has no match",
     ),
     "識別讀取失敗：{e}": ("识别读取失败：{e}", "Identity read failed: {e}"),
     "參數檔資料夾問題：{e}": ("参数文件夹问题：{e}", "Parameter folder problem: {e}"),

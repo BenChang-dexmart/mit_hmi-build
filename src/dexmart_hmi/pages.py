@@ -1061,7 +1061,7 @@ class ChartWindow(tk.Toplevel):
             return
         self.data.append(value)
         del self.data[:-500]
-        self.value.configure(text=str(value))
+        self.value.configure(text=f"{value:.6g}" if isinstance(value, float) else str(value))
         self._draw()
 
     def _toggle(self):

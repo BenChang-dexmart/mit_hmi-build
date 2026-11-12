@@ -472,6 +472,7 @@ def _duty_mode(drive):
         (_cia402_mode, "cia402-homing"),
         (_cia402_mode, "cia402-pt"),
         (_cia402_mode, "cia402-cyclic"),
+        (_cia402_mode, "cia402-torque-probe"),
         (lambda d: None, "pdo-write"),
         (lambda d: d.ram.update({(3, 1): 1000, (3, 2): 1500, (3, 3): 1500, (3, 4): 1500}), "maintenance"),
     ],
@@ -587,3 +588,34 @@ def test_set_homing_speeds_is_capped_by_the_velocity_limit(rig):
         c.set_homing_speeds(5000, 5000)
     c.set_homing_speeds(8000, 4000, confirm=True)
     assert (drive.od[(0x6099, 1)], drive.od[(0x6099, 2)]) == (8000, 4000)
+
+
+def test_torque_probe_tries_every_variant_restores_the_limits_and_stops_when_torque_appears(
+    tmp_path, monkeypatch
+):
+    code, report = _run(tmp_path, monkeypatch, _cia402_mode, "cia402-torque-probe")
+    assert code == 0 and report["found"] is None  # the mock produces no torque, as the PJI106 did in PT
+    assert list(report["variants"]) == [
+        "cst",
+        "cst_sync",
+        "pt",
+        "pt_sync",
+        "cst_vlimit",
+        "pt_vlimit",
+        "cst_vlimit_sync",
+    ]
+    assert all(v["state_after"] == "switch_on_disabled" for v in report["variants"].values())
+    assert report["variants"]["pt"]["summary"]["target_readback_6071h"] == [300]
+    assert report["restore"] == {
+        "60C8h": report["objects_before"]["60C8h"],
+        "60C9h": report["objects_before"]["60C9h"],
+    }
+
+
+def test_torque_probe_stops_at_the_first_variant_with_current(tmp_path, monkeypatch):
+    def setup(drive):
+        _cia402_mode(drive)
+        drive.od[(0x6078, 0)] = 290  # the drive reports current: the first attempt already counts
+
+    code, report = _run(tmp_path, monkeypatch, setup, "cia402-torque-probe")
+    assert code == 0 and report["found"] == "cst" and list(report["variants"]) == ["cst"]

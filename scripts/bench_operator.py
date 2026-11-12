@@ -1255,6 +1255,127 @@ def s_cia402_cyclic(m, log, args):
                 c._write(0x6071, 0, 0, "CST target torque 0", motion=True)
 
 
+PROBE_OBJECTS = (0x6072, 0x6073, 0x6075, 0x6076, 0x6080, 0x6087, 0x60C8, 0x60C9, 0x60CA, 0x60E0, 0x60E1)
+PROBE_SAMPLE = (
+    0x6041,
+    0x6064,
+    0x606C,
+    0x6071,
+    0x6074,
+    0x6077,
+    0x6078,
+    0x60CC,
+)  # one row per pass, in this order
+PROBE_MAX_VEL = (
+    100000  # inc/s on 606Ch: 5 motor turns/s, about 33 r/min on the output shaft; above it the hold ends
+)
+PROBE_VLIMIT = 60000  # inc/s written to 60C9h (and its negative to 60C8h) in the velocity-limit variants
+PROBE_VARIANTS = (  # (label, mode, SYNC every pass, velocity limits written first)
+    ("cst", cia402.CST, False, False),
+    ("cst_sync", cia402.CST, True, False),
+    ("pt", cia402.PROFILE_TORQUE, False, False),
+    ("pt_sync", cia402.PROFILE_TORQUE, True, False),
+    ("cst_vlimit", cia402.CST, False, True),
+    ("pt_vlimit", cia402.PROFILE_TORQUE, False, True),
+    ("cst_vlimit_sync", cia402.CST, True, True),
+)
+
+
+def _probe_hold(c, controller, rows, seconds, sync) -> bool:
+    """Sample PROBE_SAMPLE for `seconds`; True as soon as |606Ch| is above PROBE_MAX_VEL."""
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < seconds:
+        if sync:
+            controller.send_sync(confirm=True)
+        row = [round(time.monotonic() - t0, 3), *(c.read_object(index) for index in PROBE_SAMPLE)]
+        rows.append(row)
+        if abs(row[3]) > PROBE_MAX_VEL:
+            return True
+    return False
+
+
+def _probe_variant(c, controller, sub, mode, torque, sync, vlimit) -> bool:
+    """One PT/CST attempt: (velocity limits,) mode, enable, torque for 1.5 s, zero, disable voltage. True when
+    the drive produced torque: the current followed the target or the shaft moved."""
+    with _cia_disabled_after(c, sub):
+        if vlimit:
+            c._write(0x60C9, 0, PROBE_VLIMIT, f"high velocity limit {PROBE_VLIMIT}")
+            c._write(0x60C8, 0, -PROBE_VLIMIT, f"low velocity limit {-PROBE_VLIMIT}")
+        c.set_mode(mode, confirm=True)
+        c.enable_operation(confirm=True)
+        sub["idle"] = []
+        _probe_hold(c, controller, sub["idle"], 0.3, sync)
+        start = c.position()
+        c.set_torque(torque, confirm=True)
+        sub["hold"] = rows = []
+        sub["above_speed_guard"] = fast = _probe_hold(c, controller, rows, 1.5, sync)
+        c.set_torque(0, confirm=True)
+        if fast:
+            c.quick_stop()
+        sub["after"] = []
+        _probe_hold(c, controller, sub["after"], 0.5, False)
+        sub["summary"] = summary = {
+            "statusword": sorted({f"{r[1]:04X}h" for r in rows}),
+            "target_readback_6071h": sorted({r[4] for r in rows}),
+            "demand_6074h": [min(r[5] for r in rows), max(r[5] for r in rows)],
+            "torque_6077h": [min(r[6] for r in rows), max(r[6] for r in rows)],
+            "current_6078h": [min(r[7] for r in rows), max(r[7] for r in rows)],
+            "limit_status_60CCh": sorted({f"{r[8]:04X}h" for r in rows}),
+            "moved_inc": sub["after"][-1][2] - start,
+            "max_velocity_606Ch": max(abs(r[3]) for r in rows),
+        }
+        worked = (
+            fast or abs(summary["moved_inc"]) > 2000 or max(map(abs, summary["current_6078h"])) >= torque // 2
+        )
+        summary["torque_produced"] = worked
+        return worked
+
+
+@step(
+    "cia402-torque-probe",
+    "E6 (needs RAM 01-11 = 5; the motor MAY SPIN UP, unloaded shaft only): finds what makes PT/CST produce "
+    "torque. Up to 7 attempts of 1.5 s each with --torque per mille (default 300): CST, CST with SYNC, PT, PT "
+    "with SYNC, then the same with 60C9h/60C8h = +/-60000 inc/s. Each samples 6041h 6064h 606Ch 6071h 6074h "
+    "6077h 6078h 60CCh, zeroes the torque, disables voltage. Stops at the first attempt that produces torque "
+    "(or above 100000 inc/s: quick stop). 60C8h/60C9h are written back at the end.",
+)
+def s_cia402_torque_probe(m, log, args):
+    c = _cia_prepare(m, log)
+    torque = args.torque
+    limit = c.torque_limit()
+    if limit is None or not 0 < torque <= limit:
+        raise RuntimeError(f"--torque {torque} must be 1..{limit} per mille (the model's peak current cap)")
+    log["torque_per_mille"] = torque
+    log["objects_before"] = before = {f"{index:04X}h": c.read_object(index) for index in PROBE_OBJECTS}
+    print("before:", before)
+    log["variants"] = variants = {}
+    try:
+        for label, mode, sync, vlimit in PROBE_VARIANTS:
+            sub = variants[label] = {}
+            try:
+                worked = _probe_variant(c, args.controller, sub, mode, torque, sync, vlimit)
+            except Exception as exc:  # an abort on 60C9h, a refused mode: record it, try the next variant
+                sub["error"] = f"{type(exc).__name__}: {exc}"
+                worked = False
+            print(f"{label}: {sub.get('summary') or sub.get('error')}")
+            if sub.get("state_after") != "switch_on_disabled":
+                raise RuntimeError(f"{label}: not switch_on_disabled afterwards; stopping the probe")
+            if worked:
+                log["found"] = label
+                break
+        else:
+            log["found"] = None
+    finally:
+        log["restore"] = restore = {}
+        for index in (0x60C8, 0x60C9):
+            try:
+                c._write(index, 0, before[f"{index:04X}h"], f"restore {index:04X}h")
+                restore[f"{index:04X}h"] = c.read_object(index)
+            except Exception as exc:
+                restore[f"{index:04X}h"] = f"{type(exc).__name__}: {exc}"
+    print("found:", log["found"], "| restored:", restore)
+
+
 @step(
     "pdo-write",
     "C3: NMT pre-op, map TPDO2 = 3046h:05h (speed) with transmission type 1 (every SYNC), NMT start, 5 SYNC, "
@@ -2174,6 +2295,9 @@ def main(argv=None) -> int:
         type=int,
         default=None,
         help="cia402-velocity only, required: cap for |--velocity| in drive units (no default)",
+    )
+    ap.add_argument(
+        "--torque", type=int, default=300, help="cia402-torque-probe only: target torque in per mille"
     )
     ap.add_argument(
         "--nodes",

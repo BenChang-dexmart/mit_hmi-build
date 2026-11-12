@@ -72,6 +72,7 @@ OBJECTS = {
     0x6078: (2, True),
     0x607A: (4, True),
     0x607C: (4, True),
+    0x6080: (4, False),  # max motor speed: PJI106 reads 620000 (bench 2026-10-06)
     0x6081: (4, False),
     0x6083: (4, False),
     0x6084: (4, False),

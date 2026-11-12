@@ -2274,6 +2274,126 @@ def s_cia402_velocity(m, log, args):
         raise RuntimeError(f"drive not switch_on_disabled after disable voltage: {log['state_after']}")
 
 
+def _cia_health(m, c):
+    """6041h state and the monitor's status and alarm word (SDO only: MIT frames need 01-11 = 0)."""
+    mon = _monitor(m)
+    return {
+        "state": c.state(),
+        "status": mon["status"],
+        "alarm": mon["alarm"],
+    }
+
+
+def _cia_turning(c, seconds=0.1):
+    """inc moved over `seconds`, from two 6064h reads."""
+    start = c.position()
+    time.sleep(seconds)
+    return c.position() - start
+
+
+@step(
+    "cia402-comm-timeout",
+    "E7 (needs RAM 01-11 = 5; motor turns slowly, no load): does the drive's CAN timeout (05-23) act in CiA 402? "
+    "RAM 05-23 = --timeout-ms + Configure, PV at --velocity (capped by --max-velocity, inc/s) with SDO polls "
+    "for 2x timeout, then 3x timeout with no frame sent at all. Records EMCY, 6041h, the alarm and "
+    "whether the motor still turns. Disable voltage, restore 05-23 + Configure; NMT reset node if the drive is "
+    "left in alarm. EEP is not written.",
+)
+def s_cia402_comm_timeout(m, log, args):
+    if not 1 <= args.timeout_ms <= 10000:
+        raise Refused("--timeout-ms must be 1..10000 (05-23 unit ms; 0 turns the timeout off)")
+    if args.velocity is None or args.max_velocity is None:
+        raise Refused(
+            "pass --velocity and --max-velocity explicitly (inc/s; 2000 turned a PJI106 on the bench)"
+        )
+    if not 0 < abs(args.velocity) <= args.max_velocity:
+        raise Refused(f"|--velocity| {abs(args.velocity)} must be 1..--max-velocity {args.max_velocity}")
+    _require_mode(m, log, (5,), "CiA 402 needs 5")
+    _require_ram_equals_eep(m, log, allowed=())
+    timeout = args.timeout_ms / 1000
+    c = m.cia402()
+    c.set_velocity_limit(args.max_velocity)
+    original = log["original_ram"] = m.read_raw("05-23", "ram")
+    configured = False
+    try:
+        log["written"] = m.write_raw("05-23", args.timeout_ms, "ram")
+        m.configure(confirm=True)  # Apply C: RAM alone does not take effect (bench 2026-10-05)
+        configured = True
+        time.sleep(min(0.5, timeout / 2))  # settle, but stay inside the new timeout
+        log["after_configure_05_23"] = {t: m.read_raw("05-23", t) for t in ("ram", "eep")}
+        log["state_before"] = c.prepare()
+        c.set_mode(3, confirm=True)
+        log["baseline"] = _cia_health(m, c)
+        emcy_seq = m.last_emcy.seq if m.last_emcy else 0
+        c.enable_operation(confirm=True)
+        c.set_velocity(args.velocity, confirm=True)
+        log["polled"] = polled = []  # SDO traffic only: does it keep the timeout from firing?
+        t0 = time.monotonic()
+        while time.monotonic() - t0 < max(0.5, 2 * timeout):
+            polled.append([round(time.monotonic() - t0, 3), c.position(), c.statusword()])
+            time.sleep(0.05)
+        log["after_polling"] = _cia_health(m, c)
+        log["turning_after_polling"] = _cia_turning(c)
+        log["silence_s"] = 3 * timeout
+        time.sleep(3 * timeout)  # nothing is sent: the SDK has no background frame in CiA 402
+        log["turning_after_silence"] = _cia_turning(c)
+        log["after_silence"] = _cia_health(m, c)
+        log["emcy"] = [[f"{e.error_code:04X}h", e.m1_alarm, e.raw] for e in m.emcy_events if e.seq > emcy_seq]
+        stopped = abs(log["turning_after_silence"]) < abs(log["turning_after_polling"]) / 4
+        log["triggered"] = bool(
+            log["emcy"]
+            or log["after_silence"]["alarm"]
+            or log["after_silence"]["state"] in ("fault", "fault_reaction_active")
+            or (log["turning_after_polling"] and stopped)
+        )
+    finally:
+        _restore_cia_timeout(m, c, log, original, configured, args.controller)
+    restore = log["restore"]
+    if restore["readback"] != {"ram": original, "eep": original}:
+        raise RuntimeError(f"05-23 not restored: {restore['readback']}")
+    health = restore.get("health_after_reset", restore["health"])
+    if not isinstance(health, dict) or health["alarm"] or health["state"] != "switch_on_disabled":
+        raise RuntimeError(f"drive left in alarm or not switch_on_disabled after the step: {health}")
+    print(
+        f"05-23 in CiA 402: {'TRIPPED' if log['triggered'] else 'did not trip'} "
+        f"(turning {log['turning_after_polling']} -> {log['turning_after_silence']} inc per 0.1 s)"
+    )
+
+
+def _restore_cia_timeout(m, c, log, original, configured, controller):
+    """Disable voltage, restore RAM 05-23 (Configure again if it was used), then reset the node if an alarm
+    stays (Alarm Reset does not clear the timeout alarm, bench 2026-10-05). Never raises: it runs in a finally."""
+    restore = log["restore"] = {}
+    for what, action in (
+        ("disable_voltage", lambda: (c.disable_voltage(), "ok")[1]),
+        ("ram", lambda: m.write_raw("05-23", original, "ram")),
+        ("configure", lambda: (m.configure(confirm=True), "ok")[1] if configured else "not needed"),
+        ("readback", lambda: {t: m.read_raw("05-23", t) for t in ("ram", "eep")}),
+        ("health", lambda: _cia_health(m, c)),
+    ):
+        try:
+            restore[what] = action()
+        except Exception as exc:  # recorded, never masks the step's own error
+            restore[what] = f"{type(exc).__name__}: {exc}"
+    health = restore["health"]
+    if restore["disable_voltage"] != "ok":
+        print(f"WARNING: disable voltage failed: {restore['disable_voltage']}. Cut power if the motor holds.")
+    if controller is not None and (not isinstance(health, dict) or health["alarm"]):
+        try:
+            restore["reset_node_boot_up"] = _reset_node(m, controller)
+            time.sleep(0.5)
+            restore["health_after_reset"] = health = _cia_health(m, c)
+            restore["readback"] = {t: m.read_raw("05-23", t) for t in ("ram", "eep")}  # RAM reloaded from EEP
+        except Exception as exc:
+            restore["reset_node"] = f"{type(exc).__name__}: {exc}"
+    if not isinstance(health, dict) or health["alarm"]:
+        print(f"WARNING: drive not clean after the step: {health}. Check the alarm before going on.")
+    if restore["readback"] != {"ram": original, "eep": original}:
+        print(
+            f"WARNING: 05-23 not restored to {original}: {restore['readback']}. Fix it before anything else."
+        )
+
+
 MULTI_STEP = "multi-mit-move"
 
 

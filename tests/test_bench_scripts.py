@@ -222,6 +222,22 @@ def test_reset_node_records_boot_up(tmp_path):
     assert report["boot_up_seen"] is True and report["heartbeats_after_reset"][-1][0] == 0
 
 
+def test_cia402_comm_timeout_rehearses_and_restores_05_23(tmp_path, monkeypatch):
+    def setup(drive):
+        drive.ram[(1, 11)] = drive.eep[(1, 11)] = 5
+
+    argv = ("--timeout-ms", "50", "--velocity", "100", "--max-velocity", "100", "cia402-comm-timeout")
+    code, report = _run(tmp_path, monkeypatch, setup, *argv)
+    assert code == 0, report["result"]
+    assert report["after_configure_05_23"] == {"ram": 50, "eep": 0}
+    assert (
+        report["restore"]["readback"] == {"ram": 0, "eep": 0} and report["restore"]["disable_voltage"] == "ok"
+    )
+    assert report["triggered"] is False  # the mock has no 05-23 model in CiA 402: UNKNOWN on hardware
+    code, report = _run(tmp_path / "b", monkeypatch, setup, "--timeout-ms", "50", "cia402-comm-timeout")
+    assert code == 1 and "--velocity" in report["result"] and "written" not in report
+
+
 def _run(tmp_path, monkeypatch, setup, *argv):
     """Run one operator step on a mock drive prepared by `setup(drive)`; return (exit code, report)."""
     from dexmart.transport import mock

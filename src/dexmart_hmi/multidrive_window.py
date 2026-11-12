@@ -127,6 +127,7 @@ class MultiDrivePage(ttk.Frame):
         super().__init__(master, padding=12)
         self.app = app
         self.lite = lite
+        self.label = "Multi-Drive Lite" if lite else "Multi-Drive"
         self.motor = None
         self._busy = False
         self._gen = 0  # raised by 全部 ISTOP and by closing the window: a running send stops sending motion
@@ -226,8 +227,9 @@ class MultiDrivePage(ttk.Frame):
         text.delete("1.0", "end")
         text.configure(state="disabled")
 
-    @staticmethod
-    def _append(text, line: str):
+    def _append(self, text, line: str):
+        """One line in the Sent or Received box, and in the log file: what went out and what came back."""
+        log.info("%s %s: %s", self.label, "sent" if text is self.sent else "received", line)
         text.configure(state="normal")
         text.insert("end", line + "\n")
         text.see("end")
@@ -293,7 +295,7 @@ class MultiDrivePage(ttk.Frame):
             return
         if self._busy:
             return
-        title = "Multi-Drive Lite" if self.lite else "Multi-Drive"
+        title = self.label
         try:
             rows = self.parsed_rows()
             limit = None
@@ -303,14 +305,14 @@ class MultiDrivePage(ttk.Frame):
                 if r.name == "JG" and abs(r.data2) > limit:
                     raise ValueError(T("Node {n}：JG {v} 超過速度上限 {m}", n=r.node, v=r.data2, m=limit))
         except ValueError as exc:
-            messagebox.showerror(title, str(exc), parent=self)
+            self._refused(str(exc))
             return
         motion = [r for r in rows if r.motion]
         # one drive takes motion from one window: the other command set goes to another RPDO of the same drive
         busy = self._other_driven()
         for r in motion:
             if r.node in busy:
-                messagebox.showerror(title, self._other_text(r.node), parent=self)
+                self._refused(self._other_text(r.node))
                 return
         if motion:
             lines = "\n".join(
@@ -379,7 +381,7 @@ class MultiDrivePage(ttk.Frame):
                 self.app.note(str(result) or T("已按停止"), theme.DANGER)
                 return
             if isinstance(result, BaseException):
-                messagebox.showerror(title, f"{type(result).__name__}: {result}", parent=self)
+                self._refused(f"{type(result).__name__}: {result}")
                 return
             for r, echo in result:
                 data = f"{r.data2}" if lite else f"{r.data1} {r.data2}"
@@ -388,7 +390,7 @@ class MultiDrivePage(ttk.Frame):
                     continue
                 if isinstance(echo, SendFailed):
                     self._append(self.sent, f"Node {r.node}  {r.name}  " + T("未送出：{e}", e=echo.args[0]))
-                    messagebox.showerror(title, f"Node {r.node} {r.name}: {echo.args[0]}", parent=self)
+                    self._refused(f"Node {r.node} {r.name}: {echo.args[0]}")
                     continue
                 self._append(self.sent, f"Node {r.node}  {r.name}{'' if r.echo else '（NoEcho）'}  {data}")
                 if echo is None:
@@ -401,6 +403,11 @@ class MultiDrivePage(ttk.Frame):
                     self._append(self.received, f"Node {r.node}  {shown}")
 
         self.app.worker.submit(job, done, done)
+
+    def _refused(self, text: str) -> None:
+        """A refusal or failure: in the log first (the bench record), then the dialog."""
+        log.warning("%s refused: %s", self.label, text)
+        messagebox.showerror(self.label, text, parent=self)
 
     def stop_all(self):
         """ISTOP right away, on the Tk thread (best-effort frames, no queue), to every connected drive this
@@ -444,6 +451,7 @@ class MultiDrivePage(ttk.Frame):
         for _node, obj in self._stop_targets(lambda o: o.motion_sent and o.rpdo is not None):
             try:
                 obj.free()
+                log.info("%s close: FREE to node %d", self.label, _node)
             except Exception:  # one failure never skips another drive
                 log.exception("Multi-Drive FREE on close failed")
 

@@ -1966,7 +1966,8 @@ def test_multidrive_rows_follow_the_a_hmi_notes():
             parse_row(1, *args)
 
 
-def test_multidrive_window_sends_confirms_and_frees_on_close(app, monkeypatch):
+def test_multidrive_window_sends_confirms_and_frees_on_close(app, monkeypatch, caplog):
+    caplog.set_level("INFO", logger="dexmart_hmi")
     confirms, errors = [], []
     monkeypatch.setattr(app, "confirm", lambda *a: confirms.append(a[1]) or True)
     monkeypatch.setattr("tkinter.messagebox.showerror", lambda *a, **k: errors.append(a[1]))
@@ -1999,6 +2000,10 @@ def test_multidrive_window_sends_confirms_and_frees_on_close(app, monkeypatch):
     _until(app, lambda: not page._busy)
     win._close()  # closing sends FREE to drives that got a motion command
     assert drive.rpdo_log[-1][1][(0x3051, 1)] == 5 and win.state() == "withdrawn"
+    text = "\n".join(
+        r.getMessage() for r in caplog.records
+    )  # the bench record: sends, refusals, the close stop
+    assert "Multi-Drive sent: Node 6  JG" in text and "refused" in text and "close: FREE to node 6" in text
 
 
 def test_multidrive_lite_window_offers_only_lite_commands_and_istop_all(app, monkeypatch):

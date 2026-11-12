@@ -473,6 +473,7 @@ def _duty_mode(drive):
         (_cia402_mode, "cia402-pt"),
         (_cia402_mode, "cia402-cyclic"),
         (_cia402_mode, "cia402-torque-probe"),
+        (_cia402_mode, "cia402-bjc-damping"),
         (lambda d: None, "pdo-write"),
         (lambda d: d.ram.update({(3, 1): 1000, (3, 2): 1500, (3, 3): 1500, (3, 4): 1500}), "maintenance"),
     ],
@@ -627,3 +628,28 @@ def test_torque_probe_skips_basic_joint_control_when_a_gain_is_set(tmp_path, mon
     code, report = _run(tmp_path, monkeypatch, setup, "cia402-torque-probe")
     assert code == 0 and "07-21" in report["variants"]["bjc"]["error"]
     assert "hold" not in report["variants"]["bjc"] and "summary" in report["variants"]["cst"]
+
+
+def test_bjc_damping_runs_every_gain_then_the_duty_limit_and_writes_the_parameters_back(
+    tmp_path, monkeypatch
+):
+    def setup(drive):
+        _cia402_mode(drive)
+        drive.ram[(3, 5)] = 1000
+
+    code, report = _run(tmp_path, monkeypatch, setup, "--torque", "100", "cia402-bjc-damping")
+    assert code == 0, report["result"]
+    assert list(report["runs"]) == ["ks1000", "ks300", "ks100", "ks30", "duty50"]
+    assert report["runs"]["ks300"]["ks_07_22"] == 300 and report["runs"]["duty50"]["duty_03_05"] == 50
+    assert report["restore"] == {"07-21": 0, "07-22": 0, "03-05": 1000} == report["ram_before"]
+
+
+def test_bjc_damping_skips_the_weaker_gains_after_the_guard_ended_a_hold(tmp_path, monkeypatch):
+    def setup(drive):
+        _cia402_mode(drive)
+        drive.od[(0x6078, 0)] = 2000  # the current guard ends the first hold
+
+    code, report = _run(tmp_path, monkeypatch, setup, "--torque", "100", "cia402-bjc-damping")
+    assert code == 0 and report["stopped_at"] == "ks1000"
+    assert [k for k, v in report["runs"].items() if "skipped" in v] == ["ks300", "ks100", "ks30"]
+    assert report["runs"]["duty50"]["above_speed_guard"] and report["restore"]["07-22"] == 0

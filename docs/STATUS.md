@@ -37,7 +37,7 @@
 ## 之後
 
 - UART（USB 轉 RS-485、Modbus RTU）：1.5.0 之後，先寫 spec。參考 `tech file/A_HMI-main`（舊版 A_HMI 原始碼）。
-- 密碼與權限分級：等公司決定。
+- 存取等級（2026-11-12 完成，mock）：等級 0／3、密碼同 A_HMI、驅動器型號移到進階設定。A_HMI 的參數回復預設、IO 功能回復預設、清除警告紀錄與「把等級寫入驅動器」在 CANopen 文件沒有對應命令，已列入 `docs/COMPANY_QUESTIONS.md`。
 - ERROR-PASSIVE 自動復原介面；多軸時降低參數頁重讀頻率。
 
 ## 紀錄位置

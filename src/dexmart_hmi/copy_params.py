@@ -153,7 +153,7 @@ class CopyDialog(tk.Toplevel):
                 d=src.identity.device_name,
                 f=src.identity.firmware_version,
             )
-            + ("" if self._confirmed(src) else "  " + T("（型號取自連線設定）")),
+            + ("  " + app.model_mark(src) if app.model_mark(src) else ""),
             font=("TkHeadingFont",),
         ).pack(anchor="w")
         box = ttk.LabelFrame(outer, text=T("目標馬達（可多選）"), padding=8)
@@ -245,6 +245,10 @@ class CopyDialog(tk.Toplevel):
             messagebox.showwarning(T("參數複製"), str(exc), parent=self)
             return
         text = T("把 Node {s} 的 EEP 參數寫入 Node {t}？", s=self.source.node, t=", ".join(map(str, chosen)))
+        locked = self.app.locked_ids(self.source.catalog)
+        if locked:
+            excluded |= locked
+            text += "\n\n" + T("工程級參數 {k} 個不會寫入（需要存取等級 3）。", k=len(locked))
         odd = [f"Node {n}：{self.mismatch[n]}" for n in chosen if self.mismatch[n]]
         if odd:
             text += "\n\n" + T("注意，下列目標與來源不同：") + "\n" + "\n".join(odd)

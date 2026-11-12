@@ -16,7 +16,7 @@ for f in ("showinfo","showwarning","showerror"): setattr(messagebox,f,lambda *a,
 for f in ("askyesno","askokcancel"): setattr(messagebox,f,lambda *a,**k: True)
 set_lang("zh_TW")
 settings = {"backend": "mock", "channel": "can0", "bitrate": 1000000, "nodes": "6-7", "current": None,
-            "model": "PJI106", "sdo_timeout": 0.5, "lang": "zh_TW"}
+            "model": "Auto", "sdo_timeout": 0.5, "lang": "zh_TW"}
 app = App(dict(settings))
 app.report_callback_exception = lambda *a: (traceback.print_exception(*a), os._exit(5))
 threading.excepthook = lambda a: (traceback.print_exception(a.exc_type, a.exc_value, a.exc_traceback), os._exit(6))

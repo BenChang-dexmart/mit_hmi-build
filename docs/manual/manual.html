@@ -68,7 +68,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <h1>目次</h1>
 <ol>
 <li><a href="#s1">1. 介面介紹<span class="dots"></span><span class="pn">4</span></a>
-  <ol><li><a href="#s1-1">1.1 動作選單<span class="dots"></span><span class="pn">4</span></a></li><li><a href="#s1-2">1.2 快速工具列<span class="dots"></span><span class="pn">5</span></a></li><li><a href="#s1-3">1.3 主要功能與目前軸<span class="dots"></span><span class="pn">5</span></a></li><li><a href="#s1-4">1.4 連線狀態<span class="dots"></span><span class="pn">6</span></a></li></ol></li>
+  <ol><li><a href="#s1-1">1.1 動作選單<span class="dots"></span><span class="pn">4</span></a></li><li><a href="#s1-2">1.2 快速工具列<span class="dots"></span><span class="pn">5</span></a></li><li><a href="#s1-3">1.3 主要功能與目前軸<span class="dots"></span><span class="pn">6</span></a></li><li><a href="#s1-4">1.4 連線狀態<span class="dots"></span><span class="pn">6</span></a></li></ol></li>
 <li><a href="#s2">2. 安裝與連線步驟<span class="dots"></span><span class="pn">7</span></a>
   <ol><li><a href="#s2-1">2.1 安裝<span class="dots"></span><span class="pn">7</span></a></li><li><a href="#s2-2">2.2 連線步驟<span class="dots"></span><span class="pn">7</span></a></li><li><a href="#s2-3">2.3 型號與控制權限<span class="dots"></span><span class="pn">8</span></a></li><li><a href="#s2-4">2.4 連不上時<span class="dots"></span><span class="pn">8</span></a></li></ol></li>
 <li><a href="#s3">3. 參數<span class="dots"></span><span class="pn">10</span></a>
@@ -79,8 +79,8 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <li><a href="#s6">6. 控制功能<span class="dots"></span><span class="pn">18</span></a>
   <ol><li><a href="#s6-0">6.0 安全須知<span class="dots"></span><span class="pn">18</span></a></li><li><a href="#s6-1">6.1 MIT 控制<span class="dots"></span><span class="pn">18</span></a></li><li><a href="#s6-2">6.2 CiA 402 控制<span class="dots"></span><span class="pn">19</span></a></li><li><a href="#s6-3">6.3 Net IO<span class="dots"></span><span class="pn">23</span></a></li><li><a href="#s6-4">6.4 多軸總覽<span class="dots"></span><span class="pn">24</span></a></li><li><a href="#s6-5">6.5 Multi-Drive 與 Multi-Drive Lite<span class="dots"></span><span class="pn">25</span></a></li><li><a href="#s6-6">6.6 Mini-Master<span class="dots"></span><span class="pn">26</span></a></li></ol></li>
 <li><a href="#s7">7. 其他功能<span class="dots"></span><span class="pn">28</span></a>
-  <ol><li><a href="#s7-1">7.1 驅動器資料<span class="dots"></span><span class="pn">28</span></a></li><li><a href="#s7-2">7.2 進階設定<span class="dots"></span><span class="pn">28</span></a></li><li><a href="#s7-3">7.3 語言<span class="dots"></span><span class="pn">28</span></a></li><li><a href="#s7-4">7.4 日誌與回報問題<span class="dots"></span><span class="pn">28</span></a></li></ol></li>
-<li><a href="#s8">8. 已知限制與尚未測試的項目<span class="dots"></span><span class="pn">29</span></a></li>
+  <ol><li><a href="#s7-1">7.1 驅動器資料<span class="dots"></span><span class="pn">28</span></a></li><li><a href="#s7-2">7.2 進階設定<span class="dots"></span><span class="pn">28</span></a></li><li><a href="#s7-3">7.3 語言<span class="dots"></span><span class="pn">29</span></a></li><li><a href="#s7-4">7.4 日誌與回報問題<span class="dots"></span><span class="pn">29</span></a></li></ol></li>
+<li><a href="#s8">8. 已知限制與尚未測試的項目<span class="dots"></span><span class="pn">30</span></a></li>
 </ol>
 </nav>
 
@@ -115,7 +115,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <tr><td>參數複製到多顆馬達…</td><td>把目前軸的 EEP 參數複製到其他馬達，見 3.6</td></tr>
 <tr><td>清除歷史紀錄</td><td>清除 Alarm、COM_Error 與 1003h 錯誤歷史（無法復原）</td></tr>
 <tr><td>Reset Drive（NMT Reset Node）</td><td>驅動器重新開機，放掉出力，RAM 回到 EEP 的值</td></tr>
-<tr><td>進階</td><td>進階設定</td><td>SDO 逾時與畫面更新間隔，見 7.2</td></tr>
+<tr><td>進階</td><td>進階設定</td><td>驅動器型號、存取等級（密碼）、進階工具、SDO 逾時與畫面更新間隔，見 7.2</td></tr>
 <tr><td>語言 (Language)</td><td>中文(繁)／中文(简)／English</td><td>切換介面語言，見 7.3</td></tr>
 <tr><td rowspan="3">幫助</td><td>使用說明書</td><td>開啟本說明書（PDF）</td></tr>
 <tr><td>匯出診斷包…</td><td>把日誌與設定打包成 zip，回報問題時附上，見 7.4</td></tr>
@@ -131,7 +131,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <tr><td>402</td><td>開啟 CiA 402 控制視窗</td></tr>
 <tr><td>IO</td><td>開啟 Net IO 視窗</td></tr>
 <tr><td>▦</td><td>開啟多軸總覽</td></tr>
-<tr><td>⚙</td><td>連線設定（介面、通道、速率、Node、型號）</td></tr>
+<tr><td>⚙</td><td>連線設定（介面、通道、速率、Node）</td></tr>
 <tr><td>R</td><td>Alarm Reset：傳送 Alarm Reset 指令給驅動器（需確認）</td></tr>
 <tr><td>C</td><td>Configure：讓 RAM 中生效方式為 C 的參數生效（不會寫入 EEP）</td></tr>
 <tr><td>■（深紅）</td><td>緊急停止：對所有馬達送出停止（FD 等）。鍵盤 <span class="key">Esc</span> 效果相同</td></tr>
@@ -157,7 +157,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <li>連線中斷：轉接器或 CAN 介面出錯時顯示。按 ✖ 中斷連線，檢查轉接器後再按 ✔</li>
 <li>拒絕執行：程式的安全檢查擋下操作時顯示</li>
 </ul>
-<p>狀態列也會顯示操作結果與提醒，例如「型號取自連線設定」（提醒會停留約 6 秒）。同時開第二個 Dexmart HMI 時會跳出警告：兩個程式同時控制同一顆馬達，停止命令與看門狗會互相干擾，請只用一個程式控制。操作失敗時跳出的訊息框，第一行是發生了什麼與該怎麼做，下面一行是程式的原始訊息（回報問題時請一併提供）。</p>
+<p>狀態列也會顯示操作結果與提醒，例如「存取等級 3」（提醒會停留約 6 秒）。同時開第二個 Dexmart HMI 時會跳出警告：兩個程式同時控制同一顆馬達，停止命令與看門狗會互相干擾，請只用一個程式控制。操作失敗時跳出的訊息框，第一行是發生了什麼與該怎麼做，下面一行是程式的原始訊息（回報問題時請一併提供）。</p>
 
 <!-- ================================================================ 2 -->
 <h1 id="s2">2. 安裝與連線步驟</h1>
@@ -183,7 +183,6 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <li>通道：下拉選單會列出插著的通道。Linux 介面未啟用時，會顯示要執行的 <code>ip link</code> 指令。</li>
 <li>傳輸速率：驅動器固定 1 Mbps。Linux 的速率由 <code>ip link</code> 設定（安裝時的 udev 規則已設為 1 Mbps），這個欄位只對 Windows 的 gs_usb 有作用。</li>
 <li>Node IDs：可填 <code>6</code> 或 <code>1-4,6</code>。MIT 只能用 Node 1～15。</li>
-<li>型號：只在驅動器的 device name 對不到型號時使用（見 2.3）。</li>
 <li>不確定 Node 時，按「偵測通道與 Node」：對每個通道掃 Node 1～32，把找到的通道與 Node 帶入。</li>
 </ul>
 <p><span class="step">Step 3</span>　按 OK，再點擊 ✔（連線）。</p>
@@ -198,7 +197,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <tr><td>只有 .mdi2</td><td>讀寫參數</td></tr>
 <tr><td>同一型號的 .mdi2 與 .ddi2 都有（或韌體已驗證）</td><td>讀寫參數，以及控制（MIT、CiA 402、Multi-Drive、Net IO）</td></tr>
 </table>
-<p>device name 對不到型號時，仍可控制，但型號與力矩上限改用連線設定選的型號。此時狀態列標示「型號取自連線設定」，控制的確認框第一段會寫出型號與峰值力矩。<b>型號選錯，力矩上限就會錯</b>，請確認後再按「是」。device name 列在另一個型號時（例如 PJI106 的馬達被設成 PJI78），程式拒絕控制。</p>
+<p>device name 對不到型號時，預設（驅動器型號 = Auto）只能讀寫參數，不能控制，右下角標示「型號未辨識」。要控制這種驅動器，到 進階 → 進階設定，輸入密碼取得存取等級 3 後指定驅動器型號（見 7.2），再重新連線。此時型號與力矩上限改用指定的型號，右下角標示「型號取自進階設定」，控制的確認框第一段會寫出型號與峰值力矩。<b>型號選錯，力矩上限就會錯</b>，請確認後再按「是」。device name 列在另一個型號時（例如 PJI106 的馬達被設成 PJI78），程式拒絕控制。</p>
 
 <!-- ================================================================ 3 -->
 <h2 id="s2-4">2.4 連不上時</h2>
@@ -315,7 +314,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <figure><img src="img/mit.png" style="width:75%"><figcaption>圖 6-1　MIT 控制視窗</figcaption></figure>
 <p><span class="step">Step 1</span>　開啟視窗時自動檢查（只讀取）：MIT ID、控制權限、RAM 01-11、位置／速度／力矩範圍。第二列顯示「就緒」與範圍；未就緒時寫出原因。修改設定後可按「重新檢查」。</p>
 <p><span class="step">Step 2</span>　設定 Kp、Kd、前饋力矩。</p>
-<p><span class="step">Step 3</span>　按 Enable (FC)，確認框寫出 Node、型號、Kp、Kd 與前饋力矩（型號取自連線設定時另外寫出峰值力矩），按「是」。Enable 後立刻以設定的頻率（預設 200 Hz）連續送出，目標位置先設成目前位置。</p>
+<p><span class="step">Step 3</span>　按 Enable (FC)，確認框寫出 Node、型號、Kp、Kd 與前饋力矩（型號取自進階設定時另外寫出峰值力矩），按「是」。Enable 後立刻以設定的頻率（預設 200 Hz）連續送出，目標位置先設成目前位置。</p>
 <p><span class="step">Step 4</span>　拖動滑桿或輸入數值，改動立即套用。輸入的值超出滑桿兩側標示的範圍時不會送出（視窗內以紅字寫出原因），連續送出維持上一個目標。下方「回饋」顯示實際位置、速度、力矩。</p>
 <p><span class="step">Step 5</span>　結束時按 Disable (FD)。關閉視窗也會停止並送 FD。</p>
 <p>其他按鈕：</p>
@@ -469,12 +468,33 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <h2 id="s7-1">7.1 驅動器資料</h2>
 <p>檢視 → 驅動器資料：顯示 device name（1008h）、硬體與韌體版本、使用的參數說明檔與來源、外部參數檔資料夾、型號與峰值力矩、型號來源、韌體是否已驗證、可否控制、Error register（1001h）、Heartbeat（1017h）。參數檔有問題時也列在這裡。</p>
 <h2 id="s7-2">7.2 進階設定</h2>
+<p>進階 → 進階設定。內容依 A_HMI 的進階設定：</p>
+<figure><img src="img/advanced.png" style="width:48%"><figcaption>圖 7-1　進階設定（存取等級 0）</figcaption></figure>
+<h3>存取等級</h3>
+<p>程式每次開啟都是<b>存取等級 0</b>。在「密碼」輸入密碼後按 OK，取得<b>存取等級 3</b>（主視窗標題會顯示「存取等級 3」）；密碼留空按 OK 回到等級 0。密碼與 A_HMI 相同，請向 Dexmart 的聯絡窗口索取。存取等級不會儲存，關閉程式後回到 0。</p>
+<table>
+<tr><th style="width:34%">項目</th><th>存取等級 0</th><th>存取等級 3</th></tr>
+<tr><td>使用者級參數（參數檔 Lv = 0）</td><td>可讀寫</td><td>可讀寫</td></tr>
+<tr><td>工程級參數（參數檔 Lv = 1，例如馬達／Sensor 類型、Encoder Offset、保護點、位置校正值）</td><td>參數欄顯示「-」，看得到數值，不能修改；參數檔「寫入驅動器」與「參數複製」會略過這些參數</td><td>顯示名稱與說明，可修改、可寫入</td></tr>
+<tr><td>進階工具（清除異常紀錄、清除通訊異常紀錄；工具 → 清除歷史紀錄）</td><td>不能用</td><td>可用</td></tr>
+<tr><td>驅動器型號</td><td>不能改</td><td>可改</td></tr>
+<tr><td>控制功能（MIT、CiA 402、Multi-Drive、Net IO）、監視、診斷</td><td>可用</td><td>可用</td></tr>
+</table>
+<div class="info">存取等級用來避免誤改工程級設定，不是資安防護：CAN 匯流排本身沒有身分驗證。</div>
+<h3>驅動器型號</h3>
+<p>預設 <b>Auto</b>：型號由驅動器的 device name 判斷。device name 對不到型號的驅動器（例如 PJI57 CAN 版）要在這裡指定型號才能控制，需要存取等級 3，下次連線生效。指定的型號只用在 device name 對不到型號的驅動器，並決定力矩上限（見 2.3）。</p>
+<h3>進階工具</h3>
+<ul>
+<li>清除異常紀錄：清除 Alarm 歷史與 1003h 錯誤歷史。</li>
+<li>清除通訊異常紀錄：清除 COM_Error 歷史。</li>
+</ul>
+<p>兩者都無法復原，執行前會再確認。A_HMI 的「參數回復預設」「IO 功能回復預設」「清除警告紀錄」在 CAN 版沒有對應的命令，本版沒有。</p>
+<h3>連線與更新</h3>
 <ul>
 <li>SDO 逾時（秒，0.05～10，下次連線生效）</li>
 <li>參數頁更新間隔（秒）</li>
 <li>監視資料更新間隔（ms）</li>
 </ul>
-<figure><img src="img/advanced.png" style="width:30%"><figcaption>圖 7-1　進階設定</figcaption></figure>
 <h2 id="s7-3">7.3 語言</h2>
 <p>語言 (Language) 選單：中文(繁)、中文(简)、English。切換時連線不中斷；MIT 執行中、CiA 402 仍啟用、或 Multi-Drive 視窗送過運轉指令（先關閉該視窗）時不能切換。參數、監視、診斷的名稱與說明來自參數檔：該型號有英文或簡體檔時跟著介面語言，沒有時顯示繁體中文。預設值與最大／最小值一律取自繁體中文檔，切換語言不會改變寫入範圍。語言與連線設定存在 <code>~/.config/dexmart_hmi/settings.json</code>（Windows：<code>%APPDATA%\dexmart_hmi\</code>）。</p>
 <h2 id="s7-4">7.4 日誌與回報問題</h2>
@@ -493,13 +513,13 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <tr><td>CiA 402 Homing</td><td>只驗證 method 37。需要限位或原點開關的 method 未測。</td></tr>
 <tr><td>UART（RS-485、Modbus）</td><td>本程式只支援 CAN。A_HMI 的 UART 連線預計下一版處理。</td></tr>
 <tr><td>Net IO 無效功能</td><td>驅動器只支援代碼 1、2、5、6（到 STOP-MODE），但 Net IO 視窗仍會列出設成 7～27 的輸入，勾選了也不會動作。</td></tr>
-<tr><td>密碼與權限分級</td><td>本版沒有。任何使用者都能寫參數與控制。</td></tr>
+<tr><td>存取等級</td><td>只有等級 0 與 3（同 A_HMI），控制功能不分等級。A_HMI 會把等級寫入驅動器，CAN 版沒有對應的命令，本版只在程式內生效。</td></tr>
 <tr><td>分頁拖出</td><td>監視、診斷只能從選單另開視窗，分頁不能用滑鼠拖出。</td></tr>
 <tr><td>轉接器錯誤自動復原</td><td>轉接器進入 ERROR-PASSIVE（例如拔插馬達電源）後不會自動恢復，Linux 要手動 <code>ip link set can0 down</code> 再 <code>up</code>，或重新插拔轉接器。</td></tr>
 <tr><td>參數名稱多語</td><td>多數型號的參數檔只有繁體中文；有英文檔的型號才會顯示英文。</td></tr>
 <tr><td>I01SMD1 參數檔</td><td>本版沒有內建參數檔，只能讀取。</td></tr>
 <tr><td>Windows 安裝檔簽章</td><td>Setup.exe 沒有程式碼簽章，會出現 SmartScreen 警告。</td></tr>
-<tr><td>PJI57</td><td>device name 尚未登記，需在連線設定手動選 PJI57；尚未在實機測試。</td></tr>
+<tr><td>PJI57</td><td>device name 尚未登記，需在進階設定（存取等級 3）把驅動器型號指定為 PJI57；尚未在實機測試。</td></tr>
 </table>
 
 <h2>8.2 只在模擬下測過</h2>
@@ -507,7 +527,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <tr><th style="width:24%">項目</th><th>說明</th></tr>
 <tr><td>device name 對不到型號的馬達</td><td>確認框顯示型號與峰值力矩、Enable、移動、Disable 都只在模擬下測過。</td></tr>
 <tr><td>新版參數檔的驅動板</td><td>本版新增的參數檔（OMS1 V0102、OMS2 V0101、OMJ1 V0101、OM11、OM21、RMS1 與其他系列）都沒有在實機連線過；Monitor 的新分區（Motor1、「HIMI, GW」等）也未在實機確認。</td></tr>
-<tr><td>本版新增的保護</td><td>EEP 寫入確認、寫入參數檔前的備份與差異確認、MIT 目標範圍檢查、控制中禁止 Configure／寫參數、停止沒有確認時的警告、Net IO 的關窗與切換軸提醒，都只在模擬下測過。</td></tr>
+<tr><td>本版新增的保護</td><td>存取等級、驅動器型號 Auto、EEP 寫入確認、寫入參數檔前的備份與差異確認、MIT 目標範圍檢查、控制中禁止 Configure／寫參數、停止沒有確認時的警告、Net IO 的關窗與切換軸提醒，都只在模擬下測過。</td></tr>
 <tr><td>參數小算盤 Bit 列</td><td>以 bit 定義的參數勾選後寫入、讀回，待實機確認。</td></tr>
 <tr><td>診斷 Table03 列</td><td>Table03 的列對應到哪一段 03-xx／04-xx 參數尚未確認，本版不能從診斷頁修改這些列。</td></tr>
 <tr><td>外部參數檔資料夾</td><td><code>driverlist/</code> 放新檔案的流程只在模擬下測過。</td></tr>

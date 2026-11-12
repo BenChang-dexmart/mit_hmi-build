@@ -346,12 +346,15 @@ class CalcDialog(tk.Toplevel):
 
 # --------------------------------------------------------------------------- 參數 (A_HMI §3)
 def pick_model(motor, ident) -> str:
-    """Switch the motor to the model whose device_names lists 1008h; returns "device_name" or "dialog"."""
+    """Switch the motor to the model whose device_names lists 1008h; returns "device_name", "dialog" (the model
+    chosen in 進階設定 stays) or "none"."""
     from dexmart.models import model_for_device
 
     spec = model_for_device(ident.device_name)
-    if spec is None:
-        return "dialog"
+    if (
+        spec is None
+    ):  # "none": 驅動器型號 is Auto, the motor keeps app.unknown_model() and cannot be controlled
+        return "dialog" if motor.model.peak_torque_nm else "none"
     motor.model = spec
     return "device_name"
 
@@ -533,7 +536,10 @@ class ParamsPage(Page):
                     "", "end", iid=f"g{g}", values=("", "", _group_title(groups, g)), tags=("section",)
                 )
             row = cells or ("？", e.default, e.raw_max, e.raw_min, "？")
-            self.tree.insert("", "end", iid=pid, values=(f"{e.eep_modbus:04X}h", f"{pid}:", e.name, *row))
+            name = (
+                "-" if self.app.locked(e) else e.name
+            )  # as A_HMI: an engineer-level row has no name at level 0
+            self.tree.insert("", "end", iid=pid, values=(f"{e.eep_modbus:04X}h", f"{pid}:", name, *row))
         _stripe(self.tree)
 
     def _update_cells(self, columns):
@@ -548,6 +554,9 @@ class ParamsPage(Page):
         if not sel or sel[0] not in catalog:
             return
         e = catalog[sel[0]]
+        if self.app.locked(e):
+            self.desc.configure(text=f"{sel[0]}  " + T("此參數需要存取等級 3。"))
+            return
         text = f"{sel[0]}  {e.name}\n{e.description}"
         if e.apply:
             text += "　" + T("（生效方式 {a}）", a=e.apply)
@@ -560,6 +569,9 @@ class ParamsPage(Page):
         self.edit(sel[0])
 
     def edit(self, pid: str):
+        if self.app.locked(self.motor.catalog[pid]):  # the diagnosis page's parameter rows come here too
+            self.app.require_level(pid)
+            return
         vals = {k: self.values.get(k, {}).get(pid) for k in ("eep", "default", "max", "min", "ram")}
         CalcDialog(self.app, pid, vals, self._written)
 
@@ -737,7 +749,8 @@ class FileWindow(tk.Toplevel):
                     "", "end", iid=f"g{g}", values=("", "", _group_title(groups, g)), tags=("section",)
                 )
             e = catalog.get(pid)
-            row = [f"{e.eep_modbus:04X}h" if e else "", f"{pid}:", e.name if e else ""]
+            name = ("-" if self.app.locked(e) else e.name) if e else ""
+            row = [f"{e.eep_modbus:04X}h" if e else "", f"{pid}:", name]
             row += [
                 self.columns[c].values.get(pid, "") if c in self.columns else ""
                 for c in ("eep", "default", "max", "min", "ram")
@@ -756,6 +769,11 @@ class FileWindow(tk.Toplevel):
         pid = sel[0]
         raw = self.columns["eep"].values.get(pid)
         if raw is None or not 1 <= int(pid[:2]) <= 9:
+            return
+        if self.app.locked((m.catalog or {}).get(pid)):  # the same rule as the parameter page
+            self.app.require_level(T("寫入 {pid}", pid=pid))
+            return
+        if self.app.refuse_while_controlled(T("寫入 {pid}", pid=pid), m, mit_only=pid != "01-11"):
             return
         if not messagebox.askyesno(
             T("寫入 {pid}: 數值", pid=pid), T("Node {n}：確定要寫入 {v} ?", n=m.node, v=raw), parent=self
@@ -804,6 +822,11 @@ class FileWindow(tk.Toplevel):
             notes.append(
                 T("參數檔的 09-19（Node ID）是 {v}，與 Node {n} 不同，不會寫入。", v=file_id, n=m.node)
             )
+        locked = self.app.locked_ids(m.catalog) & values.keys()
+        for pid in locked:
+            del values[pid]
+        if locked:
+            notes.append(T("工程級參數 {k} 個不會寫入（需要存取等級 3）。", k=len(locked)))
         self.status.configure(text=T("讀取驅動器並備份中…"))
         stamp = time.strftime("%Y%m%d-%H%M%S")
         gen = self.app.stop_gen
@@ -1103,20 +1126,25 @@ class MonitorPage(Page):
             interval = 500
         self._job = self.after(interval * (1 + self._backoff * 3), self._tick)
 
-    def clear_history(self):
+    def clear_history(self, kind: str = ""):
+        """kind "alarm" (Alarm and 1003h), "com" (COM_Error) or "" (all three). Access level 3 only."""
+        title, text = {
+            "alarm": (T("清除異常紀錄"), T("清除 Alarm 與 1003h 錯誤歷史？無法復原。")),
+            "com": (T("清除通訊異常紀錄"), T("清除 COM_Error 歷史？無法復原。")),
+        }.get(kind, (T("清除歷史紀錄"), T("清除 Alarm、COM_Error 與 1003h 錯誤歷史？無法復原。")))
+        if not self.app.require_level(title):
+            return
         m = self.app.require_motor()
-        if m and self.app.confirm(
-            T("清除歷史紀錄"), T("清除 Alarm、COM_Error 與 1003h 錯誤歷史？無法復原。")
-        ):
-            self.app.run(
-                lambda: (
-                    m.clear_alarm_history(confirm=True),
-                    m.clear_com_error_history(confirm=True),
-                    m.clear_error_history(confirm=True),
-                ),
-                lambda _r: self.app.note(T("歷史紀錄已清除"), theme.OK),
-                T("清除歷史紀錄"),
-            )
+        if m and self.app.confirm(title, text):
+
+            def clear():
+                if kind != "com":
+                    m.clear_alarm_history(confirm=True)
+                    m.clear_error_history(confirm=True)
+                if kind != "alarm":
+                    m.clear_com_error_history(confirm=True)
+
+            self.app.run(clear, lambda _r: self.app.note(T("歷史紀錄已清除"), theme.OK), title)
 
     def _open_chart(self, _event):
         sel = self.tree.selection()

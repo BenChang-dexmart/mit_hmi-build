@@ -332,10 +332,6 @@ TABLE: dict[str, tuple[str, str]] = {
     "（可讀寫參數，不可控制）": ("（可读写参数，不可控制）", "(parameters read/write, no control)"),
     "可控制（MIT 等）：{v}": ("可控制（MIT 等）：{v}", "Control (MIT etc.): {v}"),
     "（無參數檔：只能原始讀取）": ("（无参数文件：只能原始读取）", "(no parameter file: raw reads only)"),
-    "型號只在 device name 對不到時使用": (
-        "型号只在 device name 对不上时使用",
-        "The model is used only when the device name has no match",
-    ),
     "識別讀取失敗：{e}": ("识别读取失败：{e}", "Identity read failed: {e}"),
     "參數檔資料夾問題：{e}": ("参数文件夹问题：{e}", "Parameter folder problem: {e}"),
     "參數檔來源：{p}": ("参数文件来源：{p}", "Parameter file source: {p}"),
@@ -607,11 +603,11 @@ TABLE: dict[str, tuple[str, str]] = {
         "数值与 Ram 显示「？」；默认、最大、最小来自参数文件",
         "Value and Ram show ?; default, max and min come from the file",
     ),
-    "注意：型號未自動辨識（device name：{d}）。力矩上限依連線設定的 {m}（峰值力矩 {t} Nm）；型號不對請按「否」。": (
-        "注意：型号未自动识别（device name：{d}）。力矩上限按连接设置的 {m}（峰值力矩 {t} Nm）；型号不对请按「否」。",
-        "Warning: the model was not identified (device name: {d}). The torque limit follows {m} from the connection settings (peak torque {t} Nm); press No if that is not this motor.",
+    "注意：型號未自動辨識（device name：{d}）。力矩上限依進階設定的 {m}（峰值力矩 {t} Nm）；型號不對請按「否」。": (
+        "注意：型号未自动识别（device name：{d}）。力矩上限按高级设置的 {m}（峰值力矩 {t} Nm）；型号不对请按「否」。",
+        "Warning: the model was not identified (device name: {d}). The torque limit follows {m} from Advanced settings (peak torque {t} Nm); press No if that is not this motor.",
     ),
-    "（型號取自連線設定）": ("（型号取自连接设置）", "(model from connection settings)"),
+    "（型號取自進階設定）": ("（型号取自高级设置）", "(model from Advanced settings)"),
     "此列由 03／04 組參數決定，請到參數分頁修改 03-xx／04-xx。": (
         "此行由 03／04 组参数决定，请到参数页修改 03-xx／04-xx。",
         "This row is set by the 03/04 parameter groups; edit 03-xx/04-xx on the Parameters tab.",
@@ -970,4 +966,48 @@ TABLE: dict[str, tuple[str, str]] = {
         "另一个 Dexmart HMI 已经在运行。\n两个程序同时控制同一个电机时，停止命令与看门狗会互相干扰：请只用一个程序控制。",
         "Another Dexmart HMI is already running.\nTwo programs on one motor disturb each other's stop commands and the watchdog: control from one program only.",
     ),
+    "存取等級": ("存取等级", "Access level"),
+    "存取等級 {n}": ("存取等级 {n}", "Access level {n}"),
+    "密碼": ("密码", "Password"),
+    "驅動器型號": ("驱动器型号", "Drive model"),
+    "進階工具": ("高级工具", "Advanced tools"),
+    "連線與更新": ("连接与更新", "Connection and refresh"),
+    "未辨識": ("未识别", "Unknown"),
+    "Auto：依驅動器的 device name 判斷。\n手動指定只用在對不到型號的驅動器，\n決定力矩上限；下次連線生效。": (
+        "Auto：按驱动器的 device name 判断。\n手动指定只用在对不到型号的驱动器，\n决定力矩上限；下次连接生效。",
+        "Auto: from the drive's device name.\nA manual choice is used only for a drive\nwhose device name matches no model.\nIt sets the torque limit and applies\nat the next connection.",
+    ),
+    "等級 0 看不到工程級參數，也不能用進階工具。\n密碼留空按 OK 回到等級 0。": (
+        "等级 0 看不到工程级参数，也不能用高级工具。\n密码留空按 OK 回到等级 0。",
+        "Level 0 hides engineer-level parameters and the advanced tools.\nOK with an empty password returns to level 0.",
+    ),
+    "清除異常紀錄": ("清除异常记录", "Clear alarm history"),
+    "清除通訊異常紀錄": ("清除通信异常记录", "Clear communication error history"),
+    "清除 Alarm 與 1003h 錯誤歷史？無法復原。": (
+        "清除 Alarm 与 1003h 错误历史？无法恢复。",
+        "Clear the Alarm history and the 1003h error history? This cannot be undone.",
+    ),
+    "清除 COM_Error 歷史？無法復原。": (
+        "清除 COM_Error 历史？无法恢复。",
+        "Clear the COM_Error history? This cannot be undone.",
+    ),
+    "需要存取等級 3：到 進階 → 進階設定 輸入密碼。": (
+        "需要存取等级 3：到 高级 → 高级设置 输入密码。",
+        "Access level 3 is needed: enter the password in Advanced → Advanced settings.",
+    ),
+    "此參數需要存取等級 3。": ("此参数需要存取等级 3。", "This parameter needs access level 3."),
+    "密碼不正確，存取等級為 0。": ("密码不正确，存取等级为 0。", "Wrong password: the access level is 0."),
+    "驅動器型號已變更，下次連線生效": (
+        "驱动器型号已变更，下次连接生效",
+        "Drive model changed: it applies at the next connection",
+    ),
+    "工程級參數 {k} 個不會寫入（需要存取等級 3）。": (
+        "工程级参数 {k} 个不会写入（需要存取等级 3）。",
+        "{k} engineer-level parameters are not written (access level 3 is needed).",
+    ),
+    "（型號未辨識：不可控制，請到進階設定指定驅動器型號）": (
+        "（型号未识别：不可控制，请到高级设置指定驱动器型号）",
+        "(model not identified: no control; choose the drive model in Advanced settings)",
+    ),
+    "（型號未辨識）": ("（型号未识别）", "(model not identified)"),
 }

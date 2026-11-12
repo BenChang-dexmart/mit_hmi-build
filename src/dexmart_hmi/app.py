@@ -33,6 +33,16 @@ from .worker import (
 )
 
 APP_VERSION = f"Dexmart HMI {__version__}"
+PASSWORD = "225"  # as A_HMI (MD.h): it keeps a user out of engineer settings by mistake, it is not a secret
+AUTO = "Auto"  # settings["model"]: the model comes from the 1008h device name only
+
+
+def unknown_model():
+    """The model of a drive whose device name no model lists while 驅動器型號 is Auto: no peak torque, so
+    Motor._require_control() refuses every control path until a model is chosen in 進階設定."""
+    from dexmart.models import ModelSpec
+
+    return ModelSpec(name=T("未辨識"), peak_torque_nm=0.0)
 
 
 MANUAL_NAME = "DexmartHMI-Manual.pdf"
@@ -242,13 +252,6 @@ class ConnectDialog(tk.Toplevel):
             ),
             (comm, T("通訊協議"), ttk.Label(comm, text="CANopen + MIT")),
             (comm, "Node IDs", ttk.Entry(comm, textvariable=self.vars["nodes"], width=16)),
-            (
-                comm,
-                T("型號"),
-                ttk.Combobox(
-                    comm, values=model_names(), state="readonly", textvariable=self.vars["model"], width=14
-                ),
-            ),
         ]
         counts: dict = {}
         for frame, label, widget in rows:
@@ -266,7 +269,7 @@ class ConnectDialog(tk.Toplevel):
             scan.state(["disabled"])
         ttk.Label(
             comm,
-            text=T("例：6 或 1-4,6；MIT 只能用 1～15") + "\n" + T("型號只在 device name 對不到時使用"),
+            text=T("例：6 或 1-4,6；MIT 只能用 1～15"),
             style="Muted.TLabel",
             justify="left",
         ).grid(row=counts[comm] + 1, column=0, columnspan=2, sticky="w", pady=(4, 0))
@@ -311,7 +314,6 @@ class ConnectDialog(tk.Toplevel):
                 "channel": channel_from_text(self.vars["backend"].get(), self.vars["channel"].get()),
                 "bitrate": theme.bitrate(self.vars["bitrate"].get()),
                 "nodes": ",".join(map(str, parse_nodes(self.vars["nodes"].get()))),
-                "model": self.vars["model"].get(),
                 "sdo_timeout": theme.sdo_timeout(self.vars["sdo_timeout"].get()),
             }
         except ValueError as exc:
@@ -357,7 +359,10 @@ class ConnectDialog(tk.Toplevel):
 
 
 class AdvancedDialog(tk.Toplevel):
-    """進階設定: SDO timeout and refresh intervals (A_HMI's own advanced page is not documented)."""
+    """進階設定, after A_HMI's Settings form: 驅動器型號, 存取等級 with its password and 進階工具, plus this
+    program's SDO timeout and refresh intervals. The model and the tools need access level 3. A_HMI's other
+    tools (參數回復預設, IO功能回復預設, 清除警告紀錄) and its write of the level to the drive are Modbus
+    commands with no documented CANopen form, so they are not here."""
 
     def __init__(self, master, app):
         super().__init__(master)
@@ -365,29 +370,94 @@ class AdvancedDialog(tk.Toplevel):
         self.resizable(False, False)
         self.configure(background=theme.BG)
         self.app = app
-        frame = ttk.Frame(self, padding=14)
-        frame.pack()
+        outer = ttk.Frame(self, padding=14)
+        outer.pack()
+        left = ttk.Frame(outer)
+        left.grid(row=0, column=0, sticky="n")
+
+        box = ttk.LabelFrame(left, text=T("驅動器型號"), padding=10)
+        box.pack(fill="x")
+        self.model = tk.StringVar(value=app.settings.get("model", AUTO))
+        self.model_box = ttk.Combobox(box, values=[AUTO, *model_names()], textvariable=self.model, width=14)
+        self.model_box.pack(anchor="w")
+        ttk.Label(
+            box,
+            text=T(
+                "Auto：依驅動器的 device name 判斷。\n手動指定只用在對不到型號的驅動器，\n決定力矩上限；下次連線生效。"
+            ),
+            style="Muted.TLabel",
+            justify="left",
+            wraplength=theme.em(30),
+        ).pack(anchor="w", pady=(6, 0))
+
+        box = ttk.LabelFrame(left, text=T("存取等級"), padding=10)
+        box.pack(fill="x", pady=(10, 0))
+        ttk.Label(box, text=T("存取等級"), width=10).grid(row=0, column=0, sticky="w", pady=3)
+        self.level_text = ttk.Label(box, font=("TkHeadingFont",))
+        self.level_text.grid(row=0, column=1, sticky="w")
+        ttk.Label(box, text=T("密碼"), width=10).grid(row=1, column=0, sticky="w", pady=3)
+        self.password = tk.StringVar()
+        entry = ttk.Entry(box, textvariable=self.password, show="*", width=10)
+        entry.grid(row=1, column=1, sticky="w")
+        entry.bind("<Return>", lambda _e: self._unlock())
+        ttk.Button(box, text="OK", command=self._unlock).grid(row=1, column=2, padx=(8, 0))
+        ttk.Label(
+            box,
+            text=T("等級 0 看不到工程級參數，也不能用進階工具。\n密碼留空按 OK 回到等級 0。"),
+            style="Muted.TLabel",
+            justify="left",
+            wraplength=theme.em(30),
+        ).grid(row=2, column=0, columnspan=3, sticky="w", pady=(6, 0))
+
+        box = ttk.LabelFrame(left, text=T("連線與更新"), padding=10)
+        box.pack(fill="x", pady=(10, 0))
         self.sdo = tk.StringVar(value=str(app.settings["sdo_timeout"]))
         params, monitor = app.pages["params"], app.pages["monitor"]
         rows = [
-            (T("SDO 逾時（秒，下次連線生效）"), ttk.Entry(frame, textvariable=self.sdo, width=8)),
+            (T("SDO 逾時（秒，下次連線生效）"), ttk.Entry(box, textvariable=self.sdo, width=8)),
             (
                 T("參數頁更新間隔（秒）"),
-                ttk.Spinbox(frame, from_=1, to=30, textvariable=params.interval, width=6),
+                ttk.Spinbox(box, from_=1, to=30, textvariable=params.interval, width=6),
             ),
             (
                 T("監視資料更新間隔（ms）"),
-                ttk.Spinbox(frame, from_=100, to=5000, increment=100, textvariable=monitor.interval, width=6),
+                ttk.Spinbox(box, from_=100, to=5000, increment=100, textvariable=monitor.interval, width=6),
             ),
         ]
         for r, (label, widget) in enumerate(rows):
-            ttk.Label(frame, text=label).grid(row=r, column=0, sticky="w", pady=4)
+            ttk.Label(box, text=label).grid(row=r, column=0, sticky="w", pady=4)
             widget.grid(row=r, column=1, sticky="w", padx=8)
-        ttk.Button(frame, text="OK", style="Accent.TButton", command=self._ok).grid(
-            row=len(rows), column=1, sticky="e", pady=(12, 0)
+
+        tools = ttk.LabelFrame(outer, text=T("進階工具"), padding=10)
+        tools.grid(row=0, column=1, sticky="n", padx=(12, 0))
+        self.tools = [
+            ttk.Button(tools, text=T("清除異常紀錄"), command=lambda: monitor.clear_history("alarm")),
+            ttk.Button(tools, text=T("清除通訊異常紀錄"), command=lambda: monitor.clear_history("com")),
+        ]
+        for button in self.tools:
+            button.pack(fill="x", pady=4, ipady=4)
+        ttk.Button(outer, text="OK", style="Accent.TButton", command=self._ok).grid(
+            row=1, column=1, sticky="e", pady=(12, 0)
         )
+        self._show_level()
         theme.center(self, master)
         theme.modal(self, master)
+
+    def _show_level(self):
+        engineer = self.app.access_level >= 3
+        self.level_text.configure(text=str(self.app.access_level))
+        self.model_box.configure(state="readonly" if engineer else "disabled")
+        for button in self.tools:
+            button.state(["!disabled"] if engineer else ["disabled"])
+
+    def _unlock(self):
+        """As A_HMI: the password gives level 3, anything else level 0."""
+        typed = self.password.get()
+        self.password.set("")
+        self.app.set_access_level(3 if typed == PASSWORD else 0)
+        self._show_level()
+        if typed and typed != PASSWORD:
+            messagebox.showwarning(T("存取等級"), T("密碼不正確，存取等級為 0。"), parent=self)
 
     def _ok(self):
         try:
@@ -395,6 +465,10 @@ class AdvancedDialog(tk.Toplevel):
         except ValueError:
             messagebox.showerror(T("進階設定"), T("SDO 逾時要是 0.05～10 秒"), parent=self)
             return
+        if self.app.access_level >= 3 and self.model.get() != self.app.settings.get("model", AUTO):
+            self.app.settings["model"] = self.model.get()
+            log.info("drive model", model=self.model.get())
+            self.app.note(T("驅動器型號已變更，下次連線生效"))
         self.app.save()
         self.destroy()
 
@@ -404,6 +478,7 @@ class App(tk.Tk):
         super().__init__()
         self.settings = dict(settings)  # __main__ merged the saved connection under the command line
         set_lang(theme.load_settings().get("lang", "zh_TW"))
+        self.access_level = 0  # A_HMI 存取等級, 0 or 3: never saved, every start is level 0
         self.title("Dexmart HMI")
         self.geometry("1100x700")
         self.minsize(820, 520)
@@ -439,7 +514,38 @@ class App(tk.Tk):
             self.after(300, self.auto_connect)
 
     def save(self):
-        theme.save_settings({"lang": lang(), "connection": self.settings})
+        # "drive_model", not "model": a "model" saved before 2026-11-12 was the connection dialog's default
+        connection = {k: v for k, v in self.settings.items() if k != "model"}
+        connection["drive_model"] = self.settings.get("model", AUTO)
+        theme.save_settings({"lang": lang(), "connection": connection})
+
+    # ------------------------------------------------------------------ access level (A_HMI 存取等級)
+    def locked(self, entry) -> bool:
+        """An engineer-level parameter (.mdi2 Lv = 1) at access level 0: not named and not written."""
+        return self.access_level < 3 and getattr(entry, "lv", "") == "1"
+
+    def locked_ids(self, catalog) -> set[str]:
+        return {pid for pid, e in (catalog or {}).items() if self.locked(e)}
+
+    def require_level(self, title: str) -> bool:
+        if self.access_level >= 3:
+            return True
+        messagebox.showwarning(title, T("需要存取等級 3：到 進階 → 進階設定 輸入密碼。"))
+        return False
+
+    def set_access_level(self, level: int):
+        self.access_level = level
+        log.info("access level", level=level)
+        self._retitle()
+        self.pages["params"]._fill()  # engineer-level names appear or go
+        for window in self.winfo_children():
+            if type(window).__name__ == "FileWindow":
+                window._fill()
+        self.note(T("存取等級 {n}", n=level), theme.OK if level else theme.MUTED)
+
+    def _retitle(self):
+        level = self.access_level
+        self.title("Dexmart HMI" + ("　" + T("存取等級 {n}", n=level) if level else ""))
 
     def _show_crash(self, text: str):
         """After the traceback is logged: status bar while MIT runs (a modal box would hide the stop button,
@@ -678,6 +784,7 @@ class App(tk.Tk):
             win.destroy()  # before the fonts change, so the old widgets are not laid out again
         self._label_menu()
         self._build()
+        self._retitle()
         self.minimaster.capture = capture
         if self.motor is not None:
             self._show_connection()
@@ -778,13 +885,22 @@ class App(tk.Tk):
             )
         return answer
 
+    def model_mark(self, m) -> str:
+        """ "" when 1008h named the model; else where the model came from, for status lines."""
+        source = self.model_source.get(m.node)
+        if source == "device_name":
+            return ""
+        return T("（型號未辨識）") if source == "none" else T("（型號取自進階設定）")
+
     def model_note(self, m) -> str:
         """ "" when 1008h named the model; else a warning that the tau cap follows the connection settings."""
-        if self.model_source.get(m.node) == "device_name":
+        if (
+            self.model_source.get(m.node) != "dialog"
+        ):  # "none": no model, control is refused before any confirm
             return ""
         return (
             T(
-                "注意：型號未自動辨識（device name：{d}）。力矩上限依連線設定的 {m}（峰值力矩 {t} Nm）；型號不對請按「否」。",
+                "注意：型號未自動辨識（device name：{d}）。力矩上限依進階設定的 {m}（峰值力矩 {t} Nm）；型號不對請按「否」。",
                 d=m.identity.device_name,
                 m=m.model.name,
                 t=m.model.peak_torque_nm,
@@ -814,7 +930,8 @@ class App(tk.Tk):
             from .pages import pick_model
 
             nodes = parse_nodes(s["nodes"])
-            fallback = get_model(s["model"])  # before the adapter opens: a bad name must not leave it claimed
+            # before the adapter opens: a bad name must not leave it claimed
+            fallback = unknown_model() if s.get("model", AUTO) == AUTO else get_model(s["model"])
             controller = _open_controller(s, nodes, s["sdo_timeout"])
             try:
                 online, sources = [], {}
@@ -914,12 +1031,12 @@ class App(tk.Tk):
         ident = m.identity
         if m.driver is None:
             mark = "   " + T("（無參數檔：只能原始讀取）")
+        elif self.model_source.get(m.node) == "none":
+            mark = "   " + T("（型號未辨識：不可控制，請到進階設定指定驅動器型號）")
         elif not m.control_allowed:
             mark = "   " + T("（可讀寫參數，不可控制）")
-        elif self.model_source.get(m.node) != "device_name":
-            mark = "   " + T("（型號取自連線設定）")
         else:
-            mark = ""
+            mark = "   " + self.model_mark(m) if self.model_mark(m) else ""
         self.conn_text.configure(
             text=f"{backend_label(s['backend'])}:{s['channel']}   Node {m.node}   {m.model.name}   {ident.device_name}"
             f"   {ident.firmware_version}{mark}"
@@ -1144,8 +1261,8 @@ class App(tk.Tk):
             ident = m.identity
             driver = m.driver
             folder = EXTERNAL_DIR.resolve()
-            source = (
-                "device name (1008h)" if self.model_source.get(m.node) == "device_name" else T("連線設定")
+            source = {"device_name": "device name (1008h)", "none": T("未辨識") + "（Auto）"}.get(
+                self.model_source.get(m.node), T("進階設定")
             )
             extra = [T("識別讀取失敗：{e}", e=f"{k} {v}") for k, v in m.identity_errors.items()]
             if m.driver_error:

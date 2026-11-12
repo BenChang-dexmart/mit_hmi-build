@@ -9,7 +9,7 @@ from .theme import BITRATES, bitrate, sdo_timeout
 
 # Saved connection values are used only when they have the right type and a sane range (a hand-edited
 # settings.json must not crash the start-up, nor block the worker for 1e9 s on the first SDO).
-_TYPES = {"backend": str, "channel": str, "bitrate": int, "nodes": str, "current": int, "model": str}
+_TYPES = {"backend": str, "channel": str, "bitrate": int, "nodes": str, "current": int}
 BACKENDS = ("socketcan", "gs_usb", "mock")
 
 
@@ -37,6 +37,10 @@ def merge_settings(defaults: dict, saved: dict, args: dict) -> dict:
             or (key in _TYPES and isinstance(value, _TYPES[key]) and not isinstance(value, bool))
         ):
             settings[key] = value
+    # 驅動器型號 of 進階設定. A "model" saved before 2026-11-12 was the connection dialog's default, not a choice:
+    # it is ignored, so every drive starts on Auto (the 1008h device name).
+    if isinstance(connection.get("drive_model"), str):
+        settings["model"] = connection["drive_model"]
     settings.update({k: v for k, v in args.items() if k in defaults and v is not None})
     return settings
 
@@ -49,7 +53,7 @@ def main(argv=None) -> int:
         "bitrate": 1_000_000,
         "nodes": "6",
         "current": None,
-        "model": "PJI106",
+        "model": "Auto",
         "sdo_timeout": 1.0,
     }
     ap = argparse.ArgumentParser(prog="dexmart_hmi", description=__doc__)
@@ -57,7 +61,7 @@ def main(argv=None) -> int:
     ap.add_argument("--channel")
     ap.add_argument("--bitrate", type=bitrate, help="gs_usb only; SocketCAN keeps its own")
     ap.add_argument("--node", "--nodes", dest="nodes", help="node ids, e.g. 6 or 1-4,6")
-    ap.add_argument("--model")
+    ap.add_argument("--model", help="for a drive whose device name no model lists; default Auto")
     ap.add_argument("--sdo-timeout", type=sdo_timeout, dest="sdo_timeout", help="seconds, 0.05..10")
     ap.add_argument("--lang", choices=["zh_TW", "zh_CN", "en"])
     args = vars(ap.parse_args(argv))

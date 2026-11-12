@@ -638,13 +638,14 @@ def test_settings_file_of_the_wrong_shape_is_ignored(tmp_path, monkeypatch):
                 "sdo_timeout": 1e9,
                 "bitrate": "fast",
                 "channel": ["x"],
-                "model": "PJI78",
+                "model": "PJI78",  # saved by the old connection dialog: not a choice, ignored
+                "drive_model": "PJI57",
             }
         },
         {},
     )
     assert merged["nodes"] == "7" and merged["sdo_timeout"] == 1.0 and merged["bitrate"] == 1_000_000
-    assert merged["channel"] == "can0" and merged["model"] == "PJI78"
+    assert merged["channel"] == "can0" and merged["model"] == "PJI57"
     set_lang(["en"])
     assert lang() == "zh_TW"
     set_lang("en")
@@ -1398,7 +1399,7 @@ def test_unknown_device_name_controls_with_the_settings_model_and_warns(app, mon
     _connect(app)
     m = app.motor
     assert m.control_allowed and m.model.name == "PJI106" and app.model_source[6] == "dialog"
-    assert "型號取自連線設定" in app.conn_text.cget("text")
+    assert "型號取自進階設定" in app.conn_text.cget("text")
     asked = []
     monkeypatch.setattr(app_mod.messagebox, "askyesno", lambda title, text, **k: asked.append(text) or False)
     assert app.confirm("Enable", "go?", m) is False
@@ -2791,6 +2792,7 @@ def test_file_write_backs_up_first_and_says_what_it_changes(multi, monkeypatch, 
     drive = multi.controller.transport.drives[6]
     old = drive.eep[(1, 4)]
     snap = Snapshot("eep", {"01-04": old + 1, "01-23": drive.eep[(1, 23)] + 5}, firmware="OTHER V9")
+    multi.access_level = 3  # 01-23 is engineer-level: level 0 leaves it out of the write
     window = FileWindow(multi, "other.json", {"eep": snap})
     window.write_all()
     _until(multi, lambda: asked)
@@ -2973,3 +2975,114 @@ def test_a_status_note_is_not_replaced_by_the_next_good_poll(app):
     app._note_until = 0.0  # the hold ran out
     app._set_status(FINE, None)
     assert app.status_label.cget("text") == "連線正常"
+
+
+def test_access_level_0_hides_engineer_parameters_until_the_password(app, monkeypatch):
+    from dexmart_hmi.app import AdvancedDialog
+
+    warned = []
+    monkeypatch.setattr("tkinter.messagebox.showwarning", lambda title, text, **k: warned.append(text))
+    _connect(app)
+    params = app.pages["params"]
+    _until(app, lambda: params.values.get("ram", {}).get("01-11") == 6, 10.0)
+    assert app.motor.catalog["01-01"].lv == "1" and app.motor.catalog["01-11"].lv == "0"
+    assert params.tree.set("01-01", "name") == "-" and params.tree.set("01-11", "name") != "-"
+    params.edit("01-01")  # no keypad: a box says where the password goes
+    calcs = [w for w in app.winfo_children() if type(w).__name__ == "CalcDialog"]
+    assert "存取等級 3" in warned[-1] and not calcs
+    dialog = AdvancedDialog(app, app)
+    assert str(dialog.model_box.cget("state")) == "disabled" and dialog.tools[0].instate(["disabled"])
+    dialog.password.set("224")
+    dialog._unlock()
+    assert app.access_level == 0 and "密碼不正確" in warned[-1]
+    dialog.password.set("225")
+    dialog._unlock()
+    assert app.access_level == 3 and dialog.level_text.cget("text") == "3" and "存取等級 3" in app.title()
+    assert str(dialog.model_box.cget("state")) == "readonly" and dialog.tools[0].instate(["!disabled"])
+    assert params.tree.set("01-01", "name") == app.motor.catalog["01-01"].name
+    assert (
+        str(params.tree.set("01-11", "ram")) == "6"
+    )  # the values are still there after the rows were rebuilt
+    dialog._unlock()  # an empty password locks again
+    assert app.access_level == 0 and app.title() == "Dexmart HMI" and params.tree.set("01-01", "name") == "-"
+    dialog.destroy()
+
+
+def test_access_level_0_leaves_engineer_parameters_out_of_a_file_write(multi, monkeypatch):
+    from dexmart.snapshot import Snapshot
+    from dexmart_hmi.pages import FileWindow
+
+    asked = []
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda title, text, **k: asked.append(text) or True)
+    monkeypatch.setattr("tkinter.messagebox.showinfo", lambda *a, **k: None)
+    drive = multi.controller.transport.drives[6]
+    old, calibration = drive.eep[(1, 4)], drive.eep[(1, 23)]
+    snap = Snapshot("eep", {"01-04": old + 1, "01-23": calibration + 5})
+    window = FileWindow(multi, "other.json", {"eep": snap})
+    assert window.tree.set("01-23", "name") == "-"
+    warned = []
+    monkeypatch.setattr("tkinter.messagebox.showwarning", lambda title, text, **k: warned.append(text))
+    window.tree.selection_set("01-23")
+    window._write_one(None)  # a double click on the row: refused as on the parameter page
+    _pump(multi, 0.5)
+    assert "存取等級 3" in warned[-1] and len(asked) == 0 and drive.eep[(1, 23)] == calibration
+    window.write_all()
+    _until(multi, lambda: drive.eep[(1, 4)] == old + 1)
+    _pump(multi, 0.5)
+    assert "工程級參數 1 個不會寫入" in asked[0] and drive.eep[(1, 23)] == calibration
+    assert multi.locked_ids(multi.motor.catalog) >= {"01-01", "01-23", "07-21"}
+    multi.set_access_level(3)
+    assert not multi.locked_ids(multi.motor.catalog)
+    assert window.tree.set("01-23", "name") == multi.motor.catalog["01-23"].name  # the open window follows
+    window.destroy()
+
+
+def test_clearing_history_needs_access_level_3(app, monkeypatch):
+    warned, cleared = [], []
+    monkeypatch.setattr("tkinter.messagebox.showwarning", lambda title, text, **k: warned.append(text))
+    monkeypatch.setattr(app, "confirm", lambda *a, **k: True)
+    _connect(app)
+    m = app.motor
+    for name in ("clear_alarm_history", "clear_com_error_history", "clear_error_history"):
+        monkeypatch.setattr(m, name, lambda name=name, **k: cleared.append(name))
+    app.pages["monitor"].clear_history()
+    _pump(app, 0.3)
+    assert not cleared and "存取等級 3" in warned[-1]
+    app.access_level = 3
+    app.pages["monitor"].clear_history("alarm")
+    _until(app, lambda: len(cleared) == 2)
+    assert cleared == ["clear_alarm_history", "clear_error_history"]
+    app.pages["monitor"].clear_history("com")
+    _until(app, lambda: len(cleared) == 3)
+    assert cleared[-1] == "clear_com_error_history"
+
+
+def test_drive_model_auto_names_registered_drives_and_refuses_control_of_the_rest(app, monkeypatch):
+    import json
+
+    from dexmart import MockDrive
+    from dexmart_hmi import app as app_mod
+    from dexmart_hmi import theme
+
+    odd = MockDrive(7)
+    odd.strings[0x1008] = "test"  # no model lists it
+    monkeypatch.setattr(app_mod, "_mock_drives", lambda nodes: [MockDrive(6), odd])
+    app.settings.update(model="Auto", nodes="6,7")
+    _connect(app)
+    known, unknown = app.controller.motors[6], app.controller.motors[7]
+    assert known.model.name == "PJI106" and app.model_source[6] == "device_name" and known.control_allowed
+    assert app.model_source[7] == "none" and not unknown.control_allowed and unknown.model.peak_torque_nm == 0
+    app.select_axis(7)
+    _pump(app, 0.5)
+    assert "型號未辨識" in app.conn_text.cget("text") and "進階設定" in app.conn_text.cget("text")
+    app.save()
+    saved = json.loads(theme._settings_path().read_text(encoding="utf-8"))["connection"]
+    assert saved["drive_model"] == "Auto" and "model" not in saved
+
+
+def test_connection_dialog_has_no_model_field(app):
+    from dexmart_hmi.app import ConnectDialog
+
+    dialog = ConnectDialog(app, app.settings)
+    dialog._ok()
+    assert dialog.result and "model" not in dialog.result

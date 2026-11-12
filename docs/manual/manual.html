@@ -403,7 +403,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <h2 id="s6-5">6.5 Multi-Drive 與 Multi-Drive Lite</h2>
 <p>工具 → Multi-Drive 或 Multi-Drive Lite（對應 A_HMI 的同名視窗）。一次對最多 8 顆驅動器各送一個指令；CAN 上每顆驅動器收到自己的 RPDO。需要 01-11 = 0、1 或 2，而且驅動器的 RPDO 是 Multi-Drive 的對應。</p>
 <div class="info">驅動器的 PDO 對應在<b>上電時</b>依 EEP 01-11 決定。EEP 01-11 = 5（CiA 402）的驅動器只改 RAM 再 Configure 不夠：要把 <b>EEP</b> 01-11 寫成 2，再按 工具 → Reset Drive。用完要改回 5 並再 Reset Drive，CiA 402 視窗才能用。</div>
-<div class="note"><b>注意：</b>實機只驗證過單軸（PJI106，2026-11-12）；多顆同時下指令只在模擬下測過。Lite 視窗在 09-27 的預設值下沒有回傳（Lite 用的 TPDO4 要等 SYNC；「接收」顯示無回應），指令仍會執行。<b>FD 停不住 Multi-Drive 下令的運轉</b>：要停請用 ISTOP／FREE，或切斷電源。</div>
+<div class="note"><b>注意：</b>實機驗證過單軸與兩軸（PJI106，空載，2026-11-12）；三顆以上、帶負載未測。Lite 視窗在 09-27 的預設值下沒有回傳（Lite 用的 TPDO4 要等 SYNC；「接收」顯示無回應），指令仍會執行。<b>FD 停不住 Multi-Drive 下令的運轉</b>：要停請用 ISTOP／FREE，或切斷電源。</div>
 <figure><img src="img/md.png" style="width:72%"><figcaption>圖 6-6　Multi-Drive 視窗</figcaption></figure>
 <table>
 <tr><th style="width:24%">欄位／按鈕</th><th>功能</th></tr>
@@ -457,7 +457,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <!-- ================================================================ 8 -->
 <h1 id="s8">8. 尚未完成與未驗證的功能</h1>
 <p>本版是內部測試版。下表列出還沒做好的功能，以及只在模擬（mock）下測過、未在實機驗證的項目。測試時遇到這些項目，請特別留意並回報。</p>
-<p class="small">實機驗證範圍：PJI106、PJI78 各一顆，無負載；連線、參數讀寫、監視、診斷、單顆 MIT Enable／移動／Disable、CiA 402 PP、PV、CSV、CSP 與 Homing（method 37，PJI106）、Mini-Master、Multi-Drive／Lite 視窗單軸（PJI106）。</p>
+<p class="small">實機驗證範圍：PJI106、PJI78 各一顆，無負載；連線、參數讀寫、監視、診斷、單顆 MIT Enable／移動／Disable、CiA 402 PP、PV、CSV、CSP 與 Homing（method 37，PJI106）、Mini-Master、Multi-Drive／Lite 視窗單軸與兩軸（PJI106）。</p>
 
 <h2>8.1 尚未完成的功能</h2>
 <table>
@@ -480,7 +480,6 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <tr><th style="width:24%">項目</th><th>說明</th></tr>
 <tr><td>device name 對不到型號的馬達</td><td>例如名稱為「test」：確認框顯示型號與峰值力矩、Enable、移動、Disable 都只在 mock 測過。</td></tr>
 <tr><td>參數複製到多顆馬達</td><td>只在 mock 測過。01-07、01-16、08-14 等 Offset 參數是否為每顆馬達自己的校正值，尚未確認（預設不複製）。</td></tr>
-<tr><td>Multi-Drive／Multi-Drive Lite 多軸</td><td>實機只驗證過單軸；兩顆以上同時下指令只在 mock 測過。</td></tr>
 <tr><td>新版參數檔的驅動板</td><td>2026-11-11 內建的新參數檔（OMS1 V0102、OMS2 V0101、OMJ1 V0101、OM11、OM21、RMS1 與其他系列）都沒有在實機連線過；Monitor 的新分區（Motor1、「HIMI, GW」等）也未在實機確認。</td></tr>
 <tr><td>MIT 視窗新流程</td><td>1.3.0 改為開窗自動檢查、Enable 後才能送幀，待實機確認。</td></tr>
 <tr><td>參數小算盤 Bit 列</td><td>以 bit 定義的參數勾選後寫入、讀回，待實機確認。</td></tr>
@@ -495,6 +494,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <tr><td>有負載</td><td>所有控制都只在無負載下測過。</td></tr>
 <tr><td>CiA 402 其他型號</td><td>七種模式只在 PJI106 一顆上逐一跑過；PJI78 只驗證過 PP 與 Homing（SDK 腳本），PJI57 未測。</td></tr>
 <tr><td>多顆同時 MIT</td><td>多顆馬達同時 MIT 未驗證。</td></tr>
+<tr><td>Multi-Drive 三顆以上</td><td>Multi-Drive／Lite 視窗只驗證到兩顆；Lite 沒有回傳時每列相隔 0.3 秒送出。</td></tr>
 <tr><td>Net IO</td><td>Net IO 送出未在實機跑過；FD 能否停住 Net IO 的運轉未知。</td></tr>
 <tr><td>Windows</td><td>Setup.exe 的 WinUSB 驅動在實際電腦上自動綁定未驗證；Windows 100%／125%／150% 縮放的版面未檢查。</td></tr>
 <tr><td>Linux .deb</td><td>在 Ubuntu 22.04／24.04 接實際轉接器未驗證。</td></tr>

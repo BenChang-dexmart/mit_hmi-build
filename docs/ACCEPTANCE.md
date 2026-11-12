@@ -266,6 +266,15 @@ SDK 的 MIT 看門狗預設 0.1 秒（2026-10-05 加入）：手動逐行執行 
   - 兩軸：未執行（只有一顆馬達）。
   - 證據：`bench_evidence/20261112-hmi-multidrive-node3-candump.log`（去掉 SDO 讀取）。
   - 還原（約 10:50）：操作員把 EEP 01-11 寫回 5 並 Reset Drive；讀回 EEP 01-11 = 5、RAM 01-11 = 5、1600h:01 = 60400010h（CiA 402 CAN 對應）。
+- 步驟 24 兩軸（PJI106 × 2，node 3 與 node 6，同韌體 OMS2MD1V100b，軸無負載、無連桿，10:54～10:59，操作員回報都如預期，以下為匯流排紀錄）：
+  - 準備：兩顆各寫 EEP 01-11 = 2 再 NMT reset node，各 1.8 s 後 boot-up。
+  - Multi-Drive：SVON 兩列（`203#06…`、`206#06…`，相隔 0.8 ms，各有 echo）；JG 60 兩列；轉動中按「全部 ISTOP」，兩幀相隔 0.2 ms，echo 兩顆都是 Data01 = 2、59 r/min，之後停住；再 JG 60，轉動中關窗，FREE 兩幀相隔 0.01 ms，echo 兩顆都是 60 r/min。通過。列上的 ISTOP 只在靜止時送過（轉動中的列 ISTOP 見單軸）。
+  - Multi-Drive Lite：JG 60（`503#013C00`、`506#013C00`）、ISTOP、FREE 兩顆都送出；node 6 的監視值 JG 時 Data01 = 2、59～60 r/min，ISTOP 後 7、0，FREE 後 4（HMI 目前軸是 6，node 3 沒有監視讀值，依操作員回報）。通過。
+  - 觀察 1：Lite 的 SVON 那一輪，node 3 收到 SVON（`503#060000`），node 6 收到的是 SVOFF（`506#070000`）：第二列選到 SVOFF（選單上緊鄰 SVON；當時的 HMI 還沒有送出紀錄，無法從日誌確認）。node 6 維持 Data01 = 4，之後 **JG 仍讓它轉動**：模式 2 下 JG 不需要先 SVON。
+  - 觀察 2：Lite 沒有 echo，每列等 0.3 s 才送下一列，所以兩顆的 JG 相隔 0.3 s 起動（Multi-Drive 有 echo，相隔不到 1 ms）。
+  - Lite 重測（11:05～11:06，重開 HMI 後有送出紀錄，目前軸 3）：SVON 兩顆（`503#060000`、`506#060000`），node 3 Data01 4 → 7；JG 60 兩顆，node 3 Data01 = 2、60 r/min；「全部 ISTOP」兩幀相隔 0.3 ms，node 3 回到 7、0；FREE 兩顆，node 3 = 4；關窗再送 FREE。日誌逐列記下送出與「no TPDO4 within 0.3s」。FREE 第一次因 Data 欄還留著 60 被擋（`Driver 1：FREE 的 Data 要是 0`，沒送出，日誌有記）。通過。上一輪 node 6 收到 SVOFF 是選單選錯，不是程式問題。
+  - 還原（11:07）：兩顆各寫 EEP 01-11 = 5 再 NMT reset node；讀回兩顆 EEP 01-11 = 5、1600h:01 = 60400010h。
+  - 證據：`bench_evidence/20261112-hmi-multidrive-2axis-candump.log`（去掉 SDO 讀取與 CiA 402 模式下每 10 ms 的 TPDO1）。
 
 ## 已知限制（1.0.0）
 

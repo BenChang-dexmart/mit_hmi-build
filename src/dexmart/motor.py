@@ -47,6 +47,10 @@ ALARM_RESET, CLEAR_ALARM_HISTORY, CLEAR_COM_ERROR_HISTORY, CONFIGURE = 0x0000, 0
 # A_HMI (UART) command codes 32, 33 and 37. CANopen v8 §14.3 lists only the four above, whose values equal
 # the A_HMI codes 0, 34, 38 and 39; that these three work on 300Ah is inferred from that, UNKNOWN on hardware.
 PARAMETER_RESET, IO_FUNCTION_RESET, CLEAR_WARNING_HISTORY = 0x0020, 0x0021, 0x0025
+# A_HMI master level: Modbus 100-123 (COM_MASTER_LV_INDEX, MASTER_LEVEL_PASSWROD). Not in CANopen v8.
+# Bench 2026-11-12 (node 6, OMS2MD1V100b, SDO reads only): 3064h sub 7Bh answers 06010001 (write only),
+# sub 00h and 7Ch answer 06020000 (no such object).
+ACCESS_LEVEL_INDEX, ACCESS_LEVEL_SUB = 0x3064, 0x7B
 NET_IO_X, NET_IO_Y = 0x3014, 0x301E  # VAR objects, sub 00h
 # controlword, targets, offsets (§17)
 _CIA402_COMMANDS = frozenset({0x6040, 0x60FF, 0x6071, 0x607A, 0x60B0, 0x60B1, 0x60B2})
@@ -239,12 +243,6 @@ class Motor:
                 f"node {self.node}: model {self.model.name} has no peak torque; control is refused"
             )
         ident = self.identity
-        if self.driver_mismatch:
-            model, fw, version = self.forced_file
-            raise SafetyError(
-                f"node {self.node}: DRIVERLIST file {model}{fw} V{version:04d} was chosen by hand and is not the "
-                f"file of firmware {ident.firmware_version!r}; control is refused"
-            )
         named = model_for_device(ident.device_name)
         if named is not None and self.model.device_names and ident.device_name not in self.model.device_names:
             raise SafetyError(
@@ -326,11 +324,10 @@ class Motor:
     def use_driver_file(self, key: tuple[str, str, int] | None) -> None:
         """Use the DRIVERLIST file (model, fw, version) instead of the one the firmware names, as the A_HMI
         driver model box does; None goes back to the firmware match. Names, ranges, monitor and diagnosis
-        addresses then come from that file. While the file is not the one of this firmware, control is refused
-        (_require_control); parameter writes stay allowed, checked against that file's ranges and read back.
-        prepare() is cleared. A missing or broken file raises ConfigError and changes nothing. Call it while
-        nothing controls the motor: with a file of another firmware, write_net_io() is refused too, also the
-        write that clears a run input."""
+        addresses then come from that file, and it counts as this drive's file everywhere, as in A_HMI (user
+        decision 2026-11-12): parameter writes are checked against its ranges, and a file with a .ddi2 opens
+        the control gate (_require_control) also for a firmware that has no file of its own. The tau cap stays
+        the model's. prepare() is cleared. A missing or broken file raises ConfigError and changes nothing."""
         with self._op_lock:
             driver = None
             if key is not None:
@@ -354,6 +351,18 @@ class Motor:
         """True while a file chosen with use_driver_file() is not the file of this drive's firmware."""
         key = self.forced_file
         return key is not None and not firmware_matches(self.identity.firmware_version, *key)
+
+    @property
+    def firmware_catalog(self) -> dict[str, Entry] | None:
+        """The catalog of the file this firmware names, also while use_driver_file() chose another one (then
+        read from disk on every call); None when the firmware has no file."""
+        if not self.driver_mismatch:
+            return self.catalog
+        try:
+            driver = driver_file_for(self.identity.firmware_version)
+        except ConfigError:
+            return None
+        return build_catalog(driver, self._params) if driver else None
 
     @property
     def catalog(self) -> dict[str, Entry] | None:
@@ -594,6 +603,16 @@ class Motor:
         if not confirm:
             raise SafetyError("clear_warning_history needs confirm=True")
         self._maintenance(CLEAR_WARNING_HISTORY)
+
+    def write_access_level(self, level: int) -> None:
+        """Tell the drive the master's access level (0..3), as A_HMI does on its password Ok: 3064h sub 7Bh
+        (see ACCESS_LEVEL_INDEX). The object is write only, so nothing is read back. Whether the drive takes
+        a 16-bit download there and what the level changes inside the drive are UNKNOWN."""
+        if isinstance(level, bool) or level not in (0, 1, 2, 3):
+            raise ConfigError(f"access level {level!r} outside 0..3")
+        with self._op_lock:
+            self._check_writable()
+            self._download(ACCESS_LEVEL_INDEX, ACCESS_LEVEL_SUB, level, f"access level {level}")
 
     def read_net_io(self) -> tuple[int, int]:
         """(X input word 3014h, Y output word 301Eh)."""

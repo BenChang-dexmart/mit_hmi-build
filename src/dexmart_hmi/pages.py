@@ -814,10 +814,10 @@ class FileWindow(tk.Toplevel):
         m = self._bound_motor()
         if m is None or "eep" not in self.columns:
             return
-        from .copy_params import backup_dir, offset_ids
+        from .copy_params import backup_dir, motor_offset_ids
 
         title = T("將參數檔寫入驅動器")
-        if self.app.refuse_while_controlled(title, m) or self.app.refuse_forced_file(title, [m]):
+        if self.app.refuse_while_controlled(title, m):
             return
         snapshot = self.columns["eep"]
         values = snapshot.writable_values()
@@ -888,7 +888,8 @@ class FileWindow(tk.Toplevel):
                         b=firmware,
                     )
                 )
-            own = [pid for pid in changed if pid in offset_ids(m.catalog)]
+            calibration = set(motor_offset_ids(m))  # once: it may read the firmware's file from disk
+            own = [pid for pid in changed if pid in calibration]
             if own:
                 lines.append(
                     T(
@@ -1133,13 +1134,11 @@ class MonitorPage(Page):
         self._job = self.after(interval * (1 + self._backoff * 3), self._tick)
 
     def clear_history(self, kind: str = ""):
-        """kind "alarm" (Alarm and 1003h), "com" (COM_Error) or "" (all three). Access level 3 only."""
+        """kind "alarm" (Alarm and 1003h), "com" (COM_Error) or "" (all three). No access level (A_HMI)."""
         title, text = {
             "alarm": (T("清除異常紀錄"), T("清除 Alarm 與 1003h 錯誤歷史？無法復原。")),
             "com": (T("清除通訊異常紀錄"), T("清除 COM_Error 歷史？無法復原。")),
         }.get(kind, (T("清除歷史紀錄"), T("清除 Alarm、COM_Error 與 1003h 錯誤歷史？無法復原。")))
-        if not self.app.require_level(title):
-            return
         m = self.app.require_motor()
         if m and self.app.confirm(title, text):
 

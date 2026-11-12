@@ -2999,9 +2999,11 @@ def test_access_level_0_hides_engineer_parameters_until_the_password(app, monkey
     dialog.password.set("224")
     dialog._unlock()  # as A_HMI: a wrong password is level 0, and the box asks whether to close
     assert app.access_level == 0 and "存取等級已設為 0" in asked[-1] and dialog.winfo_exists()
+    _until(app, lambda: _drive(app).access_level == 0)  # as A_HMI, the level also goes to the drive
     dialog.password.set("225")
     dialog._unlock()
     assert app.access_level == 3 and dialog.level_text.cget("text") == "3" and "存取等級 3" in app.title()
+    _until(app, lambda: _drive(app).access_level == 3)
     assert params.tree.set("01-01", "name") == app.motor.catalog["01-01"].name
     assert (
         str(params.tree.set("01-11", "ram")) == "6"
@@ -3043,18 +3045,14 @@ def test_access_level_0_leaves_engineer_parameters_out_of_a_file_write(multi, mo
     window.destroy()
 
 
-def test_clearing_history_needs_access_level_3(app, monkeypatch):
-    warned, cleared = [], []
-    monkeypatch.setattr("tkinter.messagebox.showwarning", lambda title, text, **k: warned.append(text))
+def test_clearing_history_needs_no_access_level_as_in_a_hmi(app, monkeypatch):
+    cleared = []
     monkeypatch.setattr(app, "confirm", lambda *a, **k: True)
     _connect(app)
     m = app.motor
     for name in ("clear_alarm_history", "clear_com_error_history", "clear_error_history"):
         monkeypatch.setattr(m, name, lambda name=name, **k: cleared.append(name))
-    app.pages["monitor"].clear_history()
-    _pump(app, 0.3)
-    assert not cleared and "存取等級 3" in warned[-1]
-    app.access_level = 3
+    assert app.access_level == 0
     app.pages["monitor"].clear_history("alarm")
     _until(app, lambda: len(cleared) == 2)
     assert cleared == ["clear_alarm_history", "clear_error_history"]
@@ -3104,14 +3102,10 @@ def test_advanced_drive_model_is_the_driverlist_file_and_goes_to_the_current_axi
     _until(app, lambda: params.values.get("ram", {}).get("01-11") == 6, 10.0)
     dialog = AdvancedDialog(app, app)
     assert "OMS2MD1" in dialog.model_box.cget("values") and "PJI106" not in dialog.model_box.cget("values")
-    dialog.model_box.set("OMS1MD1")
-    dialog._model_picked()  # level 0: refused, the boxes show Auto again
-    _pump(app, 0.3)
-    assert "存取等級 3" in warned[-1] and m.forced_file is None and dialog.model_box.get() == "Auto"
-    app.access_level = 3
+    assert app.access_level == 0  # as in A_HMI the model box is not held back by the access level
     monkeypatch.setattr(app.netio.page, "motion_on", lambda: True)
     dialog.model_box.set("OMS1MD1")
-    dialog._model_picked()  # a Net IO run input is on: its stop write would be refused under another file
+    dialog._model_picked()  # a Net IO run input is on: the pages would be bound again under it
     _pump(app, 0.3)
     assert "全部取消" in warned[-1] and m.forced_file is None and dialog.model_box.get() == "Auto"
     monkeypatch.setattr(app.netio.page, "motion_on", lambda: False)
@@ -3121,7 +3115,8 @@ def test_advanced_drive_model_is_the_driverlist_file_and_goes_to_the_current_axi
     _until(app, lambda: len(dialog.version_box.cget("values")) == 3)  # the boxes follow once it is applied
     assert "強制使用不同的說明顯示檔有風險" in warned[-1] and dialog.version_box.get() == "V0100"
     assert list(dialog.version_box.cget("values")) == ["V0100", "V0101", "V0102"]
-    assert "指定參數檔 OMS1MD1 V0100" in app.conn_text.cget("text") and not m.control_allowed
+    # as in A_HMI the chosen file counts as the drive's own: control stays allowed
+    assert "指定參數檔 OMS1MD1 V0100" in app.conn_text.cget("text") and m.control_allowed
     dialog.version_box.set("V0102")
     dialog._version_picked()
     _until(app, lambda: m.forced_file == ("OMS1", "MD1", 102))
@@ -3129,14 +3124,16 @@ def test_advanced_drive_model_is_the_driverlist_file_and_goes_to_the_current_axi
     reopened = AdvancedDialog(app, app)  # the dialog shows what the axis uses
     assert (reopened.model_box.get(), reopened.version_box.get()) == ("OMS1MD1", "V0102")
     reopened.destroy()
-    app.open_copy()  # calibration ids and levels would come from the wrong file: no batch write
-    assert "驅動器型號不是 Auto" in warned[-1]
-    assert not [w for w in app.winfo_children() if type(w).__name__ == "CopyDialog"]
-    assert app.refuse_forced_file("x", [m])  # FileWindow.write_all asks the same
-    monkeypatch.setattr(app.netio.page, "motion_on", lambda: True)  # Auto is never held back by Net IO
-    app.access_level = 0
+    from dexmart_hmi.copy_params import motor_offset_ids, offset_ids
+
+    monkeypatch.setitem(
+        m.catalog, "01-23", m.catalog["01-11"]
+    )  # a file whose 01-23 is not named a calibration
+    assert "01-23" not in offset_ids(m.catalog) and "01-23" in motor_offset_ids(
+        m
+    )  # the firmware's file says so
     dialog.model_box.set("Auto")
-    dialog._model_picked()  # back to the firmware's own file needs no level
+    dialog._model_picked()
     _until(app, lambda: m.forced_file is None and m.control_allowed)
     _until(app, lambda: (dialog.model_box.get(), dialog.version_box.get()) == ("Auto", "V0100"))
     dialog.destroy()
@@ -3154,24 +3151,56 @@ def test_advanced_drive_model_shows_the_file_in_the_offline_view(app):
     dialog.destroy()
 
 
-def test_advanced_tools_need_level_3_and_send_the_reset_commands(app, monkeypatch):
+def test_advanced_tools_ask_first_and_send_the_reset_commands(app, monkeypatch):
     from dexmart_hmi.app import AdvancedDialog
 
-    warned, asked = [], []
+    warned, asked, answer = [], [], [False]
     monkeypatch.setattr("tkinter.messagebox.showwarning", lambda title, text, **k: warned.append(text))
-    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda title, text, **k: asked.append(text) or True)
+    monkeypatch.setattr(
+        "tkinter.messagebox.askyesno", lambda title, text, **k: asked.append(text) or answer[0]
+    )
     _connect(app)
     drive = _drive(app)
     dialog = AdvancedDialog(app, app)
     for button in dialog.tools:
-        button.invoke()
+        button.invoke()  # answered no: nothing is sent
     _pump(app, 0.5)
-    assert len(warned) == 5 and all("存取等級 3" in w for w in warned) and not drive.maintenance and not asked
-    app.access_level = 3
-    for button in dialog.tools:
+    assert len(asked) == 5 and not drive.maintenance and app.access_level == 0
+    monkeypatch.setattr(app.netio.page, "motion_on", lambda: True)
+    dialog.tools[0].invoke()  # a Net IO run input is on: no reset under it
+    assert "全部取消" in warned[-1] and len(asked) == 5
+    monkeypatch.setattr(app.netio.page, "motion_on", lambda: False)
+    answer[0] = True
+    asked.clear()
+    for button in dialog.tools:  # no access level is needed, as in A_HMI
         button.invoke()
         _pump(app, 0.3)
     _until(app, lambda: len(drive.maintenance) == 5)
     assert drive.maintenance == [0x0020, 0x0021, 0x0022, 0x0025, 0x0026]
     assert len(asked) == 5 and all(a.startswith("Node 6") for a in asked)
     dialog.destroy()
+
+
+def test_access_level_goes_to_every_free_drive_and_one_failure_does_not_stop_the_rest(multi, monkeypatch):
+    drives = multi.controller.transport.drives
+    multi.set_access_level(3)
+    multi.send_access_level()
+    _until(multi, lambda: drives[6].access_level == 3 and drives[7].access_level == 3)
+    monkeypatch.setattr(
+        multi, "control_holder", lambda m=None: "MIT" if m is multi.controller.motors[6] else ""
+    )
+    drives[7].inject = "sdo_abort"  # a firmware without the object: logged, no box, no note
+    multi.set_access_level(0)
+    multi.send_access_level()
+    _pump(multi, 1.0)
+    assert drives[6].access_level == 3 and drives[7].access_level == 3  # 6 is under control, 7 refused
+    assert "沒有寫入驅動器" not in multi.status_label.cget("text")
+    monkeypatch.setattr(multi, "control_holder", lambda m=None: "")
+
+    def broken(level):
+        raise RuntimeError("no answer")
+
+    monkeypatch.setattr(multi.controller.motors[6], "write_access_level", broken)
+    multi.send_access_level()
+    _until(multi, lambda: drives[7].access_level == 0)  # node 6 failed first: node 7 still gets it
+    _until(multi, lambda: "Node 6：存取等級沒有寫入驅動器" in multi.status_label.cget("text"))

@@ -478,14 +478,11 @@ class AdvancedDialog(tk.Toplevel):
             self._show()
 
     def _allowed(self) -> bool:
-        app = self.app
-        return app.require_level(T("驅動器型號")) and not (
-            app.motor is not None and self._busy(T("驅動器型號"), app.motor)
-        )
+        return self.app.motor is None or not self._busy(T("驅動器型號"), self.app.motor)
 
     def _busy(self, title: str, m) -> bool:
-        """True, with a box, while a control window or a Net IO run input holds motor m: with a file of
-        another firmware the Net IO write that clears the input would be refused too."""
+        """True, with a box, while a control window or a Net IO run input holds motor m (the change clears
+        prepare() and the pages are bound again)."""
         if self.app.refuse_while_controlled(title, m):
             return True
         if self.app.netio.page.motion_on():
@@ -506,8 +503,7 @@ class AdvancedDialog(tk.Toplevel):
                 app.pages["params"].show_offline_file(key)
             self._show(key)
             return
-        # going back to Auto needs no level, and Net IO does not block it: Auto gives its stop write back
-        if app.refuse_while_controlled(T("驅動器型號"), m) if key is None else self._busy(T("驅動器型號"), m):
+        if self._busy(T("驅動器型號"), m):
             self._show()
             return
 
@@ -524,11 +520,13 @@ class AdvancedDialog(tk.Toplevel):
 
     # ---------------------------------------------------------------- 存取等級
     def _unlock(self):
-        """As A_HMI: the password gives level 3, anything else level 0; then it asks whether to close."""
+        """As A_HMI: the password gives level 3, anything else level 0; the level goes to the drives; then
+        it asks whether to close."""
         typed = self.password.get()
         self.password.set("")
         level = 3 if typed == PASSWORD else 0
         self.app.set_access_level(level)
+        self.app.send_access_level()
         self._show()
         if messagebox.askyesno(
             T("存取等級"), T("存取等級已設為 {n}，是否關閉進階設定？", n=level), parent=self
@@ -537,10 +535,9 @@ class AdvancedDialog(tk.Toplevel):
 
     # ---------------------------------------------------------------- 進階工具
     def _tool(self, title: str, text: str, call):
-        """One 進階工具 command on the current axis: level 3, not while a window controls it, a confirm."""
+        """One 進階工具 command on the current axis: not while a window controls it, and a confirm. No
+        access level, as in A_HMI."""
         app = self.app
-        if not app.require_level(title):
-            return
         m = app.require_motor()
         if m and not self._busy(title, m) and app.confirm(title, text):
 
@@ -685,6 +682,50 @@ class App(tk.Tk):
             if type(window).__name__ == "FileWindow":
                 window._fill()
         self.note(T("存取等級 {n}", n=level), theme.OK if level else theme.MUTED)
+
+    def send_access_level(self):
+        """Write the level to the connected drives, as A_HMI does on Ok (Motor.write_access_level). Left out:
+        an axis a control window holds (the SDO would hold up its MIT frames and trip the watchdog) and a
+        drive without a parameter file (its writes are refused anyway). Every node goes into the log; an SDO
+        abort (no such object in that firmware) is logged only, any other failure also shows in the status bar."""
+        if self.controller is None:
+            return
+        level, motors, skipped = self.access_level, [], []
+        for node in sorted(self.online):
+            m = self.controller.motors[node]
+            (skipped if self.control_holder(m) else motors).append(m)
+
+        def send():
+            from dexmart.errors import SdoAbortError
+
+            sent, refused, failed = [], {}, {}
+            for m in motors:
+                try:
+                    if m.driver is None and not m.verified:
+                        refused[m.node] = "no parameter file"
+                        continue
+                    m.write_access_level(level)
+                    sent.append(m.node)
+                except SdoAbortError as exc:
+                    refused[m.node] = str(exc)
+                except Exception as exc:  # the next node still gets its level
+                    failed[m.node] = f"{type(exc).__name__}: {exc}"
+            log.info(
+                "access level to drives",
+                level=level,
+                sent=sent,
+                skipped=[m.node for m in skipped],
+                refused=refused,
+                failed=failed,
+            )
+            return failed
+
+        def done(failed):
+            if failed:
+                nodes = ", ".join(map(str, failed))
+                self.note(T("Node {n}：存取等級沒有寫入驅動器", n=nodes), theme.DANGER)
+
+        self.worker.submit(send, done, lambda exc: log.info("access level to drives", error=repr(exc)))
 
     def _retitle(self):
         level = self.access_level
@@ -1006,18 +1047,8 @@ class App(tk.Tk):
 
         self.worker.submit(fn, ok, error, keep=keep)
 
-    def refuse_forced_file(self, title: str, motors) -> bool:
-        """True, with a box, when one of these motors uses a DRIVERLIST file chosen in 進階設定 that is not
-        its firmware's: the calibration ids and the engineer level a batch write goes by come from that file."""
-        if not any(m.driver_mismatch for m in motors):
-            return False
-        messagebox.showwarning(title, T("驅動器型號不是 Auto：請先到 進階 → 進階設定 選回 Auto 再執行。"))
-        return True
-
     def open_copy(self):
-        if self.require_motor() is None or self.refuse_forced_file(
-            T("參數複製到多顆馬達…"), [self.controller.motors[n] for n in sorted(self.online)]
-        ):
+        if self.require_motor() is None:
             return
         from .copy_params import CopyDialog
 

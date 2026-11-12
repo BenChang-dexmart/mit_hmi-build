@@ -79,6 +79,7 @@ class MockDrive:
         self.od[(_NET_IO_X, 0)] = 0
         self.od[(_NET_IO_Y, 0)] = 0
         self.maintenance: list[int] = []
+        self.access_level: int | None = None  # last value written to 3064h sub 7Bh (A_HMI master level)
         self.nmt_state = 0x7F  # pre-operational after power-on (§7.1)
         self.od_size: dict[tuple[int, int], int] = {}  # bytes per object; default 2
         for key, size in (((0x1001, 0), 1), ((0x1003, 0), 1), ((0x1017, 0), 2)):
@@ -433,6 +434,8 @@ class MockDrive:
                 return bytes([0x43 | (4 - len(payload)) << 2]) + mux + payload.ljust(4, b"\0")
             self._upload, self._toggle, self._upload_mux = payload, 0, (index, sub)
             return b"\x41" + mux + len(payload).to_bytes(4, "little")
+        if (index, sub) == (0x3064, 0x7B):  # write only (bench 2026-11-12, node 6)
+            return self._abort(index, sub, 0x06010001)
         found = self._object(index, sub)
         if found is None:
             return self._abort(index, sub, 0x06020000)
@@ -459,6 +462,9 @@ class MockDrive:
         value = int.from_bytes(req[4 : 4 + size], "little")
         if index == _MAINTENANCE and sub == 0:
             self._maintenance(value)
+            return b"\x60" + req[1:4] + bytes(4)
+        if (index, sub) == (0x3064, 0x7B):  # that the drive accepts the write, and its size: UNKNOWN
+            self.access_level = value
             return b"\x60" + req[1:4] + bytes(4)
         found = self._object(index, sub)
         if found is None:

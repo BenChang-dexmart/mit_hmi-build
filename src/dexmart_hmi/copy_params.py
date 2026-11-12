@@ -66,6 +66,12 @@ def offset_ids(catalog) -> list[str]:
     return sorted(pid for pid, e in (catalog or {}).items() if any(w in e.name.lower() for w in words))
 
 
+def motor_offset_ids(motor) -> list[str]:
+    """offset_ids of the file in use, plus those of the firmware's own file while 進階設定 chose another one:
+    the names of that other file may not say which rows are this motor's calibration."""
+    return sorted({*offset_ids(motor.catalog), *offset_ids(motor.firmware_catalog)})
+
+
 def copy_to(values: dict[str, int], target, stamp: str, stop=None) -> dict:
     """One target: backup, write, read back. Every failure goes into the report; nothing raises."""
     report = {
@@ -184,7 +190,7 @@ class CopyDialog(tk.Toplevel):
         ttk.Label(ex, text=T("09-19 Node ID：一律不複製")).pack(anchor="w")
         self.skip_comm = tk.BooleanVar(value=True)
         ttk.Checkbutton(ex, text=T("通訊設定 09-xx"), variable=self.skip_comm).pack(anchor="w")
-        self.offsets = offset_ids(src.catalog)
+        self.offsets = motor_offset_ids(src)
         self.skip_offsets = tk.BooleanVar(value=bool(self.offsets))
         ttk.Checkbutton(
             ex,

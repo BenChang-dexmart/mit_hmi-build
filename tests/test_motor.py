@@ -877,9 +877,8 @@ def test_a_driver_file_chosen_by_hand_gives_its_parameters_and_refuses_control(b
     other = next(k for k in sorted(scan_files().files) if k != ("OMS2", "MD1", 100))
     motor.use_driver_file(other)
     assert (motor.driver.model, motor.driver.fw, motor.driver.version) == other
-    assert motor.driver_mismatch and not motor.control_allowed
-    with pytest.raises(SafetyError, match="chosen by hand"):
-        motor.prepare()
+    assert motor.driver_mismatch and motor.control_allowed  # as A_HMI: the chosen file is the drive's file
+    assert motor.catalog is not motor.firmware_catalog and motor.firmware_catalog["01-11"].name
     motor.reload_driver_texts()  # a language change keeps the chosen file
     assert (motor.driver.model, motor.driver.fw, motor.driver.version) == other
     with pytest.raises(ConfigError, match="no DRIVERLIST file"):
@@ -911,3 +910,33 @@ def test_reset_commands_need_confirm_and_send_the_a_hmi_codes(bench):
     with pytest.raises(SdoAbortError):
         motor.reset_parameters(confirm=True)
     motor.prepare()  # the drive refused the command: nothing is pending
+
+
+def test_a_driver_file_chosen_by_hand_opens_control_for_a_firmware_without_a_file(bench):
+    from dexmart.transport.mock import MockDrive
+
+    _, _, transport, session = bench
+    transport.drives[7] = MockDrive(7, firmware_version="ZZZ9MD1V100a 2026010100T00")
+    motor = Motor(session, 7, get_model("PJI106"), load_params())
+    assert motor.driver is None and not motor.control_allowed
+    motor.use_driver_file(("OMS2", "MD1", 100))
+    assert motor.driver_mismatch and motor.control_allowed and motor.firmware_catalog is None
+    motor.use_driver_file(None)
+    assert motor.driver is None and not motor.control_allowed
+
+
+def test_access_level_goes_to_the_write_only_object_of_a_hmi(bench):
+    motor, drive, *_ = bench
+    assert drive.access_level is None
+    motor.write_access_level(3)
+    assert drive.access_level == 3
+    motor.write_access_level(0)
+    assert drive.access_level == 0
+    for bad in (4, -1, True, "3"):
+        with pytest.raises(ConfigError):
+            motor.write_access_level(bad)
+    with pytest.raises(SdoAbortError) as info:  # bench 2026-11-12: sub 7Bh is write only
+        motor._sdo.read_u16(0x3064, 0x7B)
+    assert info.value.code == 0x06010001
+    with pytest.raises(SdoAbortError):
+        motor._sdo.read_u16(0x3064, 0x7C)

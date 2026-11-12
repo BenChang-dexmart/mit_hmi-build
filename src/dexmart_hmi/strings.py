@@ -1027,8 +1027,8 @@ TABLE: dict[str, tuple[str, str]] = {
         "Net IO 仍开着会让电机运转的输入：请先在 Net IO 窗口按「全部取消」再执行。",
         "Net IO still holds an input that runs the motor: press Clear all in the Net IO window first.",
     ),
-    "驅動器型號不是 Auto：請先到 進階 → 進階設定 選回 Auto 再執行。": (
-        "驱动器型号不是 Auto：请先到 高级 → 高级设置 选回 Auto 再执行。",
-        "The drive model is not Auto: set it back to Auto in Advanced → Advanced settings first.",
+    "Node {n}：存取等級沒有寫入驅動器": (
+        "Node {n}：存取等级没有写入驱动器",
+        "Node {n}: the access level was not written to the drive",
     ),
 }

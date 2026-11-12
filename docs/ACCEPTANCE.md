@@ -257,6 +257,14 @@ SDK 的 MIT 看門狗預設 0.1 秒（2026-10-05 加入）：手動逐行執行 
 - 步驟 23 CST（PJI106 node 3，力矩上限 100‰，18:02）：未通過，完全不動。50‰ 送出（沒有 abort），3 s 後自動歸零；6064h 一直 20074，6041h 一直 1737h。HMI 沒送 SYNC（CSV 不送 SYNC 也會動）；CST 是否需要 SYNC、是否真的出力：UNKNOWN，與 PT 一起問原廠。CST 維持「未實機驗收」。
 - 步驟 24 Multi-Drive 第一次（PJI106 node 3，2026-11-12 10:22）：送出前被 SDK 擋下，`no RPDO carries the Multi-Drive mapping`。EEP 01-11 = 5；操作員把 RAM 01-11 寫成 2 並 Configure（RAM 讀回 2），之後讀 1600h～1603h 仍是 CiA 402 CAN 的對應（RPDO1 = 6040h/16、6060h/8、607Ah/32；RPDO2 = 60FFh、6081h；RPDO3 = 6083h、6084h；RPDO4 空），09-26 = 0、09-27 = 1110h。**Configure 不重建 PDO mapping**（待查項目解決）：對應在上電時依 EEP 01-11 決定（v8 §9.2.2、§16），所以從 CiA 402 換到 Multi-Drive 要寫 EEP 01-11 再重置驅動器。2026-10-06 `mode-set --mode 2` 能用是因為當時 EEP 01-11 = 6，上電的對應就是 MultiCMD。SDK 的錯誤訊息改成說明這件事。
 - 步驟 24 Multi-Drive 單軸（PJI106 node 3，EEP 01-11 = 2 後 NMT reset node，10:26～10:30）：通過。reset 後 1.8 s boot-up，RPDO1 = 3051h:01/8、:02/16、:03/16。SVON `203#0600000000`、JG 60 `203#0A00003C00`、ISTOP `203#0000000000`、FREE `203#0500000000`，echo 都在 0.5～0.8 ms 內由 183h 回來，內容是指令前的狀態（JG 的 echo Data01 = 7、轉速 0；ISTOP 的 echo Data01 = 2、轉速 60）。JG 期間監視 Data01 = 2、Data05 = 59～60 r/min，共 19.2 s；ISTOP 後 Data01 = 7、轉速 0；FREE 後 Data01 = 4。echo 的位置（3046h:16h／17h 合成）由 95867 變 476170：19.2 s × 60 r/min 走 380303，約 19850／圈，與 608Fh = 20000 inc 一致，所以 **20000 inc 是馬達一圈**（JG 的 r/min 是馬達側，2026-10-06）。
+- 步驟 24 其餘單軸項目（PJI106 node 3，10:34～10:39，操作員回報都如預期，以下為匯流排紀錄）：
+  - 全部 ISTOP：JG 60 轉動中送出 `203#0000000000`，echo Data01 = 2、轉速 59，之後停住。通過。
+  - 關窗送 FREE：JG 60 轉動中關閉視窗，`203#0500000000` 送出（echo 轉速 60），馬達滑行停下。兩次都通過。
+  - 兩個視窗互斥：Multi-Drive 送 SVON 後、關窗（FREE）之前，匯流排上沒有 Lite 的幀（503h）；關窗後 Lite 的 SVON 才送出。拒絕訊息沒有寫入日誌（只有操作員回報）。通過。
+  - Multi-Drive Lite：指令走 RPDO4（503h，長度 3）。SVON `503#060000` 後 Data01 = 7；JG 60 `503#013C00` 後 Data01 = 2、Data05 = 59～60 r/min，5.5 s；ISTOP `503#000000` 後 Data01 = 7、轉速 0；FREE `503#050000` 後 Data01 = 4；關窗再送一次 FREE。通過。**Lite 沒有 echo**：整段紀錄沒有 483h（TPDO4）；09-27 = 1110h，TPDO4 的觸發是 1（收到 1 個 SYNC 才送）。HMI 每個 Lite 指令等 0.3 s 後顯示無回應。送 SYNC 或改 09-27 後是否有 echo：UNKNOWN。
+  - 中斷連線（10:36:54）：對兩種指令集都送 FREE（`203#05…`、`503#05…`）。
+  - 兩軸：未執行（只有一顆馬達）。
+  - 證據：`bench_evidence/20261112-hmi-multidrive-node3-candump.log`（去掉 SDO 讀取）。
 
 ## 已知限制（1.0.0）
 

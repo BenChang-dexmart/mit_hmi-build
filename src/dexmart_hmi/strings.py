@@ -966,4 +966,8 @@ TABLE: dict[str, tuple[str, str]] = {
         "找不到 {f}，请从安装文件夹或下载的压缩包打开。",
         "{f} was not found. Open it from the install folder or the downloaded zip.",
     ),
+    "另一個 Dexmart HMI 已經在執行。\n兩個程式同時控制同一顆馬達時，停止命令與看門狗會互相干擾：請只用一個程式控制。": (
+        "另一个 Dexmart HMI 已经在运行。\n两个程序同时控制同一个电机时，停止命令与看门狗会互相干扰：请只用一个程序控制。",
+        "Another Dexmart HMI is already running.\nTwo programs on one motor disturb each other's stop commands and the watchdog: control from one program only.",
+    ),
 }

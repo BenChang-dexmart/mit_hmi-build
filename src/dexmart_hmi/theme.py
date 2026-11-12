@@ -206,6 +206,31 @@ def _settings_path() -> Path:
     return Path(base or Path.home() / ".config") / "dexmart_hmi" / "settings.json"
 
 
+def instance_lock():
+    """Takes <settings folder>/hmi.lock for the life of the process. False: another HMI holds it (two programs on
+    one motor disturb each other's stops and the MIT watchdog). Anything else, an unusable folder included, is
+    truthy: no warning without a reason. Keep the returned file open."""
+    try:
+        path = _settings_path().with_name("hmi.lock")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        f = open(path, "a+")
+    except OSError:
+        return True
+    try:
+        if sys.platform == "win32":
+            import msvcrt
+
+            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        f.close()
+        return False
+    return f
+
+
 _dialog_root = None
 _show_dialog = None  # tkinter.messagebox._show before dialogs_follow_focus() wrapped it
 

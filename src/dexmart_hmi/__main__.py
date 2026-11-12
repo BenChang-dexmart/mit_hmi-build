@@ -69,7 +69,11 @@ def main(argv=None) -> int:
     if args["lang"]:
         theme.save_settings({**saved, "lang": args["lang"]})
     # start-up scan and connect, unless the command line names the bus (scripts and explicit setups)
-    App(settings, auto_connect=args["channel"] is None and args["nodes"] is None).mainloop()
+    lock = theme.instance_lock()  # held until the process ends
+    app = App(settings, auto_connect=args["channel"] is None and args["nodes"] is None)
+    if lock is False:
+        app.after(300, app.warn_second_instance)
+    app.mainloop()
     return 0
 
 

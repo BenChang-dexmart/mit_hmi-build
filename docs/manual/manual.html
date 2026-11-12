@@ -157,7 +157,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <li>連線中斷：轉接器或 CAN 介面出錯時顯示。按 ✖ 中斷連線，檢查轉接器後再按 ✔</li>
 <li>拒絕執行：程式的安全檢查擋下操作時顯示</li>
 </ul>
-<p>狀態列也會顯示操作結果與提醒，例如「型號取自連線設定」。操作失敗時跳出的訊息框，第一行是發生了什麼與該怎麼做，下面一行是程式的原始訊息（回報問題時請一併提供）。</p>
+<p>狀態列也會顯示操作結果與提醒，例如「型號取自連線設定」（提醒會停留約 6 秒）。同時開第二個 Dexmart HMI 時會跳出警告：兩個程式同時控制同一顆馬達，停止命令與看門狗會互相干擾，請只用一個程式控制。操作失敗時跳出的訊息框，第一行是發生了什麼與該怎麼做，下面一行是程式的原始訊息（回報問題時請一併提供）。</p>
 
 <!-- ================================================================ 2 -->
 <h1 id="s2">2. 安裝與連線步驟</h1>
@@ -181,6 +181,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <ul>
 <li>介面：Linux 為 gs_usb（SocketCAN），Windows 為 gs_usb。</li>
 <li>通道：下拉選單會列出插著的通道。Linux 介面未啟用時，會顯示要執行的 <code>ip link</code> 指令。</li>
+<li>傳輸速率：驅動器固定 1 Mbps。Linux 的速率由 <code>ip link</code> 設定（安裝時的 udev 規則已設為 1 Mbps），這個欄位只對 Windows 的 gs_usb 有作用。</li>
 <li>Node IDs：可填 <code>6</code> 或 <code>1-4,6</code>。MIT 只能用 Node 1～15。</li>
 <li>型號：只在驅動器的 device name 對不到型號時使用（見 2.3）。</li>
 <li>不確定 Node 時，按「偵測通道與 Node」：對每個通道掃 Node 1～32，把找到的通道與 Node 帶入。</li>

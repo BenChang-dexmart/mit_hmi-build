@@ -306,7 +306,8 @@ def test_language_switch_rebuilds_and_keeps_the_connection(app):
     assert app.notebook.tab(0, "text") == "Parameters" and app.motor is not None
     menubar = app.nametowidget(app["menu"])  # relabelled in place, never replaced
     assert menubar.entrycget(0, "label") == "File" and menubar.entrycget(5, "label") == "Help"
-    assert app.status_label.cget("text") == "Connected"
+    app._note_until = 0.0  # a note from the rebuild holds for NOTE_HOLD; the next good poll then replaces it
+    _until(app, lambda: app.status_label.cget("text") == "Connected")
     assert app.pages["params"].tree.exists("01-11")
     app.set_language("zh_CN")
     _pump(app, 1.0)
@@ -2946,3 +2947,29 @@ def test_help_opens_the_manual(app, monkeypatch):
     monkeypatch.setattr("webbrowser.open", lambda url: opened.append(url))
     app.open_manual()  # from source: docs/manual
     assert opened and opened[0].startswith("file://") and opened[0].endswith("DexmartHMI-Manual.pdf")
+
+
+def test_a_second_hmi_is_told_apart_by_the_lock_file(app):
+    from dexmart_hmi import theme
+
+    first = theme.instance_lock()
+    assert first not in (True, False) and theme.instance_lock() is False
+    first.close()
+    second = theme.instance_lock()
+    assert second not in (True, False)
+    second.close()
+
+
+def test_a_status_note_is_not_replaced_by_the_next_good_poll(app):
+    from dexmart_hmi.worker import FINE, TIME_OUT
+
+    _connect(app)
+    app.note("型號取自連線設定")
+    app._set_status(FINE, None)
+    assert app.status_label.cget("text") == "型號取自連線設定"
+    app._set_status(TIME_OUT, None)  # a fault always shows
+    assert app.status_label.cget("text") != "型號取自連線設定"
+    app.note("x")
+    app._note_until = 0.0  # the hold ran out
+    app._set_status(FINE, None)
+    assert app.status_label.cget("text") == "連線正常"

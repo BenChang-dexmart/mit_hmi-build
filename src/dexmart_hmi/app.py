@@ -417,6 +417,7 @@ class App(tk.Tk):
             0  # bumped by every stop: a confirmed Enable that has not run yet must not run after it
         )
         self._connecting = False
+        self._note_until = 0.0
         self.worker = Worker(self, self._set_status)
         log.setup(log.log_dir())
         theme.dialogs_follow_focus(self)
@@ -695,10 +696,25 @@ class App(tk.Tk):
         if self.controller is None and status in (FINE, READY):
             text, colour = status_text(READY)
         self.status_dot.configure(fg=colour)
+        held = time.monotonic() < self._note_until
+        if status == FINE and self.controller is not None and exc is None and held:
+            return  # the polls report FINE twice a second: a note would be gone before it is read
+        self._note_until = 0.0
         self.status_label.configure(text=text if exc is None else f"{text}：{exc}", fg=colour)
 
+    NOTE_HOLD = 6.0  # seconds a note stays before the next "連線正常" may replace it
+
     def note(self, text: str, colour: str = theme.WARN):
+        self._note_until = time.monotonic() + self.NOTE_HOLD
         self.status_label.configure(text=text, fg=colour)
+
+    def warn_second_instance(self):
+        messagebox.showwarning(
+            APP_VERSION,
+            T(
+                "另一個 Dexmart HMI 已經在執行。\n兩個程式同時控制同一顆馬達時，停止命令與看門狗會互相干擾：請只用一個程式控制。"
+            ),
+        )
 
     # ------------------------------------------------------------------ helpers for pages
     def require_motor(self):

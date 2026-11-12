@@ -973,14 +973,6 @@ TABLE: dict[str, tuple[str, str]] = {
     "進階工具": ("高级工具", "Advanced tools"),
     "連線與更新": ("连接与更新", "Connection and refresh"),
     "未辨識": ("未识别", "Unknown"),
-    "Auto：依驅動器的 device name 判斷。\n手動指定只用在對不到型號的驅動器，\n決定力矩上限；下次連線生效。": (
-        "Auto：按驱动器的 device name 判断。\n手动指定只用在对不到型号的驱动器，\n决定力矩上限；下次连接生效。",
-        "Auto: from the drive's device name.\nA manual choice is used only for a drive\nwhose device name matches no model.\nIt sets the torque limit and applies\nat the next connection.",
-    ),
-    "等級 0 看不到工程級參數，也不能用進階工具。\n密碼留空按 OK 回到等級 0。": (
-        "等级 0 看不到工程级参数，也不能用高级工具。\n密码留空按 OK 回到等级 0。",
-        "Level 0 hides engineer-level parameters and the advanced tools.\nOK with an empty password returns to level 0.",
-    ),
     "清除異常紀錄": ("清除异常记录", "Clear alarm history"),
     "清除通訊異常紀錄": ("清除通信异常记录", "Clear communication error history"),
     "清除 Alarm 與 1003h 錯誤歷史？無法復原。": (

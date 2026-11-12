@@ -380,15 +380,6 @@ class AdvancedDialog(tk.Toplevel):
         self.model = tk.StringVar(value=app.settings.get("model", AUTO))
         self.model_box = ttk.Combobox(box, values=[AUTO, *model_names()], textvariable=self.model, width=14)
         self.model_box.pack(anchor="w")
-        ttk.Label(
-            box,
-            text=T(
-                "Auto：依驅動器的 device name 判斷。\n手動指定只用在對不到型號的驅動器，\n決定力矩上限；下次連線生效。"
-            ),
-            style="Muted.TLabel",
-            justify="left",
-            wraplength=theme.em(30),
-        ).pack(anchor="w", pady=(6, 0))
 
         box = ttk.LabelFrame(left, text=T("存取等級"), padding=10)
         box.pack(fill="x", pady=(10, 0))
@@ -401,13 +392,6 @@ class AdvancedDialog(tk.Toplevel):
         entry.grid(row=1, column=1, sticky="w")
         entry.bind("<Return>", lambda _e: self._unlock())
         ttk.Button(box, text="OK", command=self._unlock).grid(row=1, column=2, padx=(8, 0))
-        ttk.Label(
-            box,
-            text=T("等級 0 看不到工程級參數，也不能用進階工具。\n密碼留空按 OK 回到等級 0。"),
-            style="Muted.TLabel",
-            justify="left",
-            wraplength=theme.em(30),
-        ).grid(row=2, column=0, columnspan=3, sticky="w", pady=(6, 0))
 
         box = ttk.LabelFrame(left, text=T("連線與更新"), padding=10)
         box.pack(fill="x", pady=(10, 0))

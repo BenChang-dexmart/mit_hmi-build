@@ -585,9 +585,9 @@ TABLE: dict[str, tuple[str, str]] = {
         "PJI106 实机：2000 inc/s 会转，3 秒后自动归零停下。加减速太小（2000 inc/s²）时速度命令一直是 0。",
         "PJI106 hardware: 2000 inc/s turns the motor and the automatic zero stops it after 3 s. With a small acceleration (2000 inc/s²) the velocity demand stays 0.",
     ),
-    "PJI106 實機 20‰、50‰ 都不轉（6071h 寫入被接受，位置只動 0～75 inc）：驅動器是否出力、6071h 換算基準 UNKNOWN，待公司回覆。不要依賴 PT。": (
-        "PJI106 实机 20‰、50‰ 都不转（6071h 写入被接受，位置只动 0～75 inc）：驱动器是否出力、6071h 换算基准 UNKNOWN，待公司回复。不要依赖 PT。",
-        "On PJI106 hardware 20‰ and 50‰ do not turn the motor (the 6071h write is accepted, the position moves 0 to 75 inc): whether the drive outputs torque and the 6071h base are UNKNOWN, waiting for the company. Do not rely on PT.",
+    "PJI106 實機 20～500‰ 都不轉：6071h 寫入被接受，但驅動器的力矩命令（6074h）一直是 0，沒有電流。原因 UNKNOWN，待公司回覆。不要依賴 PT。": (
+        "PJI106 实机 20～500‰ 都不转：6071h 写入被接受，但驱动器的力矩命令（6074h）一直是 0，没有电流。原因 UNKNOWN，待公司回复。不要依赖 PT。",
+        "On PJI106 hardware 20 to 500‰ do not turn the motor: the 6071h write is accepted, but the drive's torque demand (6074h) stays 0 and no current flows. The cause is UNKNOWN, waiting for the company. Do not rely on PT.",
     ),
     "PJI106 實機：method 37 把目前位置設為 0，馬達不轉；其他 method 未測。": (
         "PJI106 实机：method 37 把当前位置设为 0，电机不转；其他 method 未测。",

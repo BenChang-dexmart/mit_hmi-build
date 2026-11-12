@@ -106,7 +106,9 @@ def channel_choices(backend: str, current: str, bitrate: int = 1_000_000) -> tup
             why = detect.last_error()
             if sys.platform != "win32":
                 return values, current, why
-            note = T("找不到 gs_usb 轉接器：確認 USB 已插上，並用 Zadig 綁成 WinUSB 驅動。")
+            note = T(
+                "找不到 gs_usb 轉接器：確認 USB 已插上。Windows 請重新執行安裝程式（會安裝 WinUSB 驅動）；免安裝版請依 README.txt 用 Zadig 安裝 WinUSB 驅動。"
+            )
             return values, current, note + (f"\n{why}" if why else "")
         if backend == "socketcan":
             return values, current, T("找不到 CAN 介面（/sys/class/net）。")
@@ -224,7 +226,7 @@ class ConnectDialog(tk.Toplevel):
             (port, T("通道"), self._channel_box(port)),
             (
                 port,
-                T("每秒傳輸位元"),
+                T("傳輸速率 (bit/s)"),
                 ttk.Combobox(
                     port,
                     values=[str(b) for b in theme.BITRATES],
@@ -609,7 +611,7 @@ class App(tk.Tk):
             )
         menu.add_cascade(label=T("語言") + " (Language)", menu=lang_menu)
         self._lang_index = menu.index("end")
-        cascade("幫助", [("人機版本資訊", self.show_about), ("匯出診斷包…", self.export_diagnostics_dialog)])
+        cascade("幫助", [("關於", self.show_about), ("匯出診斷包…", self.export_diagnostics_dialog)])
         self.configure(menu=menu)
 
     def _label_menu(self):
@@ -627,7 +629,7 @@ class App(tk.Tk):
             return
         if self.cia402.active():  # the rebuild would drop the window while the drive stays enabled
             messagebox.showwarning(
-                T("語言"), T("CiA402 仍啟用或有指令未完成，請先按 Disable Voltage 再切換語言。")
+                T("語言"), T("CiA 402 仍啟用或有指令未完成，請先按 Disable Voltage 再切換語言。")
             )
             self.lang_var.set(lang())
             return
@@ -724,7 +726,7 @@ class App(tk.Tk):
         """Yes/no warning. With a motor (control paths), a model taken from the connection settings instead of
         1008h is named with its peak torque, and the answer is logged with the model."""
         note = self.model_note(motor) if motor is not None else ""
-        answer = messagebox.askyesno(title, text + note, icon="warning")
+        answer = messagebox.askyesno(title, note + text, icon="warning")  # the model warning comes first
         if motor is not None:
             log.info(
                 "confirm",
@@ -741,7 +743,7 @@ class App(tk.Tk):
         if self.model_source.get(m.node) == "device_name":
             return ""
         return "\n\n" + T(
-            "注意：驅動名稱 {d} 不在型號清單，型號取自連線設定：{m}（峰值力矩 {t} Nm）。型號選錯時力矩上限會錯。",
+            "注意：型號未自動辨識（device name：{d}）。力矩上限依連線設定的 {m}（峰值力矩 {t} Nm）；型號不對請按「否」。",
             d=m.identity.device_name,
             m=m.model.name,
             t=m.model.peak_torque_nm,
@@ -910,7 +912,7 @@ class App(tk.Tk):
             return
         if self.cia402.active():  # same as MIT: the drive stays enabled and its window would be gone
             messagebox.showwarning(
-                T("目前軸"), T("CiA402 仍啟用或有指令未完成，請先按 Disable Voltage 再切換軸。")
+                T("目前軸"), T("CiA 402 仍啟用或有指令未完成，請先按 Disable Voltage 再切換軸。")
             )
             return
         for page in self._listeners:
@@ -1001,12 +1003,8 @@ class App(tk.Tk):
 
     def show_about(self):
         messagebox.showinfo(
-            T("人機版本資訊"),
-            T(
-                "{v}\n介面依 A_HMI V3.00（UM-01-S0281）\n參數說明檔只有繁體中文版："
-                "參數、監視與診斷的名稱和說明以繁體中文顯示。",
-                v=APP_VERSION,
-            ),
+            T("關於"),
+            T("{v}\n© 2026 創盟電子工業股份有限公司\n部分型號的參數名稱與說明只有繁體中文。", v=APP_VERSION),
         )
 
     def export_diagnostics_dialog(self):
@@ -1126,8 +1124,7 @@ class App(tk.Tk):
         if m and self.confirm(
             "Alarm Reset",
             T(
-                "送出 Alarm Reset？\n解除後驅動器是否恢復運轉：UNKNOWN。\n"
-                "通訊逾時（alarm 21）無法用此解除，需 Reset Drive。"
+                "送出 Alarm Reset？\n警報解除後，先前的運轉指令可能繼續執行：請確認軸周圍淨空。\n通訊逾時（alarm 21）無法用此解除，需 Reset Drive。"
             ),
         ):
             self.run(lambda: m.alarm_reset(confirm=True), None, "Alarm Reset")
@@ -1174,7 +1171,9 @@ class App(tk.Tk):
         if fd_errors:
             detail = "; ".join(f"Node {n}: {', '.join(e)}" for n, e in sorted(fd_errors.items()))
             log.error("emergency stop: FD not sent", detail=detail)
-            messagebox.showerror(T("緊急停止"), T("FD 送出失敗：{e}\n請直接切斷電源。", e=detail))
+            messagebox.showerror(
+                T("緊急停止"), T("停止命令沒有送出，請立即切斷馬達電源！\n（FD 送出失敗：{e}）", e=detail)
+            )
         self.note(T("已送出停止（FD）"), theme.DANGER)
 
     def _quit(self):

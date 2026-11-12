@@ -114,7 +114,7 @@ class MiniMasterWindow(tk.Toplevel):
         entry = ttk.Entry(bar, textvariable=self.entry, width=34, font="TkFixedFont")
         entry.pack(side="left")
         entry.bind("<Return>", lambda _e: self.send_frame())
-        ttk.Button(bar, text="Send", style="Accent.TButton", command=self.send_frame).pack(
+        ttk.Button(bar, text=T("送出"), style="Accent.TButton", command=self.send_frame).pack(
             side="left", padx=6
         )
         self.listening = tk.BooleanVar(value=True)

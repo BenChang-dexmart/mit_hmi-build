@@ -1224,7 +1224,7 @@ class DiagnosisPage(Page):
         """Why a row without a parameter number cannot be edited here. Table03 rows come from a 03-xx/04-xx
         segment picked by the drive; the rule (ReadOpTable, Diag07..09) is not parsed, so no row is guessed."""
         if (r.source or "").startswith("Table03"):
-            return T("此列來自 03／04 組目前使用的段落；對應規則尚未確認，請到參數分頁修改 03-xx／04-xx。")
+            return T("此列由 03／04 組參數決定，請到參數分頁修改 03-xx／04-xx。")
         return T("此項為量測值，無法修改。")
 
     def _edit(self, _event):
@@ -1286,14 +1286,14 @@ CIA402_MODES = (
         "PV 速度（Profile Velocity）",
         True,
         "PJI106 實機：2000 inc/s 會轉，歸零後停下。加減速太小（2000 inc/s²）時速度命令一直是 0。",
-        "輸入速度，按「送出」。按「歸零」或任何停止才會停。",
+        "輸入速度，按「送出」。按「歸零」或任一紅色停止鍵才會停。",
     ),
     (
         "pt",
         BASIC_JOINT,
         "PT 力矩（斜坡）",
         True,
-        "標準 PT（6060h = 4）在 PJI106 不出力（6074h 一直是 0），本視窗改用 Basic Joint Control（6060h = −1，Kp = Ks = 0）送 6071h：單位是額定力矩的 0.1%（PJI106 實測 150 ≈ 1.46 Nm）。目標力矩由本視窗以 1000‰/s 斜坡加上去；速度接近上限時力矩自動減小。PJI106 實機（空載，50‰，速度上限 100000）：加速後穩在約 90000 inc/s，歸零後滑行約 60000 inc 停下。",
+        "力矩以 Basic Joint Control（6060h = −1）送出，單位 ‰ 是額定力矩的千分之一。力矩以 1000‰/s 加上去；速度接近「力矩模式速度上限」時自動減小。空載時馬達會加速到速度上限並維持；歸零後滑行停下。參考：PJI106、空載、50‰ 約 90000 inc/s。",
         "輸入力矩，按「送出」。力矩以斜坡加上去，按「歸零」才會停。100‰ = 額定力矩的 10%。",
     ),
     (
@@ -1318,14 +1318,14 @@ CIA402_MODES = (
         "CSV 週期速度",
         True,
         "PJI106 實機不送 SYNC 也會跟 60FFh；本視窗只寫一次目標速度。",
-        "輸入速度，按「送出」。沒有加減速，按「歸零」或任何停止才會停。",
+        "輸入速度，按「送出」。沒有加減速，按「歸零」或任一紅色停止鍵才會停。",
     ),
     (
         "cst",
         BASIC_JOINT,
         "CST 力矩（直接）",
         True,
-        "標準 CST（6060h = 10）在 PJI106 不出力，本視窗改用 Basic Joint Control（6060h = −1，Kp = Ks = 0）送 6071h：單位是額定力矩的 0.1%（PJI106 實測 150 ≈ 1.46 Nm）。目標力矩直接寫入，不加斜坡；速度接近上限時力矩自動減小。PJI106 實機（空載，50‰，速度上限 100000）：加速後穩在約 90000 inc/s，歸零後滑行約 60000 inc 停下。",
+        "力矩以 Basic Joint Control（6060h = −1）送出，單位 ‰ 是額定力矩的千分之一。力矩直接寫入，不加斜坡；速度接近「力矩模式速度上限」時自動減小。空載時馬達會加速到速度上限並維持；歸零後滑行停下。參考：PJI106、空載、50‰ 約 90000 inc/s。",
         "輸入力矩，按「送出」。力矩直接給，按「歸零」才會停。100‰ = 額定力矩的 10%。",
     ),
 )
@@ -1597,7 +1597,7 @@ class Cia402Page(ToolPage):
         self.mode_title.pack(side="left")
         self.mode_badge = ttk.Label(head, text="", style="Muted.TLabel")
         self.mode_badge.pack(side="left", padx=(12, 0))
-        ttk.Button(head, text=T("說明"), command=self.do_info).pack(side="right")
+        ttk.Button(head, text=T("模式說明"), command=self.do_info).pack(side="right")
         area = ttk.Frame(center)
         area.pack(fill="x")
         self.panels: dict[str, ttk.Frame] = {}
@@ -1690,11 +1690,11 @@ class Cia402Page(ToolPage):
         notes = []
         if key in ("pp", "csp"):
             notes += [
-                T("只做絕對位置移動；不允許相對移動（60F2h 參考 UNKNOWN）。"),
+                T("只支援絕對位置移動，不支援相對移動。"),
                 T("Enable 時把目前位置記為安全窗口中心，之後只能移到中心 ± N inc 之內。"),
             ]
         if key in SPEED_MODES + TORQUE_MODES:
-            notes.append(T("目標會一直維持，直到按「歸零」或任何停止。"))
+            notes.append(T("目標會一直維持，直到按「歸零」或任一紅色停止鍵。"))
         if key in TORQUE_MODES:
             notes += [
                 T(
@@ -1707,7 +1707,7 @@ class Cia402Page(ToolPage):
             T("限制欄位超出範圍會拒絕，不會自動截斷。"),
             T("Halt 後驅動器仍是 operation enabled：要先按 Disable Voltage，才能再 Enable。"),
             T(
-                "估算輸出角度假設 {inc} inc/馬達圈、減速比 {gear}，未驗證。",
+                "估算輸出角度以 {inc} inc/馬達圈、減速比 {gear} 計算，僅供參考。",
                 inc=INC_PER_MOTOR_REV,
                 gear=GEAR_RATIO,
             ),
@@ -1717,13 +1717,13 @@ class Cia402Page(ToolPage):
         self._info = NoteWindow(
             self,
             f"{T(title)}　6060h = {number}",
-            ((T("實機紀錄"), _sentences(T(record))), (T("注意事項"), notes)),
+            ((T("測試結果"), _sentences(T(record))), (T("注意事項"), notes)),
         )
 
     def pick_mode(self, key: str) -> None:
         """Shows one mode's panel. Refused while the drive may be energized: the mode is set by Enable."""
         if key != self.mode_key and self.active():
-            return self._warn(T("CiA402 仍啟用或有指令未完成，請先按 Disable Voltage 再切換模式。"))
+            return self._warn(T("CiA 402 仍啟用或有指令未完成，請先按 Disable Voltage 再切換模式。"))
         self.mode_key = key
         for k, panel in self.panels.items():
             panel.pack_forget()
@@ -1735,7 +1735,7 @@ class Cia402Page(ToolPage):
                 w.grid() if key in modes else w.grid_remove()
         self.mode_title.configure(text=f"{T(title)}　6060h = {number}")
         self.mode_badge.configure(
-            text=T("已實機驗收（PJI106）") if passed else T("尚未在本視窗實機驗收"),
+            text=T("已在 PJI106 測試") if passed else T("尚未實機測試"),
             foreground=theme.OK if passed else theme.WARN,
         )
         if self.visible:  # another panel may need more room
@@ -1788,7 +1788,7 @@ class Cia402Page(ToolPage):
             what, exc = self._stop_error
             self._stop_error = None
             messagebox.showerror(
-                T("CiA402"), T("{what} 失敗：{e}", what=what, e=f"{type(exc).__name__}: {exc}"), parent=self
+                T("CiA 402"), T("{what} 失敗：{e}", what=what, e=f"{type(exc).__name__}: {exc}"), parent=self
             )
 
     def _poll(self):
@@ -1852,7 +1852,9 @@ class Cia402Page(ToolPage):
             return "—"
         off = inc - self.center
         return T(
-            "相對中心 {x} inc ≈ {y}°（估算，未驗證）", x=f"{off:+d}", y=f"{estimated_output_deg(off):+.2f}"
+            "相對中心 {x} inc ≈ {y}°（估算值，僅供參考）",
+            x=f"{off:+d}",
+            y=f"{estimated_output_deg(off):+.2f}",
         )
 
     def _show_deg(self):
@@ -1879,7 +1881,7 @@ class Cia402Page(ToolPage):
 
     def _warn(self, text: str) -> None:
         log.info("cia402 warning", text=text)  # a box hidden behind another window still leaves a trace
-        messagebox.showwarning(T("CiA402"), text, parent=self)
+        messagebox.showwarning(T("CiA 402"), text, parent=self)
 
     def _error(self, title: str, exc: BaseException) -> None:
         messagebox.showerror(title, f"{type(exc).__name__}: {exc}", parent=self)
@@ -1909,7 +1911,7 @@ class Cia402Page(ToolPage):
             return
         self.app.run(
             self._logged("prepare", m, "start", m.cia402().prepare),
-            lambda state: self.app.note(T("CiA402 已 Prepare：{s}", s=state), theme.OK),
+            lambda state: self.app.note(T("CiA 402 已 Prepare：{s}", s=state), theme.OK),
             T("Prepare"),
         )
 
@@ -1932,9 +1934,9 @@ class Cia402Page(ToolPage):
             return
         c = m.cia402()
         if self._busy:
-            return self._warn(T("上一個 CiA402 指令還沒完成，請稍候。"))
+            return self._warn(T("上一個 CiA 402 指令還沒完成，請稍候。"))
         if c.enabled:
-            return self._warn(T("CiA402 仍啟用：請先按 Disable Voltage。"))
+            return self._warn(T("CiA 402 仍啟用：請先按 Disable Voltage。"))
         if not c.prepared:
             return self._warn(T("請先 Prepare"))
         key = self.mode_key
@@ -1957,9 +1959,9 @@ class Cia402Page(ToolPage):
         except ValueError as exc:
             return self._warn(str(exc))
         if not self.app.confirm(
-            T("CiA402 Enable"),
+            T("CiA 402 Enable"),
             T(
-                "送出 CiA402 Enable？\n模式 {mode}（{n}）；{limits}。\n安全窗口中心會記為目前位置。\n請確認軸周圍淨空。",
+                "馬達會激磁並可能出力，請確認軸周圍淨空。\n\nCiA 402 Enable：模式 {mode}（{n}）\n{limits}。\n目前位置會成為安全窗口中心。",
                 mode=T(title),
                 n=number,
                 limits=self._limits_text(key, vmax, acc, torque),
@@ -1977,7 +1979,7 @@ class Cia402Page(ToolPage):
 
             def check():  # a stop that landed first (or during the walk) ends the Enable
                 if self.app.stop_gen != gen:
-                    raise SafetyError(T("已按停止：CiA402 沒有 Enable。"))
+                    raise SafetyError(T("已按停止：CiA 402 沒有 Enable。"))
 
             try:
                 check()
@@ -2014,9 +2016,9 @@ class Cia402Page(ToolPage):
             if isinstance(result, JobCancelled):
                 return  # dropped by the emergency stop, which already sent the stops
             if isinstance(result, BaseException):
-                self._error(T("CiA402 Enable"), result)
+                self._error(T("CiA 402 Enable"), result)
             else:
-                self.app.note(T("CiA402 已 Enable：安全窗口中心 {c} inc", c=result), theme.OK)
+                self.app.note(T("CiA 402 已 Enable：安全窗口中心 {c} inc", c=result), theme.OK)
             self._set_center_text()
 
         detail = f"start mode={number} vmax={vmax} acc={acc} torque={torque}"
@@ -2026,7 +2028,9 @@ class Cia402Page(ToolPage):
     def _limits_text(key: str, vmax: int, acc: int, torque: int) -> str:
         """Only the limits Enable applies in this mode."""
         if key in TORQUE_MODES:
-            return T("力矩上限 {t}‰（額定力矩的 0.1%）；速度上限 {v} inc/s；Kp = Ks = 0", t=torque, v=vmax)
+            return T(
+                "力矩上限 {t}‰（1‰ = 額定力矩的 0.1%）；速度上限 {v} inc/s；Kp = Ks = 0", t=torque, v=vmax
+            )
         parts = [T("速度上限 {v} inc/s", v=vmax)]
         if key in ("pp", "pv"):
             parts.append(T("加減速 {a} inc/s²", a=acc))
@@ -2083,7 +2087,7 @@ class Cia402Page(ToolPage):
         if m is None:
             return None
         if self._busy and not zero:
-            return self._warn(T("上一個 CiA402 指令還沒完成，請稍候。"))
+            return self._warn(T("上一個 CiA 402 指令還沒完成，請稍候。"))
         if not m.cia402().enabled:
             return self._warn(T("請先 Enable"))
         return m
@@ -2109,9 +2113,9 @@ class Cia402Page(ToolPage):
         if torque and value and c.stopped:  # the guard would end at once and the note would still say sent
             return self._warn(T("已送過停止：請先按 Disable Voltage 再 Enable，才能送出力矩。"))
         if value and not self.app.confirm(
-            T("CiA402"),
+            T("CiA 402"),
             T(
-                "送出{name} = {v}{u}？\n會一直維持到按「歸零」或任何停止。\n請確認軸周圍淨空。",
+                "送出{name} = {v}{u}？\n會一直維持，直到按「歸零」或任一紅色停止鍵。\n請確認軸周圍淨空。",
                 name=name,
                 v=value,
                 u=unit,
@@ -2147,7 +2151,7 @@ class Cia402Page(ToolPage):
             m,
             "torque" if torque else "velocity",
             f"start {value}",
-            T("CiA402"),
+            T("CiA 402"),
             lambda _stopped: send(value, confirm=True),
             ok_text,
             zero=not value,
@@ -2255,8 +2259,11 @@ class Cia402Page(ToolPage):
         except ValueError as exc:
             return self._warn(str(exc))
         if not self.app.confirm(
-            T("CiA402"),
-            T("開始 Homing（method {n}）？\n只有 method 37 在實機跑過。\n請確認軸周圍淨空。", n=method),
+            T("CiA 402"),
+            T(
+                "開始 Homing（method {n}）？\nmethod 37 只把目前位置設為 0，馬達不轉；其他 method 可能讓馬達轉動去找開關。\n請確認軸周圍淨空。",
+                n=method,
+            ),
         ):
             return
         c = m.cia402()
@@ -2264,7 +2271,7 @@ class Cia402Page(ToolPage):
             m,
             "homing",
             f"start method={method}",
-            T("CiA402"),
+            T("CiA 402"),
             lambda _stopped: c.start_homing(method, confirm=True),
             T("已送出 {what}", what=T("開始 Homing")),
         )
@@ -2299,7 +2306,7 @@ class Cia402Page(ToolPage):
         if step < 1:
             return self._warn(T("CSP 需要速度上限 vmax ≥ 100 inc/s（每 10 ms 至少 1 inc）。"))
         if not self.app.confirm(
-            T("CiA402 Move"),
+            T("CiA 402 Move"),
             T(
                 "CSP 斜坡移動到 {t} inc？每 10 ms 一步 {s} inc，每步送 SYNC。\n{off}\n請確認軸周圍淨空。",
                 t=target,
@@ -2328,7 +2335,7 @@ class Cia402Page(ToolPage):
             m,
             "csp_move",
             f"start target={target} step={step} N={window}",
-            T("CiA402 Move"),
+            T("CiA 402 Move"),
             ramp,
             T("已送出移動到 {t} inc", t=target),
         )
@@ -2340,7 +2347,7 @@ class Cia402Page(ToolPage):
             return
         c = m.cia402()
         if self._busy:
-            return self._warn(T("上一個 CiA402 指令還沒完成，請稍候。"))
+            return self._warn(T("上一個 CiA 402 指令還沒完成，請稍候。"))
         try:
             window = _int_in(self.window_inc.get(), 1, WINDOW_MAX, T("安全窗口 ±N (inc)"))
             target = _int_in(self.target.get(), POS_MIN, POS_MAX, T("目標位置 (inc)"))
@@ -2363,7 +2370,7 @@ class Cia402Page(ToolPage):
         if not c.enabled:
             return self._warn(T("請先 Enable"))
         if not self.app.confirm(
-            T("CiA402 Move"),
+            T("CiA 402 Move"),
             T(
                 "移動到 {t} inc？\n{off}\n安全窗口：{lo} ~ {hi} inc。\n請確認軸周圍淨空。",
                 t=target,
@@ -2378,7 +2385,7 @@ class Cia402Page(ToolPage):
 
         def job():
             if self.app.stop_gen != gen:
-                raise SafetyError(T("已按停止：CiA402 沒有移動。"))
+                raise SafetyError(T("已按停止：CiA 402 沒有移動。"))
             # re-checked here: a re-Enable may have moved the center since the click
             if self.center is None or abs(target - self.center) > window:
                 raise SafetyError(T("目標 {t} inc 超出安全窗口，未送出。", t=target))
@@ -2389,7 +2396,7 @@ class Cia402Page(ToolPage):
             if isinstance(result, JobCancelled):
                 return
             if isinstance(result, BaseException):
-                self._error(T("CiA402 Move"), result)
+                self._error(T("CiA 402 Move"), result)
             else:
                 self.app.note(T("已送出移動到 {t} inc", t=target), theme.OK)
 
@@ -2761,9 +2768,7 @@ class MitPage(ToolPage):
         self.fb_text = tk.StringVar(value="—")
         ttk.Label(fb, textvariable=self.fb_text, font=(app.fonts["mono"], 11)).pack(anchor="w")
         note = T(
-            "實機限制（PJI106，2026-10-06）：位置單位是輸出軸 rad，±12.5 rad 是硬限制（碰到會鎖住 error 6，"
-            "只能 Reset Drive）；速度上限約 1.75 rad/s；回饋力矩約有 +0.3 Nm 偏移。"
-            "看門狗 0.1 s：Enable 後自動連續送出；按停止連續送出，驅動器 0.1 s 後會被送 FD。"
+            "位置是輸出軸角度（rad）。到達位置範圍的邊界時驅動器會鎖住（error 6），只能用 Reset Drive 解除。\n停止連續送出後 0.1 秒，程式會自動送出 Disable（FD）。"
         )
         ttk.Label(self, text=note, wraplength=theme.em(68), foreground=theme.WARN).pack(
             anchor="w", pady=(10, 0)
@@ -2856,7 +2861,10 @@ class MitPage(ToolPage):
             return theme.MUTED, T("參數已變更，按「重新檢查」或直接 Enable")
         lim = m.limits
         return theme.OK, T(
-            "就緒：按 Enable 開始。範圍 P ±{p}  V ±{v}  T ±{t}", p=lim.p_max, v=lim.v_max, t=lim.t_max
+            "就緒：按 Enable 開始。編碼範圍：位置 ±{p} rad、速度 ±{v} rad/s、力矩 ±{t} Nm",
+            p=lim.p_max,
+            v=lim.v_max,
+            t=lim.t_max,
         )
 
     def active(self) -> bool:
@@ -2873,8 +2881,7 @@ class MitPage(ToolPage):
         if not self.app.confirm(
             "Enable",
             T(
-                "送出 FC（進入 motor mode）並開始連續送出 MIT？\n目標位置會先設成目前位置；"
-                "Kp {kp}、Kd {kd}、力矩 {tau} Nm。\n請確認軸周圍淨空。",
+                "馬達會激磁並出力，請確認軸周圍淨空。\n\n送出 FC（進入 motor mode）並開始連續送出 MIT？\n目標位置會先設成目前位置；Kp {kp}、Kd {kd}、前饋力矩 {tau} Nm。",
                 kp=self.vars["kp"].get(),
                 kd=self.vars["kd"].get(),
                 tau=self.vars["tau"].get(),
@@ -2947,7 +2954,7 @@ class MitPage(ToolPage):
         m = self.app.require_motor()
         if m and self.app.confirm(
             "Set Zero",
-            T("把目前位置設為零點？\n實機確認：零點會永久保留（Reset Drive 後仍在）。請先 Disable。"),
+            T("把目前位置設為零點？\n零點會永久保留（Reset Drive 後仍在），原零點無法復原。\n請先 Disable。"),
         ):
             self.app.run(lambda: m.set_zero(confirm=True), None, "Set Zero")
 

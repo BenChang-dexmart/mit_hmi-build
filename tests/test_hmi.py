@@ -307,7 +307,7 @@ def test_language_switch_rebuilds_and_keeps_the_connection(app):
     assert app.notebook.tab(0, "text") == "Parameters" and app.motor is not None
     menubar = app.nametowidget(app["menu"])  # relabelled in place, never replaced
     assert menubar.entrycget(0, "label") == "File" and menubar.entrycget(5, "label") == "Help"
-    assert app.status_label.cget("text") == "Fine"
+    assert app.status_label.cget("text") == "Connected"
     assert app.pages["params"].tree.exists("01-11")
     app.set_language("zh_CN")
     _pump(app, 1.0)
@@ -842,10 +842,10 @@ def test_cia402_every_mode_is_open_and_modes_lock_while_active(cia):
     assert [m[0] for m in CIA402_MODES if m[1] == -1] == ["pt", "cst"]
     assert all(m[3] for m in CIA402_MODES)  # PT/CST passed on the PJI106 through 6060h = -1 (2026-11-12)
     page.pick_mode("pt")
-    assert "已實機驗收" in page.mode_badge.cget("text") and "disabled" not in page.enable_btn.state()
+    assert "已在 PJI106 測試" in page.mode_badge.cget("text") and "disabled" not in page.enable_btn.state()
     assert "6060h = -1" in page.mode_title.cget("text")
     page.pick_mode("pv")
-    assert page.mode_key == "pv" and "已實機驗收" in page.mode_badge.cget("text")
+    assert page.mode_key == "pv" and "已在 PJI106 測試" in page.mode_badge.cget("text")
     page.pick_mode("pp")
     _enable(cia)
     page.pick_mode("hm")  # refused while enabled
@@ -1336,7 +1336,7 @@ def test_cia402_angle_and_target_show_the_offset_from_the_center(cia):
     )
     assert page.readout["deg"].cget("text") == "—"  # no center before Enable
     _enable(cia)  # center = 12345
-    offset = T("相對中心 {x} inc ≈ {y}°（估算，未驗證）", x="+500", y=f"{estimated_output_deg(500):+.2f}")
+    offset = T("相對中心 {x} inc ≈ {y}°（估算值，僅供參考）", x="+500", y=f"{estimated_output_deg(500):+.2f}")
     drive.od[(0x6064, 0)] = 12845
     _until(app, lambda: page.readout["deg"].cget("text") == offset)
     assert page.target_deg.cget("text") == offset
@@ -2678,10 +2678,10 @@ def test_cia402_window_shows_only_the_limits_of_the_mode_and_keeps_the_notes_in_
     first = page._info
     notes = first.text.get("1.0", "end")
     assert "6060h = -1" in first.title() and "Basic Joint Control" in notes and "07-21" in notes
-    assert "60F2h" not in notes and first.text.cget("wrap") == "word" and first.resizable() == (True, True)
+    assert "絕對位置" not in notes and first.text.cget("wrap") == "word" and first.resizable() == (True, True)
     page.pick_mode("pp")
     page.do_info()
-    assert not first.winfo_exists() and "60F2h" in page._info.text.get("1.0", "end")
+    assert not first.winfo_exists() and "絕對位置" in page._info.text.get("1.0", "end")
     page._info.destroy()
 
 

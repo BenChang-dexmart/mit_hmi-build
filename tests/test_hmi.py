@@ -638,14 +638,14 @@ def test_settings_file_of_the_wrong_shape_is_ignored(tmp_path, monkeypatch):
                 "sdo_timeout": 1e9,
                 "bitrate": "fast",
                 "channel": ["x"],
-                "model": "PJI78",  # saved by the old connection dialog: not a choice, ignored
+                "model": "PJI78",  # saved by the old connection dialog or 進階設定: ignored
                 "drive_model": "PJI57",
             }
         },
         {},
     )
     assert merged["nodes"] == "7" and merged["sdo_timeout"] == 1.0 and merged["bitrate"] == 1_000_000
-    assert merged["channel"] == "can0" and merged["model"] == "PJI57"
+    assert merged["channel"] == "can0" and merged["model"] == defaults["model"]
     set_lang(["en"])
     assert lang() == "zh_TW"
     set_lang("en")
@@ -712,7 +712,7 @@ def test_command_line_refuses_bad_connection_values(argv, monkeypatch):
 def test_settings_dialogs_refuse_a_bad_sdo_timeout(app, monkeypatch, value):
     from types import SimpleNamespace
 
-    from dexmart_hmi.app import AdvancedDialog, ConnectDialog
+    from dexmart_hmi.app import ConnectDialog, TimingDialog
 
     class Var:  # not tk.StringVar: its __del__ on a non-Tk thread warns in later tests
         def __init__(self, value):
@@ -727,7 +727,7 @@ def test_settings_dialogs_refuse_a_bad_sdo_timeout(app, monkeypatch, value):
     errors = []
     monkeypatch.setattr("tkinter.messagebox.showerror", lambda *a, **k: errors.append(a))
     before = app.settings["sdo_timeout"]
-    AdvancedDialog._ok(SimpleNamespace(app=app, sdo=Var(value), destroy=lambda: None))
+    TimingDialog._ok(SimpleNamespace(app=app, sdo=Var(value), destroy=lambda: None))
     assert app.settings["sdo_timeout"] == before and errors
     s = {**app.settings, "sdo_timeout": value}
     dialog = SimpleNamespace(vars={k: Var(str(v)) for k, v in s.items()}, result=None)
@@ -1399,7 +1399,7 @@ def test_unknown_device_name_controls_with_the_settings_model_and_warns(app, mon
     _connect(app)
     m = app.motor
     assert m.control_allowed and m.model.name == "PJI106" and app.model_source[6] == "dialog"
-    assert "型號取自進階設定" in app.conn_text.cget("text")
+    assert "型號由 --model 指定" in app.conn_text.cget("text")
     asked = []
     monkeypatch.setattr(app_mod.messagebox, "askyesno", lambda title, text, **k: asked.append(text) or False)
     assert app.confirm("Enable", "go?", m) is False
@@ -2990,22 +2990,28 @@ def test_access_level_0_hides_engineer_parameters_until_the_password(app, monkey
     params.edit("01-01")  # no keypad: a box says where the password goes
     calcs = [w for w in app.winfo_children() if type(w).__name__ == "CalcDialog"]
     assert "存取等級 3" in warned[-1] and not calcs
+    asked, close = [], [False]
+    monkeypatch.setattr(
+        "tkinter.messagebox.askyesno", lambda title, text, **k: asked.append(text) or close[0]
+    )
     dialog = AdvancedDialog(app, app)
-    assert str(dialog.model_box.cget("state")) == "disabled" and dialog.tools[0].instate(["disabled"])
+    assert len(dialog.tools) == 5 and dialog.model_box.get() == "Auto" and dialog.version_box.get() == "V0100"
     dialog.password.set("224")
-    dialog._unlock()
-    assert app.access_level == 0 and "密碼不正確" in warned[-1]
+    dialog._unlock()  # as A_HMI: a wrong password is level 0, and the box asks whether to close
+    assert app.access_level == 0 and "存取等級已設為 0" in asked[-1] and dialog.winfo_exists()
     dialog.password.set("225")
     dialog._unlock()
     assert app.access_level == 3 and dialog.level_text.cget("text") == "3" and "存取等級 3" in app.title()
-    assert str(dialog.model_box.cget("state")) == "readonly" and dialog.tools[0].instate(["!disabled"])
     assert params.tree.set("01-01", "name") == app.motor.catalog["01-01"].name
     assert (
         str(params.tree.set("01-11", "ram")) == "6"
     )  # the values are still there after the rows were rebuilt
     dialog._unlock()  # an empty password locks again
     assert app.access_level == 0 and app.title() == "Dexmart HMI" and params.tree.set("01-01", "name") == "-"
-    dialog.destroy()
+    close[0] = True
+    dialog.password.set("225")
+    dialog._unlock()  # answering yes closes 進階設定
+    assert app.access_level == 3 and not dialog.winfo_exists()
 
 
 def test_access_level_0_leaves_engineer_parameters_out_of_a_file_write(multi, monkeypatch):
@@ -3074,10 +3080,10 @@ def test_drive_model_auto_names_registered_drives_and_refuses_control_of_the_res
     assert app.model_source[7] == "none" and not unknown.control_allowed and unknown.model.peak_torque_nm == 0
     app.select_axis(7)
     _pump(app, 0.5)
-    assert "型號未辨識" in app.conn_text.cget("text") and "進階設定" in app.conn_text.cget("text")
+    assert "馬達型號未辨識：不可控制" in app.conn_text.cget("text")
     app.save()
     saved = json.loads(theme._settings_path().read_text(encoding="utf-8"))["connection"]
-    assert saved["drive_model"] == "Auto" and "model" not in saved
+    assert "drive_model" not in saved and "model" not in saved  # the motor model is never saved
 
 
 def test_connection_dialog_has_no_model_field(app):
@@ -3086,3 +3092,86 @@ def test_connection_dialog_has_no_model_field(app):
     dialog = ConnectDialog(app, app.settings)
     dialog._ok()
     assert dialog.result and "model" not in dialog.result
+
+
+def test_advanced_drive_model_is_the_driverlist_file_and_goes_to_the_current_axis(app, monkeypatch):
+    from dexmart_hmi.app import AdvancedDialog
+
+    warned = []
+    monkeypatch.setattr("tkinter.messagebox.showwarning", lambda title, text, **k: warned.append(text))
+    _connect(app)
+    m, params = app.motor, app.pages["params"]
+    _until(app, lambda: params.values.get("ram", {}).get("01-11") == 6, 10.0)
+    dialog = AdvancedDialog(app, app)
+    assert "OMS2MD1" in dialog.model_box.cget("values") and "PJI106" not in dialog.model_box.cget("values")
+    dialog.model_box.set("OMS1MD1")
+    dialog._model_picked()  # level 0: refused, the boxes show Auto again
+    _pump(app, 0.3)
+    assert "存取等級 3" in warned[-1] and m.forced_file is None and dialog.model_box.get() == "Auto"
+    app.access_level = 3
+    monkeypatch.setattr(app.netio.page, "motion_on", lambda: True)
+    dialog.model_box.set("OMS1MD1")
+    dialog._model_picked()  # a Net IO run input is on: its stop write would be refused under another file
+    _pump(app, 0.3)
+    assert "全部取消" in warned[-1] and m.forced_file is None and dialog.model_box.get() == "Auto"
+    monkeypatch.setattr(app.netio.page, "motion_on", lambda: False)
+    dialog.model_box.set("OMS1MD1")
+    dialog._model_picked()  # A_HMI's notice, then its first version
+    _until(app, lambda: m.forced_file == ("OMS1", "MD1", 100))
+    _until(app, lambda: len(dialog.version_box.cget("values")) == 3)  # the boxes follow once it is applied
+    assert "強制使用不同的說明顯示檔有風險" in warned[-1] and dialog.version_box.get() == "V0100"
+    assert list(dialog.version_box.cget("values")) == ["V0100", "V0101", "V0102"]
+    assert "指定參數檔 OMS1MD1 V0100" in app.conn_text.cget("text") and not m.control_allowed
+    dialog.version_box.set("V0102")
+    dialog._version_picked()
+    _until(app, lambda: m.forced_file == ("OMS1", "MD1", 102))
+    _until(app, lambda: params.motor is m and params.tree.exists("01-11"))
+    reopened = AdvancedDialog(app, app)  # the dialog shows what the axis uses
+    assert (reopened.model_box.get(), reopened.version_box.get()) == ("OMS1MD1", "V0102")
+    reopened.destroy()
+    app.open_copy()  # calibration ids and levels would come from the wrong file: no batch write
+    assert "驅動器型號不是 Auto" in warned[-1]
+    assert not [w for w in app.winfo_children() if type(w).__name__ == "CopyDialog"]
+    assert app.refuse_forced_file("x", [m])  # FileWindow.write_all asks the same
+    monkeypatch.setattr(app.netio.page, "motion_on", lambda: True)  # Auto is never held back by Net IO
+    app.access_level = 0
+    dialog.model_box.set("Auto")
+    dialog._model_picked()  # back to the firmware's own file needs no level
+    _until(app, lambda: m.forced_file is None and m.control_allowed)
+    _until(app, lambda: (dialog.model_box.get(), dialog.version_box.get()) == ("Auto", "V0100"))
+    dialog.destroy()
+
+
+def test_advanced_drive_model_shows_the_file_in_the_offline_view(app):
+    from dexmart_hmi.app import AdvancedDialog
+
+    app.access_level = 3
+    params = app.pages["params"]
+    dialog = AdvancedDialog(app, app)
+    assert (dialog.model_box.get(), dialog.version_box.get()) == ("Auto", "V0000")
+    dialog._use(("OMJ1", "MD1", 101))
+    assert params.offline_box.get().startswith("OMJ1MD1 V0101") and dialog.version_box.get() == "V0101"
+    dialog.destroy()
+
+
+def test_advanced_tools_need_level_3_and_send_the_reset_commands(app, monkeypatch):
+    from dexmart_hmi.app import AdvancedDialog
+
+    warned, asked = [], []
+    monkeypatch.setattr("tkinter.messagebox.showwarning", lambda title, text, **k: warned.append(text))
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda title, text, **k: asked.append(text) or True)
+    _connect(app)
+    drive = _drive(app)
+    dialog = AdvancedDialog(app, app)
+    for button in dialog.tools:
+        button.invoke()
+    _pump(app, 0.5)
+    assert len(warned) == 5 and all("存取等級 3" in w for w in warned) and not drive.maintenance and not asked
+    app.access_level = 3
+    for button in dialog.tools:
+        button.invoke()
+        _pump(app, 0.3)
+    _until(app, lambda: len(drive.maintenance) == 5)
+    assert drive.maintenance == [0x0020, 0x0021, 0x0022, 0x0025, 0x0026]
+    assert len(asked) == 5 and all(a.startswith("Node 6") for a in asked)
+    dialog.destroy()

@@ -7,6 +7,7 @@ from importlib.resources import files
 import pytest
 
 from dexmart import mit
+from dexmart.driverlist import scan_files
 from dexmart.errors import (
     ConfigError,
     MotorFaultError,
@@ -864,3 +865,49 @@ def test_write_many_stop_leaves_the_remaining_rows_not_run(bench):
 
     results = motor.write_many({"01-04": 4000, "01-05": 1}, "ram", stop=stop)
     assert [r.status for r in results] == ["written", "not_run"] and drive.ram[(1, 4)] == 4000
+
+
+def test_a_driver_file_chosen_by_hand_gives_its_parameters_and_refuses_control(bench):
+    motor, *_ = bench
+    assert motor.driver.fw == "MD1" and not motor.driver_mismatch
+    motor.prepare()
+    motor.use_driver_file(("OMS2", "MD1", 100))  # the file of this firmware: nothing is refused
+    assert not motor.driver_mismatch
+    motor.prepare()
+    other = next(k for k in sorted(scan_files().files) if k != ("OMS2", "MD1", 100))
+    motor.use_driver_file(other)
+    assert (motor.driver.model, motor.driver.fw, motor.driver.version) == other
+    assert motor.driver_mismatch and not motor.control_allowed
+    with pytest.raises(SafetyError, match="chosen by hand"):
+        motor.prepare()
+    motor.reload_driver_texts()  # a language change keeps the chosen file
+    assert (motor.driver.model, motor.driver.fw, motor.driver.version) == other
+    with pytest.raises(ConfigError, match="no DRIVERLIST file"):
+        motor.use_driver_file(("NONE", "X", 1))
+    assert motor.driver_mismatch  # a refused choice changes nothing
+    motor.use_driver_file(None)
+    assert motor.driver.fw == "MD1" and not motor.driver_mismatch
+    motor.prepare()
+
+
+def test_reset_commands_need_confirm_and_send_the_a_hmi_codes(bench):
+    motor, drive, *_ = bench
+    motor.prepare()
+    for call in (motor.reset_parameters, motor.reset_io_functions, motor.clear_warning_history):
+        with pytest.raises(SafetyError, match="confirm=True"):
+            call()
+    assert drive.maintenance == []
+    motor.reset_parameters(confirm=True)
+    with pytest.raises(SafetyError):  # parameters may have changed: prepare() again
+        motor.send_mit(0.0, 0.0, 0.0, 0.0, 0.0)
+    with pytest.raises(SafetyError, match="01-11"):  # the mode may have changed: Configure or a reset first
+        motor.prepare()
+    motor.reset_io_functions(confirm=True)
+    motor.clear_warning_history(confirm=True)
+    motor.configure(confirm=True)
+    motor.prepare()
+    assert drive.maintenance == [0x0020, 0x0021, 0x0025, 0x0027]
+    drive.inject = "sdo_abort"
+    with pytest.raises(SdoAbortError):
+        motor.reset_parameters(confirm=True)
+    motor.prepare()  # the drive refused the command: nothing is pending

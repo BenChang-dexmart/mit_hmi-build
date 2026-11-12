@@ -14,7 +14,7 @@ from . import monitor as _monitor
 from . import nmt as _nmt
 from . import pdo as _pdo
 from .catalog import Entry, build_catalog
-from .driverlist import DriverFile, driver_file_for
+from .driverlist import DriverFile, driver_file_for, firmware_matches, load_driver_file
 from .errors import (
     BusyError,
     ConfigError,
@@ -44,6 +44,9 @@ _JOINT_GAIN_OBJECTS = frozenset((index, sub) for index in (0x3007, 0x3043) for s
 MAINTENANCE_INDEX = 0x300A  # CANopen v8 §14.3, write-only, sub 00h
 UNKNOWN = "UNKNOWN"  # identity string the drive did not give (SDO abort or protocol error); Motor.identity
 ALARM_RESET, CLEAR_ALARM_HISTORY, CLEAR_COM_ERROR_HISTORY, CONFIGURE = 0x0000, 0x0022, 0x0026, 0x0027
+# A_HMI (UART) command codes 32, 33 and 37. CANopen v8 §14.3 lists only the four above, whose values equal
+# the A_HMI codes 0, 34, 38 and 39; that these three work on 300Ah is inferred from that, UNKNOWN on hardware.
+PARAMETER_RESET, IO_FUNCTION_RESET, CLEAR_WARNING_HISTORY = 0x0020, 0x0021, 0x0025
 NET_IO_X, NET_IO_Y = 0x3014, 0x301E  # VAR objects, sub 00h
 # controlword, targets, offsets (§17)
 _CIA402_COMMANDS = frozenset({0x6040, 0x60FF, 0x6071, 0x607A, 0x60B0, 0x60B1, 0x60B2})
@@ -159,6 +162,7 @@ class Motor:
         self.driver_error = ""  # why the DRIVERLIST lookup failed (duplicate or broken file), else ""
         self.identity_errors: dict[str, str] = {}  # "1008h" etc. -> reason, for each string read as UNKNOWN
         self._driver = _UNSET  # DriverFile | None once the identity is known
+        self.forced_file: tuple[str, str, int] | None = None  # use_driver_file(): chosen by hand
         self._catalog: dict[str, Entry] | None = None
         self._limits: mit.MitLimits | None = None
         self._write_blocked = False
@@ -235,6 +239,12 @@ class Motor:
                 f"node {self.node}: model {self.model.name} has no peak torque; control is refused"
             )
         ident = self.identity
+        if self.driver_mismatch:
+            model, fw, version = self.forced_file
+            raise SafetyError(
+                f"node {self.node}: DRIVERLIST file {model}{fw} V{version:04d} was chosen by hand and is not the "
+                f"file of firmware {ident.firmware_version!r}; control is refused"
+            )
         named = model_for_device(ident.device_name)
         if named is not None and self.model.device_names and ident.device_name not in self.model.device_names:
             raise SafetyError(
@@ -284,15 +294,18 @@ class Motor:
         """DRIVERLIST file for this drive's exact firmware, or None (then only read_raw is available). Nothing
         is searched while the firmware string is UNKNOWN. A duplicate or broken file gives None and driver_error."""
         if self._driver is _UNSET:
-            firmware = self.identity.firmware_version
-            try:
-                driver = None if firmware == UNKNOWN else driver_file_for(firmware)
-            except ConfigError as exc:  # duplicate or broken DRIVERLIST file: no file, writes stay refused
-                self.driver_error = str(exc)
-                driver = None
-            self._catalog = build_catalog(driver, self._params) if driver else None
-            self._driver = driver
+            self._match_driver()
         return self._driver
+
+    def _match_driver(self) -> None:
+        firmware = self.identity.firmware_version
+        try:
+            driver = None if firmware == UNKNOWN else driver_file_for(firmware)
+        except ConfigError as exc:  # duplicate or broken DRIVERLIST file: no file, writes stay refused
+            self.driver_error = str(exc)
+            driver = None
+        self._catalog = build_catalog(driver, self._params) if driver else None  # before _driver: readers
+        self._driver = driver  # on other threads take the catalog once the driver is set
 
     def reload_driver_texts(self) -> None:
         """Load the DRIVERLIST file again after driverlist.set_language(). Only names and descriptions change:
@@ -300,12 +313,47 @@ class Motor:
         if self._driver is _UNSET or self._driver is None:
             return
         try:
-            driver = driver_file_for(self.identity.firmware_version)
+            if self.forced_file is not None:
+                driver = load_driver_file(*self.forced_file)
+            else:
+                driver = driver_file_for(self.identity.firmware_version)
         except ConfigError:
             return  # keep the file already in use
         if driver is not None:
             self._catalog = build_catalog(driver, self._params)
             self._driver = driver
+
+    def use_driver_file(self, key: tuple[str, str, int] | None) -> None:
+        """Use the DRIVERLIST file (model, fw, version) instead of the one the firmware names, as the A_HMI
+        driver model box does; None goes back to the firmware match. Names, ranges, monitor and diagnosis
+        addresses then come from that file. While the file is not the one of this firmware, control is refused
+        (_require_control); parameter writes stay allowed, checked against that file's ranges and read back.
+        prepare() is cleared. A missing or broken file raises ConfigError and changes nothing. Call it while
+        nothing controls the motor: with a file of another firmware, write_net_io() is refused too, also the
+        write that clears a run input."""
+        with self._op_lock:
+            driver = None
+            if key is not None:
+                driver = load_driver_file(*key)
+                if driver is None:
+                    model, fw, version = key
+                    raise ConfigError(f"no DRIVERLIST file {model}{fw} V{version:04d}")
+            with self._cond:
+                self._limits = None
+            self._invalidate_modes()
+            self.forced_file = key
+            self.driver_error = ""
+            if key is None:
+                self._match_driver()
+            else:
+                self._catalog = build_catalog(driver, self._params)
+                self._driver = driver
+
+    @property
+    def driver_mismatch(self) -> bool:
+        """True while a file chosen with use_driver_file() is not the file of this drive's firmware."""
+        key = self.forced_file
+        return key is not None and not firmware_matches(self.identity.firmware_version, *key)
 
     @property
     def catalog(self) -> dict[str, Entry] | None:
@@ -507,6 +555,45 @@ class Motor:
         if not confirm:
             raise SafetyError("clear_com_error_history needs confirm=True")
         self._maintenance(CLEAR_COM_ERROR_HISTORY)
+
+    def _reset_command(self, code: int, what: str, confirm: bool, *, mode: bool = False) -> None:
+        """mode: RAM 01-11 may change and whether it applies at once is UNKNOWN, so prepare() refuses until
+        configure(), an NMT reset node or a boot-up, as after a RAM 01-11 write. An aborted command does not."""
+        if not confirm:
+            raise SafetyError(f"{what} needs confirm=True")
+        with self._op_lock:
+            self._check_writable()
+            with self._cond:
+                self._limits = None  # parameters may change: prepare() again
+                was_pending = self._mode_pending
+            self._invalidate_modes()
+            if mode:
+                self._set_mode_pending()
+            try:
+                self._download(MAINTENANCE_INDEX, 0, code, f"maintenance command {code:04X}h")
+            except SdoAbortError:
+                if mode and not was_pending:
+                    with self._cond:
+                        self._mode_pending = False  # the drive refused the command: nothing changed
+                raise
+            if mode:  # again: a boot-up seen during the download must not clear it
+                self._set_mode_pending()
+
+    def reset_parameters(self, *, confirm: bool = False) -> None:
+        """A_HMI command 32 (parameter reset) as 300Ah = 0020h. Not in CANopen v8 §14.3: whether the drive
+        accepts it on CAN, which parameters it resets (calibration, node id) and when they take effect are
+        UNKNOWN. prepare() is cleared and refused until configure() or a reset (01-11 may have changed)."""
+        self._reset_command(PARAMETER_RESET, "reset_parameters", confirm, mode=True)
+
+    def reset_io_functions(self, *, confirm: bool = False) -> None:
+        """A_HMI command 33 (IO function reset) as 300Ah = 0021h. Not in CANopen v8 §14.3: UNKNOWN on CAN."""
+        self._reset_command(IO_FUNCTION_RESET, "reset_io_functions", confirm)
+
+    def clear_warning_history(self, *, confirm: bool = False) -> None:
+        """A_HMI command 37 (warning history reset) as 300Ah = 0025h. Not in CANopen v8 §14.3: UNKNOWN on CAN."""
+        if not confirm:
+            raise SafetyError("clear_warning_history needs confirm=True")
+        self._maintenance(CLEAR_WARNING_HISTORY)
 
     def read_net_io(self) -> tuple[int, int]:
         """(X input word 3014h, Y output word 301Eh)."""

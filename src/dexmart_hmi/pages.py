@@ -347,13 +347,11 @@ class CalcDialog(tk.Toplevel):
 # --------------------------------------------------------------------------- 參數 (A_HMI §3)
 def pick_model(motor, ident) -> str:
     """Switch the motor to the model whose device_names lists 1008h; returns "device_name", "dialog" (the model
-    chosen in 進階設定 stays) or "none"."""
+    given with --model stays) or "none"."""
     from dexmart.models import model_for_device
 
     spec = model_for_device(ident.device_name)
-    if (
-        spec is None
-    ):  # "none": 驅動器型號 is Auto, the motor keeps app.unknown_model() and cannot be controlled
+    if spec is None:  # "none": no --model, the motor keeps app.unknown_model() and cannot be controlled
         return "dialog" if motor.model.peak_torque_nm else "none"
     motor.model = spec
     return "device_name"
@@ -445,6 +443,14 @@ class ParamsPage(Page):
             self.app.settings["offline_file"] = label
         if self.motor is None:
             self._fill()
+
+    def show_offline_file(self, key: tuple[str, str, int]):
+        """Offline view: show the file (model, fw, version), as picked in 進階設定 → 驅動器型號."""
+        for label, fs in self._offline_files.items():
+            if (fs.model, fs.fw, fs.version) == key:
+                self.offline_box.set(label)
+                self._offline_picked()
+                return
 
     def _offline_mismatch_note(self, motor):
         """Connecting from the offline view: say so when the drive uses another parameter file than the one shown."""
@@ -811,7 +817,7 @@ class FileWindow(tk.Toplevel):
         from .copy_params import backup_dir, offset_ids
 
         title = T("將參數檔寫入驅動器")
-        if self.app.refuse_while_controlled(title, m):
+        if self.app.refuse_while_controlled(title, m) or self.app.refuse_forced_file(title, [m]):
             return
         snapshot = self.columns["eep"]
         values = snapshot.writable_values()

@@ -599,11 +599,6 @@ TABLE: dict[str, tuple[str, str]] = {
     ),
     "內建": ("内置", "bundled"),
     "外部": ("外部", "external"),
-    "注意：型號未自動辨識（device name：{d}）。力矩上限依進階設定的 {m}（峰值力矩 {t} Nm）；型號不對請按「否」。": (
-        "注意：型号未自动识别（device name：{d}）。力矩上限按高级设置的 {m}（峰值力矩 {t} Nm）；型号不对请按「否」。",
-        "Warning: the model was not identified (device name: {d}). The torque limit follows {m} from Advanced settings (peak torque {t} Nm); press No if that is not this motor.",
-    ),
-    "（型號取自進階設定）": ("（型号取自高级设置）", "(model from Advanced settings)"),
     "此列由 03／04 組參數決定，請到參數分頁修改 03-xx／04-xx。": (
         "此行由 03／04 组参数决定，请到参数页修改 03-xx／04-xx。",
         "This row is set by the 03/04 parameter groups; edit 03-xx/04-xx on the Parameters tab.",
@@ -984,18 +979,56 @@ TABLE: dict[str, tuple[str, str]] = {
         "Access level 3 is needed: enter the password in Advanced → Advanced settings.",
     ),
     "此參數需要存取等級 3。": ("此参数需要存取等级 3。", "This parameter needs access level 3."),
-    "密碼不正確，存取等級為 0。": ("密码不正确，存取等级为 0。", "Wrong password: the access level is 0."),
-    "驅動器型號已變更，下次連線生效": (
-        "驱动器型号已变更，下次连接生效",
-        "Drive model changed: it applies at the next connection",
-    ),
     "工程級參數 {k} 個不會寫入（需要存取等級 3）。": (
         "工程级参数 {k} 个不会写入（需要存取等级 3）。",
         "{k} engineer-level parameters are not written (access level 3 is needed).",
     ),
-    "（型號未辨識：不可控制，請到進階設定指定驅動器型號）": (
-        "（型号未识别：不可控制，请到高级设置指定驱动器型号）",
-        "(model not identified: no control; choose the drive model in Advanced settings)",
-    ),
     "（型號未辨識）": ("（型号未识别）", "(model not identified)"),
+    "（型號由 --model 指定）": ("（型号由 --model 指定）", "(model given with --model)"),
+    "注意：型號未自動辨識（device name：{d}）。力矩上限依啟動時指定的 {m}（峰值力矩 {t} Nm）；型號不對請按「否」。": (
+        "注意：型号未自动识别（device name：{d}）。力矩上限依启动时指定的 {m}（峰值力矩 {t} Nm）；型号不对请按「否」。",
+        "Note: the model was not identified (device name: {d}). The torque limit follows {m}, given at start-up (peak torque {t} Nm); press No if the model is wrong.",
+    ),
+    "（指定參數檔 {f}）": ("（指定参数档 {f}）", "(parameter file {f} chosen by hand)"),
+    "（馬達型號未辨識：不可控制）": (
+        "（电机型号未识别：不可控制）",
+        "(motor model not identified: no control)",
+    ),
+    "強制使用不同的說明顯示檔有風險\n請謹慎使用": (
+        "强制使用不同的说明显示文件有风险\n请谨慎使用",
+        "Please Be Careful\nUsing Different Models Are At Risk",
+    ),
+    "存取等級已設為 {n}，是否關閉進階設定？": (
+        "存取等级已设为 {n}，是否关闭高级设置？",
+        "The access level is now {n}. Close Advanced settings?",
+    ),
+    "參數\n回復預設": ("参数\n回复默认", "Parameter\nReset"),
+    "IO功能\n回復預設": ("IO功能\n回复默认", "IO\nReset"),
+    "清除\n異常紀錄": ("清除\n报警纪录", "Error Code\nReset"),
+    "清除\n警告紀錄": ("清除\n警告纪录", "Warning\nReset"),
+    "清除\n通訊異常紀錄": ("清除\n通讯异常纪录", "COM Error\nReset"),
+    "參數回復預設": ("参数回复默认", "Parameter reset"),
+    "IO功能回復預設": ("IO功能回复默认", "IO function reset"),
+    "清除警告紀錄": ("清除警告纪录", "Clear warning history"),
+    "{what}：已送出": ("{what}：已发送", "{what}: sent"),
+    "把驅動器的參數回復成預設值？無法復原。\n這顆馬達自己的校正值與 Node ID 也可能被改回預設：請先用 檔案 → 參數另存為 備份。": (
+        "把驱动器的参数回复成默认值？无法恢复。\n这个电机自己的校正值与 Node ID 也可能被改回默认：请先用 文件 → 参数另存为 备份。",
+        "Reset the drive parameters to their defaults? This cannot be undone.\nThis motor's own calibration and its Node ID may also go back to the defaults: back the parameters up first.",
+    ),
+    "把驅動器的 IO 功能設定回復成預設值？無法復原。": (
+        "把驱动器的 IO 功能设置回复成默认值？无法恢复。",
+        "Reset the drive's IO function settings to their defaults? This cannot be undone.",
+    ),
+    "清除警告紀錄？無法復原。": (
+        "清除警告纪录？无法恢复。",
+        "Clear the warning history? This cannot be undone.",
+    ),
+    "Net IO 仍開著會讓馬達運轉的輸入：請先在 Net IO 視窗按「全部取消」再執行。": (
+        "Net IO 仍开着会让电机运转的输入：请先在 Net IO 窗口按「全部取消」再执行。",
+        "Net IO still holds an input that runs the motor: press Clear all in the Net IO window first.",
+    ),
+    "驅動器型號不是 Auto：請先到 進階 → 進階設定 選回 Auto 再執行。": (
+        "驱动器型号不是 Auto：请先到 高级 → 高级设置 选回 Auto 再执行。",
+        "The drive model is not Auto: set it back to Auto in Advanced → Advanced settings first.",
+    ),
 }

@@ -34,12 +34,14 @@ from .worker import (
 
 APP_VERSION = f"Dexmart HMI {__version__}"
 PASSWORD = "225"  # as A_HMI (MD.h): it keeps a user out of engineer settings by mistake, it is not a secret
-AUTO = "Auto"  # settings["model"]: the model comes from the 1008h device name only
+AUTO = "Auto"  # 驅動器型號: the DRIVERLIST file the firmware names; settings["model"]: the motor model
+# comes from the 1008h device name only (--model on the command line names it for an unlisted drive)
+_UNSET = object()
 
 
 def unknown_model():
     """The model of a drive whose device name no model lists while 驅動器型號 is Auto: no peak torque, so
-    Motor._require_control() refuses every control path until a model is chosen in 進階設定."""
+    Motor._require_control() refuses every control path (--model on the command line names a model)."""
     from dexmart.models import ModelSpec
 
     return ModelSpec(name=T("未辨識"), peak_torque_nm=0.0)
@@ -62,11 +64,19 @@ def status_text(status: str) -> tuple[str, str]:
     return table.get(status, (status, theme.DANGER))
 
 
-def model_names() -> list[str]:
-    from importlib.resources import files
+def driver_files() -> dict[str, dict[int, tuple[str, str, int]]]:
+    """{"OMS2MD1": {100: ("OMS2", "MD1", 100), 101: ...}}: every DRIVERLIST Model+FW with its versions, the
+    two lists of A_HMI's 驅動器型號. Empty when the folders cannot be read (the offline view says why)."""
+    from dexmart.driverlist import scan_files
 
-    data = json.loads(files("dexmart").joinpath("data/models.json").read_text(encoding="utf-8"))
-    return [m["name"] for m in data["models"]]
+    try:
+        keys = sorted(scan_files().files)
+    except Exception:
+        return {}
+    out: dict[str, dict[int, tuple[str, str, int]]] = {}
+    for model, fw, version in keys:
+        out.setdefault(model + fw, {})[version] = (model, fw, version)
+    return out
 
 
 def parse_nodes(text: str) -> list[int]:
@@ -359,10 +369,11 @@ class ConnectDialog(tk.Toplevel):
 
 
 class AdvancedDialog(tk.Toplevel):
-    """進階設定, after A_HMI's Settings form: 驅動器型號, 存取等級 with its password and 進階工具, plus this
-    program's SDO timeout and refresh intervals. The model and the tools need access level 3. A_HMI's other
-    tools (參數回復預設, IO功能回復預設, 清除警告紀錄) and its write of the level to the drive are Modbus
-    commands with no documented CANopen form, so they are not here."""
+    """進階設定, laid out as A_HMI's Settings form: 驅動器型號 (the DRIVERLIST Model+FW and its version, "Auto"
+    = the file the firmware names), 存取等級 with its password, and the five 進階工具. Unlike A_HMI, a model
+    other than Auto and the tools need access level 3 (the buttons look the same; the click is refused). The
+    choice goes to the current axis at once and a new connection starts on Auto, as in A_HMI. A_HMI also
+    writes the level to the drive (Modbus 100-123): no known CANopen form, not done."""
 
     def __init__(self, master, app):
         super().__init__(master)
@@ -370,31 +381,210 @@ class AdvancedDialog(tk.Toplevel):
         self.resizable(False, False)
         self.configure(background=theme.BG)
         self.app = app
+        self.files = driver_files()
         outer = ttk.Frame(self, padding=14)
         outer.pack()
         left = ttk.Frame(outer)
-        left.grid(row=0, column=0, sticky="n")
+        left.grid(row=0, column=0, sticky="ns")
 
-        box = ttk.LabelFrame(left, text=T("驅動器型號"), padding=10)
+        box = ttk.LabelFrame(left, text=T("驅動器型號"), padding=(12, 16))
         box.pack(fill="x")
-        self.model = tk.StringVar(value=app.settings.get("model", AUTO))
-        self.model_box = ttk.Combobox(box, values=[AUTO, *model_names()], textvariable=self.model, width=14)
-        self.model_box.pack(anchor="w")
+        self.model_box = ttk.Combobox(box, values=[AUTO, *self.files], state="readonly", width=12)
+        self.model_box.pack(side="left")
+        self.model_box.bind("<<ComboboxSelected>>", lambda _e: self._model_picked())
+        self.version_box = ttk.Combobox(box, state="readonly", width=7)
+        self.version_box.pack(side="left", padx=(10, 0))
+        self.version_box.bind("<<ComboboxSelected>>", lambda _e: self._version_picked())
 
-        box = ttk.LabelFrame(left, text=T("存取等級"), padding=10)
-        box.pack(fill="x", pady=(10, 0))
-        ttk.Label(box, text=T("存取等級"), width=10).grid(row=0, column=0, sticky="w", pady=3)
-        self.level_text = ttk.Label(box, font=("TkHeadingFont",))
-        self.level_text.grid(row=0, column=1, sticky="w")
-        ttk.Label(box, text=T("密碼"), width=10).grid(row=1, column=0, sticky="w", pady=3)
+        box = ttk.LabelFrame(left, text=T("存取等級"), padding=(12, 16))
+        box.pack(fill="both", expand=True, pady=(10, 0))
+        ttk.Label(box, text=T("存取等級"), width=10).grid(row=0, column=0, sticky="w", pady=(0, 14))
+        self.level_text = ttk.Label(box)
+        self.level_text.grid(row=0, column=1, sticky="w", pady=(0, 14))
+        ttk.Label(box, text=T("密碼") + ":", width=10).grid(row=1, column=0, sticky="w")
         self.password = tk.StringVar()
         entry = ttk.Entry(box, textvariable=self.password, show="*", width=10)
         entry.grid(row=1, column=1, sticky="w")
         entry.bind("<Return>", lambda _e: self._unlock())
-        ttk.Button(box, text="OK", command=self._unlock).grid(row=1, column=2, padx=(8, 0))
+        ttk.Button(box, text="Ok", width=4, command=self._unlock).grid(row=1, column=2, padx=(10, 0))
 
-        box = ttk.LabelFrame(left, text=T("連線與更新"), padding=10)
-        box.pack(fill="x", pady=(10, 0))
+        tools = ttk.LabelFrame(outer, text=T("進階工具"), padding=10)
+        tools.grid(row=0, column=1, sticky="n", padx=(12, 0))
+        monitor = app.pages["monitor"]
+        ttk.Style(self).configure("Tool.TButton", justify="center")  # two lines, centred as in A_HMI
+        self.tools = [
+            ttk.Button(tools, text=text, command=command, width=14, style="Tool.TButton")
+            for text, command in (
+                (T("參數\n回復預設"), self._reset_parameters),
+                (T("IO功能\n回復預設"), self._reset_io),
+                (T("清除\n異常紀錄"), lambda: monitor.clear_history("alarm")),
+                (T("清除\n警告紀錄"), self._clear_warnings),
+                (T("清除\n通訊異常紀錄"), lambda: monitor.clear_history("com")),
+            )
+        ]
+        for button in self.tools:
+            button.pack(fill="x", pady=4)
+        self._show()
+        theme.center(self, master)
+        theme.modal(self, master)
+
+    # ---------------------------------------------------------------- 驅動器型號
+    def _key(self):
+        """(model, fw, version) the boxes name, None for Auto."""
+        versions = self.files.get(self.model_box.get())
+        return versions[int(self.version_box.get()[1:])] if versions else None
+
+    def _show(self, key=_UNSET):
+        """Level, and the file in use: the one chosen by hand, else Auto with the version of the current axis."""
+        self.level_text.configure(text=str(self.app.access_level))
+        m = self.app.motor
+        if key is _UNSET:
+            key = m.forced_file if m is not None else None
+        if key is not None:
+            name, versions = key[0] + key[1], sorted(self.files.get(key[0] + key[1], {key[2]: key}))
+            version = key[2]
+        else:
+            driver = m.driver if m is not None else None
+            name, version = AUTO, driver.version if driver else 0
+            versions = [version]
+        self.model_box.set(name)
+        self.version_box.configure(values=[f"V{v:04d}" for v in versions])
+        self.version_box.set(f"V{version:04d}")
+        self._shown = key
+
+    def _model_picked(self):
+        name = self.model_box.get()
+        if name == AUTO:
+            self._use(None)
+            return
+        versions = self.files[name]
+        if self._shown is not None and self._shown[0] + self._shown[1] == name:
+            return
+        if self._allowed():  # A_HMI's notice, then its first version
+            messagebox.showwarning(
+                T("驅動器型號"), T("強制使用不同的說明顯示檔有風險\n請謹慎使用"), parent=self
+            )
+            self._use(versions[min(versions)])
+        else:
+            self._show()
+
+    def _version_picked(self):
+        key = self._key()
+        if key is None or key == self._shown:
+            return
+        if self._allowed():
+            self._use(key)
+        else:
+            self._show()
+
+    def _allowed(self) -> bool:
+        app = self.app
+        return app.require_level(T("驅動器型號")) and not (
+            app.motor is not None and self._busy(T("驅動器型號"), app.motor)
+        )
+
+    def _busy(self, title: str, m) -> bool:
+        """True, with a box, while a control window or a Net IO run input holds motor m: with a file of
+        another firmware the Net IO write that clears the input would be refused too."""
+        if self.app.refuse_while_controlled(title, m):
+            return True
+        if self.app.netio.page.motion_on():
+            messagebox.showwarning(
+                title,
+                T("Net IO 仍開著會讓馬達運轉的輸入：請先在 Net IO 視窗按「全部取消」再執行。"),
+                parent=self,
+            )
+            return True
+        return False
+
+    def _use(self, key):
+        app, m = self.app, self.app.motor
+        if key == self._shown:
+            return
+        if m is None:  # not connected: the offline parameter view shows the file
+            if key is not None:
+                app.pages["params"].show_offline_file(key)
+            self._show(key)
+            return
+        # going back to Auto needs no level, and Net IO does not block it: Auto gives its stop write back
+        if app.refuse_while_controlled(T("驅動器型號"), m) if key is None else self._busy(T("驅動器型號"), m):
+            self._show()
+            return
+
+        def done(_result):
+            app.driver_file_changed(m)
+            if self.winfo_exists():
+                self._show()
+
+        def failed(_exc):
+            if self.winfo_exists():
+                self._show()
+
+        app.run(lambda: m.use_driver_file(key), done, T("驅動器型號"), on_error=failed)
+
+    # ---------------------------------------------------------------- 存取等級
+    def _unlock(self):
+        """As A_HMI: the password gives level 3, anything else level 0; then it asks whether to close."""
+        typed = self.password.get()
+        self.password.set("")
+        level = 3 if typed == PASSWORD else 0
+        self.app.set_access_level(level)
+        self._show()
+        if messagebox.askyesno(
+            T("存取等級"), T("存取等級已設為 {n}，是否關閉進階設定？", n=level), parent=self
+        ):
+            self.destroy()
+
+    # ---------------------------------------------------------------- 進階工具
+    def _tool(self, title: str, text: str, call):
+        """One 進階工具 command on the current axis: level 3, not while a window controls it, a confirm."""
+        app = self.app
+        if not app.require_level(title):
+            return
+        m = app.require_motor()
+        if m and not self._busy(title, m) and app.confirm(title, text):
+
+            def done(_result):
+                app.note(T("{what}：已送出", what=title), theme.OK)
+                app.pages["params"].read_all()
+
+            app.run(lambda: call(m), done, title)
+
+    def _reset_parameters(self):
+        self._tool(
+            T("參數回復預設"),
+            T(
+                "把驅動器的參數回復成預設值？無法復原。\n這顆馬達自己的校正值與 Node ID 也可能被改回預設：請先用 檔案 → 參數另存為 備份。"
+            ),
+            lambda m: m.reset_parameters(confirm=True),
+        )
+
+    def _reset_io(self):
+        self._tool(
+            T("IO功能回復預設"),
+            T("把驅動器的 IO 功能設定回復成預設值？無法復原。"),
+            lambda m: m.reset_io_functions(confirm=True),
+        )
+
+    def _clear_warnings(self):
+        self._tool(
+            T("清除警告紀錄"),
+            T("清除警告紀錄？無法復原。"),
+            lambda m: m.clear_warning_history(confirm=True),
+        )
+
+
+class TimingDialog(tk.Toplevel):
+    """進階 → 連線與更新: SDO timeout and the two refresh intervals (A_HMI's 進階設定 has no such rows)."""
+
+    def __init__(self, master, app):
+        super().__init__(master)
+        self.title(T("連線與更新"))
+        self.resizable(False, False)
+        self.configure(background=theme.BG)
+        self.app = app
+        box = ttk.Frame(self, padding=14)
+        box.pack()
         self.sdo = tk.StringVar(value=str(app.settings["sdo_timeout"]))
         params, monitor = app.pages["params"], app.pages["monitor"]
         rows = [
@@ -411,48 +601,18 @@ class AdvancedDialog(tk.Toplevel):
         for r, (label, widget) in enumerate(rows):
             ttk.Label(box, text=label).grid(row=r, column=0, sticky="w", pady=4)
             widget.grid(row=r, column=1, sticky="w", padx=8)
-
-        tools = ttk.LabelFrame(outer, text=T("進階工具"), padding=10)
-        tools.grid(row=0, column=1, sticky="n", padx=(12, 0))
-        self.tools = [
-            ttk.Button(tools, text=T("清除異常紀錄"), command=lambda: monitor.clear_history("alarm")),
-            ttk.Button(tools, text=T("清除通訊異常紀錄"), command=lambda: monitor.clear_history("com")),
-        ]
-        for button in self.tools:
-            button.pack(fill="x", pady=4, ipady=4)
-        ttk.Button(outer, text="OK", style="Accent.TButton", command=self._ok).grid(
-            row=1, column=1, sticky="e", pady=(12, 0)
+        ttk.Button(box, text="OK", style="Accent.TButton", command=self._ok).grid(
+            row=len(rows), column=1, sticky="e", pady=(12, 0)
         )
-        self._show_level()
         theme.center(self, master)
         theme.modal(self, master)
-
-    def _show_level(self):
-        engineer = self.app.access_level >= 3
-        self.level_text.configure(text=str(self.app.access_level))
-        self.model_box.configure(state="readonly" if engineer else "disabled")
-        for button in self.tools:
-            button.state(["!disabled"] if engineer else ["disabled"])
-
-    def _unlock(self):
-        """As A_HMI: the password gives level 3, anything else level 0."""
-        typed = self.password.get()
-        self.password.set("")
-        self.app.set_access_level(3 if typed == PASSWORD else 0)
-        self._show_level()
-        if typed and typed != PASSWORD:
-            messagebox.showwarning(T("存取等級"), T("密碼不正確，存取等級為 0。"), parent=self)
 
     def _ok(self):
         try:
             self.app.settings["sdo_timeout"] = theme.sdo_timeout(self.sdo.get())
         except ValueError:
-            messagebox.showerror(T("進階設定"), T("SDO 逾時要是 0.05～10 秒"), parent=self)
+            messagebox.showerror(T("連線與更新"), T("SDO 逾時要是 0.05～10 秒"), parent=self)
             return
-        if self.app.access_level >= 3 and self.model.get() != self.app.settings.get("model", AUTO):
-            self.app.settings["model"] = self.model.get()
-            log.info("drive model", model=self.model.get())
-            self.app.note(T("驅動器型號已變更，下次連線生效"))
         self.app.save()
         self.destroy()
 
@@ -498,9 +658,8 @@ class App(tk.Tk):
             self.after(300, self.auto_connect)
 
     def save(self):
-        # "drive_model", not "model": a "model" saved before 2026-11-12 was the connection dialog's default
+        # the motor model is not saved: it comes from the device name, or from --model for this run
         connection = {k: v for k, v in self.settings.items() if k != "model"}
-        connection["drive_model"] = self.settings.get("model", AUTO)
         theme.save_settings({"lang": lang(), "connection": connection})
 
     # ------------------------------------------------------------------ access level (A_HMI 存取等級)
@@ -698,7 +857,13 @@ class App(tk.Tk):
                 ("Reset Drive（NMT Reset Node）", self.reset_node),
             ],
         )
-        cascade("進階", [("進階設定", lambda: AdvancedDialog(self, self))])
+        cascade(
+            "進階",
+            [
+                ("進階設定", lambda: AdvancedDialog(self, self)),
+                ("連線與更新", lambda: TimingDialog(self, self)),
+            ],
+        )
         lang_menu = tk.Menu(menu, tearoff=False)
         self.lang_var = tk.StringVar(value=lang())
         for code, label in LANGS.items():
@@ -841,8 +1006,18 @@ class App(tk.Tk):
 
         self.worker.submit(fn, ok, error, keep=keep)
 
+    def refuse_forced_file(self, title: str, motors) -> bool:
+        """True, with a box, when one of these motors uses a DRIVERLIST file chosen in 進階設定 that is not
+        its firmware's: the calibration ids and the engineer level a batch write goes by come from that file."""
+        if not any(m.driver_mismatch for m in motors):
+            return False
+        messagebox.showwarning(title, T("驅動器型號不是 Auto：請先到 進階 → 進階設定 選回 Auto 再執行。"))
+        return True
+
     def open_copy(self):
-        if self.require_motor() is None:
+        if self.require_motor() is None or self.refuse_forced_file(
+            T("參數複製到多顆馬達…"), [self.controller.motors[n] for n in sorted(self.online)]
+        ):
             return
         from .copy_params import CopyDialog
 
@@ -874,7 +1049,7 @@ class App(tk.Tk):
         source = self.model_source.get(m.node)
         if source == "device_name":
             return ""
-        return T("（型號未辨識）") if source == "none" else T("（型號取自進階設定）")
+        return T("（型號未辨識）") if source == "none" else T("（型號由 --model 指定）")
 
     def model_note(self, m) -> str:
         """ "" when 1008h named the model; else a warning that the tau cap follows the connection settings."""
@@ -884,7 +1059,7 @@ class App(tk.Tk):
             return ""
         return (
             T(
-                "注意：型號未自動辨識（device name：{d}）。力矩上限依進階設定的 {m}（峰值力矩 {t} Nm）；型號不對請按「否」。",
+                "注意：型號未自動辨識（device name：{d}）。力矩上限依啟動時指定的 {m}（峰值力矩 {t} Nm）；型號不對請按「否」。",
                 d=m.identity.device_name,
                 m=m.model.name,
                 t=m.model.peak_torque_nm,
@@ -1015,8 +1190,11 @@ class App(tk.Tk):
         ident = m.identity
         if m.driver is None:
             mark = "   " + T("（無參數檔：只能原始讀取）")
+        elif m.forced_file is not None:
+            model, fw, version = m.forced_file
+            mark = "   " + T("（指定參數檔 {f}）", f=f"{model}{fw} V{version:04d}")
         elif self.model_source.get(m.node) == "none":
-            mark = "   " + T("（型號未辨識：不可控制，請到進階設定指定驅動器型號）")
+            mark = "   " + T("（馬達型號未辨識：不可控制）")
         elif not m.control_allowed:
             mark = "   " + T("（可讀寫參數，不可控制）")
         else:
@@ -1072,6 +1250,18 @@ class App(tk.Tk):
         self._show_connection()
         for page in self._listeners:
             page.on_connected(self.motor)
+
+    def driver_file_changed(self, m):
+        """After Motor.use_driver_file(): every page reads its names, ranges and monitor items again."""
+        if m is not self.motor:
+            return
+        for page in self._listeners:
+            page.on_disconnected()
+        self._show_connection()
+        for page in self._listeners:
+            page.on_connected(m)
+        model, fw, version = m.forced_file or (AUTO, "", 0)
+        self.note(T("驅動器型號") + "　" + (f"{model}{fw} V{version:04d}" if fw else AUTO), theme.OK)
 
     def disconnect(self):
         if self.controller is None:
@@ -1246,7 +1436,7 @@ class App(tk.Tk):
             driver = m.driver
             folder = EXTERNAL_DIR.resolve()
             source = {"device_name": "device name (1008h)", "none": T("未辨識") + "（Auto）"}.get(
-                self.model_source.get(m.node), T("進階設定")
+                self.model_source.get(m.node), "--model"
             )
             extra = [T("識別讀取失敗：{e}", e=f"{k} {v}") for k, v in m.identity_errors.items()]
             if m.driver_error:

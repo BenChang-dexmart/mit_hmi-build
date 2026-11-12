@@ -37,10 +37,8 @@ def merge_settings(defaults: dict, saved: dict, args: dict) -> dict:
             or (key in _TYPES and isinstance(value, _TYPES[key]) and not isinstance(value, bool))
         ):
             settings[key] = value
-    # 驅動器型號 of 進階設定. A "model" saved before 2026-11-12 was the connection dialog's default, not a choice:
-    # it is ignored, so every drive starts on Auto (the 1008h device name).
-    if isinstance(connection.get("drive_model"), str):
-        settings["model"] = connection["drive_model"]
+    # A saved "model" (the old connection dialog) or "drive_model" (進階設定 of 2026-11-12) is ignored: the
+    # motor model comes from the 1008h device name, or from --model for this run.
     settings.update({k: v for k, v in args.items() if k in defaults and v is not None})
     return settings
 

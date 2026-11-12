@@ -2526,9 +2526,7 @@ def test_cia402_torque_reading_of_another_size_does_not_break_the_poll(cia):
     app = cia.app
     drive = _ready(cia)
     page = _page(app)
-    drive.od_size[(0x60CC, 0)] = (
-        4  # bench 2026-11-12: the drive answered 60CCh with a size the SDK did not expect
-    )
+    drive.od_size[(0x60CC, 0)] = 1  # bench 2026-11-12: the drive's 60CCh size was not the one in the manual
     _enable_mode(cia, "pt")
     _pump(app, 0.8)
     assert page.readout["state"].cget("text") == "operation_enabled"  # the main readings keep coming

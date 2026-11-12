@@ -28,9 +28,14 @@ from .worker import (
     TIME_OUT,
     JobCancelled,
     Worker,
+    brief,
+    describe,
 )
 
 APP_VERSION = f"Dexmart HMI {__version__}"
+
+
+MANUAL_NAME = "DexmartHMI-Manual.pdf"
 
 
 def status_text(status: str) -> tuple[str, str]:
@@ -132,7 +137,7 @@ def detect_nodes(s: dict) -> list[tuple["detect.Channel", "list[int] | str | Non
         try:
             rows.append((c, scan_nodes({**s, "channel": c.channel})))
         except Exception as exc:  # e.g. adapter held by another program
-            rows.append((c, f"{type(exc).__name__}: {exc}"))
+            rows.append((c, brief(exc)))
     return rows
 
 
@@ -325,7 +330,7 @@ class ConnectDialog(tk.Toplevel):
             rows = detect_nodes(s)
         except Exception as exc:
             log.info("scan", backend=s["backend"], error=f"{type(exc).__name__}: {exc}")
-            messagebox.showerror(title, f"{type(exc).__name__}: {exc}", parent=self)
+            messagebox.showerror(title, describe(exc), parent=self)
             return
         finally:
             self.configure(cursor="")
@@ -611,7 +616,14 @@ class App(tk.Tk):
             )
         menu.add_cascade(label=T("語言") + " (Language)", menu=lang_menu)
         self._lang_index = menu.index("end")
-        cascade("幫助", [("關於", self.show_about), ("匯出診斷包…", self.export_diagnostics_dialog)])
+        cascade(
+            "幫助",
+            [
+                ("使用說明書", self.open_manual),
+                ("匯出診斷包…", self.export_diagnostics_dialog),
+                ("關於", self.show_about),
+            ],
+        )
         self.configure(menu=menu)
 
     def _label_menu(self):
@@ -695,17 +707,24 @@ class App(tk.Tk):
             return None
         return self.motor
 
-    def run(self, fn, done=None, what: str = "", *, keep: bool = False):
-        """Run fn() on the worker; errors pop up with `what` as title (status bar only while MIT runs)."""
+    def run(self, fn, done=None, what: str = "", *, keep: bool = False, on_error=None):
+        """Run fn() on the worker; errors pop up with `what` as title (status bar only while MIT runs).
+        on_error(exc), if given, runs first on any failure, a cancelled job included (to reset a status line)."""
 
         def error(exc):
-            if isinstance(exc, JobCancelled):
-                return  # dropped by the emergency stop: nothing for the operator to dismiss
+            if on_error is not None:
+                on_error(exc)
+            if isinstance(exc, JobCancelled):  # dropped by the emergency stop: no box to dismiss
+                if what:
+                    self.note(
+                        T("已送出停止（FD）") + "　" + T("{what}：已按停止，未執行", what=what), theme.DANGER
+                    )
+                return
             log.info("action", what=what, error=f"{type(exc).__name__}: {exc}")
             if self.mit.active():  # no modal box while MIT runs: it would hide the stop button
                 self._set_status(T("{what} 失敗", what=what or T("錯誤")), exc)
                 return
-            messagebox.showerror(what or T("錯誤"), f"{type(exc).__name__}: {exc}")
+            messagebox.showerror(what or T("錯誤"), describe(exc))
 
         def ok(result):
             if what:
@@ -722,11 +741,16 @@ class App(tk.Tk):
 
         CopyDialog(self)
 
-    def confirm(self, title: str, text: str, motor=None) -> bool:
-        """Yes/no warning. With a motor (control paths), a model taken from the connection settings instead of
-        1008h is named with its peak torque, and the answer is logged with the model."""
+    def confirm(self, title: str, text: str, motor=None, *, name: bool = True) -> bool:
+        """Yes/no warning. It starts with the node and model it acts on (the current axis unless a motor is
+        given; name=False for a box that lists its own nodes). With a motor (control paths), a model taken
+        from the connection settings instead of 1008h is named with its peak torque, and the answer is logged."""
         note = self.model_note(motor) if motor is not None else ""
-        answer = messagebox.askyesno(title, note + text, icon="warning")  # the model warning comes first
+        target = motor or self.motor
+        head = f"Node {target.node}　{target.model.name}\n\n" if name and target is not None else ""
+        answer = messagebox.askyesno(
+            title, head + note + text, icon="warning"
+        )  # the model warning comes first
         if motor is not None:
             log.info(
                 "confirm",
@@ -742,11 +766,14 @@ class App(tk.Tk):
         """ "" when 1008h named the model; else a warning that the tau cap follows the connection settings."""
         if self.model_source.get(m.node) == "device_name":
             return ""
-        return "\n\n" + T(
-            "注意：型號未自動辨識（device name：{d}）。力矩上限依連線設定的 {m}（峰值力矩 {t} Nm）；型號不對請按「否」。",
-            d=m.identity.device_name,
-            m=m.model.name,
-            t=m.model.peak_torque_nm,
+        return (
+            T(
+                "注意：型號未自動辨識（device name：{d}）。力矩上限依連線設定的 {m}（峰值力矩 {t} Nm）；型號不對請按「否」。",
+                d=m.identity.device_name,
+                m=m.model.name,
+                t=m.model.peak_torque_nm,
+            )
+            + "\n\n"
         )
 
     # ------------------------------------------------------------------ connection
@@ -771,8 +798,8 @@ class App(tk.Tk):
             from .pages import pick_model
 
             nodes = parse_nodes(s["nodes"])
+            fallback = get_model(s["model"])  # before the adapter opens: a bad name must not leave it claimed
             controller = _open_controller(s, nodes, s["sdo_timeout"])
-            fallback = get_model(s["model"])
             try:
                 online, sources = [], {}
                 for n in nodes:
@@ -813,7 +840,7 @@ class App(tk.Tk):
                 self._set_status(READY, None)
                 if not isinstance(result, JobCancelled):
                     log.info("connect", error=f"{type(result).__name__}: {result}")
-                    messagebox.showerror(T("連線"), f"{type(result).__name__}: {result}")
+                    messagebox.showerror(T("連線"), describe(result))
                 return
             log.info("connect", backend=s["backend"], channel=s["channel"], online=list(result[1]))
             self.controller, online, current, self.model_source = result
@@ -852,7 +879,7 @@ class App(tk.Tk):
                 return
             if isinstance(rows, BaseException):
                 log.info("scan", backend=s["backend"], error=f"{type(rows).__name__}: {rows}")
-                self.note(T("自動連線失敗：{e}", e=f"{type(rows).__name__}: {rows}"), theme.DANGER)
+                self.note(T("自動連線失敗：{e}", e=brief(rows)), theme.DANGER)
                 return
             for c, nodes in rows:
                 log.info("scan", backend=s["backend"], channel=c.channel, up=c.up, nodes=nodes)
@@ -913,6 +940,11 @@ class App(tk.Tk):
         if self.cia402.active():  # same as MIT: the drive stays enabled and its window would be gone
             messagebox.showwarning(
                 T("目前軸"), T("CiA 402 仍啟用或有指令未完成，請先按 Disable Voltage 再切換軸。")
+            )
+            return
+        if self.netio.page.motion_on():  # the only window that shows it would point at another axis
+            messagebox.showwarning(
+                T("目前軸"), T("Net IO 仍開著會讓馬達運轉的輸入：請先在 Net IO 視窗按「全部取消」再切換軸。")
             )
             return
         for page in self._listeners:
@@ -1007,6 +1039,19 @@ class App(tk.Tk):
             T("{v}\n© 2026 創盟電子工業股份有限公司\n部分型號的參數名稱與說明只有繁體中文。", v=APP_VERSION),
         )
 
+    def open_manual(self):
+        """The PDF ships beside the executable (zip, Setup.exe and .deb alike); from source it is in docs/."""
+        import webbrowser
+
+        folders = (Path(sys.executable).parent, Path(__file__).resolve().parents[2] / "docs" / "manual")
+        for folder in folders:
+            if (folder / MANUAL_NAME).is_file():
+                webbrowser.open((folder / MANUAL_NAME).as_uri())
+                return
+        messagebox.showinfo(
+            T("使用說明書"), T("找不到 {f}，請從安裝資料夾或下載的壓縮檔開啟。", f=MANUAL_NAME)
+        )
+
     def export_diagnostics_dialog(self):
         from tkinter import filedialog
 
@@ -1021,7 +1066,7 @@ class App(tk.Tk):
         try:
             self.export_diagnostics(Path(dest))
         except OSError as exc:
-            messagebox.showerror(T("匯出診斷包…"), f"{type(exc).__name__}: {exc}")
+            messagebox.showerror(T("匯出診斷包…"), describe(exc))
             return
         messagebox.showinfo(T("匯出診斷包…"), T("已存到 {p}", p=dest))
 
@@ -1064,6 +1109,11 @@ class App(tk.Tk):
             if log.path is not None:
                 for file in sorted(log.path.parent.glob("hmi-*.log")):
                     z.write(file, f"logs/{file.name}")
+            from .pages import cia402_log_path
+
+            for file in (cia402_log_path(), cia402_log_path().with_suffix(".csv.1")):
+                if file.is_file():  # every CiA 402 command and state change of the window
+                    z.write(file, file.name)
         log.info("diagnostics exported", path=str(dest))
         return dest
 
@@ -1131,8 +1181,12 @@ class App(tk.Tk):
 
     def configure_drive(self):
         m = self.require_motor()
-        if m and self.confirm(
-            "Configure", T("送出 Configure？\nRAM 中生效方式為 C 的參數會生效（不會寫入 EEP）。")
+        if (
+            m
+            and not self.refuse_while_controlled("Configure", m)
+            and self.confirm(
+                "Configure", T("送出 Configure？\nRAM 中生效方式為 C 的參數會生效（不會寫入 EEP）。")
+            )
         ):
             self.run(
                 lambda: m.configure(confirm=True),
@@ -1167,7 +1221,12 @@ class App(tk.Tk):
         if controller is None:
             return
         motors = list(controller.motors.values())
-        threading.Thread(target=lambda: controller.run_stops(motors), name="hmi-estop", daemon=True).start()
+        failed: dict[int, list[str]] = {}
+        thread = threading.Thread(
+            target=self._run_stops, args=(controller, motors, failed), name="hmi-estop", daemon=True
+        )
+        thread.start()
+        self.after(100, lambda: self._await_stops(thread, failed))
         if fd_errors:
             detail = "; ".join(f"Node {n}: {', '.join(e)}" for n, e in sorted(fd_errors.items()))
             log.error("emergency stop: FD not sent", detail=detail)
@@ -1175,6 +1234,53 @@ class App(tk.Tk):
                 T("緊急停止"), T("停止命令沒有送出，請立即切斷馬達電源！\n（FD 送出失敗：{e}）", e=detail)
             )
         self.note(T("已送出停止（FD）"), theme.DANGER)
+
+    @staticmethod
+    def _run_stops(controller, motors, failed: dict) -> None:
+        """Side thread of the emergency stop: FD does not stop a drive in CiA 402 or Multi-Drive mode, these
+        stops do. A CiA 402 object still enabled afterwards got no reply to its Disable Voltage."""
+        failed.update(controller.run_stops(motors))
+        for m in motors:
+            c = getattr(m, "_cia402", None)
+            if c is not None and c.enabled:
+                failed.setdefault(m.node, []).append("CiA 402 Disable Voltage not acknowledged")
+
+    def _await_stops(self, thread, failed: dict) -> None:
+        """Tk thread: a box once the stop thread has ended with a stop that failed or was not acknowledged."""
+        if thread.is_alive():
+            self.after(100, lambda: self._await_stops(thread, failed))
+            return
+        if failed:
+            detail = "; ".join(f"Node {n}: {', '.join(e)}" for n, e in sorted(failed.items()))
+            log.error("emergency stop: stop not confirmed", detail=detail)
+            messagebox.showerror(
+                T("緊急停止"), T("停止命令沒有確認，請立即切斷馬達電源！\n（{e}）", e=detail)
+            )
+
+    def control_holder(self, m=None) -> str:
+        """Name of the window that controls motor m (default: the current axis) right now, else ""."""
+        m = m or self.motor
+        if m is None:
+            return ""
+        if m is self.motor and self.mit.active():
+            return "MIT"
+        if m is self.motor and self.cia402.active():
+            return "CiA 402"
+        for window, name in ((self.md_window, "Multi-Drive"), (self.md_lite_window, "Multi-Drive Lite")):
+            if m.node in window.page.driven:
+                return name
+        return ""
+
+    def refuse_while_controlled(self, title: str, m=None, *, mit_only: bool = False) -> bool:
+        """True, with a box, when motor m is under control: a parameter write makes MIT stop sending (the
+        watchdog then sends FD and a held load drops), and Configure or a 01-11 write changes the mode."""
+        holder = self.control_holder(m)
+        if not holder or (mit_only and holder != "MIT"):
+            return False
+        messagebox.showwarning(
+            title, T("{w} 控制中：請先停止（Disable、Disable Voltage 或關閉該視窗）再執行。", w=holder)
+        )
+        return True
 
     def _quit(self):
         self.save()

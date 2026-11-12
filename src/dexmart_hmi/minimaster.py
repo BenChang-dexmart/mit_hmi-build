@@ -20,6 +20,7 @@ from dexmart.pdo import default_cob_id
 
 from . import theme
 from .i18n import T
+from .worker import describe
 
 CAPTURE_MAX = 200_000  # frames kept for saving (a 1 Mbit/s bus fills it in a few minutes)
 SHOWN_MAX = 2000  # lines kept in the window
@@ -197,7 +198,7 @@ class MiniMasterWindow(tk.Toplevel):
             with open(dest, "w", encoding="ascii") as f:
                 f.write(self.candump_text())
         except OSError as exc:
-            messagebox.showerror("Mini-Master", f"{type(exc).__name__}: {exc}", parent=self)
+            messagebox.showerror("Mini-Master", describe(exc), parent=self)
 
     # ---------------------------------------------------------------- send
     def send_frame(self):
@@ -218,7 +219,7 @@ class MiniMasterWindow(tk.Toplevel):
 
         def done(result):
             if isinstance(result, BaseException):
-                messagebox.showerror("Mini-Master", f"{what}: {type(result).__name__}: {result}", parent=self)
+                messagebox.showerror("Mini-Master", f"{what}\n\n{describe(result)}", parent=self)
             else:
                 self.status.configure(text=T("{w}：回覆 {r}", w=what, r=result.hex(" ").upper()))
 

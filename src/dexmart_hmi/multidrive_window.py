@@ -17,7 +17,7 @@ from dexmart.errors import ConfigError, SafetyError
 
 from . import theme
 from .i18n import T
-from .worker import JobCancelled
+from .worker import JobCancelled, brief, describe
 
 log = logging.getLogger(__name__)
 
@@ -328,6 +328,7 @@ class MultiDrivePage(ttk.Frame):
                 title,
                 T("以下指令可能讓馬達運轉：\n{l}\n\n請確認軸周圍淨空。", l=lines),
                 motors[motion[0].node],
+                name=False,  # the rows name their own nodes
             ):
                 return
         gen, own = self.app.stop_gen, self._gen
@@ -362,7 +363,7 @@ class MultiDrivePage(ttk.Frame):
                     if r.motion:
                         self.driven.add(r.node)
                 except Exception as exc:  # refused or failed: report what went out, send nothing after it
-                    out[i] = SendFailed(f"{type(exc).__name__}: {exc}")
+                    out[i] = SendFailed(brief(exc))
                     out.update((j, JobCancelled(T("前一列失敗，未送出"))) for j in range(i + 1, len(rows)))
                     break
                 finally:
@@ -391,7 +392,7 @@ class MultiDrivePage(ttk.Frame):
                 self.app.note(str(result) or T("已按停止"), theme.DANGER)
                 return
             if isinstance(result, BaseException):
-                self._refused(f"{type(result).__name__}: {result}")
+                self._refused(describe(result))
                 return
             for r, echo in result:
                 data = f"{r.data2}" if lite else f"{r.data1} {r.data2}"
@@ -438,9 +439,7 @@ class MultiDrivePage(ttk.Frame):
                 obj.istop()
                 self._append(self.sent, f"Node {node}  ISTOP")
             except Exception as exc:  # one failure never skips another drive
-                self._append(
-                    self.sent, f"Node {node}  ISTOP  " + T("失敗：{e}", e=f"{type(exc).__name__}: {exc}")
-                )
+                self._append(self.sent, f"Node {node}  ISTOP  " + T("失敗：{e}", e=brief(exc)))
 
     def _stop_targets(self, keep):
         controller = self.app.controller
@@ -468,12 +467,22 @@ class MultiDrivePage(ttk.Frame):
         stops sending motion and frees what it sends after this."""
         self._undo, self._gen = "free", self._gen + 1
         self.driven.clear()
+        failed = []
         for _node, obj in self._stop_targets(lambda o: o.motion_sent and o.rpdo is not None):
             try:
                 obj.free()
                 log.info("%s close: FREE to node %d", self.label, _node)
-            except Exception:  # one failure never skips another drive
+            except Exception as exc:  # one failure never skips another drive
                 log.exception("Multi-Drive FREE on close failed")
+                failed.append(f"Node {_node}: {exc}")
+        if failed:  # closing the window is taken as "stopped": a FREE that did not go out must be seen
+            messagebox.showerror(
+                self.label,
+                T(
+                    "關閉視窗時 FREE 沒有送出，馬達可能仍在運轉：請立即切斷馬達電源！\n（{e}）",
+                    e="; ".join(failed),
+                ),
+            )
 
 
 class MultiDriveWindow(tk.Toplevel):

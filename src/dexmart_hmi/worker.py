@@ -15,6 +15,8 @@ from dexmart.errors import (
     TransportError,
 )
 
+from .i18n import T
+
 # Status bar texts, after A_HMI (manual p.4); CAN has no LRC/CRC, so "Frame Error" means an SDO protocol error.
 READY, FINE, TIME_OUT, CMD_DENY, FRAME_ERROR, LINK_ERROR, REFUSED, ERROR, CANCELLED = (
     "Ready",
@@ -49,6 +51,35 @@ def classify(exc: BaseException | None) -> str:
     if isinstance(exc, (SafetyError, ConfigError)):
         return REFUSED
     return ERROR
+
+
+def _explain(exc: BaseException) -> tuple[str, str]:
+    """(what happened, what to do) in the interface language; the SDK's own text is added by the callers."""
+    text = str(exc)
+    if "result unknown" in text:  # Motor._download / _check_writable: every later write is refused
+        return (
+            T("先前一次寫入的結果不明，之後的寫入都被封鎖"),
+            T("請按 ✖ 再按 ✔ 重新連線，並重新讀取參數確認。"),
+        )
+    return {
+        TIME_OUT: (T("驅動器沒有回應"), T("請檢查馬達電源、CAN 線、Node 與傳輸速率。")),
+        CMD_DENY: (T("驅動器拒絕這個指令"), ""),
+        FRAME_ERROR: (T("收到的資料格式不對"), T("可能有另一個程式同時在跟這顆驅動器通訊。")),
+        LINK_ERROR: (T("轉接器或 CAN 介面出錯"), T("請按 ✖ 中斷連線，檢查轉接器後再按 ✔。")),
+        REFUSED: (T("安全檢查拒絕了這個操作"), ""),
+        CANCELLED: (T("已按停止，未執行"), ""),
+    }.get(classify(exc), (T("發生未預期的錯誤"), T("請用 幫助 → 匯出診斷包… 回報。")))
+
+
+def describe(exc: BaseException) -> str:
+    """Text for an error box: what happened and what to do, then the SDK's own message for support."""
+    what, hint = _explain(exc)
+    return f"{what}。{hint}\n\n{type(exc).__name__}: {exc}"
+
+
+def brief(exc: BaseException) -> str:
+    """One line for a status bar or a list row."""
+    return f"{_explain(exc)[0]}（{exc}）"
 
 
 class Worker:

@@ -64,7 +64,7 @@ PV／CSV／PT／CST 的目標沒有自動歸零（使用者 2026-11-12：2026-11
 
 ## CSV 紀錄（給值班者 `tail -f`）
 
-- 路徑：`$XDG_STATE_HOME/dexmart/hmi_cia402.csv`，未設定時為 `~/.local/state/dexmart/hmi_cia402.csv`（程式：`pages.cia402_log_path()`，每次呼叫時讀環境變數）。目錄不存在時會建立。檔案只會增加，不會輪替。
+- 路徑：`$XDG_STATE_HOME/dexmart/hmi_cia402.csv`，未設定時為 `~/.local/state/dexmart/hmi_cia402.csv`（程式：`pages.cia402_log_path()`，每次呼叫時讀環境變數）。目錄不存在時會建立。檔案超過 5 MB（`pages.CIA402_LOG_MAX`）時改名為 `hmi_cia402.csv.1`（只留一個舊檔），再開新檔。幫助 → 匯出診斷包會把兩個檔都放進 zip。
 - 第一行是欄位：`time,node,event,state,statusword,mode,position,target_reached,center,detail`。`time` 是本機時間（ISO，毫秒）；`statusword` 形如 `0737h`；`target_reached` 是 6041h bit 10（1／0）；沒有安全窗口中心時 `center` 留空。
 - `event=poll`：每次成功的輪詢一列（視窗開啟、已連線時約每 0.2 秒），使用畫面上已讀到的值，不另外送 SDO。`event=poll_error`：輪詢失敗，`detail` 為 `error: 型別: 訊息`。
 - 按鈕（`prepare`／`enable`／`move`／`halt`／`quick_stop`／`disable_voltage`／`fault_reset`）：開始一列，`detail` 為 `start` 加參數（例如 `start vmax=1000 acc=2000`、`start target=12845 N=500`）；結果一列，`detail` 為 `ok` 或 `error: 型別: 訊息`。按鈕列的驅動器欄位（`state` 到 `target_reached`）留空。停止按鈕的兩列在停止送出之後寫入，`time` 是按下的時間。

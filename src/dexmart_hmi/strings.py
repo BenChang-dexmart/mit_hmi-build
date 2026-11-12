@@ -404,7 +404,6 @@ TABLE: dict[str, tuple[str, str]] = {
     "完成": ("完成", "Done"),
     "總共有 {n} 處不一樣": ("总共有 {n} 处不一样", "{n} differences in total"),
     "將參數檔寫入驅動器": ("将参数文件写入驱动器", "Write the parameter file to the drive"),
-    "Node {n}：確定要執行?": ("Node {n}：确定要执行?", "Node {n}: go ahead?"),
     "參數檔的 09-19（Node ID）是 {v}，與 Node {n} 不同，不會寫入。": (
         "参数文件的 09-19（Node ID）是 {v}，与 Node {n} 不同，不会写入。",
         "The file's 09-19 (node ID) is {v}, not Node {n}: it is not written.",
@@ -738,10 +737,6 @@ TABLE: dict[str, tuple[str, str]] = {
         "输入速度，按「发送」。按「归零」或任一红色停止键才会停。",
         "Enter a velocity and press Send. It stays until Zero or any red stop button.",
     ),
-    "輸入力矩，按「送出」。力矩以斜坡加上去，按「歸零」才會停。100‰ = 額定力矩的 10%。": (
-        "输入力矩，按「发送」。力矩以斜坡加上去，按「归零」才会停。100‰ = 额定力矩的 10%。",
-        "Enter a torque and press Send. It ramps up and stays until Zero. 100‰ = 10% of the rated torque.",
-    ),
     "輸入 method，按「開始 Homing」。37：把目前位置設為 0，馬達不轉。": (
         "输入 method，按「开始 Homing」。37：把当前位置设为 0，电机不转。",
         "Enter a method and press Start Homing. 37 sets the current position to 0; the motor does not turn.",
@@ -753,10 +748,6 @@ TABLE: dict[str, tuple[str, str]] = {
     "輸入速度，按「送出」。沒有加減速，按「歸零」或任一紅色停止鍵才會停。": (
         "输入速度，按「发送」。没有加减速，按「归零」或任一红色停止键才会停。",
         "Enter a velocity and press Send. There is no ramp; it stays until Zero or any red stop button.",
-    ),
-    "輸入力矩，按「送出」。力矩直接給，按「歸零」才會停。100‰ = 額定力矩的 10%。": (
-        "输入力矩，按「发送」。力矩直接给，按「归零」才会停。100‰ = 额定力矩的 10%。",
-        "Enter a torque and press Send. It is applied at once and stays until Zero. 100‰ = 10% of the rated torque.",
     ),
     "限制（Enable 時套用）": (
         "限制（Enable 时应用）",
@@ -817,5 +808,162 @@ TABLE: dict[str, tuple[str, str]] = {
     "{v}\n© 2026 創盟電子工業股份有限公司\n部分型號的參數名稱與說明只有繁體中文。": (
         "{v}\n© 2026 創盟電子工業股份有限公司\n部分型号的参数名称与说明只有繁体中文。",
         "{v}\n© 2026 Dexmart Co., Ltd.\nFor some models, parameter names and descriptions exist in Traditional Chinese only.",
+    ),
+    "按「送出」後力矩以斜坡加上並維持；「歸零」只放掉力矩，不煞車。100‰ = 額定力矩的 10%。": (
+        "按「发送」后力矩以斜坡加上并保持；「归零」只放掉力矩，不刹车。100‰ = 额定力矩的 10%。",
+        "After Send the torque ramps up and stays; Zero only releases it, with no braking. 100‰ = 10% of the rated torque.",
+    ),
+    "按「送出」後力矩直接給並維持；「歸零」只放掉力矩，不煞車。100‰ = 額定力矩的 10%。": (
+        "按「发送」后力矩直接给并保持；「归零」只放掉力矩，不刹车。100‰ = 额定力矩的 10%。",
+        "After Send the torque is applied at once and stays; Zero only releases it, with no braking. 100‰ = 10% of the rated torque.",
+    ),
+    "{what}：已按停止，未執行": (
+        "{what}：已按停止，未执行",
+        "{what}: not run, stop was pressed",
+    ),
+    "Net IO 仍開著會讓馬達運轉的輸入：請先在 Net IO 視窗按「全部取消」再切換軸。": (
+        "Net IO 仍开着会让电机运转的输入：请先在 Net IO 窗口按「全部取消」再切换轴。",
+        "Net IO still has an input on that runs the motor: press Clear all in the Net IO window before switching axes.",
+    ),
+    "停止命令沒有確認，請立即切斷馬達電源！\n（{e}）": (
+        "停止命令没有确认，请立即切断电机电源！\n（{e}）",
+        "The stop command was NOT confirmed. Cut motor power now!\n({e})",
+    ),
+    "{w} 控制中：請先停止（Disable、Disable Voltage 或關閉該視窗）再執行。": (
+        "{w} 控制中：请先停止（Disable、Disable Voltage 或关闭该窗口）再执行。",
+        "{w} is controlling this axis: stop it first (Disable, Disable Voltage or close that window).",
+    ),
+    "關閉視窗時 FREE 沒有送出，馬達可能仍在運轉：請立即切斷馬達電源！\n（{e}）": (
+        "关闭窗口时 FREE 没有发出，电机可能仍在运转：请立即切断电机电源！\n（{e}）",
+        "FREE was NOT sent when the window closed; the motor may still be running. Cut motor power now!\n({e})",
+    ),
+    "Node {n}：把 {pid} 寫入 EEP？\n{old} → {new}\n斷電後仍保留。": (
+        "Node {n}：把 {pid} 写入 EEP？\n{old} → {new}\n断电后仍保留。",
+        "Node {n}: write {pid} to EEP?\n{old} → {new}\nIt is kept after power-off.",
+    ),
+    "這是 Node ID：重新上電後驅動器改用新的 Node，要到連線設定改成新的 Node 才連得上。": (
+        "这是 Node ID：重新上电后驱动器改用新的 Node，要到连接设置改成新的 Node 才连得上。",
+        "This is the node ID: after the next power-on the drive uses the new node; change the node in the connection settings to reach it.",
+    ),
+    "這是通訊速率：重新上電後，轉接器與連線設定要改成相同的速率才連得上。": (
+        "这是通信速率：重新上电后，转接器与连接设置要改成相同的速率才连得上。",
+        "This is the communication rate: after the next power-on the adapter and the connection settings must use the same rate.",
+    ),
+    "這是控制模式：重新上電後驅動器以新的模式啟動。": (
+        "这是控制模式：重新上电后驱动器以新的模式启动。",
+        "This is the control mode: after the next power-on the drive starts in the new mode.",
+    ),
+    "{pid} 已寫入，但讀回失敗：{e}": (
+        "{pid} 已写入，但读回失败：{e}",
+        "{pid} was written, but the read-back failed: {e}",
+    ),
+    "讀取驅動器並備份中…": (
+        "读取驱动器并备份中…",
+        "Reading the drive and saving a backup…",
+    ),
+    "未寫入": (
+        "未写入",
+        "Not written",
+    ),
+    "參數檔與驅動器相同，沒有要寫入的參數。": (
+        "参数文件与驱动器相同，没有要写入的参数。",
+        "The file matches the drive: nothing to write.",
+    ),
+    "Node {n}（{m}）：將把 {k} 個與驅動器不同的參數寫入 EEP。\n寫入前的參數已備份到：\n{p}": (
+        "Node {n}（{m}）：将把 {k} 个与驱动器不同的参数写入 EEP。\n写入前的参数已备份到：\n{p}",
+        "Node {n} ({m}): {k} parameters that differ from the drive will be written to EEP.\nThe drive's present values were saved to:\n{p}",
+    ),
+    "參數檔的韌體是 {a}，驅動器是 {b}：不同韌體的參數可能不相容。": (
+        "参数文件的固件是 {a}，驱动器是 {b}：不同固件的参数可能不兼容。",
+        "The file is from firmware {a}, the drive runs {b}: parameters of another firmware may not fit.",
+    ),
+    "包含這顆馬達自己的校正值（{l}）：參數檔如果來自別顆馬達，請按「否」。": (
+        "包含这颗电机自己的校正值（{l}）：参数文件如果来自别的电机，请按「否」。",
+        "This includes calibration values of this motor ({l}): press No if the file comes from another motor.",
+    ),
+    "力矩模式不保持位置：Enable 後軸可以自由轉動；「歸零」只放掉力矩，不煞車，有負載會落下。": (
+        "力矩模式不保持位置：Enable 后轴可以自由转动；「归零」只放掉力矩，不刹车，有负载会落下。",
+        "Torque modes do not hold position: after Enable the axis turns freely; Zero only releases the torque, it does not brake, and a load will drop.",
+    ),
+    "力矩模式不保持位置：Enable 後軸可以自由轉動，有負載會落下": (
+        "力矩模式不保持位置：Enable 后轴可以自由转动，有负载会落下",
+        "torque modes do not hold position: after Enable the axis turns freely and a load will drop",
+    ),
+    "Net IO 仍開著會讓馬達運轉的輸入，關閉視窗不會停止。\n要停請按「否」，再按「全部取消」。\n仍要關閉視窗？": (
+        "Net IO 仍开着会让电机运转的输入，关闭窗口不会停止。\n要停请按「否」，再按「全部取消」。\n仍要关闭窗口？",
+        "Net IO still has an input on that runs the motor; closing the window does not stop it.\nTo stop, press No, then Clear all.\nClose the window anyway?",
+    ),
+    "{name} 不是數字，未送出": (
+        "{name} 不是数字，未发送",
+        "{name} is not a number; not sent",
+    ),
+    "{name} = {v} 超出 {lo} ~ {hi}，未送出": (
+        "{name} = {v} 超出 {lo} ~ {hi}，未发送",
+        "{name} = {v} is outside {lo} ~ {hi}; not sent",
+    ),
+    "請先按 Disable，再設定零點。": (
+        "请先按 Disable，再设定零点。",
+        "Press Disable before setting the zero.",
+    ),
+    "先前一次寫入的結果不明，之後的寫入都被封鎖": (
+        "先前一次写入的结果不明，之后的写入都被封锁",
+        "An earlier write ended with an unknown result, so further writes are blocked",
+    ),
+    "請按 ✖ 再按 ✔ 重新連線，並重新讀取參數確認。": (
+        "请按 ✖ 再按 ✔ 重新连接，并重新读取参数确认。",
+        "Press ✖ then ✔ to reconnect, and read the parameters again to check.",
+    ),
+    "驅動器沒有回應": (
+        "驱动器没有响应",
+        "The drive did not answer",
+    ),
+    "請檢查馬達電源、CAN 線、Node 與傳輸速率。": (
+        "请检查电机电源、CAN 线、Node 与波特率。",
+        "Check motor power, the CAN cable, the node and the bitrate.",
+    ),
+    "驅動器拒絕這個指令": (
+        "驱动器拒绝这个指令",
+        "The drive rejected the command",
+    ),
+    "收到的資料格式不對": (
+        "收到的数据格式不对",
+        "Unexpected data from the drive",
+    ),
+    "可能有另一個程式同時在跟這顆驅動器通訊。": (
+        "可能有另一个程序同时在跟这个驱动器通信。",
+        "Another program may be talking to the same drive.",
+    ),
+    "轉接器或 CAN 介面出錯": (
+        "转接器或 CAN 接口出错",
+        "Adapter or CAN interface error",
+    ),
+    "請按 ✖ 中斷連線，檢查轉接器後再按 ✔。": (
+        "请按 ✖ 断开连接，检查转接器后再按 ✔。",
+        "Press ✖ to disconnect, check the adapter, then press ✔.",
+    ),
+    "安全檢查拒絕了這個操作": (
+        "安全检查拒绝了这个操作",
+        "A safety check refused this action",
+    ),
+    "已按停止，未執行": (
+        "已按停止，未执行",
+        "Not run: stop was pressed",
+    ),
+    "發生未預期的錯誤": (
+        "发生未预期的错误",
+        "Unexpected error",
+    ),
+    "請用 幫助 → 匯出診斷包… 回報。": (
+        "请用 帮助 → 导出诊断包… 报告。",
+        "Report it with Help → Export diagnostics…",
+    ),
+    "只寫入了一部分參數：驅動器的 EEP 現在是新舊混合。請再寫入一次，或開啟備份檔寫回。": (
+        "只写入了一部分参数：驱动器的 EEP 现在是新旧混合。请再写入一次，或打开备份文件写回。",
+        "Only part of the file was written: the drive EEP now holds a mix of old and new values. Write the file again, or open the backup file and write it back.",
+    ),
+    "使用說明書": ("使用说明书", "User manual"),
+    "找不到 {f}，請從安裝資料夾或下載的壓縮檔開啟。": (
+        "找不到 {f}，请从安装文件夹或下载的压缩包打开。",
+        "{f} was not found. Open it from the install folder or the downloaded zip.",
     ),
 }

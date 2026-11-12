@@ -212,7 +212,7 @@ def test_select_axis_moves_every_page_to_the_new_motor(multi, monkeypatch):
 
 
 def test_select_axis_is_refused_while_mit_streams(multi, monkeypatch):
-    monkeypatch.setattr(multi, "confirm", lambda *a: True)
+    monkeypatch.setattr(multi, "confirm", lambda *a, **k: True)
     monkeypatch.setattr("tkinter.messagebox.showwarning", lambda *a, **k: None)
     mit = multi.mit.page
     multi.run(multi.motor.prepare)
@@ -248,7 +248,7 @@ def _drive(app):
 
 
 def test_emergency_stop_cancels_a_queued_enable(app, monkeypatch):
-    monkeypatch.setattr(app, "confirm", lambda *a: True)
+    monkeypatch.setattr(app, "confirm", lambda *a, **k: True)
     _connect(app)
     mit = app.mit.page
     app.worker.submit(lambda: time.sleep(0.5))  # a slow job ahead of the Enable
@@ -262,7 +262,7 @@ def test_emergency_stop_cancels_a_queued_enable(app, monkeypatch):
 def test_second_enable_and_stream_toggle_leave_no_orphan_streamer(app, monkeypatch):
     import threading
 
-    monkeypatch.setattr(app, "confirm", lambda *a: True)
+    monkeypatch.setattr(app, "confirm", lambda *a, **k: True)
     _connect(app)
     mit = app.mit.page
     app.run(app.motor.prepare)
@@ -285,17 +285,16 @@ def test_every_interface_string_has_simplified_and_english():
 
     src = Path(__file__).resolve().parents[1] / "src" / "dexmart_hmi"
     missing = []
-    for path in (
-        src / "app.py",
-        src / "pages.py",
-        src / "copy_params.py",
-        src / "multidrive_window.py",
-        src / "minimaster.py",
-    ):
-        for m in re.finditer(r'T\(\s*((?:"(?:[^"\\]|\\.)*"\s*)+)', path.read_text(encoding="utf-8")):
+    for path in sorted(p for p in src.glob("*.py") if p.name != "strings.py"):
+        for m in re.finditer(r'\bT\(\s*((?:"(?:[^"\\]|\\.)*"\s*)+)', path.read_text(encoding="utf-8")):
             text = "".join(ast.literal_eval(p) for p in re.findall(r'"(?:[^"\\]|\\.)*"', m.group(1)))
             if text not in TABLE:
                 missing.append(text)
+    from dexmart_hmi.pages import CIA402_MODES, MitPage
+
+    for mode in CIA402_MODES:  # texts that reach T() through a variable
+        missing += [text for text in (mode[2], mode[4], mode[5]) if text not in TABLE]
+    missing += [label for _key, label, *_ in MitPage.FIELDS if label not in TABLE and not label.isascii()]
     assert missing == []
     assert all(len(row) == 2 and all(row) for row in TABLE.values())
 
@@ -411,7 +410,7 @@ def test_net_io_follows_the_axis_switch_and_names_the_node(multi, monkeypatch):
     _until(multi, lambda: page._read_node == 7)
     assert not page.x_vars[3].get()  # node 7's word, not node 6's
     asked = []
-    monkeypatch.setattr(multi, "confirm", lambda title, text, motor=None: asked.append(text) or False)
+    monkeypatch.setattr(multi, "confirm", lambda title, text, motor=None, **k: asked.append(text) or False)
     page.write()
     assert asked and "Node 7" in asked[0]
 
@@ -549,7 +548,7 @@ def test_net_io_marks_unwritten_changes_and_all_off_clears_x(multi, monkeypatch)
     page.x_vars[1].set(True)
     assert page.pending_bits() == {1}
     asked = []
-    monkeypatch.setattr(multi, "confirm", lambda title, text, motor=None: asked.append(text) or True)
+    monkeypatch.setattr(multi, "confirm", lambda title, text, motor=None, **k: asked.append(text) or True)
     page.all_off()
     _pump(multi, 1.0)
     assert drive.od[(0x3014, 0)] == 0 and "Node 6" in asked[0]
@@ -559,7 +558,7 @@ def test_net_io_marks_unwritten_changes_and_all_off_clears_x(multi, monkeypatch)
 def test_net_io_refuses_inverted_logic_from_09_16(multi, monkeypatch):
     warned = []
     monkeypatch.setattr("tkinter.messagebox.showwarning", lambda *a, **k: warned.append(a))
-    monkeypatch.setattr(multi, "confirm", lambda *a: True)
+    monkeypatch.setattr(multi, "confirm", lambda *a, **k: True)
     page, drive = _net_io(multi, {(9, 1): 1, (9, 16): 1})  # X0 FWD with ON = 0: writing 0 would start it
     page.all_off()
     page.write()
@@ -570,7 +569,7 @@ def test_net_io_refuses_inverted_logic_from_09_16(multi, monkeypatch):
 def test_net_io_aborts_when_functions_changed_since_the_read(multi, monkeypatch):
     errors = []
     monkeypatch.setattr("tkinter.messagebox.showerror", lambda *a, **k: errors.append(a))
-    monkeypatch.setattr(multi, "confirm", lambda *a: True)
+    monkeypatch.setattr(multi, "confirm", lambda *a, **k: True)
     page, drive = _net_io(multi, {(9, 1): 8})  # X0 shown as ALM-RST
     drive.ram[(9, 1)] = 1  # changed elsewhere to FWD
     page.x_vars[0].set(True)
@@ -580,7 +579,7 @@ def test_net_io_aborts_when_functions_changed_since_the_read(multi, monkeypatch)
 
 
 def test_net_io_writes_hidden_unassigned_inputs_as_zero(multi, monkeypatch):
-    monkeypatch.setattr(multi, "confirm", lambda *a: True)
+    monkeypatch.setattr(multi, "confirm", lambda *a, **k: True)
     page, drive = _net_io(multi, {(9, 1): 1}, x=0b100)  # X2 is NC but set on the drive
     page.x_vars[0].set(True)
     page.write()
@@ -667,7 +666,7 @@ def test_emergency_stop_cancels_a_net_io_write_already_running(multi, monkeypatc
 
     monkeypatch.setattr("tkinter.messagebox.showerror", lambda *a, **k: None)
     monkeypatch.setattr("tkinter.messagebox.showwarning", lambda *a, **k: None)
-    monkeypatch.setattr(multi, "confirm", lambda *a: True)
+    monkeypatch.setattr(multi, "confirm", lambda *a, **k: True)
     page, drive = _net_io(multi, {(9, 1): 1})  # X0 = FWD
     import threading
 
@@ -764,7 +763,9 @@ def test_saved_backend_that_no_longer_exists_falls_back_to_defaults(monkeypatch)
 def _recorder(app, monkeypatch):
     """Dialogs are recorded instead of shown; confirm answers rec.answer (yes by default)."""
     rec = SimpleNamespace(app=app, asked=[], errors=[], warnings=[], answer=True)
-    monkeypatch.setattr(app, "confirm", lambda title, text, motor=None: rec.asked.append(text) or rec.answer)
+    monkeypatch.setattr(
+        app, "confirm", lambda title, text, motor=None, **k: rec.asked.append(text) or rec.answer
+    )
     monkeypatch.setattr(
         "tkinter.messagebox.showerror", lambda title, text=None, **k: rec.errors.append(text or title)
     )
@@ -1403,7 +1404,7 @@ def test_unknown_device_name_controls_with_the_settings_model_and_warns(app, mon
     assert "test" in asked[0] and "PJI106" in asked[0] and "60" in asked[0]
     app.model_source[6] = "device_name"
     app.confirm("Enable", "go?", m)
-    assert asked[1] == "go?"
+    assert asked[1] == "Node 6　PJI106\n\ngo?"  # every confirm names the node and model it acts on
 
 
 def test_connect_with_duplicate_external_file_still_connects(app, monkeypatch, tmp_path):
@@ -1519,15 +1520,21 @@ def test_crash_dialog_is_not_nested(app, monkeypatch):
     assert len(shown) == 1 and "first" in shown[0]
 
 
-def test_export_diagnostics_bundle(app, tmp_path):
+def test_export_diagnostics_bundle(app, tmp_path, monkeypatch):
     import zipfile
 
+    from dexmart_hmi import pages
+
     _connect(app)
+    monkeypatch.setattr(pages, "CIA402_LOG_MAX", 10)  # the second row moves the first file to .csv.1
+    for event in ("one", "two", "three"):
+        pages._cia402_log(event, 6, None)
     dest = tmp_path / "diag.zip"
     assert app.export_diagnostics(dest) == dest
     with zipfile.ZipFile(dest) as z:
         names = z.namelist()
         assert any(n.startswith("logs/hmi-") for n in names) and "settings.json" in names
+        assert "hmi_cia402.csv" in names and "hmi_cia402.csv.1" in names
         info = z.read("info.txt").decode("utf-8")
     assert "Dexmart HMI" in info and "OMS2MD1V100b" in info and "node=6" in info
 
@@ -1665,7 +1672,7 @@ def test_mit_window_checks_by_itself_and_sends_only_after_enable(app, monkeypatc
 
     warnings = []
     monkeypatch.setattr("tkinter.messagebox.showwarning", lambda *a, **k: warnings.append(a))
-    monkeypatch.setattr(app, "confirm", lambda *a: True)
+    monkeypatch.setattr(app, "confirm", lambda *a, **k: True)
     _connect(app)
     page = app.mit.page
     drive = _drive(app)
@@ -1980,7 +1987,7 @@ def test_multidrive_rows_follow_the_a_hmi_notes():
 def test_multidrive_window_sends_confirms_and_frees_on_close(app, monkeypatch, caplog):
     caplog.set_level("INFO", logger="dexmart_hmi")
     confirms, errors = [], []
-    monkeypatch.setattr(app, "confirm", lambda *a: confirms.append(a[1]) or True)
+    monkeypatch.setattr(app, "confirm", lambda *a, **k: confirms.append(a[1]) or True)
     monkeypatch.setattr("tkinter.messagebox.showerror", lambda *a, **k: errors.append(a[1]))
     _connect(app)
     drive = _drive(app)
@@ -2018,7 +2025,7 @@ def test_multidrive_window_sends_confirms_and_frees_on_close(app, monkeypatch, c
 
 
 def test_multidrive_lite_window_offers_only_lite_commands_and_istop_all(app, monkeypatch):
-    monkeypatch.setattr(app, "confirm", lambda *a: True)
+    monkeypatch.setattr(app, "confirm", lambda *a, **k: True)
     _connect(app)
     drive = _drive(app)
     drive.ram[(1, 11)] = 2
@@ -2143,7 +2150,7 @@ def test_minimaster_ends_a_segmented_upload_it_started(app):
 
 def test_multidrive_motion_from_both_windows_to_one_drive_is_refused(app, monkeypatch):
     errors = []
-    monkeypatch.setattr(app, "confirm", lambda *a: True)
+    monkeypatch.setattr(app, "confirm", lambda *a, **k: True)
     monkeypatch.setattr("tkinter.messagebox.showerror", lambda *a, **k: errors.append(a[1]))
     _connect(app)
     drive = _drive(app)
@@ -2169,7 +2176,7 @@ def _md_two_axes(multi, monkeypatch):
     import threading
 
     app = multi
-    monkeypatch.setattr(app, "confirm", lambda *a: True)
+    monkeypatch.setattr(app, "confirm", lambda *a, **k: True)
     for n in (6, 7):
         app.controller.transport.drives[n].ram[(1, 11)] = 2
         app.controller.nmt_start(n, confirm=True)
@@ -2268,7 +2275,7 @@ def test_cia402_enable_confirm_lists_only_the_limits_the_mode_applies(cia):
 
 def test_multidrive_exclusivity_is_checked_again_on_the_worker(app, monkeypatch):
     errors = []
-    monkeypatch.setattr(app, "confirm", lambda *a: True)
+    monkeypatch.setattr(app, "confirm", lambda *a, **k: True)
     monkeypatch.setattr("tkinter.messagebox.showerror", lambda *a, **k: errors.append(a[1]))
     _connect(app)
     drive = _drive(app)
@@ -2410,7 +2417,7 @@ def test_multidrive_close_while_a_command_is_going_out_leaves_nothing_driven(mul
 
 def test_multidrive_confirm_shows_the_position_the_two_words_make(app, monkeypatch):
     confirms = []
-    monkeypatch.setattr(app, "confirm", lambda *a: confirms.append(a[1]) and False)
+    monkeypatch.setattr(app, "confirm", lambda *a, **k: confirms.append(a[1]) and False)
     _connect(app)
     page = app.md_window.page
     labels = dict(page.commands)
@@ -2717,3 +2724,225 @@ def test_cia402_torque_is_refused_after_a_stop_until_the_next_enable(cia):
     assert drive.od[(0x6071, 0)] == 0
     page.do_disable_voltage()
     _until(app, lambda: not app.motor.cia402().enabled)
+
+
+# ---- 2026-11-12 audit: the HMI in the hands of someone who does not know the code
+
+
+def test_mit_target_outside_the_shown_range_is_refused_not_clipped(app):
+    _connect(app)
+    page = app.mit.page
+    sent = []
+    page.streamer = SimpleNamespace(set_target=lambda *t: sent.append(t), running=True, stop=lambda: None)
+    try:
+        page.vars["vel"].set(17.5)  # 1.75 mistyped: the spinbox does not limit typed text
+        page._push()
+        assert sent == [] and "17.5" in page.range_note.cget("text")
+        page.vars["vel"].set(1.5)
+        page._push()
+        assert sent[-1][1] == 1.5 and page.range_note.cget("text") == ""
+        page.vars["kp"].set(500.0)  # inside the protocol range, outside the window's
+        assert page._checked_target() is None and "Kp" in page.range_note.cget("text")
+    finally:
+        page.streamer = None
+
+
+def test_eep_write_asks_first_with_the_node_and_both_values(app, monkeypatch):
+    from dexmart_hmi.pages import CalcDialog
+
+    _connect(app)
+    params = app.pages["params"]
+    _until(app, lambda: params.values.get("eep", {}).get("05-30") is not None, 10.0)
+    drive, asked, answer = _drive(app), [], [False]
+    monkeypatch.setattr(
+        "tkinter.messagebox.askyesno", lambda title, text, **k: asked.append(text) or answer[0]
+    )
+    before = drive.eep[(5, 30)]
+    d = CalcDialog(app, "05-30", {"eep": before, "ram": before})
+    d.target.set("eep")
+    d.display.set(str(before ^ 1))
+    d._ok()
+    _pump(app, 0.5)
+    assert "Node 6" in asked[0] and f"{before} → {before ^ 1}" in asked[0]
+    assert drive.eep[(5, 30)] == before and d.winfo_exists()  # No: nothing written, the keypad stays open
+    answer[0] = True
+    d._ok()
+    _until(app, lambda: drive.eep[(5, 30)] == before ^ 1)
+    d = CalcDialog(app, "09-19", {"eep": 6, "ram": 6})  # the node id says what the next power-on does
+    d.target.set("eep")
+    d.display.set("7")
+    answer[0] = False
+    d._ok()
+    assert "Node ID" in asked[-1] and drive.eep[(9, 19)] == 6
+    d.destroy()
+
+
+def test_file_write_backs_up_first_and_says_what_it_changes(multi, monkeypatch, tmp_path):
+    from dexmart.snapshot import Snapshot
+    from dexmart_hmi import copy_params
+    from dexmart_hmi.pages import FileWindow
+
+    asked, infos, answer = [], [], [False]
+    monkeypatch.setattr(
+        "tkinter.messagebox.askyesno", lambda title, text, **k: asked.append(text) or answer[0]
+    )
+    monkeypatch.setattr("tkinter.messagebox.showinfo", lambda title, text, **k: infos.append(text))
+    drive = multi.controller.transport.drives[6]
+    old = drive.eep[(1, 4)]
+    snap = Snapshot("eep", {"01-04": old + 1, "01-23": drive.eep[(1, 23)] + 5}, firmware="OTHER V9")
+    window = FileWindow(multi, "other.json", {"eep": snap})
+    window.write_all()
+    _until(multi, lambda: asked)
+    (backup,) = copy_params.backup_dir().glob("eep-node6-*.json")
+    assert str(backup) in asked[0] and "OTHER V9" in asked[0] and "01-23" in asked[0]  # another motor's file
+    _pump(multi, 0.3)
+    assert drive.eep[(1, 4)] == old  # No: the backup stays, nothing is written
+    answer[0] = True
+    window.write_all()
+    _until(multi, lambda: drive.eep[(1, 4)] == old + 1)
+    same = FileWindow(multi, "same.json", {"eep": Snapshot("eep", {"01-04": old + 1})})
+    same.write_all()
+    _until(multi, lambda: infos)
+    assert len(asked) == 2  # a file equal to the drive asks nothing
+    window.destroy()
+    same.destroy()
+
+
+def test_emergency_stop_says_when_a_cia402_stop_was_not_acknowledged(app, monkeypatch):
+    _connect(app)
+    errors = []
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda title, text, **k: errors.append(text))
+    c = app.motor.cia402()
+    c.enabled = True  # as after an Enable whose Disable Voltage then gets no reply
+    monkeypatch.setattr(app.controller, "run_stops", lambda motors: {})
+    app.emergency_stop()
+    _until(app, lambda: errors)
+    assert "Node 6" in errors[0] and "Disable Voltage" in errors[0]
+    c.enabled = False
+
+
+def test_set_zero_and_configure_are_refused_while_mit_holds_the_axis(app, monkeypatch):
+    _connect(app)
+    warnings, asked = [], []
+    monkeypatch.setattr("tkinter.messagebox.showwarning", lambda title, text, **k: warnings.append(text))
+    monkeypatch.setattr(app, "confirm", lambda *a, **k: asked.append(a) or False)
+    page = app.mit.page
+    page.streamer = SimpleNamespace(set_target=lambda *t: None, running=True, stop=lambda: None)
+    try:
+        page.set_zero()
+        app.configure_drive()
+        assert len(warnings) == 2 and "MIT" in warnings[1] and asked == []
+    finally:
+        page.streamer = None
+    app.configure_drive()
+    assert len(asked) == 1  # idle: the usual confirm
+
+
+def test_error_text_says_what_happened_and_what_to_do(app):
+    text = worker.describe(SdoTimeoutError("node 6: 6040h timed out"))
+    assert text.startswith("驅動器沒有回應。請檢查") and text.endswith(
+        "SdoTimeoutError: node 6: 6040h timed out"
+    )
+    blocked = SafetyError("node 6: an earlier write ended with its result unknown; create a new Controller")
+    assert "重新連線" in worker.describe(blocked) and "Controller" in worker.describe(blocked)
+    assert worker.brief(TransportError("CAN send failed")) == "轉接器或 CAN 介面出錯（CAN send failed）"
+
+
+def test_tool_windows_and_confirms_name_the_axis(multi, monkeypatch):
+    asked = []
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda title, text, **k: asked.append(text) or False)
+    monkeypatch.setattr("tkinter.messagebox.showwarning", lambda *a, **k: None)
+    assert "Node 6" in multi.mit.title() and "Node 6" in multi.cia402.title()
+    multi.select_axis(7)
+    _pump(multi, 0.5)
+    assert "Node 7" in multi.mit.title() and "PJI106" in multi.cia402.title()
+    multi.confirm("Dynamic", "go?")
+    assert asked[0].startswith("Node 7　PJI106")
+
+
+def test_net_io_window_warns_before_hiding_an_input_that_runs_the_motor(multi, monkeypatch):
+    asked, warnings, answer = [], [], [False]
+    monkeypatch.setattr(
+        "tkinter.messagebox.askyesno", lambda title, text, **k: asked.append(text) or answer[0]
+    )
+    monkeypatch.setattr("tkinter.messagebox.showwarning", lambda title, text, **k: warnings.append(text))
+    page = multi.netio.page
+    page.motion_bits, page._drive_x = {2}, 0b100
+    multi.netio.deiconify()
+    multi.netio._close()
+    assert asked and multi.netio.state() == "normal"  # No: the window stays
+    multi.select_axis(7)
+    assert warnings and multi.motor.node == 6
+    page._drive_x = 0
+    multi.netio._close()
+    assert len(asked) == 1 and multi.netio.state() == "withdrawn"
+
+
+def test_multidrive_close_says_when_free_did_not_go_out(multi, monkeypatch):
+    errors = []
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda title, text, **k: errors.append(text))
+
+    def broken():
+        raise TransportError("CAN send failed")
+
+    page = multi.md_window.page
+    monkeypatch.setattr(page, "_stop_targets", lambda keep: [(6, SimpleNamespace(free=broken))])
+    multi.md_window._close()
+    assert "Node 6" in errors[0] and "切斷馬達電源" in errors[0] and multi.md_window.state() == "withdrawn"
+
+
+def test_file_write_is_called_off_by_a_stop_during_the_backup_read(multi, monkeypatch):
+    from dexmart.snapshot import Snapshot
+    from dexmart_hmi.pages import FileWindow
+
+    asked = []
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda title, text, **k: asked.append(text) or True)
+    drive = multi.controller.transport.drives[6]
+    old = drive.eep[(1, 4)]
+    window = FileWindow(multi, "other.json", {"eep": Snapshot("eep", {"01-04": old + 1})})
+    window.write_all()
+    multi.stop_gen += 1  # the emergency stop, while the worker reads the EEP for the backup
+    _until(multi, lambda: window.status.cget("text") == "未寫入")
+    _pump(multi, 0.3)
+    assert not asked and drive.eep[(1, 4)] == old
+    window.destroy()
+
+
+def test_file_write_stopped_part_way_does_not_say_done(multi, monkeypatch):
+    from dexmart.snapshot import Snapshot
+    from dexmart_hmi.pages import FileWindow
+
+    boxes = []
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda title, text, **k: True)
+    monkeypatch.setattr("tkinter.messagebox.showinfo", lambda title, text, **k: boxes.append(("info", text)))
+    monkeypatch.setattr(
+        "tkinter.messagebox.showwarning", lambda title, text, **k: boxes.append(("warning", text))
+    )
+    part = [
+        SimpleNamespace(id="01-04", status="written", error=""),
+        SimpleNamespace(id="01-05", status="not_run", error=""),
+    ]
+    monkeypatch.setattr(multi.motor, "write_many", lambda *a, **k: part)
+    old = multi.controller.transport.drives[6].eep[(1, 4)]
+    window = FileWindow(multi, "other.json", {"eep": Snapshot("eep", {"01-04": old + 1})})
+    window.write_all()
+    _until(multi, lambda: boxes)
+    assert boxes[-1][0] == "warning" and "一部分" in boxes[-1][1] and "未執行 1 列" in boxes[-1][1]
+    window.destroy()
+
+
+def test_mit_holds_a_measured_position_outside_the_slider_range(multi):
+    page = multi.mit.page
+    page._held_pos = 12.3
+    page.vars["pos"].set(12.3)
+    assert page._target()[0] == 12.3  # Enable or 目前位置當目標 put it there: holding is not a move
+    page.vars["pos"].set(12.4)
+    with pytest.raises(ValueError):
+        page._target()
+
+
+def test_help_opens_the_manual(app, monkeypatch):
+    opened = []
+    monkeypatch.setattr("webbrowser.open", lambda url: opened.append(url))
+    app.open_manual()  # from source: docs/manual
+    assert opened and opened[0].startswith("file://") and opened[0].endswith("DexmartHMI-Manual.pdf")

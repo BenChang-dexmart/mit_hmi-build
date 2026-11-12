@@ -38,7 +38,7 @@ from dexmart.snapshot import Snapshot, load_pelb, save_pelb
 
 from . import log, theme
 from .i18n import T
-from .worker import JobCancelled, MitStreamer
+from .worker import JobCancelled, MitStreamer, brief, describe
 
 _PID = re.compile(r"\d\d-\d\d")
 
@@ -89,7 +89,7 @@ def offline_files() -> tuple[dict[str, object], str]:
     try:
         found = scan_files()
     except Exception as exc:  # a duplicate file set raises; the offline view then shows why
-        return {}, f"{type(exc).__name__}: {exc}"
+        return {}, brief(exc)
     labels = {}
     for (model, fw, version), fs in sorted(found.files.items()):
         where = T("內建") if fs.origin == "bundled" else T("外部")
@@ -299,13 +299,41 @@ class CalcDialog(tk.Toplevel):
             return
         target, pid, m, entry = self.target.get(), self.pid, self.app.motor, self.entry
         app, on_written = self.app, self.on_written
+        # a write clears the MIT ranges (the stream stops, the watchdog sends FD); 01-11 changes the mode
+        if app.refuse_while_controlled(self.title(), m, mit_only=pid != "01-11"):
+            return
+        if target == "eep":
+            old = self.values.get("eep")
+            text = T(
+                "Node {n}：把 {pid} 寫入 EEP？\n{old} → {new}\n斷電後仍保留。",
+                n=m.node,
+                pid=pid,
+                old="?" if old is None else old,
+                new=raw,
+            )
+            if pid == NODE_ID_PARAM:
+                text += "\n\n" + T(
+                    "這是 Node ID：重新上電後驅動器改用新的 Node，要到連線設定改成新的 Node 才連得上。"
+                )
+            elif "baud" in entry.name.lower():
+                text += "\n\n" + T("這是通訊速率：重新上電後，轉接器與連線設定要改成相同的速率才連得上。")
+            elif pid == "01-11":
+                text += "\n\n" + T("這是控制模式：重新上電後驅動器以新的模式啟動。")
+            if not messagebox.askyesno(self.title(), text, icon="warning", parent=self):
+                return
         self.destroy()
 
         def write():
             m.write_raw(pid, raw, target, confirm=target == "eep")
-            return m.read_raw(pid, target)
+            try:
+                return m.read_raw(pid, target)
+            except Exception as exc:  # the write itself went through: say so, not "write failed"
+                return exc
 
         def done(back):
+            if isinstance(back, BaseException):
+                app.note(T("{pid} 已寫入，但讀回失敗：{e}", pid=pid, e=brief(back)), theme.DANGER)
+                return
             if on_written:
                 on_written(pid, target, back)
             if entry.apply == "C":
@@ -406,7 +434,7 @@ class ParamsPage(Page):
             driver = _load(self._offline_files[label])
         except Exception as exc:
             self.offline_catalog, self.offline_groups = None, {}
-            self.offline_note.configure(text=f"{type(exc).__name__}: {exc}")
+            self.offline_note.configure(text=brief(exc))
         else:
             self.offline_catalog = build_catalog(driver, load_params())
             self.offline_groups = driver.groups
@@ -762,19 +790,100 @@ class FileWindow(tk.Toplevel):
         m = self._bound_motor()
         if m is None or "eep" not in self.columns:
             return
-        values = self.columns["eep"].writable_values()
-        text = T("Node {n}：確定要執行?", n=m.node)
+        from .copy_params import backup_dir, offset_ids
+
+        title = T("將參數檔寫入驅動器")
+        if self.app.refuse_while_controlled(title, m):
+            return
+        snapshot = self.columns["eep"]
+        values = snapshot.writable_values()
+        notes = []
         file_id = values.get(NODE_ID_PARAM)
         if file_id is not None and (file_id or 1) != m.node:  # a file from another drive: keep this node's id
             del values[NODE_ID_PARAM]
-            text += "\n\n" + T(
-                "參數檔的 09-19（Node ID）是 {v}，與 Node {n} 不同，不會寫入。", v=file_id, n=m.node
+            notes.append(
+                T("參數檔的 09-19（Node ID）是 {v}，與 Node {n} 不同，不會寫入。", v=file_id, n=m.node)
             )
-        if not messagebox.askyesno(T("將參數檔寫入驅動器"), text, parent=self):
-            return
-        self.status.configure(text=T("進行中，請耐心等待…"))
+        self.status.configure(text=T("讀取驅動器並備份中…"))
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        gen = self.app.stop_gen
+
+        def failed(_exc):
+            if self.winfo_exists():
+                self.status.configure(text=T("未寫入"))
+
+        def called_off() -> bool:
+            """The read and the confirm box take seconds: a stop, a disconnect, a closed window or a control
+            window that took the axis meanwhile all mean nothing is written."""
+            if not self.winfo_exists():
+                return True
+            controller = self.app.controller
+            gone = controller is None or controller.motors.get(m.node) is not m
+            if gone or self.app.stop_gen != gen or self.app.refuse_while_controlled(title, m):
+                self.status.configure(text=T("未寫入"))
+                return True
+            return False
+
+        def read():  # nothing is written without a backup of what the drive holds now
+            before = m.read_all("eep")
+            folder = backup_dir()
+            folder.mkdir(parents=True, exist_ok=True)
+            path = folder / f"eep-node{m.node}-{stamp}.json"
+            before.save_json(path)
+            return before, path
+
+        def ready(result):
+            before, path = result
+            if called_off():
+                return
+            changed = sorted(pid for pid, v in values.items() if before.values.get(pid) != v)
+            if not changed:
+                self.status.configure(text=T("完成"))
+                messagebox.showinfo(title, T("參數檔與驅動器相同，沒有要寫入的參數。"), parent=self)
+                return
+            lines = [
+                T(
+                    "Node {n}（{m}）：將把 {k} 個與驅動器不同的參數寫入 EEP。\n寫入前的參數已備份到：\n{p}",
+                    n=m.node,
+                    m=m.model.name,
+                    k=len(changed),
+                    p=path,
+                )
+            ]
+            firmware = m.identity.firmware_version
+            if snapshot.firmware and snapshot.firmware != firmware:
+                lines.append(
+                    T(
+                        "參數檔的韌體是 {a}，驅動器是 {b}：不同韌體的參數可能不相容。",
+                        a=snapshot.firmware,
+                        b=firmware,
+                    )
+                )
+            own = [pid for pid in changed if pid in offset_ids(m.catalog)]
+            if own:
+                lines.append(
+                    T(
+                        "包含這顆馬達自己的校正值（{l}）：參數檔如果來自別顆馬達，請按「否」。",
+                        l=", ".join(own[:8]) + ("…" if len(own) > 8 else ""),
+                    )
+                )
+            lines += notes
+            if not messagebox.askyesno(title, "\n\n".join(lines), icon="warning", parent=self):
+                self.status.configure(text=T("未寫入"))
+                return
+            if called_off():  # the box runs the event loop: an Enable or a stop may have come in
+                return
+            self.status.configure(text=T("進行中，請耐心等待…"))
+            self.app.run(
+                lambda: m.write_many(values, "eep", confirm=True, stop=lambda: self.app.stop_gen != gen),
+                done,
+                T("寫入驅動器"),
+                on_error=failed,
+            )
 
         def done(results):
+            if not self.winfo_exists():
+                return
             failed = [f"{r.id}: {r.error}" for r in results if r.status == "failed"]
             count = {k: sum(r.status == k for r in results) for k in ("written", "unchanged", "not_run")}
             summary = T(
@@ -786,10 +895,18 @@ class FileWindow(tk.Toplevel):
             self.status.configure(text=(T("寫入失敗") if failed else T("完成")) + "　" + summary)
             if failed:
                 messagebox.showerror(T("寫入驅動器"), "\n".join(failed) + "\n\n" + summary, parent=self)
+            elif count["not_run"]:  # stopped part-way: the EEP now holds a mix of old and new values
+                messagebox.showwarning(
+                    T("寫入驅動器"),
+                    T("只寫入了一部分參數：驅動器的 EEP 現在是新舊混合。請再寫入一次，或開啟備份檔寫回。")
+                    + "\n\n"
+                    + summary,
+                    parent=self,
+                )
             else:
                 messagebox.showinfo(T("提示資訊"), T("完成!\n驅動器需要重新上電才會生效"), parent=self)
 
-        self.app.run(lambda: m.write_many(values, "eep", confirm=True), done, T("寫入驅動器"))
+        self.app.run(read, ready, T("寫入驅動器"), on_error=failed)
 
 
 # --------------------------------------------------------------------------- 監視資料 (A_HMI §4)
@@ -1294,7 +1411,7 @@ CIA402_MODES = (
         "PT 力矩（斜坡）",
         True,
         "力矩以 Basic Joint Control（6060h = −1）送出，單位 ‰ 是額定力矩的千分之一。力矩以 1000‰/s 加上去；速度接近「力矩模式速度上限」時自動減小。空載時馬達會加速到速度上限並維持；歸零後滑行停下。參考：PJI106、空載、50‰ 約 90000 inc/s。",
-        "輸入力矩，按「送出」。力矩以斜坡加上去，按「歸零」才會停。100‰ = 額定力矩的 10%。",
+        "按「送出」後力矩以斜坡加上並維持；「歸零」只放掉力矩，不煞車。100‰ = 額定力矩的 10%。",
     ),
     (
         "hm",
@@ -1326,7 +1443,7 @@ CIA402_MODES = (
         "CST 力矩（直接）",
         True,
         "力矩以 Basic Joint Control（6060h = −1）送出，單位 ‰ 是額定力矩的千分之一。力矩直接寫入，不加斜坡；速度接近「力矩模式速度上限」時自動減小。空載時馬達會加速到速度上限並維持；歸零後滑行停下。參考：PJI106、空載、50‰ 約 90000 inc/s。",
-        "輸入力矩，按「送出」。力矩直接給，按「歸零」才會停。100‰ = 額定力矩的 10%。",
+        "按「送出」後力矩直接給並維持；「歸零」只放掉力矩，不煞車。100‰ = 額定力矩的 10%。",
     ),
 )
 SPEED_MODES, TORQUE_MODES = ("pv", "csv"), ("pt", "cst")
@@ -1371,6 +1488,7 @@ CIA402_LOG_FIELDS = (
     "center",
     "detail",
 )  # column order: docs/CIA402_PAGE.md "CSV log"
+CIA402_LOG_MAX = 5_000_000  # bytes; the file then moves to hmi_cia402.csv.1
 _cia402_log_lock = threading.Lock()  # the Tk thread, the worker and the stop threads all append here
 _cia402_log_warned = False  # the first write failure is printed to stderr; later ones are dropped silently
 
@@ -1407,6 +1525,8 @@ def _cia402_log(event, node, center, detail="", reading=None, when=None) -> None
         path = cia402_log_path()
         with _cia402_log_lock:
             path.parent.mkdir(parents=True, exist_ok=True)
+            if path.is_file() and path.stat().st_size > CIA402_LOG_MAX:  # keep one old file, drop the rest
+                path.replace(path.with_suffix(".csv.1"))
             with open(path, "a", encoding="utf-8", newline="") as f:
                 writer = csv.DictWriter(f, CIA402_LOG_FIELDS, lineterminator="\n")
                 if f.tell() == 0:
@@ -1701,6 +1821,7 @@ class Cia402Page(ToolPage):
                     "速度到「力矩模式速度上限」的一半開始減力矩，到上限時力矩為 0；超過 1.5 倍時歸零並送 Quick stop。"
                 ),
                 T("限速由本程式執行：程式關閉或 CAN 斷線時，驅動器會保持最後的力矩。"),
+                T("力矩模式不保持位置：Enable 後軸可以自由轉動；「歸零」只放掉力矩，不煞車，有負載會落下。"),
                 T("Enable 時 Kp／Ks（參數 07-21、07-22）必須是 0，否則拒絕。"),
             ]
         notes += [
@@ -1787,9 +1908,7 @@ class Cia402Page(ToolPage):
         if self._stop_error is not None:
             what, exc = self._stop_error
             self._stop_error = None
-            messagebox.showerror(
-                T("CiA 402"), T("{what} 失敗：{e}", what=what, e=f"{type(exc).__name__}: {exc}"), parent=self
-            )
+            messagebox.showerror(T("CiA 402"), T("{what} 失敗：{e}", what=what, e=describe(exc)), parent=self)
 
     def _poll(self):
         m = self.motor
@@ -1884,7 +2003,7 @@ class Cia402Page(ToolPage):
         messagebox.showwarning(T("CiA 402"), text, parent=self)
 
     def _error(self, title: str, exc: BaseException) -> None:
-        messagebox.showerror(title, f"{type(exc).__name__}: {exc}", parent=self)
+        messagebox.showerror(title, describe(exc), parent=self)
 
     def _logged(self, event: str, m, start: str, fn):
         """Worker job wrapper: logs start when the job begins, then ok or error. The error is re-raised, so
@@ -2028,8 +2147,10 @@ class Cia402Page(ToolPage):
     def _limits_text(key: str, vmax: int, acc: int, torque: int) -> str:
         """Only the limits Enable applies in this mode."""
         if key in TORQUE_MODES:
-            return T(
-                "力矩上限 {t}‰（1‰ = 額定力矩的 0.1%）；速度上限 {v} inc/s；Kp = Ks = 0", t=torque, v=vmax
+            return (
+                T("力矩上限 {t}‰（1‰ = 額定力矩的 0.1%）；速度上限 {v} inc/s；Kp = Ks = 0", t=torque, v=vmax)
+                + "\n"
+                + T("力矩模式不保持位置：Enable 後軸可以自由轉動，有負載會落下")
             )
         parts = [T("速度上限 {v} inc/s", v=vmax)]
         if key in ("pp", "pv"):
@@ -2593,6 +2714,7 @@ class ToolWindow(tk.Toplevel):
 
     def __init__(self, app, title, page_cls, geometry):
         super().__init__(app)
+        self._title = title
         self.title(title)
         self.geometry(geometry)
         self._size: tuple[int, int] | None = tuple(int(v) for v in geometry.split("x"))
@@ -2617,9 +2739,11 @@ class ToolWindow(tk.Toplevel):
         self.withdraw()
 
     def on_connected(self, motor):
+        self.title(f"{self._title}　Node {motor.node}　{motor.model.name}")  # which axis this window drives
         self.page.on_connected(motor)
 
     def on_disconnected(self):
+        self.title(self._title)
         self.page.on_disconnected()
 
 
@@ -2673,6 +2797,18 @@ class Cia402Window(ToolWindow):
 class NetIoWindow(ToolWindow):
     def __init__(self, app):
         super().__init__(app, "Net IO", NetIoPage, "520x560")
+
+    def _close(self):  # closing does not turn the inputs off (the emergency stop does not either)
+        if self.page.motion_on() and not messagebox.askyesno(
+            "Net IO",
+            T(
+                "Net IO 仍開著會讓馬達運轉的輸入，關閉視窗不會停止。\n要停請按「否」，再按「全部取消」。\n仍要關閉視窗？"
+            ),
+            icon="warning",
+            parent=self,
+        ):
+            return
+        self.withdraw()
 
     def show(self):
         super().show()
@@ -2762,6 +2898,8 @@ class MitPage(ToolPage):
             spin.grid(row=r, column=4, padx=(10, 0))
             spin.bind("<Return>", lambda _e: self._push())
         grid.columnconfigure(2, weight=1)
+        self.range_note = ttk.Label(grid, text="", foreground=theme.DANGER)
+        self.range_note.grid(row=len(self.FIELDS), column=0, columnspan=5, sticky="w", pady=(6, 0))
 
         fb = ttk.LabelFrame(self, text=T("回饋"), padding=10)
         fb.pack(fill="x")
@@ -2785,8 +2923,40 @@ class MitPage(ToolPage):
         self.stop_stream()
         super().on_disconnected()
 
+    _held_pos = None  # the position Enable or 目前位置當目標 put in the field: holding there is not a move
+
     def _target(self):
-        return tuple(float(self.vars[k].get()) for k, *_ in self.FIELDS)
+        """The five targets. A typed value outside the range shown beside its slider is refused (ValueError),
+        never clipped: the spinbox does not limit typed text, and the protocol range is far wider (velocity
+        65 rad/s, Kp 500). The measured position is accepted as it is, outside the slider range too."""
+        out = []
+        for key, label, lo, hi, *_ in self.FIELDS:
+            try:
+                value = float(self.vars[key].get())
+            except (tk.TclError, ValueError):
+                raise ValueError(T("{name} 不是數字，未送出", name=T(label))) from None
+            if not lo <= value <= hi and (key, value) != ("pos", self._held_pos):
+                raise ValueError(
+                    T(
+                        "{name} = {v} 超出 {lo} ~ {hi}，未送出",
+                        name=T(label),
+                        v=f"{value:g}",
+                        lo=f"{lo:g}",
+                        hi=f"{hi:g}",
+                    )
+                )
+            out.append(value)
+        return tuple(out)
+
+    def _checked_target(self):
+        """_target(), or None with the reason shown in the window (no box: one would hide the stop button)."""
+        try:
+            target = self._target()
+        except ValueError as exc:
+            self.range_note.configure(text=str(exc))
+            return None
+        self.range_note.configure(text="")
+        return target
 
     def _slid(self, var, step, digits):
         """Scale callback: snap the dragged value to the step so the field shows no long float."""
@@ -2798,8 +2968,9 @@ class MitPage(ToolPage):
         return snap
 
     def _push(self):
-        if self.streamer is not None:
-            self.streamer.set_target(*self._target())
+        target = self._checked_target()  # a refused value keeps the last target on the stream
+        if self.streamer is not None and target is not None:
+            self.streamer.set_target(*target)
 
     def on_connected(self, motor):
         super().on_connected(motor)
@@ -2823,7 +2994,7 @@ class MitPage(ToolPage):
                 self._check = None
                 return
             if isinstance(result, BaseException):
-                self._check = ("fail", f"{type(result).__name__}: {result}")
+                self._check = ("fail", brief(result))
             else:
                 self._check = ("ok", "")
 
@@ -2876,7 +3047,7 @@ class MitPage(ToolPage):
         The streamer is registered here, on the Tk thread, so stop/e-stop always reach it; an e-stop while
         this job waits or runs (app.stop_gen changes) cancels it."""
         m = self.app.require_motor()
-        if m is None or self.active():
+        if m is None or self.active() or self._checked_target() is None:
             return
         if not self.app.confirm(
             "Enable",
@@ -2923,14 +3094,15 @@ class MitPage(ToolPage):
                 return  # dropped by the e-stop, which already sent FD and stopped the streamer
             if isinstance(pos, BaseException):
                 streamer.stop()
-                m.disable()
-                messagebox.showerror("Enable", f"{type(pos).__name__}: {pos}")
+                self._send_fd(m)
+                messagebox.showerror("Enable", describe(pos))
                 return
             if pos is None:
                 return
             self._enabled_gen, self._enabled_motor = gen, m
             self._check = ("ok", "")
-            self.vars["pos"].set(round(pos, 4))
+            self._held_pos = round(pos, 4)
+            self.vars["pos"].set(self._held_pos)
             self.vars["vel"].set(0.0)
             self.stream_btn.configure(text=T("停止連續送出"))
 
@@ -2940,21 +3112,39 @@ class MitPage(ToolPage):
         self._enabled_gen = None
         self.app.stop_gen += 1
         self.stop_stream()
-        if self.motor is not None:
-            self.motor.disable()  # lock-free, on the Tk thread
+        if self.motor is not None and self._send_fd(self.motor):  # lock-free, on the Tk thread
             log.info("mit disable", node=self.motor.node)  # after the FD: a slow log write must not delay it
+
+    def _send_fd(self, m) -> bool:
+        """FD to m. A failed send is the one thing the operator must be told at once, in plain words."""
+        try:
+            m.disable()
+            return True
+        except Exception as exc:
+            log.error("mit disable: FD not sent", node=m.node, detail=f"{type(exc).__name__}: {exc}")
+            messagebox.showerror(
+                "MIT", T("停止命令沒有送出，請立即切斷馬達電源！\n（FD 送出失敗：{e}）", e=exc), parent=self
+            )
+            return False
 
     def hold_here(self):
         if self.motor is not None and self.motor.state is not None:
-            self.vars["pos"].set(round(self.motor.state.pos, 4))
+            self._held_pos = round(self.motor.state.pos, 4)
+            self.vars["pos"].set(self._held_pos)
             self.vars["vel"].set(0.0)
             self._push()
 
     def set_zero(self):
         m = self.app.require_motor()
-        if m and self.app.confirm(
+        if m is None:
+            return
+        if self.active() or self.can_send():  # a new zero under a running stream is a position step
+            messagebox.showwarning("Set Zero", T("請先按 Disable，再設定零點。"), parent=self)
+            return
+        if self.app.confirm(
             "Set Zero",
             T("把目前位置設為零點？\n零點會永久保留（Reset Drive 後仍在），原零點無法復原。\n請先 Disable。"),
+            m,
         ):
             self.app.run(lambda: m.set_zero(confirm=True), None, "Set Zero")
 
@@ -2973,8 +3163,8 @@ class MitPage(ToolPage):
         if m and not self.can_send():
             messagebox.showwarning("MIT", T("請先按 Enable"))
             return
-        if m:
-            target = self._target()
+        target = self._checked_target() if m else None
+        if target is not None:
             self.app.run(lambda: m.send_mit(*target), None, T("送出 MIT"))
 
     def toggle_stream(self):
@@ -2988,8 +3178,11 @@ class MitPage(ToolPage):
         if not self.can_send() or m.limits is None:
             messagebox.showwarning("MIT", T("請先按 Enable"))
             return
+        target = self._checked_target()
+        if target is None:
+            return
         self.streamer = MitStreamer(m, self._rate())
-        self.streamer.set_target(*self._target())
+        self.streamer.set_target(*target)
         self.streamer.start()
         self.stream_btn.configure(text=T("停止連續送出"))
 
@@ -3100,6 +3293,10 @@ class NetIoPage(ToolPage):
         for var in self.functions:
             var.set("")
         self._show_rows([], 0)
+
+    def motion_on(self) -> bool:
+        """True while the drive's last read X has an input on whose function runs the motor."""
+        return any(self._drive_x >> b & 1 for b in self.motion_bits)
 
     def pending_bits(self) -> set[int]:
         """Inputs ticked differently from the drive's last read value (not sent yet)."""

@@ -15,6 +15,7 @@ from dexmart.motor import NODE_ID_PARAM
 from . import log as hlog
 from . import theme
 from .i18n import T
+from .worker import brief
 
 _PID = re.compile(r"^\d\d-\d\d$")
 
@@ -83,13 +84,13 @@ def copy_to(values: dict[str, int], target, stamp: str, stop=None) -> dict:
         path = folder / f"eep-node{target.node}-{stamp}.json"
         before.save_json(path)
     except Exception as exc:  # no backup: nothing is written to this target
-        report["error"] = T("備份失敗，未寫入：{e}", e=f"{type(exc).__name__}: {exc}")
+        report["error"] = T("備份失敗，未寫入：{e}", e=brief(exc))
         return report
     report["backup"] = str(path)
     try:
         results = target.write_many(values, "eep", confirm=True, stop=stop)
     except Exception as exc:  # refused before the first frame (range, mask, gate): nothing was written
-        report["error"] = f"{type(exc).__name__}: {exc}"
+        report["error"] = brief(exc)
         return report
     for r in results:
         if r.status == "failed":
@@ -100,7 +101,7 @@ def copy_to(values: dict[str, int], target, stamp: str, stop=None) -> dict:
         after = target.read_all("eep")
     except Exception as exc:
         report["error"] = (report["error"] + "; " if report["error"] else "") + T(
-            "讀回失敗：{e}", e=f"{type(exc).__name__}: {exc}"
+            "讀回失敗：{e}", e=brief(exc)
         )
         return report
     report["diff"] = [
@@ -285,7 +286,7 @@ class CopyDialog(tk.Toplevel):
                 return
             self.go_btn.state(["!disabled"])
             if isinstance(reports, BaseException):
-                self._show(T("讀取來源失敗，未寫入：{e}", e=f"{type(reports).__name__}: {reports}"))
+                self._show(T("讀取來源失敗，未寫入：{e}", e=brief(reports)))
                 return
             lines = [
                 T("Node {n}：已按緊急停止，未寫入", n=r["node"]) if r.get("stopped") else report_text(r)

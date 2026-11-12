@@ -23,11 +23,12 @@ Dexmart 關節模組（PJI57／PJI78／PJI106）的參數、監視、診斷與 M
   DexmartHMI-Manual.pdf              使用說明書（介面、操作步驟、尚未完成與未驗證的功能）。
   SHA256SUMS.txt                     檔案校驗碼。
 
-能做什麼（依參數檔與型號）
-  同型號的 .mdi2 和 .ddi2 都在，且驅動器 device name 對得到型號  全部：參數讀寫、監視、診斷、MIT、Multi-Drive、CiA 402、Net IO
-  只有 .mdi2，或 device name 對不到型號                         只能讀寫參數
-  沒有對應的 .mdi2                                              只能讀取
-  已登記的 device name：PJI106 = 01-OMS2C-N015RE，PJI78 = 01-OMS1C-N010RE。PJI57（OMJ1）尚未登記。
+能做什麼（依參數檔）
+  同型號的 .mdi2 和 .ddi2 都在   全部：參數讀寫、監視、診斷、MIT、Multi-Drive、CiA 402、Net IO
+  只有 .mdi2                    只能讀寫參數
+  沒有對應的 .mdi2               只能讀取
+  型號決定力矩上限：device name 已登記時用登記的型號（PJI106 = 01-OMS2C-N015RE，PJI78 = 01-OMS1C-N010RE）；
+  對不到時用連線設定選的型號，Enable 的確認框會寫出型號與峰值力矩。PJI57（OMJ1）尚未登記，要在連線設定選 PJI57。
   檔名不限，程式看檔頭的 Model／FW／Version 對韌體版號。
 
 轉接器
@@ -63,4 +64,5 @@ Dexmart 關節模組（PJI57／PJI78／PJI106）的參數、監視、診斷與 M
 安全
   ■ 按鈕或 Esc 對全部馬達送停止（FD，釋放扭力）。這不是硬體急停：必須能隨時切斷馬達電源。
   讓馬達出力前，確認機構與負載安全；有負載時 FD 會讓負載落下。
-  未在實機驗證：PJI78 的 Multi-Drive、Net IO、有負載、多顆同時（參數寫入、單顆 MIT、CiA 402 PP 已驗證，2026-10-19）、外部 driverlist 資料夾。第一次使用先只讀取。
+  未在實機驗證：Multi-Drive／Multi-Drive Lite 視窗、Net IO、有負載、多顆同時運轉、新版參數檔的驅動板、外部 driverlist 資料夾。
+  CiA 402 的 PT／CST 在 PJI106 實機送出力矩後馬達不轉，不要依賴。詳見 DexmartHMI-Manual.pdf 第 8 章。第一次使用先只讀取。

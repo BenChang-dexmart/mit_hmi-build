@@ -187,7 +187,7 @@ SDK 的 MIT 看門狗預設 0.1 秒（2026-10-05 加入）：手動逐行執行 
   - ~~05-23 計時在 MIT disable 時是否也在跑~~：2026-10-06 實機 disable 中靜默 1.5 s 不觸發。
   - switched_on 狀態下寫 60FFh／6071h = 0 是否被接受（SDK 在 PV／PT `enable_operation` 前會寫 0；被 abort 時 enable 失敗）。
   - ~~NMT reset communication 是否讓 RAM 01-11 生效~~：2026-10-06 實機不生效（Data01 維持 6），與 SDK 假設一致。
-  - Configure 是否重建 PDO mapping（SDK 在 01-11 寫入與 Configure 後丟掉 mapping 快取）。
+  - ~~Configure 是否重建 PDO mapping~~：2026-11-12 實機不重建（EEP 01-11 = 5 時，RAM 2 + Configure 後仍是 CiA 402 CAN 對應）。
   - ~~NMT pre-op 後是否仍處理 RPDO~~：2026-10-06 實機 pre-op 下 SVON 無效，不處理。stop 狀態未測（CiA 301 也不處理）。
   - ~~605Ah 的值~~：2026-10-06 實機讀到 2（quick stop 完成後斷電，transition 12）。quick_stop_active 的實際停留時間未量測；SDK 對 halt／disable operation 的競態重送用 quick stop，對 PJI106 不會停在保持激磁的狀態。
   - Alarm Reset／ALM_RST 後，Net IO 或 Multi-Drive 運轉指令是否恢復（SDK：ALM_RST 要 confirm）。
@@ -255,6 +255,7 @@ SDK 的 MIT 看門狗預設 0.1 秒（2026-10-05 加入）：手動逐行執行 
 - 步驟 23 CSP（PJI106 node 3，N 20000，vmax 10000，17:58）：通過。HMI 每 10 ms 送 607Ah（每步 100 inc）加 SYNC，0 → 20000 共 2.63 s（200 步，實際每步約 13 ms）；之後 6064h 停在 19999~20003，6041h 一直 1737h。Disable Voltage 後停在 19999。第一次 Enable 誤用 vmax 1000，Disable 後改 10000 重新 Enable。
 - 步驟 23 PT（PJI106 node 3，力矩上限 100‰，17:59）：未通過，馬達不轉。HMI 送出與 3 s 自動歸零都正常（6071h 寫入沒有 abort）。20‰：6064h 19999 → 20074（+75 inc）後停住；50‰：20074 → 20071（−3 inc）。6041h 一直 0737h。與 2026-10-06 SDK 實機結果相同（只動 30～90 inc 就停）。PT 是否真的出力、6071h 換算、是否另有力矩模式速度限制參數：UNKNOWN，要問原廠。PT 維持「未實機驗收」。
 - 步驟 23 CST（PJI106 node 3，力矩上限 100‰，18:02）：未通過，完全不動。50‰ 送出（沒有 abort），3 s 後自動歸零；6064h 一直 20074，6041h 一直 1737h。HMI 沒送 SYNC（CSV 不送 SYNC 也會動）；CST 是否需要 SYNC、是否真的出力：UNKNOWN，與 PT 一起問原廠。CST 維持「未實機驗收」。
+- 步驟 24 Multi-Drive 第一次（PJI106 node 3，2026-11-12 10:22）：送出前被 SDK 擋下，`no RPDO carries the Multi-Drive mapping`。EEP 01-11 = 5；操作員把 RAM 01-11 寫成 2 並 Configure（RAM 讀回 2），之後讀 1600h～1603h 仍是 CiA 402 CAN 的對應（RPDO1 = 6040h/16、6060h/8、607Ah/32；RPDO2 = 60FFh、6081h；RPDO3 = 6083h、6084h；RPDO4 空），09-26 = 0、09-27 = 1110h。**Configure 不重建 PDO mapping**（待查項目解決）：對應在上電時依 EEP 01-11 決定（v8 §9.2.2、§16），所以從 CiA 402 換到 Multi-Drive 要寫 EEP 01-11 再重置驅動器。2026-10-06 `mode-set --mode 2` 能用是因為當時 EEP 01-11 = 6，上電的對應就是 MultiCMD。SDK 的錯誤訊息改成說明這件事。
 
 ## 已知限制（1.0.0）
 

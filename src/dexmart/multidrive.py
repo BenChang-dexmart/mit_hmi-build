@@ -125,7 +125,12 @@ class MultiDrive:
                 m._register_stop(self._stop_on_close)
                 return n
         name = "Multi-Drive Lite" if self.lite else "Multi-Drive"
-        raise SafetyError(f"node {m.node}: no RPDO carries the {name} mapping of §16.1; check 09-26")
+        # the mapping is built at power-on from EEP 01-11 (v8 §9.2.2, §16); Configure does not rebuild it (bench
+        # 2026-11-12: EEP 01-11 = 5, RAM 2 + Configure left the CiA 402 CAN mapping in place)
+        raise SafetyError(
+            f"node {m.node}: no RPDO carries the {name} mapping of §16.1. The drive builds its PDO mapping at "
+            "power-on from EEP 01-11: write EEP 01-11 = 0, 1 or 2, then reset or power-cycle the drive"
+        )
 
     def _values(self, name: str, echo: bool, data1: int, data2: int) -> list[int]:
         cmd = code(name, echo, self.lite)

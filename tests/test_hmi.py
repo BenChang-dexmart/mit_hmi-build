@@ -2172,10 +2172,17 @@ def _md_two_axes(multi, monkeypatch):
         row["cmd"].set(labels["JG"])
         row["d2"].set("10")
     page.limit.set("100")
-    gate = threading.Event()  # node 6's echo wait blocks until the test lets it go
-    obj6 = app.controller.motors[6].multidrive()
-    real = obj6.wait_echo
-    monkeypatch.setattr(obj6, "wait_echo", lambda *a: gate.wait(5) and real(*a))
+    from dexmart_hmi import multidrive_window
+
+    gate = threading.Event()  # after node 6's command is out, the send blocks until the test lets it go
+    real = multidrive_window.send_row
+
+    def send_then_wait(obj, row):
+        real(obj, row)
+        if row.node == 6:
+            gate.wait(5)
+
+    monkeypatch.setattr(multidrive_window, "send_row", send_then_wait)
     return app, page, gate
 
 
@@ -2416,3 +2423,69 @@ def test_multidrive_confirm_shows_the_position_the_two_words_make(app, monkeypat
     page.rows[0]["d2"].set("-100")  # low word only: +65436, not -100
     page.send_commands()
     assert "65436" in confirms[-1]
+
+
+def test_dialogs_without_a_parent_open_over_the_window_in_use(app, monkeypatch):
+    from tkinter import messagebox
+
+    from dexmart_hmi import theme
+
+    seen = []
+    monkeypatch.setattr(theme, "_show_dialog", lambda *a, **k: seen.append(k.get("parent")) or "yes")
+    _connect(app)
+    app.open_cia402()
+    monkeypatch.setattr(
+        app, "focus_get", lambda: app.cia402.page.enable_btn
+    )  # the operator clicked in that window
+    messagebox.askyesno("t", "m")
+    assert seen == [app.cia402]
+    messagebox.showinfo("t", "m", parent=app)  # an explicit parent is kept
+    assert seen[-1] is app
+
+
+def test_copy_leaves_out_offsets_and_position_calibration_by_default(app):
+    from dexmart_hmi.copy_params import offset_ids
+
+    _connect(app)
+    ids = offset_ids(app.motor.catalog)
+    assert {"01-07", "01-16", "08-14", "01-23", "01-24"} <= set(
+        ids
+    )  # 01-23/24 differ per motor (bench 11-12)
+
+
+def test_multidrive_rows_all_go_out_before_the_first_echo_wait(multi, monkeypatch):
+    app, page, gate = _md_two_axes(multi, monkeypatch)
+    gate.set()
+    d6, d7 = (app.controller.transport.drives[n] for n in (6, 7))
+    order = []
+    for n in (6, 7):
+        obj = app.controller.motors[n].multidrive()
+        real = obj.wait_echo
+        monkeypatch.setattr(
+            obj,
+            "wait_echo",
+            lambda *a, real=real: order.append((len(_jg_sent(d6)), len(_jg_sent(d7)))) or real(*a),
+        )
+    page.send_commands()
+    _until(app, lambda: not page._busy)
+    assert order and order[0] == (1, 1)  # both JG frames were out when the first wait began
+    page.stop_all()
+
+
+def test_multidrive_picking_a_command_without_data_clears_the_data(app):
+    _connect(app)
+    page = app.md_window.page
+    labels = dict(page.commands)
+    row = page.rows[0]
+    row["cmd"].set(labels["JG"])
+    row["d1"].set("5")
+    row["d2"].set("60")
+    page._clear_data(0)
+    assert (row["d1"].get(), row["d2"].get()) == ("0", "60")  # JG keeps its speed, Data1 must be 0
+    row["cmd"].set(labels["FREE"])
+    page._clear_data(0)
+    assert (row["d1"].get(), row["d2"].get()) == ("0", "0")
+    row["cmd"].set(labels["CMR"])
+    row["d1"].set("1")
+    page._clear_data(0)
+    assert row["d1"].get() == "1"  # position commands use both words

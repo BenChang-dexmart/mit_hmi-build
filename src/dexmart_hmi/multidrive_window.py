@@ -7,6 +7,7 @@ close() and the emergency stop send FREE to every drive that got a motion comman
 nodes only (user 2026-11-11)."""
 
 import logging
+import time
 import tkinter as tk
 from dataclasses import dataclass
 from tkinter import messagebox, ttk
@@ -197,7 +198,9 @@ class MultiDrivePage(ttk.Frame):
             if lite:
                 check.state(["disabled"])  # §15.2 lists no NoEcho codes
             widgets.append(check)
-            widgets.append(ttk.Combobox(step2, textvariable=cmd, values=labels, state="readonly", width=22))
+            box = ttk.Combobox(step2, textvariable=cmd, values=labels, state="readonly", width=22)
+            box.bind("<<ComboboxSelected>>", lambda _e, i=r: self._clear_data(i))
+            widgets.append(box)
             if not lite:
                 widgets.append(ttk.Entry(step2, textvariable=d1, width=8))
             widgets.append(ttk.Entry(step2, textvariable=d2, width=8))
@@ -344,10 +347,11 @@ class MultiDrivePage(ttk.Frame):
                 if limit is not None:
                     obj.set_speed_limit(limit)
                 objs[r.node] = obj
-            out = []
-            for r in rows:
+            out: dict[int, object] = {}
+            sent = []
+            for i, r in enumerate(rows):
                 if stopped() and r.motion:  # a stop landed: no more motion from this send
-                    out.append((r, JobCancelled(T("已按停止，未送出"))))
+                    out[i] = JobCancelled(T("已按停止，未送出"))
                     continue
                 obj, m = objs[r.node], controller.motors[r.node]
                 before = m.tpdo(obj.rpdo)
@@ -358,22 +362,28 @@ class MultiDrivePage(ttk.Frame):
                     if r.motion:
                         self.driven.add(r.node)
                 except Exception as exc:  # refused or failed: report what went out, send nothing after it
-                    out.append((r, SendFailed(f"{type(exc).__name__}: {exc}")))
-                    out.extend((x, JobCancelled(T("前一列失敗，未送出"))) for x in rows[len(out) :])
-                    return out
+                    out[i] = SendFailed(f"{type(exc).__name__}: {exc}")
+                    out.update((j, JobCancelled(T("前一列失敗，未送出"))) for j in range(i + 1, len(rows)))
+                    break
                 finally:
                     if r.motion and stopped():  # the stop may have gone out before this command: stop again
                         getattr(obj, "istop" if self._undo == "istop" else "free")()
                         if self._gen != own and self._undo == "free":  # the window closed: it drives nothing
                             self.driven.discard(r.node)
+                sent.append((i, r, obj, before))
+            # every command is out before the first wait, so the drives start together: without an echo (Lite
+            # with TPDO4 on SYNC) each row used to wait 0.3 s before the next went out (bench 2026-11-12)
+            deadline = time.monotonic() + ECHO_TIMEOUT
+            for i, r, obj, before in sent:
                 echo = None
                 if r.echo:
                     try:
-                        echo = obj.wait_echo(ECHO_TIMEOUT, before.seq if before else 0)
+                        left = max(0.01, deadline - time.monotonic())
+                        echo = obj.wait_echo(left, before.seq if before else 0)
                     except Exception as exc:  # no echo: the drive may be pre-operational or 09-27 differs
                         echo = exc
-                out.append((r, echo))
-            return out
+                out[i] = echo
+            return [(r, out[i]) for i, r in enumerate(rows)]
 
         def done(result):
             self._busy = False
@@ -403,6 +413,16 @@ class MultiDrivePage(ttk.Frame):
                     self._append(self.received, f"Node {r.node}  {shown}")
 
         self.app.worker.submit(job, done, done)
+
+    def _clear_data(self, index: int) -> None:
+        """A command picked from the list: Data the new command must have at 0 goes back to 0, so a value
+        left from a JG does not get a FREE refused (bench 2026-11-12)."""
+        row = self.rows[index]
+        name = next(n for n, label in self.commands if T(label) == row["cmd"].get())
+        if name not in POSITION:
+            row["d1"].set("0")
+            if name not in ("JG", "NET_IO"):
+                row["d2"].set("0")
 
     def _refused(self, text: str) -> None:
         """A refusal or failure: in the log first (the bench record), then the dialog."""

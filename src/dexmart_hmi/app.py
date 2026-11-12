@@ -412,6 +412,7 @@ class App(tk.Tk):
         self._connecting = False
         self.worker = Worker(self, self._set_status)
         log.setup(log.log_dir())
+        theme.dialogs_follow_focus(self)
         self._crash_box_open = False
         log.install_crash_handlers(self, self._show_crash)
         log.info(

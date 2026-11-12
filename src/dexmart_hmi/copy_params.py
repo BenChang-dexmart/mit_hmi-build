@@ -58,9 +58,11 @@ def copy_values(snapshot, excluded: set[str], skip_comm: bool) -> dict[str, int]
 
 
 def offset_ids(catalog) -> list[str]:
-    """Rows whose parameter-file name says Offset (encoder, Hall, phase offsets): likely per-motor calibration
-    (UNKNOWN on hardware), so they are left out by default."""
-    return sorted(pid for pid, e in (catalog or {}).items() if "offset" in e.name.lower())
+    """Rows whose parameter-file name says Offset or calibration (encoder, Hall and phase offsets, the position
+    correction 01-23/24): per-motor values, left out by default. Two PJI106 of the same firmware differed in
+    01-23/24 only among them (bench 2026-11-12: 65534/60549 against 0/21)."""
+    words = ("offset", "校正", "correction", "calibrat")
+    return sorted(pid for pid, e in (catalog or {}).items() if any(w in e.name.lower() for w in words))
 
 
 def copy_to(values: dict[str, int], target, stamp: str, stop=None) -> dict:
@@ -185,7 +187,10 @@ class CopyDialog(tk.Toplevel):
         self.skip_offsets = tk.BooleanVar(value=bool(self.offsets))
         ttk.Checkbutton(
             ex,
-            text=T("偏移類（參數名含 Offset，可能是每顆的校正值）：{p}", p=", ".join(self.offsets) or "-"),
+            text=T(
+                "偏移與校正類（參數名含 Offset 或校正，每顆馬達各自的值）：{p}",
+                p=", ".join(self.offsets) or "-",
+            ),
             variable=self.skip_offsets,
             state="normal" if self.offsets else "disabled",
         ).pack(anchor="w")

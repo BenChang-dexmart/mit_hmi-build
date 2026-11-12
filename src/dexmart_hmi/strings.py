@@ -757,9 +757,9 @@ TABLE: dict[str, tuple[str, str]] = {
         "要修改请先把当前轴切换到 Node {n}。",
         "To edit, switch the current axis to Node {n} first.",
     ),
-    "偏移類（參數名含 Offset，可能是每顆的校正值）：{p}": (
-        "偏移类（参数名含 Offset，可能是每台的校正值）：{p}",
-        "Offsets (name contains Offset, may be per-motor calibration): {p}",
+    "偏移與校正類（參數名含 Offset 或校正，每顆馬達各自的值）：{p}": (
+        "偏移与校正类（参数名含 Offset 或校正，每台电机各自的值）：{p}",
+        "Offsets and calibration (name contains Offset or correction, per-motor values): {p}",
     ),
     "連線已變更，請重新開啟此視窗。": (
         "连接已变更，请重新打开此窗口。",

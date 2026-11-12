@@ -6,7 +6,7 @@ import sys
 import tkinter as tk
 from pathlib import Path
 from tkinter import font as tkfont
-from tkinter import ttk
+from tkinter import messagebox, ttk
 
 BITRATES = (1_000_000, 500_000, 250_000, 125_000)
 
@@ -204,6 +204,31 @@ def table(parent, columns: list[tuple[str, str, int, bool]], height: int = 20) -
 def _settings_path() -> Path:
     base = os.environ.get("APPDATA") if sys.platform == "win32" else os.environ.get("XDG_CONFIG_HOME")
     return Path(base or Path.home() / ".config") / "dexmart_hmi" / "settings.json"
+
+
+_dialog_root = None
+_show_dialog = None  # tkinter.messagebox._show before dialogs_follow_focus() wrapped it
+
+
+def dialogs_follow_focus(root) -> None:
+    """Message boxes without a parent open over the window the operator is using, not over the main window:
+    a confirm raised from a tool window used to come up behind it (bench 2026-11-12)."""
+    global _dialog_root, _show_dialog
+    _dialog_root = root
+    if _show_dialog is not None:
+        return
+    _show_dialog = messagebox._show
+
+    def show(*args, **options):
+        if options.get("parent") is None:
+            try:
+                widget = _dialog_root.focus_get()
+                options["parent"] = widget.winfo_toplevel() if widget is not None else _dialog_root
+            except (KeyError, tk.TclError):  # a combobox drop-down has the focus, or the root is gone
+                pass
+        return _show_dialog(*args, **options)
+
+    messagebox._show = show
 
 
 def load_settings() -> dict:

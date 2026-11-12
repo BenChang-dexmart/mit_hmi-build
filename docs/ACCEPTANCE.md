@@ -273,6 +273,8 @@ SDK 的 MIT 看門狗預設 0.1 秒（2026-10-05 加入）：手動逐行執行 
   - 觀察 1：Lite 的 SVON 那一輪，node 3 收到 SVON（`503#060000`），node 6 收到的是 SVOFF（`506#070000`）：第二列選到 SVOFF（選單上緊鄰 SVON；當時的 HMI 還沒有送出紀錄，無法從日誌確認）。node 6 維持 Data01 = 4，之後 **JG 仍讓它轉動**：模式 2 下 JG 不需要先 SVON。
   - 觀察 2：Lite 沒有 echo，每列等 0.3 s 才送下一列，所以兩顆的 JG 相隔 0.3 s 起動（Multi-Drive 有 echo，相隔不到 1 ms）。
   - Lite 重測（11:05～11:06，重開 HMI 後有送出紀錄，目前軸 3）：SVON 兩顆（`503#060000`、`506#060000`），node 3 Data01 4 → 7；JG 60 兩顆，node 3 Data01 = 2、60 r/min；「全部 ISTOP」兩幀相隔 0.3 ms，node 3 回到 7、0；FREE 兩顆，node 3 = 4；關窗再送 FREE。日誌逐列記下送出與「no TPDO4 within 0.3s」。FREE 第一次因 Data 欄還留著 60 被擋（`Driver 1：FREE 的 Data 要是 0`，沒送出，日誌有記）。通過。上一輪 node 6 收到 SVOFF 是選單選錯，不是程式問題。
+  - 緊急停止（CiA 402，node 3，11:13）：PV 2000 inc/s 送出 3 s 後已自動歸零，操作員在 11:13:15 才按 Esc，所以是在**靜止、仍 operation enabled** 時急停：FD 送給 node 3 與 6（`003#FF…FD`、`006#FF…FD`），之後 6040h = 0（Disable Voltage），狀態 switch_on_disabled，沒有錯誤框。轉動中的急停未驗到。
+  - 參數比對（唯讀，`檔案 → 參數另存為` 兩顆的 EEP，288 列）：只有 01-23／01-24（外加定位 Encoder 位置校正值 H／L：65534／60549 對 0／21）、03-01（1500 對 1000）、03-05（1000 對 100）、09-19（3 對 6）不同。01-23／01-24 是每顆各自的校正值，名稱不含 Offset，原本的預設排除沒有涵蓋；已加入預設排除。
   - 還原（11:07）：兩顆各寫 EEP 01-11 = 5 再 NMT reset node；讀回兩顆 EEP 01-11 = 5、1600h:01 = 60400010h。
   - 證據：`bench_evidence/20261112-hmi-multidrive-2axis-candump.log`（去掉 SDO 讀取與 CiA 402 模式下每 10 ms 的 TPDO1）。
 

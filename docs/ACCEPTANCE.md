@@ -283,6 +283,7 @@ SDK 的 MIT 看門狗預設 0.1 秒（2026-10-05 加入）：手動逐行執行 
   - Lite 的「各列先送出再等回傳」與「換指令 Data 清零」：這一輪沒有用 Lite 視窗（匯流排上沒有 503h／506h），Lite 上未重測；同一段程式在 Multi-Drive 視窗已見效。
   - CiA 402 轉動中急停（PP，node 3，11:40，目前模式 5）：通過。Move +20000 inc（vmax 1000）送出 6.8 s 後按 Esc：FD 兩顆加 Disable Voltage，6064h 停在 71342（走了 6670／20000 inc），狀態 switch_on_disabled，之後位置不變。操作員回報確認框現在開在操作中的視窗上面。
   - 介面問題（操作員截圖）：PV 在 Enable 後「歸零」按鈕被切掉（右邊狀態欄的估算角度文字變長，把中間欄擠窄）。已修：狀態文字變寬時視窗跟著放大（mock 截圖確認）。
+  - PT／CST 唯讀調查（node 3，switch_on_disabled，約 12:10，Claude 送 SDO 讀取）：6502h = 000003ADh（位元 0、2、3、5、7、8、9：pp、pv、tq、hm、csp、csv、cst，驅動器宣告支援 PT 與 CST）；6076h = 1000（額定力矩，單位 UNKNOWN：若是 mNm 為馬達側 1 Nm，乘減速比 9 約等於型錄額定 10 Nm）；6073h = 3000；60C8h = 60C9h = 0；60CAh = 0（文件：0 = 無速度或加速度限制）；60CCh = 0；6080h = 620000；60C5h = 5000000；60B2h = 0。參數檔 01-11 的 3 = Torque(Reserved)。推測（未驗證）：6071h 的基準是 6076h（v8 §17.12.5 寫 0.1% Rated Torque），100‰ 約輸出軸 0.9 Nm，之前都沒送超過 100‰；與 MIT 1 Nm 會轉不完全相符。HMI 已加 6074h／6077h／6078h／60CCh 的讀值，待操作員以 150～500‰ 重測。
   - 還原（11:37）：兩顆 EEP 01-11 = 5 再 NMT reset node，讀回兩顆 EEP 01-11 = 5。證據：`bench_evidence/20261112-hmi-2axis-estop-copy-candump.log`（去掉 SDO 讀取與 CiA 402 模式的 TPDO1）。
   - 還原（11:07）：兩顆各寫 EEP 01-11 = 5 再 NMT reset node；讀回兩顆 EEP 01-11 = 5、1600h:01 = 60400010h。
   - 證據：`bench_evidence/20261112-hmi-multidrive-2axis-candump.log`（去掉 SDO 讀取與 CiA 402 模式下每 10 ms 的 TPDO1）。

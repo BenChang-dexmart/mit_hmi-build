@@ -23,7 +23,7 @@ from dexmart.cia402 import (
     decode_state,
     homing_status,
 )
-from dexmart.errors import ConfigError, SafetyError, SdoAbortError, SdoTimeoutError
+from dexmart.errors import ConfigError, SafetyError, SdoAbortError, SdoProtocolError, SdoTimeoutError
 from dexmart.motor import NODE_ID_PARAM
 from dexmart.snapshot import Snapshot, load_pelb, save_pelb
 
@@ -1673,8 +1673,8 @@ class Cia402Page(ToolPage):
             if mode in (PROFILE_TORQUE, CST) and decode_state(sw) == "operation_enabled":
                 try:
                     torque = tuple(c.read_object(index) for index in TORQUE_READOUT)
-                except SdoAbortError:  # an object this drive does not have: the row stays empty
-                    pass
+                except (SdoAbortError, SdoProtocolError):
+                    pass  # an object this drive lacks or sizes differently: the row stays empty, the poll goes on
             return sw, mode, pos, torque
 
         def done(result):

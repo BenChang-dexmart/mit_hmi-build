@@ -2518,3 +2518,20 @@ def test_cia402_torque_modes_show_and_log_the_torque_readings(cia, tmp_path):
     assert "tq demand=50 actual=48 current=47 lim=02h" in cia402_log_path().read_text()
     page.do_disable_voltage()
     _until(app, lambda: not app.motor.cia402().enabled)
+
+
+def test_cia402_torque_reading_of_another_size_does_not_break_the_poll(cia):
+    from dexmart_hmi.pages import cia402_log_path
+
+    app = cia.app
+    drive = _ready(cia)
+    page = _page(app)
+    drive.od_size[(0x60CC, 0)] = (
+        4  # bench 2026-11-12: the drive answered 60CCh with a size the SDK did not expect
+    )
+    _enable_mode(cia, "pt")
+    _pump(app, 0.8)
+    assert page.readout["state"].cget("text") == "operation_enabled"  # the main readings keep coming
+    assert page.readout["torque"].cget("text") == "—" and "poll_error" not in cia402_log_path().read_text()
+    page.do_disable_voltage()
+    _until(app, lambda: not app.motor.cia402().enabled)

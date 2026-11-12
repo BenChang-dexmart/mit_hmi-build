@@ -331,6 +331,7 @@ SDK 的 MIT 看門狗預設 0.1 秒（2026-10-05 加入）：手動逐行執行 
 - PDO mapping 項的位元數：§5.4 寫只支援 8 或 16 bits，§16 寫支援 8、16、32 bits。OMSX 是否接受 32-bit 項目待實機確認。
 - 在 NMT Operational 下修改 PDO mapping 是否允許（§16 只說 EtherCAT 要在 Pre-OP 下修改）。
 - 6071h（Target torque）型別：§17.9 寫 u16，§17.10 寫 i16，SDK 採 i16。
+- 60CCh（Torque limitation status）型別：§17.10.7 寫 Unsigned8，PJI106（OMS2MD1V100b）回 2 byte（`583#4BCC6000…`，2026-11-12）。SDK 採 u16。
 - 2026-11-11 DRIVERLIST：OMS2 V0101、OMJ1 V0101、OM21 V0101、RMS1 V0101 的 01-11 說明列出「6 = MIT_Mode」，Max 卻是 5。HMI 照舊檔做法開放 6（使用者 2026-11-11），超出驅動器自己範圍時由驅動器 abort。這些韌體都沒有實機連過。
 - 2026-11-11 DRIVERLIST：I01SMD1 V0100～V0103 的 09-09 預設值是 Excel 錯誤 `#REF!`，四個版本不打包。
 - 2026-11-11 DRIVERLIST：部分 _EN 檔的 Default／Max／Min 與 _CH 檔不同：E02VDU1 V0405／V0406、I04VDU1 V0503（例如 01-11 Max：CH 5、EN 2）、J06VDU1 V0204（05-07 預設值）。HMI 的數字一律取自 _CH 檔，_EN 只提供文字。

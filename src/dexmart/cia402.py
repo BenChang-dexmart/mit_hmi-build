@@ -91,7 +91,7 @@ OBJECTS = {
     0x60C9: (4, True),
     0x60CA: (1, True),
     0x60CB: (4, True),
-    0x60CC: (1, False),
+    0x60CC: (2, False),  # v8 §17.10.7 says Unsigned8; the PJI106 answers with 2 bytes (bench 2026-11-12)
     0x60E3: (1, True),  # supported homing methods: sub 0 count, subs 1.. method numbers (§17.6.6.2)
     0x60E0: (2, False),
     0x60E1: (2, False),

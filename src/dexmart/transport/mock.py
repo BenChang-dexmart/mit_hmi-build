@@ -174,7 +174,20 @@ class MockDrive:
         """CiA 402 objects (§17) with a small state machine; only to check SDK sequencing, not drive physics."""
         from ..cia402 import OBJECTS
 
-        read_only = {0x6041, 0x6061, 0x6062, 0x6064, 0x606C, 0x6077, 0x6078, 0x60CB, 0x60F4, 0x60FD}
+        read_only = {
+            0x6041,
+            0x6061,
+            0x6062,
+            0x6064,
+            0x606C,
+            0x6074,
+            0x6077,
+            0x6078,
+            0x60CB,
+            0x60CC,
+            0x60F4,
+            0x60FD,
+        }
         for index, (size, _) in OBJECTS.items():
             subs = (1, 2) if index in (0x608F, 0x6091, 0x6092, 0x6096, 0x6097, 0x6099) else (0,)
             for sub in subs:

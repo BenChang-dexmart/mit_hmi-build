@@ -23,7 +23,7 @@ from dexmart.cia402 import (
     decode_state,
     homing_status,
 )
-from dexmart.errors import ConfigError, SafetyError, SdoTimeoutError
+from dexmart.errors import ConfigError, SafetyError, SdoAbortError, SdoTimeoutError
 from dexmart.motor import NODE_ID_PARAM
 from dexmart.snapshot import Snapshot, load_pelb, save_pelb
 
@@ -1303,6 +1303,9 @@ CIA402_MODES = (
     ),
 )
 SPEED_MODES, TORQUE_MODES = ("pv", "csv"), ("pt", "cst")
+# read with every poll while a torque mode is enabled: torque demand, torque actual, current actual (per mille)
+# and the torque limitation status. PT/CST do not turn the PJI106 (bench 2026-11-11): these say where it stops.
+TORQUE_READOUT = (0x6074, 0x6077, 0x6078, 0x60CC)
 
 
 def estimated_output_deg(inc: int) -> float:
@@ -1479,6 +1482,7 @@ class Cia402Page(ToolPage):
             ("deg", T("估算輸出角度")),
             ("reached", T("目標到達（6041h bit 10）")),
             ("homing", T("Homing 狀態")),
+            ("torque", T("力矩（‰）：命令 6074h／實際 6077h／電流 6078h")),
             ("emcy", T("最後 EMCY")),
         )
         for r, (key, label) in enumerate(rows):
@@ -1664,7 +1668,14 @@ class Cia402Page(ToolPage):
 
         def read():
             c = m.cia402()
-            return c.statusword(), c.mode_display(), c.position()
+            sw, mode, pos = c.statusword(), c.mode_display(), c.position()
+            torque = None
+            if mode in (PROFILE_TORQUE, CST) and decode_state(sw) == "operation_enabled":
+                try:
+                    torque = tuple(c.read_object(index) for index in TORQUE_READOUT)
+                except SdoAbortError:  # an object this drive does not have: the row stays empty
+                    pass
+            return sw, mode, pos, torque
 
         def done(result):
             self._pending = False
@@ -1678,11 +1689,13 @@ class Cia402Page(ToolPage):
                 return
             self._backoff = 0
             self._show(m, *result)
-            _cia402_log("poll", m.node, self.center, reading=result)
+            torque = result[3]
+            detail = "" if torque is None else "tq demand={} actual={} current={} lim={:02X}h".format(*torque)
+            _cia402_log("poll", m.node, self.center, detail=detail, reading=result[:3])
 
         self.app.worker.submit(read, done, done)
 
-    def _show(self, m, sw=None, mode=None, pos=None):
+    def _show(self, m, sw=None, mode=None, pos=None, torque=None):
         """Dashes unless a reading is given. The last EMCY is read here on the Tk thread (no SDO)."""
         r = self.readout
         self._pos = pos
@@ -1696,6 +1709,9 @@ class Cia402Page(ToolPage):
             r["pos"].configure(text=f"{pos} inc")
             r["reached"].configure(text=T("是") if sw & (1 << 10) else T("否"))
             r["homing"].configure(text=homing_status(sw) if mode == HOMING else "—")
+            r["torque"].configure(
+                text="—" if torque is None else "{} / {} / {}　60CCh = {:02X}h".format(*torque)
+            )
         self._show_deg()
         emcy = m.last_emcy if m is not None else None
         r["emcy"].configure(text=f"{emcy.error_code:04X}h" if emcy is not None else T("無"))

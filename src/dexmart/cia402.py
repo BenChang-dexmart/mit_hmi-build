@@ -61,10 +61,13 @@ OBJECTS = {
     0x606C: (4, True),
     0x6071: (2, True),
     0x6072: (2, False),
+    0x6073: (2, False),  # max current, per mille: PJI106 reads 3000 (bench 2026-11-12)
+    0x6074: (2, True),  # torque demand: the drive's own ramp output (§17.9.8)
     0x6075: (
         4,
         False,
     ),  # motor rated current, mA: the base of 6071h (§17); PJI106 reads 15000 (bench 2026-10-06)
+    0x6076: (4, False),  # motor rated torque: PJI106 reads 1000, unit UNKNOWN (bench 2026-11-12)
     0x6077: (2, True),
     0x6078: (2, True),
     0x607A: (4, True),
@@ -82,7 +85,13 @@ OBJECTS = {
     0x6098: (1, True),
     0x6099: (4, False),
     0x609A: (4, False),
+    # §17.10.7 velocity limits in the torque modes: PJI106 reads 60C8h = 60C9h = 0, 60CAh = 0, 60CCh = 0 while
+    # disabled (bench 2026-11-12); whether they act in PT/CST is UNKNOWN
+    0x60C8: (4, True),
+    0x60C9: (4, True),
+    0x60CA: (1, True),
     0x60CB: (4, True),
+    0x60CC: (1, False),
     0x60E3: (1, True),  # supported homing methods: sub 0 count, subs 1.. method numbers (§17.6.6.2)
     0x60E0: (2, False),
     0x60E1: (2, False),

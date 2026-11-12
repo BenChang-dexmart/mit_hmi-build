@@ -2502,3 +2502,19 @@ def test_cia402_window_grows_when_the_status_text_gets_long(cia):
     _pump(app, 0.6)
     app.cia402.update_idletasks()
     assert app.cia402.winfo_width() >= app.cia402.winfo_reqwidth()  # nothing in the set-point row is cut off
+
+
+def test_cia402_torque_modes_show_and_log_the_torque_readings(cia, tmp_path):
+    from dexmart_hmi.pages import cia402_log_path
+
+    app = cia.app
+    drive = _ready(cia)
+    page = _page(app)
+    assert page.readout["torque"].cget("text") == "—"
+    _enable_mode(cia, "pt")
+    drive.od[(0x6074, 0)], drive.od[(0x6077, 0)], drive.od[(0x6078, 0)], drive.od[(0x60CC, 0)] = 50, 48, 47, 2
+    _until(app, lambda: page.readout["torque"].cget("text").startswith("50 / 48 / 47"))
+    assert "60CCh = 02h" in page.readout["torque"].cget("text")
+    assert "tq demand=50 actual=48 current=47 lim=02h" in cia402_log_path().read_text()
+    page.do_disable_voltage()
+    _until(app, lambda: not app.motor.cia402().enabled)

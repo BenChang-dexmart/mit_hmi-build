@@ -559,6 +559,10 @@ TABLE: dict[str, tuple[str, str]] = {
     ),
     "請先 Prepare": ("请先 Prepare", "Prepare first"),
     "請先 Enable": ("请先 Enable", "Enable first"),
+    "力矩（‰）：命令 6074h／實際 6077h／電流 6078h": (
+        "力矩（‰）：命令 6074h／实际 6077h／电流 6078h",
+        "Torque (‰): demand 6074h / actual 6077h / current 6078h",
+    ),
     "目標沒有送達：已送出 Quick stop": (
         "目标没有送达：已发送 Quick stop",
         "The target was not delivered: Quick stop sent",

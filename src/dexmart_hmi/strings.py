@@ -559,6 +559,15 @@ TABLE: dict[str, tuple[str, str]] = {
     ),
     "請先 Prepare": ("请先 Prepare", "Prepare first"),
     "請先 Enable": ("请先 Enable", "Enable first"),
+    "目標沒有送達：已送出 Quick stop": (
+        "目标没有送达：已发送 Quick stop",
+        "The target was not delivered: Quick stop sent",
+    ),
+    "（位置 {p}）": ("（位置 {p}）", " (position {p})"),
+    "Multi-Drive 視窗送過運轉指令或有指令未完成，請先關閉該視窗（會送 FREE）再切換語言。": (
+        "Multi-Drive 窗口发送过运转指令或有指令未完成，请先关闭该窗口（会发送 FREE）再切换语言。",
+        "A Multi-Drive window has sent a motion command or has a command pending: close it first (it sends FREE), then change the language.",
+    ),
     "已實機驗收（PJI106）": ("已实机验收（PJI106）", "Accepted on hardware (PJI106)"),
     "實機不出力（PJI106），未驗收": (
         "实机不出力（PJI106），未验收",

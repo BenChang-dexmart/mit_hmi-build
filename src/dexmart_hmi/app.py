@@ -627,6 +627,14 @@ class App(tk.Tk):
             )
             self.lang_var.set(lang())
             return
+        if any(w.page._busy or w.page.driven for w in (self.md_window, self.md_lite_window)):
+            # the rebuild would forget which window drives a node, and a running send would lose its widgets
+            messagebox.showwarning(
+                T("語言"),
+                T("Multi-Drive 視窗送過運轉指令或有指令未完成，請先關閉該視窗（會送 FREE）再切換語言。"),
+            )
+            self.lang_var.set(lang())
+            return
         set_lang(code)
         for motor in (self.controller.motors if self.controller else {}).values():
             motor.reload_driver_texts()

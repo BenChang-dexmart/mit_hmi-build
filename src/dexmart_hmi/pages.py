@@ -1884,13 +1884,29 @@ class Cia402Page(ToolPage):
             parts.append(T("沒有加減速（驅動器直接跟目標）"))
         return "；".join(parts)
 
-    def _submit(self, m, event: str, detail: str, title: str, fn, ok_text: str, then=None) -> None:
-        """Worker job for a set-point: refused if a stop landed since the click; fn gets a stopped() check."""
+    def _submit(
+        self,
+        m,
+        event: str,
+        detail: str,
+        title: str,
+        fn,
+        ok_text: str,
+        then=None,
+        *,
+        zero=False,
+        setpoint=False,
+    ) -> None:
+        """Worker job for a set-point: refused if a stop landed since the click; fn gets a stopped() check.
+        A zero is never refused here: stop_gen also counts stops that are not CiA 402 stops (MIT Disable), and
+        the SDK refuses the write by itself after a CiA 402 stop. A velocity or torque set-point that fails
+        (setpoint=True) ends in a quick stop when no stop is in effect: its write may have reached the drive,
+        or the zero did not, and nothing else would bring the target back to 0."""
         gen = self.app.stop_gen
         self._busy = True
 
         def job():
-            if self.app.stop_gen != gen:
+            if self.app.stop_gen != gen and not zero:
                 raise SafetyError(T("已按停止：未送出。"))
             return fn(lambda: self.app.stop_gen != gen)
 
@@ -1899,6 +1915,10 @@ class Cia402Page(ToolPage):
             if isinstance(result, JobCancelled):
                 return
             if isinstance(result, BaseException):
+                c = m.cia402()
+                if setpoint and c.enabled and not c.stopped:
+                    self.do_quick_stop()  # before the dialog: it blocks until the operator answers
+                    self.app.note(T("目標沒有送達：已送出 Quick stop"), theme.DANGER)
                 self._error(title, result)
             else:
                 self.app.note(ok_text, theme.OK)
@@ -1912,14 +1932,15 @@ class Cia402Page(ToolPage):
             self.after_cancel(self._auto)
             self._auto = None
 
-    def _auto_zero(self, gen: int) -> None:
-        """The run time is over: set the target back to 0, unless a stop or Disable Voltage already ended it."""
+    def _auto_zero(self) -> None:
+        """The run time is over: set the target back to 0. This window's stops cancel the timer; app.stop_gen
+        is not checked, because a stop that is not a CiA 402 stop (MIT Disable) leaves the target running."""
         self._auto = None
         m = self.motor
-        if m is None or self.app.stop_gen != gen or not m.cia402().enabled:
+        if m is None or not m.cia402().enabled:
             return
         if self._busy:  # a set-point or poll is on its way: try again shortly
-            self._auto = self.after(100, lambda: self._auto_zero(gen))
+            self._auto = self.after(100, self._auto_zero)
             return
         self.do_setpoint(zero=True)
 
@@ -1967,11 +1988,10 @@ class Cia402Page(ToolPage):
                 return
         self._cancel_auto_zero()
         send = c.set_torque if torque else c.set_velocity
-        gen = self.app.stop_gen
 
         def schedule():
             if run is not None:
-                self._auto = self.after(run * 1000, lambda: self._auto_zero(gen))
+                self._auto = self.after(run * 1000, self._auto_zero)
 
         self._submit(
             m,
@@ -1981,6 +2001,8 @@ class Cia402Page(ToolPage):
             lambda _stopped: send(value, confirm=True),
             T("已送出{name} = {v}{u}", name=name, v=value, u=unit),
             schedule,
+            zero=not value,
+            setpoint=True,
         )
 
     def do_homing(self):

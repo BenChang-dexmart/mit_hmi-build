@@ -187,6 +187,11 @@ class Cia402:
                     except Exception as exc:
                         log.warning("node %d: stop resend after a racing write failed: %s", m.node, exc)
 
+    @property
+    def stopped(self) -> bool:
+        """A stop was sent since the last enable_operation(): motion writes are refused until the next one."""
+        return self._stopped
+
     def _resend_stop(self, word: int) -> None:
         """Resend a stop after a racing write without reading the state: 6041h may not show that write yet,
         and 0x10F, 0x06 and 0x07 advance the state machine from a lower state. Shutdown goes out as disable

@@ -2314,3 +2314,97 @@ def test_cia402_zero_is_sent_even_while_a_set_point_is_on_its_way(cia):
     page.do_setpoint(zero=True)  # clicked before the first job finished
     _until(app, lambda: not page._busy and drive.od[(0x606C, 0)] == 0)
     assert not any("還沒完成" in w for w in cia.warnings)
+
+
+def test_cia402_auto_zero_survives_a_stop_that_is_not_a_cia402_stop(cia, monkeypatch):
+    from dexmart_hmi import pages
+
+    monkeypatch.setattr(pages, "RUN_S", 1)
+    app = cia.app
+    drive = _ready(cia)
+    page = _page(app)
+    page.pick_mode("pv")
+    _enable(cia)
+    _set(page.inputs["pv"], "300")
+    page.do_setpoint()
+    _until(app, lambda: drive.od[(0x606C, 0)] == 300 and page._auto is not None)
+    app.stop_gen += 1  # what MIT Disable (FD) does: no CiA 402 stop goes out, the target keeps running
+    _until(app, lambda: drive.od[(0x606C, 0)] == 0 and not page._busy, timeout=3)
+    assert app.motor.cia402().enabled and cia.errors == []
+
+
+def test_cia402_set_point_that_fails_ends_in_a_quick_stop(cia, monkeypatch):
+    from dexmart.errors import SdoTimeoutError
+    from dexmart_hmi import pages
+
+    monkeypatch.setattr(pages, "RUN_S", 1)
+    app = cia.app
+    drive = _ready(cia)
+    page = _page(app)
+    page.pick_mode("pv")
+    _enable(cia)
+    _set(page.inputs["pv"], "300")
+    page.do_setpoint()
+    _until(app, lambda: drive.od[(0x606C, 0)] == 300 and page._auto is not None)
+    c = app.motor.cia402()
+    real = c.set_velocity
+
+    def lost(v, **kw):  # the reply to 60FFh = 0 is lost: the SDK blocks every later write
+        if v == 0:
+            raise SdoTimeoutError("60FFh timed out, result unknown")
+        return real(v, **kw)
+
+    monkeypatch.setattr(c, "set_velocity", lost)
+    _until(
+        app, lambda: cia.errors and c.stopped, timeout=4
+    )  # the auto zero failed: quick stop, not a running axis
+    _until(app, lambda: drive.controlwords[-1:] == [0x02])  # quick stop on the wire
+    assert "SdoTimeoutError" in cia.errors[-1]
+
+
+def test_language_change_is_refused_while_a_multidrive_window_drives_a_node(app, monkeypatch):
+    warned = []
+    monkeypatch.setattr("tkinter.messagebox.showwarning", lambda *a, **k: warned.append(a[1]))
+    _connect(app)
+    page = app.md_lite_window.page
+    page.driven.add(6)
+    app.set_language("en")
+    assert warned and "Multi-Drive" in warned[-1] and app.md_lite_window.page is page
+    page.driven.clear()
+
+
+def test_multidrive_close_while_a_command_is_going_out_leaves_nothing_driven(multi, monkeypatch):
+    import threading
+
+    from dexmart_hmi import multidrive_window
+
+    app, page, gate = _md_two_axes(multi, monkeypatch)
+    gate.set()  # the echo wait is not the point here
+    inside, go = threading.Event(), threading.Event()
+    real = multidrive_window.send_row
+
+    def slow(obj, row):
+        real(obj, row)
+        inside.set()
+        go.wait(5)  # the window closes between the frame and the bookkeeping
+
+    monkeypatch.setattr(multidrive_window, "send_row", slow)
+    page.send_commands()
+    _until(app, inside.is_set)
+    app.md_window._close()
+    go.set()
+    _until(app, lambda: not page._busy)
+    assert page.driven == set()
+
+
+def test_multidrive_confirm_shows_the_position_the_two_words_make(app, monkeypatch):
+    confirms = []
+    monkeypatch.setattr(app, "confirm", lambda *a: confirms.append(a[1]) and False)
+    _connect(app)
+    page = app.md_window.page
+    labels = dict(page.commands)
+    page.rows[0]["cmd"].set(labels["CMR"])
+    page.rows[0]["d1"].set("0")
+    page.rows[0]["d2"].set("-100")  # low word only: +65436, not -100
+    page.send_commands()
+    assert "65436" in confirms[-1]

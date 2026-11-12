@@ -313,7 +313,11 @@ class MultiDrivePage(ttk.Frame):
                 messagebox.showerror(title, self._other_text(r.node), parent=self)
                 return
         if motion:
-            lines = "\n".join(f"Node {r.node}：{r.name}  {r.data1}  {r.data2}" for r in motion)
+            lines = "\n".join(
+                f"Node {r.node}：{r.name}  {r.data1}  {r.data2}"
+                + (T("（位置 {p}）", p=position_value(r)) if r.name in POSITION else "")
+                for r in motion
+            )
             motors = self.app.controller.motors
             if not self.app.confirm(
                 title,
@@ -358,6 +362,8 @@ class MultiDrivePage(ttk.Frame):
                 finally:
                     if r.motion and stopped():  # the stop may have gone out before this command: stop again
                         getattr(obj, "istop" if self._undo == "istop" else "free")()
+                        if self._gen != own and self._undo == "free":  # the window closed: it drives nothing
+                            self.driven.discard(r.node)
                 echo = None
                 if r.echo:
                     try:

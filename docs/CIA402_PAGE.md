@@ -22,6 +22,8 @@
 
 速度上限 vmax 用於 PP／PV／CSV／CSP 與 Homing 速度（SDK `set_velocity_limit`）；PT／CST 不用 vmax，Enable 時不檢查也不套用。力矩上限（‰，預設 100、最大 1000）在 Enable 時取 min(輸入值, SDK 的峰值電流上限)。CSP 的單步上限也在 SDK（`Cia402.set_position`：一步不超過 vmax × min(距上一步時間, 10 ms)），vmax 小於 100 inc/s 時 CSP 不能移動。CSP 斜坡期間按任何停止，SDK 拒絕下一步，斜坡中斷。
 
+PV／CSV／PT／CST 的自動歸零（送出 3 秒後）只會被本視窗的停止、Disable Voltage 或新的目標取消；`app.stop_gen` 因別處的停止（例如 MIT Disable）改變時仍會歸零。目標或歸零的寫入失敗（SDO 逾時等）而且沒有停止生效時，本視窗送 Quick stop（停止字不受寫入封鎖限制），再顯示錯誤。
+
 ## 按鈕
 
 | 按鈕 | 行為 | 確認 |

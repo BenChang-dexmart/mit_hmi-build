@@ -28,7 +28,7 @@
 
 ## 未驗證或未解決
 
-- CiA 402 PT／CST 不出力、6071h 換算基準；PP／PV 加減速 2000 不起步的原因（要問公司的項目列在 1.5.0 計畫「要問公司」）。
+- CiA 402 PT／CST 不出力、6071h 換算基準；PP／PV 加減速 2000 不起步的原因（要問公司的問題整理在 `docs/COMPANY_QUESTIONS.md`）。
 - PJI57；帶負載；同一條匯流排多顆同時運轉。
 - Windows：Setup.exe 的 WinUSB 在實際電腦上自動綁定、程式碼簽章、100%／125%／150% 縮放版面、寫入與控制。
 - 其他 UNKNOWN：`docs/ACCEPTANCE.md`「待查」與「已知限制」。

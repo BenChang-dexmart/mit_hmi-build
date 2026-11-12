@@ -85,6 +85,7 @@ with Controller.socketcan("can0") as bus:                     # Windows：Contro
 | [docs/GUIDE.md](docs/GUIDE.md) | 使用手冊：HMI 操作、SDK API、實機量測結果 |
 | [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | 架構、測試、bench 流程、發布 |
 | [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) | 驗收紀錄、未驗證項目（UNKNOWN）、已知文件錯誤 |
+| [docs/COMPANY_QUESTIONS.md](docs/COMPANY_QUESTIONS.md) | 要問公司（韌體／文件）的問題，附實測證據 |
 | [CHANGELOG.md](CHANGELOG.md) | 各版本的變更與驗證範圍 |
 | [docs/STATUS.md](docs/STATUS.md) | 目前進度與下一步 |
 

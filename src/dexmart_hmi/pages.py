@@ -1712,6 +1712,11 @@ class Cia402Page(ToolPage):
 
     def _show_deg(self):
         self.readout["deg"].configure(text="—" if self._pos is None else self._offset_text(self._pos))
+        # this text gets long once a center is set and widens the status column: grow the window with it, or
+        # the set-point row loses its last button (bench 2026-11-12: 歸零 was cut off after Enable)
+        top = self.winfo_toplevel()
+        if self.visible and top.winfo_reqwidth() > top.winfo_width():
+            theme.keep_content_size(top)
 
     def _show_target_deg(self):
         try:

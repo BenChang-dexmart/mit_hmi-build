@@ -281,6 +281,8 @@ SDK 的 MIT 看門狗預設 0.1 秒（2026-10-05 加入）：手動逐行執行 
   - 兩顆轉動中急停（Multi-Drive，兩顆 EEP 01-11 = 2，11:37）：通過。JG 60 兩顆（`203#0A00003C00`、`206#0A00003C00`，相隔 0.14 ms：各列先全部送出再等 echo 的修改生效，之前 0.8 ms）；2.6 s 後按 Esc：FD 兩顆（`003#…FD`、`006#…FD`），0.5 ms 後 FREE 兩顆（`203#05…`、`206#05…`），echo 兩顆都是 Data01 = 2、59 r/min，之後 Data01 = 4。HMI 日誌逐列記下送出與兩次拒絕（`SVON 的 Data 要是 0`：Data 欄填了 60 但那一列的指令還是 SVON）。
   - NMT reset node 前，Controller 先對送過運轉指令的 Multi-Drive 物件送 FREE（`206#05…` 緊接 `000#8106`），與設計一致。
   - Lite 的「各列先送出再等回傳」與「換指令 Data 清零」：這一輪沒有用 Lite 視窗（匯流排上沒有 503h／506h），Lite 上未重測；同一段程式在 Multi-Drive 視窗已見效。
+  - CiA 402 轉動中急停（PP，node 3，11:40，目前模式 5）：通過。Move +20000 inc（vmax 1000）送出 6.8 s 後按 Esc：FD 兩顆加 Disable Voltage，6064h 停在 71342（走了 6670／20000 inc），狀態 switch_on_disabled，之後位置不變。操作員回報確認框現在開在操作中的視窗上面。
+  - 介面問題（操作員截圖）：PV 在 Enable 後「歸零」按鈕被切掉（右邊狀態欄的估算角度文字變長，把中間欄擠窄）。已修：狀態文字變寬時視窗跟著放大（mock 截圖確認）。
   - 還原（11:37）：兩顆 EEP 01-11 = 5 再 NMT reset node，讀回兩顆 EEP 01-11 = 5。證據：`bench_evidence/20261112-hmi-2axis-estop-copy-candump.log`（去掉 SDO 讀取與 CiA 402 模式的 TPDO1）。
   - 還原（11:07）：兩顆各寫 EEP 01-11 = 5 再 NMT reset node；讀回兩顆 EEP 01-11 = 5、1600h:01 = 60400010h。
   - 證據：`bench_evidence/20261112-hmi-multidrive-2axis-candump.log`（去掉 SDO 讀取與 CiA 402 模式下每 10 ms 的 TPDO1）。

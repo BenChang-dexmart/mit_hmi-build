@@ -240,7 +240,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <p>把目前軸的 EEP 參數寫到其他在線馬達（工具 → 參數複製到多顆馬達…）。</p>
 <p><span class="step">Step 1</span>　確認上方的來源馬達（Node、型號、device name、韌體）。</p>
 <p><span class="step">Step 2</span>　勾選目標馬達。型號或韌體與來源不同時以紅字標示，按開始後確認框會再列一次。</p>
-<p><span class="step">Step 3</span>　確認「不複製」設定：09-19 Node ID 一律不複製；通訊設定 09-xx 與偏移類參數（名稱含 Offset，例如 01-07、01-16、08-14）預設不複製；也可另外填要排除的參數編號。</p>
+<p><span class="step">Step 3</span>　確認「不複製」設定：09-19 Node ID 一律不複製；通訊設定 09-xx 與偏移、校正類參數（名稱含 Offset 或校正，例如 01-07、01-16、08-14、01-23、01-24，每顆馬達各自的值）預設不複製，請保持勾選；也可另外填要排除的參數編號。</p>
 <p><span class="step">Step 4</span>　按「開始複製」。每顆寫入前先把 EEP 備份成 JSON（設定資料夾的 <code>backups/</code>），寫入後重新讀取，列出與來源不同的列。某顆失敗時其他顆照常處理。驅動器重新上電後才生效。</p>
 <figure><img src="img/copy.png" style="width:55%"><figcaption>圖 3-6　參數複製</figcaption></figure>
 
@@ -457,7 +457,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <!-- ================================================================ 8 -->
 <h1 id="s8">8. 尚未完成與未驗證的功能</h1>
 <p>本版是內部測試版。下表列出還沒做好的功能，以及只在模擬（mock）下測過、未在實機驗證的項目。測試時遇到這些項目，請特別留意並回報。</p>
-<p class="small">實機驗證範圍：PJI106、PJI78 各一顆，無負載；連線、參數讀寫、監視、診斷、單顆 MIT Enable／移動／Disable、CiA 402 PP、PV、CSV、CSP 與 Homing（method 37，PJI106）、Mini-Master、Multi-Drive／Lite 視窗單軸與兩軸（PJI106）。</p>
+<p class="small">實機驗證範圍：PJI106、PJI78 各一顆，無負載；連線、參數讀寫、監視、診斷、單顆 MIT Enable／移動／Disable、CiA 402 PP、PV、CSV、CSP 與 Homing（method 37，PJI106）、Mini-Master、Multi-Drive／Lite 視窗單軸與兩軸、兩顆轉動中急停、參數複製到第二顆（PJI106）。</p>
 
 <h2>8.1 尚未完成的功能</h2>
 <table>
@@ -479,12 +479,10 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <table>
 <tr><th style="width:24%">項目</th><th>說明</th></tr>
 <tr><td>device name 對不到型號的馬達</td><td>例如名稱為「test」：確認框顯示型號與峰值力矩、Enable、移動、Disable 都只在 mock 測過。</td></tr>
-<tr><td>參數複製到多顆馬達</td><td>只在 mock 測過。01-07、01-16、08-14 等 Offset 參數是否為每顆馬達自己的校正值，尚未確認（預設不複製）。</td></tr>
 <tr><td>新版參數檔的驅動板</td><td>2026-11-11 內建的新參數檔（OMS1 V0102、OMS2 V0101、OMJ1 V0101、OM11、OM21、RMS1 與其他系列）都沒有在實機連線過；Monitor 的新分區（Motor1、「HIMI, GW」等）也未在實機確認。</td></tr>
 <tr><td>MIT 視窗新流程</td><td>1.3.0 改為開窗自動檢查、Enable 後才能送幀，待實機確認。</td></tr>
 <tr><td>參數小算盤 Bit 列</td><td>以 bit 定義的參數勾選後寫入、讀回，待實機確認。</td></tr>
 <tr><td>診斷 Table03 列</td><td>Table03 的列對應到哪一段 03-xx／04-xx 參數，尚未確認。</td></tr>
-<tr><td>多軸急停</td><td>多顆馬達同時運轉與多軸急停只在 mock 測過。</td></tr>
 <tr><td>外部參數檔資料夾</td><td><code>driverlist/</code> 放新檔案的流程只在 mock 驗證。</td></tr>
 </table>
 
@@ -493,7 +491,8 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <tr><th style="width:24%">情境</th><th>說明</th></tr>
 <tr><td>有負載</td><td>所有控制都只在無負載下測過。</td></tr>
 <tr><td>CiA 402 其他型號</td><td>七種模式只在 PJI106 一顆上逐一跑過；PJI78 只驗證過 PP 與 Homing（SDK 腳本），PJI57 未測。</td></tr>
-<tr><td>多顆同時 MIT</td><td>多顆馬達同時 MIT 未驗證。</td></tr>
+<tr><td>多顆同時 MIT</td><td>多顆馬達同時 MIT 未驗證。兩顆同時運轉與急停只在 Multi-Drive 下驗證過（2026-11-12）。</td></tr>
+<tr><td>參數複製</td><td>實機只驗證過 PJI106 → PJI106（同韌體，一顆目標）。01-23、01-24（位置校正值）與名稱含 Offset 的參數是每顆各自的值，預設不複製。不同型號或韌體之間的複製未驗證。</td></tr>
 <tr><td>Multi-Drive 三顆以上</td><td>Multi-Drive／Lite 視窗只驗證到兩顆；Lite 沒有回傳時每列相隔 0.3 秒送出。</td></tr>
 <tr><td>Net IO</td><td>Net IO 送出未在實機跑過；FD 能否停住 Net IO 的運轉未知。</td></tr>
 <tr><td>Windows</td><td>Setup.exe 的 WinUSB 驅動在實際電腦上自動綁定未驗證；Windows 100%／125%／150% 縮放的版面未檢查。</td></tr>

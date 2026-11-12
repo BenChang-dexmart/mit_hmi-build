@@ -2489,3 +2489,16 @@ def test_multidrive_picking_a_command_without_data_clears_the_data(app):
     row["d1"].set("1")
     page._clear_data(0)
     assert row["d1"].get() == "1"  # position commands use both words
+
+
+def test_cia402_window_grows_when_the_status_text_gets_long(cia):
+    app = cia.app
+    _ready(cia)
+    page = _page(app)
+    page.pick_mode("pv")
+    app.cia402.geometry(f"{app.cia402.winfo_reqwidth()}x{app.cia402.winfo_reqheight()}")
+    _pump(app, 0.3)
+    _enable(cia)  # the offset text appears: the status column gets wider
+    _pump(app, 0.6)
+    app.cia402.update_idletasks()
+    assert app.cia402.winfo_width() >= app.cia402.winfo_reqwidth()  # nothing in the set-point row is cut off

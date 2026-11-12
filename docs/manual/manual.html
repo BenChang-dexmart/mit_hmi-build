@@ -317,20 +317,20 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <tr><td>Disable Voltage</td><td>無</td><td>關閉輸出，驅動器回到 Switch on disabled（不出力）。同時清除安全窗口中心，之後要 Move 必須重新 Enable。關閉視窗時若仍啟用，也會自動送出。</td></tr>
 <tr><td>■ 緊急停止 (Esc)</td><td>無</td><td>與主視窗 ■ 相同：對所有馬達送 FD，再送 CiA 402 停止命令。</td></tr>
 </table>
-<p class="small">Halt、Quick stop、Disable Voltage 不排隊，按下立即送出，並取消還沒執行的 Enable／Move 與等待中的自動歸零。啟用中不能切換模式：先按 Disable Voltage。</p>
+<p class="small">Halt、Quick stop、Disable Voltage 不排隊，按下立即送出，並取消還沒執行的 Enable／Move。啟用中不能切換模式：先按 Disable Voltage。</p>
 
 <div style="break-inside: avoid"><h3>模式</h3>
 <table>
 <tr><th style="width:19%">模式（6060h）</th><th style="width:13%">實機 PJI106</th><th style="width:22%">Enable 時套用</th><th>操作與說明</th></tr>
 <tr><td>PP 位置（1）</td><td>通過</td><td>速度上限、加減速</td><td>輸入絕對目標位置，按 Move。目標必須在安全窗口（中心 ± N）之內。</td></tr>
-<tr><td>PV 速度（3）</td><td>通過</td><td>速度上限、加減速</td><td>輸入目標速度，按「送出」。3 秒後程式自動把目標設回 0，馬達停下。</td></tr>
-<tr><td>PT 力矩（斜坡，−1）</td><td>通過（50‰）</td><td>力矩上限、力矩模式速度上限</td><td>輸入目標力矩（‰，額定力矩的千分比；PJI106：100 = 1 Nm），按「送出」。程式以 1000‰/s 把力矩加上去；速度接近「力矩模式速度上限」時自動減力矩；3 秒後歸零，馬達滑行停下。標準 PT（6060h = 4）在 PJI106 不出力，本視窗改用 Basic Joint Control（6060h = −1，Kp = Ks = 0）送出。</td></tr>
+<tr><td>PV 速度（3）</td><td>通過</td><td>速度上限、加減速</td><td>輸入目標速度，按「送出」。馬達一直轉到按「歸零」或任何停止。</td></tr>
+<tr><td>PT 力矩（斜坡，−1）</td><td>通過（50‰）</td><td>力矩上限、力矩模式速度上限</td><td>輸入目標力矩（‰，額定力矩的千分比；PJI106：100 = 1 Nm），按「送出」。程式以 1000‰/s 把力矩加上去；速度接近「力矩模式速度上限」時自動減力矩；力矩一直維持到按「歸零」或任何停止，之後馬達滑行停下。運轉中可以直接送新的目標力矩。標準 PT（6060h = 4）在 PJI106 不出力，本視窗改用 Basic Joint Control（6060h = −1，Kp = Ks = 0）送出。</td></tr>
 <tr><td>Homing 原點復歸（6）</td><td>通過（method 37）</td><td>Homing 速度（vmax 與 vmax ÷ 4）</td><td>輸入 method（預設 37），按「開始 Homing」。method 37 把目前位置設為 0，馬達不轉。其他 method 未測（1～30 需要限位或原點開關）。</td></tr>
 <tr><td>CSP 週期位置（8）</td><td>通過</td><td>速度上限</td><td>輸入絕對目標位置，按 Move。驅動器在 CSP 沒有軌跡：程式每 10 ms 送一步（一步最多 vmax × 10 ms）並送 SYNC，直到目標。vmax 要 ≥ 100 inc/s。按任何停止都會中斷。</td></tr>
-<tr><td>CSV 週期速度（9）</td><td>通過</td><td>速度上限</td><td>與 PV 相同的操作。沒有加減速，驅動器直接跟目標速度。3 秒後自動歸零。</td></tr>
+<tr><td>CSV 週期速度（9）</td><td>通過</td><td>速度上限</td><td>與 PV 相同的操作。沒有加減速，驅動器直接跟目標速度。</td></tr>
 <tr><td>CST 力矩（直接，−1）</td><td>通過（50‰）</td><td>力矩上限、力矩模式速度上限</td><td>與 PT 相同的操作，但目標力矩直接寫入，不加斜坡。</td></tr>
 </table>
-<p class="small">實機結果：PJI106 一顆，空載，2026-11-11，由操作員在本視窗逐一執行。PT、CST 為 2026-11-12，目標力矩 50‰：空載加速後穩在約 90000 inc/s，歸零後滑行約 60000 inc 停下；負方向、大於 100‰ 未測。模式標題旁會顯示「已實機驗收（PJI106）」。其他型號與帶負載未測。空載時力矩模式沒有阻尼，馬達會一直加速到速度上限：先確認軸可以自由轉動。</p>
+<p class="small">實機結果：PJI106 一顆，空載，2026-11-11，由操作員在本視窗逐一執行。PT、CST 為 2026-11-12，目標力矩 50‰：空載加速後穩在約 90000 inc/s，歸零後滑行約 60000 inc 停下；負方向、大於 100‰ 未測。PT、CST 的實機結果是在「送出 3 秒後自動歸零」的版本上量的；本版已拿掉自動歸零，這個改動只在模擬測過。模式標題旁會顯示「已實機驗收（PJI106）」，右邊的「說明」按鈕顯示該模式的實機紀錄。其他型號與帶負載未測。空載時力矩模式沒有阻尼，馬達會加速到速度上限並維持：先確認軸可以自由轉動。力矩模式的限速由本程式執行，程式關閉或 CAN 斷線時驅動器會保持最後的力矩。</p>
 </div>
 <figure><img src="img/cia402-pv.png" style="width:62%"><figcaption>圖 6-3　CiA 402 控制視窗（PV）</figcaption></figure>
 
@@ -341,7 +341,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <tr><td>Move</td><td>—</td><td>確認後移動到目標位置。目標超出安全窗口、或尚未 Enable 時拒絕，不送出；訊息會寫出可填的範圍。</td></tr>
 <tr><td>目標速度 (inc/s)</td><td>−vmax～vmax</td><td>PV、CSV。</td></tr>
 <tr><td>目標力矩 (‰)</td><td>± 力矩上限</td><td>PT、CST。額定力矩的千分比（PJI106 實測 150 ≈ 1.46 Nm）。</td></tr>
-<tr><td>送出</td><td>—</td><td>確認後送出目標速度或力矩。3 秒後自動送 0；按本視窗的停止、Disable Voltage 或送出新目標會取消這次自動歸零。目標或歸零送出失敗時（例如通訊逾時），程式會立即送 Quick stop。PT／CST 的 3 秒期間不能送新目標；按「歸零」或任何停止立即結束。</td></tr>
+<tr><td>送出</td><td>—</td><td>確認後送出目標速度或力矩。目標會一直維持，直到按「歸零」或任何停止。目標或歸零送出失敗時（例如通訊逾時），程式會立即送 Quick stop（力矩歸零失敗時送 Disable Voltage）。按過停止之後要先 Disable Voltage 再 Enable，才能再送力矩。</td></tr>
 <tr><td>歸零</td><td>—</td><td>立即把目標設回 0，不需確認。前一個指令還沒完成時也會送出。</td></tr>
 <tr><td>Homing method</td><td>37</td><td>6098h 的歸原方法。</td></tr>
 <tr><td>安全窗口 ±N (inc)</td><td>1～50000（500）</td><td>PP、CSP 只能移到「中心 ± N」之內。中心在 Enable 時記錄。</td></tr>

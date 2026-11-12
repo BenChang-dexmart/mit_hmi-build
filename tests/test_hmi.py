@@ -1,5 +1,6 @@
 """HMI logic without hardware: status mapping, the python-can transport, and a window smoke test on mock."""
 
+import threading
 import time
 from types import SimpleNamespace
 
@@ -894,9 +895,12 @@ def test_cia402_pt_and_cst_torque_is_capped_by_the_window_and_the_model(cia):
         _set(page.inputs[key], "-60")
         page.do_setpoint()
         _until(app, lambda: drive.od[(0x6071, 0)] == (-60) & 0xFFFF)  # PT ramps to it, CST writes it at once
-        assert page._busy  # the run holds the torque for RUN_S
-        page.do_setpoint(zero=True)  # 歸零 ends the run
-        _until(app, lambda: drive.od[(0x6071, 0)] == 0 and not page._busy)
+        assert page._tq_running and "一直維持" in cia.asked[-1]  # the guard holds it until 歸零 or a stop
+        _set(page.inputs[key], "30")
+        page.do_setpoint()  # a new target goes to the running guard: no zero in between
+        _until(app, lambda: drive.od[(0x6071, 0)] == 30)
+        page.do_setpoint(zero=True)  # 歸零 ends the guard
+        _until(app, lambda: drive.od[(0x6071, 0)] == 0 and not page._tq_running and not page._busy)
         page.do_disable_voltage()
         _until(app, lambda: not app.motor.cia402().enabled)
 
@@ -2308,10 +2312,8 @@ def test_cia402_enable_ignores_blank_fields_the_mode_does_not_use(cia):
     _until(app, lambda: not app.motor.cia402().enabled)
 
 
-def test_cia402_velocity_goes_back_to_zero_after_the_run_time(cia, monkeypatch):
-    from dexmart_hmi import pages
-
-    monkeypatch.setattr(pages, "RUN_S", 1)  # 3 s on the bench
+def test_cia402_velocity_stays_until_zero_or_a_stop(cia):
+    """User 2026-11-12: the 3 s auto zero was for testing only."""
     app = cia.app
     drive = _ready(cia)
     page = _page(app)
@@ -2319,13 +2321,15 @@ def test_cia402_velocity_goes_back_to_zero_after_the_run_time(cia, monkeypatch):
     _enable(cia)
     _set(page.inputs["pv"], "300")
     page.do_setpoint()
-    assert "1 秒後自動歸零" in cia.asked[-1]
-    _until(app, lambda: drive.od[(0x606C, 0)] == 300)
-    _until(app, lambda: drive.od[(0x606C, 0)] == 0 and page._auto is None and not page._busy, timeout=3)
-    page.do_setpoint()  # a stop cancels the pending auto zero
-    _until(app, lambda: page._auto is not None)
-    page.do_halt()
-    assert page._auto is None
+    assert "一直維持" in cia.asked[-1] and "秒後" not in cia.asked[-1]
+    _until(app, lambda: drive.od[(0x606C, 0)] == 300 and not page._busy)
+    end = time.monotonic() + 1.0
+    while time.monotonic() < end:
+        app.update()
+        time.sleep(0.02)
+    assert drive.od[(0x606C, 0)] == 300  # nothing sets it back
+    page.do_setpoint(zero=True)
+    _until(app, lambda: drive.od[(0x606C, 0)] == 0 and not page._busy)
 
 
 def test_cia402_zero_is_sent_even_while_a_set_point_is_on_its_way(cia):
@@ -2341,28 +2345,9 @@ def test_cia402_zero_is_sent_even_while_a_set_point_is_on_its_way(cia):
     assert not any("還沒完成" in w for w in cia.warnings)
 
 
-def test_cia402_auto_zero_survives_a_stop_that_is_not_a_cia402_stop(cia, monkeypatch):
-    from dexmart_hmi import pages
-
-    monkeypatch.setattr(pages, "RUN_S", 1)
-    app = cia.app
-    drive = _ready(cia)
-    page = _page(app)
-    page.pick_mode("pv")
-    _enable(cia)
-    _set(page.inputs["pv"], "300")
-    page.do_setpoint()
-    _until(app, lambda: drive.od[(0x606C, 0)] == 300 and page._auto is not None)
-    app.stop_gen += 1  # what MIT Disable (FD) does: no CiA 402 stop goes out, the target keeps running
-    _until(app, lambda: drive.od[(0x606C, 0)] == 0 and not page._busy, timeout=3)
-    assert app.motor.cia402().enabled and cia.errors == []
-
-
-def test_cia402_set_point_that_fails_ends_in_a_quick_stop(cia, monkeypatch):
+def test_cia402_zero_that_fails_ends_in_a_quick_stop(cia, monkeypatch):
     from dexmart.errors import SdoTimeoutError
-    from dexmart_hmi import pages
 
-    monkeypatch.setattr(pages, "RUN_S", 1)
     app = cia.app
     drive = _ready(cia)
     page = _page(app)
@@ -2370,7 +2355,7 @@ def test_cia402_set_point_that_fails_ends_in_a_quick_stop(cia, monkeypatch):
     _enable(cia)
     _set(page.inputs["pv"], "300")
     page.do_setpoint()
-    _until(app, lambda: drive.od[(0x606C, 0)] == 300 and page._auto is not None)
+    _until(app, lambda: drive.od[(0x606C, 0)] == 300 and not page._busy)
     c = app.motor.cia402()
     real = c.set_velocity
 
@@ -2380,9 +2365,10 @@ def test_cia402_set_point_that_fails_ends_in_a_quick_stop(cia, monkeypatch):
         return real(v, **kw)
 
     monkeypatch.setattr(c, "set_velocity", lost)
+    page.do_setpoint(zero=True)
     _until(
         app, lambda: cia.errors and c.stopped, timeout=4
-    )  # the auto zero failed: quick stop, not a running axis
+    )  # the zero failed: quick stop, not a running axis
     _until(app, lambda: drive.controlwords[-1:] == [0x02])  # quick stop on the wire
     assert "SdoTimeoutError" in cia.errors[-1]
 
@@ -2545,68 +2531,78 @@ def test_cia402_torque_reading_of_another_size_does_not_break_the_poll(cia):
     _until(app, lambda: not app.motor.cia402().enabled)
 
 
-def _torque_run(cia, monkeypatch, speed, slope=None, fail=None):
-    """Runs Cia402Page._torque_run here (not on the worker) against a shaft that turns at `speed` inc/s.
-    However the run ends, 6071h must be 0 afterwards. fail: raised by the first statusword read of the run."""
-    import dexmart_hmi.pages as pages
-
+def _torque_guard(cia, monkeypatch, speed, slope=None, fail_at=None, target=100, run=0.3):
+    """Runs Cia402Page._torque_guard here (not on its thread) against a shaft that turns at `speed` inc/s; the
+    target goes back to 0 after `run` s. However it ends, 6071h must be 0 afterwards. fail_at: the position
+    read that raises SdoTimeoutError. Returns (page, torques sent, error or None)."""
     app = cia.app
-    _ready(cia)
+    drive = _ready(cia)
     page = _page(app)
     _enable_mode(cia, "cst")
     c = app.motor.cia402()
     t0 = time.monotonic()
-    sent = []
+    sent, reads = [], []
     send = c.set_torque
-    page._cut = False
+
+    def position():
+        reads.append(1)
+        if len(reads) == fail_at:
+            raise SdoTimeoutError("6064h timed out")
+        return int((time.monotonic() - t0) * speed)
+
+    page._tq_target, page._tq_running = target, True
+    timer = threading.Timer(run, lambda: setattr(page, "_tq_target", 0))
+    timer.start()
     try:
         with monkeypatch.context() as mp:
-            mp.setattr(c, "position", lambda: int((time.monotonic() - t0) * speed))
+            mp.setattr(c, "position", position)
             mp.setattr(
                 c, "set_torque", lambda v, confirm=False: (sent.append(v), send(v, confirm=confirm))[1]
             )
-            mp.setattr(pages, "RUN_S", 0.3)
-            if fail is not None:
-                mp.setattr(c, "statusword", lambda: (_ for _ in ()).throw(fail))
-            page._torque_run(app.motor, c, 100, slope, 100000, lambda: False)
+            page._torque_guard(app.motor, c, 100000, slope, app.stop_gen)
     finally:
-        assert app.controller.transport.drives[app.motor.node].od[(0x6071, 0)] == 0
+        timer.cancel()
+        error, page._stop_error = page._stop_error, None
+        assert drive.od[(0x6071, 0)] == 0 and not page._tq_running
+        words = list(drive.controlwords)
         page.do_disable_voltage()
         _until(app, lambda: not c.enabled)
-    return page, sent
+    return page, sent, error and error[1], words
 
 
-def test_cia402_torque_run_fades_the_torque_near_the_speed_limit(cia, monkeypatch):
+def test_cia402_torque_guard_fades_the_torque_near_the_speed_limit(cia, monkeypatch):
     """Basic Joint Control has no damping (bench 2026-11-12): the window scales 6071h down itself."""
-    page, sent = _torque_run(cia, monkeypatch, 0)
-    assert sent == [100]  # standstill: the full torque (the closing 0 is zero_torque, checked above)
-    page, sent = _torque_run(cia, monkeypatch, 80000)
+    page, sent, error, _words = _torque_guard(cia, monkeypatch, 0)
+    assert sent == [100] and error is None  # standstill: the full torque (the closing 0 is zero_torque)
+    page, sent, error, _words = _torque_guard(cia, monkeypatch, 80000)
     assert 30 <= max(sent) <= 50  # 80 % of the limit: (100000 - 80000) / 50000 of 100
-    assert 70000 < page._tq_peak < 90000
-    page, sent = _torque_run(cia, monkeypatch, -80000)
+    page, sent, error, _words = _torque_guard(cia, monkeypatch, -80000)
     assert max(sent) == 100  # turning against the torque: nothing to limit
+    page, sent, error, _words = _torque_guard(cia, monkeypatch, -80000, target=-100)
+    assert -50 <= min(sent) <= -30 and max(sent) <= 0  # the same limit for a negative torque
 
 
-def test_cia402_torque_run_ends_above_the_trip_speed(cia, monkeypatch):
-    with pytest.raises(SafetyError, match="1.5"):
-        _torque_run(cia, monkeypatch, 200000)
+def test_cia402_torque_guard_trips_above_the_limit_and_quick_stops(cia, monkeypatch):
+    page, sent, error, words = _torque_guard(cia, monkeypatch, 200000)
+    assert isinstance(error, SafetyError) and "1.5" in str(error) and sent == []
+    assert words[-1] == 0x02  # quick stop
 
 
 def test_cia402_pt_ramps_the_torque(cia, monkeypatch):
-    page, sent = _torque_run(cia, monkeypatch, 0, slope=200)
-    assert sent == sorted(sent) and len(sent) > 5
+    page, sent, error, _words = _torque_guard(cia, monkeypatch, 0, slope=200)
+    assert sent == sorted(sent) and len(sent) > 5 and error is None
     assert max(sent) <= 60  # 200 per mille/s for 0.3 s
 
 
-def test_cia402_torque_run_zeroes_the_torque_when_a_read_fails(cia, monkeypatch):
+def test_cia402_torque_guard_zeroes_and_quick_stops_when_a_read_fails(cia, monkeypatch):
     """Reviewer 2026-11-12: an SDO timeout inside the run left 6071h at the last value."""
-    with pytest.raises(SdoTimeoutError):
-        _torque_run(cia, monkeypatch, 0, fail=SdoTimeoutError("no answer"))
+    page, sent, error, words = _torque_guard(cia, monkeypatch, 0, fail_at=4)
+    assert isinstance(error, SdoTimeoutError) and sent == [100] and words[-1] == 0x02
 
 
-def test_cia402_halt_during_a_torque_run_zeroes_the_torque(cia):
-    """Reviewer 2026-11-12: Halt keeps operation enabled and what it does to 6071h in Basic Joint Control is
-    UNKNOWN, so the run writes 6071h = 0 after any stop."""
+def test_cia402_halt_while_a_torque_is_on_zeroes_it(cia):
+    """Bench 2026-11-12: Halt keeps operation enabled and does not brake in Basic Joint Control, so the guard
+    writes 6071h = 0 after any stop; the refused next write is a normal end, not an error box."""
     app = cia.app
     drive = _ready(cia)
     page = _page(app)
@@ -2615,13 +2611,13 @@ def test_cia402_halt_during_a_torque_run_zeroes_the_torque(cia):
     page.do_setpoint()
     _until(app, lambda: drive.od[(0x6071, 0)] == 80)
     page.do_halt()
-    _until(app, lambda: drive.od[(0x6071, 0)] == 0 and not page._busy)
+    _until(app, lambda: drive.od[(0x6071, 0)] == 0 and not page._tq_running)
     assert app.motor.cia402().stopped and not cia.errors
     page.do_disable_voltage()
     _until(app, lambda: not app.motor.cia402().enabled)
 
 
-def test_cia402_torque_run_ends_quietly_when_a_stop_beats_its_next_write(cia, monkeypatch):
+def test_cia402_torque_guard_ends_quietly_when_a_stop_beats_its_next_write(cia, monkeypatch):
     """Bench 2026-11-12: Halt during a CST run raised "a stop was sent" from the next set_torque, and the
     error box held the window for 19 s."""
     app = cia.app
@@ -2636,8 +2632,83 @@ def test_cia402_torque_run_ends_quietly_when_a_stop_beats_its_next_write(cia, mo
         return send(value, confirm=confirm)
 
     monkeypatch.setattr(c, "set_torque", halt_first)
-    page._cut = False
-    page._torque_run(app.motor, c, 100, None, 100000, lambda: False)  # no exception
-    assert drive.od[(0x6071, 0)] == 0 and c.stopped
+    page._tq_target, page._tq_running = 100, True
+    page._torque_guard(app.motor, c, 100000, None, app.stop_gen)
+    assert drive.od[(0x6071, 0)] == 0 and c.stopped and page._stop_error is None and not page._tq_running
     page.do_disable_voltage()
     _until(app, lambda: not c.enabled)
+
+
+def test_cia402_a_torque_failure_is_shown_as_a_box(cia, monkeypatch):
+    app = cia.app
+    _ready(cia)
+    page = _page(app)
+    _enable_mode(cia, "cst")
+    c = app.motor.cia402()
+    monkeypatch.setattr(c, "position", lambda: (_ for _ in ()).throw(SdoTimeoutError("6064h timed out")))
+    _set(page.inputs["cst"], "50")
+    page.do_setpoint()
+    _until(app, lambda: cia.errors and not page._tq_running)
+    assert "SdoTimeoutError" in cia.errors[-1] and c.stopped
+    page.do_disable_voltage()
+    _until(app, lambda: not c.enabled)
+
+
+def test_cia402_window_shows_only_the_limits_of_the_mode_and_keeps_the_notes_in_a_box(cia, monkeypatch):
+    """User 2026-11-12: too much explanation in the window. One line per mode; the record is behind 說明."""
+    from dexmart_hmi.pages import CIA402_MODES
+
+    app = cia.app
+    _ready(cia)
+    page = _page(app)
+    entries = (page.window_inc, page.vmax_inc, page.acc_inc, page.torque_pm, page.tq_vmax_inc)
+
+    def shown():
+        return [e for e in entries if e.winfo_manager()]
+
+    page.pick_mode("pt")
+    assert shown() == [page.torque_pm, page.tq_vmax_inc]
+    page.pick_mode("csv")
+    assert shown() == [page.vmax_inc]
+    page.pick_mode("pp")
+    assert shown() == [page.window_inc, page.vmax_inc, page.acc_inc]
+    assert all(len(m[5]) < 50 for m in CIA402_MODES)  # the line under the set-point stays one line
+    boxes = []
+    monkeypatch.setattr("tkinter.messagebox.showinfo", lambda *a, **k: boxes.append(a))
+    page.pick_mode("cst")
+    page.do_info()
+    assert "6060h = -1" in boxes[-1][0] and "Basic Joint Control" in boxes[-1][1] and "60F2h" in boxes[-1][1]
+
+
+def test_cia402_a_torque_zero_that_fails_after_halt_ends_in_disable_voltage(cia, monkeypatch):
+    """Reviewer 2026-11-12: after a Halt the failed 6071h = 0 sent no stop (a stop was already recorded), the
+    SDK blocked every later write, and Halt does not brake in Basic Joint Control."""
+    app = cia.app
+    drive = _ready(cia)
+    page = _page(app)
+    _enable_mode(cia, "cst")
+    c = app.motor.cia402()
+    _set(page.inputs["cst"], "80")
+    page.do_setpoint()
+    _until(app, lambda: drive.od[(0x6071, 0)] == 80)
+    monkeypatch.setattr(c, "zero_torque", lambda: (_ for _ in ()).throw(SdoTimeoutError("6071h timed out")))
+    page.do_halt()
+    _until(app, lambda: cia.errors and not page._tq_running)
+    _until(app, lambda: drive.controlwords[-1:] == [0x00] and not c.enabled)  # disable voltage on the wire
+    assert "SdoTimeoutError" in cia.errors[-1]
+
+
+def test_cia402_torque_is_refused_after_a_stop_until_the_next_enable(cia):
+    app = cia.app
+    drive = _ready(cia)
+    page = _page(app)
+    _enable_mode(cia, "cst")
+    page.do_halt()
+    _until(app, lambda: app.motor.cia402().stopped)
+    asked = len(cia.asked)
+    _set(page.inputs["cst"], "50")
+    page.do_setpoint()
+    assert "Disable Voltage" in cia.warnings[-1] and len(cia.asked) == asked and not page._tq_running
+    assert drive.od[(0x6071, 0)] == 0
+    page.do_disable_voltage()
+    _until(app, lambda: not app.motor.cia402().enabled)

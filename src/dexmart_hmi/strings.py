@@ -2,9 +2,9 @@
 every T("...") in the HMI has a row here."""
 
 TABLE: dict[str, tuple[str, str]] = {
-    "送出{name} = {v}{u}，{s} 秒後自動歸零？\n請確認軸周圍淨空。": (
-        "发送{name} = {v}{u}，{s} 秒后自动归零？\n请确认轴周围净空。",
-        "Send {name} = {v}{u} and set it back to 0 after {s} s?\nMake sure the axis is clear.",
+    "送出{name} = {v}{u}？\n會一直維持到按「歸零」或任何停止。\n請確認軸周圍淨空。": (
+        "发送{name} = {v}{u}？\n会一直维持到按「归零」或任何停止。\n请确认轴周围净空。",
+        "Send {name} = {v}{u}?\nIt stays until Zero or any stop.\nMake sure the axis is clear.",
     ),
     "視窗開著並勾選「監聽」時才記錄；關閉視窗就停止記錄。": (
         "窗口开着并勾选「监听」时才记录；关闭窗口就停止记录。",
@@ -563,9 +563,9 @@ TABLE: dict[str, tuple[str, str]] = {
         "PJI106 实机：+20000 inc 走完并亮目标到达。加减速太小（2000 inc/s²）时电机不动。",
         "PJI106 hardware: a +20000 inc move finished with target reached. With a small acceleration (2000 inc/s²) the motor does not move.",
     ),
-    "PJI106 實機：2000 inc/s 會轉，3 秒後自動歸零停下。加減速太小（2000 inc/s²）時速度命令一直是 0。": (
-        "PJI106 实机：2000 inc/s 会转，3 秒后自动归零停下。加减速太小（2000 inc/s²）时速度命令一直是 0。",
-        "PJI106 hardware: 2000 inc/s turns the motor and the automatic zero stops it after 3 s. With a small acceleration (2000 inc/s²) the velocity demand stays 0.",
+    "PJI106 實機：2000 inc/s 會轉，歸零後停下。加減速太小（2000 inc/s²）時速度命令一直是 0。": (
+        "PJI106 实机：2000 inc/s 会转，归零后停下。加减速太小（2000 inc/s²）时速度命令一直是 0。",
+        "PJI106 hardware: 2000 inc/s turns the motor and a zero stops it. With a small acceleration (2000 inc/s²) the velocity demand stays 0.",
     ),
     "PJI106 實機：method 37 把目前位置設為 0，馬達不轉；其他 method 未測。": (
         "PJI106 实机：method 37 把当前位置设为 0，电机不转；其他 method 未测。",
@@ -575,9 +575,9 @@ TABLE: dict[str, tuple[str, str]] = {
         "驱动器在 CSP 没有轨迹：本窗口每 10 ms 发送一步 607Ah 再发送 SYNC，一步最多 vmax × 10 ms。PJI106 实机：20000 inc 约 2.6 秒走完。",
         "The drive has no trajectory in CSP: this window sends one 607Ah step and a SYNC every 10 ms, at most vmax × 10 ms per step. PJI106 hardware: 20000 inc took about 2.6 s.",
     ),
-    "PJI106 實機不送 SYNC 也會跟 60FFh；本視窗只寫一次目標速度，3 秒後自動歸零。": (
-        "PJI106 实机不发送 SYNC 也会跟 60FFh；本窗口只写一次目标速度，3 秒后自动归零。",
-        "A PJI106 follows 60FFh without SYNC; this window writes the target velocity once and sets it back to 0 after 3 s.",
+    "PJI106 實機不送 SYNC 也會跟 60FFh；本視窗只寫一次目標速度。": (
+        "PJI106 实机不发送 SYNC 也会跟 60FFh；本窗口只写一次目标速度。",
+        "A PJI106 follows 60FFh without SYNC; this window writes the target velocity once.",
     ),
     "目標 {t} inc 超出安全窗口（中心 {c} ± {n} inc），未送出。目標是絕對位置，可填 {lo} ~ {hi}。": (
         "目标 {t} inc 超出安全窗口（中心 {c} ± {n} inc），未送出。目标是绝对位置，可填 {lo} ~ {hi}。",
@@ -631,10 +631,6 @@ TABLE: dict[str, tuple[str, str]] = {
         "Drive state (read over SDO about every 0.2 s)",
     ),
     "移動（絕對位置，inc）": ("移动（绝对位置，inc）", "Move (absolute position, inc)"),
-    "安全窗口與速度上限（Enable 時套用）": (
-        "安全窗口与速度上限（Enable 时套用）",
-        "Safety window and limits (applied at Enable)",
-    ),
     "安全窗口 ±N (inc)": ("安全窗口 ±N (inc)", "Safety window ±N (inc)"),
     "速度上限 vmax (inc/s)": ("速度上限 vmax (inc/s)", "Velocity limit vmax (inc/s)"),
     "加減速 (inc/s²)": ("加减速 (inc/s²)", "Acceleration (inc/s²)"),
@@ -763,13 +759,13 @@ TABLE: dict[str, tuple[str, str]] = {
         "CST 力矩（直接）",
         "CST torque (direct)",
     ),
-    "標準 PT（6060h = 4）在 PJI106 不出力（6074h 一直是 0），本視窗改用 Basic Joint Control（6060h = −1，Kp = Ks = 0）送 6071h：單位是額定力矩的 0.1%（PJI106 實測 150 ≈ 1.46 Nm）。目標力矩由本視窗以 1000‰/s 斜坡加上去；速度接近上限時力矩自動減小，3 秒後歸零。PJI106 實機（空載，50‰，速度上限 100000）：加速後穩在約 90000 inc/s，歸零後滑行約 60000 inc 停下。": (
-        "标准 PT（6060h = 4）在 PJI106 不出力（6074h 一直是 0），本窗口改用 Basic Joint Control（6060h = −1，Kp = Ks = 0）发送 6071h：单位是额定力矩的 0.1%（PJI106 实测 150 ≈ 1.46 Nm）。目标力矩由本窗口以 1000‰/s 斜坡加上去；速度接近上限时力矩自动减小，3 秒后归零。PJI106 实机（空载，50‰，速度上限 100000）：加速后稳在约 90000 inc/s，归零后滑行约 60000 inc 停下。",
-        "Standard PT (6060h = 4) gives no torque on the PJI106 (6074h stays 0), so this window sends 6071h in Basic Joint Control (6060h = −1, Kp = Ks = 0): the unit is 0.1% of the rated torque (PJI106 measured 150 ≈ 1.46 Nm). The window ramps the target torque at 1000‰/s, reduces it as the speed nears the limit and sets it back to 0 after 3 s. PJI106 hardware (no load, 50‰, speed limit 100000): it settles near 90000 inc/s and coasts about 60000 inc after the zero.",
+    "標準 PT（6060h = 4）在 PJI106 不出力（6074h 一直是 0），本視窗改用 Basic Joint Control（6060h = −1，Kp = Ks = 0）送 6071h：單位是額定力矩的 0.1%（PJI106 實測 150 ≈ 1.46 Nm）。目標力矩由本視窗以 1000‰/s 斜坡加上去；速度接近上限時力矩自動減小。PJI106 實機（空載，50‰，速度上限 100000）：加速後穩在約 90000 inc/s，歸零後滑行約 60000 inc 停下。": (
+        "标准 PT（6060h = 4）在 PJI106 不出力（6074h 一直是 0），本窗口改用 Basic Joint Control（6060h = −1，Kp = Ks = 0）发送 6071h：单位是额定力矩的 0.1%（PJI106 实测 150 ≈ 1.46 Nm）。目标力矩由本窗口以 1000‰/s 斜坡加上去；速度接近上限时力矩自动减小。PJI106 实机（空载，50‰，速度上限 100000）：加速后稳在约 90000 inc/s，归零后滑行约 60000 inc 停下。",
+        "Standard PT (6060h = 4) gives no torque on the PJI106 (6074h stays 0), so this window sends 6071h in Basic Joint Control (6060h = −1, Kp = Ks = 0): the unit is 0.1% of the rated torque (PJI106 measured 150 ≈ 1.46 Nm). The window ramps the target torque at 1000‰/s, and reduces it as the speed nears the limit. PJI106 hardware (no load, 50‰, speed limit 100000): it settles near 90000 inc/s and coasts about 60000 inc after the zero.",
     ),
-    "標準 CST（6060h = 10）在 PJI106 不出力，本視窗改用 Basic Joint Control（6060h = −1，Kp = Ks = 0）送 6071h：單位是額定力矩的 0.1%（PJI106 實測 150 ≈ 1.46 Nm）。目標力矩直接寫入，不加斜坡；速度接近上限時力矩自動減小，3 秒後歸零。PJI106 實機（空載，50‰，速度上限 100000）：加速後穩在約 90000 inc/s，歸零後滑行約 60000 inc 停下。": (
-        "标准 CST（6060h = 10）在 PJI106 不出力，本窗口改用 Basic Joint Control（6060h = −1，Kp = Ks = 0）发送 6071h：单位是额定力矩的 0.1%（PJI106 实测 150 ≈ 1.46 Nm）。目标力矩直接写入，不加斜坡；速度接近上限时力矩自动减小，3 秒后归零。PJI106 实机（空载，50‰，速度上限 100000）：加速后稳在约 90000 inc/s，归零后滑行约 60000 inc 停下。",
-        "Standard CST (6060h = 10) gives no torque on the PJI106, so this window sends 6071h in Basic Joint Control (6060h = −1, Kp = Ks = 0): the unit is 0.1% of the rated torque (PJI106 measured 150 ≈ 1.46 Nm). The target torque is written directly with no ramp, reduced as the speed nears the limit and set back to 0 after 3 s. PJI106 hardware (no load, 50‰, speed limit 100000): it settles near 90000 inc/s and coasts about 60000 inc after the zero.",
+    "標準 CST（6060h = 10）在 PJI106 不出力，本視窗改用 Basic Joint Control（6060h = −1，Kp = Ks = 0）送 6071h：單位是額定力矩的 0.1%（PJI106 實測 150 ≈ 1.46 Nm）。目標力矩直接寫入，不加斜坡；速度接近上限時力矩自動減小。PJI106 實機（空載，50‰，速度上限 100000）：加速後穩在約 90000 inc/s，歸零後滑行約 60000 inc 停下。": (
+        "标准 CST（6060h = 10）在 PJI106 不出力，本窗口改用 Basic Joint Control（6060h = −1，Kp = Ks = 0）发送 6071h：单位是额定力矩的 0.1%（PJI106 实测 150 ≈ 1.46 Nm）。目标力矩直接写入，不加斜坡；速度接近上限时力矩自动减小。PJI106 实机（空载，50‰，速度上限 100000）：加速后稳在约 90000 inc/s，归零后滑行约 60000 inc 停下。",
+        "Standard CST (6060h = 10) gives no torque on the PJI106, so this window sends 6071h in Basic Joint Control (6060h = −1, Kp = Ks = 0): the unit is 0.1% of the rated torque (PJI106 measured 150 ≈ 1.46 Nm). The target torque is written directly with no ramp, and reduced as the speed nears the limit. PJI106 hardware (no load, 50‰, speed limit 100000): it settles near 90000 inc/s and coasts about 60000 inc after the zero.",
     ),
     "尚未在本視窗實機驗收": (
         "尚未在本窗口实机验收",
@@ -802,5 +798,41 @@ TABLE: dict[str, tuple[str, str]] = {
     "速度 {s} inc/s 超過上限 {m} inc/s 的 1.5 倍：力矩已歸零，接著送出 Quick stop。": (
         "速度 {s} inc/s 超过上限 {m} inc/s 的 1.5 倍：力矩已归零，接着发送 Quick stop。",
         "Speed {s} inc/s is above 1.5 times the limit {m} inc/s: the torque is back at 0 and a Quick stop follows.",
+    ),
+    "輸入絕對位置，按 Move。目標必須在安全窗口內。": (
+        "输入绝对位置，按 Move。目标必须在安全窗口内。",
+        "Enter an absolute position and press Move. The target must be inside the safety window.",
+    ),
+    "輸入速度，按「送出」。按「歸零」或任何停止才會停。": (
+        "输入速度，按「发送」。按「归零」或任何停止才会停。",
+        "Enter a velocity and press Send. It stays until Zero or any stop.",
+    ),
+    "輸入力矩，按「送出」。力矩以斜坡加上去，按「歸零」才會停。100‰ = 額定力矩的 10%。": (
+        "输入力矩，按「发送」。力矩以斜坡加上去，按「归零」才会停。100‰ = 额定力矩的 10%。",
+        "Enter a torque and press Send. It ramps up and stays until Zero. 100‰ = 10% of the rated torque.",
+    ),
+    "輸入 method，按「開始 Homing」。37：把目前位置設為 0，馬達不轉。": (
+        "输入 method，按「开始 Homing」。37：把当前位置设为 0，电机不转。",
+        "Enter a method and press Start Homing. 37 sets the present position to 0; the motor does not turn.",
+    ),
+    "輸入絕對位置，按 Move。程式分小步走到目標，目標必須在安全窗口內。": (
+        "输入绝对位置，按 Move。程序分小步走到目标，目标必须在安全窗口内。",
+        "Enter an absolute position and press Move. The program steps to the target, which must be inside the safety window.",
+    ),
+    "輸入速度，按「送出」。沒有加減速，按「歸零」或任何停止才會停。": (
+        "输入速度，按「发送」。没有加减速，按「归零」或任何停止才会停。",
+        "Enter a velocity and press Send. There is no ramp; it stays until Zero or any stop.",
+    ),
+    "輸入力矩，按「送出」。力矩直接給，按「歸零」才會停。100‰ = 額定力矩的 10%。": (
+        "输入力矩，按「发送」。力矩直接给，按「归零」才会停。100‰ = 额定力矩的 10%。",
+        "Enter a torque and press Send. It is applied at once and stays until Zero. 100‰ = 10% of the rated torque.",
+    ),
+    "限制（Enable 時套用）": (
+        "限制（Enable 时套用）",
+        "Limits (applied by Enable)",
+    ),
+    "已送過停止：請先按 Disable Voltage 再 Enable，才能送出力矩。": (
+        "已发送过停止：请先按 Disable Voltage 再 Enable，才能发送力矩。",
+        "A stop was sent: press Disable Voltage, then Enable, before sending a torque.",
     ),
 }

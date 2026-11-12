@@ -5,7 +5,7 @@
 ### 新功能
 
 - CiA 402 視窗開放其他模式：PV、PT、Homing、CSP、CSV、CST（之前只有 PP）。Enable 依所選模式設定（PV 加減速、Homing 速度、PT／CST 先確認有力矩上限）；PV／CSV 送目標速度（不超過 vmax），PT／CST 送目標力矩（新欄位「力矩上限」，預設 100‰，也不超過型號峰值電流），Homing 送 method（預設 37），CSP 在安全窗口內以每 10 ms 一步、每步送 SYNC 的斜坡移動。實機結果見「實機驗證」；PT／CST 在實機不出力。SDK：`Cia402.set_velocity` 也接受 CSV、`set_torque` 也接受 CST；新增 `set_position`（CSP，單步不超過速度上限 × 10 ms）。
-- CiA 402 PV／CSV／PT／CST：送出速度或力矩 3 秒後自動歸零（固定 3 秒）；按本視窗的停止或 Disable Voltage 會取消。「歸零」在前一個指令還沒完成時也會送出（排在它後面），不再只跳提示。CiA 402 視窗的提示訊息也寫入日誌。
+- CiA 402 PV／CSV／PT／CST：送出的速度或力矩一直維持到按「歸零」或任何停止（開發期間的 3 秒自動歸零已拿掉）。「歸零」在前一個指令還沒完成時也會送出（排在它後面），不再只跳提示。CiA 402 視窗的提示訊息也寫入日誌。
 - 工具 → Multi-Drive、Multi-Drive Lite（照 A_HMI 的兩個視窗）：Step 1 選驅動器數量，Step 2 每列選 SubID（只能選已連線的軸）、Echo、CMD 與 Data，按「傳送指令」依序送出，下方列出送出的指令與驅動器回傳。CAN 上每顆驅動器各送一個 RPDO（CANopen v8 §15、§16.1）。送出前每顆都先檢查（控制條件、RAM 01-11 要是 0／1／2、RPDO mapping），有一顆不通過就整批不送；會讓馬達運轉的指令（SVON、JG、位置指令、NET-IO、ALM-RST）送出前確認一次並列出各軸；JG 要先填速度上限。停止類（ISTOP、FREE、SVOFF、BRAKE）不受任何限制；「全部 ISTOP」立即送出；關閉視窗與緊急停止會對收過運轉指令的驅動器送 FREE。兩個視窗都開著時，一顆驅動器只能從其中一個視窗收運轉指令（另一個視窗要先關閉，關閉時送 FREE）。驅動器的 PDO 對應在上電時依 EEP 01-11 決定：EEP 01-11 = 5 的驅動器要先寫 EEP 01-11 = 2 再重置。
 - 工具 → Mini-Master（CAN 版的迷你上控）：顯示匯流排上收到與送出的每一幀；用 cansend 格式輸入（例如 `603#4000100000000000`）。只會送出不會讓馬達運轉的幀：SDO 讀取請求（600h＋Node，第一個位元組 40h）、送給已連線 Node 的 MIT FD、已準備的 Multi-Drive／Lite FREE 與 ISTOP，其他一律拒送並說明原因。這些都經由 SDK 的同一個呼叫送出（SDO 讀取排在 SDK 的 SDO 之間；讀到 segmented 物件時會送 client abort 結束傳輸）。可存成 candump -l 格式的 .log，匯出診斷包時也會附上 `candump.log`。SDK：`Session.tap`（每個收到與送出的幀）。
 - 內建參數檔更新為公司 2026-11-11 的 DRIVERLIST（258 檔、112 個型號版本，含 OMS1 V0102、OMS2 V0101、OMJ1 V0101、OM11、OM21、RMS1 與其他系列）。I01SMD1 四個版本不放：檔案 09-09 的預設值是 Excel 錯誤 `#REF!`，等公司修正。除了 OMS1／OMS2／OMJ1 的舊版本，這些驅動板都沒有在實機上連線過。
@@ -15,14 +15,14 @@
 - CiA 402 視窗在 PT／CST 啟用時多讀四個值並顯示在狀態欄：力矩命令（6074h）、實際力矩（6077h）、實際電流（6078h）與力矩限制狀態（60CCh），也寫進 CiA 402 紀錄檔。用來查 PT／CST 在實機不出力停在哪一段。
 - 使用說明書更新到 1.5.0：CiA 402 七種模式與實機結果、Multi-Drive／Multi-Drive Lite、Mini-Master、Monitor 分區、參數名稱語言。
 
-- CiA 402 視窗的 PT 與 CST 面板改用 Basic Joint Control（6060h = −1，Kp = Ks = 0）送目標力矩：標準 PT（4）與 CST（10）在 PJI106 （韌體 `OMS2MD1V100b`）不出力，Basic Joint Control 實機量到 150 ≈ 1.46 Nm（單位是額定力矩的 0.1%）。PT 由視窗以 1000‰/s 斜坡加力矩，CST 直接寫入；新增「力矩模式速度上限」（預設 100000 inc/s）：速度到上限的一半開始減力矩，到上限時力矩為 0，超過 1.5 倍歸零並 Quick stop；3 秒後歸零，「歸零」立刻結束。Enable 時 RAM 07-21／07-22（Kp／Ks）不是 0 會拒絕。實機（PJI106，空載，50‰）通過：加速後穩在約 90000 inc/s，歸零後滑行停下。
+- CiA 402 視窗的 PT 與 CST 面板改用 Basic Joint Control（6060h = −1，Kp = Ks = 0）送目標力矩：標準 PT（4）與 CST（10）在 PJI106 （韌體 `OMS2MD1V100b`）不出力，Basic Joint Control 實機量到 150 ≈ 1.46 Nm（單位是額定力矩的 0.1%）。PT 由視窗以 1000‰/s 斜坡加力矩，CST 直接寫入；新增「力矩模式速度上限」（預設 100000 inc/s）：速度到上限的一半開始減力矩，到上限時力矩為 0，超過 1.5 倍歸零並 Quick stop；運轉中可以直接送新的目標力矩；按「歸零」或任何停止就結束並把目標力矩寫回 0。限速由 HMI 執行，HMI 關閉或 CAN 斷線時不存在。Enable 時 RAM 07-21／07-22（Kp／Ks）不是 0 會拒絕。實機（PJI106，空載，50‰，當時還有 3 秒自動歸零）通過：加速後穩在約 90000 inc/s，歸零後滑行停下；拿掉自動歸零後的版本只在模擬測過。
+- CiA 402 視窗簡化：每個模式只留一行用法；「限制」區只顯示該模式會用到的欄位，欄位旁寫可填範圍；實機紀錄與注意事項移到標題列的「說明」按鈕。
 
 ### 修正與改進
 
 - CiA 402 視窗依 2026-11-11 實機結果（PJI106）更新：PP、PV、CSV、Homing、CSP 標「已實機驗收（PJI106）」；PT、CST 標「實機不出力（PJI106），未驗收」，說明寫出實測情況（送出力矩後馬達不轉，待公司回覆）。PT／CST 的 Enable 不再檢查速度上限 vmax（用不到；空著會擋住 Enable）。目標超出安全窗口時，訊息寫出可填的絕對位置範圍。
 - CiA 402 視窗的加減速預設由 2000 改為 200000 inc/s²（上限由 20000 改為 1000000）：實機上 2000 讓 PV 的速度命令（606Bh）一直是 0，馬達不轉（PJI106、PJI78，2026-11-11）。Enable 只檢查所選模式用得到的欄位（之前力矩上限空著會擋住 PV）。Mini-Master 說明加上「視窗開著並勾選監聽時才記錄」。
 - 修正（2026-11-12 審查，mock 重現）：
-  - CiA 402 自動歸零會被「不是 CiA 402 的停止」取消（例如在 MIT 視窗按 Disable），目標速度或力矩就一直留著。現在只有本視窗的停止與 Disable Voltage 會取消自動歸零。
   - PV／CSV／PT／CST 的目標或歸零送出失敗時（例如 SDO 逾時，結果未知），程式立即送 Quick stop，不再只跳錯誤框讓馬達繼續轉。已經送過停止時不重複送。
   - Multi-Drive／Lite 視窗送過運轉指令或有指令未完成時，不能切換語言（切換會重建視窗，忘記哪個視窗在控制哪一顆）。
   - Multi-Drive 視窗在指令送出途中被關閉後，另一個視窗不再被誤擋。
@@ -38,7 +38,7 @@
 
 ### 實機驗證（2026-11-11～12，操作員執行，PJI106 韌體 `OMS2MD1V100b`，空載）
 
-- CiA 402 視窗：PP、PV、CSV、CSP、Homing（method 37）通過；PV 的 3 秒自動歸零、PP 轉動中按緊急停止通過。標準 PT（6060h = 4）、CST（10）送出力矩後馬達不轉（6071h 寫入被接受，6074h 一直是 0），原因待公司回覆；PT／CST 面板改用 Basic Joint Control（6060h = −1）後通過（50‰：CST、PT、中途歸零、中途 Halt）。
+- CiA 402 視窗：PP、PV、CSV、CSP、Homing（method 37）通過；PP 轉動中按緊急停止通過。標準 PT（6060h = 4）、CST（10）送出力矩後馬達不轉（6071h 寫入被接受，6074h 一直是 0），原因待公司回覆；PT／CST 面板改用 Basic Joint Control（6060h = −1）後通過（50‰：CST、PT、中途歸零、中途 Halt）。
 - Multi-Drive 與 Multi-Drive Lite 視窗：單軸與兩軸（node 3、node 6）的 SVON、JG、ISTOP、FREE、全部 ISTOP、關窗送 FREE、兩個視窗互斥、兩顆轉動中按緊急停止通過。Lite 在 09-27 的預設值下沒有回傳。「各列先送出再等回傳」只在 Multi-Drive 視窗看到效果（兩顆相隔 0.14 ms），Lite 上沒有重測。
 - Mini-Master（PJI78）：監聽、送 SDO 讀取、拒送寫入、存檔格式通過。
 - 參數複製到第二顆馬達（PJI106 → PJI106，同韌體）通過：只寫入不同的一列，讀回與來源相同，寫入前有備份。
@@ -49,7 +49,7 @@
 
 - 新版參數檔的驅動板（OMS1 V0102、OMS2 V0101、OMJ1 V0101、OM11、OM21、RMS1 與其他系列）：沒有在實機連線過；Monitor 的新分區與英文／簡體名稱只在 mock 測過。
 - CiA 402：PJI106 以外的型號、其他 Homing method、帶負載；PT／CST 的負方向、大於 100‰、超速跳脫。Multi-Drive：三顆以上。
-- 只在 mock：2026-11-12 審查後的修正（自動歸零與其他停止的競態、目標送出失敗時的 Quick stop、切換語言的限制、關窗競態）、力矩運轉中按停止不再跳錯誤框、CiA 402 視窗隨狀態文字放大、Lite 的 Data 自動清零。
+- 只在 mock：2026-11-12 審查後的修正（目標送出失敗時的 Quick stop、切換語言的限制、關窗競態）、拿掉自動歸零後的 PT／CST（力矩運轉中按停止不再跳錯誤框、歸零失敗時送 Disable Voltage）、視窗簡化、CiA 402 視窗隨狀態文字放大、Lite 的 Data 自動清零。
 - Windows：本版的新視窗沒有在 Windows 上操作過。
 - 要問公司的問題：`docs/COMPANY_QUESTIONS.md`。
 

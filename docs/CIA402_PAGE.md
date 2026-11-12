@@ -8,13 +8,13 @@
 
 版面：上方是 Prepare／Enable／Fault reset 與停止按鈕（Halt、Quick stop、Disable Voltage、緊急停止）；左側是模式清單；中間是所選模式的操作；右側固定顯示驅動器狀態。
 
-模式（`CIA402_MODES`）：PP、PV、PT、Homing、CSP、CSV、CST，全部開放（使用者 2026-11-11，需求 #5）。每個模式的面板下方寫出實機紀錄；標題旁標「已實機驗收（PJI106）」（綠）或「尚未在本視窗實機驗收」（黃；目前七種都已驗收）。驅動器可能仍激磁時不能切換模式。
+模式（`CIA402_MODES`）：PP、PV、PT、Homing、CSP、CSV、CST，全部開放（使用者 2026-11-11，需求 #5）。每個模式的面板下方只有一行用法，實機紀錄與注意事項在標題列的「說明」按鈕裡（使用者 2026-11-12：視窗上說明太多）；「限制」區只顯示該模式會用到的欄位，欄位旁寫可填範圍；標題旁標「已實機驗收（PJI106）」（綠）或「尚未在本視窗實機驗收」（黃；目前七種都已驗收）。驅動器可能仍激磁時不能切換模式。
 
 | 模式 | Enable 前的設定 | 面板 | 實機狀況 |
 |---|---|---|---|
 | PP（1） | `set_profile(vmax, acc, acc)` | Move（絕對位置，中心 ± N） | 通過（+20000 inc，目標到達） |
-| PV（3） | `set_profile(acceleration=acc, deceleration=acc)` | 目標速度 60FFh：送出（確認，3 秒後自動歸零）、歸零（不確認） | 通過（2000 inc/s） |
-| PT（以 −1 送出） | 讀 `torque_limit(BASIC_JOINT)`（峰值力矩／額定力矩），沒有就拒絕 Enable；`enable_operation` 要求 RAM 07-21／07-22 = 0，並把 6071h、60B2h、60FFh 寫 0、607Ah 寫成 6064h | 目標力矩 6071h（額定力矩的 0.1%）：送出後由視窗以 1000‰/s 斜坡加上去，3 秒後歸零；歸零立刻結束 | 通過（50‰：穩在約 90000 inc/s）。標準 PT（4）：20～500‰ 不出力 |
+| PV（3） | `set_profile(acceleration=acc, deceleration=acc)` | 目標速度 60FFh：送出（確認，一直維持到歸零或停止）、歸零（不確認） | 通過（2000 inc/s） |
+| PT（以 −1 送出） | 讀 `torque_limit(BASIC_JOINT)`（峰值力矩／額定力矩），沒有就拒絕 Enable；`enable_operation` 要求 RAM 07-21／07-22 = 0，並把 6071h、60B2h、60FFh 寫 0、607Ah 寫成 6064h | 目標力矩 6071h（額定力矩的 0.1%）：送出後由視窗以 1000‰/s 斜坡加上去，維持到歸零或停止 | 通過（50‰：穩在約 90000 inc/s）。標準 PT（4）：20～500‰ 不出力 |
 | Homing（6） | `set_homing_speeds(vmax, vmax // 4)` | method（預設 37）、開始 Homing | method 37 通過，其他未測 |
 | CSP（8） | 無（`enable_operation` 把 607Ah 設成 6064h） | Move（斜坡）：每 10 ms 一步 607Ah＋SYNC，一步 vmax × 10 ms | 通過（20000 inc，2.6 s） |
 | CSV（9） | 無 | 同 PV（寫一次 60FFh，不送 SYNC） | 通過（不送 SYNC 也會跟） |
@@ -22,9 +22,11 @@
 
 速度上限 vmax 用於 PP／PV／CSV／CSP 與 Homing 速度（SDK `set_velocity_limit`）；PT／CST 不用 vmax，改用「力矩模式速度上限」。力矩上限（‰，預設 100、最大 1000）在 Enable 時取 min(輸入值, SDK 的峰值力矩上限)。
 
-PT／CST 的一次送出是一個 worker 工作（`Cia402Page._torque_run`）：Basic Joint Control 在 Kp = Ks = 0 時驅動器沒有阻尼（空載 150 約 1.1×10⁶ inc/s²），所以視窗每約 5 ms 讀 6064h 算速度，順著力矩方向的速度到上限的一半開始把 6071h 按比例減小，到上限時為 0（送出的力矩永遠在 0 與目標之間）；速度超過上限 1.5 倍時寫 0 並送 Quick stop；滿 3 秒、按「歸零」或任何停止就結束並寫 0。期間每 0.2 s 讀力矩讀數顯示在狀態欄並記到 CSV（事件 `torque_run`）。這段時間 worker 被佔用，其他讀取要等它結束；停止按鈕走旁路執行緒，不受影響。驅動器的 Ks（07-22）不使用：300 與 1000 在實機上振盪。CSP 的單步上限也在 SDK（`Cia402.set_position`：一步不超過 vmax × min(距上一步時間, 10 ms)），vmax 小於 100 inc/s 時 CSP 不能移動。CSP 斜坡期間按任何停止，SDK 拒絕下一步，斜坡中斷。
+PT／CST 的力矩由視窗自己的背景執行緒看守（`Cia402Page._torque_guard`，力矩送出後一直跑到歸零或停止）：Basic Joint Control 在 Kp = Ks = 0 時驅動器沒有阻尼（空載 150 約 1.1×10⁶ inc/s²），所以每約 5 ms 讀 6064h 算速度，順著力矩方向的速度到上限的一半開始把 6071h 按比例減小，到上限時為 0（送出的力矩永遠在 0 與目標之間）；速度超過上限 1.5 倍時寫 0 並送 Quick stop。運轉中送新的目標力矩，看守執行緒直接跟新目標（PT 以 1000‰/s 斜坡過去）。按「歸零」、任何停止（含別的視窗的停止）、中斷連線，或下一次 Enable，執行緒就結束並寫 6071h = 0（`Cia402.zero_torque()`，停止後仍可寫）；那一次寫 0 失敗時送 Disable Voltage（Halt 在 −1 不煞車，6071h 可能還留著力矩）。停止之後不能再送力矩，要先 Disable Voltage 再 Enable。每 0.2 s 記一筆到 CSV（事件 `torque_run`）。輪詢照常在 worker 上跑，狀態欄的力矩讀數持續更新。**限速只在 HMI 執行時有效**：HMI 當掉或 CAN 斷線時，驅動器保持最後一筆 6071h；驅動器的 CAN 逾時（05-23）在 CiA 402 下的行為 UNKNOWN。驅動器的 Ks（07-22）不使用：300 與 1000 在實機上振盪。
 
-PV／CSV 的自動歸零（送出 3 秒後）只會被本視窗的停止、Disable Voltage 或新的目標取消；`app.stop_gen` 因別處的停止（例如 MIT Disable）改變時仍會歸零。目標或歸零的寫入失敗（SDO 逾時等）而且沒有停止生效時，本視窗送 Quick stop（停止字不受寫入封鎖限制），再顯示錯誤。
+CSP 的單步上限也在 SDK（`Cia402.set_position`：一步不超過 vmax × min(距上一步時間, 10 ms)），vmax 小於 100 inc/s 時 CSP 不能移動。CSP 斜坡期間按任何停止，SDK 拒絕下一步，斜坡中斷。
+
+PV／CSV／PT／CST 的目標沒有自動歸零（使用者 2026-11-12：2026-11-11 的 3 秒歸零只是測試用），會一直維持到按「歸零」或停止。PV／CSV 的目標或歸零寫入失敗（SDO 逾時等）而且沒有停止生效時，本視窗送 Quick stop（停止字不受寫入封鎖限制），再顯示錯誤。
 
 ## 按鈕
 

@@ -1,0 +1,1444 @@
+time,node,event,state,statusword,mode,position,target_reached,center,detail
+time,node,event,state,statusword,mode,position,target_reached,center,detail
+2026-11-12T14:49:00.091,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:00.756,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:00.878,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:01.090,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:01.303,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:01.485,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:01.696,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:01.879,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:02.091,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:02.757,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:02.908,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:03.090,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:03.302,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:03.484,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:03.696,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:03.909,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:04.091,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:04.787,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:04.935,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:05.087,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:05.300,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:05.512,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:05.694,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:05.907,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:06.089,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:06.755,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:06.906,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:07.088,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:07.301,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:07.513,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:07.696,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:07.909,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:08.091,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:08.759,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:08.911,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:09.093,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:09.306,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:09.519,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:09.700,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:09.912,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:10.094,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:10.731,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:10.914,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:11.096,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:11.308,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:11.520,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:11.702,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:11.915,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:12.097,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:12.737,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:12.922,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:13.104,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:13.319,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:13.502,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:13.715,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:13.900,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:14.112,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:14.722,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:14.935,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:15.116,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:15.329,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:15.511,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:15.723,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:15.938,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:16.120,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:16.787,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:16.938,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:17.120,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:17.333,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:17.516,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:17.727,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:17.939,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:18.121,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:18.757,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:18.939,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:19.121,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:19.334,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:19.546,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:19.728,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:19.940,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:20.122,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:20.788,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:20.940,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:21.122,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:21.334,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:21.547,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:21.728,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:21.941,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:22.123,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:22.789,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:22.941,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:23.122,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:23.336,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:23.548,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:23.730,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:23.943,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:24.125,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:24.762,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:24.944,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:25.126,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:25.339,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:25.551,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:25.733,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:25.945,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:26.127,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:26.793,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:26.944,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:27.156,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:27.338,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:27.551,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:27.732,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:27.945,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:28.157,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:28.792,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:28.943,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:29.155,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:29.338,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:29.550,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:29.762,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:29.945,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:30.157,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:30.733,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:30.946,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:31.158,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:31.340,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:31.553,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:31.765,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:31.947,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:32.160,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:32.738,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:32.950,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:33.162,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:33.344,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:33.556,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:33.769,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:33.951,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:34.164,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:34.741,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:34.954,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:35.165,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:35.348,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:35.560,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:35.772,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:35.954,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:36.167,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:36.772,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:36.954,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:37.166,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:37.348,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:37.560,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:37.772,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:37.955,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:38.166,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:38.803,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:38.955,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:39.167,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:39.349,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:39.561,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:39.774,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:39.957,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:40.169,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:40.774,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:40.957,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:41.169,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:41.381,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:41.564,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:41.776,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:41.958,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:42.170,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:42.776,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:42.959,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:43.172,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:43.384,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:43.566,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:43.778,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:43.961,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:44.173,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:44.748,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:44.779,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:44.961,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:45.173,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:45.386,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:45.568,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:45.811,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:45.963,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:46.175,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:46.751,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:46.811,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:46.963,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:47.175,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:47.388,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:47.570,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:47.813,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:47.964,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:48.176,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:48.722,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:48.813,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:48.965,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:49.177,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:49.389,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:49.466,3,prepare,,,,,,,start
+2026-11-12T14:49:49.469,3,prepare,,,,,,,ok
+2026-11-12T14:49:49.572,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:49.815,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:49.967,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:50.180,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:50.724,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:50.816,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:50.997,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:51.183,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:51.396,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:51.578,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:51.790,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:51.972,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:52.184,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:52.731,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:52.792,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:52.973,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:53.185,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:53.398,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:53.580,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:53.824,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:53.976,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:54.188,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:54.763,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:54.794,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:54.976,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:55.188,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:55.401,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:55.583,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:55.825,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:55.976,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:56.188,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:56.765,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:56.796,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:56.988,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:57.199,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:57.382,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:57.594,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:57.807,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:57.988,3,poll,switch_on_disabled,1540h,-1,1147881,1,,
+2026-11-12T14:49:58.139,3,enable,,,,,,,start mode=-1 vmax=100000 acc=None torque=100
+2026-11-12T14:49:58.159,3,enable,,,,,,1147881,ok
+2026-11-12T14:49:58.204,3,poll,operation_enabled,1737h,-1,1147881,1,1147881,tq demand=0 actual=2 current=-10 lim=00h
+2026-11-12T14:49:58.750,3,poll,operation_enabled,1737h,-1,1147923,1,1147881,tq demand=0 actual=6 current=-6 lim=00h
+2026-11-12T14:49:58.811,3,poll,operation_enabled,1737h,-1,1147923,1,1147881,tq demand=0 actual=-6 current=-6 lim=00h
+2026-11-12T14:49:58.993,3,poll,operation_enabled,1737h,-1,1147923,1,1147881,tq demand=0 actual=0 current=-4 lim=00h
+2026-11-12T14:49:59.205,3,poll,operation_enabled,1737h,-1,1147923,1,1147881,tq demand=0 actual=8 current=-8 lim=00h
+2026-11-12T14:49:59.388,3,poll,operation_enabled,1737h,-1,1147923,1,1147881,tq demand=0 actual=15 current=2 lim=00h
+2026-11-12T14:49:59.600,3,poll,operation_enabled,1737h,-1,1147923,1,1147881,tq demand=0 actual=0 current=6 lim=00h
+2026-11-12T14:49:59.812,3,poll,operation_enabled,1737h,-1,1147923,1,1147881,tq demand=0 actual=10 current=-16 lim=00h
+2026-11-12T14:49:59.994,3,poll,operation_enabled,1737h,-1,1147923,1,1147881,tq demand=0 actual=26 current=-14 lim=00h
+2026-11-12T14:50:00.206,3,poll,operation_enabled,1737h,-1,1147923,1,1147881,tq demand=0 actual=2 current=-4 lim=00h
+2026-11-12T14:50:00.753,3,poll,operation_enabled,1737h,-1,1147922,1,1147881,tq demand=0 actual=2 current=0 lim=00h
+2026-11-12T14:50:00.814,3,poll,operation_enabled,1737h,-1,1147922,1,1147881,tq demand=0 actual=0 current=10 lim=00h
+2026-11-12T14:50:00.996,3,poll,operation_enabled,1737h,-1,1147922,1,1147881,tq demand=0 actual=-20 current=9 lim=00h
+2026-11-12T14:50:01.208,3,poll,operation_enabled,1737h,-1,1147922,1,1147881,tq demand=0 actual=-5 current=20 lim=00h
+2026-11-12T14:50:01.390,3,poll,operation_enabled,1737h,-1,1147922,1,1147881,tq demand=0 actual=0 current=-4 lim=00h
+2026-11-12T14:50:01.602,3,poll,operation_enabled,1737h,-1,1147922,1,1147881,tq demand=0 actual=0 current=-10 lim=00h
+2026-11-12T14:50:01.815,3,poll,operation_enabled,1737h,-1,1147922,1,1147881,tq demand=0 actual=-4 current=10 lim=00h
+2026-11-12T14:50:01.997,3,poll,operation_enabled,1737h,-1,1147922,1,1147881,tq demand=0 actual=10 current=5 lim=00h
+2026-11-12T14:50:02.209,3,poll,operation_enabled,1737h,-1,1147922,1,1147881,tq demand=0 actual=2 current=21 lim=00h
+2026-11-12T14:50:02.754,3,poll,operation_enabled,1737h,-1,1147921,1,1147881,tq demand=0 actual=3 current=12 lim=00h
+2026-11-12T14:50:02.816,3,poll,operation_enabled,1737h,-1,1147921,1,1147881,tq demand=0 actual=12 current=-21 lim=00h
+2026-11-12T14:50:02.998,3,poll,operation_enabled,1737h,-1,1147921,1,1147881,tq demand=0 actual=-24 current=-4 lim=00h
+2026-11-12T14:50:03.211,3,poll,operation_enabled,1737h,-1,1147921,1,1147881,tq demand=0 actual=0 current=0 lim=00h
+2026-11-12T14:50:03.393,3,poll,operation_enabled,1737h,-1,1147921,1,1147881,tq demand=0 actual=4 current=-6 lim=00h
+2026-11-12T14:50:03.606,3,poll,operation_enabled,1737h,-1,1147921,1,1147881,tq demand=0 actual=-14 current=-9 lim=00h
+2026-11-12T14:50:03.818,3,poll,operation_enabled,1737h,-1,1147921,1,1147881,tq demand=0 actual=2 current=-8 lim=00h
+2026-11-12T14:50:04.000,3,poll,operation_enabled,1737h,-1,1147921,1,1147881,tq demand=0 actual=13 current=-1 lim=00h
+2026-11-12T14:50:04.213,3,poll,operation_enabled,1737h,-1,1147920,1,1147881,tq demand=0 actual=1 current=3 lim=00h
+2026-11-12T14:50:04.759,3,poll,operation_enabled,1737h,-1,1147920,1,1147881,tq demand=0 actual=-18 current=-4 lim=00h
+2026-11-12T14:50:04.820,3,poll,operation_enabled,1737h,-1,1147920,1,1147881,tq demand=0 actual=-16 current=12 lim=00h
+2026-11-12T14:50:05.002,3,poll,operation_enabled,1737h,-1,1147920,1,1147881,tq demand=0 actual=18 current=-7 lim=00h
+2026-11-12T14:50:05.215,3,poll,operation_enabled,1737h,-1,1147920,1,1147881,tq demand=0 actual=-5 current=2 lim=00h
+2026-11-12T14:50:05.428,3,poll,operation_enabled,1737h,-1,1147920,1,1147881,tq demand=0 actual=0 current=-3 lim=00h
+2026-11-12T14:50:05.610,3,poll,operation_enabled,1737h,-1,1147920,1,1147881,tq demand=0 actual=2 current=0 lim=00h
+2026-11-12T14:50:05.823,3,poll,operation_enabled,1737h,-1,1147920,1,1147881,tq demand=0 actual=-4 current=-8 lim=00h
+2026-11-12T14:50:06.004,3,poll,operation_enabled,1737h,-1,1147920,1,1147881,tq demand=0 actual=-14 current=-3 lim=00h
+2026-11-12T14:50:06.217,3,poll,operation_enabled,1737h,-1,1147921,1,1147881,tq demand=0 actual=1 current=-7 lim=00h
+2026-11-12T14:50:06.763,3,poll,operation_enabled,1737h,-1,1147920,1,1147881,tq demand=0 actual=-4 current=12 lim=00h
+2026-11-12T14:50:06.825,3,poll,operation_enabled,1737h,-1,1147920,1,1147881,tq demand=0 actual=28 current=2 lim=00h
+2026-11-12T14:50:07.007,3,poll,operation_enabled,1737h,-1,1147920,1,1147881,tq demand=0 actual=0 current=8 lim=00h
+2026-11-12T14:50:07.220,3,poll,operation_enabled,1737h,-1,1147920,1,1147881,tq demand=0 actual=4 current=11 lim=00h
+2026-11-12T14:50:07.402,3,poll,operation_enabled,1737h,-1,1147920,1,1147881,tq demand=0 actual=0 current=-3 lim=00h
+2026-11-12T14:50:07.614,3,poll,operation_enabled,1737h,-1,1147920,1,1147881,tq demand=0 actual=-3 current=-2 lim=00h
+2026-11-12T14:50:07.828,3,poll,operation_enabled,1737h,-1,1147920,1,1147881,tq demand=0 actual=-7 current=-18 lim=00h
+2026-11-12T14:50:08.010,3,poll,operation_enabled,1737h,-1,1147920,1,1147881,tq demand=0 actual=-8 current=-12 lim=00h
+2026-11-12T14:50:08.222,3,poll,operation_enabled,1737h,-1,1147920,1,1147881,tq demand=0 actual=0 current=0 lim=00h
+2026-11-12T14:50:08.739,3,poll,operation_enabled,1737h,-1,1147920,1,1147881,tq demand=0 actual=-10 current=-12 lim=00h
+2026-11-12T14:50:08.831,3,poll,operation_enabled,1737h,-1,1147920,1,1147881,tq demand=0 actual=0 current=3 lim=00h
+2026-11-12T14:50:09.013,3,poll,operation_enabled,1737h,-1,1147920,1,1147881,tq demand=0 actual=8 current=-8 lim=00h
+2026-11-12T14:50:09.226,3,poll,operation_enabled,1737h,-1,1147920,1,1147881,tq demand=0 actual=2 current=-6 lim=00h
+2026-11-12T14:50:09.408,3,poll,operation_enabled,1737h,-1,1147920,1,1147881,tq demand=0 actual=-10 current=-8 lim=00h
+2026-11-12T14:50:09.620,3,poll,operation_enabled,1737h,-1,1147920,1,1147881,tq demand=0 actual=12 current=11 lim=00h
+2026-11-12T14:50:09.806,3,poll,operation_enabled,1737h,-1,1147919,1,1147881,tq demand=0 actual=-15 current=-2 lim=00h
+2026-11-12T14:50:10.018,3,poll,operation_enabled,1737h,-1,1147920,1,1147881,tq demand=0 actual=8 current=-5 lim=00h
+2026-11-12T14:50:10.231,3,poll,operation_enabled,1737h,-1,1147920,1,1147881,tq demand=0 actual=18 current=0 lim=00h
+2026-11-12T14:50:10.747,3,poll,operation_enabled,1737h,-1,1147920,1,1147881,tq demand=0 actual=4 current=-4 lim=00h
+2026-11-12T14:50:10.808,3,poll,operation_enabled,1737h,-1,1147920,1,1147881,tq demand=0 actual=17 current=13 lim=00h
+2026-11-12T14:50:11.020,3,poll,operation_enabled,1737h,-1,1147920,1,1147881,tq demand=0 actual=-3 current=-3 lim=00h
+2026-11-12T14:50:11.232,3,poll,operation_enabled,1737h,-1,1147919,1,1147881,tq demand=0 actual=-18 current=-8 lim=00h
+2026-11-12T14:50:11.415,3,poll,operation_enabled,1737h,-1,1147919,1,1147881,tq demand=0 actual=-8 current=-10 lim=00h
+2026-11-12T14:50:11.627,3,poll,operation_enabled,1737h,-1,1147919,1,1147881,tq demand=0 actual=2 current=-20 lim=00h
+2026-11-12T14:50:11.810,3,poll,operation_enabled,1737h,-1,1147919,1,1147881,tq demand=0 actual=-9 current=12 lim=00h
+2026-11-12T14:50:12.022,3,poll,operation_enabled,1737h,-1,1147919,1,1147881,tq demand=0 actual=-3 current=-6 lim=00h
+2026-11-12T14:50:12.234,3,poll,operation_enabled,1737h,-1,1147919,1,1147881,tq demand=0 actual=9 current=-7 lim=00h
+2026-11-12T14:50:12.780,3,poll,operation_enabled,1737h,-1,1147919,1,1147881,tq demand=0 actual=22 current=0 lim=00h
+2026-11-12T14:50:12.811,3,poll,operation_enabled,1737h,-1,1147919,1,1147881,tq demand=0 actual=13 current=-12 lim=00h
+2026-11-12T14:50:13.023,3,poll,operation_enabled,1737h,-1,1147919,1,1147881,tq demand=0 actual=0 current=2 lim=00h
+2026-11-12T14:50:13.236,3,poll,operation_enabled,1737h,-1,1147919,1,1147881,tq demand=0 actual=8 current=-3 lim=00h
+2026-11-12T14:50:13.418,3,poll,operation_enabled,1737h,-1,1147919,1,1147881,tq demand=0 actual=-7 current=-2 lim=00h
+2026-11-12T14:50:13.631,3,poll,operation_enabled,1737h,-1,1147919,1,1147881,tq demand=0 actual=8 current=-12 lim=00h
+2026-11-12T14:50:13.814,3,poll,operation_enabled,1737h,-1,1147919,1,1147881,tq demand=0 actual=-6 current=13 lim=00h
+2026-11-12T14:50:14.027,3,poll,operation_enabled,1737h,-1,1147919,1,1147881,tq demand=0 actual=0 current=0 lim=00h
+2026-11-12T14:50:14.239,3,poll,operation_enabled,1737h,-1,1147919,1,1147881,tq demand=0 actual=-5 current=1 lim=00h
+2026-11-12T14:50:14.753,3,poll,operation_enabled,1737h,-1,1147920,1,1147881,tq demand=0 actual=-3 current=10 lim=00h
+2026-11-12T14:50:14.815,3,poll,operation_enabled,1737h,-1,1147920,1,1147881,tq demand=0 actual=4 current=-9 lim=00h
+2026-11-12T14:50:15.027,3,poll,operation_enabled,1737h,-1,1147920,1,1147881,tq demand=0 actual=-6 current=-7 lim=00h
+2026-11-12T14:50:15.240,3,poll,operation_enabled,1737h,-1,1147920,1,1147881,tq demand=0 actual=-10 current=16 lim=00h
+2026-11-12T14:50:15.407,3,torque,,,,,,1147881,start 50 vmax=100000 slope=None
+2026-11-12T14:50:15.419,3,torque_run,,,,,,1147881,tq target=50 sent=50 speed=0
+2026-11-12T14:50:15.422,3,poll,operation_enabled,1737h,-1,1147919,1,1147881,tq demand=0 actual=-8 current=6 lim=00h
+2026-11-12T14:50:15.626,3,torque_run,,,,,,1147881,tq target=50 sent=41 speed=58200
+2026-11-12T14:50:15.634,3,poll,operation_enabled,1737h,-1,1152789,1,1147881,tq demand=0 actual=21 current=15 lim=00h
+2026-11-12T14:50:15.829,3,torque_run,,,,,,1147881,tq target=50 sent=17 speed=82890
+2026-11-12T14:50:15.846,3,poll,operation_enabled,1737h,-1,1167978,1,1147881,tq demand=0 actual=36 current=32 lim=00h
+2026-11-12T14:50:16.028,3,poll,operation_enabled,1737h,-1,1185756,1,1147881,tq demand=0 actual=-4 current=24 lim=00h
+2026-11-12T14:50:16.030,3,torque_run,,,,,,1147881,tq target=50 sent=8 speed=91224
+2026-11-12T14:50:16.244,3,torque_run,,,,,,1147881,tq target=50 sent=11 speed=88289
+2026-11-12T14:50:16.443,3,torque_run,,,,,,1147881,tq target=50 sent=11 speed=88417
+2026-11-12T14:50:16.644,3,torque_run,,,,,,1147881,tq target=50 sent=12 speed=87702
+2026-11-12T14:50:16.846,3,torque_run,,,,,,1147881,tq target=50 sent=7 speed=92519
+2026-11-12T14:50:16.937,3,poll,operation_enabled,1737h,-1,1266422,1,1147881,tq demand=0 actual=8 current=13 lim=00h
+2026-11-12T14:50:17.029,3,poll,operation_enabled,1737h,-1,1276059,1,1147881,tq demand=0 actual=29 current=6 lim=00h
+2026-11-12T14:50:17.056,3,torque_run,,,,,,1147881,tq target=50 sent=8 speed=91620
+2026-11-12T14:50:17.241,3,poll,operation_enabled,1737h,-1,1294377,1,1147881,tq demand=0 actual=4 current=5 lim=00h
+2026-11-12T14:50:17.259,3,torque_run,,,,,,1147881,tq target=50 sent=9 speed=90811
+2026-11-12T14:50:17.423,3,poll,operation_enabled,1737h,-1,1312285,1,1147881,tq demand=0 actual=18 current=4 lim=00h
+2026-11-12T14:50:17.464,3,torque_run,,,,,,1147881,tq target=50 sent=6 speed=93391
+2026-11-12T14:50:17.635,3,poll,operation_enabled,1737h,-1,1330318,1,1147881,tq demand=0 actual=8 current=-8 lim=00h
+2026-11-12T14:50:17.665,3,torque_run,,,,,,1147881,tq target=50 sent=9 speed=90239
+2026-11-12T14:50:17.847,3,poll,operation_enabled,1737h,-1,1348776,1,1147881,tq demand=0 actual=0 current=16 lim=00h
+2026-11-12T14:50:17.870,3,torque_run,,,,,,1147881,tq target=50 sent=7 speed=92427
+2026-11-12T14:50:18.028,3,poll,operation_enabled,1737h,-1,1366620,1,1147881,tq demand=0 actual=6 current=18 lim=00h
+2026-11-12T14:50:18.077,3,torque_run,,,,,,1147881,tq target=50 sent=9 speed=90728
+2026-11-12T14:50:18.283,3,torque_run,,,,,,1147881,tq target=50 sent=7 speed=92453
+2026-11-12T14:50:18.487,3,torque_run,,,,,,1147881,tq target=50 sent=8 speed=91661
+2026-11-12T14:50:18.700,3,torque_run,,,,,,1147881,tq target=50 sent=11 speed=88659
+2026-11-12T14:50:18.904,3,torque_run,,,,,,1147881,tq target=50 sent=11 speed=88971
+2026-11-12T14:50:18.937,3,poll,operation_enabled,1737h,-1,1447797,1,1147881,tq demand=0 actual=17 current=6 lim=00h
+2026-11-12T14:50:19.028,3,poll,operation_enabled,1737h,-1,1456971,1,1147881,tq demand=0 actual=26 current=37 lim=00h
+2026-11-12T14:50:19.114,3,torque_run,,,,,,1147881,tq target=50 sent=15 speed=84383
+2026-11-12T14:50:19.240,3,poll,operation_enabled,1737h,-1,1474821,1,1147881,tq demand=0 actual=4 current=20 lim=00h
+2026-11-12T14:50:19.320,3,torque_run,,,,,,1147881,tq target=50 sent=12 speed=87553
+2026-11-12T14:50:19.453,3,poll,operation_enabled,1737h,-1,1493122,1,1147881,tq demand=0 actual=20 current=40 lim=00h
+2026-11-12T14:50:19.521,3,torque_run,,,,,,1147881,tq target=50 sent=10 speed=89464
+2026-11-12T14:50:19.635,3,poll,operation_enabled,1737h,-1,1511038,1,1147881,tq demand=0 actual=30 current=32 lim=00h
+2026-11-12T14:50:19.724,3,torque_run,,,,,,1147881,tq target=50 sent=8 speed=91556
+2026-11-12T14:50:19.847,3,poll,operation_enabled,1737h,-1,1529001,1,1147881,tq demand=0 actual=7 current=14 lim=00h
+2026-11-12T14:50:19.929,3,torque_run,,,,,,1147881,tq target=50 sent=7 speed=92903
+2026-11-12T14:50:20.029,3,poll,operation_enabled,1737h,-1,1547149,1,1147881,tq demand=0 actual=12 current=12 lim=00h
+2026-11-12T14:50:20.130,3,torque_run,,,,,,1147881,tq target=50 sent=9 speed=90740
+2026-11-12T14:50:20.339,3,torque_run,,,,,,1147881,tq target=50 sent=11 speed=88451
+2026-11-12T14:50:20.544,3,torque_run,,,,,,1147881,tq target=50 sent=7 speed=92078
+2026-11-12T14:50:20.752,3,torque_run,,,,,,1147881,tq target=50 sent=13 speed=86881
+2026-11-12T14:50:20.938,3,poll,operation_enabled,1737h,-1,1628740,1,1147881,tq demand=0 actual=18 current=17 lim=00h
+2026-11-12T14:50:20.965,3,torque_run,,,,,,1147881,tq target=50 sent=10 speed=89956
+2026-11-12T14:50:21.029,3,poll,operation_enabled,1737h,-1,1637665,1,1147881,tq demand=0 actual=-7 current=16 lim=00h
+2026-11-12T14:50:21.171,3,torque_run,,,,,,1147881,tq target=50 sent=8 speed=91022
+2026-11-12T14:50:21.241,3,poll,operation_enabled,1737h,-1,1655487,1,1147881,tq demand=0 actual=-17 current=33 lim=00h
+2026-11-12T14:50:21.372,3,torque_run,,,,,,1147881,tq target=50 sent=9 speed=90579
+2026-11-12T14:50:21.428,3,poll,operation_enabled,1737h,-1,1673644,1,1147881,tq demand=0 actual=-2 current=12 lim=00h
+2026-11-12T14:50:21.578,3,torque_run,,,,,,1147881,tq target=50 sent=10 speed=89774
+2026-11-12T14:50:21.641,3,poll,operation_enabled,1737h,-1,1691695,1,1147881,tq demand=0 actual=0 current=10 lim=00h
+2026-11-12T14:50:21.791,3,torque_run,,,,,,1147881,tq target=50 sent=10 speed=89708
+2026-11-12T14:50:21.853,3,poll,operation_enabled,1737h,-1,1709931,1,1147881,tq demand=0 actual=39 current=24 lim=00h
+2026-11-12T14:50:21.986,3,torque_run,,,,,,1147881,tq target=50 sent=12 speed=87650
+2026-11-12T14:50:22.035,3,poll,operation_enabled,1737h,-1,1727888,1,1147881,tq demand=0 actual=36 current=26 lim=00h
+2026-11-12T14:50:22.188,3,torque_run,,,,,,1147881,tq target=50 sent=9 speed=90007
+2026-11-12T14:50:22.394,3,torque_run,,,,,,1147881,tq target=50 sent=10 speed=89241
+2026-11-12T14:50:22.599,3,torque_run,,,,,,1147881,tq target=50 sent=10 speed=89839
+2026-11-12T14:50:22.806,3,torque_run,,,,,,1147881,tq target=50 sent=6 speed=93851
+2026-11-12T14:50:22.942,3,poll,operation_enabled,1737h,-1,1810108,1,1147881,tq demand=0 actual=18 current=-2 lim=00h
+2026-11-12T14:50:23.005,3,torque_run,,,,,,1147881,tq target=50 sent=11 speed=88927
+2026-11-12T14:50:23.033,3,poll,operation_enabled,1737h,-1,1818353,1,1147881,tq demand=0 actual=0 current=1 lim=00h
+2026-11-12T14:50:23.212,3,torque_run,,,,,,1147881,tq target=50 sent=10 speed=89932
+2026-11-12T14:50:23.245,3,poll,operation_enabled,1737h,-1,1836325,1,1147881,tq demand=0 actual=3 current=2 lim=00h
+2026-11-12T14:50:23.419,3,torque_run,,,,,,1147881,tq target=50 sent=9 speed=90582
+2026-11-12T14:50:23.457,3,poll,operation_enabled,1737h,-1,1854343,1,1147881,tq demand=0 actual=-16 current=-20 lim=00h
+2026-11-12T14:50:23.620,3,torque_run,,,,,,1147881,tq target=50 sent=7 speed=92985
+2026-11-12T14:50:23.639,3,poll,operation_enabled,1737h,-1,1872455,1,1147881,tq demand=0 actual=-18 current=26 lim=00h
+2026-11-12T14:50:23.821,3,torque_run,,,,,,1147881,tq target=50 sent=7 speed=92654
+2026-11-12T14:50:23.851,3,poll,operation_enabled,1737h,-1,1890544,1,1147881,tq demand=0 actual=0 current=4 lim=00h
+2026-11-12T14:50:24.023,3,torque_run,,,,,,1147881,tq target=50 sent=9 speed=90313
+2026-11-12T14:50:24.064,3,poll,operation_enabled,1737h,-1,1908582,1,1147881,tq demand=0 actual=16 current=19 lim=00h
+2026-11-12T14:50:24.232,3,torque_run,,,,,,1147881,tq target=50 sent=11 speed=88999
+2026-11-12T14:50:24.436,3,torque_run,,,,,,1147881,tq target=50 sent=9 speed=90090
+2026-11-12T14:50:24.644,3,torque_run,,,,,,1147881,tq target=50 sent=10 speed=89312
+2026-11-12T14:50:24.857,3,torque_run,,,,,,1147881,tq target=50 sent=8 speed=91836
+2026-11-12T14:50:24.942,3,poll,operation_enabled,1737h,-1,1989118,1,1147881,tq demand=0 actual=14 current=0 lim=00h
+2026-11-12T14:50:25.059,3,torque_run,,,,,,1147881,tq target=50 sent=8 speed=91384
+2026-11-12T14:50:25.065,3,poll,operation_enabled,1737h,-1,1999118,1,1147881,tq demand=0 actual=38 current=37 lim=00h
+2026-11-12T14:50:25.246,3,poll,operation_enabled,1737h,-1,2016928,1,1147881,tq demand=0 actual=36 current=32 lim=00h
+2026-11-12T14:50:25.262,3,torque_run,,,,,,1147881,tq target=50 sent=5 speed=94639
+2026-11-12T14:50:25.459,3,poll,operation_enabled,1737h,-1,2035123,1,1147881,tq demand=0 actual=2 current=-8 lim=00h
+2026-11-12T14:50:25.462,3,torque_run,,,,,,1147881,tq target=50 sent=7 speed=92989
+2026-11-12T14:50:25.640,3,poll,operation_enabled,1737h,-1,2053078,1,1147881,tq demand=0 actual=28 current=26 lim=00h
+2026-11-12T14:50:25.668,3,torque_run,,,,,,1147881,tq target=50 sent=9 speed=90077
+2026-11-12T14:50:25.852,3,poll,operation_enabled,1737h,-1,2071402,1,1147881,tq demand=0 actual=-2 current=2 lim=00h
+2026-11-12T14:50:25.869,3,torque_run,,,,,,1147881,tq target=50 sent=11 speed=88755
+2026-11-12T14:50:26.064,3,poll,operation_enabled,1737h,-1,2089413,1,1147881,tq demand=0 actual=5 current=14 lim=00h
+2026-11-12T14:50:26.073,3,torque_run,,,,,,1147881,tq target=50 sent=10 speed=89206
+2026-11-12T14:50:26.280,3,torque_run,,,,,,1147881,tq target=50 sent=4 speed=95183
+2026-11-12T14:50:26.489,3,torque_run,,,,,,1147881,tq target=50 sent=8 speed=91634
+2026-11-12T14:50:26.688,3,torque_run,,,,,,1147881,tq target=50 sent=9 speed=90820
+2026-11-12T14:50:26.901,3,torque_run,,,,,,1147881,tq target=50 sent=8 speed=91036
+2026-11-12T14:50:26.941,3,poll,operation_enabled,1737h,-1,2168438,1,1147881,tq demand=0 actual=4 current=-2 lim=00h
+2026-11-12T14:50:27.040,3,poll,operation_enabled,1737h,-1,2179755,1,1147881,tq demand=0 actual=14 current=30 lim=00h
+2026-11-12T14:50:27.104,3,torque_run,,,,,,1147881,tq target=50 sent=12 speed=87852
+2026-11-12T14:50:27.252,3,poll,operation_enabled,1737h,-1,2197719,1,1147881,tq demand=0 actual=-2 current=4 lim=00h
+2026-11-12T14:50:27.310,3,torque_run,,,,,,1147881,tq target=50 sent=13 speed=86357
+2026-11-12T14:50:27.465,3,poll,operation_enabled,1737h,-1,2215722,1,1147881,tq demand=0 actual=14 current=41 lim=00h
+2026-11-12T14:50:27.514,3,torque_run,,,,,,1147881,tq target=50 sent=9 speed=90507
+2026-11-12T14:50:27.647,3,poll,operation_enabled,1737h,-1,2234036,1,1147881,tq demand=0 actual=26 current=19 lim=00h
+2026-11-12T14:50:27.715,3,torque_run,,,,,,1147881,tq target=50 sent=8 speed=91805
+2026-11-12T14:50:27.860,3,poll,operation_enabled,1737h,-1,2252028,1,1147881,tq demand=0 actual=15 current=24 lim=00h
+2026-11-12T14:50:27.918,3,torque_run,,,,,,1147881,tq target=50 sent=8 speed=91824
+2026-11-12T14:50:28.041,3,poll,operation_enabled,1737h,-1,2270066,1,1147881,tq demand=0 actual=32 current=22 lim=00h
+2026-11-12T14:50:28.120,3,torque_run,,,,,,1147881,tq target=50 sent=9 speed=90332
+2026-11-12T14:50:28.331,3,torque_run,,,,,,1147881,tq target=50 sent=8 speed=91438
+2026-11-12T14:50:28.538,3,torque_run,,,,,,1147881,tq target=50 sent=12 speed=87977
+2026-11-12T14:50:28.734,3,torque_run,,,,,,1147881,tq target=50 sent=10 speed=89890
+2026-11-12T14:50:28.918,3,poll,operation_enabled,1737h,-1,2347546,1,1147881,tq demand=0 actual=-5 current=5 lim=00h
+2026-11-12T14:50:28.944,3,torque_run,,,,,,1147881,tq target=50 sent=9 speed=90717
+2026-11-12T14:50:29.071,3,poll,operation_enabled,1737h,-1,2360371,1,1147881,tq demand=0 actual=-2 current=0 lim=00h
+2026-11-12T14:50:29.152,3,torque_run,,,,,,1147881,tq target=50 sent=10 speed=89407
+2026-11-12T14:50:29.253,3,poll,operation_enabled,1737h,-1,2378248,1,1147881,tq demand=0 actual=16 current=20 lim=00h
+2026-11-12T14:50:29.356,3,torque_run,,,,,,1147881,tq target=50 sent=7 speed=92340
+2026-11-12T14:50:29.466,3,poll,operation_enabled,1737h,-1,2396428,1,1147881,tq demand=0 actual=8 current=11 lim=00h
+2026-11-12T14:50:29.560,3,torque_run,,,,,,1147881,tq target=50 sent=9 speed=90319
+2026-11-12T14:50:29.648,3,poll,operation_enabled,1737h,-1,2414712,1,1147881,tq demand=0 actual=-26 current=16 lim=00h
+2026-11-12T14:50:29.766,3,torque_run,,,,,,1147881,tq target=50 sent=10 speed=89010
+2026-11-12T14:50:29.860,3,poll,operation_enabled,1737h,-1,2432489,1,1147881,tq demand=0 actual=1 current=9 lim=00h
+2026-11-12T14:50:29.973,3,torque_run,,,,,,1147881,tq target=50 sent=11 speed=88203
+2026-11-12T14:50:30.072,3,poll,operation_enabled,1737h,-1,2450662,1,1147881,tq demand=0 actual=26 current=11 lim=00h
+2026-11-12T14:50:30.181,3,torque_run,,,,,,1147881,tq target=50 sent=11 speed=88661
+2026-11-12T14:50:30.383,3,torque_run,,,,,,1147881,tq target=50 sent=9 speed=90873
+2026-11-12T14:50:30.593,3,torque_run,,,,,,1147881,tq target=50 sent=8 speed=91955
+2026-11-12T14:50:30.811,3,torque_run,,,,,,1147881,tq target=50 sent=7 speed=92226
+2026-11-12T14:50:30.919,3,poll,operation_enabled,1737h,-1,2529205,1,1147881,tq demand=0 actual=14 current=2 lim=00h
+2026-11-12T14:50:31.013,3,torque_run,,,,,,1147881,tq target=50 sent=9 speed=90364
+2026-11-12T14:50:31.071,3,poll,operation_enabled,1737h,-1,2541033,1,1147881,tq demand=0 actual=24 current=13 lim=00h
+2026-11-12T14:50:31.215,3,torque_run,,,,,,1147881,tq target=50 sent=7 speed=92903
+2026-11-12T14:50:31.253,3,poll,operation_enabled,1737h,-1,2558967,1,1147881,tq demand=0 actual=26 current=26 lim=00h
+2026-11-12T14:50:31.419,3,torque_run,,,,,,1147881,tq target=50 sent=9 speed=90799
+2026-11-12T14:50:31.465,3,poll,operation_enabled,1737h,-1,2577010,1,1147881,tq demand=0 actual=14 current=2 lim=00h
+2026-11-12T14:50:31.622,3,torque_run,,,,,,1147881,tq target=50 sent=7 speed=92144
+2026-11-12T14:50:31.646,3,poll,operation_enabled,1737h,-1,2595268,1,1147881,tq demand=0 actual=-7 current=0 lim=00h
+2026-11-12T14:50:31.826,3,torque_run,,,,,,1147881,tq target=50 sent=9 speed=90171
+2026-11-12T14:50:31.858,3,poll,operation_enabled,1737h,-1,2613252,1,1147881,tq demand=0 actual=9 current=0 lim=00h
+2026-11-12T14:50:32.035,3,torque_run,,,,,,1147881,tq target=50 sent=7 speed=92419
+2026-11-12T14:50:32.070,3,poll,operation_enabled,1737h,-1,2631281,1,1147881,tq demand=0 actual=1 current=2 lim=00h
+2026-11-12T14:50:32.243,3,torque_run,,,,,,1147881,tq target=50 sent=8 speed=91114
+2026-11-12T14:50:32.447,3,torque_run,,,,,,1147881,tq target=50 sent=11 speed=88701
+2026-11-12T14:50:32.655,3,torque_run,,,,,,1147881,tq target=50 sent=14 speed=85972
+2026-11-12T14:50:32.861,3,torque_run,,,,,,1147881,tq target=50 sent=13 speed=86959
+2026-11-12T14:50:32.946,3,poll,operation_enabled,1737h,-1,2712025,1,1147881,tq demand=0 actual=30 current=13 lim=00h
+2026-11-12T14:50:33.068,3,torque_run,,,,,,1147881,tq target=50 sent=10 speed=89565
+2026-11-12T14:50:33.069,3,poll,operation_enabled,1737h,-1,2721535,1,1147881,tq demand=0 actual=-6 current=3 lim=00h
+2026-11-12T14:50:33.250,3,poll,operation_enabled,1737h,-1,2739525,1,1147881,tq demand=0 actual=0 current=-13 lim=00h
+2026-11-12T14:50:33.273,3,torque_run,,,,,,1147881,tq target=50 sent=10 speed=89468
+2026-11-12T14:50:33.462,3,poll,operation_enabled,1737h,-1,2757589,1,1147881,tq demand=0 actual=0 current=0 lim=00h
+2026-11-12T14:50:33.476,3,torque_run,,,,,,1147881,tq target=50 sent=6 speed=93661
+2026-11-12T14:50:33.674,3,poll,operation_enabled,1737h,-1,2775579,1,1147881,tq demand=0 actual=9 current=18 lim=00h
+2026-11-12T14:50:33.677,3,torque_run,,,,,,1147881,tq target=50 sent=6 speed=93001
+2026-11-12T14:50:33.856,3,poll,operation_enabled,1737h,-1,2793687,1,1147881,tq demand=0 actual=16 current=23 lim=00h
+2026-11-12T14:50:33.881,3,torque_run,,,,,,1147881,tq target=50 sent=11 speed=88926
+2026-11-12T14:50:34.068,3,poll,operation_enabled,1737h,-1,2811794,1,1147881,tq demand=0 actual=-2 current=29 lim=00h
+2026-11-12T14:50:34.087,3,torque_run,,,,,,1147881,tq target=50 sent=7 speed=92419
+2026-11-12T14:50:34.288,3,torque_run,,,,,,1147881,tq target=50 sent=11 speed=88279
+2026-11-12T14:50:34.494,3,torque_run,,,,,,1147881,tq target=50 sent=8 speed=91224
+2026-11-12T14:50:34.695,3,torque_run,,,,,,1147881,tq target=50 sent=9 speed=90168
+2026-11-12T14:50:34.893,3,torque_run,,,,,,1147881,tq target=50 sent=10 speed=89565
+2026-11-12T14:50:34.944,3,poll,operation_enabled,1737h,-1,2890156,1,1147881,tq demand=0 actual=32 current=24 lim=00h
+2026-11-12T14:50:35.065,3,poll,operation_enabled,1737h,-1,2902229,1,1147881,tq demand=0 actual=26 current=0 lim=00h
+2026-11-12T14:50:35.098,3,torque_run,,,,,,1147881,tq target=50 sent=7 speed=92487
+2026-11-12T14:50:35.277,3,poll,operation_enabled,1737h,-1,2920137,1,1147881,tq demand=0 actual=30 current=28 lim=00h
+2026-11-12T14:50:35.303,3,torque_run,,,,,,1147881,tq target=50 sent=12 speed=87847
+2026-11-12T14:50:35.459,3,poll,operation_enabled,1737h,-1,2938159,1,1147881,tq demand=0 actual=12 current=14 lim=00h
+2026-11-12T14:50:35.509,3,torque_run,,,,,,1147881,tq target=50 sent=11 speed=88547
+2026-11-12T14:50:35.670,3,poll,operation_enabled,1737h,-1,2956223,1,1147881,tq demand=0 actual=4 current=-2 lim=00h
+2026-11-12T14:50:35.708,3,torque_run,,,,,,1147881,tq target=50 sent=8 speed=91283
+2026-11-12T14:50:35.852,3,poll,operation_enabled,1737h,-1,2974301,1,1147881,tq demand=0 actual=0 current=8 lim=00h
+2026-11-12T14:50:35.915,3,torque_run,,,,,,1147881,tq target=50 sent=10 speed=89123
+2026-11-12T14:50:36.063,3,poll,operation_enabled,1737h,-1,2992509,1,1147881,tq demand=0 actual=-15 current=-3 lim=00h
+2026-11-12T14:50:36.116,3,torque_run,,,,,,1147881,tq target=50 sent=9 speed=90957
+2026-11-12T14:50:36.325,3,torque_run,,,,,,1147881,tq target=50 sent=10 speed=89127
+2026-11-12T14:50:36.536,3,torque_run,,,,,,1147881,tq target=50 sent=10 speed=89653
+2026-11-12T14:50:36.734,3,torque_run,,,,,,1147881,tq target=50 sent=9 speed=90368
+2026-11-12T14:50:36.938,3,torque_run,,,,,,1147881,tq target=50 sent=8 speed=91443
+2026-11-12T14:50:36.939,3,poll,operation_enabled,1737h,-1,3069940,1,1147881,tq demand=0 actual=26 current=20 lim=00h
+2026-11-12T14:50:37.061,3,poll,operation_enabled,1737h,-1,3082680,1,1147881,tq demand=0 actual=20 current=37 lim=00h
+2026-11-12T14:50:37.140,3,torque_run,,,,,,1147881,tq target=50 sent=8 speed=91838
+2026-11-12T14:50:37.273,3,poll,operation_enabled,1737h,-1,3100725,1,1147881,tq demand=0 actual=18 current=16 lim=00h
+2026-11-12T14:50:37.340,3,torque_run,,,,,,1147881,tq target=50 sent=9 speed=90474
+2026-11-12T14:50:37.455,3,poll,operation_enabled,1737h,-1,3118817,1,1147881,tq demand=0 actual=20 current=20 lim=00h
+2026-11-12T14:50:37.547,3,torque_run,,,,,,1147881,tq target=50 sent=8 speed=91981
+2026-11-12T14:50:37.666,3,poll,operation_enabled,1737h,-1,3136973,1,1147881,tq demand=0 actual=24 current=27 lim=00h
+2026-11-12T14:50:37.754,3,torque_run,,,,,,1147881,tq target=50 sent=14 speed=85829
+2026-11-12T14:50:37.878,3,poll,operation_enabled,1737h,-1,3154917,1,1147881,tq demand=0 actual=36 current=35 lim=00h
+2026-11-12T14:50:37.955,3,torque_run,,,,,,1147881,tq target=50 sent=11 speed=88153
+2026-11-12T14:50:38.059,3,poll,operation_enabled,1737h,-1,3173071,1,1147881,tq demand=0 actual=8 current=11 lim=00h
+2026-11-12T14:50:38.160,3,torque_run,,,,,,1147881,tq target=50 sent=9 speed=90756
+2026-11-12T14:50:38.369,3,torque_run,,,,,,1147881,tq target=50 sent=9 speed=90600
+2026-11-12T14:50:38.570,3,torque_run,,,,,,1147881,tq target=50 sent=9 speed=90503
+2026-11-12T14:50:38.771,3,torque_run,,,,,,1147881,tq target=50 sent=9 speed=90646
+2026-11-12T14:50:38.938,3,poll,operation_enabled,1737h,-1,3251091,1,1147881,tq demand=0 actual=27 current=0 lim=00h
+2026-11-12T14:50:38.969,3,torque_run,,,,,,1147881,tq target=50 sent=10 speed=89536
+2026-11-12T14:50:39.060,3,poll,operation_enabled,1737h,-1,3263779,1,1147881,tq demand=0 actual=10 current=8 lim=00h
+2026-11-12T14:50:39.176,3,torque_run,,,,,,1147881,tq target=50 sent=11 speed=88992
+2026-11-12T14:50:39.272,3,poll,operation_enabled,1737h,-1,3281532,1,1147881,tq demand=0 actual=-2 current=-2 lim=00h
+2026-11-12T14:50:39.378,3,torque_run,,,,,,1147881,tq target=50 sent=11 speed=88296
+2026-11-12T14:50:39.484,3,poll,operation_enabled,1737h,-1,3299590,1,1147881,tq demand=0 actual=12 current=34 lim=00h
+2026-11-12T14:50:39.586,3,torque_run,,,,,,1147881,tq target=50 sent=12 speed=87633
+2026-11-12T14:50:39.666,3,poll,operation_enabled,1737h,-1,3317702,1,1147881,tq demand=0 actual=14 current=3 lim=00h
+2026-11-12T14:50:39.800,3,torque_run,,,,,,1147881,tq target=50 sent=8 speed=91077
+2026-11-12T14:50:39.879,3,poll,operation_enabled,1737h,-1,3335806,1,1147881,tq demand=0 actual=13 current=21 lim=00h
+2026-11-12T14:50:40.005,3,torque_run,,,,,,1147881,tq target=50 sent=9 speed=90168
+2026-11-12T14:50:40.061,3,poll,operation_enabled,1737h,-1,3353875,1,1147881,tq demand=0 actual=12 current=36 lim=00h
+2026-11-12T14:50:40.207,3,torque_run,,,,,,1147881,tq target=50 sent=8 speed=91293
+2026-11-12T14:50:40.415,3,torque_run,,,,,,1147881,tq target=50 sent=10 speed=89190
+2026-11-12T14:50:40.626,3,torque_run,,,,,,1147881,tq target=50 sent=13 speed=86448
+2026-11-12T14:50:40.827,3,torque_run,,,,,,1147881,tq target=50 sent=12 speed=87658
+2026-11-12T14:50:40.908,3,poll,operation_enabled,1737h,-1,3429570,1,1147881,tq demand=0 actual=4 current=8 lim=00h
+2026-11-12T14:50:41.030,3,torque_run,,,,,,1147881,tq target=50 sent=7 speed=92444
+2026-11-12T14:50:41.090,3,poll,operation_enabled,1737h,-1,3444361,1,1147881,tq demand=0 actual=1 current=3 lim=00h
+2026-11-12T14:50:41.235,3,torque_run,,,,,,1147881,tq target=50 sent=7 speed=92526
+2026-11-12T14:50:41.272,3,poll,operation_enabled,1737h,-1,3462246,1,1147881,tq demand=0 actual=6 current=2 lim=00h
+2026-11-12T14:50:41.444,3,torque_run,,,,,,1147881,tq target=50 sent=5 speed=94856
+2026-11-12T14:50:41.484,3,poll,operation_enabled,1737h,-1,3480356,1,1147881,tq demand=0 actual=-8 current=0 lim=00h
+2026-11-12T14:50:41.645,3,torque_run,,,,,,1147881,tq target=50 sent=6 speed=93229
+2026-11-12T14:50:41.666,3,poll,operation_enabled,1737h,-1,3498358,1,1147881,tq demand=0 actual=-15 current=0 lim=00h
+2026-11-12T14:50:41.842,3,torque_run,,,,,,1147881,tq target=50 sent=11 speed=88314
+2026-11-12T14:50:41.878,3,poll,operation_enabled,1737h,-1,3516335,1,1147881,tq demand=0 actual=9 current=-10 lim=00h
+2026-11-12T14:50:42.045,3,torque_run,,,,,,1147881,tq target=50 sent=10 speed=89648
+2026-11-12T14:50:42.089,3,poll,operation_enabled,1737h,-1,3534475,1,1147881,tq demand=0 actual=2 current=28 lim=00h
+2026-11-12T14:50:42.247,3,torque_run,,,,,,1147881,tq target=50 sent=8 speed=91144
+2026-11-12T14:50:42.459,3,torque_run,,,,,,1147881,tq target=50 sent=6 speed=93168
+2026-11-12T14:50:42.674,3,torque_run,,,,,,1147881,tq target=50 sent=8 speed=91917
+2026-11-12T14:50:42.788,3,torque,,,,,,1147881,start 30 vmax=100000 slope=None
+2026-11-12T14:50:42.877,3,torque_run,,,,,,1147881,tq target=30 sent=6 speed=89267
+2026-11-12T14:50:42.939,3,poll,operation_enabled,1737h,-1,3612897,1,1147881,tq demand=0 actual=16 current=33 lim=00h
+2026-11-12T14:50:43.076,3,torque_run,,,,,,1147881,tq target=30 sent=8 speed=85175
+2026-11-12T14:50:43.091,3,poll,operation_enabled,1737h,-1,3624238,1,1147881,tq demand=0 actual=27 current=14 lim=00h
+2026-11-12T14:50:43.273,3,poll,operation_enabled,1737h,-1,3641061,1,1147881,tq demand=0 actual=26 current=10 lim=00h
+2026-11-12T14:50:43.283,3,torque_run,,,,,,1147881,tq target=30 sent=9 speed=83817
+2026-11-12T14:50:43.485,3,poll,operation_enabled,1737h,-1,3658007,1,1147881,tq demand=0 actual=38 current=6 lim=00h
+2026-11-12T14:50:43.490,3,torque_run,,,,,,1147881,tq target=30 sent=6 speed=88336
+2026-11-12T14:50:43.667,3,poll,operation_enabled,1737h,-1,3674569,1,1147881,tq demand=0 actual=-5 current=10 lim=00h
+2026-11-12T14:50:43.696,3,torque_run,,,,,,1147881,tq target=30 sent=7 speed=86749
+2026-11-12T14:50:43.879,3,poll,operation_enabled,1737h,-1,3691460,1,1147881,tq demand=0 actual=-4 current=14 lim=00h
+2026-11-12T14:50:43.904,3,torque_run,,,,,,1147881,tq target=30 sent=8 speed=85433
+2026-11-12T14:50:44.091,3,poll,operation_enabled,1737h,-1,3708257,1,1147881,tq demand=0 actual=34 current=5 lim=00h
+2026-11-12T14:50:44.110,3,torque_run,,,,,,1147881,tq target=30 sent=10 speed=82338
+2026-11-12T14:50:44.322,3,torque_run,,,,,,1147881,tq target=30 sent=8 speed=86640
+2026-11-12T14:50:44.525,3,torque_run,,,,,,1147881,tq target=30 sent=10 speed=83003
+2026-11-12T14:50:44.728,3,torque_run,,,,,,1147881,tq target=30 sent=10 speed=81920
+2026-11-12T14:50:44.938,3,poll,operation_enabled,1737h,-1,3780566,1,1147881,tq demand=0 actual=14 current=9 lim=00h
+2026-11-12T14:50:44.941,3,torque_run,,,,,,1147881,tq target=30 sent=8 speed=85140
+2026-11-12T14:50:45.091,3,poll,operation_enabled,1737h,-1,3792074,1,1147881,tq demand=0 actual=39 current=12 lim=00h
+2026-11-12T14:50:45.146,3,torque_run,,,,,,1147881,tq target=30 sent=9 speed=83819
+2026-11-12T14:50:45.272,3,poll,operation_enabled,1737h,-1,3808824,1,1147881,tq demand=0 actual=14 current=30 lim=00h
+2026-11-12T14:50:45.350,3,torque_run,,,,,,1147881,tq target=30 sent=10 speed=82872
+2026-11-12T14:50:45.485,3,poll,operation_enabled,1737h,-1,3825412,1,1147881,tq demand=0 actual=10 current=6 lim=00h
+2026-11-12T14:50:45.556,3,torque_run,,,,,,1147881,tq target=30 sent=11 speed=81174
+2026-11-12T14:50:45.697,3,poll,operation_enabled,1737h,-1,3842516,1,1147881,tq demand=0 actual=-12 current=4 lim=00h
+2026-11-12T14:50:45.755,3,torque_run,,,,,,1147881,tq target=30 sent=9 speed=84727
+2026-11-12T14:50:45.879,3,poll,operation_enabled,1737h,-1,3859080,1,1147881,tq demand=0 actual=16 current=27 lim=00h
+2026-11-12T14:50:45.956,3,torque_run,,,,,,1147881,tq target=30 sent=10 speed=81923
+2026-11-12T14:50:46.091,3,poll,operation_enabled,1737h,-1,3875785,1,1147881,tq demand=0 actual=26 current=25 lim=00h
+2026-11-12T14:50:46.162,3,torque_run,,,,,,1147881,tq target=30 sent=10 speed=82949
+2026-11-12T14:50:46.367,3,torque_run,,,,,,1147881,tq target=30 sent=8 speed=85989
+2026-11-12T14:50:46.585,3,torque_run,,,,,,1147881,tq target=30 sent=9 speed=84479
+2026-11-12T14:50:46.790,3,torque_run,,,,,,1147881,tq target=30 sent=10 speed=82870
+2026-11-12T14:50:46.939,3,poll,operation_enabled,1737h,-1,3946605,1,1147881,tq demand=0 actual=4 current=22 lim=00h
+2026-11-12T14:50:46.994,3,torque_run,,,,,,1147881,tq target=30 sent=11 speed=80609
+2026-11-12T14:50:47.092,3,poll,operation_enabled,1737h,-1,3960345,1,1147881,tq demand=0 actual=0 current=1 lim=00h
+2026-11-12T14:50:47.196,3,torque_run,,,,,,1147881,tq target=30 sent=7 speed=86810
+2026-11-12T14:50:47.273,3,poll,operation_enabled,1737h,-1,3976648,1,1147881,tq demand=0 actual=26 current=17 lim=00h
+2026-11-12T14:50:47.400,3,torque_run,,,,,,1147881,tq target=30 sent=9 speed=84316
+2026-11-12T14:50:47.486,3,poll,operation_enabled,1737h,-1,3993450,1,1147881,tq demand=0 actual=-11 current=-30 lim=00h
+2026-11-12T14:50:47.606,3,torque_run,,,,,,1147881,tq target=30 sent=11 speed=80648
+2026-11-12T14:50:47.699,3,poll,operation_enabled,1737h,-1,4010252,1,1147881,tq demand=0 actual=-2 current=-7 lim=00h
+2026-11-12T14:50:47.824,3,torque_run,,,,,,1147881,tq target=30 sent=9 speed=84707
+2026-11-12T14:50:47.881,3,poll,operation_enabled,1737h,-1,4026954,1,1147881,tq demand=0 actual=26 current=22 lim=00h
+2026-11-12T14:50:48.025,3,torque_run,,,,,,1147881,tq target=30 sent=9 speed=83636
+2026-11-12T14:50:48.093,3,poll,operation_enabled,1737h,-1,4043829,1,1147881,tq demand=0 actual=28 current=20 lim=00h
+2026-11-12T14:50:48.236,3,torque_run,,,,,,1147881,tq target=30 sent=10 speed=83012
+2026-11-12T14:50:48.444,3,torque_run,,,,,,1147881,tq target=30 sent=9 speed=83829
+2026-11-12T14:50:48.655,3,torque_run,,,,,,1147881,tq target=30 sent=9 speed=83624
+2026-11-12T14:50:48.854,3,torque_run,,,,,,1147881,tq target=30 sent=10 speed=82901
+2026-11-12T14:50:48.971,3,poll,operation_enabled,1737h,-1,4117041,1,1147881,tq demand=0 actual=17 current=36 lim=00h
+2026-11-12T14:50:49.055,3,torque_run,,,,,,1147881,tq target=30 sent=10 speed=82750
+2026-11-12T14:50:49.093,3,poll,operation_enabled,1737h,-1,4127848,1,1147881,tq demand=0 actual=24 current=28 lim=00h
+2026-11-12T14:50:49.256,3,torque_run,,,,,,1147881,tq target=30 sent=9 speed=83340
+2026-11-12T14:50:49.274,3,poll,operation_enabled,1737h,-1,4144697,1,1147881,tq demand=0 actual=2 current=12 lim=00h
+2026-11-12T14:50:49.457,3,torque_run,,,,,,1147881,tq target=30 sent=9 speed=83634
+2026-11-12T14:50:49.487,3,poll,operation_enabled,1737h,-1,4161441,1,1147881,tq demand=0 actual=5 current=13 lim=00h
+2026-11-12T14:50:49.664,3,torque_run,,,,,,1147881,tq target=30 sent=8 speed=85132
+2026-11-12T14:50:49.699,3,poll,operation_enabled,1737h,-1,4178155,1,1147881,tq demand=0 actual=38 current=6 lim=00h
+2026-11-12T14:50:49.870,3,torque_run,,,,,,1147881,tq target=30 sent=10 speed=83331
+2026-11-12T14:50:49.882,3,poll,operation_enabled,1737h,-1,4195118,1,1147881,tq demand=0 actual=24 current=16 lim=00h
+2026-11-12T14:50:50.074,3,torque_run,,,,,,1147881,tq target=30 sent=6 speed=89611
+2026-11-12T14:50:50.096,3,poll,operation_enabled,1737h,-1,4211658,1,1147881,tq demand=0 actual=18 current=26 lim=00h
+2026-11-12T14:50:50.287,3,torque_run,,,,,,1147881,tq target=30 sent=8 speed=85583
+2026-11-12T14:50:50.497,3,torque_run,,,,,,1147881,tq target=30 sent=10 speed=82230
+2026-11-12T14:50:50.704,3,torque_run,,,,,,1147881,tq target=30 sent=10 speed=82337
+2026-11-12T14:50:50.912,3,torque_run,,,,,,1147881,tq target=30 sent=10 speed=83065
+2026-11-12T14:50:50.913,3,poll,operation_enabled,1737h,-1,4280310,1,1147881,tq demand=0 actual=15 current=-2 lim=00h
+2026-11-12T14:50:51.095,3,poll,operation_enabled,1737h,-1,4295936,1,1147881,tq demand=0 actual=31 current=34 lim=00h
+2026-11-12T14:50:51.118,3,torque_run,,,,,,1147881,tq target=30 sent=8 speed=86354
+2026-11-12T14:50:51.277,3,poll,operation_enabled,1737h,-1,4312588,1,1147881,tq demand=0 actual=-4 current=9 lim=00h
+2026-11-12T14:50:51.321,3,torque_run,,,,,,1147881,tq target=30 sent=7 speed=86682
+2026-11-12T14:50:51.489,3,poll,operation_enabled,1737h,-1,4329352,1,1147881,tq demand=0 actual=-2 current=20 lim=00h
+2026-11-12T14:50:51.524,3,torque_run,,,,,,1147881,tq target=30 sent=10 speed=83138
+2026-11-12T14:50:51.682,3,poll,operation_enabled,1737h,-1,4345986,1,1147881,tq demand=0 actual=54 current=17 lim=00h
+2026-11-12T14:50:51.731,3,torque_run,,,,,,1147881,tq target=30 sent=8 speed=86107
+2026-11-12T14:50:51.894,3,poll,operation_enabled,1737h,-1,4362855,1,1147881,tq demand=0 actual=33 current=34 lim=00h
+2026-11-12T14:50:51.932,3,torque_run,,,,,,1147881,tq target=30 sent=10 speed=82930
+2026-11-12T14:50:52.107,3,poll,operation_enabled,1737h,-1,4379799,1,1147881,tq demand=0 actual=29 current=30 lim=00h
+2026-11-12T14:50:52.139,3,torque_run,,,,,,1147881,tq target=30 sent=11 speed=80895
+2026-11-12T14:50:52.346,3,torque_run,,,,,,1147881,tq target=30 sent=9 speed=84168
+2026-11-12T14:50:52.552,3,torque_run,,,,,,1147881,tq target=30 sent=10 speed=83101
+2026-11-12T14:50:52.761,3,torque_run,,,,,,1147881,tq target=30 sent=8 speed=85352
+2026-11-12T14:50:52.923,3,poll,operation_enabled,1737h,-1,4449809,1,1147881,tq demand=0 actual=29 current=31 lim=00h
+2026-11-12T14:50:52.958,3,torque_run,,,,,,1147881,tq target=30 sent=9 speed=83637
+2026-11-12T14:50:53.034,3,torque,,,,,,1147881,start 10 vmax=100000 slope=None
+2026-11-12T14:50:53.105,3,poll,operation_enabled,1737h,-1,4463920,1,1147881,tq demand=0 actual=24 current=20 lim=00h
+2026-11-12T14:50:53.166,3,torque_run,,,,,,1147881,tq target=10 sent=4 speed=77280
+2026-11-12T14:50:53.287,3,poll,operation_enabled,1737h,-1,4479299,1,1147881,tq demand=0 actual=13 current=-9 lim=00h
+2026-11-12T14:50:53.370,3,torque_run,,,,,,1147881,tq target=10 sent=6 speed=69733
+2026-11-12T14:50:53.499,3,poll,operation_enabled,1737h,-1,4493441,1,1147881,tq demand=0 actual=-8 current=-2 lim=00h
+2026-11-12T14:50:53.570,3,torque_run,,,,,,1147881,tq target=10 sent=6 speed=65764
+2026-11-12T14:50:53.710,3,poll,operation_enabled,1737h,-1,4506622,1,1147881,tq demand=0 actual=4 current=8 lim=00h
+2026-11-12T14:50:53.775,3,torque_run,,,,,,1147881,tq target=10 sent=7 speed=63303
+2026-11-12T14:50:53.892,3,poll,operation_enabled,1737h,-1,4519009,1,1147881,tq demand=0 actual=26 current=18 lim=00h
+2026-11-12T14:50:53.978,3,torque_run,,,,,,1147881,tq target=10 sent=8 speed=55868
+2026-11-12T14:50:54.104,3,poll,operation_enabled,1737h,-1,4531004,1,1147881,tq demand=0 actual=29 current=28 lim=00h
+2026-11-12T14:50:54.182,3,torque_run,,,,,,1147881,tq target=10 sent=8 speed=59129
+2026-11-12T14:50:54.393,3,torque_run,,,,,,1147881,tq target=10 sent=8 speed=55684
+2026-11-12T14:50:54.596,3,torque_run,,,,,,1147881,tq target=10 sent=8 speed=56759
+2026-11-12T14:50:54.808,3,torque_run,,,,,,1147881,tq target=10 sent=8 speed=56154
+2026-11-12T14:50:54.829,3,poll,operation_enabled,1737h,-1,4573338,1,1147881,tq demand=0 actual=8 current=6 lim=00h
+2026-11-12T14:50:54.890,3,poll,operation_enabled,1737h,-1,4576584,1,1147881,tq demand=0 actual=0 current=6 lim=00h
+2026-11-12T14:50:55.018,3,torque_run,,,,,,1147881,tq target=10 sent=8 speed=55181
+2026-11-12T14:50:55.102,3,poll,operation_enabled,1737h,-1,4587786,1,1147881,tq demand=0 actual=-16 current=4 lim=00h
+2026-11-12T14:50:55.218,3,torque_run,,,,,,1147881,tq target=10 sent=9 speed=54520
+2026-11-12T14:50:55.314,3,poll,operation_enabled,1737h,-1,4598923,1,1147881,tq demand=0 actual=24 current=27 lim=00h
+2026-11-12T14:50:55.424,3,torque_run,,,,,,1147881,tq target=10 sent=8 speed=57037
+2026-11-12T14:50:55.496,3,poll,operation_enabled,1737h,-1,4610085,1,1147881,tq demand=0 actual=24 current=28 lim=00h
+2026-11-12T14:50:55.624,3,torque_run,,,,,,1147881,tq target=10 sent=8 speed=56382
+2026-11-12T14:50:55.708,3,poll,operation_enabled,1737h,-1,4621097,1,1147881,tq demand=0 actual=33 current=32 lim=00h
+2026-11-12T14:50:55.830,3,torque_run,,,,,,1147881,tq target=10 sent=8 speed=56059
+2026-11-12T14:50:55.890,3,poll,operation_enabled,1737h,-1,4632118,1,1147881,tq demand=0 actual=26 current=38 lim=00h
+2026-11-12T14:50:56.032,3,torque_run,,,,,,1147881,tq target=10 sent=8 speed=56522
+2026-11-12T14:50:56.102,3,poll,operation_enabled,1737h,-1,4643098,1,1147881,tq demand=0 actual=27 current=31 lim=00h
+2026-11-12T14:50:56.236,3,torque_run,,,,,,1147881,tq target=10 sent=9 speed=54570
+2026-11-12T14:50:56.442,3,torque_run,,,,,,1147881,tq target=10 sent=9 speed=52980
+2026-11-12T14:50:56.642,3,torque_run,,,,,,1147881,tq target=10 sent=9 speed=52479
+2026-11-12T14:50:56.854,3,torque_run,,,,,,1147881,tq target=10 sent=9 speed=51669
+2026-11-12T14:50:56.889,3,poll,operation_enabled,1737h,-1,4685977,1,1147881,tq demand=0 actual=29 current=28 lim=00h
+2026-11-12T14:50:57.057,3,torque_run,,,,,,1147881,tq target=10 sent=9 speed=51334
+2026-11-12T14:50:57.102,3,poll,operation_enabled,1737h,-1,4697251,1,1147881,tq demand=0 actual=21 current=14 lim=00h
+2026-11-12T14:50:57.255,3,torque_run,,,,,,1147881,tq target=10 sent=9 speed=51676
+2026-11-12T14:50:57.314,3,poll,operation_enabled,1737h,-1,4708078,1,1147881,tq demand=0 actual=28 current=29 lim=00h
+2026-11-12T14:50:57.456,3,torque_run,,,,,,1147881,tq target=10 sent=9 speed=54394
+2026-11-12T14:50:57.496,3,poll,operation_enabled,1737h,-1,4718769,1,1147881,tq demand=0 actual=17 current=4 lim=00h
+2026-11-12T14:50:57.667,3,torque_run,,,,,,1147881,tq target=10 sent=9 speed=54699
+2026-11-12T14:50:57.708,3,poll,operation_enabled,1737h,-1,4729411,1,1147881,tq demand=0 actual=4 current=-5 lim=00h
+2026-11-12T14:50:57.871,3,torque_run,,,,,,1147881,tq target=10 sent=9 speed=53177
+2026-11-12T14:50:57.890,3,poll,operation_enabled,1737h,-1,4740068,1,1147881,tq demand=0 actual=23 current=34 lim=00h
+2026-11-12T14:50:58.069,3,torque_run,,,,,,1147881,tq target=10 sent=9 speed=50347
+2026-11-12T14:50:58.101,3,poll,operation_enabled,1737h,-1,4750668,1,1147881,tq demand=0 actual=11 current=8 lim=00h
+2026-11-12T14:50:58.276,3,torque_run,,,,,,1147881,tq target=10 sent=9 speed=53601
+2026-11-12T14:50:58.477,3,torque_run,,,,,,1147881,tq target=10 sent=9 speed=52336
+2026-11-12T14:50:58.684,3,torque_run,,,,,,1147881,tq target=10 sent=9 speed=54870
+2026-11-12T14:50:58.827,3,poll,operation_enabled,1737h,-1,4789711,1,1147881,tq demand=0 actual=21 current=20 lim=00h
+2026-11-12T14:50:58.888,3,torque_run,,,,,,1147881,tq target=10 sent=8 speed=55232
+2026-11-12T14:50:58.919,3,poll,operation_enabled,1737h,-1,4793400,1,1147881,tq demand=0 actual=0 current=12 lim=00h
+2026-11-12T14:50:59.087,3,torque_run,,,,,,1147881,tq target=10 sent=9 speed=54086
+2026-11-12T14:50:59.101,3,poll,operation_enabled,1737h,-1,4804187,1,1147881,tq demand=0 actual=36 current=2 lim=00h
+2026-11-12T14:50:59.156,3,torque,,,,,,1147881,start 0
+2026-11-12T14:50:59.159,3,torque,,,,,,1147881,"ended, 6071h = 0"
+2026-11-12T14:50:59.160,3,torque,,,,,,1147881,ok
+2026-11-12T14:50:59.313,3,poll,operation_enabled,1737h,-1,4814430,1,1147881,tq demand=0 actual=-10 current=10 lim=00h
+2026-11-12T14:50:59.496,3,poll,operation_enabled,1737h,-1,4822350,1,1147881,tq demand=0 actual=1 current=2 lim=00h
+2026-11-12T14:50:59.708,3,poll,operation_enabled,1737h,-1,4827683,1,1147881,tq demand=0 actual=-3 current=-6 lim=00h
+2026-11-12T14:50:59.891,3,poll,operation_enabled,1737h,-1,4830671,1,1147881,tq demand=0 actual=-3 current=-8 lim=00h
+2026-11-12T14:51:00.103,3,poll,operation_enabled,1737h,-1,4831262,1,1147881,tq demand=0 actual=12 current=18 lim=00h
+2026-11-12T14:51:00.771,3,poll,operation_enabled,1737h,-1,4830946,1,1147881,tq demand=0 actual=-11 current=12 lim=00h
+2026-11-12T14:51:00.893,3,poll,operation_enabled,1737h,-1,4830946,1,1147881,tq demand=0 actual=-8 current=13 lim=00h
+2026-11-12T14:51:01.105,3,poll,operation_enabled,1737h,-1,4830946,1,1147881,tq demand=0 actual=5 current=-8 lim=00h
+2026-11-12T14:51:01.317,3,poll,operation_enabled,1737h,-1,4830946,1,1147881,tq demand=0 actual=1 current=-8 lim=00h
+2026-11-12T14:51:01.500,3,poll,operation_enabled,1737h,-1,4830946,1,1147881,tq demand=0 actual=3 current=-10 lim=00h
+2026-11-12T14:51:01.712,3,poll,operation_enabled,1737h,-1,4830946,1,1147881,tq demand=0 actual=-1 current=-10 lim=00h
+2026-11-12T14:51:01.894,3,poll,operation_enabled,1737h,-1,4830946,1,1147881,tq demand=0 actual=15 current=8 lim=00h
+2026-11-12T14:51:02.106,3,poll,operation_enabled,1737h,-1,4830946,1,1147881,tq demand=0 actual=-3 current=18 lim=00h
+2026-11-12T14:51:02.771,3,poll,operation_enabled,1737h,-1,4830946,1,1147881,tq demand=0 actual=-11 current=-3 lim=00h
+2026-11-12T14:51:02.923,3,poll,operation_enabled,1737h,-1,4830946,1,1147881,tq demand=0 actual=-8 current=-15 lim=00h
+2026-11-12T14:51:03.105,3,poll,operation_enabled,1737h,-1,4830946,1,1147881,tq demand=0 actual=12 current=10 lim=00h
+2026-11-12T14:51:03.317,3,poll,operation_enabled,1737h,-1,4830946,1,1147881,tq demand=0 actual=2 current=3 lim=00h
+2026-11-12T14:51:03.500,3,poll,operation_enabled,1737h,-1,4830946,1,1147881,tq demand=0 actual=-16 current=-6 lim=00h
+2026-11-12T14:51:03.711,3,poll,operation_enabled,1737h,-1,4830946,1,1147881,tq demand=0 actual=13 current=-2 lim=00h
+2026-11-12T14:51:03.924,3,poll,operation_enabled,1737h,-1,4830946,1,1147881,tq demand=0 actual=-11 current=-3 lim=00h
+2026-11-12T14:51:04.106,3,poll,operation_enabled,1737h,-1,4830946,1,1147881,tq demand=0 actual=2 current=6 lim=00h
+2026-11-12T14:51:04.742,3,poll,operation_enabled,1737h,-1,4830946,1,1147881,tq demand=0 actual=0 current=-12 lim=00h
+2026-11-12T14:51:04.925,3,poll,operation_enabled,1737h,-1,4830946,1,1147881,tq demand=0 actual=22 current=0 lim=00h
+2026-11-12T14:51:05.107,3,poll,operation_enabled,1737h,-1,4830946,1,1147881,tq demand=0 actual=-2 current=6 lim=00h
+2026-11-12T14:51:05.349,3,poll,operation_enabled,1737h,-1,4830946,1,1147881,tq demand=0 actual=3 current=-8 lim=00h
+2026-11-12T14:51:05.501,3,poll,operation_enabled,1737h,-1,4830946,1,1147881,tq demand=0 actual=-6 current=-4 lim=00h
+2026-11-12T14:51:05.713,3,poll,operation_enabled,1737h,-1,4830946,1,1147881,tq demand=0 actual=-4 current=-16 lim=00h
+2026-11-12T14:51:05.926,3,poll,operation_enabled,1737h,-1,4830946,1,1147881,tq demand=0 actual=-15 current=-3 lim=00h
+2026-11-12T14:51:06.108,3,poll,operation_enabled,1737h,-1,4830946,1,1147881,tq demand=0 actual=6 current=4 lim=00h
+2026-11-12T14:51:06.805,3,poll,operation_enabled,1737h,-1,4830946,1,1147881,tq demand=0 actual=8 current=1 lim=00h
+2026-11-12T14:51:06.927,3,poll,operation_enabled,1737h,-1,4830946,1,1147881,tq demand=0 actual=6 current=-1 lim=00h
+2026-11-12T14:51:07.108,3,poll,operation_enabled,1737h,-1,4830946,1,1147881,tq demand=0 actual=3 current=18 lim=00h
+2026-11-12T14:51:07.352,3,poll,operation_enabled,1737h,-1,4830946,1,1147881,tq demand=0 actual=-2 current=4 lim=00h
+2026-11-12T14:51:07.504,3,poll,operation_enabled,1737h,-1,4830946,1,1147881,tq demand=0 actual=8 current=3 lim=00h
+2026-11-12T14:51:07.717,3,poll,operation_enabled,1737h,-1,4830946,1,1147881,tq demand=0 actual=-3 current=3 lim=00h
+2026-11-12T14:51:07.929,3,poll,operation_enabled,1737h,-1,4830946,1,1147881,tq demand=0 actual=15 current=0 lim=00h
+2026-11-12T14:51:08.111,3,poll,operation_enabled,1737h,-1,4830946,1,1147881,tq demand=0 actual=11 current=6 lim=00h
+2026-11-12T14:51:08.747,3,poll,operation_enabled,1737h,-1,4830946,1,1147881,tq demand=0 actual=-15 current=-1 lim=00h
+2026-11-12T14:51:08.930,3,poll,operation_enabled,1737h,-1,4830946,1,1147881,tq demand=0 actual=0 current=15 lim=00h
+2026-11-12T14:51:09.112,3,poll,operation_enabled,1737h,-1,4830946,1,1147881,tq demand=0 actual=-2 current=12 lim=00h
+2026-11-12T14:51:09.355,3,poll,operation_enabled,1737h,-1,4830946,1,1147881,tq demand=0 actual=-10 current=-18 lim=00h
+2026-11-12T14:51:09.507,3,poll,operation_enabled,1737h,-1,4830946,1,1147881,tq demand=0 actual=3 current=10 lim=00h
+2026-11-12T14:51:09.720,3,poll,operation_enabled,1737h,-1,4830946,1,1147881,tq demand=0 actual=-11 current=-4 lim=00h
+2026-11-12T14:51:09.932,3,poll,operation_enabled,1737h,-1,4830946,1,1147881,tq demand=0 actual=-1 current=-1 lim=00h
+2026-11-12T14:51:10.114,3,poll,operation_enabled,1737h,-1,4830946,1,1147881,tq demand=0 actual=-6 current=-12 lim=00h
+2026-11-12T14:51:10.754,3,poll,operation_enabled,1737h,-1,4830946,1,1147881,tq demand=0 actual=2 current=-1 lim=00h
+2026-11-12T14:51:10.936,3,poll,operation_enabled,1737h,-1,4830946,1,1147881,tq demand=0 actual=18 current=-6 lim=00h
+2026-11-12T14:51:11.118,3,poll,operation_enabled,1737h,-1,4830946,1,1147881,tq demand=0 actual=1 current=-12 lim=00h
+2026-11-12T14:51:11.361,3,poll,operation_enabled,1737h,-1,4830946,1,1147881,tq demand=0 actual=-3 current=-5 lim=00h
+2026-11-12T14:51:11.543,3,poll,operation_enabled,1737h,-1,4830946,1,1147881,tq demand=0 actual=10 current=-1 lim=00h
+2026-11-12T14:51:11.725,3,poll,operation_enabled,1737h,-1,4830946,1,1147881,tq demand=0 actual=-6 current=13 lim=00h
+2026-11-12T14:51:11.937,3,poll,operation_enabled,1737h,-1,4830946,1,1147881,tq demand=0 actual=-15 current=-20 lim=00h
+2026-11-12T14:51:12.120,3,poll,operation_enabled,1737h,-1,4830946,1,1147881,tq demand=0 actual=0 current=4 lim=00h
+2026-11-12T14:51:12.485,3,torque,,,,,,1147881,start 60 vmax=100000 slope=None
+2026-11-12T14:51:12.500,3,torque_run,,,,,,1147881,tq target=60 sent=60 speed=0
+2026-11-12T14:51:12.710,3,torque_run,,,,,,1147881,tq target=60 sent=33 speed=72073
+2026-11-12T14:51:12.818,3,poll,operation_enabled,1737h,-1,4845899,1,1147881,tq demand=0 actual=44 current=44 lim=00h
+2026-11-12T14:51:12.914,3,torque_run,,,,,,1147881,tq target=60 sent=8 speed=92740
+2026-11-12T14:51:12.939,3,poll,operation_enabled,1737h,-1,4855341,1,1147881,tq demand=0 actual=4 current=-14 lim=00h
+2026-11-12T14:51:13.112,3,torque_run,,,,,,1147881,tq target=60 sent=8 speed=92747
+2026-11-12T14:51:13.121,3,poll,operation_enabled,1737h,-1,4873409,1,1147881,tq demand=0 actual=5 current=-4 lim=00h
+2026-11-12T14:51:13.320,3,torque_run,,,,,,1147881,tq target=60 sent=12 speed=89748
+2026-11-12T14:51:13.363,3,poll,operation_enabled,1737h,-1,4894959,1,1147881,tq demand=0 actual=40 current=45 lim=00h
+2026-11-12T14:51:13.518,3,torque_run,,,,,,1147881,tq target=60 sent=10 speed=91393
+2026-11-12T14:51:13.544,3,poll,operation_enabled,1737h,-1,4910176,1,1147881,tq demand=0 actual=30 current=24 lim=00h
+2026-11-12T14:51:13.717,3,torque_run,,,,,,1147881,tq target=60 sent=5 speed=95239
+2026-11-12T14:51:13.726,3,poll,operation_enabled,1737h,-1,4928531,1,1147881,tq demand=0 actual=-8 current=10 lim=00h
+2026-11-12T14:51:13.922,3,torque_run,,,,,,1147881,tq target=60 sent=10 speed=91214
+2026-11-12T14:51:13.939,3,poll,operation_enabled,1737h,-1,4947138,1,1147881,tq demand=0 actual=14 current=12 lim=00h
+2026-11-12T14:51:14.121,3,poll,operation_enabled,1737h,-1,4965323,1,1147881,tq demand=0 actual=9 current=21 lim=00h
+2026-11-12T14:51:14.126,3,torque_run,,,,,,1147881,tq target=60 sent=6 speed=94432
+2026-11-12T14:51:14.334,3,torque_run,,,,,,1147881,tq target=60 sent=8 speed=92565
+2026-11-12T14:51:14.537,3,torque_run,,,,,,1147881,tq target=60 sent=13 speed=88803
+2026-11-12T14:51:14.744,3,torque_run,,,,,,1147881,tq target=60 sent=9 speed=92256
+2026-11-12T14:51:14.953,3,torque_run,,,,,,1147881,tq target=60 sent=8 speed=92921
+2026-11-12T14:51:14.998,3,poll,operation_enabled,1737h,-1,5045391,1,1147881,tq demand=0 actual=-2 current=6 lim=00h
+2026-11-12T14:51:15.120,3,poll,operation_enabled,1737h,-1,5057292,1,1147881,tq demand=0 actual=15 current=-1 lim=00h
+2026-11-12T14:51:15.158,3,torque_run,,,,,,1147881,tq target=60 sent=12 speed=89271
+2026-11-12T14:51:15.363,3,poll,operation_enabled,1737h,-1,5077605,1,1147881,tq demand=0 actual=26 current=-16 lim=00h
+2026-11-12T14:51:15.364,3,torque_run,,,,,,1147881,tq target=60 sent=3 speed=97202
+2026-11-12T14:51:15.545,3,poll,operation_enabled,1737h,-1,5094088,1,1147881,tq demand=0 actual=3 current=5 lim=00h
+2026-11-12T14:51:15.565,3,torque_run,,,,,,1147881,tq target=60 sent=9 speed=91755
+2026-11-12T14:51:15.727,3,poll,operation_enabled,1737h,-1,5112514,1,1147881,tq demand=0 actual=20 current=24 lim=00h
+2026-11-12T14:51:15.769,3,torque_run,,,,,,1147881,tq target=60 sent=9 speed=91955
+2026-11-12T14:51:15.940,3,poll,operation_enabled,1737h,-1,5130893,1,1147881,tq demand=0 actual=38 current=22 lim=00h
+2026-11-12T14:51:15.976,3,torque_run,,,,,,1147881,tq target=60 sent=11 speed=90467
+2026-11-12T14:51:16.121,3,poll,operation_enabled,1737h,-1,5149231,1,1147881,tq demand=0 actual=-2 current=9 lim=00h
+2026-11-12T14:51:16.181,3,torque_run,,,,,,1147881,tq target=60 sent=12 speed=89474
+2026-11-12T14:51:16.386,3,torque_run,,,,,,1147881,tq target=60 sent=11 speed=90205
+2026-11-12T14:51:16.598,3,torque_run,,,,,,1147881,tq target=60 sent=9 speed=91906
+2026-11-12T14:51:16.800,3,torque_run,,,,,,1147881,tq target=60 sent=7 speed=93380
+2026-11-12T14:51:17.000,3,poll,operation_enabled,1737h,-1,5227500,1,1147881,tq demand=0 actual=6 current=6 lim=00h
+2026-11-12T14:51:17.001,3,torque_run,,,,,,1147881,tq target=60 sent=7 speed=93392
+2026-11-12T14:51:17.122,3,poll,operation_enabled,1737h,-1,5241186,1,1147881,tq demand=0 actual=20 current=10 lim=00h
+2026-11-12T14:51:17.206,3,torque_run,,,,,,1147881,tq target=60 sent=9 speed=92336
+2026-11-12T14:51:17.364,3,poll,operation_enabled,1737h,-1,5261747,1,1147881,tq demand=0 actual=23 current=23 lim=00h
+2026-11-12T14:51:17.412,3,torque_run,,,,,,1147881,tq target=60 sent=8 speed=92886
+2026-11-12T14:51:17.545,3,poll,operation_enabled,1737h,-1,5277903,1,1147881,tq demand=0 actual=24 current=10 lim=00h
+2026-11-12T14:51:17.616,3,torque_run,,,,,,1147881,tq target=60 sent=12 speed=89785
+2026-11-12T14:51:17.727,3,poll,operation_enabled,1737h,-1,5296368,1,1147881,tq demand=0 actual=0 current=5 lim=00h
+2026-11-12T14:51:17.822,3,torque_run,,,,,,1147881,tq target=60 sent=9 speed=91861
+2026-11-12T14:51:17.940,3,poll,operation_enabled,1737h,-1,5314571,1,1147881,tq demand=0 actual=12 current=3 lim=00h
+2026-11-12T14:51:18.021,3,torque_run,,,,,,1147881,tq target=60 sent=10 speed=90904
+2026-11-12T14:51:18.153,3,poll,operation_enabled,1737h,-1,5333041,1,1147881,tq demand=0 actual=26 current=44 lim=00h
+2026-11-12T14:51:18.230,3,torque_run,,,,,,1147881,tq target=60 sent=8 speed=92773
+2026-11-12T14:51:18.429,3,torque_run,,,,,,1147881,tq target=60 sent=10 speed=90990
+2026-11-12T14:51:18.637,3,torque_run,,,,,,1147881,tq target=60 sent=6 speed=94811
+2026-11-12T14:51:18.844,3,torque_run,,,,,,1147881,tq target=60 sent=8 speed=92879
+2026-11-12T14:51:18.940,3,poll,operation_enabled,1737h,-1,5407969,1,1147881,tq demand=0 actual=22 current=26 lim=00h
+2026-11-12T14:51:19.044,3,torque_run,,,,,,1147881,tq target=60 sent=7 speed=94043
+2026-11-12T14:51:19.152,3,poll,operation_enabled,1737h,-1,5424884,1,1147881,tq demand=0 actual=10 current=41 lim=00h
+2026-11-12T14:51:19.244,3,torque_run,,,,,,1147881,tq target=60 sent=10 speed=91512
+2026-11-12T14:51:19.364,3,poll,operation_enabled,1737h,-1,5445409,1,1147881,tq demand=0 actual=10 current=-3 lim=00h
+2026-11-12T14:51:19.445,3,torque_run,,,,,,1147881,tq target=60 sent=8 speed=92584
+2026-11-12T14:51:19.546,3,poll,operation_enabled,1737h,-1,5461682,1,1147881,tq demand=0 actual=7 current=29 lim=00h
+2026-11-12T14:51:19.650,3,torque_run,,,,,,1147881,tq target=60 sent=8 speed=92534
+2026-11-12T14:51:19.758,3,poll,operation_enabled,1737h,-1,5480160,1,1147881,tq demand=0 actual=14 current=-8 lim=00h
+2026-11-12T14:51:19.851,3,torque_run,,,,,,1147881,tq target=60 sent=8 speed=92632
+2026-11-12T14:51:19.941,3,poll,operation_enabled,1737h,-1,5498720,1,1147881,tq demand=0 actual=28 current=24 lim=00h
+2026-11-12T14:51:20.060,3,torque_run,,,,,,1147881,tq target=60 sent=6 speed=94247
+2026-11-12T14:51:20.153,3,poll,operation_enabled,1737h,-1,5516887,1,1147881,tq demand=0 actual=30 current=28 lim=00h
+2026-11-12T14:51:20.266,3,torque_run,,,,,,1147881,tq target=60 sent=11 speed=90367
+2026-11-12T14:51:20.468,3,torque_run,,,,,,1147881,tq target=60 sent=10 speed=91503
+2026-11-12T14:51:20.676,3,torque_run,,,,,,1147881,tq target=60 sent=12 speed=89348
+2026-11-12T14:51:20.888,3,torque_run,,,,,,1147881,tq target=60 sent=13 speed=88524
+2026-11-12T14:51:20.939,3,poll,operation_enabled,1737h,-1,5591039,1,1147881,tq demand=0 actual=36 current=17 lim=00h
+2026-11-12T14:51:21.092,3,torque_run,,,,,,1147881,tq target=60 sent=13 speed=88510
+2026-11-12T14:51:21.151,3,poll,operation_enabled,1737h,-1,5608773,1,1147881,tq demand=0 actual=29 current=15 lim=00h
+2026-11-12T14:51:21.296,3,torque_run,,,,,,1147881,tq target=60 sent=6 speed=94839
+2026-11-12T14:51:21.363,3,poll,operation_enabled,1737h,-1,5628905,1,1147881,tq demand=0 actual=30 current=10 lim=00h
+2026-11-12T14:51:21.498,3,torque_run,,,,,,1147881,tq target=60 sent=11 speed=90642
+2026-11-12T14:51:21.545,3,poll,operation_enabled,1737h,-1,5645597,1,1147881,tq demand=0 actual=-4 current=32 lim=00h
+2026-11-12T14:51:21.699,3,torque_run,,,,,,1147881,tq target=60 sent=11 speed=90709
+2026-11-12T14:51:21.756,3,poll,operation_enabled,1737h,-1,5664249,1,1147881,tq demand=0 actual=8 current=2 lim=00h
+2026-11-12T14:51:21.904,3,torque_run,,,,,,1147881,tq target=60 sent=8 speed=93059
+2026-11-12T14:51:21.938,3,poll,operation_enabled,1737h,-1,5682424,1,1147881,tq demand=0 actual=5 current=8 lim=00h
+2026-11-12T14:51:22.106,3,torque_run,,,,,,1147881,tq target=60 sent=4 speed=95858
+2026-11-12T14:51:22.150,3,poll,operation_enabled,1737h,-1,5700867,1,1147881,tq demand=0 actual=26 current=32 lim=00h
+2026-11-12T14:51:22.311,3,torque_run,,,,,,1147881,tq target=60 sent=10 speed=90861
+2026-11-12T14:51:22.518,3,torque_run,,,,,,1147881,tq target=60 sent=11 speed=90764
+2026-11-12T14:51:22.723,3,torque_run,,,,,,1147881,tq target=60 sent=9 speed=91753
+2026-11-12T14:51:22.931,3,torque_run,,,,,,1147881,tq target=60 sent=8 speed=92770
+2026-11-12T14:51:22.999,3,poll,operation_enabled,1737h,-1,5778004,1,1147881,tq demand=0 actual=4 current=8 lim=00h
+2026-11-12T14:51:23.132,3,torque_run,,,,,,1147881,tq target=60 sent=10 speed=91479
+2026-11-12T14:51:23.151,3,poll,operation_enabled,1737h,-1,5792729,1,1147881,tq demand=0 actual=22 current=12 lim=00h
+2026-11-12T14:51:23.344,3,torque_run,,,,,,1147881,tq target=60 sent=12 speed=89343
+2026-11-12T14:51:23.364,3,poll,operation_enabled,1737h,-1,5812830,1,1147881,tq demand=0 actual=6 current=27 lim=00h
+2026-11-12T14:51:23.545,3,poll,operation_enabled,1737h,-1,5829807,1,1147881,tq demand=0 actual=16 current=32 lim=00h
+2026-11-12T14:51:23.547,3,torque_run,,,,,,1147881,tq target=60 sent=10 speed=90897
+2026-11-12T14:51:23.751,3,torque_run,,,,,,1147881,tq target=60 sent=10 speed=91387
+2026-11-12T14:51:23.752,3,halt,,,,,,1147881,start
+2026-11-12T14:51:23.755,3,halt,,,,,,1147881,ok
+2026-11-12T14:51:23.757,3,poll,operation_enabled,1737h,-1,5847917,1,1147881,tq demand=0 actual=29 current=27 lim=00h
+2026-11-12T14:51:23.760,3,torque,,,,,,1147881,"ended, 6071h = 0"
+2026-11-12T14:51:23.940,3,poll,operation_enabled,1737h,-1,5865389,1,1147881,tq demand=0 actual=2 current=9 lim=00h
+2026-11-12T14:51:24.152,3,poll,operation_enabled,1737h,-1,5880051,1,1147881,tq demand=0 actual=26 current=26 lim=00h
+2026-11-12T14:51:24.758,3,poll,operation_enabled,1737h,-1,5907970,1,1147881,tq demand=0 actual=17 current=14 lim=00h
+2026-11-12T14:51:24.940,3,poll,operation_enabled,1737h,-1,5911860,1,1147881,tq demand=0 actual=5 current=6 lim=00h
+2026-11-12T14:51:25.153,3,poll,operation_enabled,1737h,-1,5913718,1,1147881,tq demand=0 actual=0 current=15 lim=00h
+2026-11-12T14:51:25.366,3,poll,operation_enabled,1737h,-1,5913997,1,1147881,tq demand=0 actual=-6 current=0 lim=00h
+2026-11-12T14:51:25.548,3,poll,operation_enabled,1737h,-1,5913996,1,1147881,tq demand=0 actual=0 current=-2 lim=00h
+2026-11-12T14:51:25.760,3,poll,operation_enabled,1737h,-1,5913996,1,1147881,tq demand=0 actual=4 current=-3 lim=00h
+2026-11-12T14:51:25.943,3,poll,operation_enabled,1737h,-1,5913996,1,1147881,tq demand=0 actual=0 current=-2 lim=00h
+2026-11-12T14:51:26.155,3,poll,operation_enabled,1737h,-1,5913996,1,1147881,tq demand=0 actual=-5 current=8 lim=00h
+2026-11-12T14:51:26.731,3,poll,operation_enabled,1737h,-1,5913996,1,1147881,tq demand=0 actual=6 current=-3 lim=00h
+2026-11-12T14:51:26.762,3,poll,operation_enabled,1737h,-1,5913996,1,1147881,tq demand=0 actual=2 current=0 lim=00h
+2026-11-12T14:51:26.944,3,poll,operation_enabled,1737h,-1,5913996,1,1147881,tq demand=0 actual=7 current=-12 lim=00h
+2026-11-12T14:51:27.157,3,poll,operation_enabled,1737h,-1,5913996,1,1147881,tq demand=0 actual=-2 current=0 lim=00h
+2026-11-12T14:51:27.339,3,poll,operation_enabled,1737h,-1,5913996,1,1147881,tq demand=0 actual=7 current=0 lim=00h
+2026-11-12T14:51:27.552,3,poll,operation_enabled,1737h,-1,5913996,1,1147881,tq demand=0 actual=-9 current=10 lim=00h
+2026-11-12T14:51:27.764,3,poll,operation_enabled,1737h,-1,5913996,1,1147881,tq demand=0 actual=-16 current=2 lim=00h
+2026-11-12T14:51:27.946,3,poll,operation_enabled,1737h,-1,5913996,1,1147881,tq demand=0 actual=17 current=-8 lim=00h
+2026-11-12T14:51:28.159,3,poll,operation_enabled,1737h,-1,5913996,1,1147881,tq demand=0 actual=2 current=-6 lim=00h
+2026-11-12T14:51:28.795,3,poll,operation_enabled,1737h,-1,5913994,1,1147881,tq demand=0 actual=-1 current=0 lim=00h
+2026-11-12T14:51:28.947,3,poll,operation_enabled,1737h,-1,5913995,1,1147881,tq demand=0 actual=-4 current=2 lim=00h
+2026-11-12T14:51:29.158,3,poll,operation_enabled,1737h,-1,5913995,1,1147881,tq demand=0 actual=-11 current=-20 lim=00h
+2026-11-12T14:51:29.370,3,poll,operation_enabled,1737h,-1,5913995,1,1147881,tq demand=0 actual=1 current=1 lim=00h
+2026-11-12T14:51:29.553,3,poll,operation_enabled,1737h,-1,5913995,1,1147881,tq demand=0 actual=4 current=-3 lim=00h
+2026-11-12T14:51:29.765,3,poll,operation_enabled,1737h,-1,5913995,1,1147881,tq demand=0 actual=-2 current=2 lim=00h
+2026-11-12T14:51:29.947,3,poll,operation_enabled,1737h,-1,5913995,1,1147881,tq demand=0 actual=2 current=8 lim=00h
+2026-11-12T14:51:30.159,3,poll,operation_enabled,1737h,-1,5913995,1,1147881,tq demand=0 actual=-6 current=6 lim=00h
+2026-11-12T14:51:30.795,3,poll,operation_enabled,1737h,-1,5913995,1,1147881,tq demand=0 actual=10 current=-2 lim=00h
+2026-11-12T14:51:30.948,3,poll,operation_enabled,1737h,-1,5913995,1,1147881,tq demand=0 actual=-8 current=6 lim=00h
+2026-11-12T14:51:31.160,3,poll,operation_enabled,1737h,-1,5913994,1,1147881,tq demand=0 actual=2 current=10 lim=00h
+2026-11-12T14:51:31.373,3,poll,operation_enabled,1737h,-1,5913991,1,1147881,tq demand=0 actual=10 current=-14 lim=00h
+2026-11-12T14:51:31.555,3,poll,operation_enabled,1737h,-1,5913991,1,1147881,tq demand=0 actual=12 current=2 lim=00h
+2026-11-12T14:51:31.767,3,poll,operation_enabled,1737h,-1,5913991,1,1147881,tq demand=0 actual=-1 current=2 lim=00h
+2026-11-12T14:51:31.949,3,poll,operation_enabled,1737h,-1,5913991,1,1147881,tq demand=0 actual=14 current=-16 lim=00h
+2026-11-12T14:51:32.161,3,poll,operation_enabled,1737h,-1,5913991,1,1147881,tq demand=0 actual=2 current=0 lim=00h
+2026-11-12T14:51:32.768,3,poll,operation_enabled,1737h,-1,5913991,1,1147881,tq demand=0 actual=-4 current=5 lim=00h
+2026-11-12T14:51:32.980,3,poll,operation_enabled,1737h,-1,5913991,1,1147881,tq demand=0 actual=16 current=2 lim=00h
+2026-11-12T14:51:33.162,3,poll,operation_enabled,1737h,-1,5913991,1,1147881,tq demand=0 actual=0 current=3 lim=00h
+2026-11-12T14:51:33.375,3,poll,operation_enabled,1737h,-1,5913991,1,1147881,tq demand=0 actual=2 current=-2 lim=00h
+2026-11-12T14:51:33.557,3,poll,operation_enabled,1737h,-1,5913991,1,1147881,tq demand=0 actual=8 current=12 lim=00h
+2026-11-12T14:51:33.769,3,poll,operation_enabled,1737h,-1,5913991,1,1147881,tq demand=0 actual=3 current=-10 lim=00h
+2026-11-12T14:51:33.981,3,poll,operation_enabled,1737h,-1,5913988,1,1147881,tq demand=0 actual=-2 current=7 lim=00h
+2026-11-12T14:51:34.163,3,poll,operation_enabled,1737h,-1,5913988,1,1147881,tq demand=0 actual=4 current=2 lim=00h
+2026-11-12T14:51:34.802,3,poll,operation_enabled,1737h,-1,5913989,1,1147881,tq demand=0 actual=-4 current=0 lim=00h
+2026-11-12T14:51:34.984,3,poll,operation_enabled,1737h,-1,5913989,1,1147881,tq demand=0 actual=8 current=-3 lim=00h
+2026-11-12T14:51:35.166,3,poll,operation_enabled,1737h,-1,5913989,1,1147881,tq demand=0 actual=-3 current=-10 lim=00h
+2026-11-12T14:51:35.379,3,poll,operation_enabled,1737h,-1,5913989,1,1147881,tq demand=0 actual=-18 current=-5 lim=00h
+2026-11-12T14:51:35.562,3,poll,operation_enabled,1737h,-1,5913989,1,1147881,tq demand=0 actual=-2 current=0 lim=00h
+2026-11-12T14:51:35.774,3,poll,operation_enabled,1737h,-1,5913989,1,1147881,tq demand=0 actual=6 current=16 lim=00h
+2026-11-12T14:51:35.956,3,poll,operation_enabled,1737h,-1,5913989,1,1147881,tq demand=0 actual=10 current=-3 lim=00h
+2026-11-12T14:51:36.167,3,poll,operation_enabled,1737h,-1,5913989,1,1147881,tq demand=0 actual=0 current=0 lim=00h
+2026-11-12T14:51:36.773,3,poll,operation_enabled,1737h,-1,5913989,1,1147881,tq demand=0 actual=0 current=0 lim=00h
+2026-11-12T14:51:36.986,3,poll,operation_enabled,1737h,-1,5913989,1,1147881,tq demand=0 actual=-8 current=23 lim=00h
+2026-11-12T14:51:37.169,3,poll,operation_enabled,1737h,-1,5913989,1,1147881,tq demand=0 actual=-6 current=-4 lim=00h
+2026-11-12T14:51:37.383,3,poll,operation_enabled,1737h,-1,5913989,1,1147881,tq demand=0 actual=-4 current=8 lim=00h
+2026-11-12T14:51:37.565,3,poll,operation_enabled,1737h,-1,5913989,1,1147881,tq demand=0 actual=3 current=-8 lim=00h
+2026-11-12T14:51:37.777,3,poll,operation_enabled,1737h,-1,5913989,1,1147881,tq demand=0 actual=5 current=-1 lim=00h
+2026-11-12T14:51:37.960,3,poll,operation_enabled,1737h,-1,5913989,1,1147881,tq demand=0 actual=-6 current=5 lim=00h
+2026-11-12T14:51:38.172,3,poll,operation_enabled,1737h,-1,5913989,1,1147881,tq demand=0 actual=-10 current=-8 lim=00h
+2026-11-12T14:51:38.662,3,disable_voltage,,,,,,,start
+2026-11-12T14:51:38.665,3,disable_voltage,,,,,,,ok
+2026-11-12T14:51:38.747,3,poll,switch_on_disabled,1540h,-1,5914000,1,,
+2026-11-12T14:51:38.778,3,poll,switch_on_disabled,1540h,-1,5914000,1,,
+2026-11-12T14:51:38.960,3,poll,switch_on_disabled,1540h,-1,5914000,1,,
+2026-11-12T14:51:39.171,3,poll,switch_on_disabled,1540h,-1,5914000,1,,
+2026-11-12T14:51:39.383,3,poll,switch_on_disabled,1540h,-1,5914000,1,,
+2026-11-12T14:51:39.565,3,poll,switch_on_disabled,1540h,-1,5914000,1,,
+2026-11-12T14:51:39.777,3,poll,switch_on_disabled,1540h,-1,5914000,1,,
+2026-11-12T14:51:39.960,3,poll,switch_on_disabled,1540h,-1,5914000,1,,
+2026-11-12T14:51:40.172,3,poll,switch_on_disabled,1540h,-1,5914000,1,,
+2026-11-12T14:51:40.810,3,poll,switch_on_disabled,1540h,-1,5914000,1,,
+2026-11-12T14:51:40.961,3,poll,switch_on_disabled,1540h,-1,5914000,1,,
+2026-11-12T14:51:41.174,3,poll,switch_on_disabled,1540h,-1,5914000,1,,
+2026-11-12T14:51:41.386,3,poll,switch_on_disabled,1540h,-1,5914000,1,,
+2026-11-12T14:51:41.568,3,poll,switch_on_disabled,1540h,-1,5914000,1,,
+2026-11-12T14:51:41.781,3,poll,switch_on_disabled,1540h,-1,5914000,1,,
+2026-11-12T14:51:41.964,3,poll,switch_on_disabled,1540h,-1,5914000,1,,
+2026-11-12T14:51:42.177,3,poll,switch_on_disabled,1540h,-1,5914000,1,,
+2026-11-12T14:51:42.784,3,poll,switch_on_disabled,1540h,-1,5914000,1,,
+2026-11-12T14:51:42.967,3,poll,switch_on_disabled,1540h,-1,5914000,1,,
+2026-11-12T14:51:43.179,3,poll,switch_on_disabled,1540h,-1,5914000,1,,
+2026-11-12T14:51:43.391,3,poll,switch_on_disabled,1540h,-1,5914000,1,,
+2026-11-12T14:51:43.573,3,poll,switch_on_disabled,1540h,-1,5914000,1,,
+2026-11-12T14:51:43.786,3,poll,switch_on_disabled,1540h,-1,5914000,1,,
+2026-11-12T14:51:43.968,3,poll,switch_on_disabled,1540h,-1,5914000,1,,
+2026-11-12T14:51:44.180,3,poll,switch_on_disabled,1540h,-1,5914000,1,,
+2026-11-12T14:51:44.818,3,poll,switch_on_disabled,1540h,-1,5914000,1,,
+2026-11-12T14:51:44.969,3,poll,switch_on_disabled,1540h,-1,5914000,1,,
+2026-11-12T14:51:45.182,3,poll,switch_on_disabled,1540h,-1,5914000,1,,
+2026-11-12T14:51:45.394,3,poll,switch_on_disabled,1540h,-1,5914000,1,,
+2026-11-12T14:51:45.576,3,poll,switch_on_disabled,1540h,-1,5914000,1,,
+2026-11-12T14:51:45.788,3,poll,switch_on_disabled,1540h,-1,5914000,1,,
+2026-11-12T14:51:46.001,3,poll,switch_on_disabled,1540h,-1,5914000,1,,
+2026-11-12T14:51:46.183,3,poll,switch_on_disabled,1540h,-1,5914000,1,,
+2026-11-12T14:51:46.728,3,poll,switch_on_disabled,1540h,-1,5914000,1,,
+2026-11-12T14:51:46.789,3,poll,switch_on_disabled,1540h,-1,5914000,1,,
+2026-11-12T14:51:47.002,3,poll,switch_on_disabled,1540h,-1,5914000,1,,
+2026-11-12T14:51:47.184,3,poll,switch_on_disabled,1540h,-1,5914000,1,,
+2026-11-12T14:51:47.396,3,poll,switch_on_disabled,1540h,-1,5914000,1,,
+2026-11-12T14:51:47.578,3,poll,switch_on_disabled,1540h,-1,5914000,1,,
+2026-11-12T14:51:47.791,3,poll,switch_on_disabled,1540h,-1,5914000,1,,
+2026-11-12T14:51:48.003,3,poll,switch_on_disabled,1540h,-1,5914000,1,,
+2026-11-12T14:51:48.186,3,poll,switch_on_disabled,1540h,-1,5914000,1,,
+2026-11-12T14:51:48.822,3,poll,switch_on_disabled,1540h,-1,5914000,1,,
+2026-11-12T14:51:49.004,3,poll,switch_on_disabled,1540h,-1,5914000,1,,
+2026-11-12T14:51:49.187,3,poll,switch_on_disabled,1540h,-1,5914000,1,,
+2026-11-12T14:51:49.399,3,poll,switch_on_disabled,1540h,-1,5914000,1,,
+2026-11-12T14:51:49.581,3,poll,switch_on_disabled,1540h,-1,5914000,1,,
+2026-11-12T14:51:49.793,3,poll,switch_on_disabled,1540h,-1,5914000,1,,
+2026-11-12T14:51:50.005,3,poll,switch_on_disabled,1540h,-1,5914000,1,,
+2026-11-12T14:51:50.187,3,poll,switch_on_disabled,1540h,-1,5914000,1,,
+2026-11-12T14:51:50.762,3,poll,switch_on_disabled,1540h,-1,5914000,1,,
+2026-11-12T14:51:50.793,3,poll,switch_on_disabled,1540h,-1,5914000,1,,
+2026-11-12T14:51:51.005,3,poll,switch_on_disabled,1540h,-1,5914000,1,,
+2026-11-12T14:51:51.186,3,poll,switch_on_disabled,1540h,-1,5914000,1,,
+2026-11-12T14:51:51.399,3,poll,switch_on_disabled,1540h,-1,5914000,1,,
+2026-11-12T14:51:51.581,3,poll,switch_on_disabled,1540h,-1,5914000,1,,
+2026-11-12T14:51:51.691,3,enable,,,,,,,start mode=-1 vmax=100000 acc=None torque=100
+2026-11-12T14:51:51.713,3,enable,,,,,,5914000,ok
+2026-11-12T14:51:51.793,3,poll,operation_enabled,1737h,-1,5914000,1,5914000,tq demand=0 actual=0 current=19 lim=00h
+2026-11-12T14:51:52.006,3,poll,operation_enabled,1737h,-1,5914000,1,5914000,tq demand=0 actual=12 current=-2 lim=00h
+2026-11-12T14:51:52.188,3,poll,operation_enabled,1737h,-1,5914000,1,5914000,tq demand=0 actual=-4 current=2 lim=00h
+2026-11-12T14:51:52.794,3,poll,operation_enabled,1737h,-1,5913997,1,5914000,tq demand=0 actual=0 current=-5 lim=00h
+2026-11-12T14:51:53.007,3,poll,operation_enabled,1737h,-1,5913998,1,5914000,tq demand=0 actual=-5 current=-2 lim=00h
+2026-11-12T14:51:53.189,3,poll,operation_enabled,1737h,-1,5913998,1,5914000,tq demand=0 actual=0 current=1 lim=00h
+2026-11-12T14:51:53.402,3,poll,operation_enabled,1737h,-1,5913998,1,5914000,tq demand=0 actual=0 current=1 lim=00h
+2026-11-12T14:51:53.614,3,poll,operation_enabled,1737h,-1,5913998,1,5914000,tq demand=0 actual=6 current=12 lim=00h
+2026-11-12T14:51:53.796,3,poll,operation_enabled,1737h,-1,5913997,1,5914000,tq demand=0 actual=-10 current=-18 lim=00h
+2026-11-12T14:51:54.009,3,poll,operation_enabled,1737h,-1,5913996,1,5914000,tq demand=0 actual=-5 current=0 lim=00h
+2026-11-12T14:51:54.191,3,poll,operation_enabled,1737h,-1,5913996,1,5914000,tq demand=0 actual=0 current=-4 lim=00h
+2026-11-12T14:51:54.766,3,poll,operation_enabled,1737h,-1,5913995,1,5914000,tq demand=0 actual=0 current=-2 lim=00h
+2026-11-12T14:51:54.797,3,poll,operation_enabled,1737h,-1,5913995,1,5914000,tq demand=0 actual=-8 current=3 lim=00h
+2026-11-12T14:51:55.010,3,poll,operation_enabled,1737h,-1,5913995,1,5914000,tq demand=0 actual=0 current=-11 lim=00h
+2026-11-12T14:51:55.222,3,poll,operation_enabled,1737h,-1,5913994,1,5914000,tq demand=0 actual=9 current=8 lim=00h
+2026-11-12T14:51:55.247,3,torque,,,,,,5914000,start 50 vmax=100000 slope=None
+2026-11-12T14:51:55.257,3,torque_run,,,,,,5914000,tq target=50 sent=50 speed=0
+2026-11-12T14:51:55.404,3,poll,operation_enabled,1737h,-1,5915791,1,5914000,tq demand=0 actual=23 current=29 lim=00h
+2026-11-12T14:51:55.458,3,torque_run,,,,,,5914000,tq target=50 sent=44 speed=55962
+2026-11-12T14:51:55.616,3,poll,operation_enabled,1737h,-1,5928139,1,5914000,tq demand=0 actual=6 current=0 lim=00h
+2026-11-12T14:51:55.658,3,torque_run,,,,,,5914000,tq target=50 sent=17 speed=82734
+2026-11-12T14:51:55.797,3,poll,operation_enabled,1737h,-1,5945413,1,5914000,tq demand=0 actual=2 current=-2 lim=00h
+2026-11-12T14:51:55.861,3,torque_run,,,,,,5914000,tq target=50 sent=12 speed=87869
+2026-11-12T14:51:56.009,3,poll,operation_enabled,1737h,-1,5963343,1,5914000,tq demand=0 actual=0 current=20 lim=00h
+2026-11-12T14:51:56.066,3,torque_run,,,,,,5914000,tq target=50 sent=7 speed=92146
+2026-11-12T14:51:56.221,3,poll,operation_enabled,1737h,-1,5981416,1,5914000,tq demand=0 actual=-3 current=-6 lim=00h
+2026-11-12T14:51:56.267,3,torque_run,,,,,,5914000,tq target=50 sent=9 speed=90393
+2026-11-12T14:51:56.474,3,torque_run,,,,,,5914000,tq target=50 sent=10 speed=89913
+2026-11-12T14:51:56.676,3,torque_run,,,,,,5914000,tq target=50 sent=10 speed=89289
+2026-11-12T14:51:56.887,3,torque_run,,,,,,5914000,tq target=50 sent=11 speed=88475
+2026-11-12T14:51:56.979,3,poll,operation_enabled,1737h,-1,6051529,1,5914000,tq demand=0 actual=0 current=-14 lim=00h
+2026-11-12T14:51:57.010,3,poll,operation_enabled,1737h,-1,6053557,1,5914000,tq demand=0 actual=16 current=18 lim=00h
+2026-11-12T14:51:57.084,3,torque_run,,,,,,5914000,tq target=50 sent=10 speed=89529
+2026-11-12T14:51:57.222,3,poll,operation_enabled,1737h,-1,6071732,1,5914000,tq demand=0 actual=-12 current=10 lim=00h
+2026-11-12T14:51:57.291,3,torque_run,,,,,,5914000,tq target=50 sent=5 speed=94523
+2026-11-12T14:51:57.404,3,poll,operation_enabled,1737h,-1,6089815,1,5914000,tq demand=0 actual=18 current=33 lim=00h
+2026-11-12T14:51:57.497,3,torque_run,,,,,,5914000,tq target=50 sent=13 speed=86932
+2026-11-12T14:51:57.617,3,poll,operation_enabled,1737h,-1,6108067,1,5914000,tq demand=0 actual=26 current=15 lim=00h
+2026-11-12T14:51:57.699,3,torque_run,,,,,,5914000,tq target=50 sent=11 speed=88532
+2026-11-12T14:51:57.829,3,poll,operation_enabled,1737h,-1,6125876,1,5914000,tq demand=0 actual=27 current=-2 lim=00h
+2026-11-12T14:51:57.909,3,torque_run,,,,,,5914000,tq target=50 sent=9 speed=90055
+2026-11-12T14:51:58.011,3,poll,operation_enabled,1737h,-1,6143904,1,5914000,tq demand=0 actual=22 current=22 lim=00h
+2026-11-12T14:51:58.112,3,torque_run,,,,,,5914000,tq target=50 sent=8 speed=91037
+2026-11-12T14:51:58.222,3,poll,operation_enabled,1737h,-1,6162124,1,5914000,tq demand=0 actual=29 current=-15 lim=00h
+2026-11-12T14:51:58.314,3,torque_run,,,,,,5914000,tq target=50 sent=10 speed=89349
+2026-11-12T14:51:58.516,3,torque_run,,,,,,5914000,tq target=50 sent=10 speed=89550
+2026-11-12T14:51:58.728,3,torque_run,,,,,,5914000,tq target=50 sent=8 speed=91131
+2026-11-12T14:51:58.933,3,torque_run,,,,,,5914000,tq target=50 sent=8 speed=91526
+2026-11-12T14:51:58.978,3,poll,operation_enabled,1737h,-1,6230784,1,5914000,tq demand=0 actual=20 current=28 lim=00h
+2026-11-12T14:51:59.009,3,poll,operation_enabled,1737h,-1,6234207,1,5914000,tq demand=0 actual=12 current=0 lim=00h
+2026-11-12T14:51:59.130,3,torque_run,,,,,,5914000,tq target=50 sent=10 speed=89432
+2026-11-12T14:51:59.221,3,poll,operation_enabled,1737h,-1,6252557,1,5914000,tq demand=0 actual=13 current=-14 lim=00h
+2026-11-12T14:51:59.238,3,disable_voltage,,,,,,,start
+2026-11-12T14:51:59.239,3,disable_voltage,,,,,,,ok
+2026-11-12T14:51:59.243,3,torque,,,,,,,"ended, 6071h = 0"
+2026-11-12T14:51:59.403,3,poll,switch_on_disabled,1540h,-1,6263097,1,,
+2026-11-12T14:51:59.615,3,poll,switch_on_disabled,1540h,-1,6263065,1,,
+2026-11-12T14:51:59.797,3,poll,switch_on_disabled,1540h,-1,6263065,1,,
+2026-11-12T14:52:00.009,3,poll,switch_on_disabled,1540h,-1,6263065,1,,
+2026-11-12T14:52:00.221,3,poll,switch_on_disabled,1540h,-1,6263065,1,,
+2026-11-12T14:52:00.797,3,poll,switch_on_disabled,1540h,-1,6263065,1,,
+2026-11-12T14:52:01.009,3,poll,switch_on_disabled,1540h,-1,6263065,1,,
+2026-11-12T14:52:01.222,3,poll,switch_on_disabled,1540h,-1,6263065,1,,
+2026-11-12T14:52:01.404,3,poll,switch_on_disabled,1540h,-1,6263065,1,,
+2026-11-12T14:52:01.616,3,poll,switch_on_disabled,1540h,-1,6263065,1,,
+2026-11-12T14:52:01.798,3,poll,switch_on_disabled,1540h,-1,6263065,1,,
+2026-11-12T14:52:02.013,3,poll,switch_on_disabled,1540h,-1,6263065,1,,
+2026-11-12T14:52:02.226,3,poll,switch_on_disabled,1540h,-1,6263065,1,,
+2026-11-12T14:52:02.772,3,poll,switch_on_disabled,1540h,-1,6263065,1,,
+2026-11-12T14:52:02.803,3,poll,switch_on_disabled,1540h,-1,6263065,1,,
+2026-11-12T14:52:03.015,3,poll,switch_on_disabled,1540h,-1,6263065,1,,
+2026-11-12T14:52:03.227,3,poll,switch_on_disabled,1540h,-1,6263065,1,,
+2026-11-12T14:52:03.410,3,poll,switch_on_disabled,1540h,-1,6263065,1,,
+2026-11-12T14:52:03.622,3,poll,switch_on_disabled,1540h,-1,6263065,1,,
+2026-11-12T14:52:03.805,3,poll,switch_on_disabled,1540h,-1,6263065,1,,
+2026-11-12T14:52:04.019,3,poll,switch_on_disabled,1540h,-1,6263065,1,,
+2026-11-12T14:52:04.231,3,poll,switch_on_disabled,1540h,-1,6263065,1,,
+2026-11-12T14:52:04.809,3,poll,switch_on_disabled,1540h,-1,6263065,1,,
+2026-11-12T14:52:05.022,3,poll,switch_on_disabled,1540h,-1,6263065,1,,
+2026-11-12T14:52:05.204,3,poll,switch_on_disabled,1540h,-1,6263065,1,,
+2026-11-12T14:52:05.417,3,poll,switch_on_disabled,1540h,-1,6263065,1,,
+2026-11-12T14:52:05.629,3,poll,switch_on_disabled,1540h,-1,6263065,1,,
+2026-11-12T14:52:05.811,3,poll,switch_on_disabled,1540h,-1,6263065,1,,
+2026-11-12T14:52:06.024,3,poll,switch_on_disabled,1540h,-1,6263065,1,,
+2026-11-12T14:52:06.236,3,poll,switch_on_disabled,1540h,-1,6263065,1,,
+2026-11-12T14:52:06.752,3,poll,switch_on_disabled,1540h,-1,6263065,1,,
+2026-11-12T14:52:06.813,3,poll,switch_on_disabled,1540h,-1,6263065,1,,
+2026-11-12T14:52:07.026,3,poll,switch_on_disabled,1540h,-1,6263065,1,,
+2026-11-12T14:52:07.238,3,poll,switch_on_disabled,1540h,-1,6263065,1,,
+2026-11-12T14:52:07.421,3,poll,switch_on_disabled,1540h,-1,6263065,1,,
+2026-11-12T14:52:07.633,3,poll,switch_on_disabled,1540h,-1,6263065,1,,
+2026-11-12T14:52:07.815,3,poll,switch_on_disabled,1540h,-1,6263065,1,,
+2026-11-12T14:52:08.028,3,poll,switch_on_disabled,1540h,-1,6263065,1,,
+2026-11-12T14:52:08.210,3,poll,switch_on_disabled,1540h,-1,6263065,1,,
+2026-11-12T14:52:08.750,3,enable,,,,,,,start mode=-1 vmax=100000 acc=None torque=100
+2026-11-12T14:52:08.768,3,enable,,,,,,6263065,ok
+2026-11-12T14:52:08.786,3,poll,operation_enabled,1737h,-1,6263065,1,6263065,tq demand=0 actual=6 current=4 lim=00h
+2026-11-12T14:52:08.817,3,poll,operation_enabled,1737h,-1,6263065,1,6263065,tq demand=0 actual=4 current=2 lim=00h
+2026-11-12T14:52:09.030,3,poll,operation_enabled,1737h,-1,6263062,1,6263065,tq demand=0 actual=-6 current=-4 lim=00h
+2026-11-12T14:52:09.242,3,poll,operation_enabled,1737h,-1,6263057,1,6263065,tq demand=0 actual=0 current=0 lim=00h
+2026-11-12T14:52:09.424,3,poll,operation_enabled,1737h,-1,6263055,1,6263065,tq demand=0 actual=-4 current=6 lim=00h
+2026-11-12T14:52:09.637,3,poll,operation_enabled,1737h,-1,6263051,1,6263065,tq demand=0 actual=2 current=-11 lim=00h
+2026-11-12T14:52:09.819,3,poll,operation_enabled,1737h,-1,6263043,1,6263065,tq demand=0 actual=-4 current=-5 lim=00h
+2026-11-12T14:52:10.032,3,poll,operation_enabled,1737h,-1,6263040,1,6263065,tq demand=0 actual=4 current=6 lim=00h
+2026-11-12T14:52:10.245,3,poll,operation_enabled,1737h,-1,6263036,1,6263065,tq demand=0 actual=2 current=0 lim=00h
+2026-11-12T14:52:10.790,3,poll,operation_enabled,1737h,-1,6263036,1,6263065,tq demand=0 actual=8 current=0 lim=00h
+2026-11-12T14:52:10.821,3,poll,operation_enabled,1737h,-1,6263036,1,6263065,tq demand=0 actual=0 current=-5 lim=00h
+2026-11-12T14:52:11.033,3,poll,operation_enabled,1737h,-1,6263036,1,6263065,tq demand=0 actual=-2 current=0 lim=00h
+2026-11-12T14:52:11.246,3,poll,operation_enabled,1737h,-1,6263033,1,6263065,tq demand=0 actual=6 current=-8 lim=00h
+2026-11-12T14:52:11.428,3,poll,operation_enabled,1737h,-1,6263031,1,6263065,tq demand=0 actual=-2 current=0 lim=00h
+2026-11-12T14:52:11.640,3,poll,operation_enabled,1737h,-1,6263031,1,6263065,tq demand=0 actual=5 current=2 lim=00h
+2026-11-12T14:52:11.822,3,poll,operation_enabled,1737h,-1,6263031,1,6263065,tq demand=0 actual=0 current=-11 lim=00h
+2026-11-12T14:52:12.034,3,poll,operation_enabled,1737h,-1,6263031,1,6263065,tq demand=0 actual=-2 current=-5 lim=00h
+2026-11-12T14:52:12.247,3,poll,operation_enabled,1737h,-1,6263023,1,6263065,tq demand=0 actual=0 current=0 lim=00h
+2026-11-12T14:52:12.794,3,poll,operation_enabled,1737h,-1,6263024,1,6263065,tq demand=0 actual=6 current=12 lim=00h
+2026-11-12T14:52:12.825,3,poll,operation_enabled,1737h,-1,6263024,1,6263065,tq demand=0 actual=2 current=2 lim=00h
+2026-11-12T14:52:13.038,3,poll,operation_enabled,1737h,-1,6263024,1,6263065,tq demand=0 actual=-2 current=8 lim=00h
+2026-11-12T14:52:13.251,3,poll,operation_enabled,1737h,-1,6263023,1,6263065,tq demand=0 actual=12 current=-18 lim=00h
+2026-11-12T14:52:13.434,3,poll,operation_enabled,1737h,-1,6263023,1,6263065,tq demand=0 actual=-6 current=-2 lim=00h
+2026-11-12T14:52:13.646,3,poll,operation_enabled,1737h,-1,6263023,1,6263065,tq demand=0 actual=-5 current=0 lim=00h
+2026-11-12T14:52:13.828,3,poll,operation_enabled,1737h,-1,6263023,1,6263065,tq demand=0 actual=0 current=2 lim=00h
+2026-11-12T14:52:14.040,3,poll,operation_enabled,1737h,-1,6263023,1,6263065,tq demand=0 actual=-2 current=3 lim=00h
+2026-11-12T14:52:14.252,3,poll,operation_enabled,1737h,-1,6263022,1,6263065,tq demand=0 actual=-5 current=-2 lim=00h
+2026-11-12T14:52:14.798,3,poll,operation_enabled,1737h,-1,6263022,1,6263065,tq demand=0 actual=8 current=2 lim=00h
+2026-11-12T14:52:14.828,3,poll,operation_enabled,1737h,-1,6263022,1,6263065,tq demand=0 actual=6 current=-8 lim=00h
+2026-11-12T14:52:15.041,3,poll,operation_enabled,1737h,-1,6263022,1,6263065,tq demand=0 actual=6 current=-17 lim=00h
+2026-11-12T14:52:15.254,3,poll,operation_enabled,1737h,-1,6263022,1,6263065,tq demand=0 actual=-2 current=2 lim=00h
+2026-11-12T14:52:15.438,3,poll,operation_enabled,1737h,-1,6263022,1,6263065,tq demand=0 actual=8 current=-6 lim=00h
+2026-11-12T14:52:15.650,3,poll,operation_enabled,1737h,-1,6263022,1,6263065,tq demand=0 actual=0 current=-2 lim=00h
+2026-11-12T14:52:15.832,3,poll,operation_enabled,1737h,-1,6263022,1,6263065,tq demand=0 actual=-6 current=0 lim=00h
+2026-11-12T14:52:16.046,3,poll,operation_enabled,1737h,-1,6263022,1,6263065,tq demand=0 actual=-2 current=-9 lim=00h
+2026-11-12T14:52:16.258,3,poll,operation_enabled,1737h,-1,6263022,1,6263065,tq demand=0 actual=0 current=2 lim=00h
+2026-11-12T14:52:16.804,3,poll,operation_enabled,1737h,-1,6263022,1,6263065,tq demand=0 actual=2 current=-12 lim=00h
+2026-11-12T14:52:16.835,3,poll,operation_enabled,1737h,-1,6263022,1,6263065,tq demand=0 actual=-8 current=-12 lim=00h
+2026-11-12T14:52:17.048,3,poll,operation_enabled,1737h,-1,6263022,1,6263065,tq demand=0 actual=2 current=2 lim=00h
+2026-11-12T14:52:17.260,3,poll,operation_enabled,1737h,-1,6263017,1,6263065,tq demand=0 actual=0 current=-2 lim=00h
+2026-11-12T14:52:17.442,3,poll,operation_enabled,1737h,-1,6263017,1,6263065,tq demand=0 actual=-16 current=5 lim=00h
+2026-11-12T14:52:17.655,3,poll,operation_enabled,1737h,-1,6263017,1,6263065,tq demand=0 actual=8 current=0 lim=00h
+2026-11-12T14:52:17.837,3,poll,operation_enabled,1737h,-1,6263017,1,6263065,tq demand=0 actual=-14 current=-12 lim=00h
+2026-11-12T14:52:18.050,3,poll,operation_enabled,1737h,-1,6263017,1,6263065,tq demand=0 actual=11 current=-5 lim=00h
+2026-11-12T14:52:18.262,3,poll,operation_enabled,1737h,-1,6263017,1,6263065,tq demand=0 actual=2 current=0 lim=00h
+2026-11-12T14:52:18.271,3,torque,,,,,,6263065,start 50 vmax=100000 slope=1000
+2026-11-12T14:52:18.285,3,torque_run,,,,,,6263065,tq target=50 sent=7 speed=0
+2026-11-12T14:52:18.483,3,torque_run,,,,,,6263065,tq target=50 sent=50 speed=44588
+2026-11-12T14:52:18.692,3,torque_run,,,,,,6263065,tq target=50 sent=15 speed=84491
+2026-11-12T14:52:18.897,3,torque_run,,,,,,6263065,tq target=50 sent=10 speed=89346
+2026-11-12T14:52:18.899,3,poll,operation_enabled,1737h,-1,6298395,1,6263065,tq demand=0 actual=-2 current=3 lim=00h
+2026-11-12T14:52:19.050,3,poll,operation_enabled,1737h,-1,6310963,1,6263065,tq demand=0 actual=25 current=32 lim=00h
+2026-11-12T14:52:19.099,3,torque_run,,,,,,6263065,tq target=50 sent=8 speed=91229
+2026-11-12T14:52:19.262,3,poll,operation_enabled,1737h,-1,6328989,1,6263065,tq demand=0 actual=10 current=7 lim=00h
+2026-11-12T14:52:19.303,3,torque_run,,,,,,6263065,tq target=50 sent=9 speed=90968
+2026-11-12T14:52:19.445,3,poll,operation_enabled,1737h,-1,6346803,1,6263065,tq demand=0 actual=21 current=44 lim=00h
+2026-11-12T14:52:19.505,3,torque_run,,,,,,6263065,tq target=50 sent=7 speed=92270
+2026-11-12T14:52:19.657,3,poll,operation_enabled,1737h,-1,6365174,1,6263065,tq demand=0 actual=34 current=-10 lim=00h
+2026-11-12T14:52:19.713,3,torque_run,,,,,,6263065,tq target=50 sent=6 speed=93819
+2026-11-12T14:52:19.900,3,poll,operation_enabled,1737h,-1,6387042,1,6263065,tq demand=0 actual=8 current=5 lim=00h
+2026-11-12T14:52:19.917,3,torque_run,,,,,,6263065,tq target=50 sent=5 speed=94273
+2026-11-12T14:52:20.052,3,poll,operation_enabled,1737h,-1,6401240,1,6263065,tq demand=0 actual=0 current=-14 lim=00h
+2026-11-12T14:52:20.122,3,torque_run,,,,,,6263065,tq target=50 sent=11 speed=88492
+2026-11-12T14:52:20.321,3,torque_run,,,,,,6263065,tq target=50 sent=9 speed=90849
+2026-11-12T14:52:20.535,3,torque_run,,,,,,6263065,tq target=50 sent=11 speed=88517
+2026-11-12T14:52:20.738,3,torque_run,,,,,,6263065,tq target=50 sent=10 speed=89614
+2026-11-12T14:52:20.942,3,torque_run,,,,,,6263065,tq target=50 sent=10 speed=89407
+2026-11-12T14:52:20.958,3,poll,operation_enabled,1737h,-1,6482170,1,6263065,tq demand=0 actual=28 current=6 lim=00h
+2026-11-12T14:52:21.050,3,poll,operation_enabled,1737h,-1,6491573,1,6263065,tq demand=0 actual=-15 current=4 lim=00h
+2026-11-12T14:52:21.148,3,torque_run,,,,,,6263065,tq target=50 sent=7 speed=92999
+2026-11-12T14:52:21.263,3,poll,operation_enabled,1737h,-1,6509740,1,6263065,tq demand=0 actual=2 current=12 lim=00h
+2026-11-12T14:52:21.356,3,torque_run,,,,,,6263065,tq target=50 sent=8 speed=91991
+2026-11-12T14:52:21.446,3,poll,operation_enabled,1737h,-1,6527646,1,6263065,tq demand=0 actual=17 current=23 lim=00h
+2026-11-12T14:52:21.555,3,torque_run,,,,,,6263065,tq target=50 sent=9 speed=90901
+2026-11-12T14:52:21.658,3,poll,operation_enabled,1737h,-1,6545715,1,6263065,tq demand=0 actual=1 current=26 lim=00h
+2026-11-12T14:52:21.760,3,torque_run,,,,,,6263065,tq target=50 sent=12 speed=87829
+2026-11-12T14:52:21.900,3,poll,operation_enabled,1737h,-1,6567177,1,6263065,tq demand=0 actual=12 current=-2 lim=00h
+2026-11-12T14:52:21.961,3,torque_run,,,,,,6263065,tq target=50 sent=6 speed=93232
+2026-11-12T14:52:22.052,3,poll,operation_enabled,1737h,-1,6581966,1,6263065,tq demand=0 actual=23 current=47 lim=00h
+2026-11-12T14:52:22.172,3,torque_run,,,,,,6263065,tq target=50 sent=25 speed=74387
+2026-11-12T14:52:22.378,3,torque_run,,,,,,6263065,tq target=50 sent=12 speed=87586
+2026-11-12T14:52:22.585,3,torque_run,,,,,,6263065,tq target=50 sent=7 speed=92104
+2026-11-12T14:52:22.793,3,torque_run,,,,,,6263065,tq target=50 sent=10 speed=89327
+2026-11-12T14:52:22.960,3,poll,operation_enabled,1737h,-1,6663337,1,6263065,tq demand=0 actual=0 current=-3 lim=00h
+2026-11-12T14:52:22.992,3,torque_run,,,,,,6263065,tq target=50 sent=8 speed=91189
+2026-11-12T14:52:23.052,3,poll,operation_enabled,1737h,-1,6672559,1,6263065,tq demand=0 actual=2 current=-11 lim=00h
+2026-11-12T14:52:23.196,3,torque_run,,,,,,6263065,tq target=50 sent=10 speed=89670
+2026-11-12T14:52:23.265,3,poll,operation_enabled,1737h,-1,6690229,1,6263065,tq demand=0 actual=6 current=-1 lim=00h
+2026-11-12T14:52:23.399,3,torque_run,,,,,,6263065,tq target=50 sent=12 speed=87982
+2026-11-12T14:52:23.447,3,poll,operation_enabled,1737h,-1,6708293,1,6263065,tq demand=0 actual=15 current=9 lim=00h
+2026-11-12T14:52:23.600,3,torque_run,,,,,,6263065,tq target=50 sent=9 speed=90489
+2026-11-12T14:52:23.660,3,poll,operation_enabled,1737h,-1,6726562,1,6263065,tq demand=0 actual=14 current=8 lim=00h
+2026-11-12T14:52:23.808,3,torque_run,,,,,,6263065,tq target=50 sent=10 speed=89785
+2026-11-12T14:52:23.903,3,poll,operation_enabled,1737h,-1,6748117,1,6263065,tq demand=0 actual=13 current=6 lim=00h
+2026-11-12T14:52:24.012,3,torque_run,,,,,,6263065,tq target=50 sent=7 speed=92047
+2026-11-12T14:52:24.055,3,poll,operation_enabled,1737h,-1,6762709,1,6263065,tq demand=0 actual=15 current=14 lim=00h
+2026-11-12T14:52:24.222,3,torque_run,,,,,,6263065,tq target=50 sent=10 speed=89818
+2026-11-12T14:52:24.428,3,torque_run,,,,,,6263065,tq target=50 sent=8 speed=91239
+2026-11-12T14:52:24.644,3,torque_run,,,,,,6263065,tq target=50 sent=11 speed=88017
+2026-11-12T14:52:24.669,3,torque,,,,,,6263065,"ended, 6071h = 0"
+2026-11-12T14:52:24.904,3,poll,operation_enabled,1737h,-1,6836752,1,6263065,tq demand=0 actual=4 current=12 lim=00h
+2026-11-12T14:52:24.909,3,torque,,,,,,6263065,start 0
+2026-11-12T14:52:24.910,3,torque,,,,,,6263065,ok
+2026-11-12T14:52:25.057,3,poll,operation_enabled,1737h,-1,6848098,1,6263065,tq demand=0 actual=26 current=18 lim=00h
+2026-11-12T14:52:25.270,3,poll,operation_enabled,1737h,-1,6859425,1,6263065,tq demand=0 actual=-2 current=-3 lim=00h
+2026-11-12T14:52:25.453,3,poll,operation_enabled,1737h,-1,6868023,1,6263065,tq demand=0 actual=22 current=28 lim=00h
+2026-11-12T14:52:25.665,3,poll,operation_enabled,1737h,-1,6874073,1,6263065,tq demand=0 actual=32 current=36 lim=00h
+2026-11-12T14:52:25.878,3,poll,operation_enabled,1737h,-1,6878081,1,6263065,tq demand=0 actual=17 current=18 lim=00h
+2026-11-12T14:52:26.060,3,poll,operation_enabled,1737h,-1,6879233,1,6263065,tq demand=0 actual=0 current=-2 lim=00h
+2026-11-12T14:52:26.755,3,poll,operation_enabled,1737h,-1,6878885,1,6263065,tq demand=0 actual=0 current=0 lim=00h
+2026-11-12T14:52:26.877,3,poll,operation_enabled,1737h,-1,6878889,1,6263065,tq demand=0 actual=-8 current=2 lim=00h
+2026-11-12T14:52:27.059,3,poll,operation_enabled,1737h,-1,6878890,1,6263065,tq demand=0 actual=0 current=0 lim=00h
+2026-11-12T14:52:27.271,3,poll,operation_enabled,1737h,-1,6878890,1,6263065,tq demand=0 actual=16 current=-8 lim=00h
+2026-11-12T14:52:27.453,3,poll,operation_enabled,1737h,-1,6878890,1,6263065,tq demand=0 actual=12 current=3 lim=00h
+2026-11-12T14:52:27.665,3,poll,operation_enabled,1737h,-1,6878890,1,6263065,tq demand=0 actual=6 current=8 lim=00h
+2026-11-12T14:52:27.878,3,poll,operation_enabled,1737h,-1,6878890,1,6263065,tq demand=0 actual=-20 current=6 lim=00h
+2026-11-12T14:52:28.060,3,poll,operation_enabled,1737h,-1,6878890,1,6263065,tq demand=0 actual=-12 current=14 lim=00h
+2026-11-12T14:52:28.758,3,poll,operation_enabled,1737h,-1,6878890,1,6263065,tq demand=0 actual=12 current=20 lim=00h
+2026-11-12T14:52:28.881,3,poll,operation_enabled,1737h,-1,6878890,1,6263065,tq demand=0 actual=-18 current=12 lim=00h
+2026-11-12T14:52:29.063,3,poll,operation_enabled,1737h,-1,6878890,1,6263065,tq demand=0 actual=-24 current=26 lim=00h
+2026-11-12T14:52:29.276,3,poll,operation_enabled,1737h,-1,6878889,1,6263065,tq demand=0 actual=0 current=-5 lim=00h
+2026-11-12T14:52:29.458,3,poll,operation_enabled,1737h,-1,6878890,1,6263065,tq demand=0 actual=0 current=-11 lim=00h
+2026-11-12T14:52:29.670,3,poll,operation_enabled,1737h,-1,6878890,1,6263065,tq demand=0 actual=14 current=-4 lim=00h
+2026-11-12T14:52:29.883,3,poll,operation_enabled,1737h,-1,6878890,1,6263065,tq demand=0 actual=0 current=-8 lim=00h
+2026-11-12T14:52:30.067,3,poll,operation_enabled,1737h,-1,6878890,1,6263065,tq demand=0 actual=20 current=0 lim=00h
+2026-11-12T14:52:30.763,3,poll,operation_enabled,1737h,-1,6878890,1,6263065,tq demand=0 actual=-14 current=6 lim=00h
+2026-11-12T14:52:30.886,3,poll,operation_enabled,1737h,-1,6878890,1,6263065,tq demand=0 actual=18 current=2 lim=00h
+2026-11-12T14:52:31.068,3,poll,operation_enabled,1737h,-1,6878890,1,6263065,tq demand=0 actual=-4 current=20 lim=00h
+2026-11-12T14:52:31.280,3,poll,operation_enabled,1737h,-1,6878890,1,6263065,tq demand=0 actual=6 current=-6 lim=00h
+2026-11-12T14:52:31.463,3,poll,operation_enabled,1737h,-1,6878890,1,6263065,tq demand=0 actual=-8 current=-4 lim=00h
+2026-11-12T14:52:31.676,3,poll,operation_enabled,1737h,-1,6878890,1,6263065,tq demand=0 actual=22 current=7 lim=00h
+2026-11-12T14:52:31.888,3,poll,operation_enabled,1737h,-1,6878890,1,6263065,tq demand=0 actual=0 current=0 lim=00h
+2026-11-12T14:52:32.070,3,poll,operation_enabled,1737h,-1,6878890,1,6263065,tq demand=0 actual=-14 current=3 lim=00h
+2026-11-12T14:52:32.770,3,poll,operation_enabled,1737h,-1,6878890,1,6263065,tq demand=0 actual=-4 current=-10 lim=00h
+2026-11-12T14:52:32.893,3,poll,operation_enabled,1737h,-1,6878890,1,6263065,tq demand=0 actual=11 current=16 lim=00h
+2026-11-12T14:52:33.074,3,poll,operation_enabled,1737h,-1,6878890,1,6263065,tq demand=0 actual=8 current=-18 lim=00h
+2026-11-12T14:52:33.287,3,poll,operation_enabled,1737h,-1,6878890,1,6263065,tq demand=0 actual=12 current=-4 lim=00h
+2026-11-12T14:52:33.470,3,poll,operation_enabled,1737h,-1,6878890,1,6263065,tq demand=0 actual=-2 current=-20 lim=00h
+2026-11-12T14:52:33.682,3,poll,operation_enabled,1737h,-1,6878890,1,6263065,tq demand=0 actual=7 current=2 lim=00h
+2026-11-12T14:52:33.894,3,poll,operation_enabled,1737h,-1,6878890,1,6263065,tq demand=0 actual=10 current=-3 lim=00h
+2026-11-12T14:52:34.077,3,poll,operation_enabled,1737h,-1,6878890,1,6263065,tq demand=0 actual=-18 current=-12 lim=00h
+2026-11-12T14:52:34.213,3,disable_voltage,,,,,,,start
+2026-11-12T14:52:34.214,3,disable_voltage,,,,,,,ok
+2026-11-12T14:52:34.713,3,poll,switch_on_disabled,1540h,-1,6878890,1,,
+2026-11-12T14:52:34.896,3,poll,switch_on_disabled,1540h,-1,6878890,1,,
+2026-11-12T14:52:35.078,3,poll,switch_on_disabled,1540h,-1,6878890,1,,
+2026-11-12T14:52:35.290,3,poll,switch_on_disabled,1540h,-1,6878890,1,,
+2026-11-12T14:52:35.473,3,poll,switch_on_disabled,1540h,-1,6878890,1,,
+2026-11-12T14:52:35.685,3,poll,switch_on_disabled,1540h,-1,6878890,1,,
+2026-11-12T14:52:35.899,3,poll,switch_on_disabled,1540h,-1,6878890,1,,
+2026-11-12T14:52:36.081,3,poll,switch_on_disabled,1540h,-1,6878890,1,,
+2026-11-12T14:52:36.718,3,poll,switch_on_disabled,1540h,-1,6878890,1,,
+2026-11-12T14:52:36.871,3,poll,switch_on_disabled,1540h,-1,6878890,1,,
+2026-11-12T14:52:37.084,3,poll,switch_on_disabled,1540h,-1,6878890,1,,
+2026-11-12T14:52:37.267,3,poll,switch_on_disabled,1540h,-1,6878890,1,,
+2026-11-12T14:52:37.479,3,poll,switch_on_disabled,1540h,-1,6878890,1,,
+2026-11-12T14:52:37.697,3,poll,switch_on_disabled,1540h,-1,6878890,1,,
+2026-11-12T14:52:37.879,3,poll,switch_on_disabled,1540h,-1,6878890,1,,
+2026-11-12T14:52:38.091,3,poll,switch_on_disabled,1540h,-1,6878890,1,,
+2026-11-12T14:52:38.697,3,poll,switch_on_disabled,1540h,-1,6878890,1,,
+2026-11-12T14:52:38.879,3,poll,switch_on_disabled,1540h,-1,6878890,1,,
+2026-11-12T14:52:39.091,3,poll,switch_on_disabled,1540h,-1,6878890,1,,
+2026-11-12T14:52:39.273,3,poll,switch_on_disabled,1540h,-1,6878890,1,,
+2026-11-12T14:52:39.485,3,poll,switch_on_disabled,1540h,-1,6878890,1,,
+2026-11-12T14:52:39.698,3,poll,switch_on_disabled,1540h,-1,6878890,1,,
+2026-11-12T14:52:39.880,3,poll,switch_on_disabled,1540h,-1,6878890,1,,
+2026-11-12T14:52:40.096,3,poll,switch_on_disabled,1540h,-1,6878890,1,,
+2026-11-12T14:52:40.731,3,poll,switch_on_disabled,1540h,-1,6878890,1,,
+2026-11-12T14:52:40.884,3,poll,switch_on_disabled,1540h,-1,6878890,1,,
+2026-11-12T14:52:41.096,3,poll,switch_on_disabled,1540h,-1,6878890,1,,
+2026-11-12T14:52:41.233,3,enable,,,,,,,start mode=3 vmax=1000 acc=200000 torque=None
+2026-11-12T14:52:41.249,3,enable,,,,,,6878890,ok
+2026-11-12T14:52:41.278,3,poll,operation_enabled,1737h,3,6878890,1,6878890,
+2026-11-12T14:52:41.491,3,poll,operation_enabled,1737h,3,6878893,1,6878890,
+2026-11-12T14:52:41.703,3,poll,operation_enabled,1737h,3,6878894,1,6878890,
+2026-11-12T14:52:41.886,3,poll,operation_enabled,1737h,3,6878894,1,6878890,
+2026-11-12T14:52:42.098,3,poll,operation_enabled,1737h,3,6878893,1,6878890,
+2026-11-12T14:52:42.764,3,poll,operation_enabled,1737h,3,6878892,1,6878890,
+2026-11-12T14:52:42.887,3,poll,operation_enabled,1737h,3,6878892,1,6878890,
+2026-11-12T14:52:43.099,3,poll,operation_enabled,1737h,3,6878891,1,6878890,
+2026-11-12T14:52:43.281,3,poll,operation_enabled,1737h,3,6878892,1,6878890,
+2026-11-12T14:52:43.493,3,poll,operation_enabled,1737h,3,6878891,1,6878890,
+2026-11-12T14:52:43.706,3,poll,operation_enabled,1737h,3,6878891,1,6878890,
+2026-11-12T14:52:43.888,3,poll,operation_enabled,1737h,3,6878891,1,6878890,
+2026-11-12T14:52:44.100,3,poll,operation_enabled,1737h,3,6878891,1,6878890,
+2026-11-12T14:52:44.796,3,poll,operation_enabled,1737h,3,6878890,1,6878890,
+2026-11-12T14:52:44.888,3,poll,operation_enabled,1737h,3,6878890,1,6878890,
+2026-11-12T14:52:45.101,3,poll,operation_enabled,1737h,3,6878890,1,6878890,
+2026-11-12T14:52:45.313,3,poll,operation_enabled,1737h,3,6878890,1,6878890,
+2026-11-12T14:52:45.495,3,poll,operation_enabled,1737h,3,6878890,1,6878890,
+2026-11-12T14:52:45.707,3,poll,operation_enabled,1737h,3,6878889,1,6878890,
+2026-11-12T14:52:45.890,3,poll,operation_enabled,1737h,3,6878889,1,6878890,
+2026-11-12T14:52:46.102,3,poll,operation_enabled,1737h,3,6878889,1,6878890,
+2026-11-12T14:52:46.799,3,poll,operation_enabled,1737h,3,6878888,1,6878890,
+2026-11-12T14:52:46.890,3,poll,operation_enabled,1737h,3,6878889,1,6878890,
+2026-11-12T14:52:47.103,3,poll,operation_enabled,1737h,3,6878890,1,6878890,
+2026-11-12T14:52:47.315,3,poll,operation_enabled,1737h,3,6878889,1,6878890,
+2026-11-12T14:52:47.498,3,poll,operation_enabled,1737h,3,6878890,1,6878890,
+2026-11-12T14:52:47.710,3,poll,operation_enabled,1737h,3,6878890,1,6878890,
+2026-11-12T14:52:47.893,3,poll,operation_enabled,1737h,3,6878890,1,6878890,
+2026-11-12T14:52:48.106,3,poll,operation_enabled,1737h,3,6878889,1,6878890,
+2026-11-12T14:52:48.772,3,poll,operation_enabled,1737h,3,6878890,1,6878890,
+2026-11-12T14:52:48.894,3,poll,operation_enabled,1737h,3,6878890,1,6878890,
+2026-11-12T14:52:49.106,3,poll,operation_enabled,1737h,3,6878889,1,6878890,
+2026-11-12T14:52:49.318,3,poll,operation_enabled,1737h,3,6878889,1,6878890,
+2026-11-12T14:52:49.500,3,poll,operation_enabled,1737h,3,6878889,1,6878890,
+2026-11-12T14:52:49.713,3,poll,operation_enabled,1737h,3,6878890,1,6878890,
+2026-11-12T14:52:49.895,3,poll,operation_enabled,1737h,3,6878890,1,6878890,
+2026-11-12T14:52:50.107,3,poll,operation_enabled,1737h,3,6878890,1,6878890,
+2026-11-12T14:52:50.779,3,poll,operation_enabled,1737h,3,6878890,1,6878890,
+2026-11-12T14:52:50.902,3,poll,operation_enabled,1737h,3,6878890,1,6878890,
+2026-11-12T14:52:51.113,3,poll,operation_enabled,1737h,3,6878890,1,6878890,
+2026-11-12T14:52:51.295,3,poll,operation_enabled,1737h,3,6878890,1,6878890,
+2026-11-12T14:52:51.509,3,poll,operation_enabled,1737h,3,6878890,1,6878890,
+2026-11-12T14:52:51.703,3,velocity,,,,,,6878890,start 1000
+2026-11-12T14:52:51.706,3,velocity,,,,,,6878890,ok
+2026-11-12T14:52:51.721,3,poll,operation_enabled,1737h,3,6878890,1,6878890,
+2026-11-12T14:52:51.904,3,poll,operation_enabled,1337h,3,6878955,0,6878890,
+2026-11-12T14:52:52.118,3,poll,operation_enabled,0337h,3,6879091,0,6878890,
+2026-11-12T14:52:52.785,3,poll,operation_enabled,0737h,3,6879836,1,6878890,
+2026-11-12T14:52:52.906,3,poll,operation_enabled,0337h,3,6879944,0,6878890,
+2026-11-12T14:52:53.119,3,poll,operation_enabled,0337h,3,6880084,0,6878890,
+2026-11-12T14:52:53.301,3,poll,operation_enabled,0337h,3,6880286,0,6878890,
+2026-11-12T14:52:53.515,3,poll,operation_enabled,0737h,3,6880525,1,6878890,
+2026-11-12T14:52:53.727,3,poll,operation_enabled,0737h,3,6880774,1,6878890,
+2026-11-12T14:52:53.910,3,poll,operation_enabled,0337h,3,6880948,0,6878890,
+2026-11-12T14:52:54.123,3,poll,operation_enabled,0337h,3,6881085,0,6878890,
+2026-11-12T14:52:54.789,3,poll,operation_enabled,0737h,3,6881830,1,6878890,
+2026-11-12T14:52:54.911,3,poll,operation_enabled,0737h,3,6881948,1,6878890,
+2026-11-12T14:52:55.123,3,poll,operation_enabled,0337h,3,6882088,0,6878890,
+2026-11-12T14:52:55.305,3,poll,operation_enabled,0337h,3,6882278,0,6878890,
+2026-11-12T14:52:55.518,3,poll,operation_enabled,0337h,3,6882539,0,6878890,
+2026-11-12T14:52:55.730,3,poll,operation_enabled,0737h,3,6882769,1,6878890,
+2026-11-12T14:52:55.912,3,poll,operation_enabled,0337h,3,6882947,0,6878890,
+2026-11-12T14:52:56.124,3,poll,operation_enabled,0337h,3,6883093,0,6878890,
+2026-11-12T14:52:56.791,3,poll,operation_enabled,0737h,3,6883843,1,6878890,
+2026-11-12T14:52:56.914,3,poll,operation_enabled,0337h,3,6883949,0,6878890,
+2026-11-12T14:52:57.126,3,poll,operation_enabled,0337h,3,6884094,0,6878890,
+2026-11-12T14:52:57.308,3,poll,operation_enabled,0337h,3,6884293,0,6878890,
+2026-11-12T14:52:57.521,3,poll,operation_enabled,0737h,3,6884535,1,6878890,
+2026-11-12T14:52:57.733,3,poll,operation_enabled,0737h,3,6884777,1,6878890,
+2026-11-12T14:52:57.916,3,poll,operation_enabled,0337h,3,6884944,0,6878890,
+2026-11-12T14:52:58.128,3,poll,operation_enabled,0337h,3,6885090,0,6878890,
+2026-11-12T14:52:58.797,3,poll,operation_enabled,0737h,3,6885853,1,6878890,
+2026-11-12T14:52:58.920,3,poll,operation_enabled,0337h,3,6885947,0,6878890,
+2026-11-12T14:52:59.131,3,poll,operation_enabled,0337h,3,6886085,0,6878890,
+2026-11-12T14:52:59.313,3,poll,operation_enabled,0737h,3,6886308,1,6878890,
+2026-11-12T14:52:59.525,3,poll,operation_enabled,0737h,3,6886545,1,6878890,
+2026-11-12T14:52:59.738,3,poll,operation_enabled,0737h,3,6886772,1,6878890,
+2026-11-12T14:52:59.920,3,poll,operation_enabled,0337h,3,6886947,0,6878890,
+2026-11-12T14:53:00.133,3,poll,operation_enabled,0337h,3,6887089,0,6878890,
+2026-11-12T14:53:00.761,3,velocity,,,,,,6878890,start 0
+2026-11-12T14:53:00.764,3,velocity,,,,,,6878890,ok
+2026-11-12T14:53:00.771,3,poll,operation_enabled,0337h,3,6887830,0,6878890,
+2026-11-12T14:53:00.924,3,poll,operation_enabled,0337h,3,6887828,0,6878890,
+2026-11-12T14:53:01.136,3,poll,operation_enabled,1737h,3,6887829,1,6878890,
+2026-11-12T14:53:01.317,3,poll,operation_enabled,1737h,3,6887829,1,6878890,
+2026-11-12T14:53:01.530,3,poll,operation_enabled,1737h,3,6887829,1,6878890,
+2026-11-12T14:53:01.742,3,poll,operation_enabled,1737h,3,6887829,1,6878890,
+2026-11-12T14:53:01.924,3,poll,operation_enabled,1737h,3,6887829,1,6878890,
+2026-11-12T14:53:02.137,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:02.804,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:02.927,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:03.139,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:03.321,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:03.534,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:03.747,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:03.930,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:04.142,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:04.778,3,poll,operation_enabled,1737h,3,6887831,1,6878890,
+2026-11-12T14:53:04.931,3,poll,operation_enabled,1737h,3,6887831,1,6878890,
+2026-11-12T14:53:05.143,3,poll,operation_enabled,1737h,3,6887831,1,6878890,
+2026-11-12T14:53:05.325,3,poll,operation_enabled,1737h,3,6887831,1,6878890,
+2026-11-12T14:53:05.537,3,poll,operation_enabled,1737h,3,6887831,1,6878890,
+2026-11-12T14:53:05.750,3,poll,operation_enabled,1737h,3,6887831,1,6878890,
+2026-11-12T14:53:05.933,3,poll,operation_enabled,1737h,3,6887831,1,6878890,
+2026-11-12T14:53:06.145,3,poll,operation_enabled,1737h,3,6887831,1,6878890,
+2026-11-12T14:53:06.781,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:06.933,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:07.146,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:07.328,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:07.541,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:07.754,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:07.936,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:08.150,3,poll,operation_enabled,1737h,3,6887831,1,6878890,
+2026-11-12T14:53:08.785,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:08.938,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:09.150,3,poll,operation_enabled,1737h,3,6887831,1,6878890,
+2026-11-12T14:53:09.332,3,poll,operation_enabled,1737h,3,6887831,1,6878890,
+2026-11-12T14:53:09.546,3,poll,operation_enabled,1737h,3,6887831,1,6878890,
+2026-11-12T14:53:09.758,3,poll,operation_enabled,1737h,3,6887831,1,6878890,
+2026-11-12T14:53:09.941,3,poll,operation_enabled,1737h,3,6887831,1,6878890,
+2026-11-12T14:53:10.154,3,poll,operation_enabled,1737h,3,6887831,1,6878890,
+2026-11-12T14:53:10.761,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:11.029,3,velocity,,,,,,6878890,start 0
+2026-11-12T14:53:11.033,3,velocity,,,,,,6878890,ok
+2026-11-12T14:53:11.060,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:11.243,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:11.456,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:11.638,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:11.850,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:12.063,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:12.245,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:12.792,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:12.853,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:13.065,3,poll,operation_enabled,1737h,3,6887831,1,6878890,
+2026-11-12T14:53:13.247,3,poll,operation_enabled,1737h,3,6887831,1,6878890,
+2026-11-12T14:53:13.459,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:13.641,3,poll,operation_enabled,1737h,3,6887831,1,6878890,
+2026-11-12T14:53:13.854,3,poll,operation_enabled,1737h,3,6887831,1,6878890,
+2026-11-12T14:53:14.066,3,poll,operation_enabled,1737h,3,6887831,1,6878890,
+2026-11-12T14:53:14.794,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:14.856,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:15.069,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:15.251,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:15.463,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:15.645,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:15.857,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:16.070,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:16.768,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:16.860,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:17.073,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:17.255,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:17.468,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:17.651,3,poll,operation_enabled,1737h,3,6887831,1,6878890,
+2026-11-12T14:53:17.863,3,poll,operation_enabled,1737h,3,6887831,1,6878890,
+2026-11-12T14:53:18.076,3,poll,operation_enabled,1737h,3,6887831,1,6878890,
+2026-11-12T14:53:18.772,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:18.863,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:19.076,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:19.258,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:19.470,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:19.653,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:19.865,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:20.079,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:20.775,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:20.867,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:21.080,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:21.262,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:21.475,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:21.658,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:21.871,3,poll,operation_enabled,1737h,3,6887829,1,6878890,
+2026-11-12T14:53:22.054,3,poll,operation_enabled,1737h,3,6887829,1,6878890,
+2026-11-12T14:53:22.751,3,poll,operation_enabled,1737h,3,6887829,1,6878890,
+2026-11-12T14:53:22.873,3,poll,operation_enabled,1737h,3,6887829,1,6878890,
+2026-11-12T14:53:23.086,3,poll,operation_enabled,1737h,3,6887829,1,6878890,
+2026-11-12T14:53:23.268,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:23.482,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:23.664,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:23.876,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:24.058,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:24.786,3,poll,operation_enabled,1737h,3,6887829,1,6878890,
+2026-11-12T14:53:24.877,3,poll,operation_enabled,1737h,3,6887829,1,6878890,
+2026-11-12T14:53:25.090,3,poll,operation_enabled,1737h,3,6887829,1,6878890,
+2026-11-12T14:53:25.272,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:25.484,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:25.666,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:25.879,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:26.093,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:26.759,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:26.881,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:27.093,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:27.275,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:27.488,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:27.670,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:27.883,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:28.065,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:28.792,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:28.884,3,poll,operation_enabled,1737h,3,6887830,1,6878890,
+2026-11-12T14:53:29.025,3,disable_voltage,,,,,,,start
+2026-11-12T14:53:29.026,3,disable_voltage,,,,,,,ok
+2026-11-12T14:53:29.070,3,poll,switch_on_disabled,1540h,3,6887827,1,,
+2026-11-12T14:53:29.282,3,poll,switch_on_disabled,1540h,3,6887827,1,,
+2026-11-12T14:53:29.495,3,poll,switch_on_disabled,1540h,3,6887827,1,,
+2026-11-12T14:53:29.677,3,poll,switch_on_disabled,1540h,3,6887827,1,,
+2026-11-12T14:53:29.889,3,poll,switch_on_disabled,1540h,3,6887827,1,,
+2026-11-12T14:53:30.072,3,poll,switch_on_disabled,1540h,3,6887827,1,,
+2026-11-12T14:53:30.771,3,poll,switch_on_disabled,1540h,3,6887827,1,,

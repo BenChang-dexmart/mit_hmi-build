@@ -10,6 +10,7 @@ import tkinter as tk
 from datetime import datetime
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
+from tkinter import font as tkfont
 
 from dexmart.cia402 import (
     BASIC_JOINT,
@@ -1431,6 +1432,73 @@ class ToolPage(ttk.Frame):
         self.motor = None
 
 
+class NoteWindow(tk.Toplevel):
+    """Read-only notes: a title, then headings with their lines as a bullet list. The text wraps to the
+    window, so resizing the window re-flows it. The window opens as tall as its text (up to MAX_LINES) and
+    shows the scrollbar only while some text is out of view."""
+
+    MAX_LINES = 30
+
+    def __init__(self, master, title: str, sections):
+        super().__init__(master)
+        self.title(title)
+        self.transient(master.winfo_toplevel())
+        outer = ttk.Frame(self, padding=(18, 14))
+        outer.pack(fill="both", expand=True)
+        ttk.Button(outer, text=T("關閉"), command=self.destroy).pack(side="bottom", anchor="e", pady=(12, 0))
+        self.bar = bar = ttk.Scrollbar(outer, orient="vertical")
+        self.text = text = tk.Text(
+            outer,
+            wrap="word",
+            relief="flat",
+            borderwidth=0,
+            highlightthickness=0,
+            width=60,
+            height=8,
+            background=theme.BG,
+            cursor="arrow",
+            font="TkDefaultFont",
+            yscrollcommand=self._scrolled,
+        )
+        text.pack(side="left", fill="both", expand=True)
+        bar.configure(command=text.yview)
+        family = tkfont.nametofont("TkDefaultFont").actual("family")
+        text.tag_configure("title", font=(family, 14, "bold"), spacing3=6)
+        text.tag_configure(
+            "head", font=(family, 11, "bold"), foreground=theme.SECTION_FG, spacing1=14, spacing3=6
+        )
+        indent = theme.em(1.6)  # the bullet sits in the margin: wrapped lines start under the first word
+        text.tag_configure(
+            "item", lmargin1=theme.em(0.5), lmargin2=indent, tabs=(indent,), spacing2=3, spacing3=6
+        )
+        text.insert("end", title + "\n", "title")
+        for head, lines in sections:
+            text.insert("end", head + "\n", "head")
+            for line in lines:
+                text.insert("end", "•\t" + line + "\n", "item")
+        text.configure(state="disabled")
+        self.update_idletasks()  # the text has its width now, so the wrapped height can be measured
+        pixels = int(self.tk.call(text, "count", "-update", "-ypixels", "1.0", "end"))
+        lines = -(-pixels // tkfont.nametofont("TkDefaultFont").metrics("linespace"))
+        text.configure(height=min(lines, self.MAX_LINES))
+        self.bind("<Escape>", lambda _e: self.destroy())
+        self.minsize(theme.em(24), theme.em(14))
+        theme.center(self, master.winfo_toplevel())
+
+    def _scrolled(self, first: str, last: str) -> None:
+        """The scrollbar is packed only while part of the text is out of view."""
+        self.bar.set(first, last)
+        if float(first) <= 0.0 and float(last) >= 1.0:
+            self.bar.pack_forget()
+        elif not self.bar.winfo_ismapped():
+            self.bar.pack(side="right", fill="y", before=self.text)
+
+
+def _sentences(text: str) -> list[str]:
+    """A note cut into its sentences (full stop of either script), one bullet each."""
+    return [part.strip() for part in re.split(r"(?<=。)|(?<=[a-z)]\.)\s+(?=[A-Z])", text) if part.strip()]
+
+
 class Cia402Page(ToolPage):
     """CiA 402 tool window for the current axis, over SDO. Modes are listed on the left (CIA402_MODES); the badge
     says which ones passed on hardware. While the window is shown and connected, the drive state is read about every
@@ -1453,6 +1521,7 @@ class Cia402Page(ToolPage):
         self._pos = None  # last position shown (None: dashes); the offset estimate is computed from it
         self.torque_cap: int | None = None  # |6071h| allowed in this window, set by a PT/CST Enable
         self.tq_vmax: int | None = None  # speed limit of a torque run (inc/s), set by a PT/CST Enable
+        self._info = None  # the 說明 window, one at a time
         self._tq_target = 0  # 6071h asked for (Tk thread writes, the guard thread reads); 0 ends the guard
         self._tq_running = False  # a guard thread is alive and will see a new target (under _tq_lock)
         self._tq_lock = threading.Lock()
@@ -1615,19 +1684,41 @@ class Cia402Page(ToolPage):
         self.center_text.grid(row=5, column=0, columnspan=3, sticky="w", pady=(6, 0))
 
     def do_info(self) -> None:
-        """The bench record of the shown mode and the notes on the limits, kept out of the window itself."""
-        _key, number, title, _passed, record, _hint = next(m for m in CIA402_MODES if m[0] == self.mode_key)
-        notes = (
-            T(record),
+        """The bench record of the shown mode and what to know before using it, kept out of the window itself."""
+        key = self.mode_key
+        _key, number, title, _passed, record, _hint = next(m for m in CIA402_MODES if m[0] == key)
+        notes = []
+        if key in ("pp", "csp"):
+            notes += [
+                T("只做絕對位置移動；不允許相對移動（60F2h 參考 UNKNOWN）。"),
+                T("Enable 時把目前位置記為安全窗口中心，之後只能移到中心 ± N inc 之內。"),
+            ]
+        if key in SPEED_MODES + TORQUE_MODES:
+            notes.append(T("目標會一直維持，直到按「歸零」或任何停止。"))
+        if key in TORQUE_MODES:
+            notes += [
+                T(
+                    "速度到「力矩模式速度上限」的一半開始減力矩，到上限時力矩為 0；超過 1.5 倍時歸零並送 Quick stop。"
+                ),
+                T("限速由本程式執行：程式關閉或 CAN 斷線時，驅動器會保持最後的力矩。"),
+                T("Enable 時 Kp／Ks（參數 07-21、07-22）必須是 0，否則拒絕。"),
+            ]
+        notes += [
+            T("限制欄位超出範圍會拒絕，不會自動截斷。"),
+            T("Halt 後驅動器仍是 operation enabled：要先按 Disable Voltage，才能再 Enable。"),
             T(
-                "PP／CSP 只做絕對位置移動；不允許相對移動（60F2h 參考 UNKNOWN）。Enable 時把目前位置記為安全窗口中心，之後只能移到中心 ± N inc 之內。"
+                "估算輸出角度假設 {inc} inc/馬達圈、減速比 {gear}，未驗證。",
+                inc=INC_PER_MOTOR_REV,
+                gear=GEAR_RATIO,
             ),
-            T(
-                "N 1～50000（預設 500）；vmax 1～10000 inc/s（預設 1000，PV／CSV 目標速度與 Homing 速度都不能超過）；加減速 1～1000000 inc/s²（預設 200000）；力矩上限 1～1000‰（預設 100，額定力矩的 0.1%，另受峰值力矩限制）；力矩模式速度上限 1～300000 inc/s（預設 100000，PT／CST 用：速度到上限的一半開始減力矩，到上限時力矩為 0）。超出範圍會拒絕，不會自動截斷。Halt 後驅動器仍是 operation enabled：要先按 Disable Voltage，才能再 Enable。"
-            ),
-            T("估算（未驗證：假設 {inc} inc/馬達圈、減速比 {gear}）", inc=INC_PER_MOTOR_REV, gear=GEAR_RATIO),
+        ]
+        if self._info is not None and self._info.winfo_exists():
+            self._info.destroy()
+        self._info = NoteWindow(
+            self,
+            f"{T(title)}　6060h = {number}",
+            ((T("實機紀錄"), _sentences(T(record))), (T("注意事項"), notes)),
         )
-        messagebox.showinfo(f"{T(title)}　6060h = {number}", "\n\n".join(notes), parent=self)
 
     def pick_mode(self, key: str) -> None:
         """Shows one mode's panel. Refused while the drive may be energized: the mode is set by Enable."""

@@ -40,10 +40,6 @@ TABLE: dict[str, tuple[str, str]] = {
     "目標力矩（6071h）": ("目标力矩（6071h）", "Target torque (6071h)"),
     "目標力矩 (‰)": ("目标力矩 (‰)", "Target torque (‰)"),
     "力矩上限 (‰)": ("力矩上限 (‰)", "Torque cap (‰)"),
-    "PP／CSP 只做絕對位置移動；不允許相對移動（60F2h 參考 UNKNOWN）。Enable 時把目前位置記為安全窗口中心，之後只能移到中心 ± N inc 之內。": (
-        "PP／CSP 只做绝对位置移动；不允许相对移动（60F2h 参考 UNKNOWN）。Enable 时把当前位置记为安全窗口中心，之后只能移到中心 ± N inc 之内。",
-        "PP and CSP make absolute moves only; relative moves are not allowed (60F2h reference UNKNOWN). Enable records the present position as the safety window center; moves stay within center ± N inc.",
-    ),
     "送出 CiA402 Enable？\n模式 {mode}（{n}）；速度上限 {v} inc/s；加減速 {a} inc/s²；力矩上限 {t}‰。\n安全窗口中心會記為目前位置。\n請確認軸周圍淨空。": (
         "发送 CiA402 Enable？\n模式 {mode}（{n}）；速度上限 {v} inc/s；加减速 {a} inc/s²；力矩上限 {t}‰。\n安全窗口中心会记为当前位置。\n请确认轴周围净空。",
         "Send CiA402 Enable?\nMode {mode} ({n}); velocity cap {v} inc/s; acceleration {a} inc/s²; torque cap {t}‰.\nThe present position becomes the safety window center.\nMake sure the axis is clear.",
@@ -614,10 +610,6 @@ TABLE: dict[str, tuple[str, str]] = {
         "相对中心 {x} inc ≈ {y}°（估算，未验证）",
         "relative to center {x} inc ≈ {y}° (estimate, unverified)",
     ),
-    "估算（未驗證：假設 {inc} inc/馬達圈、減速比 {gear}）": (
-        "估算（未验证：假设 {inc} inc/马达圈、减速比 {gear}）",
-        "Estimate (UNVERIFIED: assumes {inc} inc per motor rev, gear ratio {gear})",
-    ),
     "估算輸出角度": ("估算输出角度", "Estimated output angle"),
     "狀態": ("状态", "State"),
     "Statusword（6041h）": ("Statusword（6041h）", "Statusword (6041h)"),
@@ -775,10 +767,6 @@ TABLE: dict[str, tuple[str, str]] = {
         "力矩模式速度上限 (inc/s)",
         "Torque-mode speed limit (inc/s)",
     ),
-    "N 1～50000（預設 500）；vmax 1～10000 inc/s（預設 1000，PV／CSV 目標速度與 Homing 速度都不能超過）；加減速 1～1000000 inc/s²（預設 200000）；力矩上限 1～1000‰（預設 100，額定力矩的 0.1%，另受峰值力矩限制）；力矩模式速度上限 1～300000 inc/s（預設 100000，PT／CST 用：速度到上限的一半開始減力矩，到上限時力矩為 0）。超出範圍會拒絕，不會自動截斷。Halt 後驅動器仍是 operation enabled：要先按 Disable Voltage，才能再 Enable。": (
-        "N 1～50000（默认 500）；vmax 1～10000 inc/s（默认 1000，PV／CSV 目标速度与 Homing 速度都不能超过）；加减速 1～1000000 inc/s²（默认 200000）；力矩上限 1～1000‰（默认 100，额定力矩的 0.1%，另受峰值力矩限制）；力矩模式速度上限 1～300000 inc/s（默认 100000，PT／CST 用：速度到上限的一半开始减力矩，到上限时力矩为 0）。超出范围会拒绝，不会自动截断。Halt 后驱动器仍是 operation enabled：要先按 Disable Voltage，才能再 Enable。",
-        "N 1 to 50000 (default 500); vmax 1 to 10000 inc/s (default 1000; PV/CSV target velocity and homing speeds cannot exceed it); acceleration 1 to 1000000 inc/s² (default 200000); torque cap 1 to 1000‰ (default 100, 0.1% of the rated torque, also limited by the peak torque); torque-mode speed limit 1 to 300000 inc/s (default 100000, for PT/CST: the torque is reduced from half the limit and is 0 at the limit). Values out of range are refused, never clipped. After Halt the drive is still operation enabled: press Disable Voltage before the next Enable.",
-    ),
     "型號沒有額定／峰值力矩：沒有力矩上限，不能 Enable PT／CST。": (
         "型号没有额定／峰值力矩：没有力矩上限，不能 Enable PT／CST。",
         "The model has no rated or peak torque: no torque cap, so PT/CST cannot be enabled.",
@@ -834,5 +822,49 @@ TABLE: dict[str, tuple[str, str]] = {
     "已送過停止：請先按 Disable Voltage 再 Enable，才能送出力矩。": (
         "已发送过停止：请先按 Disable Voltage 再 Enable，才能发送力矩。",
         "A stop was sent: press Disable Voltage, then Enable, before sending a torque.",
+    ),
+    "實機紀錄": (
+        "实机记录",
+        "Bench record",
+    ),
+    "注意事項": (
+        "注意事项",
+        "Notes",
+    ),
+    "只做絕對位置移動；不允許相對移動（60F2h 參考 UNKNOWN）。": (
+        "只做绝对位置移动；不允许相对移动（60F2h 参考 UNKNOWN）。",
+        "Absolute moves only; relative moves are not allowed (the 60F2h reference is UNKNOWN).",
+    ),
+    "Enable 時把目前位置記為安全窗口中心，之後只能移到中心 ± N inc 之內。": (
+        "Enable 时把当前位置记为安全窗口中心，之后只能移到中心 ± N inc 之内。",
+        "Enable records the present position as the safety window center; moves stay within center ± N inc.",
+    ),
+    "目標會一直維持，直到按「歸零」或任何停止。": (
+        "目标会一直维持，直到按「归零」或任何停止。",
+        "The target stays until Zero or any stop.",
+    ),
+    "速度到「力矩模式速度上限」的一半開始減力矩，到上限時力矩為 0；超過 1.5 倍時歸零並送 Quick stop。": (
+        "速度到「力矩模式速度上限」的一半开始减力矩，到上限时力矩为 0；超过 1.5 倍时归零并发送 Quick stop。",
+        "The torque is reduced from half the torque-mode speed limit and is 0 at the limit; above 1.5 times the limit it is zeroed and a Quick stop is sent.",
+    ),
+    "限速由本程式執行：程式關閉或 CAN 斷線時，驅動器會保持最後的力矩。": (
+        "限速由本程序执行：程序关闭或 CAN 断线时，驱动器会保持最后的力矩。",
+        "This program does the speed limiting: if it closes or CAN is lost, the drive keeps the last torque.",
+    ),
+    "Enable 時 Kp／Ks（參數 07-21、07-22）必須是 0，否則拒絕。": (
+        "Enable 时 Kp／Ks（参数 07-21、07-22）必须是 0，否则拒绝。",
+        "Enable is refused unless Kp and Ks (parameters 07-21, 07-22) are 0.",
+    ),
+    "限制欄位超出範圍會拒絕，不會自動截斷。": (
+        "限制栏位超出范围会拒绝，不会自动截断。",
+        "A limit out of range is refused, never clipped.",
+    ),
+    "Halt 後驅動器仍是 operation enabled：要先按 Disable Voltage，才能再 Enable。": (
+        "Halt 后驱动器仍是 operation enabled：要先按 Disable Voltage，才能再 Enable。",
+        "After Halt the drive is still operation enabled: press Disable Voltage before the next Enable.",
+    ),
+    "估算輸出角度假設 {inc} inc/馬達圈、減速比 {gear}，未驗證。": (
+        "估算输出角度假设 {inc} inc/电机圈、减速比 {gear}，未验证。",
+        "The output angle estimate assumes {inc} inc per motor revolution and gear ratio {gear}; unverified.",
     ),
 }

@@ -2673,11 +2673,16 @@ def test_cia402_window_shows_only_the_limits_of_the_mode_and_keeps_the_notes_in_
     page.pick_mode("pp")
     assert shown() == [page.window_inc, page.vmax_inc, page.acc_inc]
     assert all(len(m[5]) < 50 for m in CIA402_MODES)  # the line under the set-point stays one line
-    boxes = []
-    monkeypatch.setattr("tkinter.messagebox.showinfo", lambda *a, **k: boxes.append(a))
     page.pick_mode("cst")
+    page.do_info()  # its own window (user 2026-11-12: the message box was cramped and could not be resized)
+    first = page._info
+    notes = first.text.get("1.0", "end")
+    assert "6060h = -1" in first.title() and "Basic Joint Control" in notes and "07-21" in notes
+    assert "60F2h" not in notes and first.text.cget("wrap") == "word" and first.resizable() == (True, True)
+    page.pick_mode("pp")
     page.do_info()
-    assert "6060h = -1" in boxes[-1][0] and "Basic Joint Control" in boxes[-1][1] and "60F2h" in boxes[-1][1]
+    assert not first.winfo_exists() and "60F2h" in page._info.text.get("1.0", "end")
+    page._info.destroy()
 
 
 def test_cia402_a_torque_zero_that_fails_after_halt_ends_in_disable_voltage(cia, monkeypatch):

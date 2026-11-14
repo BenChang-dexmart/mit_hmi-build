@@ -1,9 +1,10 @@
-# 進度（2026-11-12 更新）
+# 進度（2026-11-15 更新）
 
 ## 版本
 
-- 已發布：1.4.0（2026-11-11，tag `v1.4.0`）。
-- 1.5.0（2026-11-12）：版本號已改、CHANGELOG 已整理，**尚未打 tag、尚未 push**（由操作員決定）。計畫：`docs/superpowers/plans/2026-11-11-release-1.5.0.md`。
+- 已發布：1.4.0（2026-11-11，tag `v1.4.0`，Release 頁面的 Latest）。
+- 1.5.0（2026-11-12）：tag `v1.5.0` 已 push，自動建置成功，Release 仍是**草稿**（未公開）。計畫：`docs/superpowers/plans/2026-11-11-release-1.5.0.md`。
+- master（`ef246ff`，2026-11-15 push）：1.5.0 之後加上 UART 與 2026-11-13 全專案審查的修正，CHANGELOG「未發布」；兩者都只在模擬下測過，未打 tag。
 
 ## 1.5.0 實機驗收（`docs/ACCEPTANCE.md` 步驟 23～27）
 
@@ -25,6 +26,9 @@
 ## 只在 mock
 
 - HMI 的 Net IO 送出；外部 driverlist 資料夾；新版參數檔的 Monitor 分區與英文／簡體名稱。
+- UART（USB 轉 RS-485、Modbus RTU／ASCII，2026-11-13）：實機步驟 35。
+- 2026-11-13 全專案審查的修正（CHANGELOG「未發布」→「修正」）：Multi-Drive 等待期間的停止、Basic Joint Control 增益檢查與 Enable 的鎖、6060h RPDO 要先 `prepare()`、Net IO 全部取消、`params.json` 只套用在關節模組的參數檔、參數複製在控制中拒絕。
+- 存取等級、驅動器型號、進階工具：步驟 33、34。
 - 2026-11-12 給內部與客戶使用前的整理（CHANGELOG「安全與錯誤處理」）：EEP 寫入確認、參數檔寫入前的備份與差異確認、控制中拒絕 Configure／寫參數／Set Zero、MIT 目標範圍檢查、停止沒有確認的警告、Net IO 的關窗與切換軸提醒、確認框與標題的 Node／型號、新的錯誤訊息。實機檢查項目：`docs/ACCEPTANCE.md` 步驟 32；步驟 31（05-23 在 CiA 402 下是否作用）也還沒跑。
 
 ## 未驗證或未解決
@@ -36,7 +40,9 @@
 
 ## 之後
 
-- UART（USB 轉 RS-485、Modbus RTU）：2026-11-13 寫好，只在模擬下測過；照 A_HMI V3.02 原始碼（`tech file/A_HMI-main`）。實機步驟見 `docs/ACCEPTANCE.md` 步驟 35，待問公司的見 `docs/COMPANY_QUESTIONS.md`。
+- 實機驗收順序建議：步驟 35（UART）、32（客戶用前的保護）、33～34、31；通過後決定 1.5.0 草稿要公開，還是改發含 UART 的新版本。
+- UART：照 A_HMI V3.02 原始碼（`tech file/A_HMI-main`）；待問公司的見 `docs/COMPANY_QUESTIONS.md`。
+- `tests/test_hmi.py::test_cia402_pt_ramps_the_torque` 在全套測試時失敗過一次（`assert 61 <= 60`），單獨跑三次都通過；疑似負載下的計時誤差，未查。
 - 存取等級與進階設定（2026-11-12 完成，mock）：進階設定與 A_HMI 相同（驅動器型號 = DRIVERLIST 的型號與版本、存取等級 0／3、密碼同 A_HMI、五個進階工具）；介面上不再選馬達型號（只剩命令列 `--model`）。參數回復預設、IO功能回復預設、清除警告紀錄用 A_HMI 的命令碼送到 300Ah（0020h／0021h／0025h），文件沒有記載，待實機（`docs/ACCEPTANCE.md` 步驟 34）與公司回覆（`docs/COMPANY_QUESTIONS.md`）；進階工具與驅動器型號不分等級、強制的檔案當成驅動器自己的檔案（可控制）、按 Ok 把等級寫入驅動器（3064h sub 7Bh；實機只做過唯讀探測，確認是只能寫入的物件），三項都照 A_HMI（使用者 2026-11-12）。
 - ERROR-PASSIVE 自動復原介面；多軸時降低參數頁重讀頻率。
 

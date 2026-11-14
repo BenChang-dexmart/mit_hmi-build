@@ -2,8 +2,7 @@
 
 ## 版本
 
-- 已發布：1.4.0（2026-11-11，tag `v1.4.0`，Release 頁面的 Latest）。
-- 1.5.0（2026-11-12）：tag `v1.5.0` 已 push，自動建置成功，Release 仍是**草稿**（未公開）。計畫：`docs/superpowers/plans/2026-11-11-release-1.5.0.md`。
+- 已發布：1.5.0（tag `v1.5.0` = `4f9f79f`，2026-11-12 建置，2026-11-15 公開，Release 頁面的 Latest；只有 CAN，沒有 UART）。計畫：`docs/superpowers/plans/2026-11-11-release-1.5.0.md`。
 - master（`ef246ff`，2026-11-15 push）：1.5.0 之後加上 UART 與 2026-11-13 全專案審查的修正，CHANGELOG「未發布」；兩者都只在模擬下測過，未打 tag。
 
 ## 1.5.0 實機驗收（`docs/ACCEPTANCE.md` 步驟 23～27）
@@ -40,7 +39,7 @@
 
 ## 之後
 
-- 實機驗收順序建議：步驟 35（UART）、32（客戶用前的保護）、33～34、31；通過後決定 1.5.0 草稿要公開，還是改發含 UART 的新版本。
+- 實機驗收順序建議：步驟 35（UART）、32（客戶用前的保護）、33～34、31；通過後發含 UART 的新版本。
 - UART：照 A_HMI V3.02 原始碼（`tech file/A_HMI-main`）；待問公司的見 `docs/COMPANY_QUESTIONS.md`。
 - `tests/test_hmi.py::test_cia402_pt_ramps_the_torque` 在全套測試時失敗過一次（`assert 61 <= 60`），單獨跑三次都通過；疑似負載下的計時誤差，未查。
 - 存取等級與進階設定（2026-11-12 完成，mock）：進階設定與 A_HMI 相同（驅動器型號 = DRIVERLIST 的型號與版本、存取等級 0／3、密碼同 A_HMI、五個進階工具）；介面上不再選馬達型號（只剩命令列 `--model`）。參數回復預設、IO功能回復預設、清除警告紀錄用 A_HMI 的命令碼送到 300Ah（0020h／0021h／0025h），文件沒有記載，待實機（`docs/ACCEPTANCE.md` 步驟 34）與公司回覆（`docs/COMPANY_QUESTIONS.md`）；進階工具與驅動器型號不分等級、強制的檔案當成驅動器自己的檔案（可控制）、按 Ok 把等級寫入驅動器（3064h sub 7Bh；實機只做過唯讀探測，確認是只能寫入的物件），三項都照 A_HMI（使用者 2026-11-12）。

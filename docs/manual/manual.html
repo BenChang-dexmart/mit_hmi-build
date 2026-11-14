@@ -169,9 +169,10 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <tr><td>Linux（Ubuntu 22.04／24.04）</td><td>安裝 <code>dexmart-hmi_&lt;版本&gt;_amd64.deb</code>，從應用程式選單開啟。安裝時會加入 udev 規則，gs_usb 轉接器插上後自動啟用 can0。</td></tr>
 <tr><td>免安裝版</td><td>解壓 <code>DexmartHMI-&lt;版本&gt;.zip</code>，雙擊 Windows exe 或 Linux 執行檔。zip 內的 <code>README.txt</code> 有轉接器設定說明。</td></tr>
 </table>
-<p>支援的轉接器：只有 gs_usb。</p>
+<p>支援的轉接器：</p>
 <ul>
 <li><b>gs_usb</b>（InnoMaker USB2CAN、candleLight）：Windows 經 WinUSB，Linux 經 SocketCAN（can0）。</li>
+<li><b>USB 轉 RS-485</b>（接驅動器的 UART 埠，Modbus RTU，同 A_HMI）：Windows 為 COM 埠，Linux 為 <code>/dev/ttyUSB0</code> 等；Linux 的使用者要在 <code>dialout</code> 群組（<code>sudo usermod -aG dialout $USER</code>，重新登入後生效）。UART 能用的功能見 2.5。</li>
 </ul>
 <p>CAN 速率固定 1 Mbps。新的韌體需要參數檔時，把 A_HMI 的 <code>.mdi2</code>／<code>.ddi2</code> 放進執行檔旁的 <code>driverlist/</code> 資料夾，重新連線即可。</p>
 
@@ -180,7 +181,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <p><span class="step">Step 1</span>　點擊快速工具列的 ⚙（連線設定）。</p>
 <p><span class="step">Step 2</span>　設定連線：</p>
 <ul>
-<li>介面：Linux 為 gs_usb（SocketCAN），Windows 為 gs_usb。</li>
+<li>介面：Linux 為 gs_usb（SocketCAN），Windows 為 gs_usb。接 USB 轉 RS-485 時選 UART（RS-485），見 2.5。</li>
 <li>通道：下拉選單會列出插著的通道。Linux 介面未啟用時，會顯示要執行的 <code>ip link</code> 指令。</li>
 <li>傳輸速率：驅動器固定 1 Mbps。Linux 的速率由 <code>ip link</code> 設定（安裝時的 udev 規則已設為 1 Mbps），這個欄位只對 Windows 的 gs_usb 有作用。</li>
 <li>Node IDs：可填 <code>6</code> 或 <code>1-4,6</code>。MIT 只能用 Node 1～15。</li>
@@ -211,6 +212,29 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <li><b>Linux 的介面狀態</b>：<code>ip -details link show can0</code> 要是 UP、ERROR-ACTIVE。顯示 ERROR-PASSIVE 或 BUS-OFF 時，執行 <code>sudo ip link set can0 down &amp;&amp; sudo ip link set can0 up</code>。</li>
 <li><b>還是不行</b>：用 幫助 → 匯出診斷包…，把 zip 連同操作步驟交給 Dexmart 的聯絡窗口（見 7.4）。</li>
 </ol>
+
+<h2 id="s2-5">2.5 UART 連線</h2>
+<p>連線設定的「介面」選 <b>UART（RS-485）</b>，欄位改為：</p>
+<ul>
+<li>通道：序列埠（Windows <code>COM3</code>，Linux <code>/dev/ttyUSB0</code>）。</li>
+<li>鮑率、資料位元、同位檢查、停止位元：預設 115200、8、N、1（同 A_HMI）。</li>
+<li>通訊協議：Modbus RTU 或 Modbus ASCII，要與驅動器的設定相同。</li>
+<li>RS485 與站號（Slave ID）：勾選 RS485 時用站號欄的值（預設 255）；不勾時固定用 17，與 A_HMI 相同。</li>
+</ul>
+<p>一個序列埠只連一台驅動器，Node 取自驅動器的 09-19。程式開啟時不掃描，直接用設定的序列埠與站號連線。</p>
+<table>
+<tr><th style="width:30%">UART 連線</th><th>功能</th></tr>
+<tr><td>可以使用</td><td>參數讀寫、參數檔、參數複製、監視資料、歷史紀錄、診斷、多軸總覽、Net IO、Configure（C）、Alarm Reset（R）、進階設定、Multi-Drive／Lite、Mini-Master、Reset Drive</td></tr>
+<tr><td>不能使用（需要 CAN）</td><td>MIT 控制、CiA 402 控制</td></tr>
+</table>
+<p>UART 上的不同處：</p>
+<ul>
+<li><b>Multi-Drive／Lite</b>：送一個廣播幀（站號 0）給所有 SubID，指令表與 A_HMI 相同（多了 JGF、JGR、JGS、JG0、MR、MA，少了 CAN 版的 ALM-RST、BRAKE、NET-IO、SO）。SubID 可以直接輸入。Data1／Data2 照輸入送出。不勾 Echo 時指令碼加 100。Lite 的 Echo 勾選表示回傳全部項目。接收區列出收到的位元組（十進位）。運轉指令送出前會確認；關閉視窗與緊急停止會對送過運轉指令的 SubID 送 FREE。</li>
+<li><b>Mini-Master</b>：輸入以空白分開的 16 進位位元組，例如 <code>FF 03 80 00 00 05</code>。勾選「加檢查碼」時自動加上 CRC（RTU）或 <code>:</code>、LRC、CR LF（ASCII）。送出與收到的位元組以十進位顯示。只送讀取（FC3）與停止指令。</li>
+<li><b>Reset Drive</b>：送 DTR 重置訊號（同 A_HMI 的「重置驅動器」）。轉接器沒有把 DTR 接到驅動器時沒有作用。</li>
+</ul>
+<p><b>UART 上沒有通用的停止命令。</b>按緊急停止時，只對 Multi-Drive 送過運轉指令的 SubID 送 FREE；狀態列會提示 Net IO 要按「全部取消」，必要時切斷電源。</p>
+<p>連不上時：確認序列埠沒有被 A_HMI 或其他程式占用、A／B 線沒有接反、鮑率與站號與 A_HMI 相同。出現「轉接器回音」的訊息時，表示收到的資料與送出的完全相同：轉接器把送出的資料又收回來，或 TXD／RXD 短路，這時沒有驅動器回應。</p>
 
 <h1 id="s3">3. 參數</h1>
 <h2 id="s3-1">3.1 參數讀取</h2>
@@ -525,7 +549,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <tr><th style="width:24%">功能</th><th>現況</th></tr>
 <tr><td>CiA 402 PT、CST</td><td>以 Basic Joint Control（6060h = −1）送出力矩，限速由本程式執行（見 6.2）。只測過 PJI106、空載、正方向、50‰。</td></tr>
 <tr><td>CiA 402 Homing</td><td>只驗證 method 37。需要限位或原點開關的 method 未測。</td></tr>
-<tr><td>UART（RS-485、Modbus）</td><td>本程式只支援 CAN。A_HMI 的 UART 連線預計下一版處理。</td></tr>
+<tr><td>UART（RS-485、Modbus）</td><td>一個序列埠只連一台驅動器（Multi-Drive 廣播除外）；MIT、CiA 402 只能用 CAN（見 2.5）。Mini-Master 不能執行 A_HMI 的指令稿（CMD／DELAY 檔）；Lite 的 Echo 只能全選或不選。</td></tr>
 <tr><td>Net IO 無效功能</td><td>驅動器只支援代碼 1、2、5、6（到 STOP-MODE），但 Net IO 視窗仍會列出設成 7～27 的輸入，勾選了也不會動作。</td></tr>
 <tr><td>存取等級</td><td>只有等級 0 與 3（同 A_HMI），控制功能不分等級。A_HMI 會把等級寫入驅動器，CAN 版沒有對應的命令，本版只在程式內生效。</td></tr>
 <tr><td>分頁拖出</td><td>監視、診斷只能從選單另開視窗，分頁不能用滑鼠拖出。</td></tr>
@@ -544,6 +568,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <tr><td>新版參數檔的驅動板</td><td>本版新增的參數檔（OMS1 V0102、OMS2 V0101、OMJ1 V0101、OM11、OM21、RMS1 與其他系列）都沒有在實機連線過；Monitor 的新分區（Motor1、「HIMI, GW」等）也未在實機確認。</td></tr>
 <tr><td>進階工具的三個命令</td><td>「參數回復預設」「IO功能回復預設」「清除警告紀錄」的命令碼取自 A_HMI，CANopen 說明文件沒有記載，尚未在實機確認驅動器是否接受、回復哪些參數、何時生效。</td></tr>
 <tr><td>驅動器型號（強制使用其他參數說明檔）</td><td>只在模擬下測過。</td></tr>
+<tr><td>UART 連線</td><td>整個 UART 連線（RTU 與 ASCII、站號、識別字串、區塊讀取、寫入、命令、Multi-Drive、Mini-Master、DTR 重置）只在模擬下測過，尚未接過實機。</td></tr>
 <tr><td>存取等級寫入驅動器</td><td>實機只確認過驅動器有這個只能寫入的物件（PJI106）；寫入本身尚未在實機做過。</td></tr>
 <tr><td>本版新增的保護</td><td>存取等級、EEP 寫入確認、寫入參數檔前的備份與差異確認、MIT 目標範圍檢查、控制中禁止 Configure／寫參數、停止沒有確認時的警告、Net IO 的關窗與切換軸提醒，都只在模擬下測過。</td></tr>
 <tr><td>參數小算盤 Bit 列</td><td>以 bit 定義的參數勾選後寫入、讀回，待實機確認。</td></tr>

@@ -4,7 +4,12 @@ A_HMI sends one Modbus frame (FC 101 / 65) to many drives. On CAN each drive get
 §16.1), through the SDK's MultiDrive object, so every SDK rule applies: prepare() checks the control gate, RAM
 01-11 and the RPDO mapping; motion commands need a confirm; JG needs a speed limit; stops bypass every gate;
 close() and the emergency stop send FREE to every drive that got a motion command. SubIDs are the connected
-nodes only (user 2026-11-11)."""
+nodes only (user 2026-11-11).
+
+On a UART link (user 2026-11-13: A_HMI's UART moved in) the window sends A_HMI's own frame: one Modbus broadcast
+(slave 0, FC 65h Multi-Drive / 41h Lite, up to 8 SubID rows), A_HMI's command lists, SubID typed freely, the
+reply bytes shown as they came (layout UNKNOWN). Kept from the CAN window, not in A_HMI: the confirm before a
+motion command, the JG speed limit, FREE on close and on the emergency stop, 全部 ISTOP."""
 
 import logging
 import time
@@ -12,6 +17,7 @@ import tkinter as tk
 from dataclasses import dataclass
 from tkinter import messagebox, ttk
 
+from dexmart import modbus
 from dexmart import multidrive as md
 from dexmart.errors import ConfigError, SafetyError
 
@@ -44,6 +50,40 @@ LITE_COMMANDS = tuple(c for c in MD_COMMANDS if c[0] in md.LITE)
 POSITION = {"IMR": "interrupt_move", "CS": "set_position", "CMR": "move_relative", "CMA": "move_absolute"}
 POSITION["SO"] = "set_origin"
 STOP_CALLS = {"ISTOP": "istop", "FREE": "free", "SVOFF": "svoff", "BRAKE": "brake"}
+_LABELS = dict(MD_COMMANDS)
+_UART_TEXT = {"JGF": "（CW 運轉）", "JGR": "（CCW 運轉）", "JGS": "（轉換速度）", "JG0": "（減速停止）"}
+UART_MD_COMMANDS = tuple(
+    (name, _LABELS.get(name, name + _UART_TEXT.get(name, ""))) for name in modbus.UART_MULTI_DRIVE
+)
+UART_LITE_COMMANDS = tuple((name, _LABELS[name]) for name in modbus.UART_LITE)
+UART_SUBIDS = [str(n) for n in range(1, 33)]  # 09-19 (node id) Max 32; any 0..255 can be typed
+LITE_ECHO_ALL = 0x7F  # Lite Data2: feedback items bit 0-6 (A_HMI MDL_Echo); the box gives all or none
+
+
+@dataclass(frozen=True)
+class UartRow:
+    sub_id: int
+    name: str
+    cmd: int
+    data1: int
+    data2: int
+
+    @property
+    def motion(self) -> bool:
+        return self.name not in modbus.UART_STOPS and self.name != "NULL"
+
+
+def parse_uart_row(index: int, sub_id: str, name: str, echo: bool, d1: str, d2: str, lite: bool) -> UartRow:
+    """One row of A_HMI's UART frame: plain 16-bit values, sent as value & FFFFh (as A_HMI does)."""
+    where = f"Driver {index}"
+    sid = _int(sub_id, 0, 255, f"{where} SubID")
+    table = modbus.UART_LITE if lite else modbus.UART_MULTI_DRIVE
+    cmd = table[name] + (0 if lite or echo else modbus.NOECHO)
+    if lite:  # A_HMI Lite: Data = Data1; the Echo column fills Data2 with the feedback mask
+        return UartRow(sid, name, cmd, _int(d2, -32768, 65535, f"{where} Data"), LITE_ECHO_ALL if echo else 0)
+    return UartRow(
+        sid, name, cmd, _int(d1, -32768, 65535, f"{where} Data1"), _int(d2, -32768, 65535, f"{where} Data2")
+    )
 
 
 @dataclass(frozen=True)
@@ -243,8 +283,34 @@ class MultiDrivePage(ttk.Frame):
         controller = self.app.controller
         return sorted(n for n in (controller.motors if controller else {}) if n in self.app.online)
 
+    @property
+    def uart(self) -> bool:
+        controller = self.app.controller
+        return controller is not None and not controller.can_frames
+
+    def _set_commands(self, commands) -> None:
+        if commands is self.commands:
+            return
+        self.commands = commands
+        labels = [T(label) for _n, label in commands]
+        for row in self.rows:
+            row["widgets"][3].configure(values=labels)
+            row["cmd"].set(labels[0])
+
     def on_connected(self, motor):
         self.motor = motor
+        if self.uart:
+            self._set_commands(UART_LITE_COMMANDS if self.lite else UART_MD_COMMANDS)
+            self.count_box.configure(values=[str(i) for i in range(1, ROWS + 1)])
+            for i, row in enumerate(self.rows):
+                row["widgets"][1].configure(values=UART_SUBIDS, state="normal")
+                if not row["node"].get():
+                    row["node"].set(str(motor.node) if i == 0 else "")
+            self._enable_rows()
+            return
+        self._set_commands(LITE_COMMANDS if self.lite else MD_COMMANDS)
+        for row in self.rows:
+            row["widgets"][1].configure(state="readonly")
         nodes = [str(n) for n in self.nodes()]
         self.count_box.configure(values=[str(i) for i in range(1, min(ROWS, len(nodes)) + 1)] or ["1"])
         for i, row in enumerate(self.rows):
@@ -262,7 +328,7 @@ class MultiDrivePage(ttk.Frame):
         n = int(self.count.get())
         for i, row in enumerate(self.rows):
             for w in row["widgets"][1:]:
-                if self.lite and w is row["widgets"][2]:
+                if self.lite and w is row["widgets"][2] and not self.uart:  # CAN Lite has no NoEcho codes
                     continue
                 w.state(["!disabled"] if i < n else ["disabled"])
 
@@ -297,6 +363,9 @@ class MultiDrivePage(ttk.Frame):
             messagebox.showwarning(T("未連線"), T("請先連線"), parent=self)
             return
         if self._busy:
+            return
+        if self.uart:
+            self._send_uart()
             return
         title = self.label
         try:
@@ -415,11 +484,141 @@ class MultiDrivePage(ttk.Frame):
 
         self.app.worker.submit(job, done, done)
 
+    # ---------------------------------------------------------------- UART (A_HMI's broadcast frame)
+    def _uart_rows(self) -> list[UartRow]:
+        out = [
+            parse_uart_row(
+                i + 1,
+                row["node"].get(),
+                self._command(row["cmd"].get()),
+                row["echo"].get(),
+                row["d1"].get(),
+                row["d2"].get(),
+                self.lite,
+            )
+            for i, row in enumerate(self.rows[: int(self.count.get())])
+        ]
+        ids = [r.sub_id for r in out]
+        if len(set(ids)) != len(ids):
+            raise ValueError(T("同一個 SubID 選了兩次"))
+        return out
+
+    def _uart_frame(self, rows, transport) -> bytes:
+        body = modbus.multidrive_body([(r.sub_id, r.cmd, r.data1, r.data2) for r in rows], self.lite)
+        return modbus.encode(body, transport.ascii)
+
+    def _send_uart(self):
+        title = self.label
+        try:
+            rows = self._uart_rows()
+            jogs = [r for r in rows if r.name == "JG"]
+            if jogs or self.limit.get().strip():
+                limit = _int(self.limit.get(), 1, 32767, T("JG 速度上限"))
+                for r in jogs:
+                    speed = r.data1 if self.lite else r.data2
+                    speed = speed - 0x10000 if speed > 32767 else speed
+                    if abs(speed) > limit:
+                        raise ValueError(T("Node {n}：JG {v} 超過速度上限 {m}", n=r.sub_id, v=speed, m=limit))
+            transport = self.app.controller.transport
+            frame = self._uart_frame(rows, transport)
+        except ValueError as exc:
+            self._refused(str(exc))
+            return
+        motion = [r for r in rows if r.motion]
+        busy = self._other_driven()
+        for r in motion:
+            if r.sub_id in busy:
+                self._refused(self._other_text(r.sub_id))
+                return
+        if motion:
+            lines = "\n".join(f"SubID {r.sub_id}：{r.name}  {r.data1}  {r.data2}" for r in motion)
+            if not self.app.confirm(
+                title,
+                T("以下指令可能讓馬達運轉：\n{l}\n\n請確認軸周圍淨空。", l=lines),
+                self.motor,
+                name=False,
+            ):
+                return
+        gen, own = self.app.stop_gen, self._gen
+        motor = self.motor
+        self._busy = True
+
+        ids = {r.sub_id for r in motion}
+
+        def stopped():
+            return self.app.stop_gen != gen or self._gen != own
+
+        def job():
+            if motion and stopped():
+                raise JobCancelled(T("已按停止，未送出"))
+            if motion:  # the control gate of MultiDrive.prepare() on CAN; it knows the connected drive only
+                motor._require_control()
+            for sid in ids & self._other_driven():  # checked again on the worker queue
+                raise SafetyError(self._other_text(sid))
+            self.driven.update(ids)  # before the send: a stop that runs after this covers them
+            try:
+                return transport.send_raw(frame), []
+            finally:
+                if motion and stopped():  # the stop may have gone out before this frame: stop again
+                    undo = self._undo
+                    errors = self._uart_stop("ISTOP" if undo == "istop" else "FREE", ids, transport)
+                    if undo == "free" and not errors:
+                        self.driven -= ids
+                    if errors:
+                        raise SendFailed(T("停止沒有送出：{e}", e="; ".join(errors)))
+
+        def done(result):
+            self._busy = False
+            if isinstance(result, JobCancelled):
+                self.app.note(str(result) or T("已按停止"), theme.DANGER)
+                return
+            if isinstance(result, SendFailed):
+                log.error("%s: %s", self.label, result.args[0])
+                messagebox.showerror(
+                    self.label, T("請立即切斷馬達電源！") + "\n" + result.args[0], parent=self
+                )
+                return
+            if isinstance(result, BaseException):
+                self._refused(describe(result))
+                return
+            result = result[0]
+            self._append(self.sent, " ".join(str(b) for b in frame))
+            for r in rows:
+                self._append(self.sent, f"  SubID {r.sub_id}  {r.name}  {r.data1}  {r.data2}")
+            self._append(self.received, " ".join(str(b) for b in result) if result else T("無回應"))
+
+        self.app.worker.submit(job, done, done)
+
+    def _uart_stop(self, name: str, sub_ids, transport=None) -> list[str]:
+        """`name` to every SubID, now, on the calling thread, 8 rows per broadcast; the error of each frame
+        that did not go out (empty when all did). No Tk calls: the worker uses it too (with the transport its
+        job took: app.controller is None once a disconnect has started); the log records it."""
+        ids = sorted(set(sub_ids))
+        if transport is None:
+            controller = self.app.controller
+            if controller is None:
+                return [f"SubID {', '.join(map(str, ids))}: " + T("未連線")] if ids else []
+            transport = controller.transport
+        table = modbus.UART_LITE if self.lite else modbus.UART_MULTI_DRIVE
+        errors = []
+        for at in range(0, len(ids), modbus.MULTI_DRIVE_MAX):
+            batch = ids[at : at + modbus.MULTI_DRIVE_MAX]
+            try:
+                frame = self._uart_frame([UartRow(i, name, table[name], 0, 0) for i in batch], transport)
+                transport.send_raw(frame, listen=0.02)
+                log.info("%s sent: %s SubID %s", self.label, name, batch)
+            except Exception as exc:  # the caller shows it: a stop that did not go out must be seen
+                log.error("%s: %s to SubID %s not sent: %s", self.label, name, batch, exc)
+                errors.append(f"SubID {', '.join(map(str, batch))}: {brief(exc)}")
+        return errors
+
     def _clear_data(self, index: int) -> None:
         """A command picked from the list: Data the new command must have at 0 goes back to 0, so a value
         left from a JG does not get a FREE refused (bench 2026-11-12)."""
         row = self.rows[index]
         name = next(n for n, label in self.commands if T(label) == row["cmd"].get())
+        if self.uart:
+            return  # A_HMI keeps the Data as typed
         if name not in POSITION:
             row["d1"].set("0")
             if name not in ("JG", "NET_IO"):
@@ -434,6 +633,15 @@ class MultiDrivePage(ttk.Frame):
         """ISTOP right away, on the Tk thread (best-effort frames, no queue), to every connected drive this
         command set has an RPDO for, whatever the rows show now. A running send stops sending motion."""
         self._undo, self._gen = "istop", self._gen + 1
+        if self.uart:
+            ids = self.driven | {int(r["node"].get()) for r in self.rows if r["node"].get().strip().isdigit()}
+            ids = {i for i in ids if 0 <= i <= 0xFF}
+            errors = self._uart_stop("ISTOP", ids)
+            if errors:
+                self._refused(T("ISTOP 沒有送出：{e}", e="; ".join(errors)))
+            elif ids:
+                self._append(self.sent, "ISTOP  SubID " + ", ".join(map(str, sorted(ids))))
+            return
         for node, obj in self._stop_targets(lambda o: o.rpdo is not None):
             try:
                 obj.istop()
@@ -451,6 +659,8 @@ class MultiDrivePage(ttk.Frame):
         controller = self.app.controller
         if controller is None:
             return False
+        if not controller.can_frames:
+            return bool(self.driven)
         return any(self._object(m).motion_sent for m in controller.motors.values())
 
     def _other_driven(self) -> set[int]:
@@ -466,8 +676,13 @@ class MultiDrivePage(ttk.Frame):
         """FREE to every drive that got a motion command from this command set (window closed); a running send
         stops sending motion and frees what it sends after this."""
         self._undo, self._gen = "free", self._gen + 1
-        self.driven.clear()
+        driven, self.driven = set(self.driven), set()
         failed = []
+        if self.app.controller is not None and not self.app.controller.can_frames:
+            errors = self._uart_stop("FREE", driven)
+            if errors:
+                self.driven |= driven  # not freed: still driven, so Esc and disconnect try again
+                failed += errors
         for _node, obj in self._stop_targets(lambda o: o.motion_sent and o.rpdo is not None):
             try:
                 obj.free()

@@ -81,3 +81,16 @@ def test_pre_mit_oms1_file_gets_no_mit_overrides():
 def test_omj1_v0100_gets_mit_overrides():
     cat = build_catalog(load_driver_file("OMJ1", "MD1", 100), OVERLAY)
     assert cat["01-11"].check_raw(6) == 6 and cat["07-23"].raw_max == 65535
+
+
+def test_other_drive_families_get_no_overlay():
+    """Review 2026-11-13: the joint-module overlay (enum, mask, scale) was applied to every file by number."""
+    b01 = build_catalog(load_driver_file("B01", "VDU2", 401), OVERLAY)
+    assert b01["01-11"].enum is None and b01["01-11"].check_raw(1000) == 1000  # a time in ms there
+    lc1 = build_catalog(load_driver_file("LC1", "MDS1", 200), OVERLAY)
+    assert lc1["05-30"].writable_mask == 0xFFFF and lc1["05-30"].scale == 1.0
+    i04 = build_catalog(load_driver_file("I04", "VDU1", 101), OVERLAY)
+    assert (i04["05-30"].raw_max, i04["05-30"].check_drive_range) == (
+        65535,
+        True,
+    )  # reserved: the drive's range

@@ -5,7 +5,12 @@ User decision 2026-11-11: every frame on the bus is shown (Session.tap), frames 
 (600h+node, command 40h) and the stops the SDK already sends (MIT FD to a connected node, Multi-Drive / Lite
 FREE and ISTOP to a drive whose RPDO prepare() found). Those go through the SDK calls, never as raw bytes, so the
 SDK's own state (watchdog, SDO lock, segmented-transfer abort) stays right. The capture is saved in candump -l
-form and goes into the diagnostics zip."""
+form and goes into the diagnostics zip.
+
+On a UART link (user 2026-11-13: A_HMI's UART moved in) it is A_HMI's Mini-Master: hex bytes typed with spaces,
+the CRC (RTU) or ':' LRC CR LF (ASCII) added when 加檢查碼 is on, sent and received bytes shown in decimal
+(or the reply as characters). Only a read (FC3) and a Multi-Drive / Lite broadcast whose every row is a stop
+are sent, the same rule as on CAN; A_HMI sends anything."""
 
 import collections
 import re
@@ -13,7 +18,7 @@ import time
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-from dexmart import mit, sdo
+from dexmart import mit, modbus, sdo
 from dexmart import multidrive as md
 from dexmart.frame import Frame
 from dexmart.pdo import default_cob_id
@@ -82,6 +87,50 @@ def plan(controller, frame: Frame):
     )
 
 
+def parse_uart(text: str, add_check: bool, ascii: bool) -> tuple[bytes, bytes]:
+    """(frame to send, its body) from what was typed. ValueError naming why not."""
+    if ascii and not add_check:  # A_HMI sends the typed text as it is
+        frame = text.strip().encode("ascii", errors="replace") + b"\r\n"
+        # only ':' + uppercase hex pairs: what the check below reads must be what a receiver reads
+        if re.fullmatch(rb":(?:[0-9A-F]{2})+\r\n", frame) is None:
+            raise ValueError(T("格式要像 :11038000000567（ASCII：冒號加大寫 16 進位，含 LRC）"))
+        try:
+            return frame, modbus.ascii_body(frame)
+        except modbus.ModbusFrameError as exc:
+            raise ValueError(T("格式錯誤：{e}", e=exc)) from None
+    try:
+        data = bytes(int(t, 16) for t in text.split())
+    except ValueError:
+        data = None
+    if not data:
+        raise ValueError(T("格式要像 11 03 80 00 00 05（16 進位位元組，以空白分開）"))
+    if add_check:
+        return modbus.encode(data, ascii), data
+    if len(data) < 4 or modbus.crc16(data[:-2]) != int.from_bytes(data[-2:], "little"):
+        raise ValueError(T("CRC 錯誤：勾選「加檢查碼」或輸入正確的 CRC"))
+    return data, data[:-2]
+
+
+def plan_uart(body: bytes) -> str:
+    """What the frame is, when this window may send it; ValueError naming why not otherwise."""
+    if len(body) == 6 and body[1] == modbus.READ and body[0] != modbus.BROADCAST:
+        return T("讀取（FC3）站號 {n}", n=body[0])
+    parsed = modbus.parse_multidrive(body)
+    if parsed is not None:
+        lite, rows = parsed
+        table = modbus.UART_LITE if lite else modbus.UART_MULTI_DRIVE
+        stops = {table[n] for n in modbus.UART_STOPS if n in table}
+        if not lite:
+            stops |= {c + modbus.NOECHO for c in stops}
+        if all(cmd in stops for _sid, cmd, _d1, _d2 in rows):
+            return f"{'Multi-Drive Lite' if lite else 'Multi-Drive'} " + T("停止")
+    raise ValueError(
+        T(
+            "只能送讀取（FC3）以及每一列都是停止指令的 Multi-Drive／Lite 幀。其他幀可能寫入或讓馬達運轉，不送出。"
+        )
+    )
+
+
 class MiniMasterWindow(tk.Toplevel):
     """Hidden until opened. The tap runs while the window is shown and 監聽 is on."""
 
@@ -98,19 +147,17 @@ class MiniMasterWindow(tk.Toplevel):
         self._job = None
         outer = ttk.Frame(self, padding=12)
         outer.pack(fill="both", expand=True)
-        ttk.Label(
-            outer,
-            text=T(
-                "cansend 格式，例如 603#4000100000000000。只送不會讓馬達運轉的幀：SDO 讀取、FD、FREE／ISTOP。"
-            )
-            + "\n"
-            + T("視窗開著並勾選「監聽」時才記錄；關閉視窗就停止記錄。"),
-            style="Muted.TLabel",
-            wraplength=theme.em(44),
-            justify="left",
-        ).pack(anchor="w")
+        self.hint = ttk.Label(outer, style="Muted.TLabel", wraplength=theme.em(44), justify="left")
+        self.hint.pack(anchor="w")
         bar = ttk.Frame(outer)
         bar.pack(fill="x", pady=(6, 0))
+        self.uart_bar = ttk.Frame(outer)
+        self.add_check = tk.BooleanVar(value=True)
+        self.as_chars = tk.BooleanVar(value=False)
+        ttk.Checkbutton(self.uart_bar, text=T("加檢查碼"), variable=self.add_check).pack(side="left")
+        ttk.Checkbutton(self.uart_bar, text=T("接收以字元顯示"), variable=self.as_chars).pack(
+            side="left", padx=(12, 0)
+        )
         self.entry = tk.StringVar()
         entry = ttk.Entry(bar, textvariable=self.entry, width=34, font="TkFixedFont")
         entry.pack(side="left")
@@ -119,15 +166,17 @@ class MiniMasterWindow(tk.Toplevel):
             side="left", padx=6
         )
         self.listening = tk.BooleanVar(value=True)
-        ttk.Checkbutton(bar, text=T("監聽"), variable=self.listening, command=self._tap_changed).pack(
-            side="left", padx=(12, 0)
+        self.listen_box = ttk.Checkbutton(
+            bar, text=T("監聽"), variable=self.listening, command=self._tap_changed
         )
+        self.listen_box.pack(side="left", padx=(12, 0))
         ttk.Button(bar, text=T("清除"), command=self.clear).pack(side="right")
         ttk.Button(bar, text=T("存檔…"), command=self.save_dialog).pack(side="right", padx=6)
         self.text = tk.Text(outer, height=24, width=70, state="disabled", font="TkFixedFont")
         self.text.pack(fill="both", expand=True, pady=(8, 0))
         self.status = ttk.Label(outer, text="", style="Muted.TLabel")
         self.status.pack(anchor="w", pady=(4, 0))
+        self._layout()
         self.protocol("WM_DELETE_WINDOW", self._close)
         self.withdraw()
 
@@ -137,10 +186,32 @@ class MiniMasterWindow(tk.Toplevel):
         self.capture.append(item)
         self._new.append(item)
 
+    @property
+    def uart(self) -> bool:
+        controller = self.app.controller
+        return controller is not None and not controller.can_frames
+
+    def _layout(self):
+        """CAN: cansend form and the bus monitor; UART: A_HMI's hex form and its two check boxes."""
+        if self.uart:
+            self.hint.configure(text=T("16 進位位元組，以空白分開，例如 11 03 80 00 00 05。只送讀取與停止。"))
+            self.uart_bar.pack(fill="x", pady=(4, 0), before=self.text)
+            self.listen_box.state(["disabled"])
+        else:
+            self.hint.configure(
+                text=T(
+                    "cansend 格式，例如 603#4000100000000000。只送不會讓馬達運轉的幀：SDO 讀取、FD、FREE／ISTOP。"
+                )
+                + "\n"
+                + T("視窗開著並勾選「監聽」時才記錄；關閉視窗就停止記錄。")
+            )
+            self.uart_bar.pack_forget()
+            self.listen_box.state(["!disabled"])
+
     def _tap_changed(self):
         controller = self.app.controller
         session = controller.session if controller is not None else None
-        on = session is not None and self.listening.get() and self.state() != "withdrawn"
+        on = session is not None and self.listening.get() and self.state() != "withdrawn" and not self.uart
         if self._session is not None and (self._session is not session or not on):
             if self._session.tap == self._on_frame:
                 self._session.tap = None
@@ -206,6 +277,9 @@ class MiniMasterWindow(tk.Toplevel):
         if controller is None:
             messagebox.showwarning(T("未連線"), T("請先連線"), parent=self)
             return
+        if self.uart:
+            self._send_uart(controller)
+            return
         try:
             frame = parse_cansend(self.entry.get())
             stop, what, call = plan(controller, frame)
@@ -225,6 +299,41 @@ class MiniMasterWindow(tk.Toplevel):
 
         self.app.worker.submit(call, done, done)
 
+    def _send_uart(self, controller):
+        transport = controller.transport
+        try:
+            frame, body = parse_uart(self.entry.get(), self.add_check.get(), transport.ascii)
+            what = plan_uart(body)
+        except ValueError as exc:
+            messagebox.showerror("Mini-Master", str(exc), parent=self)
+            return
+
+        def done(result):
+            if isinstance(result, BaseException):
+                messagebox.showerror("Mini-Master", f"{what}\n\n{describe(result)}", parent=self)
+                return
+            stamp = time.strftime("%H:%M:%S")
+            shown = (
+                result.decode("ascii", errors="replace").strip()
+                if self.as_chars.get()
+                else " ".join(f"{b:02d}" for b in result)
+            )
+            self._append(
+                [
+                    f"{stamp}  TX  " + " ".join(f"{b:02d}" for b in frame),
+                    f"{stamp}  RX  {shown or T('無回應')}",
+                ]
+            )
+            self.status.configure(text=what)
+
+        if body[0] == modbus.BROADCAST:  # a stop: now, on this thread, never behind the worker queue
+            try:
+                done(transport.send_raw(frame, listen=0.02))
+            except Exception as exc:
+                done(exc)
+            return
+        self.app.worker.submit(lambda: transport.send_raw(frame), done, done)
+
     # ---------------------------------------------------------------- window
     def show(self):
         self.deiconify()
@@ -237,9 +346,11 @@ class MiniMasterWindow(tk.Toplevel):
         self._tap_changed()
 
     def on_connected(self, motor):
+        self._layout()
         self._tap_changed()
 
     def on_disconnected(self):
+        self._layout()
         self._tap_changed()
 
     def destroy(self):  # language rebuild: the session must not keep calling into a dead window

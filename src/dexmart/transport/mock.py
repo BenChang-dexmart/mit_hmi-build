@@ -26,6 +26,7 @@ every mode (bench: mode 6 only); the CiA 402 state machine runs in any 01-11 mod
 """
 
 import queue
+import struct
 import threading
 import time
 
@@ -613,3 +614,154 @@ def serve(drive: MockDrive, transport, stop: threading.Event) -> None:
         if frame is not None:
             for reply in drive.handle(frame):
                 transport.send(reply)
+
+
+class _Refused(Exception):
+    def __init__(self, code: int):
+        self.code = code
+
+
+class MockSerialPort:
+    """A drive's UART port for ModbusSerialTransport: Modbus RTU or ASCII (FC3/FC6) in front of a MockDrive. Each
+    register goes to the drive as the SDO object modbus.register_of() maps it to, so ranges, aborts and the mode
+    rules are the CAN mock's. com: the COM code at 8000h (83/84 change the string layout, as A_HMI reads it).
+    echo: the adapter echoes every request (TXD/RXD shorted, or no drive when `drive` is None). An SDO abort
+    becomes exception 3 for a value out of range, else 2. ascii: Modbus ASCII; the string regions answer with
+    the characters themselves in place of hex digits, as A_HMI reads them. Multi-Drive broadcasts (slave 0,
+    FC 65h/41h) are recorded in `broadcasts` and not answered (the drive's reply is UNKNOWN). `dtr_pulses`
+    counts DTR set-and-clear. What a real drive answers for all of these is UNKNOWN."""
+
+    def __init__(
+        self,
+        drive: MockDrive | None = None,
+        *,
+        slave: int = 255,
+        com: int = 86,
+        echo: bool = False,
+        ascii: bool = False,
+    ):
+        self.drive, self.slave, self.com, self.echo, self.ascii = drive, slave, com, echo, ascii
+        self.requests: list[bytes] = []
+        self.broadcasts: list[bytes] = []
+        self.dtr_pulses = 0
+        self.closed = False
+        self._out = b""
+        self._dtr = False
+
+    @property
+    def dtr(self) -> bool:
+        return self._dtr
+
+    @dtr.setter
+    def dtr(self, value: bool) -> None:
+        if self._dtr and not value:
+            self.dtr_pulses += 1
+        self._dtr = bool(value)
+
+    def reset_input_buffer(self) -> None:
+        self._out = b""
+
+    def write(self, data: bytes) -> int:
+        request = bytes(data)
+        self.requests.append(request)
+        self._out = (request if self.echo else b"") + self._answer(request)
+        return len(request)
+
+    def read(self, count: int) -> bytes:
+        chunk, self._out = self._out[:count], self._out[count:]
+        return chunk
+
+    def close(self) -> None:
+        self.closed = True
+
+    # Modbus slave
+    def _answer(self, request: bytes) -> bytes:
+        from .. import modbus
+
+        if self.drive is None:
+            return b""
+        if self.ascii:
+            try:
+                body = modbus.ascii_body(request)
+            except modbus.ModbusFrameError:
+                return b""
+        else:
+            if len(request) < 4 or modbus.crc16(request[:-2]) != int.from_bytes(request[-2:], "little"):
+                return b""
+            body = request[:-2]
+        if modbus.parse_multidrive(body) is not None:
+            self.broadcasts.append(body)
+            return b""
+        if len(body) != 6 or body[0] != self.slave:
+            return b""
+        function, address, value = body[1], *struct.unpack(">HH", body[2:6])
+        if self.ascii and function == 3 and address in self._strings():  # characters in place of hex digits
+            text = self._strings()[address][: 4 * value].ljust(4 * value, b"\0")
+            head = bytes([self.slave, 3, 2 * value])
+            check = -sum(head + bytes(modbus.ascii_byte(text, i) for i in range(0, len(text), 2))) & 0xFF
+            return b":" + head.hex().upper().encode() + text + f"{check:02X}".encode() + b"\r\n"
+        try:
+            if function == 3:
+                values = [self._get(a) for a in range(address, address + value)]
+                reply = bytes([self.slave, 3, 2 * value]) + struct.pack(f">{value}H", *values)
+            elif function == 6:
+                self._set(address, value)
+                reply = body
+            else:
+                raise _Refused(1)
+        except _Refused as exc:
+            reply = bytes([self.slave, function | 0x80, exc.code])
+        return modbus.ascii_frame(reply) if self.ascii else reply + struct.pack("<H", modbus.crc16(reply))
+
+    def _strings(self) -> dict[int, bytes]:
+        driver, firmware = (self.drive.strings[i].encode("ascii") for i in (0x1008, 0x100A))
+        if self.com in (83, 84):
+            return {0x6300: driver[:16].ljust(16, b"\0") + firmware[:28].ljust(28, b"\0")}
+        return {0x6300: driver[:28].ljust(28, b"\0"), 0x6200: firmware[:28].ljust(28, b"\0")}
+
+    def _get(self, address: int) -> int:
+        if 0x8000 <= address <= 0x8004:
+            return [self.com, 1, 1, int(self.drive.strings[0x1009] or 0), 100][address - 0x8000]
+        for start, text in self._strings().items():  # RTU: 2 characters per register, high byte first
+            if start <= address < start + len(text) // 2:
+                return int.from_bytes(text[2 * (address - start) : 2 * (address - start) + 2], "big")
+        return self._sdo(self._object(address), None)
+
+    def _set(self, address: int, value: int) -> None:
+        if address >> 8 == 0x0A:  # command: 0A00h + code, value 1
+            if value != 1:
+                raise _Refused(3)
+            self._sdo((0x300A, 0), address & 0xFF)
+            return
+        self._sdo(self._object(address), value)
+
+    @staticmethod
+    def _object(address: int) -> tuple[int, int]:
+        special = {0x1400: (0x3014, 0), 0x1E00: (0x301E, 0), 0x647B: (0x3064, 0x7B)}
+        if address in special:
+            return special[address]
+        if address >> 8 == 0x0A or address >= 0x6200:
+            raise _Refused(2)
+        return 0x3000 + (address >> 8), (address & 0xFF) + 1
+
+    def _sdo(self, obj: tuple[int, int], value: int | None) -> int:
+        from ..sdo import download_request, upload_request
+
+        index, sub = obj
+        request = (
+            upload_request(index, sub)
+            if value is None
+            else download_request(index, sub, struct.pack("<H", value))
+        )
+        replies = [
+            f
+            for f in self.drive.handle(Frame(TX_BASE + self.drive.node, request))
+            if f.can_id == RX_BASE + self.drive.node
+        ]
+        if not replies:
+            raise _Refused(4)
+        reply = bytes(replies[0].data)
+        if reply[0] == 0x80:
+            code = int.from_bytes(reply[4:8], "little")
+            raise _Refused(3 if code in (0x06090030, 0x06090031, 0x06090032) else 2)
+        return int.from_bytes(reply[4:6], "little")

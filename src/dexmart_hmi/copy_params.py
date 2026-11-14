@@ -250,6 +250,9 @@ class CopyDialog(tk.Toplevel):
         except ValueError as exc:
             messagebox.showwarning(T("參數複製"), str(exc), parent=self)
             return
+        for n in chosen:  # 01-11 goes with the copy: never into an axis under MIT, CiA 402 or Multi-Drive
+            if self.app.refuse_while_controlled(T("參數複製"), controller.motors[n]):
+                return
         text = T("把 Node {s} 的 EEP 參數寫入 Node {t}？", s=self.source.node, t=", ".join(map(str, chosen)))
         locked = self.app.locked_ids(self.source.catalog)
         if locked:

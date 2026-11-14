@@ -19,6 +19,25 @@ def sdo_timeout(value) -> float:
     return seconds
 
 
+BAUDS = (115200, 57600, 38400, 19200, 9600)
+
+
+def baud(value) -> int:
+    """UART baud rate: any whole number 1200..4000000 (A_HMI takes free text; 115200 is its default)."""
+    rate = int(str(value).strip())
+    if not 1200 <= rate <= 4_000_000:
+        raise ValueError(f"baud rate {value} outside 1200..4000000")
+    return rate
+
+
+def slave(value) -> int:
+    """Modbus slave id 1..255 (A_HMI: 255 with RS485, 17 without)."""
+    sid = int(str(value).strip())
+    if not 1 <= sid <= 255:
+        raise ValueError(f"slave id {value} outside 1..255")
+    return sid
+
+
 def bitrate(value) -> int:
     """One of BITRATES. ValueError otherwise."""
     rate = int(value)

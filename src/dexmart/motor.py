@@ -52,8 +52,8 @@ PARAMETER_RESET, IO_FUNCTION_RESET, CLEAR_WARNING_HISTORY = 0x0020, 0x0021, 0x00
 # sub 00h and 7Ch answer 06020000 (no such object).
 ACCESS_LEVEL_INDEX, ACCESS_LEVEL_SUB = 0x3064, 0x7B
 NET_IO_X, NET_IO_Y = 0x3014, 0x301E  # VAR objects, sub 00h
-# controlword, targets, offsets (§17)
-_CIA402_COMMANDS = frozenset({0x6040, 0x60FF, 0x6071, 0x607A, 0x60B0, 0x60B1, 0x60B2})
+# controlword, mode, targets, offsets (§17)
+_CIA402_COMMANDS = frozenset({0x6040, 0x6060, 0x60FF, 0x6071, 0x607A, 0x60B0, 0x60B1, 0x60B2})
 _UNSET = object()
 
 
@@ -268,6 +268,12 @@ class Motor:
                 self.model.peak_torque_nm,
             )
 
+    def _require_can(self, what: str) -> None:
+        """MIT, CiA 402 and Multi-Drive RPDOs are CAN frames: refused in prepare() on a link without them
+        (Controller.uart), not later at the first frame."""
+        if not getattr(self._session.transport, "can_frames", True):
+            raise SafetyError(f"node {self.node}: {what} needs a CAN link; this link carries no CAN frame")
+
     @property
     def verified(self) -> bool:
         """Device name (when the model lists any) and firmware string are both on the model's lists. This only
@@ -413,14 +419,16 @@ class Motor:
         if target == "eep" and not confirm:
             raise SafetyError("EEPROM write needs confirm=True")
         index, sub = ParamId.parse(pid).address(target)
-        if raw and (index, sub) in _JOINT_GAIN_OBJECTS and self._cia402 is not None and self._cia402.enabled:
-            # Basic Joint Control gains act at once: Ks >= 300 oscillated on the PJI106 (bench 2026-11-12), and
-            # Kp pulls the shaft back to the 607Ah recorded at enable. enable_operation() checks them only once.
-            raise SafetyError(f"{pid} (Basic Joint Control gain) is not written while CiA 402 is enabled")
         mask = self._catalog[pid].writable_mask
         # 09-17 selects the dynamic page: never between read_dynamic()'s select and read
         page_lock = self._dynamic_lock if pid == "09-17" else contextlib.nullcontext()
         with page_lock, self._op_lock:
+            joint_gain = raw and (index, sub) in _JOINT_GAIN_OBJECTS
+            if joint_gain and self._cia402 is not None and self._cia402.enabled:
+                # Basic Joint Control gains act at once: Ks >= 300 oscillated on the PJI106 (bench 2026-11-12),
+                # and Kp pulls the shaft back to the 607Ah recorded at enable. Under _op_lock, as the check in
+                # enable_operation(): a write waiting for the lock cannot land between that check and enable.
+                raise SafetyError(f"{pid} (Basic Joint Control gain) is not written while CiA 402 is enabled")
             return self._write_locked(pid, mask, index, sub, raw, target, invalidate)
 
     def _check_writable(self) -> None:
@@ -988,8 +996,10 @@ class Motor:
         """Pack with the mapping read or written in this session and send once. Operator-only on hardware.
         close() sends MIT FD to motors that sent RPDOs; whether FD stops RPDO-commanded motion is UNKNOWN,
         so Multi-Drive and CiA 402 objects register their own stop for close(). A mapping with a CiA 402
-        controlword or target (6040h, 60FFh, 6071h, 607Ah) needs cia402().prepare() first and makes close()
-        send disable voltage. The SDK does not range-check those values (no velocity or torque cap here)."""
+        controlword, mode or target (6040h, 6060h, 60FFh, 6071h, 607Ah) needs cia402().prepare() first, is
+        refused after a stop and makes close() send disable voltage. The SDK does not range-check those
+        values (no velocity or torque cap here), and a mapped 6060h can change the mode while operation is
+        enabled (set_mode() refuses that; what the drive then does is UNKNOWN)."""
         self._send_rpdo(n, values, confirm=confirm, signed=signed)
 
     def _send_rpdo(self, n, values, *, confirm, signed, expect_mapping=None, multidrive=False) -> None:
@@ -1159,6 +1169,7 @@ class Motor:
             return self._prepare_locked()
 
     def _prepare_locked(self) -> mit.MitLimits:
+        self._require_can("MIT")
         self._require_control()
         generation = self._mode_generation()
         self._require_mode_applied()

@@ -1,16 +1,24 @@
-"""python -m dexmart_hmi [--backend socketcan|gs_usb|mock] [--channel can0] [--node 6 | --nodes 1-4,6] [--model PJI106]
+"""python -m dexmart_hmi [--backend socketcan|gs_usb|uart|mock|mock-uart] [--channel can0 | COM3 | /dev/ttyUSB0]
+[--node 6 | --nodes 1-4,6] [--baud 115200] [--protocol rtu|ascii] [--slave 255 | --rs232] [--model PJI106]
 
 Options given here win over the settings saved by the last session; the others come from that file."""
 
 import argparse
 import sys
 
-from .theme import BITRATES, bitrate, sdo_timeout
+from .theme import BITRATES, baud, bitrate, sdo_timeout, slave
 
 # Saved connection values are used only when they have the right type and a sane range (a hand-edited
 # settings.json must not crash the start-up, nor block the worker for 1e9 s on the first SDO).
 _TYPES = {"backend": str, "channel": str, "bitrate": int, "nodes": str, "current": int}
-BACKENDS = ("socketcan", "gs_usb", "mock")
+BACKENDS = ("socketcan", "gs_usb", "uart", "mock", "mock-uart")
+_UART_CHOICES = {
+    "protocol": ("rtu", "ascii"),
+    "bytesize": (8, 7),
+    "parity": ("N", "E", "O"),
+    "stopbits": (1, 2),
+    "rs485": (True, False),
+}
 
 
 def merge_settings(defaults: dict, saved: dict, args: dict) -> dict:
@@ -31,6 +39,15 @@ def merge_settings(defaults: dict, saved: dict, args: dict) -> dict:
         elif key == "bitrate":
             if value in BITRATES and not isinstance(value, bool):
                 settings[key] = value
+        elif key in ("baud", "slave"):
+            if isinstance(value, int) and not isinstance(value, bool):
+                try:
+                    settings[key] = (baud if key == "baud" else slave)(value)
+                except ValueError:
+                    pass
+        elif key in _UART_CHOICES:
+            if value in _UART_CHOICES[key] and type(value) is type(_UART_CHOICES[key][0]):
+                settings[key] = value
         elif (
             key in _TYPES
             and (value is None if key == "current" else False)
@@ -50,6 +67,9 @@ def main(argv=None) -> int:
         "channel": "0" if default_backend == "gs_usb" else "can0",
         "bitrate": 1_000_000,
         "nodes": "6",
+        **{k: v[0] for k, v in _UART_CHOICES.items()},
+        "baud": 115200,
+        "slave": 255,
         "current": None,
         "model": "Auto",
         "sdo_timeout": 1.0,
@@ -59,6 +79,12 @@ def main(argv=None) -> int:
     ap.add_argument("--channel")
     ap.add_argument("--bitrate", type=bitrate, help="gs_usb only; SocketCAN keeps its own")
     ap.add_argument("--node", "--nodes", dest="nodes", help="node ids, e.g. 6 or 1-4,6")
+    ap.add_argument("--baud", type=baud, help="UART only; default 115200")
+    ap.add_argument("--slave", type=slave, help="UART only: Modbus slave id 1..255; default 255")
+    ap.add_argument("--protocol", choices=_UART_CHOICES["protocol"], help="UART only; default rtu")
+    ap.add_argument(
+        "--rs232", dest="rs485", action="store_const", const=False, help="UART: slave id 17 (A_HMI)"
+    )
     ap.add_argument("--model", help="for a drive whose device name no model lists; default Auto")
     ap.add_argument("--sdo-timeout", type=sdo_timeout, dest="sdo_timeout", help="seconds, 0.05..10")
     ap.add_argument("--lang", choices=["zh_TW", "zh_CN", "en"])

@@ -99,6 +99,25 @@ def _mock_drives(nodes: list[int]):
 
 def _open_controller(s: dict, nodes: list[int], sdo_timeout: float) -> Controller:
     channel = detect.normalize_channel(s["backend"], str(s["channel"]))
+    if s["backend"] in UART_BACKENDS:
+        serial_port = None
+        if s["backend"] == "mock-uart":
+            from dexmart.transport.mock import MockSerialPort
+
+            serial_port = MockSerialPort(
+                _mock_drives(nodes[:1] or [6])[0], slave=uart_slave(s), ascii=s["protocol"] == "ascii"
+            )
+        return Controller.uart(
+            channel,
+            int(s["baud"]),
+            slave=uart_slave(s),
+            protocol=s["protocol"],
+            bytesize=int(s["bytesize"]),
+            parity=s["parity"],
+            stopbits=int(s["stopbits"]),
+            serial_port=serial_port,
+            sdo_timeout=sdo_timeout,
+        )
     if s["backend"] == "socketcan":
         return Controller.socketcan(channel, sdo_timeout=sdo_timeout)
     if s["backend"] == "mock":
@@ -137,6 +156,13 @@ def channel_choices(backend: str, current: str, bitrate: int = 1_000_000) -> tup
             return values, current, note + (f"\n{why}" if why else "")
         if backend == "socketcan":
             return values, current, T("找不到 CAN 介面（/sys/class/net）。")
+        if backend == "uart":
+            why = detect.last_error()
+            return (
+                values,
+                current,
+                T("找不到序列埠：確認 USB 轉 RS-485 已插上。") + (f"\n{why}" if why else ""),
+            )
         return values, current, ""
     if not pick.up:
         hint = (
@@ -188,12 +214,30 @@ def _no_node_reason(s: dict, rows) -> str:
 
 
 def user_backends() -> list[str]:
-    """Interfaces offered in 連線設定: what works on this OS. mock stays a command-line option (--backend mock)
-    for tests and demos; socketcan is Linux only, gs_usb is offered on Windows (on Linux it detaches can0)."""
-    return ["gs_usb" if sys.platform == "win32" else "socketcan"]
+    """Interfaces offered in 連線設定: what works on this OS. mock and mock-uart stay command-line options for
+    tests and demos; socketcan is Linux only, gs_usb is offered on Windows (on Linux it detaches can0)."""
+    return ["gs_usb" if sys.platform == "win32" else "socketcan", "uart"]
 
 
-BACKEND_LABELS = {"socketcan": "gs_usb（SocketCAN）"}  # on Linux the gs_usb adapter is used through can0
+UART_BACKENDS = ("uart", "mock-uart")
+# A_HMI's UART settings and their defaults (its shipped Init.txt: 115200, 8N1, RTU, RS485 on, SlaveID 255)
+UART_DEFAULTS = {
+    "baud": 115200,
+    "protocol": "rtu",
+    "bytesize": 8,
+    "parity": "N",
+    "stopbits": 1,
+    "rs485": True,
+    "slave": 255,
+}
+RS232_SLAVE = 17  # A_HMI DRIVER_ID_RS232: the id used when RS485 is not checked
+
+
+def uart_slave(s: dict) -> int:
+    return int(s["slave"]) if s.get("rs485", True) else RS232_SLAVE
+
+
+BACKEND_LABELS = {"socketcan": "gs_usb（SocketCAN）", "uart": "UART（RS-485）"}  # gs_usb on Linux: can0
 
 
 def backend_label(backend: str) -> str:
@@ -235,7 +279,8 @@ class ConnectDialog(tk.Toplevel):
         self.resizable(False, False)
         self.configure(background=theme.BG)
         self.result = None
-        self.vars = {k: tk.StringVar(value=str(v)) for k, v in settings.items()}
+        self.vars = {k: tk.StringVar(value=str(v)) for k, v in settings.items() if k != "rs485"}
+        self.rs485 = tk.BooleanVar(value=bool(settings.get("rs485", True)))
         outer = ttk.Frame(self, padding=12)
         outer.pack(fill="both", expand=True)
         port = ttk.LabelFrame(outer, text=T("連接埠"), padding=10)
@@ -259,30 +304,51 @@ class ConnectDialog(tk.Toplevel):
                     width=14,
                     state="readonly",
                 ),
+                False,
             ),
-            (comm, T("通訊協議"), ttk.Label(comm, text="CANopen + MIT")),
-            (comm, "Node IDs", ttk.Entry(comm, textvariable=self.vars["nodes"], width=16)),
+            (
+                port,
+                T("鮑率 (bit/s)"),
+                ttk.Combobox(
+                    port, values=[str(b) for b in theme.BAUDS], textvariable=self.vars["baud"], width=14
+                ),
+                True,
+            ),
+            (port, T("資料位元"), self._choice(port, "bytesize", ("8", "7")), True),
+            (port, T("同位檢查"), self._choice(port, "parity", ("N", "E", "O")), True),
+            (port, T("停止位元"), self._choice(port, "stopbits", ("1", "2")), True),
+            (comm, T("通訊協議"), ttk.Label(comm, text="CANopen + MIT"), False),
+            (comm, T("通訊協議"), self._protocol_box(comm), True),
+            (comm, "Node IDs", ttk.Entry(comm, textvariable=self.vars["nodes"], width=16), False),
+            (comm, "RS485", ttk.Checkbutton(comm, variable=self.rs485, command=self._rs485_changed), True),
+            (comm, T("站號 (Slave ID)"), ttk.Entry(comm, textvariable=self.vars["slave"], width=16), True),
         ]
         counts: dict = {}
-        for frame, label, widget in rows:
+        self.rows = []  # (label, widget, None = always / True = UART only / False = CAN only)
+        for frame, label, widget, *only in rows:
             r = counts.get(frame, 0)
             counts[frame] = r + 1
-            ttk.Label(frame, text=label, width=14).grid(row=r, column=0, sticky="w", pady=3)
+            text = ttk.Label(frame, text=label, width=14)
+            text.grid(row=r, column=0, sticky="w", pady=3)
             widget.grid(row=r, column=1, sticky="w", pady=3)
+            self.rows.append((text, widget, only[0] if only else None))
+        self.slave_entry = rows[-1][2]
+        self.protocol_box = rows[8][2]
         self.note = ttk.Label(port, style="Muted.TLabel", wraplength=theme.em(25), justify="left")
         self.note.grid(row=counts[port], column=0, columnspan=2, sticky="w", pady=(4, 0))
-        self._refresh_channels()
-        self.vars["backend"].trace_add("write", lambda *_: self._refresh_channels())
-        scan = ttk.Button(comm, text=T("偵測通道與 Node"), command=self._scan)
+        self.scan = scan = ttk.Button(comm, text=T("偵測通道與 Node"), command=self._scan)
         scan.grid(row=counts[comm], column=1, sticky="w", pady=(4, 0))
         if master.controller is not None or master._connecting:  # gs_usb opens once
             scan.state(["disabled"])
-        ttk.Label(
+        self.nodes_hint = ttk.Label(
             comm,
             text=T("例：6 或 1-4,6；MIT 只能用 1～15"),
             style="Muted.TLabel",
             justify="left",
-        ).grid(row=counts[comm] + 1, column=0, columnspan=2, sticky="w", pady=(4, 0))
+        )
+        self.nodes_hint.grid(row=counts[comm] + 1, column=0, columnspan=2, sticky="w", pady=(4, 0))
+        self._refresh_channels()
+        self.vars["backend"].trace_add("write", lambda *_: self._refresh_channels())
         bar = ttk.Frame(outer)
         bar.pack(fill="x", pady=(12, 0))
         ttk.Button(bar, text=T("取消"), command=self.destroy).pack(side="right")
@@ -304,12 +370,38 @@ class ConnectDialog(tk.Toplevel):
         box.bind("<<ComboboxSelected>>", lambda _e: self.vars["backend"].set(names[box.current()]))
         return box
 
+    def _choice(self, parent, key: str, values) -> ttk.Combobox:
+        return ttk.Combobox(parent, values=values, textvariable=self.vars[key], width=6, state="readonly")
+
+    def _protocol_box(self, parent) -> ttk.Combobox:
+        """Shows Modbus RTU / Modbus ASCII (A_HMI's names); vars["protocol"] keeps rtu / ascii."""
+        names = {"rtu": "Modbus RTU", "ascii": "Modbus ASCII"}
+        shown = tk.StringVar(value=names.get(self.vars["protocol"].get(), "Modbus RTU"))
+        self._protocol_shown = shown  # keep a reference
+        box = ttk.Combobox(
+            parent, values=list(names.values()), textvariable=shown, width=14, state="readonly"
+        )
+        box.bind("<<ComboboxSelected>>", lambda _e: self.vars["protocol"].set(list(names)[box.current()]))
+        return box
+
+    def _rs485_changed(self):
+        """A_HMI: without RS485 the id is fixed at 17 and the SlaveID box does not count."""
+        self.slave_entry.state(["!disabled"] if self.rs485.get() else ["disabled"])
+
     def _channel_box(self, parent):
         self.channel_box = ttk.Combobox(parent, textvariable=self.vars["channel"], width=30)
         return self.channel_box
 
     def _refresh_channels(self):
-        """Offer what is plugged in (SocketCAN interfaces / gs_usb adapters) and pick one; typing still works."""
+        """Offer what is plugged in (SocketCAN interfaces / gs_usb adapters / serial ports) and pick one; typing
+        still works. A UART link shows baud rate and slave id in place of bitrate, node ids and the scan."""
+        uart = self.vars["backend"].get() in UART_BACKENDS
+        for text, widget, only in self.rows:
+            for w in (text, widget):
+                w.grid() if only is None or only == uart else w.grid_remove()
+        for w in (self.scan, self.nodes_hint):
+            w.grid_remove() if uart else w.grid()
+        self._rs485_changed()
         values, selected, note = channel_choices(
             self.vars["backend"].get(), self.vars["channel"].get(), int(self.vars["bitrate"].get())
         )
@@ -324,6 +416,13 @@ class ConnectDialog(tk.Toplevel):
                 "channel": channel_from_text(self.vars["backend"].get(), self.vars["channel"].get()),
                 "bitrate": theme.bitrate(self.vars["bitrate"].get()),
                 "nodes": ",".join(map(str, parse_nodes(self.vars["nodes"].get()))),
+                "baud": theme.baud(self.vars["baud"].get()),
+                "protocol": self.vars["protocol"].get(),
+                "bytesize": int(self.vars["bytesize"].get()),
+                "parity": self.vars["parity"].get(),
+                "stopbits": int(self.vars["stopbits"].get()),
+                "rs485": bool(self.rs485.get()),
+                "slave": theme.slave(self.vars["slave"].get()),
                 "sdo_timeout": theme.sdo_timeout(self.vars["sdo_timeout"].get()),
             }
         except ValueError as exc:
@@ -617,7 +716,10 @@ class TimingDialog(tk.Toplevel):
 class App(tk.Tk):
     def __init__(self, settings: dict, auto_connect: bool = False):
         super().__init__()
-        self.settings = dict(settings)  # __main__ merged the saved connection under the command line
+        self.settings = {
+            **UART_DEFAULTS,
+            **settings,
+        }  # __main__ merged the saved connection and the command line
         set_lang(theme.load_settings().get("lang", "zh_TW"))
         self.access_level = 0  # A_HMI 存取等級, 0 or 3: never saved, every start is level 0
         self.title("Dexmart HMI")
@@ -950,6 +1052,12 @@ class App(tk.Tk):
             )
             self.lang_var.set(lang())
             return
+        if self.netio.page.motion_on():  # the new window would not know the input is on (as select_axis)
+            messagebox.showwarning(
+                T("語言"), T("Net IO 仍開著會讓馬達運轉的輸入：請先在 Net IO 視窗按「全部取消」再切換語言。")
+            )
+            self.lang_var.set(lang())
+            return
         set_lang(code)
         for motor in (self.controller.motors if self.controller else {}).values():
             motor.reload_driver_texts()
@@ -1106,7 +1214,8 @@ class App(tk.Tk):
             self.settings.update(dialog.result)
             self.save()
 
-    def connect(self):
+    def connect(self, *, quiet: bool = False):
+        """quiet: a failure goes to the status bar, not a box (the start-up connect)."""
         if self.controller is not None or self._connecting:
             return
         self._connecting = True
@@ -1124,6 +1233,10 @@ class App(tk.Tk):
             fallback = unknown_model() if s.get("model", AUTO) == AUTO else get_model(s["model"])
             controller = _open_controller(s, nodes, s["sdo_timeout"])
             try:
+                if not controller.can_frames:  # one drive per UART link: its node is its 09-19
+                    nodes = [controller.transport.read_node()]
+                    if not 1 <= nodes[0] <= 127:
+                        raise ValueError(f"09-19 (node id) is {nodes[0]}, not 1..127")
                 online, sources = [], {}
                 for n in nodes:
                     motor = controller.add_motor(n, fallback)  # offline nodes are kept, the overview retries
@@ -1163,7 +1276,10 @@ class App(tk.Tk):
                 self._set_status(READY, None)
                 if not isinstance(result, JobCancelled):
                     log.info("connect", error=f"{type(result).__name__}: {result}")
-                    messagebox.showerror(T("連線"), describe(result))
+                    if quiet:
+                        self.note(T("自動連線失敗：{e}", e=brief(result)), theme.DANGER)
+                    else:
+                        messagebox.showerror(T("連線"), describe(result))
                 return
             log.info("connect", backend=s["backend"], channel=s["channel"], online=list(result[1]))
             self.controller, online, current, self.model_source = result
@@ -1185,6 +1301,15 @@ class App(tk.Tk):
         to the first one with nodes, so plugging in the adapter and opening the HMI is enough. Nothing found:
         the status bar says why; no dialog."""
         if self.controller is not None or self._connecting:
+            return
+        if self.settings["backend"] in UART_BACKENDS:  # no scan: one drive per port, at the slave id given
+            ports = [c.channel for c in detect.channels(self.settings["backend"])]
+            if self.settings["channel"] not in ports:  # e.g. "can0" left from a CAN connection
+                if len(ports) != 1:
+                    self.note(T("自動連線失敗：{e}", e=T("請在連線設定選擇序列埠")), theme.DANGER)
+                    return
+                self.settings["channel"] = ports[0]
+            self.connect(quiet=True)
             return
         self._connecting = True
         self._update_buttons()
@@ -1310,11 +1435,20 @@ class App(tk.Tk):
         self.run(controller.close, lambda _r: self._set_status(READY, None), T("中斷連線"), keep=True)
 
     # ------------------------------------------------------------------ menu / toolbar actions
+    def can_only(self, title: str) -> bool:
+        """True, with a box, on a UART link: this function needs CAN frames."""
+        if self.controller is None or self.controller.can_frames:
+            return False
+        messagebox.showwarning(title, T("{w} 需要 CAN 連線，UART 連線不能使用。", w=title))
+        return True
+
     def open_mit(self):
-        self.mit.show()
+        if not self.can_only(T("MIT 控制")):
+            self.mit.show()
 
     def open_cia402(self):
-        self.cia402.show()
+        if not self.can_only(T("CiA 402 控制")):
+            self.cia402.show()
 
     def open_netio(self):
         self.netio.show()
@@ -1459,6 +1593,7 @@ class App(tk.Tk):
         m = self.require_motor()
         if m is None:
             return
+        can_frames = self.controller.can_frames  # here: self.controller is None once a disconnect starts
 
         def read():
             from dexmart.driverlist import EXTERNAL_DIR, scan_files
@@ -1500,8 +1635,14 @@ class App(tk.Tk):
                     ),
                     T("可控制（MIT 等）：{v}", v=T("是") if m.control_allowed else T("否")),
                     *extra,
-                    f"Error register (1001h): {m.read_error_register():#04x}",
-                    f"Heartbeat (1017h): {m.read_heartbeat_time()} ms",
+                    *(  # a UART link has neither object
+                        [
+                            f"Error register (1001h): {m.read_error_register():#04x}",
+                            f"Heartbeat (1017h): {m.read_heartbeat_time()} ms",
+                        ]
+                        if can_frames
+                        else []
+                    ),
                 ]
             )
 
@@ -1533,11 +1674,19 @@ class App(tk.Tk):
             )
 
     def reset_node(self):
+        """CAN: NMT Reset Node. UART: A_HMI's 重置驅動器, a DTR pulse (what it resets depends on the adapter's
+        wiring); A_HMI asks nothing, here the same confirm as on CAN."""
         m = self.require_motor()
-        if m and self.confirm(
+        if m is None:
+            return
+        controller = self.controller
+        if not controller.can_frames:
+            if self.confirm("Reset Drive", T("送出重置訊號（DTR）：驅動器可能重新開機並放掉出力。繼續？")):
+                self.run(controller.transport.pulse_dtr, None, "Reset Drive")
+            return
+        if self.confirm(
             "Reset Drive", T("NMT Reset Node：驅動器重新開機並放掉出力，RAM 回到 EEP 的值。繼續？")
         ):
-            controller = self.controller
             self.mit.stop_stream()
             self.run(lambda: controller.nmt_reset_node(m.node, confirm=True), None, "Reset Drive")
 
@@ -1571,6 +1720,11 @@ class App(tk.Tk):
             messagebox.showerror(
                 T("緊急停止"), T("停止命令沒有送出，請立即切斷馬達電源！\n（FD 送出失敗：{e}）", e=detail)
             )
+        if controller is not None and not controller.can_frames:
+            for window in (self.md_window, self.md_lite_window):  # FREE to the SubIDs they drove
+                window.page.close_stop()
+            self.note(T("UART 連線沒有停止命令：Net IO 請按「全部取消」，必要時切斷電源。"), theme.DANGER)
+            return
         self.note(T("已送出停止（FD）"), theme.DANGER)
 
     @staticmethod

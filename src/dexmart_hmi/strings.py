@@ -2,6 +2,60 @@
 every T("...") in the HMI has a row here."""
 
 TABLE: dict[str, tuple[str, str]] = {
+    "停止沒有送出：{e}": ("停止没有发送：{e}", "Stop not sent: {e}"),
+    "請立即切斷馬達電源！": ("请立即切断电机电源！", "Cut motor power now!"),
+    "格式要像 :11038000000567（ASCII：冒號加大寫 16 進位，含 LRC）": (
+        "格式要像 :11038000000567（ASCII：冒号加大写 16 进制，含 LRC）",
+        "Type it like :11038000000567 (ASCII: a colon and uppercase hex, LRC included)",
+    ),
+    "格式錯誤：{e}": ("格式错误：{e}", "Bad format: {e}"),
+    "格式要像 11 03 80 00 00 05（16 進位位元組，以空白分開）": (
+        "格式要像 11 03 80 00 00 05（16 进制字节，以空格分开）",
+        "Type it like 11 03 80 00 00 05 (hex bytes separated by spaces)",
+    ),
+    "CRC 錯誤：勾選「加檢查碼」或輸入正確的 CRC": (
+        "CRC 错误：勾选「加校验码」或输入正确的 CRC",
+        "Bad CRC: tick Add check code or type the right CRC",
+    ),
+    "讀取（FC3）站號 {n}": ("读取（FC3）站号 {n}", "Read (FC3) slave {n}"),
+    "停止": ("停止", "stop"),
+    "只能送讀取（FC3）以及每一列都是停止指令的 Multi-Drive／Lite 幀。其他幀可能寫入或讓馬達運轉，不送出。": (
+        "只能发送读取（FC3）以及每一列都是停止指令的 Multi-Drive／Lite 帧。其他帧可能写入或让电机运转，不发送。",
+        "Only a read (FC3) and a Multi-Drive / Lite frame whose every row is a stop are sent. Other frames may write or run a motor; not sent.",
+    ),
+    "加檢查碼": ("加校验码", "Add check code"),
+    "接收以字元顯示": ("接收以字符显示", "Show received as text"),
+    "16 進位位元組，以空白分開，例如 11 03 80 00 00 05。只送讀取與停止。": (
+        "16 进制字节，以空格分开，例如 11 03 80 00 00 05。只发送读取与停止。",
+        "Hex bytes separated by spaces, e.g. 11 03 80 00 00 05. Only reads and stops are sent.",
+    ),
+    "無回應": ("无响应", "No reply"),
+    "ISTOP 沒有送出：{e}": ("ISTOP 没有发送：{e}", "ISTOP not sent: {e}"),
+    "JGF（CW 運轉）": ("JGF（CW 运转）", "JGF (run CW)"),
+    "JGR（CCW 運轉）": ("JGR（CCW 运转）", "JGR (run CCW)"),
+    "JGS（轉換速度）": ("JGS（转换速度）", "JGS (change speed)"),
+    "JG0（減速停止）": ("JG0（减速停止）", "JG0 (decelerate to stop)"),
+    "資料位元": ("数据位", "Data bits"),
+    "同位檢查": ("校验位", "Parity"),
+    "停止位元": ("停止位", "Stop bits"),
+    "送出重置訊號（DTR）：驅動器可能重新開機並放掉出力。繼續？": (
+        "发送复位信号（DTR）：驱动器可能重新启动并放掉出力。继续？",
+        "Send the reset signal (DTR): the drive may restart and drop its torque. Continue?",
+    ),
+    "鮑率 (bit/s)": ("波特率 (bit/s)", "Baud rate (bit/s)"),
+    "站號 (Slave ID)": ("站号 (Slave ID)", "Slave ID"),
+    "找不到序列埠：確認 USB 轉 RS-485 已插上。": (
+        "找不到串口：确认 USB 转 RS-485 已插上。",
+        "No serial port found: check that the USB to RS-485 adapter is plugged in.",
+    ),
+    "{w} 需要 CAN 連線，UART 連線不能使用。": (
+        "{w} 需要 CAN 连接，UART 连接不能使用。",
+        "{w} needs a CAN link; it is not available on a UART link.",
+    ),
+    "UART 連線沒有停止命令：Net IO 請按「全部取消」，必要時切斷電源。": (
+        "UART 连接没有停止命令：Net IO 请按「全部取消」，必要时切断电源。",
+        "A UART link has no stop command: for Net IO press Clear all; cut power if needed.",
+    ),
     "送出{name} = {v}{u}？\n會一直維持，直到按「歸零」或任一紅色停止鍵。\n請確認軸周圍淨空。": (
         "发送{name} = {v}{u}？\n会一直保持，直到按「归零」或任一红色停止键。\n请确认轴周围净空。",
         "Send {name} = {v}{u}?\nIt stays until Zero or any red stop button.\nMake sure the axis is clear.",
@@ -188,6 +242,11 @@ TABLE: dict[str, tuple[str, str]] = {
     "自動偵測轉接器與 Node…": ("自动侦测转接器与 Node…", "Detecting adapter and nodes…"),
     "自動連線失敗：{e}": ("自动连接失败：{e}", "Auto connect failed: {e}"),
     "自動連線已取消。": ("自动连接已取消。", "Auto connect cancelled."),
+    "Net IO 仍開著會讓馬達運轉的輸入：請先在 Net IO 視窗按「全部取消」再切換語言。": (
+        "Net IO 仍开着会让马达运转的输入：请先在 Net IO 窗口按「全部取消」再切换语言。",
+        "A Net IO input that runs the motor is still on: press 全部取消 in the Net IO window before changing the language.",
+    ),
+    "請在連線設定選擇序列埠": ("请在连接设置选择串口", "pick the serial port in the connection settings"),
     "找不到轉接器。": ("找不到转接器。", "No adapter found."),
     "轉接器正常，但沒有 node 回應：檢查馬達電源、CAN 線、終端電阻與通道（README「連不上時」），再到 ⚙ 按「偵測通道與 Node」。": (
         "转接器正常，但没有 node 响应：检查电机电源、CAN 线、终端电阻与通道（README「连不上时」），再到 ⚙ 按「侦测通道与 Node」。",

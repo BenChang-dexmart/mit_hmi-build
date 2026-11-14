@@ -1,6 +1,7 @@
 """Pages laid out like A_HMI V3.00: 參數 (§3), 監視資料 (§4), 診斷 (§5), plus the MIT and Net IO tool windows."""
 
 import csv
+import math
 import os
 import re
 import sys
@@ -487,7 +488,16 @@ class ParamsPage(Page):
             return {t: m.read_all(t).values for t in ("default", "max", "min")}
 
         def done(values):
-            if isinstance(values, BaseException) or self.motor is not m:
+            if self.motor is not m:
+                return
+            if isinstance(
+                values, JobCancelled
+            ):  # dropped by an emergency stop: the columns must not stay empty
+                self.after(
+                    1000, lambda: self.motor is m and self.app.worker.submit(read_constants, done, done)
+                )
+                return
+            if isinstance(values, BaseException):
                 return
             self.values.update(values)
             self._update_cells(("default", "max", "min"))
@@ -595,7 +605,8 @@ class ParamsPage(Page):
             self.read_all()
         try:
             interval = max(1.0, float(self.interval.get()))
-        except (tk.TclError, ValueError):
+            interval = interval if math.isfinite(interval) else 2.0  # "inf" and "nan" are floats too
+        except (tk.TclError, ValueError, OverflowError):
             interval = 2.0
         self._job = self.after(int(interval * 1000), self._tick)
 
@@ -787,7 +798,9 @@ class FileWindow(tk.Toplevel):
             return
         self.app.run(
             lambda: m.write_raw(pid, raw, "eep", confirm=True),
-            lambda _r: self.status.configure(text=T("{pid} 已寫入 {v}", pid=pid, v=raw)),
+            lambda _r: (
+                self.winfo_exists() and self.status.configure(text=T("{pid} 已寫入 {v}", pid=pid, v=raw))
+            ),
             T("寫入 {pid}", pid=pid),
         )
 
@@ -801,6 +814,8 @@ class FileWindow(tk.Toplevel):
             return {t: m.read_all(t) for t in ("eep", "ram") if t in self.columns}
 
         def done(drive):
+            if not self.winfo_exists():  # the window was closed while the read ran
+                return
             diff = set()
             for target, snap in drive.items():
                 diff |= {pid for pid, _a, _b in snap.diff(self.columns[target]) if 1 <= int(pid[:2]) <= 9}
@@ -1129,7 +1144,7 @@ class MonitorPage(Page):
             self.refresh()
         try:
             interval = max(100, int(self.interval.get()))
-        except (tk.TclError, ValueError):
+        except (tk.TclError, ValueError, OverflowError):
             interval = 500
         self._job = self.after(interval * (1 + self._backoff * 3), self._tick)
 
@@ -1141,11 +1156,13 @@ class MonitorPage(Page):
         }.get(kind, (T("清除歷史紀錄"), T("清除 Alarm、COM_Error 與 1003h 錯誤歷史？無法復原。")))
         m = self.app.require_motor()
         if m and self.app.confirm(title, text):
+            can_frames = self.app.controller.can_frames
 
             def clear():
                 if kind != "com":
                     m.clear_alarm_history(confirm=True)
-                    m.clear_error_history(confirm=True)
+                    if can_frames:  # 1003h is a CANopen object; a UART link has no such register
+                        m.clear_error_history(confirm=True)
                 if kind != "alarm":
                     m.clear_com_error_history(confirm=True)
 
@@ -2677,7 +2694,10 @@ class OverviewWindow(tk.Toplevel):
             # a real SDO read: identity is cached after the first success (bench 2026-10-07: a dead node
             # looked online again); identity itself was read at connect or by an earlier retry
             def job():
-                motor.read_error_register()
+                try:
+                    motor.read_error_register()
+                except SdoAbortError:
+                    pass  # the node answered (a UART link refuses 1001h after a real read of its 8000h)
                 source = pick_model(motor, motor.identity)  # as at connect: model from 1008h, file loaded
                 motor.driver
                 return source
@@ -2771,8 +2791,12 @@ class ToolWindow(tk.Toplevel):
     def _close(self):
         self.withdraw()
 
+    can_only = False  # needs CAN frames: hidden on a UART link
+
     def on_connected(self, motor):
         self.title(f"{self._title}　Node {motor.node}　{motor.model.name}")  # which axis this window drives
+        if self.can_only and not self.master.controller.can_frames:
+            self._close()  # not only hidden: a page left visible keeps polling objects a UART link lacks
         self.page.on_connected(motor)
 
     def on_disconnected(self):
@@ -2781,6 +2805,8 @@ class ToolWindow(tk.Toplevel):
 
 
 class MitWindow(ToolWindow):
+    can_only = True
+
     def __init__(self, app):
         super().__init__(app, T("MIT 控制"), MitPage, "940x520")
 
@@ -2810,6 +2836,8 @@ class MitWindow(ToolWindow):
 
 
 class Cia402Window(ToolWindow):
+    can_only = True
+
     def __init__(self, app):
         super().__init__(app, T("CiA 402 控制"), Cia402Page, "1100x620")
 
@@ -2966,7 +2994,7 @@ class MitPage(ToolPage):
         for key, label, lo, hi, *_ in self.FIELDS:
             try:
                 value = float(self.vars[key].get())
-            except (tk.TclError, ValueError):
+            except (tk.TclError, ValueError, OverflowError):
                 raise ValueError(T("{name} 不是數字，未送出", name=T(label))) from None
             if not lo <= value <= hi and (key, value) != ("pos", self._held_pos):
                 raise ValueError(
@@ -3185,7 +3213,7 @@ class MitPage(ToolPage):
         """The Hz spinbox clamped to MitStreamer.RATE_RANGE (typed text is not limited by the spinbox)."""
         try:
             rate = int(self.rate.get())
-        except (tk.TclError, ValueError):
+        except (tk.TclError, ValueError, OverflowError):
             rate = 200
         rate = int(min(MitStreamer.RATE_RANGE[1], max(MitStreamer.RATE_RANGE[0], rate)))
         self.rate.set(rate)
@@ -3197,8 +3225,16 @@ class MitPage(ToolPage):
             messagebox.showwarning("MIT", T("請先按 Enable"))
             return
         target = self._checked_target() if m else None
-        if target is not None:
-            self.app.run(lambda: m.send_mit(*target), None, T("送出 MIT"))
+        if target is None:
+            return
+        gen = self.app.stop_gen
+
+        def send():
+            if self.app.stop_gen != gen:  # Disable sends its FD at once, ahead of this queued frame
+                raise JobCancelled()
+            m.send_mit(*target)
+
+        self.app.run(send, None, T("送出 MIT"))
 
     def toggle_stream(self):
         if self.streamer is not None and self.streamer.running:
@@ -3300,6 +3336,7 @@ class NetIoPage(ToolPage):
         self._rows: dict[int, tuple] = {}
         self.motion_bits: set[int] = set()
         self._drive_x = 0
+        self._sending = 0  # sends queued or on the wire: what X will be is not known until they end
         self._read_node = None
         self._snapshot = None  # (09-01..15, 09-16) as read; a send re-reads them and aborts on any change
         self._blocked = ""  # why sending is refused for the axis that was read
@@ -3328,8 +3365,9 @@ class NetIoPage(ToolPage):
         self._show_rows([], 0)
 
     def motion_on(self) -> bool:
-        """True while the drive's last read X has an input on whose function runs the motor."""
-        return any(self._drive_x >> b & 1 for b in self.motion_bits)
+        """True while the drive's last read X has an input on whose function runs the motor, and while a
+        send is on its way (the axis, the language and the driver file stay as they are until it ends)."""
+        return bool(self._sending) or any(self._drive_x >> b & 1 for b in self.motion_bits)
 
     def pending_bits(self) -> set[int]:
         """Inputs ticked differently from the drive's last read value (not sent yet)."""
@@ -3370,8 +3408,8 @@ class NetIoPage(ToolPage):
             for widget in widgets:
                 widget.configure(bg=bg)
 
-    def refresh(self):
-        m = self.app.require_motor()
+    def refresh(self, m=None):
+        m = m or self.app.require_motor()
         if m is None:
             return
 
@@ -3427,22 +3465,29 @@ class NetIoPage(ToolPage):
         return m
 
     def _send(self, m, x: int):
-        """Write X only if 09-01..16 still match what the window shows (no stale labels)."""
+        """Write X only if 09-01..16 still match what the window shows (no stale labels). X = 0 (全部取消) is
+        the stop of this window: the emergency stop neither drops it from the queue nor refuses it."""
         snapshot, gen = self._snapshot, self.app.stop_gen
 
         def send():
-            if _net_io_params(m) != snapshot:
+            if _net_io_params(m) != snapshot:  # also for 0: under inverted 09-16 logic 0 switches inputs on
                 raise ConfigError(
                     T(
                         "Node {n} 的輸入功能（09-01～09-16）在讀取後被改過，沒有送出；請按「重新讀取」。",
                         n=m.node,
                     )
                 )
-            if self.app.stop_gen != gen:  # an e-stop landed while this job was running: never write after it
+            if x and self.app.stop_gen != gen:  # an e-stop landed while this job waited: never switch on
                 raise SafetyError(T("已按緊急停止，Node {n} 的 Net IO 沒有送出。", n=m.node))
             m.write_net_io(x, confirm=True)
 
-        self.app.run(send, lambda _r: self.refresh(), T("寫入 Net IO"))
+        def ended(_result):  # done or failed: read what X is now, from the motor that was written
+            self._sending -= 1
+            if not isinstance(_result, JobCancelled) and self.motor is m:
+                self.refresh(m)
+
+        self._sending += 1
+        self.app.run(send, ended, T("寫入 Net IO"), keep=not x, on_error=ended)
 
     def write(self):
         m = self._writable()

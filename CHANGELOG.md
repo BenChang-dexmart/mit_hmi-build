@@ -1,5 +1,32 @@
 # 變更紀錄
 
+## 未發布
+
+### 新功能
+
+- UART 連線（USB 轉 RS-485，照 A_HMI V3.02 搬入，使用者 2026-11-13）：連線設定的「介面」多了「UART（RS-485）」，欄位同 A_HMI：序列埠、鮑率（預設 115200）、資料位元 7／8、同位 N／E／O、停止位元 1／2、通訊協議 Modbus RTU／Modbus ASCII、RS485 勾選與站號（Slave ID，預設 255，同 A_HMI 隨附的 Init.txt；不勾 RS485 時固定用 17）。一個序列埠只連一台驅動器，Node 取自驅動器的 09-19。參數讀寫、參數檔、參數複製、監視資料、歷史紀錄、診斷、多軸總覽、Net IO、Configure、Alarm Reset、進階設定（含存取等級與進階工具）都照常使用。MIT 與 CiA 402 需要 CAN，UART 連線時拒絕並說明。啟動時不掃描，直接連設定的序列埠與站號。命令列：`--backend uart --channel COM3 --baud 115200 --protocol rtu --slave 255`（`--rs232` = 站號 17）；`--backend mock-uart` 是模擬。
+- UART 上的 Multi-Drive／Multi-Drive Lite：照 A_HMI 送一個廣播幀（站號 0，FC 65h／41h，最多 8 列，每列 SubID、CMD、Data1、Data2），指令表照 A_HMI（Multi-Drive：ISTOP、JGF、JGR、JGS、JG0、FREE、SVON、SVOFF、JG、IMR、MR、MA、CS、CMR、CMA、NULL；Lite：ISTOP、JG、FREE、SVON、SVOFF、RST、EBrake、NULL），SubID 可直接輸入，不勾 Echo = 指令碼加 100（Lite 的 Echo 勾選 = Data2 回傳全部 7 項）。驅動器回傳照收到的位元組以十進位列出（格式未知）。保留 CAN 版的保護（A_HMI 沒有）：運轉指令送出前確認、JG 速度上限、關閉視窗與緊急停止對送過運轉指令的 SubID 送 FREE、全部 ISTOP。
+- UART 上的 Mini-Master：照 A_HMI 輸入以空白分開的 16 進位位元組，勾「加檢查碼」時自動加 CRC（RTU）或 `:`、LRC、CR LF（ASCII），送出與收到的位元組以十進位顯示（可改以字元顯示）。只送讀取（FC3）與每一列都是停止指令的 Multi-Drive／Lite 幀，與 CAN 版相同；A_HMI 什麼都送。
+- UART 上的 Reset Drive：照 A_HMI 送 DTR 脈衝（A_HMI 不確認，本程式先確認）；DTR 在 USB 轉 RS-485 轉接器上有沒有接到驅動器未知。
+- UART 上沒有通用的停止命令：緊急停止對 Multi-Drive 視窗送過運轉指令的 SubID 送 FREE，並在狀態列提示 Net IO 要按「全部取消」，必要時切斷電源。
+- SDK：`Controller.uart(port, baudrate, slave=..., protocol="rtu"|"ascii", bytesize, parity, stopbits)`、`Controller.can_frames`、`dexmart.modbus`（FC3／FC6 編解碼、CRC、暫存器對應）、`transport.modbus_serial.ModbusSerialTransport`（把 SDK 的 SDO 讀寫轉成 Modbus：群組一次讀一個區塊、寫入用 FC6、300Ah 命令寫到 0A00h＋命令碼、Modbus 例外變成 SDO abort、沒有回應或回覆不對就當成逾時、讀取多試一次、寫入不重送）、`transport.mock.MockSerialPort`；`ModbusSerialTransport.send_raw()`（Mini-Master、Multi-Drive）與 `pulse_dtr()`；`modbus.multidrive_body()`、`ascii_frame()`。ASCII 模式的識別字串照 A_HMI 讀（字元直接放在資料欄，每個暫存器 4 個字元）。第一次通訊讀 8000h（COM 碼決定區塊大小與識別字串的讀法）；回覆跟請求一模一樣時判定為轉接器回音或 TXD／RXD 短路，之後所有通訊都拒絕（避免把回音當成寫入成功）。pyserial 是選用套件，Windows 安裝檔與 .deb 已內含。
+- **UART 只在模擬下測過**（`docs/ACCEPTANCE.md` 步驟 35）。
+
+### 修正（2026-11-13 全專案審查，只在模擬下測過）
+
+- Multi-Drive：JG 等其他工作（參數寫入、PDO 讀取）結束的期間送出的 FREE／ISTOP 沒有被算到，匯流排上變成停止之後才送出 JG。現在等待期間有停止就不送出運轉指令。
+- CiA 402 Basic Joint Control：07-21／07-22（Kp／Ks）的寫入可以插在 Enable 的增益檢查與 Enable Operation 之間。現在檢查與寫入、檢查與 Enable 各自一次完成。
+- `send_rpdo`：對應到 6060h（模式）的 RPDO 也要先 `cia402().prepare()`，停止之後拒絕。RPDO 仍可在運轉中改模式，驅動器的反應未知。
+- Net IO：「全部取消」不再被緊急停止從佇列丟掉或拒絕；送出還在路上時不能切換軸、語言或驅動器型號；Net IO 仍讓馬達運轉時不能切換語言。
+- UART：Modbus ASCII 下線上一直有位元組但沒有結尾時，讀取不逾時且佔住線路，停止命令送不出去；RTU 也改成每次都檢查期限。
+- UART：Multi-Drive／Lite 的運轉指令要通過控制條件（與 CAN 相同）；停止的補送改用送出當時的連線；Mini-Master 的停止廣播立刻送出，不排在其他工作後面。
+- UART：連線後 MIT 與 CiA 402 視窗會真的關閉（之前只隱藏，仍一直讀 6041h）；啟動時自動連線失敗只顯示在狀態列；COM 碼 83／84 的驅動器名稱是空白時不再把韌體字串當成名稱。
+- SDK：UART 連線上 `Motor.prepare()`、`cia402().prepare()`、`multidrive().prepare()` 直接拒絕（之前到送第一幀才失敗）；`send_raw()` 無回應時丟 `OSError`。
+- 參數檔：`params.json` 的控制模式選單、寫入遮罩與單位換算只套用在關節模組的參數檔（OMS1／OMS2／OMJ1／OM11／OM21／RMS1）。其他系列同編號的參數意義不同（例如 B01VDU2 的 01-11 是時間），之前會被拒絕寫入或換算錯誤；它們的保留列改用驅動器自己的上下限。
+- 參數複製：目標軸正由 MIT、CiA 402 或 Multi-Drive 控制時拒絕。
+- MIT「送一幀」：排隊期間按了 Disable 或停止就不送出。
+- 更新間隔欄位輸入 inf 不再讓參數頁停止更新；檔案視窗在比較途中關閉不再跳出程式錯誤；緊急停止丟掉的預設值／上下限讀取會再讀一次。
+
 ## 1.5.0 — 2026-11-12
 
 ### 新功能

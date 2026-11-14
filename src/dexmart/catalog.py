@@ -83,6 +83,10 @@ MIT_FILES = frozenset(
     }
 )
 
+# params.json describes the joint-module drives only: in another drive family the same number is another
+# parameter (B01VDU2 01-11 is a time in ms, LC1MDS1 05-30 a temperature), so those files get no overlay.
+OVERLAY_FAMILY = frozenset((model, fw) for model, fw, _version in MIT_FILES)
+
 # Shown after the file's own text on MIT firmware: the files predate MIT (spec 2026-10-07 multi-motor).
 MIT_NOTES = {
     "01-11": "；6 = MIT_Mode（MIT v7 §6）",
@@ -94,7 +98,7 @@ def build_catalog(driver: DriverFile, overlay: dict[str, ParamSpec]) -> dict[str
     mit_file = (driver.model, driver.fw, driver.version) in MIT_FILES
     catalog = {}
     for pid, p in driver.params.items():
-        o = overlay.get(pid)
+        o = overlay.get(pid) if (driver.model, driver.fw) in OVERLAY_FAMILY else None
         name, description, raw_min, raw_max, note = p.name, p.description, p.min, p.max, ""
         check_drive_range = False
         enum = o.enum if o else None

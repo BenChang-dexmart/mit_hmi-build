@@ -241,6 +241,7 @@ class Cia402:
     # state
     def prepare(self) -> str:
         m = self._motor
+        m._require_can("CiA 402")
         m._require_control()
         generation = m._mode_generation()
         m._require_mode_applied()
@@ -378,21 +379,24 @@ class Cia402:
         if self.state() == "ready_to_switch_on":
             self._control(SWITCH_ON, "controlword switch on", motion=True)
             self._wait_state("switched_on", timeout)
-        mode = self.mode_display()
-        target = _ZERO_TARGET.get(mode)
-        if target is not None:  # an old set-point must not act the moment operation is enabled
-            self._write(target, 0, 0, f"{target:04X}h = 0 before enable operation", motion=True)
-        elif mode == 8:  # CSP: an old 607Ah would be a step to it; hold the present position instead
-            pos = self.position()
-            self._write(0x607A, 0, pos, "607Ah = 6064h before enable operation", motion=True)
-            self.csp_target, self._csp_time = pos, time.monotonic()
-        elif mode == BASIC_JOINT:  # every term of the torque sum starts at 0
-            if not allow_gains:
-                self._require_no_gains()
-            for index in (0x6071, 0x60B2, 0x60FF):
-                self._write(index, 0, 0, f"{index:04X}h = 0 before enable operation", motion=True)
-            self._write(0x607A, 0, self.position(), "607Ah = 6064h before enable operation", motion=True)
-        self._control(ENABLE_OPERATION, "controlword enable operation", motion=True)
+        # _op_lock from the gain check to the enable word: a 07-21/07-22 write (Motor._write checks `enabled`
+        # under the same lock) lands before the check or is refused, never in between
+        with self._motor._op_lock:
+            mode = self.mode_display()
+            target = _ZERO_TARGET.get(mode)
+            if target is not None:  # an old set-point must not act the moment operation is enabled
+                self._write(target, 0, 0, f"{target:04X}h = 0 before enable operation", motion=True)
+            elif mode == 8:  # CSP: an old 607Ah would be a step to it; hold the present position instead
+                pos = self.position()
+                self._write(0x607A, 0, pos, "607Ah = 6064h before enable operation", motion=True)
+                self.csp_target, self._csp_time = pos, time.monotonic()
+            elif mode == BASIC_JOINT:  # every term of the torque sum starts at 0
+                if not allow_gains:
+                    self._require_no_gains()
+                for index in (0x6071, 0x60B2, 0x60FF):
+                    self._write(index, 0, 0, f"{index:04X}h = 0 before enable operation", motion=True)
+                self._write(0x607A, 0, self.position(), "607Ah = 6064h before enable operation", motion=True)
+            self._control(ENABLE_OPERATION, "controlword enable operation", motion=True)
         self._wait_state("operation_enabled", timeout)
 
     def _require_no_gains(self) -> None:

@@ -96,6 +96,7 @@ class MultiDrive:
     def prepare(self) -> int:
         """Check firmware and control mode, find the RPDO that carries this command set. Returns its number."""
         m = self._motor
+        m._require_can("Multi-Drive over RPDO")
         m._require_control()
         generation = m._mode_generation()
         m._require_mode_applied()
@@ -147,12 +148,14 @@ class MultiDrive:
 
     def _send(self, name: str, data1: int = 0, data2: int = 0, *, echo: bool = True) -> None:
         values = self._values(name, echo, data1, data2)
+        stops = self._stops  # before the lock: a stop sent while this command waits for it must count
         with self._motor._op_lock:  # an SDK 01-11 write or configure() cannot slip in before the send
             n = self._require_prepared()
             motion = name in MOTION or name == "ALM_RST"  # whether the drive resumes after ALM-RST is UNKNOWN
+            if motion and self._stops != stops:
+                raise SafetyError(f"a stop was sent while {name} waited to be sent: it was not sent")
             if motion:
                 self.motion_sent = True
-            stops = self._stops
             try:
                 self._motor._send_rpdo(
                     n, values, confirm=True, expect_mapping=self._mapping, signed=SIGNED, multidrive=True

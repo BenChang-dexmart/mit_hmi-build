@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from dexmart.cia402 import decode_state
 from dexmart.errors import ConfigError, SafetyError, SdoAbortError, SdoTimeoutError, TransportError
 from dexmart.frame import Frame
 from dexmart_hmi import worker
@@ -730,7 +731,7 @@ def test_settings_dialogs_refuse_a_bad_sdo_timeout(app, monkeypatch, value):
     TimingDialog._ok(SimpleNamespace(app=app, sdo=Var(value), destroy=lambda: None))
     assert app.settings["sdo_timeout"] == before and errors
     s = {**app.settings, "sdo_timeout": value}
-    dialog = SimpleNamespace(vars={k: Var(str(v)) for k, v in s.items()}, result=None)
+    dialog = SimpleNamespace(vars={k: Var(str(v)) for k, v in s.items()}, result=None, rs485=Var(True))
     dialog.destroy = lambda: None
     ConnectDialog._ok(dialog)
     assert dialog.result is None and len(errors) == 2
@@ -1571,9 +1572,9 @@ def test_connect_dialog_offers_only_this_os_interfaces(monkeypatch):
     from dexmart_hmi import app as hmi_app
 
     monkeypatch.setattr(hmi_app.sys, "platform", "linux")
-    assert hmi_app.user_backends() == ["socketcan"]
+    assert hmi_app.user_backends() == ["socketcan", "uart"]
     monkeypatch.setattr(hmi_app.sys, "platform", "win32")
-    assert hmi_app.user_backends() == ["gs_usb"]
+    assert hmi_app.user_backends() == ["gs_usb", "uart"]
     assert hmi_app.backend_label("socketcan") == "gs_usb（SocketCAN）"
     assert hmi_app.backend_label("gs_usb") == "gs_usb"
 
@@ -1586,7 +1587,22 @@ def test_connect_dialog_shows_labels_and_keeps_backend_names(app, monkeypatch):
     try:
         boxes = [w for w in _all_widgets(dialog) if w.winfo_class() == "TCombobox" and w.cget("width") == 18]
         box = boxes[0]
-        assert box.get() == "gs_usb（SocketCAN）" and list(box.cget("values")) == ["gs_usb（SocketCAN）"]
+        assert box.get() == "gs_usb（SocketCAN）"
+        assert list(box.cget("values")) == ["gs_usb（SocketCAN）", "UART（RS-485）"]
+        box.current(1)
+        box.event_generate("<<ComboboxSelected>>")
+        assert dialog.vars["backend"].get() == "uart"
+        dialog.update()
+        assert dialog.protocol_box.get() == "Modbus RTU" and not dialog.scan.winfo_ismapped()
+        dialog.protocol_box.current(1)
+        dialog.protocol_box.event_generate("<<ComboboxSelected>>")
+        assert dialog.vars["protocol"].get() == "ascii"
+        dialog.rs485.set(False)
+        dialog._rs485_changed()
+        assert dialog.slave_entry.instate(["disabled"])
+        baud_box = dialog.rows[3][1]
+        baud_box.set("9600")
+        assert dialog.vars["baud"].get() == "9600"
         box.current(0)
         box.event_generate("<<ComboboxSelected>>")
         assert dialog.vars["backend"].get() == "socketcan"
@@ -2706,9 +2722,15 @@ def test_cia402_a_torque_zero_that_fails_after_halt_ends_in_disable_voltage(cia,
     page.do_setpoint()
     _until(app, lambda: drive.od[(0x6071, 0)] == 80)
     monkeypatch.setattr(c, "zero_torque", lambda: (_ for _ in ()).throw(SdoTimeoutError("6071h timed out")))
+    sent = len(drive.controlwords)
     page.do_halt()
     _until(app, lambda: cia.errors and not page._tq_running)
-    _until(app, lambda: drive.controlwords[-1:] == [0x00] and not c.enabled)  # disable voltage on the wire
+    _until(app, lambda: 0x00 in drive.controlwords[sent:] and app.worker._jobs.empty())
+    assert decode_state(drive.od[(0x6041, 0)]) == "switch_on_disabled"
+    # The guard thread and the worker's halt race. Disable Voltage last: acknowledged, not enabled. The halt
+    # after it: a quick stop (no transition from switch on disabled), and the SDK keeps `enabled` set.
+    words = drive.controlwords[sent:]
+    assert (words[-1] == 0x00 and not c.enabled) or words[-2:] == [0x00, 0x02]
     assert "SdoTimeoutError" in cia.errors[-1]
 
 
@@ -3204,3 +3226,206 @@ def test_access_level_goes_to_every_free_drive_and_one_failure_does_not_stop_the
     multi.send_access_level()
     _until(multi, lambda: drives[7].access_level == 0)  # node 6 failed first: node 7 still gets it
     _until(multi, lambda: "Node 6：存取等級沒有寫入驅動器" in multi.status_label.cget("text"))
+
+
+def test_uart_link_reads_parameters_and_refuses_can_only_tools(app, monkeypatch):
+    warnings = []
+    monkeypatch.setattr("tkinter.messagebox.showwarning", lambda *a, **k: warnings.append(a))
+    app.settings.update(backend="mock-uart", channel="mock", nodes="9", rs485=False, slave=200)  # id 17
+    app.open_cia402()  # left open from before the connection
+    _connect(app)
+    assert not app.cia402.page.visible and not app.cia402.winfo_viewable()  # closed: it would poll 6041h
+    assert app.motor.node == 9 and not app.controller.can_frames  # node from the drive's 09-19
+    assert "mock-uart" in app.conn_text.cget("text")
+    m = app.motor
+    assert m.read_raw("01-11", "eep") == app.controller.transport._port.drive.eep[(1, 11)]
+    assert app.controller.transport.slave == 17
+    app.open_mit()
+    app.open_cia402()
+    assert len(warnings) == 2 and all("CAN" in w[1] for w in warnings)
+    assert not app.mit.winfo_viewable()
+    app.emergency_stop()
+    assert "UART" in app.status_label.cget("text")
+    infos = []
+    monkeypatch.setattr("tkinter.messagebox.showinfo", lambda *a, **k: infos.append(a))
+    app.show_info()
+    _until(app, lambda: infos)
+    assert "Device name" in infos[0][1] and "1001h" not in infos[0][1]
+    drive = app.controller.transport._port.drive
+    monkeypatch.setattr(app, "confirm", lambda *a, **k: True)
+    notes = []
+    monkeypatch.setattr(app, "note", lambda text, *a: notes.append(text))
+    app.pages["monitor"].clear_history()
+    _until(app, lambda: notes)
+    assert drive.maintenance[-2:] == [0x22, 0x26]
+
+
+def test_uart_multidrive_minimaster_and_dtr(app, monkeypatch):
+    errors = []
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda *a, **k: errors.append(a))
+    app.settings.update(backend="mock-uart", channel="mock", nodes="6")
+    _connect(app)
+    serial = app.controller.transport._port
+    monkeypatch.setattr(app, "confirm", lambda *a, **k: True)
+    page = app.md_window.page
+    row = page.rows[0]
+    assert row["node"].get() == "6"
+    labels = [label for _n, label in page.commands]
+    row["cmd"].set(labels[[n for n, _l in page.commands].index("SVON")])
+    page.send_commands()
+    _until(app, lambda: not page._busy)
+    assert not errors and serial.broadcasts[-1].hex(" ") == "00 65 01 06 06 00 00 00 00"
+    assert page.driven == {6}
+    app.md_window._close()  # FREE to what it drove
+    assert serial.broadcasts[-1].hex(" ") == "00 65 01 06 05 00 00 00 00" and not page.driven
+    mm = app.minimaster
+    mm.show()
+    mm.entry.set("FF 06 01 0A 00 02")  # a write: refused
+    mm.send_frame()
+    assert errors and "FC3" in errors[-1][1]
+    mm.entry.set("FF 03 80 00 00 05")
+    mm.send_frame()
+    _until(app, lambda: "RX" in mm.text.get("1.0", "end"))
+    assert "255 03 10" in mm.text.get("1.0", "end")
+    app.reset_node()
+    _until(app, lambda: serial.dtr_pulses == 1)
+
+
+def test_uart_minimaster_whitelist_reads_what_the_line_reads():
+    from dexmart_hmi.minimaster import parse_uart, plan_uart
+
+    for text in (":006502010500890:1106071500646900", ":1103800000056a", ":110380000005 67"):
+        with pytest.raises(ValueError):
+            plan_uart(parse_uart(text, False, True)[1])
+    frame, body = parse_uart(":11038000000567", False, True)
+    assert plan_uart(body)
+    with pytest.raises(ValueError):
+        plan_uart(parse_uart("00 03 80 00 00 05", True, False)[1])  # FC3 to everyone
+
+
+def test_uart_multidrive_frees_every_driven_subid_and_keeps_failures(app, monkeypatch):
+    errors = []
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda *a, **k: errors.append(a))
+    app.settings.update(backend="mock-uart", channel="mock", nodes="6")
+    _connect(app)
+    serial = app.controller.transport._port
+    page = app.md_window.page
+    page.driven = set(range(1, 11))
+    page.close_stop()
+    assert [b[2] for b in serial.broadcasts[-2:]] == [8, 2] and not page.driven and not errors
+    page.driven = {3}
+    monkeypatch.setattr(
+        app.controller.transport, "send_raw", lambda *a, **k: (_ for _ in ()).throw(OSError("gone"))
+    )
+    page.close_stop()
+    assert page.driven == {3} and errors
+
+
+def test_uart_multidrive_motion_needs_the_control_gate(app, monkeypatch):
+    """Review 2026-11-13: the broadcast went out for a drive the SDK refuses to control."""
+    from dexmart_hmi.app import unknown_model
+
+    errors = []
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda *a, **k: errors.append(a))
+    app.settings.update(backend="mock-uart", channel="mock", nodes="6")
+    _connect(app)
+    serial = app.controller.transport._port
+    monkeypatch.setattr(app, "confirm", lambda *a, **k: True)
+    monkeypatch.setattr(app.motor, "model", unknown_model())
+    page = app.md_window.page
+    names = [n for n, _l in page.commands]
+    page.rows[0]["cmd"].set(page.commands[names.index("SVON")][1])
+    page.send_commands()
+    _until(app, lambda: not page._busy)
+    assert errors and not serial.broadcasts and not page.driven
+    page.rows[0]["cmd"].set(page.commands[names.index("FREE")][1])  # a stop passes every gate
+    page.send_commands()
+    _until(app, lambda: serial.broadcasts)
+
+
+def test_uart_minimaster_stop_does_not_wait_for_the_worker(app):
+    app.settings.update(backend="mock-uart", channel="mock", nodes="6")
+    _connect(app)
+    serial = app.controller.transport._port
+    release = threading.Event()
+    app.worker.submit(release.wait, lambda _r: None, lambda _r: None)
+    try:
+        mm = app.minimaster
+        mm.show()
+        mm.entry.set("00 65 01 06 05 00 00 00 00")  # FREE to SubID 6
+        mm.send_frame()
+        assert serial.broadcasts[-1:] == [bytes.fromhex("006501060500000000")]  # sent before the job ends
+    finally:
+        release.set()
+
+
+def test_uart_auto_connect_takes_the_port_not_a_can_channel(app):
+    app.settings.update(backend="mock-uart", channel="can0", nodes="6")
+    app.auto_connect()
+    _until(app, lambda: app.controller is not None)
+    assert app.settings["channel"] == "mock" and not app.controller.can_frames
+
+
+# ---- review 2026-11-13 (whole project)
+def _quiet(monkeypatch, window):
+    for name in ("showerror", "showwarning", "showinfo"):
+        monkeypatch.setattr(f"tkinter.messagebox.{name}", lambda *a, **k: None)
+    monkeypatch.setattr(window, "confirm", lambda *a, **k: True)
+
+
+def test_net_io_all_off_survives_the_emergency_stop(multi, monkeypatch):
+    """全部取消 went the way of a motion send: dropped from the queue or refused once Esc was pressed."""
+    _quiet(monkeypatch, multi)
+    page, drive = _net_io(multi, {(9, 1): 1}, x=1)  # X0 = FWD, on in the drive
+    assert page.motion_on()
+    gate = threading.Event()
+    multi.worker.submit(lambda: gate.wait(2.0))  # a slow job ahead (a parameter page read)
+    page.all_off()
+    multi.emergency_stop()
+    gate.set()
+    _until(multi, lambda: drive.od[(0x3014, 0)] == 0)
+    _until(multi, lambda: not page.motion_on())
+
+
+def test_net_io_send_on_its_way_counts_as_motion(multi, monkeypatch):
+    """The axis and the language stay while a send is queued: the window would show another axis."""
+    _quiet(monkeypatch, multi)
+    page, drive = _net_io(multi, {(9, 1): 1}, x=0)
+    gate = threading.Event()
+    multi.worker.submit(lambda: gate.wait(2.0))
+    page.x_vars[0].set(True)
+    page.write()
+    assert page.motion_on()
+    multi.select_axis(7)
+    assert multi.motor.node == 6
+    gate.set()
+    _until(multi, lambda: drive.od[(0x3014, 0)] == 1 and not page._sending)
+    _until(multi, lambda: page._drive_x == 1)
+    multi.set_language("en")  # refused: the rebuilt window would not know X0 is on
+    _pump(multi, 0.3)
+    assert multi.netio.page is page and page.motion_on()
+
+
+def test_inf_in_an_interval_field_keeps_the_page_polling(app, monkeypatch):
+    errors = []
+    monkeypatch.setattr(app, "report_callback_exception", lambda *a: errors.append(a[1]))
+    _connect(app)
+    page = app.pages["params"]
+    page.interval.set(float("inf"))
+    page._tick()
+    assert not errors and page._job is not None
+
+
+def test_file_window_closed_during_a_compare(app, monkeypatch):
+    from dexmart_hmi.pages import FileWindow
+
+    errors = []
+    monkeypatch.setattr(app, "report_callback_exception", lambda *a: errors.append(a[1]))
+    monkeypatch.setattr("tkinter.messagebox.showinfo", lambda *a, **k: None)
+    _connect(app)
+    window = FileWindow(app, "x.json", {"eep": app.motor.read_all("eep")})
+    window.compare()
+    window.destroy()
+    _until(app, lambda: not app.worker.busy())
+    _pump(app, 0.5)
+    assert not errors

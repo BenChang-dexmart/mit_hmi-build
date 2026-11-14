@@ -1,4 +1,4 @@
-# Runtime for scripts/hmi_windows.bat and the exe (gs_usb USB-CAN through python-can). The SDK itself needs nothing.
+# Runtime for scripts/hmi_windows.bat and the exe (gs_usb USB-CAN through python-can; pyserial for UART). The SDK itself needs nothing.
 # Pinned with hashes for CPython 3.11, 3.12 and 3.13 on win_amd64 (one --hash per wheel; pure wheels are
 # shared). Windows-only dependencies (pefile, pywin32-ctypes, colorama) are listed explicitly because the
 # lock is produced on Linux. Regenerate: docs/DEVELOPMENT.md. Install: py -m pip install --require-hashes -r <file>
@@ -23,6 +23,8 @@ py-utlx==2.5.3 \
     --hash=sha256:a6cafdddf9c783921c9e555c86178b7937ef230faf60d91bc5b2b1296083f1ac
 pyproject-hooks==1.3.3 \
     --hash=sha256:5fc53fdac9f7bd63fbcdc868fb5f90b4784d78a53a3d3388cd738b807441a20b
+pyserial==3.5 \
+    --hash=sha256:c4451db6ba391ca6ca299fb3ec7bae67a5c55dde170964c7a14ceefec02f2cf0
 python-can==4.6.1 \
     --hash=sha256:17f95255868a95108dcfcb90565a684dad32d5a3ebb35afd14f739e18c84ff6c
 pyusb==1.3.1 \

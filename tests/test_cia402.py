@@ -638,3 +638,49 @@ def test_basic_joint_gains_are_refused_while_enabled_and_zero_torque_passes_a_st
         c.enable_operation(confirm=True)
     c.enable_operation(confirm=True, allow_gains=True)
     c.disable_voltage()
+
+
+def test_basic_joint_gain_write_and_enable_do_not_interleave(cia):
+    """Review 2026-11-13: the `enabled` check ran before _op_lock and enable_operation() read the gains without
+    it, so a Ks write waiting for the lock landed between that read and the enable word."""
+    import threading
+    import time
+
+    controller, motor, drive, c = cia
+    motor.model = dataclasses.replace(motor.model, rated_torque_nm=4.0)
+    drive.max[(7, 22)] = 1000
+    c.set_mode(cia402.BASIC_JOINT, confirm=True)
+    errors = []
+
+    def write():
+        try:
+            motor.write_raw("07-22", 500, "ram")
+        except SafetyError as exc:
+            errors.append(exc)
+
+    with motor._op_lock:
+        thread = threading.Thread(target=write)
+        thread.start()
+        time.sleep(0.1)  # the write waits for the lock; `enabled` was still False when it started
+        c.enabled = True  # as enable_operation() sets it before its first frame
+    thread.join()
+    assert errors and drive.ram[(7, 22)] == 0
+    c.enabled = False
+    real, free = c._require_no_gains, []
+
+    def checked():  # can another thread take _op_lock right after the gain check?
+        real()
+        got = []
+        probe = threading.Thread(
+            target=lambda: (
+                got.append(motor._op_lock.acquire(timeout=0.05)) or got[0] and motor._op_lock.release()
+            )
+        )
+        probe.start()
+        probe.join()
+        free.append(got[0])
+
+    c._require_no_gains = checked
+    c.enable_operation(confirm=True)
+    assert free == [True, False]  # the check before any controlword, then the one held up to the enable word
+    c.disable_voltage()

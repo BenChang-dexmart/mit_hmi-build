@@ -34,6 +34,15 @@ def channels(backend: str, sys_net: str | Path = "/sys/class/net") -> list[Chann
     _last_error = ""
     if backend == "mock":
         return [Channel("0", "mock")]
+    if backend == "mock-uart":
+        return [Channel("mock", "mock")]
+    if backend == "uart":
+        try:
+            from serial.tools import list_ports
+        except ImportError:
+            _last_error = "pyserial is not installed"
+            return []
+        return [Channel(p.device, f"{p.device}  {p.description}") for p in sorted(list_ports.comports())]
     if backend == "socketcan":
         found = []
         for path in sorted(Path(sys_net).glob("*")) if Path(sys_net).is_dir() else []:

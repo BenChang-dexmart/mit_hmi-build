@@ -302,3 +302,32 @@ def test_send_rpdo_refuses_multidrive_commands_but_allows_null(md_rig):
     assert [v for _, v in drive.rpdo_log] == []
     motor.send_rpdo(1, [99, 0, 0], confirm=True)  # NULL: no action, asks for the echo
     assert drive.rpdo_log[-1][1][(0x3051, 1)] == 99
+
+
+def test_a_stop_sent_while_a_jog_waits_for_the_lock_keeps_it_from_going_out(md_rig):
+    """Review 2026-11-13: the stop count was read under _op_lock, so a FREE sent while the JG waited for the
+    lock (a parameter write held it) was not seen: FREE, then JG, and nothing after it."""
+    import threading
+    import time
+
+    controller, motor, drive = md_rig
+    m = motor.multidrive()
+    m.prepare()
+    m.set_speed_limit(100)
+    errors = []
+
+    def jog():
+        try:
+            m.jog(50, confirm=True)
+        except SafetyError as exc:
+            errors.append(exc)
+
+    sent = len(drive.rpdo_log)
+    with motor._op_lock:  # stands in for a parameter write or read_pdo
+        thread = threading.Thread(target=jog)
+        thread.start()
+        time.sleep(0.1)  # the JG waits for the lock
+        m.free()
+    thread.join()
+    assert errors and "stop" in str(errors[0])
+    assert [v[(0x3051, 1)] for _, v in drive.rpdo_log[sent:]] == [5]  # the FREE only

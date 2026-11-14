@@ -36,7 +36,7 @@
 
 ## 之後
 
-- UART（USB 轉 RS-485、Modbus RTU）：1.5.0 之後，先寫 spec。參考 `tech file/A_HMI-main`（舊版 A_HMI 原始碼）。
+- UART（USB 轉 RS-485、Modbus RTU）：2026-11-13 寫好，只在模擬下測過；照 A_HMI V3.02 原始碼（`tech file/A_HMI-main`）。實機步驟見 `docs/ACCEPTANCE.md` 步驟 35，待問公司的見 `docs/COMPANY_QUESTIONS.md`。
 - 存取等級與進階設定（2026-11-12 完成，mock）：進階設定與 A_HMI 相同（驅動器型號 = DRIVERLIST 的型號與版本、存取等級 0／3、密碼同 A_HMI、五個進階工具）；介面上不再選馬達型號（只剩命令列 `--model`）。參數回復預設、IO功能回復預設、清除警告紀錄用 A_HMI 的命令碼送到 300Ah（0020h／0021h／0025h），文件沒有記載，待實機（`docs/ACCEPTANCE.md` 步驟 34）與公司回覆（`docs/COMPANY_QUESTIONS.md`）；進階工具與驅動器型號不分等級、強制的檔案當成驅動器自己的檔案（可控制）、按 Ok 把等級寫入驅動器（3064h sub 7Bh；實機只做過唯讀探測，確認是只能寫入的物件），三項都照 A_HMI（使用者 2026-11-12）。
 - ERROR-PASSIVE 自動復原介面；多軸時降低參數頁重讀頻率。
 

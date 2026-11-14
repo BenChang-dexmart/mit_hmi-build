@@ -73,6 +73,43 @@ class Controller:
         return cls(PyCanTransport(interface, channel, bitrate), **kwargs)
 
     @classmethod
+    def uart(
+        cls,
+        port: str,
+        baudrate: int = 115200,
+        *,
+        slave: int = 255,
+        protocol: str = "rtu",
+        bytesize: int = 8,
+        parity: str = "N",
+        stopbits: int = 1,
+        serial_port=None,
+        **kwargs,
+    ):
+        """One drive on a USB to RS-485 adapter (Modbus RTU or ASCII, A_HMI's UART; pyserial, optional).
+        Parameters, monitor data, history and Net IO work through the SDK's SDO calls; MIT, CiA 402, NMT and
+        PDO need CAN and are refused (can_frames is False). Multi-Drive and Mini-Master frames go through
+        transport.send_raw(). The drive's node id comes from transport.read_node()."""
+        from .transport.modbus_serial import ModbusSerialTransport
+
+        transport = ModbusSerialTransport(
+            port,
+            baudrate,
+            slave=slave,
+            protocol=protocol,
+            bytesize=bytesize,
+            parity=parity,
+            stopbits=stopbits,
+            serial_port=serial_port,
+        )
+        return cls(transport, **kwargs)
+
+    @property
+    def can_frames(self) -> bool:
+        """False on a UART link: only SDO-shaped parameter access reaches the drive."""
+        return getattr(self._session.transport, "can_frames", True)
+
+    @classmethod
     def mock(cls, *drives, **kwargs) -> "Controller":
         """In-process simulation; default is one MockDrive on node 6."""
         from .transport.mock import MockTransport

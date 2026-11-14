@@ -15,6 +15,8 @@ hiddenimports = []
 binaries = []
 if importlib.util.find_spec("can"):  # python-can with the gs_usb backend (Windows runtime)
     hiddenimports += ["can.interfaces.gs_usb", *collect_submodules("can.interfaces.gs_usb")]
+if importlib.util.find_spec("serial"):  # pyserial: UART (Modbus RTU) link
+    hiddenimports += ["serial", "serial.tools.list_ports"]
 if importlib.util.find_spec("gs_usb"):
     hiddenimports.append("gs_usb")
 if importlib.util.find_spec("usb"):

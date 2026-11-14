@@ -36,7 +36,7 @@ CiA 402 視窗的 PT、CST 以 Basic Joint Control（6060h = −1）送力矩（
 
 ## 下載與執行
 
-**免安裝版**：到 [Releases](https://github.com/BenChang-dexmart/mit_hmi/releases) 下載 `DexmartHMI-<版本>.zip`，解壓後雙擊 Windows exe 或 Linux 執行檔。zip 裡的 `README.txt` 有轉接器設定說明。
+**免安裝版**：到 [Releases](https://github.com/Dexmart-electronics/mit_hmi/releases) 下載 `DexmartHMI-<版本>.zip`，解壓後雙擊 Windows exe 或 Linux 執行檔。zip 裡的 `README.txt` 有轉接器設定說明。
 
 **從原始碼執行**（Python 3.11 以上）：
 

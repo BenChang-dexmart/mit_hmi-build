@@ -36,7 +36,9 @@ def _gs_usb_devices() -> list[str]:
     return names
 
 
-def channels(backend: str, sys_net: str | Path = "/sys/class/net") -> list[Channel]:
+def channels(
+    backend: str, sys_net: str | Path = "/sys/class/net", by_id_dir: str | Path = "/dev/serial/by-id"
+) -> list[Channel]:
     global _last_error
     _last_error = ""
     if backend == "mock":
@@ -49,7 +51,16 @@ def channels(backend: str, sys_net: str | Path = "/sys/class/net") -> list[Chann
         except ImportError:
             _last_error = "pyserial is not installed"
             return []
-        return [Channel(p.device, f"{p.device}  {p.description}") for p in sorted(list_ports.comports())]
+        # Linux renames a replugged adapter (ttyACM0 -> ttyACM1 while the old one is still open; bench
+        # 2026-11-16): offer the /dev/serial/by-id name, which stays the same, so the saved setting still works.
+        by_id = {str(link.resolve()): str(link) for link in sorted(Path(by_id_dir).glob("*"))}
+        return [
+            Channel(
+                by_id.get(p.device, p.device),
+                f"{by_id.get(p.device, p.device)}  ({p.device}  {p.description})",
+            )
+            for p in sorted(list_ports.comports())
+        ]
     if backend == "socketcan":
         found = []
         for path in sorted(Path(sys_net).glob("*")) if Path(sys_net).is_dir() else []:

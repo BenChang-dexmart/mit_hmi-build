@@ -645,7 +645,11 @@ class MockSerialPort:
         self.broadcasts: list[bytes] = []
         self.dtr_pulses = 0
         self.closed = False
+        self.reply_delay = 0.0  # seconds before a reply can be read
+        self.late = 0  # the next `late` replies arrive `late_by` seconds after their request
+        self.late_by = 0.0
         self._out = b""
+        self._pending: list[tuple[float, bytes]] = []  # (readable at, bytes) still on the wire
         self._dtr = False
 
     @property
@@ -658,16 +662,31 @@ class MockSerialPort:
             self.dtr_pulses += 1
         self._dtr = bool(value)
 
+    def _arrive(self) -> None:
+        now = time.monotonic()
+        due = sorted(p for p in self._pending if p[0] <= now)
+        self._pending = [p for p in self._pending if p[0] > now]
+        self._out += b"".join(data for _, data in due)
+
     def reset_input_buffer(self) -> None:
+        self._arrive()  # only what has arrived is dropped; a late reply still on the wire is not
         self._out = b""
 
     def write(self, data: bytes) -> int:
         request = bytes(data)
         self.requests.append(request)
-        self._out = (request if self.echo else b"") + self._answer(request)
+        self._arrive()
+        self._out += request if self.echo else b""
+        reply, delay = self._answer(request), self.reply_delay
+        if reply and self.late:
+            self.late -= 1
+            delay = self.late_by
+        if reply:
+            self._pending.append((time.monotonic() + delay, reply))
         return len(request)
 
     def read(self, count: int) -> bytes:
+        self._arrive()
         chunk, self._out = self._out[:count], self._out[count:]
         return chunk
 

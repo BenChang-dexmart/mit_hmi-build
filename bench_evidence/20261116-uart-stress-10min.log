@@ -1,0 +1,12 @@
+UART stress, read only, /dev/ttyACM0 2026-11-16 12:28:09
+== 1. 600.0s loop: monitor User + 4 params uncached, as the HMI refreshes
+  12:29:09 rounds 1033 errors 0 median 57.5 ms
+  12:30:09 rounds 2052 errors 0 median 59.0 ms
+  12:31:09 rounds 3098 errors 0 median 56.0 ms
+  12:32:09 rounds 4155 errors 0 median 56.2 ms
+  12:33:09 rounds 5197 errors 0 median 57.5 ms
+  12:34:09 rounds 6226 errors 0 median 57.9 ms
+  12:35:09 rounds 7262 errors 0 median 56.8 ms
+  12:36:09 rounds 8311 errors 0 median 57.1 ms
+  12:37:09 rounds 9360 errors 0 median 56.7 ms
+  total rounds 10400, errors 0, median 57.1 ms, max 268.8 ms

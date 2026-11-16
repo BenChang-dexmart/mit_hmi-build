@@ -37,6 +37,7 @@ from .. import modbus
 from ..frame import Frame
 
 SDO_TX, SDO_RX = 0x600, 0x580
+QUIET_S, DRAIN_MAX_S = 0.05, 0.5  # after a request with no whole answer: line silent this long, at most that
 CACHE_S = 0.2  # a block read is reused this long; ponytail: time-based, not event-based (any write clears it)
 _FD = b"\xff" * 7 + b"\xfd"
 _NO_OBJECT, _WRITE_ONLY, _BAD_LENGTH = 0x06020000, 0x06010001, 0x06070010
@@ -100,6 +101,7 @@ class ModbusSerialTransport:
         self._timeout, self._gap = timeout, max(gap, 38.5 / baudrate)  # at least 3.5 characters of 11 bits
         self._lock = threading.Lock()  # one exchange on the line at a time, whatever the slave
         self._last = 0.0
+        self._stale = False  # a request got no whole answer: its reply may still come
         self._replies: queue.Queue = queue.Queue()
         self._closed = False
         self._com: int | None = None  # COM code from 8000h; 0 = the slave has no code version block
@@ -132,6 +134,8 @@ class ModbusSerialTransport:
             if wait > 0:
                 time.sleep(wait)
             try:
+                if self._stale:
+                    self._drain()
                 self._port.reset_input_buffer()
                 self._port.write(request)
                 if listen is not None:
@@ -142,11 +146,26 @@ class ModbusSerialTransport:
                 head = self._read_exact(b"", 3, deadline)
                 return self._read_exact(head, modbus.reply_length(head), deadline)
             except _NoAnswer:
+                self._stale = True
                 raise
             except Exception as exc:  # the port failed (adapter unplugged): the link is gone
                 raise OSError(f"serial port failed: {exc}") from exc
             finally:
                 self._last = time.monotonic()
+
+    def _drain(self) -> None:
+        """Wait until the line has been silent for QUIET_S (at most DRAIN_MAX_S), dropping what comes. A reply
+        that comes after its request timed out would otherwise pass for the answer to the next request of the
+        same length (bench 2026-11-16: 17 of 50 FC3 reads took a stray earlier reply). ponytail: a reply later
+        than timeout + QUIET_S still slips through; the drive answered within 18 ms on the bench."""
+        end = time.monotonic() + DRAIN_MAX_S
+        quiet_until = time.monotonic() + QUIET_S
+        while time.monotonic() < min(end, quiet_until):
+            if self._port.read(256):
+                quiet_until = time.monotonic() + QUIET_S
+            else:
+                time.sleep(0.001)
+        self._stale = False
 
     def _read_line(self, deadline: float) -> bytes:
         """ASCII: from the last ':' up to LF, as A_HMI's receiver (a ':' starts the frame again)."""
@@ -180,6 +199,7 @@ class ModbusSerialTransport:
         try:
             return modbus.parse_reply(modbus.encode(body), modbus.as_rtu(reply) if self.ascii else reply)
         except modbus.ModbusFrameError as exc:
+            self._stale = True  # a broken or foreign reply: its tail or the real one may still come
             raise _NoAnswer(reply) from exc
 
     def _read(self, address: int, count: int) -> list[int]:

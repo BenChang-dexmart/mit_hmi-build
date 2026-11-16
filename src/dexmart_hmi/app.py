@@ -745,6 +745,7 @@ class App(tk.Tk):
         )
         self._connecting = False
         self._note_until = 0.0
+        self._link_logged = FINE  # last link state written to the log
         self.worker = Worker(self, self._set_status)
         log.setup(log.log_dir())
         theme.dialogs_follow_focus(self)
@@ -1106,6 +1107,10 @@ class App(tk.Tk):
     def _set_status(self, status: str, exc):
         if self.body is None or status == CANCELLED:  # a dropped job is not a link state
             return
+        link = status if status in (TIME_OUT, FRAME_ERROR, LINK_ERROR) else FINE if status == FINE else None
+        if link is not None and link != self._link_logged:  # each change once: a pulled cable, power off
+            self._link_logged = link
+            log.info("link", state=link, error="" if exc is None else f"{type(exc).__name__}: {exc}")
         text, colour = status_text(status)
         if self.controller is None and status in (FINE, READY):
             text, colour = status_text(READY)

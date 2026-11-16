@@ -2871,6 +2871,8 @@ def test_error_text_says_what_happened_and_what_to_do(app):
     blocked = SafetyError("node 6: an earlier write ended with its result unknown; create a new Controller")
     assert "重新連線" in worker.describe(blocked) and "Controller" in worker.describe(blocked)
     assert worker.brief(TransportError("CAN send failed")) == "轉接器或 CAN 介面出錯（CAN send failed）"
+    uart = worker.describe(OSError("Modbus slave 255: no answer"))  # wrong baud, slave or protocol
+    assert uart.startswith("驅動器沒有回應") and "鮑率" in uart and "CAN" not in uart.split("\n")[0]
 
 
 def test_tool_windows_and_confirms_name_the_axis(multi, monkeypatch):
@@ -3452,3 +3454,22 @@ def test_connection_dialog_ascii_sets_8n1(app):
     dialog._protocol_changed("rtu")  # RTU leaves the fields alone
     assert dialog.vars["bytesize"].get() == "7"
     dialog.destroy()
+
+
+def test_link_changes_are_logged_once(app, monkeypatch):
+    """Bench 2026-11-16: a pulled RS-485 cable and a drive power-off left nothing in the log."""
+    from dexmart_hmi import app as hmi_app
+    from dexmart_hmi.worker import FINE, LINK_ERROR, TIME_OUT
+
+    seen = []
+    monkeypatch.setattr(hmi_app.log, "info", lambda event, **kw: seen.append((event, kw)))
+    for status, exc in (
+        (FINE, None),
+        (TIME_OUT, OSError("a")),
+        (TIME_OUT, OSError("b")),
+        (LINK_ERROR, OSError("c")),
+        (FINE, None),
+        (FINE, None),
+    ):
+        app._set_status(status, exc)
+    assert [kw["state"] for e, kw in seen if e == "link"] == [TIME_OUT, LINK_ERROR, FINE]

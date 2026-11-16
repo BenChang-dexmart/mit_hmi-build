@@ -1,0 +1,43 @@
+UART stress, read only, /dev/ttyACM0 2026-11-16 12:25:40
+== 2. request gap: 200 uncached block reads of 0100h x32 per gap
+  gap 0.0 ms: errors 0/200 (no retry), median 11.8 ms
+  gap 0.5 ms: errors 0/200 (no retry), median 12.2 ms
+  gap 2.0 ms: errors 0/200 (no retry), median 13.8 ms
+== 3. four threads reading at once through one Controller (HMI pages refreshing together)
+  400 reads + 30 monitor in 7.0s: wrong values 0, errors 0
+== 4. late reply: request A not read, request B at once
+  B sent 0 ms after A: ModbusFrameError: slave 255: bad CRC or short reply ()  (0 bytes)
+  B sent 2 ms after A: [28, 1, 40, 4188, 0]  (15 bytes)
+  B sent 5 ms after A: ModbusFrameError: slave 255: bad CRC or short reply (ff 03 0a 00 56 00 56 00 52 00 55 00 53 7a 8e ff 03 0a 00 1c 00 01 00 28 10 5c 00 00 5e 1d)  (30 bytes)
+  B sent 10 ms after A: [28, 1, 40, 4188, 0]  (15 bytes)
+== 5. block edges: first/last register of each group, counts 1..32, across groups
+  45 reads, unexpected: none
+== 6. 647Bh (access level) and other single reads
+  647Bh x1: [0]
+  6300h x1: [12337]
+  6200h x1: [20301]
+  8000h x1: [86]
+  0A00h x1: [0]
+== 7. wrong settings: errors the HMI would show
+  {'baudrate': 57600, 'slave': 255}: OSError: Modbus slave 255: no answer  (0.6s)
+  {'baudrate': 115200, 'slave': 7}: OSError: Modbus slave 7: no answer  (0.6s)
+== 4b. real transport: a stray earlier request (8000h x5) whose reply is late, then _read(0100h x5)
+  0100h x5 = [28, 1, 40, 4188, 0]   8000h x5 = [86, 86, 82, 85, 83]
+  delay 1 ms -> [86, 86, 82, 85, 83]
+  delay 2 ms -> [86, 86, 82, 85, 83]
+  delay 2 ms -> [86, 86, 82, 85, 83]
+  delay 3 ms -> [86, 86, 82, 85, 83]
+  delay 3 ms -> [86, 86, 82, 85, 83]
+  delay 3 ms -> [86, 86, 82, 85, 83]
+  delay 3 ms -> [86, 86, 82, 85, 83]
+  delay 4 ms -> [86, 86, 82, 85, 83]
+  delay 4 ms -> [86, 86, 82, 85, 83]
+  delay 4 ms -> [86, 86, 82, 85, 83]
+  delay 4 ms -> [86, 86, 82, 85, 83]
+  delay 4 ms -> [86, 86, 82, 85, 83]
+  delay 5 ms -> [86, 86, 82, 85, 83]
+  delay 5 ms -> [86, 86, 82, 85, 83]
+  delay 5 ms -> [86, 86, 82, 85, 83]
+  delay 5 ms -> [86, 86, 82, 85, 83]
+  delay 5 ms -> [86, 86, 82, 85, 83]
+  wrong answers: 17 / 50

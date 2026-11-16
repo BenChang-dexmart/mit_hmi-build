@@ -204,3 +204,18 @@ def test_bytes_that_never_end_a_frame_do_not_hold_the_line():
         with controller, pytest.raises(OSError):
             controller.transport.read_node()
         assert time.monotonic() - start < 1.0
+
+
+def test_a_late_reply_is_not_taken_for_the_next_answer():
+    """Bench 2026-11-16: a reply that comes after its request timed out passed for the next FC3 of the same
+    length (17 of 50). After a request with no whole answer the transport waits for a quiet line first."""
+    from dexmart.transport.modbus_serial import ModbusSerialTransport, _NoAnswer
+
+    port = MockSerialPort(MockDrive(node=6), slave=255)
+    t = ModbusSerialTransport(serial_port=port, slave=255, timeout=0.05)
+    right = t._read(0x0100, 5)
+    port.reply_delay, port.late, port.late_by = 0.01, 1, 0.06  # 8000h's reply comes 10 ms after the timeout
+    with pytest.raises(_NoAnswer):
+        t._exchange(modbus.read_request(255, 0x8000, 5)[:-2])
+    assert t._read(0x0100, 5) == right  # without the drain: 8000h's values (8000h's reply arrives first)
+    assert t._read(0x8000, 5)[0] == 86  # the link keeps working

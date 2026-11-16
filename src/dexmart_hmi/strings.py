@@ -967,6 +967,10 @@ TABLE: dict[str, tuple[str, str]] = {
         "请检查电机电源、CAN 线、Node 与波特率。",
         "Check motor power, the CAN cable, the node and the bitrate.",
     ),
+    "請檢查驅動器電源、RS-485 線（A／B）、序列埠、站號、鮑率與通訊協議（RTU／ASCII 與 8N1 等設定要與驅動器相同）。": (
+        "请检查驱动器电源、RS-485 线（A／B）、串口、站号、波特率与通信协议（RTU／ASCII 与 8N1 等设置要与驱动器相同）。",
+        "Check drive power, the RS-485 wires (A/B), the serial port, slave id, baud rate and protocol (RTU/ASCII and 8N1 etc. must match the drive).",
+    ),
     "驅動器拒絕這個指令": (
         "驱动器拒绝这个指令",
         "The drive rejected the command",

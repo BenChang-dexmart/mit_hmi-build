@@ -250,3 +250,34 @@ def test_gs_usb_handles_are_released(monkeypatch):
     except RuntimeError:
         pass
     assert disposed == ["pyusb-dev-0", "pyusb-dev-1"]
+
+
+def test_uart_ports_use_the_stable_by_id_name(monkeypatch, tmp_path):
+    """Linux renamed a replugged adapter ttyACM0 -> ttyACM1 (bench 2026-11-16); the by-id name stays."""
+    import sys
+    import types
+
+    dev = tmp_path / "ttyACM1"
+    dev.touch()
+    (tmp_path / "by-id").mkdir()
+    link = tmp_path / "by-id" / "usb-1a86_USB_Single_Serial_5ACB042037-if00"
+    link.symlink_to(dev)
+
+    class Port(types.SimpleNamespace):
+        def __lt__(self, other):  # pyserial's ListPortInfo sorts by device
+            return self.device < other.device
+
+    ports = [
+        Port(device=str(dev), description="USB Single Serial"),
+        Port(device="/dev/ttyS0", description="n/a"),
+    ]
+    list_ports = types.ModuleType("serial.tools.list_ports")
+    list_ports.comports = lambda: ports
+    tools = types.ModuleType("serial.tools")
+    tools.list_ports = list_ports
+    monkeypatch.setitem(sys.modules, "serial", types.ModuleType("serial"))
+    monkeypatch.setitem(sys.modules, "serial.tools", tools)
+    monkeypatch.setitem(sys.modules, "serial.tools.list_ports", list_ports)
+    found = {c.channel: c.label for c in detect.channels("uart", by_id_dir=tmp_path / "by-id")}
+    assert str(link) in found and "ttyACM1" in found[str(link)]
+    assert "/dev/ttyS0" in found  # a port without a by-id name keeps its device name

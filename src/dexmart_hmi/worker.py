@@ -61,6 +61,13 @@ def _explain(exc: BaseException) -> tuple[str, str]:
             T("先前一次寫入的結果不明，之後的寫入都被封鎖"),
             T("請按 ✖ 再按 ✔ 重新連線，並重新讀取參數確認。"),
         )
+    if text.startswith("Modbus slave") and "no answer" in text:  # UART: nothing came back at all
+        return (
+            T("驅動器沒有回應"),
+            T(
+                "請檢查驅動器電源、RS-485 線（A／B）、序列埠、站號、鮑率與通訊協議（RTU／ASCII 與 8N1 等設定要與驅動器相同）。"
+            ),
+        )
     return {
         TIME_OUT: (T("驅動器沒有回應"), T("請檢查馬達電源、CAN 線、Node 與傳輸速率。")),
         CMD_DENY: (T("驅動器拒絕這個指令"), ""),

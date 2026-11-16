@@ -24,9 +24,16 @@ def last_error() -> str:
 
 def _gs_usb_devices() -> list[str]:
     """Adapter descriptions in the order python-can numbers them (gs_usb GsUsb.scan)."""
+    import usb.util
     from gs_usb.gs_usb import GsUsb
 
-    return [str(dev) for dev in GsUsb.scan()]
+    names = []
+    for dev in GsUsb.scan():
+        names.append(str(dev))  # reads the product string, which opens a libusb handle
+        # pyusb never closes a handle on its own, and WinUSB allows one: a leftover handle makes the
+        # next can.Bus fail with "[Errno 13] Access denied"
+        usb.util.dispose_resources(dev.gs_usb)
+    return names
 
 
 def channels(backend: str, sys_net: str | Path = "/sys/class/net") -> list[Channel]:

@@ -202,3 +202,51 @@ def test_pick_prefers_the_selected_channel():
     assert pick_detected([(a, [6]), (b, [1, 2])], "can1  (UP)", "socketcan") == (b, [1, 2])
     assert pick_detected([(a, [6]), (b, [])], "can1  (UP)", "socketcan") == (a, [6])
     assert pick_detected([(a, "error"), (b, None)], "can1", "socketcan") is None
+
+
+def test_gs_usb_handles_are_released(monkeypatch):
+    """pyusb never closes a handle and WinUSB allows one: listing adapters and closing a bus both dispose it,
+    or the next open fails with "[Errno 13] Access denied" (Windows, 2026-11-16)."""
+    import sys
+    import types
+
+    from dexmart.transport.pycan import PyCanTransport
+
+    disposed = []
+    usb = types.ModuleType("usb")
+    usb.util = types.ModuleType("usb.util")
+    usb.util.dispose_resources = disposed.append
+
+    class GsUsb:
+        def __init__(self, d):
+            self.gs_usb = d
+
+        def __str__(self):
+            return "candleLight"
+
+        @classmethod
+        def scan(cls):
+            return [cls("pyusb-dev-0")]
+
+    gs = types.ModuleType("gs_usb")
+    gs.gs_usb = types.ModuleType("gs_usb.gs_usb")
+    gs.gs_usb.GsUsb = GsUsb
+    monkeypatch.setitem(sys.modules, "usb", usb)
+    monkeypatch.setitem(sys.modules, "usb.util", usb.util)
+    monkeypatch.setitem(sys.modules, "gs_usb", gs)
+    monkeypatch.setitem(sys.modules, "gs_usb.gs_usb", gs.gs_usb)
+    assert detect._gs_usb_devices() == ["candleLight"]
+    assert disposed == ["pyusb-dev-0"]
+
+    class Bus:
+        gs_usb = GsUsb("pyusb-dev-1")
+
+        def shutdown(self):
+            raise RuntimeError("stop failed")  # released even then
+
+    t = PyCanTransport(bus=Bus())
+    try:
+        t.close()
+    except RuntimeError:
+        pass
+    assert disposed == ["pyusb-dev-0", "pyusb-dev-1"]

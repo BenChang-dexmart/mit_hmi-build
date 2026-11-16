@@ -58,4 +58,21 @@ class PyCanTransport:
     def close(self) -> None:
         if not self._closed:
             self._closed = True
-            self._bus.shutdown()
+            try:
+                self._bus.shutdown()
+            finally:
+                _release_usb(self._bus)
+
+
+def _release_usb(bus) -> None:
+    """Close the libusb handle of a gs_usb bus. pyusb keeps it open until disposed, and WinUSB allows one
+    handle per adapter, so without this the next open of the same adapter fails with "Access denied"."""
+    dev = getattr(getattr(bus, "gs_usb", None), "gs_usb", None)
+    if dev is None:
+        return
+    try:
+        import usb.util
+
+        usb.util.dispose_resources(dev)
+    except Exception:  # best effort: the bus is already shut down
+        pass

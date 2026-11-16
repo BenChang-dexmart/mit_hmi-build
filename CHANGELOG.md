@@ -12,6 +12,10 @@
 - SDK：`Controller.uart(port, baudrate, slave=..., protocol="rtu"|"ascii", bytesize, parity, stopbits)`、`Controller.can_frames`、`dexmart.modbus`（FC3／FC6 編解碼、CRC、暫存器對應）、`transport.modbus_serial.ModbusSerialTransport`（把 SDK 的 SDO 讀寫轉成 Modbus：群組一次讀一個區塊、寫入用 FC6、300Ah 命令寫到 0A00h＋命令碼、Modbus 例外變成 SDO abort、沒有回應或回覆不對就當成逾時、讀取多試一次、寫入不重送）、`transport.mock.MockSerialPort`；`ModbusSerialTransport.send_raw()`（Mini-Master、Multi-Drive）與 `pulse_dtr()`；`modbus.multidrive_body()`、`ascii_frame()`。ASCII 模式的識別字串照 A_HMI 讀（字元直接放在資料欄，每個暫存器 4 個字元）。第一次通訊讀 8000h（COM 碼決定區塊大小與識別字串的讀法）；回覆跟請求一模一樣時判定為轉接器回音或 TXD／RXD 短路，之後所有通訊都拒絕（避免把回音當成寫入成功）。pyserial 是選用套件，Windows 安裝檔與 .deb 已內含。
 - **UART 只在模擬下測過**（`docs/ACCEPTANCE.md` 步驟 35）。
 
+### 修正（Windows gs_usb，2026-11-16，未在 Windows 實測）
+
+- Windows 開程式或按「偵測通道與 Node」時，gs_usb 一直出現 `[Errno 13] Access denied (insufficient permissions)`，沒有其他程式占用也一樣。原因：列出轉接器時讀產品名稱、以及關閉連線時，pyusb 開的 USB handle 都沒有關，而 WinUSB 一個轉接器只准一個 handle。現在列完轉接器、關閉連線後都會釋放 handle。
+
 ### 修正（2026-11-13 全專案審查，只在模擬下測過）
 
 - Multi-Drive：JG 等其他工作（參數寫入、PDO 讀取）結束的期間送出的 FREE／ISTOP 沒有被算到，匯流排上變成停止之後才送出 JG。現在等待期間有停止就不送出運轉指令。

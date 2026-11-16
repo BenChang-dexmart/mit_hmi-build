@@ -337,6 +337,13 @@ def test_keypad_opens_from_diagnosis_and_writes_ram(app):
     # machine those take seconds each and the queue never empties, so wait long instead of waiting for idle.
     _until(app, lambda: _drive(app).ram[(9, 17)] == 2, 30.0)
     assert not [w for w in app.winfo_children() if isinstance(w, tk.Toplevel) and isinstance(w, CalcDialog)]
+    again = CalcDialog(
+        app, "09-17", {"eep": 0, "ram": 2}
+    )  # the next dialog starts at the target last written
+    assert (
+        again.target.get() == "ram" and again.display.get() == "2"
+    )  # bench 2026-11-16: RAM writes went to EEP
+    again.destroy()
 
 
 def test_language_switch_with_a_monitor_read_in_flight_keeps_the_worker_alive(app):
@@ -361,7 +368,7 @@ def test_overview_polls_round_robin_and_retries_offline(multi):
 
     multi.open_overview()
     ov = multi.overview
-    ov.retry_s = 0.5
+    multi.retry_s = 0.5
     _pump(multi, 2.0)
     assert ov.tree.set("6", "online") == "在線" and ov.tree.set("8", "online") == "離線"
     assert ov.tree.set("6", "d01") != "" and ov.tree.set("7", "d01") != ""
@@ -462,9 +469,9 @@ def test_emergency_stop_unblocks_overview_polling(multi):
     ov = multi.overview
     multi.worker.submit(lambda: time.sleep(0.5))  # the overview's read queues behind this and gets dropped
     ov._tick()
-    assert ov._pending
+    assert multi._probing
     multi.emergency_stop()
-    _until(multi, lambda: not ov._pending)
+    _until(multi, lambda: not multi._probing)
 
 
 def test_emergency_stop_delivers_cancellations_to_queued_page_reads(multi, monkeypatch):
@@ -515,9 +522,33 @@ def test_overview_marks_a_node_offline_when_it_stops_answering(multi):
     _until(multi, lambda: 7 not in multi.online and multi.overview.tree.set("7", "online") == "離線")
 
 
+def test_nodes_are_watched_without_the_overview_and_another_axis_does_not_change_the_link_status(multi):
+    from dexmart import MockDrive
+    from dexmart_hmi.worker import FINE
+
+    multi.WATCH_MS, multi.retry_s = 100, 0.5
+    multi._watch()  # the timer started at the 2 s of the class
+    drives = multi.controller.transport.drives
+    old = drives.pop(7)  # node 7 loses power; the overview is closed (bench 2026-11-16: it stayed online)
+    _until(multi, lambda: 7 not in multi.online, 15)
+    assert multi._link_logged == FINE and "Node 7" in multi.status_label.cget("text")  # axis 6 is fine
+    drives[7] = old
+    drives[8] = MockDrive(8)  # silent at connect, powered now
+    _until(multi, lambda: multi.online == {6, 7, 8}, 15)
+
+
+def test_nodes_are_not_watched_while_a_window_controls_an_axis(multi, monkeypatch):
+    multi.WATCH_MS = 100
+    monkeypatch.setattr(multi, "control_holder", lambda m=None: "MIT")  # the stop buttons share the worker
+    multi._watch()  # the timer started at the 2 s of the class: without this the guard is hardly exercised
+    del multi.controller.transport.drives[7]
+    _pump(multi, 5.0)
+    assert 7 in multi.online
+
+
 def test_offline_retry_does_a_real_read_not_the_cached_identity(multi):
     multi.open_overview()
-    multi.overview.retry_s = 0.5
+    multi.retry_s = 0.5
     _pump(multi, 1.5)
     del multi.controller.transport.drives[7]  # node 7 (identity cached) loses power
     _pump(multi, 6.0)  # detection takes about 3 sdo_timeouts; the offline retries after it keep it offline
@@ -818,6 +849,7 @@ def _ready(rec):
         _connect(app)
     drive = app.controller.transport.drives[app.motor.node]
     drive.ram[(1, 11)] = 5  # CIA402_CAN
+    drive.ram[(5, 23)] = 500  # CAN timeout: PT/CST Enable asks for it
     app.open_cia402()
     _page(app).do_prepare()
     _until(app, lambda: app.motor.cia402().prepared)
@@ -925,6 +957,18 @@ def test_cia402_pt_and_cst_torque_is_capped_by_the_window_and_the_model(cia):
         _until(app, lambda: drive.od[(0x6071, 0)] == 0 and not page._tq_running and not page._busy)
         page.do_disable_voltage()
         _until(app, lambda: not app.motor.cia402().enabled)
+
+
+def test_cia402_pt_and_cst_enable_need_the_drive_can_timeout(cia):
+    app = cia.app
+    drive = _ready(cia)
+    page = _page(app)
+    drive.ram[(5, 23)] = 0  # bench 2026-11-16: without 05-23 a pulled cable leaves the torque on
+    for key in ("pt", "cst"):
+        page.pick_mode(key)
+        page.do_enable()
+        _until(app, lambda: cia.errors and not page._busy)
+        assert "05-23" in cia.errors.pop() and drive.controlwords == [] and drive.od[(0x6061, 0)] == 0
 
 
 def test_cia402_pt_enable_is_refused_without_model_currents(cia, monkeypatch):

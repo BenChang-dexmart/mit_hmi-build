@@ -313,6 +313,15 @@ TABLE: dict[str, tuple[str, str]] = {
     "多軸總覽": ("多轴总览", "All axes"),
     "韌體": ("固件", "Firmware"),
     "在線": ("在线", "Online"),
+    "Node {n} 沒有回應，標為離線": (
+        "Node {n} 没有响应，标为离线",
+        "Node {n} does not answer: marked offline",
+    ),
+    "Node {n} 恢復連線": ("Node {n} 恢复连接", "Node {n} is online again"),
+    "05-23（CAN 通訊逾時）是 0：程式關閉或 CAN 斷線時驅動器會保持最後的力矩。請把 05-23 設成非 0（例如 500）並按 Configure，再 Enable PT／CST。": (
+        "05-23（CAN 通讯超时）是 0：程序关闭或 CAN 断线时驱动器会保持最后的力矩。请把 05-23 设成非 0（例如 500）并按 Configure，再 Enable PT／CST。",
+        "05-23 (CAN timeout) is 0: when this program closes or the CAN cable is pulled, the drive keeps the last torque. Set 05-23 to a value other than 0 (e.g. 500), press Configure, then Enable PT / CST.",
+    ),
     "離線": ("离线", "Offline"),
     "馬達狀態": ("电机状态", "Motor state"),
     "報警": ("报警", "Alarm"),

@@ -190,7 +190,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 </ul>
 <p><span class="step">Step 3</span>　按 OK，再點擊 ✔（連線）。</p>
 <figure><img src="img/connect.png" style="width:48%"><figcaption>圖 2-1　連線設定</figcaption></figure>
-<p>連線後，參數、監視資料與診斷會開始更新。請確認左下角顯示「連線正常」，右下角顯示的型號、device name 與韌體正確。連線時沒有回應的 Node 標示「離線」，不能切換成目前軸；開著多軸總覽（見 6.4）時每 10 秒重試一次，恢復後自動變回連線。多軸總覽沒開時不會重試，連線後才斷電的 Node 也不會被標成離線：切換到它只會顯示逾時、沒有數據。</p>
+<p>連線後，參數、監視資料與診斷會開始更新。請確認左下角顯示「連線正常」，右下角顯示的型號、device name 與韌體正確。沒有回應的 Node 標示「離線」，不能切換成目前軸。連線兩顆以上時，程式會輪流確認每一顆是否還有回應：斷電的 Node 幾秒內標成「離線」，左下角顯示「Node n 沒有回應，標為離線」；每 10 秒重試一顆離線的 Node，恢復後自動變回連線。離線的不是目前軸時，左下角的連線狀態不受影響。MIT、CiA 402、Multi-Drive 控制中或 Net IO 運轉輸入開著時暫停這個確認，也不重試離線的 Node（等一顆沒有回應的 Node 時，CiA 402 的停止命令要排在後面，最多慢約 1 秒）。</p>
 
 <h2 id="s2-3">2.3 型號與控制權限</h2>
 <p>程式依驅動器的 device name（1008h）判斷型號，再依韌體版號載入對應的 A_HMI 參數檔。能做的事依參數檔而定：</p>
@@ -244,7 +244,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 
 <h2 id="s3-2">3.2 參數寫入</h2>
 <p><span class="step">Step 1</span>　滑鼠雙擊要修改的參數，出現小算盤。</p>
-<p><span class="step">Step 2</span>　選擇寫入對象：「數值」寫 EEP，「Ram」寫 RAM。小算盤會先填入目前的值，第一個按鍵會取代它。</p>
+<p><span class="step">Step 2</span>　選擇寫入對象：「數值」寫 EEP，「Ram」寫 RAM。程式啟動後第一次是「數值」，之後沿用上一次寫入時選的對象，寫入前請看一眼。小算盤會先填入目前的值，第一個按鍵會取代它。</p>
 <p><span class="step">Step 3</span>　輸入數值（點擊數字或用鍵盤）。以 bit 定義的參數可以直接點 Bit 列的 0／1 切換；灰色的 bit 是不能寫的位元。上方顯示允許的範圍與 16 進位值。</p>
 <p><span class="step">Step 4</span>　點擊 OK。寫 EEP 時會先出現確認框，寫出 Node、舊值與新值；按「是」才寫入。寫入後程式會讀回確認。</p>
 <p><span class="step">Step 5</span>　生效方式為 C 的參數，寫完要按工具列的 C（Configure）。</p>
@@ -380,7 +380,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <tr><td>CSV 週期速度（9）</td><td>通過</td><td>速度上限</td><td>與 PV 相同的操作。沒有加減速，驅動器直接跟目標速度。</td></tr>
 <tr><td>CST 力矩（直接，−1）</td><td>通過（50‰）</td><td>力矩上限、力矩模式速度上限</td><td>與 PT 相同的操作，但目標力矩直接寫入，不加斜坡。</td></tr>
 </table>
-<div class="note"><b>力矩模式（PT、CST）注意：</b>力矩模式不保持位置，Enable 後軸可以自由轉動，「歸零」只放掉力矩，不煞車，有負載會落下。空載時沒有阻尼：先確認軸可以自由轉動。空載時馬達會加速，最高到「力矩模式速度上限」。限速由本程式執行：程式關閉或 CAN 斷線時，驅動器會保持最後的力矩，必須能隨時切斷電源。要讓驅動器在通訊中斷時自己停下，把參數 05-23（CAN 通訊逾時，ms）設成非 0 並 Configure：沒有任何 CAN 通訊超過這個時間，驅動器進入警報 21 並停止出力（PJI106、05-23 = 500 實測約 0.5 秒），解除方法：CiA 402 視窗按 Prepare、再按 Fault reset（之後可以再 Enable）；工具列的 R（Alarm Reset）解除不了；Reset Drive 或斷電也可以。已測試：兩台 PJI106、空載、50‰，正方向與負方向（一台約 90000 inc/s、歸零後滑行約 60000 inc；另一台約 25000 inc/s、歸零後幾乎立即停下：速度依個體的摩擦而不同）；大於 100‰、帶負載與其他型號尚未測試。</div>
+<div class="note"><b>力矩模式（PT、CST）注意：</b>力矩模式不保持位置，Enable 後軸可以自由轉動，「歸零」只放掉力矩，不煞車，有負載會落下。空載時沒有阻尼：先確認軸可以自由轉動。空載時馬達會加速，最高到「力矩模式速度上限」。限速由本程式執行：程式關閉或 CAN 斷線時，驅動器會保持最後的力矩，必須能隨時切斷電源。所以 PT／CST 的 Enable 要求參數 05-23（CAN 通訊逾時，ms）不是 0：先把 05-23 設成非 0（例如 500）並按 Configure，否則 Enable 會被拒絕（程式只能讀到 05-23 已寫入，讀不到 Configure 是否做過）。設定之後，沒有任何 CAN 通訊超過這個時間，驅動器進入警報 21 並停止出力（PJI106、05-23 = 500 實測約 0.5 秒），解除方法：CiA 402 視窗按 Prepare、再按 Fault reset（之後可以再 Enable）；工具列的 R（Alarm Reset）解除不了；Reset Drive 或斷電也可以。已測試：兩台 PJI106、空載、50‰，正方向與負方向（一台約 90000 inc/s、歸零後滑行約 60000 inc；另一台約 25000 inc/s、歸零後幾乎立即停下：速度依個體的摩擦而不同）；大於 100‰、帶負載與其他型號尚未測試。</div>
 <p class="small">模式標題旁顯示「已在 PJI106 測試」；右邊的「模式說明」按鈕開一個可縮放的視窗，列出該模式的測試結果與注意事項。inc 是編碼器計數。</p>
 </div>
 <figure><img src="img/cia402-pv.png" style="width:62%"><figcaption>圖 6-3　CiA 402 控制視窗（PV）</figcaption></figure>

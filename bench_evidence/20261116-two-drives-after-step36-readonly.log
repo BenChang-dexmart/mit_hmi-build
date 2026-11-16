@@ -1,0 +1,7 @@
+after step 36, read only, can0 2026-11-16 18:05:12
+node 3 eep changed since 2026-11-16 17:01:11: {}
+node 3 ram changed since 2026-11-16 17:01:11: {}
+node 3 Data01 = 6 | Data02 = 0 | Data05 speed = 0
+node 6 eep changed since 2026-11-16 16:40:00: {'01-11': (1, 6)}
+node 6 ram changed since 2026-11-16 16:40:00: {'01-11': (1, 5), '05-23': (0, 500)}
+node 6 Data01 = 6 | Data02 = 0 | Data05 speed = 0

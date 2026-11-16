@@ -31,7 +31,6 @@ from dexmart.errors import (
     SafetyError,
     SdoAbortError,
     SdoProtocolError,
-    SdoTimeoutError,
     SessionClosedError,
 )
 from dexmart.motor import NODE_ID_PARAM
@@ -123,7 +122,7 @@ class CalcDialog(tk.Toplevel):
         self.configure(background=theme.BG)
         outer = ttk.Frame(self, padding=12)
         outer.pack()
-        self.target = tk.StringVar(value="eep")
+        self.target = tk.StringVar(value=app.calc_target)  # bench 2026-11-16: 5 of 7 RAM writes went to EEP
         left = ttk.LabelFrame(outer, text=T("寫入對象"), padding=8)
         left.grid(row=0, column=0, sticky="ns", padx=(0, 12))
         for r, (key, label, writable) in enumerate(
@@ -326,6 +325,7 @@ class CalcDialog(tk.Toplevel):
 
         def write():
             log.info("parameter write", node=m.node, pid=pid, target=target, value=raw)
+            self.app.calc_target = target
             m.write_raw(pid, raw, target, confirm=target == "eep")
             try:
                 return m.read_raw(pid, target)
@@ -2163,6 +2163,16 @@ class Cia402Page(ToolPage):
                     if limit is None:
                         raise SafetyError(T("型號沒有額定／峰值力矩：沒有力矩上限，不能 Enable PT／CST。"))
                     cap = min(torque, limit)
+                    # the speed limit of these modes lives in this program: without the drive's own CAN
+                    # timeout a crash or a pulled cable leaves the last torque on (bench 2026-11-16: with
+                    # 05-23 = 500 the drive faults 0.5 s after the last frame). RAM only says it was written:
+                    # whether Configure applied it cannot be read
+                    if m.read_raw("05-23", "ram") == 0:
+                        raise SafetyError(
+                            T(
+                                "05-23（CAN 通訊逾時）是 0：程式關閉或 CAN 斷線時驅動器會保持最後的力矩。請把 05-23 設成非 0（例如 500）並按 Configure，再 Enable PT／CST。"
+                            )
+                        )
                 else:  # PT/CST have no velocity set-point: their vmax is the window's own speed limit
                     c.set_velocity_limit(vmax)
                 c.set_mode(number, confirm=True)
@@ -2674,10 +2684,8 @@ class OverviewWindow(tk.Toplevel):
         self.tree.frame.pack(fill="both", expand=True, padx=8, pady=8)
         self.tree.bind("<Double-1>", self._open_axis)
         ttk.Label(self, text=T("唯讀；雙擊開單軸監視"), style="Muted.TLabel").pack(anchor="w", padx=8)
-        self.tick_ms, self.retry_s = 500, 10.0
+        self.tick_ms = 500
         self._next = 0
-        self._pending = False
-        self._last_try: dict[int, float] = {}
         self.protocol("WM_DELETE_WINDOW", self.close)
         self._job = self.after(10, self._tick)
 
@@ -2713,53 +2721,23 @@ class OverviewWindow(tk.Toplevel):
         motors = controller.motors
         for node, motor in motors.items():
             self._row(node, motor)
-        if self._pending or not motors:
+        if not motors:
             return
         nodes = sorted(motors)
         node = nodes[self._next % len(nodes)]
-        self._next += 1
         motor = motors[node]
-        if node not in self.app.online:
-            now = time.monotonic()
-            if now - self._last_try.get(node, 0.0) < self.retry_s:
-                return
-            self._last_try[node] = now
 
-            # a real SDO read: identity is cached after the first success (bench 2026-10-07: a dead node
-            # looked online again); identity itself was read at connect or by an earlier retry
-            def job():
-                try:
-                    motor.read_error_register()
-                except SdoAbortError:
-                    pass  # the node answered (a UART link refuses 1001h after a real read of its 8000h)
-                source = pick_model(motor, motor.identity)  # as at connect: model from 1008h, file loaded
-                motor.driver
-                return source
-
-        else:
-            job = lambda: motor.read_monitor(keys=self.KEYS)  # noqa: E731
-        self._pending = True
-
-        def done(result):
-            self._pending = False
-            if not self.winfo_exists() or self.app.controller is not controller:
-                return
-            if isinstance(result, SdoTimeoutError) and node in self.app.online:
-                self._last_try[node] = time.monotonic()
-                self.app.mark_offline(node)  # retried every retry_s like any offline node
-                return
-            if isinstance(result, BaseException):
-                return  # the status bar shows the error; the row keeps its last values
-            if node not in self.app.online:
-                self.app.model_source[node] = result
-                self.app.mark_online(node)
+        def fill(result):
+            if not self.winfo_exists():
                 return
             for key, col in zip(self.KEYS, ("d01", "d02", "d08")):
                 r = result.get(key)
                 value = "" if r is None else r.value / 100 if key == "Data08" else r.value
                 self.tree.set(str(node), col, value)
 
-        self.app.worker.submit(job, done, done)
+        # liveness (offline on a timeout, online again on an answer) is App.probe, shared with App._watch
+        if self.app.probe(node, lambda: motor.read_monitor(keys=self.KEYS), fill):
+            self._next += 1
 
     def _open_axis(self, _event):
         sel = self.tree.selection()

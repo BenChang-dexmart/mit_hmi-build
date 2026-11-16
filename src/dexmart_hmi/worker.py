@@ -141,7 +141,10 @@ class Worker:
             while True:
                 callback, result, exc = self._results.get_nowait()
                 try:  # one failing callback (e.g. a page destroyed by a language switch) must not stop the pump
-                    self._on_status(classify(exc), exc)
+                    if not getattr(
+                        callback, "quiet", False
+                    ):  # App.probe of an axis that is not the current one
+                        self._on_status(classify(exc), exc)
                     if callback is not None:
                         callback(exc if exc is not None else result)
                 except Exception:

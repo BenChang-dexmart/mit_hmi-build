@@ -834,6 +834,13 @@ class App(tk.Tk):
             0  # bumped by every stop: a confirmed Enable that has not run yet must not run after it
         )
         self._connecting = False
+        self.calc_target = "eep"  # 小算盤 寫入對象: the last one written in this run (A_HMI's 數值 at start)
+        self.retry_s = 10.0  # one offline node is read again this often (in turn when several are offline:
+        # a dead read holds the worker for the SDO retries, about 3 s at the default timeout)
+        self._probing = False
+        self._last_retry = 0.0
+        self._tried: dict[int, float] = {}  # offline node -> when it was last read
+        self._watch_next = 0
         self._note_until = 0.0
         self._link_logged = FINE  # last link state written to the log
         self._link_hint = ""  # what to do about the CAN interface, shown while the link is not fine
@@ -854,6 +861,7 @@ class App(tk.Tk):
         self._build()
         self.bind_all("<Escape>", lambda _e: self.emergency_stop(), add="+")
         self.protocol("WM_DELETE_WINDOW", self._quit)
+        self.after(self.WATCH_MS, self._watch)
         if auto_connect:
             self.after(300, self.auto_connect)
 
@@ -1412,6 +1420,7 @@ class App(tk.Tk):
             log.info("connect", backend=s["backend"], channel=s["channel"], online=list(result[1]))
             self.controller, online, current, self.model_source = result
             self.online = set(online)
+            self._last_retry, self._tried = 0.0, {}
             self.motor = self.controller.motors[current]
             self.settings["current"] = current
             self.connected_with = s
@@ -1613,9 +1622,94 @@ class App(tk.Tk):
         if m is not None:
             self.open_axis_monitor(m.node, kind)
 
+    WATCH_MS = 2000  # one node per tick; the overview window reads faster and takes over while it is open
+
+    def _watch(self):
+        """Liveness of every node while the overview is closed (bench 2026-11-16: without it a node that lost
+        power stayed online and one that was silent at connect never came back). Not with one motor (its pages
+        show a timeout themselves) and not while a window controls an axis (see _controlled)."""
+        self.after(self.WATCH_MS, self._watch)
+        c = self.controller
+        if c is None or self.overview is not None or len(c.motors) < 2 or self._controlled():
+            return
+        nodes = sorted(c.motors)
+        if self.probe(nodes[self._watch_next % len(nodes)]):
+            self._watch_next += 1
+
+    def _controlled(self) -> bool:
+        """A window drives an axis: no read of a node that may be dead then. The session runs one SDO exchange
+        at a time (Session._sdo_lock), so a CiA 402 stop word or the Net IO clear would wait behind that read
+        for its timeout (review 2026-11-16: the stops themselves do not use the worker)."""
+        motors = self.controller.motors.values()
+        return any(self.control_holder(m) for m in motors) or self.netio.page.motion_on()
+
+    def probe(self, node: int, read=None, then=None) -> bool:
+        """Queue one read of a connected node: an SDO timeout marks it offline, an answer from an offline node
+        marks it online again (one offline node per retry_s). read: the job for an online node (default 1001h),
+        then(result) gets what it returned. False when the last probe is still out. A node that is not the
+        current axis does not change the link status: the axis list and the overview name it."""
+        from dexmart.errors import SdoAbortError, SdoTimeoutError
+
+        from .pages import pick_model
+
+        if self._probing:
+            return False
+        controller = self.controller
+        was_online = node in self.online
+        if not was_online:
+            now = time.monotonic()
+            if now - self._last_retry < self.retry_s or self._controlled():  # also with the overview open
+                return True
+            self._last_retry = now
+            # the offline node that waited longest, not the one whose turn it is: with one timer for all of
+            # them the round-robin could land on the same node every time (review 2026-11-16)
+            node = min(
+                (n for n in controller.motors if n not in self.online), key=lambda n: self._tried.get(n, 0.0)
+            )
+            self._tried[node] = now
+        motor = controller.motors[node]
+
+        def alive():
+            # a real SDO read: identity is cached after the first success (bench 2026-10-07: a dead node
+            # looked online again); identity itself was read at connect or by an earlier retry
+            try:
+                motor.read_error_register()
+            except SdoAbortError:
+                pass  # the node answered (a UART link refuses 1001h after a real read of its 8000h)
+            if was_online:
+                return None
+            source = pick_model(motor, motor.identity)  # as at connect: model from 1008h, file loaded
+            motor.driver
+            return source
+
+        def done(result):
+            self._probing = False
+            if self.controller is not controller:
+                return
+            if isinstance(result, SdoTimeoutError):
+                if node in self.online:
+                    self._last_retry = self._tried[node] = time.monotonic()
+                    self.mark_offline(node)  # retried like any offline node
+                return
+            if isinstance(result, BaseException):
+                return  # the status bar shows the error (current axis)
+            if node not in self.online:
+                if not was_online:
+                    self.model_source[node] = result
+                    self.mark_online(node)
+                return
+            if then is not None:
+                then(result)
+
+        done.quiet = self.motor is None or node != self.motor.node
+        self._probing = True
+        self.worker.submit(alive if read is None or not was_online else read, done, done)
+        return True
+
     def mark_online(self, node: int):
         if node not in self.online:
             log.info("node online again", node=node)  # bench 2026-11-16: a drop left only the link line
+            self.note(T("Node {n} 恢復連線", n=node), theme.OK)
         self.online.add(node)
         self._refresh_axis_box()
         for window in list(self.axis_windows.values()):
@@ -1625,6 +1719,7 @@ class App(tk.Tk):
     def mark_offline(self, node: int):
         if node in self.online:
             log.info("node offline", node=node)
+            self.note(T("Node {n} 沒有回應，標為離線", n=node))
         self.online.discard(node)
         self._refresh_axis_box()
         for window in list(self.axis_windows.values()):

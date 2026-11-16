@@ -1,0 +1,50 @@
+2026-11-16 17:56:18,326 INFO dexmart_hmi: start app='Dexmart HMI 1.6.0' python='3.14.4' os='Linux-7.0.0-43-generic-x86_64-with-glibc2.43' baud=115200 protocol='rtu' bytesize=8 parity='N' stopbits=1 rs485=True slave=255 backend='socketcan' channel='can0' bitrate=1000000 nodes='3,6' current=3 model='Auto' sdo_timeout=1.0
+2026-11-16 17:56:22,057 INFO dexmart_hmi: scan backend='socketcan' channel='can0' up=True nodes=[3, 6]
+2026-11-16 17:56:22,217 INFO dexmart_hmi: node=3 online model='PJI106' source='device_name' device='01-OMS2C-N015RE' hw='02' fw='OMS2MD1V100b 2026070210T11' driver='OMS2MD1_V0100_Note_CH.mdi2' driver_error='' control=True
+2026-11-16 17:56:22,404 INFO dexmart_hmi: node=6 online model='PJI106' source='device_name' device='01-OMS2C-N015RE' hw='02' fw='OMS2MD1V100b 2026070210T11' driver='OMS2MD1_V0100_Note_CH.mdi2' driver_error='' control=True
+2026-11-16 17:56:22,408 INFO dexmart_hmi: connect backend='socketcan' channel='can0' online=[3, 6]
+2026-11-16 17:56:53,741 INFO dexmart_hmi: node offline node=3
+2026-11-16 17:57:24,745 INFO dexmart_hmi: node online again node=3
+2026-11-16 17:57:41,838 INFO dexmart_hmi: confirm what='Enable' node=3 model='PJI106' source='device_name' answer=True
+2026-11-16 17:57:41,844 INFO dexmart_hmi: mit enable node=3 kp=0.0 kd=0.0 tau=0.0
+2026-11-16 17:57:58,127 INFO dexmart_hmi: mit disable node=3
+2026-11-16 17:58:00,781 INFO dexmart_hmi: emergency stop nodes=[3, 6] fd_errors=None
+2026-11-16 17:58:00,784 INFO dexmart_hmi: disconnect
+2026-11-16 17:58:00,919 INFO dexmart_hmi: action what='中斷連線' ok=True
+2026-11-16 17:59:02,358 INFO dexmart_hmi: node=3 online model='PJI106' source='device_name' device='01-OMS2C-N015RE' hw='02' fw='OMS2MD1V100b 2026070210T11' driver='OMS2MD1_V0100_Note_CH.mdi2' driver_error='' control=True
+2026-11-16 17:59:02,491 INFO dexmart_hmi: node=6 online model='PJI106' source='device_name' device='01-OMS2C-N015RE' hw='02' fw='OMS2MD1V100b 2026070210T11' driver='OMS2MD1_V0100_Note_CH.mdi2' driver_error='' control=True
+2026-11-16 17:59:02,501 INFO dexmart_hmi: connect backend='socketcan' channel='can0' online=[3, 6]
+2026-11-16 17:59:15,308 INFO dexmart_hmi: parameter write node=6 pid='01-11' target='eep' value=6
+2026-11-16 17:59:15,344 INFO dexmart_hmi: action what='寫入 01-11' ok=True
+2026-11-16 17:59:17,153 INFO dexmart_hmi: action what='Configure' ok=True
+2026-11-16 17:59:26,340 INFO dexmart_hmi: confirm what='Enable' node=6 model='PJI106' source='device_name' answer=True
+2026-11-16 17:59:26,346 INFO dexmart_hmi: mit enable node=6 kp=0.0 kd=0.0 tau=0.0
+2026-11-16 17:59:59,709 INFO dexmart_hmi: mit disable node=6
+2026-11-16 18:00:05,791 INFO dexmart_hmi: node offline node=3
+2026-11-16 18:00:16,340 INFO dexmart_hmi: mit disable node=6
+2026-11-16 18:00:16,814 INFO dexmart_hmi: node online again node=3
+2026-11-16 18:00:56,231 INFO dexmart_hmi: parameter write node=6 pid='01-11' target='ram' value=5
+2026-11-16 18:00:56,261 INFO dexmart_hmi: action what='寫入 01-11' ok=True
+2026-11-16 18:00:58,188 INFO dexmart_hmi: action what='Configure' ok=True
+2026-11-16 18:01:03,221 INFO dexmart_hmi: cia402 prepare node=6 detail='start' ok=True
+2026-11-16 18:01:03,222 INFO dexmart_hmi: action what='Prepare' ok=True
+2026-11-16 18:01:10,606 INFO dexmart_hmi: confirm what='CiA 402 Enable' node=6 model='PJI106' source='device_name' answer=True
+2026-11-16 18:01:10,609 INFO dexmart_hmi: cia402 enable node=6 detail='start mode=-1 vmax=100000 acc=None torque=100' error='SafetyError: 05-23（CAN 通訊逾時）是 0：程式關閉或 CAN 斷線時驅動器會保持最後的力矩。請把 05-23 設成非 0（例如 500）並按 Configure，再 Enable PT／CST。'
+2026-11-16 18:01:32,226 INFO dexmart_hmi: parameter write node=6 pid='05-23' target='ram' value=500
+2026-11-16 18:01:32,245 INFO dexmart_hmi: action what='寫入 05-23' ok=True
+2026-11-16 18:01:35,364 INFO dexmart_hmi: action what='Configure' ok=True
+2026-11-16 18:01:36,921 INFO dexmart_hmi: cia402 prepare node=6 detail='start' ok=True
+2026-11-16 18:01:36,947 INFO dexmart_hmi: action what='Prepare' ok=True
+2026-11-16 18:01:39,871 INFO dexmart_hmi: confirm what='CiA 402 Enable' node=6 model='PJI106' source='device_name' answer=True
+2026-11-16 18:01:40,236 INFO dexmart_hmi: cia402 enable node=6 detail='start mode=-1 vmax=100000 acc=None torque=100' ok=True
+2026-11-16 18:01:48,874 INFO dexmart_hmi: emergency stop nodes=[3, 6] fd_errors=None
+2026-11-16 18:01:48,876 INFO dexmart_hmi: disconnect
+2026-11-16 18:01:48,990 INFO dexmart_hmi: action what='中斷連線' ok=True
+2026-11-16 18:03:22,716 INFO dexmart_hmi: start app='Dexmart HMI 1.6.0' python='3.14.4' os='Linux-7.0.0-43-generic-x86_64-with-glibc2.43' baud=115200 protocol='rtu' bytesize=8 parity='N' stopbits=1 rs485=True slave=255 backend='socketcan' channel='can0' bitrate=1000000 nodes='3,6' current=6 model='Auto' sdo_timeout=1.0
+2026-11-16 18:03:26,287 INFO dexmart_hmi: scan backend='socketcan' channel='can0' up=True nodes=[3, 6]
+2026-11-16 18:03:26,395 INFO dexmart_hmi: node=3 online model='PJI106' source='device_name' device='01-OMS2C-N015RE' hw='02' fw='OMS2MD1V100b 2026070210T11' driver='OMS2MD1_V0100_Note_CH.mdi2' driver_error='' control=True
+2026-11-16 18:03:26,506 INFO dexmart_hmi: node=6 online model='PJI106' source='device_name' device='01-OMS2C-N015RE' hw='02' fw='OMS2MD1V100b 2026070210T11' driver='OMS2MD1_V0100_Note_CH.mdi2' driver_error='' control=True
+2026-11-16 18:03:26,531 INFO dexmart_hmi: connect backend='socketcan' channel='can0' online=[3, 6]
+2026-11-16 18:04:00,806 INFO dexmart_hmi: emergency stop nodes=[3, 6] fd_errors=None
+2026-11-16 18:04:00,809 INFO dexmart_hmi: disconnect
+2026-11-16 18:04:00,946 INFO dexmart_hmi: action what='中斷連線' ok=True

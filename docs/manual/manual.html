@@ -2,13 +2,13 @@
 <html lang="zh-Hant">
 <head>
 <meta charset="utf-8">
-<title>DexmartHMI 1.6.0 使用說明</title>
+<title>DexmartHMI 1.6.1 使用說明</title>
 <style>
 @page {
   size: A4;
   margin: 22mm 18mm 20mm 18mm;
-  @top-right { content: "DexmartHMI 1.6.0　使用說明"; font: 8pt "Noto Sans CJK TC"; color: #555; }
-  @bottom-left { content: "Revision 1.3　　Release Date 2026-11-16"; font: 8pt "Noto Sans CJK TC"; color: #555; }
+  @top-right { content: "DexmartHMI 1.6.1　使用說明"; font: 8pt "Noto Sans CJK TC"; color: #555; }
+  @bottom-left { content: "Revision 1.4　　Release Date 2026-11-16"; font: 8pt "Noto Sans CJK TC"; color: #555; }
   @bottom-center { content: "創盟電子工業股份有限公司"; font: 8pt "Noto Sans CJK TC"; color: #555; }
   @bottom-right { content: "Page " counter(page) " of " counter(pages); font: 8pt "Noto Sans CJK TC"; color: #555; }
 }
@@ -55,9 +55,9 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <section class="cover">
   <div class="co">創盟電子工業股份有限公司　Dexmart 關節模組</div>
   <div>
-    <div class="t1">DexmartHMI 1.6.0</div>
+    <div class="t1">DexmartHMI 1.6.1</div>
     <div class="t2">使用說明</div>
-    <div class="t3">Revision 1.3 — 2026-11-16</div>
+    <div class="t3">Revision 1.4 — 2026-11-16</div>
     <div class="t3">適用馬達：PJI106（OMS2）、PJI78（OMS1）、PJI57 CAN 版（OMJ1）</div>
   </div>
   <div class="foot">本說明書依 A_HMI V3.00 使用說明（UM-01-S0281）的章節編排。<br>
@@ -380,7 +380,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <tr><td>CSV 週期速度（9）</td><td>通過</td><td>速度上限</td><td>與 PV 相同的操作。沒有加減速，驅動器直接跟目標速度。</td></tr>
 <tr><td>CST 力矩（直接，−1）</td><td>通過（50‰）</td><td>力矩上限、力矩模式速度上限</td><td>與 PT 相同的操作，但目標力矩直接寫入，不加斜坡。</td></tr>
 </table>
-<div class="note"><b>力矩模式（PT、CST）注意：</b>力矩模式不保持位置，Enable 後軸可以自由轉動，「歸零」只放掉力矩，不煞車，有負載會落下。空載時沒有阻尼：先確認軸可以自由轉動。空載時馬達會加速，最高到「力矩模式速度上限」。限速由本程式執行：程式關閉或 CAN 斷線時，驅動器會保持最後的力矩，必須能隨時切斷電源。所以 PT／CST 的 Enable 要求參數 05-23（CAN 通訊逾時，ms）不是 0：先把 05-23 設成非 0（例如 500）並按 Configure，否則 Enable 會被拒絕（程式只能讀到 05-23 已寫入，讀不到 Configure 是否做過）。設定之後，沒有任何 CAN 通訊超過這個時間，驅動器進入警報 21 並停止出力（PJI106、05-23 = 500 實測約 0.5 秒），解除方法：CiA 402 視窗按 Prepare、再按 Fault reset（之後可以再 Enable）；工具列的 R（Alarm Reset）解除不了；Reset Drive 或斷電也可以。已測試：兩台 PJI106、空載、50‰，正方向與負方向（一台約 90000 inc/s、歸零後滑行約 60000 inc；另一台約 25000 inc/s、歸零後幾乎立即停下：速度依個體的摩擦而不同）；大於 100‰、帶負載與其他型號尚未測試。</div>
+<div class="note"><b>力矩模式（PT、CST）注意：</b>力矩模式不保持位置，Enable 後軸可以自由轉動，「歸零」只放掉力矩，不煞車，有負載會落下。空載時沒有阻尼：先確認軸可以自由轉動。空載時馬達會加速，最高到「力矩模式速度上限」。限速由本程式執行：程式關閉或 CAN 斷線時，驅動器會保持最後的力矩，必須能隨時切斷電源。所以 PT／CST 的 Enable 要求參數 05-23（CAN 通訊逾時，ms）不是 0：先把 05-23 設成非 0（例如 500）並按 Configure，否則 Enable 會被拒絕（程式只能讀到 05-23 已寫入，讀不到 Configure 是否做過）。建議寫入對象選 Ram（斷電後回到原值）：寫進 EEP 的話，驅動器在其他模式下沒有 CAN 通訊時也可能進警報 21（PJI106 實機：Duty 模式、沒有 Enable、中斷連線後就進警報 21）。設定之後，沒有任何 CAN 通訊超過這個時間，驅動器進入警報 21 並停止出力（PJI106、05-23 = 500 實測約 0.5 秒），解除方法：CiA 402 視窗按 Prepare、再按 Fault reset（之後可以再 Enable）；工具列的 R（Alarm Reset）解除不了；Reset Drive 或斷電也可以。已測試：兩台 PJI106、空載、50‰，正方向與負方向（一台約 90000 inc/s、歸零後滑行約 60000 inc；另一台約 25000 inc/s、歸零後幾乎立即停下：速度依個體的摩擦而不同）；大於 100‰、帶負載與其他型號尚未測試。</div>
 <p class="small">模式標題旁顯示「已在 PJI106 測試」；右邊的「模式說明」按鈕開一個可縮放的視窗，列出該模式的測試結果與注意事項。inc 是編碼器計數。</p>
 </div>
 <figure><img src="img/cia402-pv.png" style="width:62%"><figcaption>圖 6-3　CiA 402 控制視窗（PV）</figcaption></figure>

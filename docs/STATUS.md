@@ -1,8 +1,8 @@
-# 進度（2026-11-15 更新）
+# 進度（2026-11-16 更新）
 
 ## 版本
 
-- 已發布：1.5.0（tag `v1.5.0` = `4f9f79f`，2026-11-12 建置，2026-11-15 公開，Release 頁面的 Latest；只有 CAN，沒有 UART）。計畫：`docs/superpowers/plans/2026-11-11-release-1.5.0.md`。
+- 已發布：1.5.1（tag `v1.5.1`，分支 `release-1.5` = 1.5.0 加上 Windows gs_usb `Access denied` 修正，2026-11-16 公開，Release 頁面的 Latest；只有 CAN，沒有 UART；Windows 實機確認可以連線）。1.5.0（tag `v1.5.0` = `4f9f79f`，2026-11-12 建置）。計畫：`docs/superpowers/plans/2026-11-11-release-1.5.0.md`。
 - master（`ef246ff`，2026-11-15 push）：1.5.0 之後加上 UART 與 2026-11-13 全專案審查的修正，CHANGELOG「未發布」；兩者都只在模擬下測過，未打 tag。
 
 ## 1.5.0 實機驗收（`docs/ACCEPTANCE.md` 步驟 23～27）
@@ -20,7 +20,7 @@
 - PJI106（`OMS2MD1V100b`）：MIT、參數讀寫、監控、Configure、Alarm Reset、NMT、通訊逾時、PDO echo、看門狗、set zero、維護功能；SDK 的 Multi-Drive JG／位置／Net IO／Lite（2026-10-05～06）；HMI CiA 402 視窗五種模式（2026-11-11）；HMI Multi-Drive／Lite 視窗單軸與兩軸、兩顆轉動中急停（Multi-Drive）、CiA 402 轉動中急停、參數複製到第二顆（2026-11-12）。
 - PJI78（`OMS1MD1V101b`）：參數寫入、單顆 MIT、CiA 402 Homing（method 37）與 PP（SDK 腳本，2026-10-19）；Mini-Master（2026-11-11）。
 - HMI 唯讀：單顆與三顆（node 10～12）的掃描、連線、總覽、單軸視窗、斷電偵測與恢復（2026-10-06～08）。
-- Windows：gs_usb 連線與讀值（人工觀察，2026-10-07、10-08）。
+- Windows：gs_usb 連線與讀值（人工觀察，2026-10-07、10-08）；1.5.1 安裝檔連線（2026-11-16）。
 
 ## 只在 mock
 

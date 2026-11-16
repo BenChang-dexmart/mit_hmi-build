@@ -1,0 +1,7 @@
+after the power cycle of both drives, read only, can0 2026-11-16 18:16:54
+node 3 eep changed since 2026-11-16 17:01:11: {}
+node 3 ram changed since 2026-11-16 17:01:11: {}
+node 3 Data01 = 6 | Data02 = 0
+node 6 eep changed since 2026-11-16 16:40:00: {}
+node 6 ram changed since 2026-11-16 16:40:00: {}
+node 6 Data01 = 0 | Data02 = 0

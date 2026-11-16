@@ -509,6 +509,7 @@ HMI 日誌節錄：`bench_evidence/20261116-hmi-step33-34-node6.log`；之後的
 - (d) node 6 RAM 01-11 = 5 加 Configure，CST Enable（18:01:10）：被拒絕，日誌的錯誤就是 05-23 的訊息，驅動器沒有收到任何寫入前的指令；RAM 05-23 = 500 加 Configure 後 Enable（18:01:40）成功。**通過**。沒有送力矩，也沒有在這次確認逾時真的觸發（那是「PT／CST 負方向與力矩模式通訊逾時」那一節測的）。
 - 之後唯讀（18:05:12）：兩台 Data02 = 0；node 3 的 EEP、RAM 與對照相同；node 6 的 EEP 只差 01-11 = 6（對照 1，上面那次誤寫，待操作員寫回），RAM 01-11 = 5、05-23 = 500（斷電後消失）。
 - 還原與一個新觀察（18:09～18:10，`bench_evidence/20261116-two-drives-end-of-day-readonly.log`）：操作員把 node 6 的 EEP 01-11 寫回 1（18:09:49）並按了 Configure（18:09:51），18:09:57 中斷連線。18:10:09 唯讀：node 6 的 EEP 與 16:40 的對照完全相同；RAM 05-23 仍是 500（還沒斷電）；**Data02 = 21、Data01 = 5**。也就是 **01-11 = 1（Duty）且 05-23 = 500 已套用時，沒有被 Enable、只是沒有 CAN 通訊，也會進 alarm 21**（之前在 CiA 402 模式、switch_on_disabled 下閒置不會觸發）。18:05:12 那次唯讀（模式 5、同樣 05-23 = 500、已 72 s 沒有通訊）Data02 是 0。所以 05-23 建議只寫 Ram：寫進 EEP 的話，Duty 模式下每次沒接 HMI 都會警報。模式 0、2、6 下閒置會不會觸發未測。
+- 兩台斷電重開後（18:16:54 唯讀，`bench_evidence/20261116-two-drives-after-final-power-cycle-readonly.log`）：兩台的 RAM 與 EEP 都與當天的對照完全相同；node 6 的 Data01 = 0、Data02 = 0（alarm 21 與 RAM 05-23 = 500 都消失）；node 3 的 Data01 = 6、Data02 = 0。
 - 未測：三顆以上、兩顆同時離線時的輪流重試（只有模擬）；開著多軸總覽時控制中不重試離線節點；UART。
 
 ## 已知限制（1.0.0）

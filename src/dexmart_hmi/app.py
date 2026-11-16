@@ -381,8 +381,17 @@ class ConnectDialog(tk.Toplevel):
         box = ttk.Combobox(
             parent, values=list(names.values()), textvariable=shown, width=14, state="readonly"
         )
-        box.bind("<<ComboboxSelected>>", lambda _e: self.vars["protocol"].set(list(names)[box.current()]))
+        box.bind("<<ComboboxSelected>>", lambda _e: self._protocol_changed(list(names)[box.current()]))
         return box
+
+    def _protocol_changed(self, protocol: str):
+        """Choosing ASCII sets 8N1: the PJI drives use 8N1 for ASCII too, not the 7-bit Modbus ASCII
+        default (bench 2026-11-16: 7E1, 7N2, 7O1 and 7N1 got no answer). The fields stay editable."""
+        self.vars["protocol"].set(protocol)
+        if protocol == "ascii":
+            self.vars["bytesize"].set("8")
+            self.vars["parity"].set("N")
+            self.vars["stopbits"].set("1")
 
     def _rs485_changed(self):
         """A_HMI: without RS485 the id is fixed at 17 and the SlaveID box does not count."""

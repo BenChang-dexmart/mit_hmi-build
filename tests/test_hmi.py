@@ -3431,3 +3431,24 @@ def test_file_window_closed_during_a_compare(app, monkeypatch):
     _until(app, lambda: not app.worker.busy())
     _pump(app, 0.5)
     assert not errors
+
+
+def test_connection_dialog_ascii_sets_8n1(app):
+    """The PJI drives speak ASCII as 8N1 (bench 2026-11-16); picking ASCII must not keep a 7-bit setting."""
+    from dexmart_hmi.app import ConnectDialog
+
+    dialog = ConnectDialog(
+        app, {**app.settings, "bytesize": 7, "parity": "E", "stopbits": 2, "protocol": "rtu"}
+    )
+    dialog._protocol_changed("ascii")
+    assert [dialog.vars[k].get() for k in ("protocol", "bytesize", "parity", "stopbits")] == [
+        "ascii",
+        "8",
+        "N",
+        "1",
+    ]
+    dialog._protocol_changed("rtu")
+    dialog.vars["bytesize"].set("7")
+    dialog._protocol_changed("rtu")  # RTU leaves the fields alone
+    assert dialog.vars["bytesize"].get() == "7"
+    dialog.destroy()

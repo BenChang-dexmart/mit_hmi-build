@@ -218,7 +218,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <ul>
 <li>通道：序列埠（Windows <code>COM3</code>，Linux <code>/dev/ttyUSB0</code>）。</li>
 <li>鮑率、資料位元、同位檢查、停止位元：預設 115200、8、N、1（同 A_HMI）。</li>
-<li>通訊協議：Modbus RTU 或 Modbus ASCII，要與驅動器的設定相同（參數 09-18 Bit0：0 = RTU、1 = ASCII，寫 EEP 後要斷電重開才生效）。PJI 驅動器的 ASCII 也是 8 個資料位元、無同位、1 個停止位元（8N1）。</li>
+<li>通訊協議：Modbus RTU 或 Modbus ASCII，要與驅動器的設定相同（參數 09-18 Bit0：0 = RTU、1 = ASCII，寫 EEP 後要斷電重開才生效）。PJI 驅動器的 ASCII 也是 8 個資料位元、無同位、1 個停止位元（8N1），選 Modbus ASCII 時資料位元、同位、停止位元會自動改成 8、N、1。</li>
 <li>RS485 與站號（Slave ID）：勾選 RS485 時用站號欄的值（預設 255）；不勾時固定用 17，與 A_HMI 相同。</li>
 </ul>
 <p>一個序列埠只連一台驅動器，Node 取自驅動器的 09-19。程式開啟時不掃描，直接用設定的序列埠與站號連線。</p>

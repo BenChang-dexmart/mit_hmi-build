@@ -1,0 +1,40 @@
+FC3 8000h x5 probe after 09-18 = 1 (read only) 2026-11-16 11:50:30
+rtu   115200 8N1: tx b'\xff\x03\x80\x00\x00\x05\xb9\xd7'  rx b'\xff\x03\n\x00V\x00V\x00R\x00U\x00Sz\x8e'
+rtu   115200 7E1: tx b'\xff\x03\x80\x00\x00\x05\xb9\xd7'  rx b''
+rtu   115200 7N2: tx b'\xff\x03\x80\x00\x00\x05\xb9\xd7'  rx b''
+rtu   115200 7O1: tx b'\xff\x03\x80\x00\x00\x05\xb9\xd7'  rx b''
+rtu   115200 8E1: tx b'\xff\x03\x80\x00\x00\x05\xb9\xd7'  rx b''
+rtu   115200 8N2: tx b'\xff\x03\x80\x00\x00\x05\xb9\xd7'  rx b'\xff\x03\n\x00V\x00V\x00R\x00U\x00Sz\x8e'
+rtu   115200 7N1: tx b'\xff\x03\x80\x00\x00\x05\xb9\xd7'  rx b''
+ascii 115200 8N1: tx b':FF038000000579\r\n'  rx b''
+ascii 115200 7E1: tx b':FF038000000579\r\n'  rx b''
+ascii 115200 7N2: tx b':FF038000000579\r\n'  rx b''
+ascii 115200 7O1: tx b':FF038000000579\r\n'  rx b''
+ascii 115200 8E1: tx b':FF038000000579\r\n'  rx b''
+ascii 115200 8N2: tx b':FF038000000579\r\n'  rx b''
+ascii 115200 7N1: tx b':FF038000000579\r\n'  rx b''
+09-18 eep 1 ram 1
+09-20 eep 4 ram 4
+09-21 eep 0 ram 0
+09-32 eep 1 ram 1
+01-11 eep 6 ram 6
+
+probe 2 (after operator power cycle?) 2026-11-16 11:53:50
+rtu   8N1: rx b''
+rtu   7E1: rx b''
+rtu   7N2: rx b''
+rtu   7O1: rx b''
+rtu   8E1: rx b''
+rtu   7N1: rx b''
+ascii 8N1: rx b':FF030A005600560052005500534E\r\n'
+ascii 7E1: rx b''
+ascii 7N2: rx b''
+ascii 7O1: rx b''
+ascii 8E1: rx b''
+ascii 7N1: rx b''
+dexmart.transport.modbus_serial Modbus slave 255: COM code 86
+node 6
+Identity(device_name='01-OMS2C-N015RE', hardware_version='85', firmware_version='OMS2MD1V100b 2026070210T11')
+09-18 1 1
+01-11 6 6
+monitor 32

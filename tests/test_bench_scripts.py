@@ -238,6 +238,38 @@ def test_cia402_comm_timeout_rehearses_and_restores_05_23(tmp_path, monkeypatch)
     assert code == 1 and "--velocity" in report["result"] and "written" not in report
 
 
+def test_cia402_comm_timeout_runs_with_ram_mode_5_over_another_eep_mode_only(tmp_path, monkeypatch):
+    argv = ("--timeout-ms", "50", "--velocity", "100", "--max-velocity", "100", "cia402-comm-timeout")
+
+    def ram_only(drive):  # the bench state of 2026-11-16: RAM 01-11 = 5 + Configure, EEP still 1
+        drive.eep[(1, 11)] = 1
+        drive.ram[(1, 11)] = 5
+        drive._apply()
+
+    code, report = _run(tmp_path, monkeypatch, ram_only, *argv)
+    assert code == 0, report["result"]
+    assert report["ram_eep_differences"] == [] and report["restore"]["readback"] == {"ram": 0, "eep": 0}
+
+    def other_difference(drive):
+        ram_only(drive)
+        drive.ram[(5, 23)] = 7
+
+    code, report = _run(tmp_path / "b", monkeypatch, other_difference, *argv)
+    assert code == 1 and "05-23" in report["result"] and "written" not in report
+
+
+def test_cia402_comm_timeout_end_state_after_a_reset_out_of_cia402_mode():
+    clean = _load("bench_operator")._cia_clean
+    after_reset = {
+        "state": "not_ready_to_switch_on",
+        "status": 0,
+        "alarm": 0,
+    }  # bench 2026-11-16, EEP 01-11 = 1
+    assert clean(after_reset, 1) and not clean(after_reset, 5)
+    assert clean({"state": "switch_on_disabled", "status": 6, "alarm": 0}, 5)
+    assert not clean({"state": "fault", "status": 5, "alarm": 21}, 1) and not clean("SdoTimeout: no reply", 1)
+
+
 def _run(tmp_path, monkeypatch, setup, *argv):
     """Run one operator step on a mock drive prepared by `setup(drive)`; return (exit code, report)."""
     from dexmart.transport import mock
@@ -583,6 +615,21 @@ def test_cia402_homing_z_methods_set_slow_speeds_and_record_supported_methods(tm
     assert report["method"] == method and method in report["supported_60E3h"]
     assert report["homing_speeds"] == [10000, 10000]
     assert report["state_after"] == "switch_on_disabled"
+
+
+def test_cia402_homing_travel_guard_ignores_the_new_count_after_the_home(tmp_path, monkeypatch):
+    """Bench 2026-11-16: 6064h was 179964 before method 33 and -102 once the home was found; the guard took
+    the difference for 180066 inc of travel and sent a quick stop."""
+
+    def setup(drive):
+        _cia402_mode(drive)
+        drive.od[(0x6064, 0)] = 179964
+
+    code, report = _run(tmp_path, monkeypatch, setup, "--method", "33", "cia402-homing")
+    assert code == 0, report["result"]
+    assert (
+        report["pos_before"] == 179964 and report["homing_status"] == "attained" and report["pos_after"] == 0
+    )
 
 
 def test_cia402_homing_refuses_switch_methods(tmp_path, monkeypatch):

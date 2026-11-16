@@ -1,0 +1,14 @@
+two-drive survey, read only, can0 2026-11-16 17:09:22
+nodes answering: [3, 6]
+   01-11 ram = 2 | eep = 6
+   01-24 ram = 60549 | eep = 60549
+   05-23 ram = 0 | eep = 0
+   09-16 ram = 0 | eep = 0
+   09-19 ram = 3 | eep = 3
+   3046h Data01 status = 4 | Data02 alarm = 0
+   01-11 ram = 2 | eep = 2
+   01-24 ram = 21 | eep = 21
+   05-23 ram = 0 | eep = 0
+   09-16 ram = 0 | eep = 0
+   09-19 ram = 6 | eep = 6
+   3046h Data01 status = 4 | Data02 alarm = 0

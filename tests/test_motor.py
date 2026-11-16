@@ -940,3 +940,21 @@ def test_access_level_goes_to_the_write_only_object_of_a_hmi(bench):
     assert info.value.code == 0x06010001
     with pytest.raises(SdoAbortError):
         motor._sdo.read_u16(0x3064, 0x7C)
+
+
+def test_stops_clear_the_net_io_inputs_this_session_switched_on(rig):
+    # bench 2026-11-16 (PJI106): FD did not stop a run that Net IO FWD started; X = 0 did
+    controller, motor, drive = rig
+    motor.prepare()
+    drive.od[(0x3014, 0)] = 0b100  # set by someone else: a session that never wrote X leaves it alone
+    assert controller.run_stops([motor]) == {} and drive.od[(0x3014, 0)] == 0b100
+    motor.write_net_io(0b1, confirm=True)
+    assert drive.od[(0x3014, 0)] == 1
+    assert controller.run_stops([motor]) == {} and drive.od[(0x3014, 0)] == 0
+    motor.write_net_io(0b1, confirm=True)
+    drive.ram[(9, 16)] = 1  # inverted logic: 0 would switch X0 on, so the stop leaves X alone and says so
+    errors = controller.run_stops([motor])
+    assert "09-16" in errors[6][0] and drive.od[(0x3014, 0)] == 1
+    drive.ram[(9, 16)] = 0
+    controller.close()  # close() runs the stops too, after the gate has shut
+    assert drive.od[(0x3014, 0)] == 0

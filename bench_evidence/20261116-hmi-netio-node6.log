@@ -1,0 +1,33 @@
+2026-11-16 15:41:09,572 INFO dexmart_hmi: action what='寫入 03-01' ok=True
+2026-11-16 15:41:18,221 INFO dexmart_hmi: action what='寫入 01-11' ok=True
+2026-11-16 15:41:19,695 INFO dexmart_hmi: action what='Configure' ok=True
+2026-11-16 15:41:35,222 INFO dexmart_hmi: action what='Net IO' ok=True
+2026-11-16 15:41:46,305 INFO dexmart_hmi: confirm what='寫入 Net IO X' node=6 model='PJI106' source='device_name' answer=True
+2026-11-16 15:41:46,352 INFO dexmart_hmi: action what='寫入 Net IO' ok=True
+2026-11-16 15:41:46,383 INFO dexmart_hmi: action what='Net IO' ok=True
+2026-11-16 15:41:50,647 INFO dexmart_hmi: action what='寫入 Net IO' ok=True
+2026-11-16 15:41:50,682 INFO dexmart_hmi: action what='Net IO' ok=True
+2026-11-16 15:42:02,617 INFO dexmart_hmi: confirm what='寫入 Net IO X' node=6 model='PJI106' source='device_name' answer=True
+2026-11-16 15:42:02,639 INFO dexmart_hmi: action what='寫入 Net IO' ok=True
+2026-11-16 15:42:02,703 INFO dexmart_hmi: action what='Net IO' ok=True
+2026-11-16 15:42:17,093 INFO dexmart_hmi: confirm what='寫入 Net IO X' node=6 model='PJI106' source='device_name' answer=True
+2026-11-16 15:42:17,142 INFO dexmart_hmi: action what='寫入 Net IO' ok=True
+2026-11-16 15:42:17,173 INFO dexmart_hmi: action what='Net IO' ok=True
+2026-11-16 15:43:08,029 INFO dexmart_hmi: confirm what='寫入 Net IO X' node=6 model='PJI106' source='device_name' answer=True
+2026-11-16 15:43:08,067 INFO dexmart_hmi: action what='寫入 Net IO' ok=True
+2026-11-16 15:43:08,099 INFO dexmart_hmi: action what='Net IO' ok=True
+2026-11-16 15:43:13,872 INFO dexmart_hmi: action what='寫入 Net IO' ok=True
+2026-11-16 15:43:13,903 INFO dexmart_hmi: action what='Net IO' ok=True
+2026-11-16 15:43:28,222 INFO dexmart_hmi: confirm what='寫入 Net IO X' node=6 model='PJI106' source='device_name' answer=True
+2026-11-16 15:43:28,256 INFO dexmart_hmi: action what='寫入 Net IO' ok=True
+2026-11-16 15:43:28,287 INFO dexmart_hmi: action what='Net IO' ok=True
+2026-11-16 15:43:30,943 INFO dexmart_hmi: emergency stop nodes=[6] fd_errors=None
+2026-11-16 15:43:39,136 INFO dexmart_hmi: emergency stop nodes=[6] fd_errors=None
+2026-11-16 15:43:55,778 INFO dexmart_hmi: emergency stop nodes=[6] fd_errors=None
+2026-11-16 15:43:59,030 INFO dexmart_hmi: emergency stop nodes=[6] fd_errors=None
+2026-11-16 15:43:59,359 INFO dexmart_hmi: emergency stop nodes=[6] fd_errors=None
+2026-11-16 15:44:09,362 INFO dexmart_hmi: action what='寫入 Net IO' ok=True
+2026-11-16 15:44:09,394 INFO dexmart_hmi: action what='Net IO' ok=True
+2026-11-16 15:44:18,393 INFO dexmart_hmi: emergency stop nodes=[6] fd_errors=None
+2026-11-16 15:44:18,395 INFO dexmart_hmi: disconnect
+2026-11-16 15:44:18,552 INFO dexmart_hmi: action what='中斷連線' ok=True

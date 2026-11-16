@@ -194,7 +194,8 @@ class Motor:
         self._emcy_seq = 0
         self._heartbeat: _nmt.Heartbeat | None = None
         self._hb_seq = 0
-        self._stop_actions: list = []  # best-effort stops run by Controller.close (Multi-Drive, CiA 402)
+        self._stop_actions: list = []  # best-effort stops run by Controller.close (Multi-Drive, CiA 402, Net IO)
+        self._net_io_written = False  # write_net_io() was called: the stops clear X (_net_io_off)
         self._multidrive = None
         self._cia402 = None
         self._multidrive_lite = None
@@ -636,7 +637,22 @@ class Motor:
             self._check_writable()
             self._require_control()  # X can start motion (user decision 2026-10-19)
             self.enable_attempted = True  # X functions can start the motor; close() then sends FD
+            self._net_io_written = True  # before the download: its result may stay unknown
+            self._register_stop(self._net_io_off)
             self._download(NET_IO_X, 0, x, f"Net IO X = {x:04X}h")
+
+    def _net_io_off(self) -> None:
+        """Stop action: X = 0 after a write_net_io() of this session. FD does not stop a run that a Net IO
+        input started (bench 2026-11-16, PJI106: FWD kept turning through five FDs, X = 0 stopped it).
+        Ungated, like the CiA 402 stop words. Under inverted 09-16 logic 0 would switch inputs on (v8;
+        UNKNOWN on hardware), so X is left alone there and the caller is told."""
+        if not self._net_io_written:
+            return
+        logic = self._sdo.read_u16(0x303C + 9, 16)  # RAM 09-16
+        if logic:
+            raise SafetyError(f"node {self.node}: 09-16 = {logic:04X}h inverts Net IO inputs; X not cleared")
+        self._sdo.write_u16(NET_IO_X, 0, 0)
+        self._net_io_written = False
 
     # monitoring (.ddi2 pages)
     def read_monitor(
@@ -1086,11 +1102,12 @@ class Motor:
 
     def run_stop_actions(self, *, sdo: bool | None = None) -> list[str]:
         """Best-effort stops registered by Multi-Drive / CiA 402 objects. Returns the errors, never raises.
-        sdo=False runs only the single-frame stops (Multi-Drive FREE), sdo=True only the SDO ones (CiA 402,
-        which can wait for a reply), None all of them."""
+        sdo=False runs only the single-frame stops (Multi-Drive FREE), sdo=True only the SDO ones (CiA 402 and
+        Net IO X = 0, which can wait for a reply), None all of them."""
         errors = []
         for action in list(self._stop_actions):
-            if sdo is not None and (getattr(action, "__self__", None) is self._cia402) != sdo:
+            owner = getattr(action, "__self__", None)
+            if sdo is not None and (owner is self._cia402 or owner is self) != sdo:
                 continue
             try:
                 action()

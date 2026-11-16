@@ -1,0 +1,28 @@
+history after the clears (alarm history 16:29:03, warning history 16:29:47), read only, can0 2026-11-16 16:30:25
+01-11 ram = 5 | eep = 5
+05-23 ram = 0 | eep = 0
+alarm history:
+   Data01 M1: Alarm紀錄1 = 0
+   Data02 M1: Alarm紀錄2 = 0
+   Data03 M1: Alarm紀錄3 = 0
+   Data04 M1: Alarm紀錄4 = 0
+   Data05 M1: Alarm紀錄5 = 0
+   Data06 M1: Alarm紀錄6 = 0
+   Data07 M1: Alarm紀錄7 = 0
+   Data08 M1: Alarm紀錄8 = 0
+   Data09 M1: Alarm紀錄9 = 0
+   Data10 M1: Alarm紀錄10 = 0
+   Data16 M1: EEP錯誤指引 = 0
+com error history:
+   Data01 通訊錯誤1 = 0
+   Data02 通訊錯誤2 = 0
+   Data03 通訊錯誤3 = 0
+   Data04 通訊錯誤4 = 0
+   Data05 通訊錯誤5 = 0
+   Data06 通訊錯誤6 = 0
+   Data07 通訊錯誤7 = 0
+   Data08 通訊錯誤8 = 0
+   Data09 通訊錯誤9 = 0
+   Data10 通訊錯誤10 = 0
+warning history raw: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+Data01 status = 6 | Data02 alarm = 0

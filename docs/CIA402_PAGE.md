@@ -14,8 +14,8 @@
 |---|---|---|---|
 | PP（1） | `set_profile(vmax, acc, acc)` | Move（絕對位置，中心 ± N） | 通過（+20000 inc，目標到達） |
 | PV（3） | `set_profile(acceleration=acc, deceleration=acc)` | 目標速度 60FFh：送出（確認，一直維持到歸零或停止）、歸零（不確認） | 通過（2000 inc/s） |
-| PT（以 −1 送出） | 讀 `torque_limit(BASIC_JOINT)`（峰值力矩／額定力矩），沒有就拒絕 Enable；`enable_operation` 要求 RAM 07-21／07-22 = 0，並把 6071h、60B2h、60FFh 寫 0、607Ah 寫成 6064h | 目標力矩 6071h（額定力矩的 0.1%）：送出後由視窗以 1000‰/s 斜坡加上去，維持到歸零或停止 | 通過（50‰：穩在約 90000 inc/s）。標準 PT（4）：20～500‰ 不出力 |
-| Homing（6） | `set_homing_speeds(vmax, vmax // 4)` | method（預設 37）、開始 Homing | method 37 通過，其他未測 |
+| PT（以 −1 送出） | 讀 `torque_limit(BASIC_JOINT)`（峰值力矩／額定力矩），沒有就拒絕 Enable；`enable_operation` 要求 RAM 07-21／07-22 = 0，並把 6071h、60B2h、60FFh 寫 0、607Ah 寫成 6064h | 目標力矩 6071h（額定力矩的 0.1%）：送出後由視窗以 1000‰/s 斜坡加上去，維持到歸零或停止 | 通過（50‰：node 3 穩在約 90000 inc/s；node 6 正負方向都約 25000 inc/s，2026-11-16）。標準 PT（4）：20～500‰ 不出力 |
+| Homing（6） | `set_homing_speeds(vmax, vmax // 4)` | method（預設 37）、開始 Homing；method 要在驅動器的 60E3h 清單內（Enable 時讀取），確認框依 method 寫出動作 | method 37 通過；33／34 以 bench 腳本通過（2026-11-16：33 負方向、34 正方向），本視窗以 vmax 1000 送 33／34 也通過（34 用了 73 秒）；1～30 要開關，未測 |
 | CSP（8） | 無（`enable_operation` 把 607Ah 設成 6064h） | Move（斜坡）：每 10 ms 一步 607Ah＋SYNC，一步 vmax × 10 ms | 通過（20000 inc，2.6 s） |
 | CSV（9） | 無 | 同 PV（寫一次 60FFh，不送 SYNC） | 通過（不送 SYNC 也會跟） |
 | CST（以 −1 送出） | 同 PT | 同 PT，但目標力矩直接寫入，不加斜坡 | 通過（50‰，中途歸零與 Halt）。標準 CST（10）：不出力 |

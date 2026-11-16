@@ -1,0 +1,40 @@
+2026-11-16 16:03:02,996 INFO dexmart_hmi: parameter write node=6 pid='01-11' target='eep' value=1
+2026-11-16 16:03:03,023 INFO dexmart_hmi: action what='寫入 01-11' ok=True
+2026-11-16 16:03:06,029 INFO dexmart_hmi: action what='Configure' ok=True
+2026-11-16 16:03:21,687 INFO dexmart_hmi: parameter write node=6 pid='03-01' target='ram' value=1500
+2026-11-16 16:03:21,722 INFO dexmart_hmi: action what='寫入 03-01' ok=True
+2026-11-16 16:03:24,031 INFO dexmart_hmi: action what='Configure' ok=True
+2026-11-16 16:06:27,402 INFO dexmart_hmi: action what='跟驅動器參數比較' ok=True
+2026-11-16 16:06:32,253 INFO dexmart_hmi: action what='寫入驅動器' ok=True
+2026-11-16 16:06:39,640 INFO dexmart_hmi: action what='寫入驅動器' ok=True
+2026-11-16 16:06:53,054 INFO dexmart_hmi: parameter write node=6 pid='01-11' target='eep' value=6
+2026-11-16 16:06:53,086 INFO dexmart_hmi: action what='寫入 01-11' ok=True
+2026-11-16 16:06:54,699 INFO dexmart_hmi: action what='Configure' ok=True
+2026-11-16 16:07:01,726 INFO dexmart_hmi: confirm what='Enable' node=6 model='PJI106' source='device_name' answer=True
+2026-11-16 16:07:01,731 INFO dexmart_hmi: mit enable node=6 kp=0.0 kd=0.0 tau=0.0
+2026-11-16 16:07:44,638 WARNING dexmart.motor: node 6: no send_mit for 0.1s; watchdog sends Exit Motor Mode
+2026-11-16 16:08:01,598 INFO dexmart_hmi: confirm what='Enable' node=6 model='PJI106' source='device_name' answer=True
+2026-11-16 16:08:01,603 INFO dexmart_hmi: mit enable node=6 kp=0.0 kd=0.0 tau=0.0
+2026-11-16 16:08:32,135 WARNING dexmart.motor: node 6: no send_mit for 0.1s; watchdog sends Exit Motor Mode
+2026-11-16 16:08:35,246 INFO dexmart_hmi: mit disable node=6
+2026-11-16 16:08:46,504 INFO dexmart_hmi: parameter write node=6 pid='01-11' target='eep' value=5
+2026-11-16 16:08:46,532 INFO dexmart_hmi: action what='寫入 01-11' ok=True
+2026-11-16 16:08:48,171 INFO dexmart_hmi: action what='Configure' ok=True
+2026-11-16 16:08:55,232 INFO dexmart_hmi: cia402 prepare node=6 detail='start' ok=True
+2026-11-16 16:08:55,244 INFO dexmart_hmi: action what='Prepare' ok=True
+2026-11-16 16:09:09,785 INFO dexmart_hmi: action what='Configure' ok=True
+2026-11-16 16:09:17,960 INFO dexmart_hmi: cia402 prepare node=6 detail='start' ok=True
+2026-11-16 16:09:17,981 INFO dexmart_hmi: action what='Prepare' ok=True
+2026-11-16 16:14:25,154 INFO dexmart_hmi: action what='Configure' ok=True
+2026-11-16 16:14:31,936 INFO dexmart_hmi: cia402 prepare node=6 detail='start' ok=True
+2026-11-16 16:14:31,959 INFO dexmart_hmi: action what='Prepare' ok=True
+2026-11-16 16:14:37,949 INFO dexmart_hmi: confirm what='CiA 402 Enable' node=6 model='PJI106' source='device_name' answer=True
+2026-11-16 16:14:37,970 INFO dexmart_hmi: cia402 enable node=6 detail='start mode=3 vmax=1000 acc=200000 torque=None' ok=True
+2026-11-16 16:19:12,201 INFO dexmart_hmi: link state='Time Out' error='SdoTimeoutError: node 6: no SDO reply in 1.0s' can_state='ERROR-PASSIVE'
+2026-11-16 16:19:17,120 INFO dexmart_hmi: link state='Frame Error' error='SdoProtocolError: node 6: SDO reply is for another object (46 30 01)' can_state='ERROR-ACTIVE'
+2026-11-16 16:19:17,426 INFO dexmart_hmi: link state='Fine' error='' can_state=''
+2026-11-16 16:21:24,097 INFO dexmart_hmi: link state='Time Out' error='SdoTimeoutError: node 6: no SDO reply in 1.0s' can_state='ERROR-PASSIVE'
+2026-11-16 16:21:36,085 INFO dexmart_hmi: cia402 prepare node=6 detail='start' error='SdoTimeoutError: node 6: no SDO reply in 1.0s'
+2026-11-16 16:21:36,115 INFO dexmart_hmi: action what='Prepare' error='SdoTimeoutError: node 6: no SDO reply in 1.0s'
+2026-11-16 16:21:45,095 INFO dexmart_hmi: link state='Link Error' error='TransportError: CAN send failed: [Errno 105] No buffer space available' can_state='ERROR-ACTIVE'
+2026-11-16 16:21:45,886 INFO dexmart_hmi: link state='Fine' error='' can_state=''

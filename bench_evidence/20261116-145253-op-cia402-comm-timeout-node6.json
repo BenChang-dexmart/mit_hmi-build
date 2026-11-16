@@ -1,0 +1,178 @@
+{
+  "step": "cia402-comm-timeout",
+  "node": 6,
+  "nodes": [
+    6
+  ],
+  "channel": "can0",
+  "started": "2026-11-16T14:52:47",
+  "identity": {
+    "device_name": "01-OMS2C-N015RE",
+    "hardware_version": "02",
+    "firmware_version": "OMS2MD1V100b 2026070210T11"
+  },
+  "control_mode": 5,
+  "monitor_before": {
+    "status": 6,
+    "alarm": 0,
+    "target_rpm": 1,
+    "speed_rpm": 0
+  },
+  "ram_eep_differences": [],
+  "original_ram": 0,
+  "written": 500,
+  "after_configure_05_23": {
+    "ram": 500,
+    "eep": 0
+  },
+  "state_before": "switch_on_disabled",
+  "baseline": {
+    "state": "switch_on_disabled",
+    "status": 6,
+    "alarm": 0
+  },
+  "polled": [
+    [
+      0.0,
+      3,
+      4919
+    ],
+    [
+      0.053,
+      10,
+      4919
+    ],
+    [
+      0.106,
+      45,
+      4919
+    ],
+    [
+      0.159,
+      115,
+      4919
+    ],
+    [
+      0.211,
+      212,
+      823
+    ],
+    [
+      0.264,
+      307,
+      823
+    ],
+    [
+      0.317,
+      407,
+      823
+    ],
+    [
+      0.37,
+      486,
+      823
+    ],
+    [
+      0.422,
+      578,
+      823
+    ],
+    [
+      0.475,
+      671,
+      823
+    ],
+    [
+      0.527,
+      768,
+      823
+    ],
+    [
+      0.58,
+      866,
+      823
+    ],
+    [
+      0.633,
+      971,
+      823
+    ],
+    [
+      0.686,
+      1088,
+      823
+    ],
+    [
+      0.738,
+      1218,
+      1847
+    ],
+    [
+      0.79,
+      1332,
+      1847
+    ],
+    [
+      0.843,
+      1423,
+      1847
+    ],
+    [
+      0.895,
+      1512,
+      823
+    ],
+    [
+      0.948,
+      1594,
+      823
+    ]
+  ],
+  "after_polling": {
+    "state": "operation_enabled",
+    "status": 2,
+    "alarm": 0
+  },
+  "turning_after_polling": 198,
+  "silence_s": 1.5,
+  "turning_after_silence": 0,
+  "after_silence": {
+    "state": "fault",
+    "status": 5,
+    "alarm": 21
+  },
+  "emcy": [
+    [
+      "8100h",
+      21,
+      "00 81 10 00 00 00 15 00"
+    ]
+  ],
+  "triggered": true,
+  "restore": {
+    "disable_voltage": "ok",
+    "ram": 0,
+    "configure": "ok",
+    "readback": {
+      "ram": 0,
+      "eep": 0
+    },
+    "health": {
+      "state": "fault",
+      "status": 5,
+      "alarm": 21
+    },
+    "reset_node_boot_up": [
+      [
+        0,
+        1
+      ]
+    ],
+    "health_after_reset": {
+      "state": "not_ready_to_switch_on",
+      "status": 0,
+      "alarm": 0
+    }
+  },
+  "result": "RuntimeError: drive left in alarm or not switch_on_disabled after the step: {'state': 'not_ready_to_switch_on', 'status': 0, 'alarm': 0}"
+}

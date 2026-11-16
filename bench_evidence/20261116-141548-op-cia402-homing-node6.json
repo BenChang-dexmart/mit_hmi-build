@@ -1,0 +1,156 @@
+{
+  "step": "cia402-homing",
+  "node": 6,
+  "nodes": [
+    6
+  ],
+  "channel": "can0",
+  "started": "2026-11-16T14:15:46",
+  "identity": {
+    "device_name": "01-OMS2C-N015RE",
+    "hardware_version": "02",
+    "firmware_version": "OMS2MD1V100b 2026070210T11"
+  },
+  "method": 33,
+  "control_mode": 5,
+  "monitor_before": {
+    "status": 6,
+    "alarm": 0,
+    "target_rpm": 0,
+    "speed_rpm": 0
+  },
+  "supported_60E3h": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    17,
+    18,
+    19,
+    20,
+    21,
+    22,
+    23,
+    24,
+    25,
+    26,
+    27,
+    28,
+    29,
+    30,
+    33,
+    34,
+    37
+  ],
+  "digital_inputs_60FDh": 4294901760,
+  "homing_speeds_before": [
+    400000,
+    40000
+  ],
+  "home_offset_607Ch": 0,
+  "homing_speeds": [
+    10000,
+    10000
+  ],
+  "pos_before": 0,
+  "trace": [
+    [
+      0.04,
+      "operation_enabled",
+      -22,
+      0,
+      0
+    ],
+    [
+      0.19,
+      "operation_enabled",
+      -848,
+      -5000,
+      -15
+    ],
+    [
+      0.33,
+      "operation_enabled",
+      -2096,
+      -7333,
+      -22
+    ],
+    [
+      0.47,
+      "operation_enabled",
+      -3441,
+      -9333,
+      -27
+    ],
+    [
+      0.61,
+      "operation_enabled",
+      -4849,
+      -9666,
+      -29
+    ],
+    [
+      0.75,
+      "operation_enabled",
+      -6238,
+      -10000,
+      -29
+    ],
+    [
+      0.9,
+      "operation_enabled",
+      -7687,
+      -10000,
+      -30
+    ],
+    [
+      1.04,
+      "operation_enabled",
+      -8460,
+      -9666,
+      -29
+    ],
+    [
+      1.19,
+      "operation_enabled",
+      -8140,
+      2333,
+      7
+    ],
+    [
+      1.33,
+      "operation_enabled",
+      -70,
+      1333,
+      4
+    ],
+    [
+      1.47,
+      "operation_enabled",
+      -15,
+      333,
+      2
+    ],
+    [
+      1.62,
+      "operation_enabled",
+      -2,
+      0,
+      0
+    ]
+  ],
+  "homing_status": "attained",
+  "pos_after": -2,
+  "state_after": "switch_on_disabled",
+  "result": "completed"
+}

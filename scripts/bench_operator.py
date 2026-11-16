@@ -1161,10 +1161,18 @@ def s_cia402_homing(m, log, args):
         trace = log["trace"] = []
 
         def done():
-            if abs(c.position() - p0) > HOMING_TRAVEL:
+            # Position first, status second: the drive sets "attained" when it sees the Z pulse and counts from
+            # the home a moment later (bench 2026-11-16), so a position in the new count always comes with
+            # that bit. Comparing such a position with p0 sent a quick stop after a good method 33 run that
+            # started at 179964.
+            pos = c.position()
+            status = c.homing_status()
+            if status in ("attained", "attained_target_not_reached"):
+                return status == "attained"
+            if abs(pos - p0) > HOMING_TRAVEL:
                 c.quick_stop()
                 raise RuntimeError(f"travel above {HOMING_TRAVEL} inc without a home: quick stop sent")
-            return c.homing_status() in ("attained", "error_moving", "error_stopped")
+            return status in ("error_moving", "error_stopped")
 
         _cia_guard(m, c, trace, timeout, until=done)
         log["homing_status"] = status = c.homing_status()
@@ -2309,7 +2317,9 @@ def s_cia402_comm_timeout(m, log, args):
     if not 0 < abs(args.velocity) <= args.max_velocity:
         raise Refused(f"|--velocity| {abs(args.velocity)} must be 1..--max-velocity {args.max_velocity}")
     _require_mode(m, log, (5,), "CiA 402 needs 5")
-    _require_ram_equals_eep(m, log, allowed=())
+    # RAM 01-11 = 5 over another EEP mode is the usual bench state: _require_mode saw it in effect, and
+    # Configure copies neither way (bench 2026-10-05: RAM 500 / EEP 0 stayed after Configure)
+    _require_ram_equals_eep(m, log, allowed=("01-11",))
     timeout = args.timeout_ms / 1000
     c = m.cia402()
     c.set_velocity_limit(args.max_velocity)
@@ -2352,11 +2362,22 @@ def s_cia402_comm_timeout(m, log, args):
     if restore["readback"] != {"ram": original, "eep": original}:
         raise RuntimeError(f"05-23 not restored: {restore['readback']}")
     health = restore.get("health_after_reset", restore["health"])
-    if not isinstance(health, dict) or health["alarm"] or health["state"] != "switch_on_disabled":
+    restore["mode_after"] = mode = m.read_raw("01-11", "ram")  # a reset node reloads the EEP mode
+    if not _cia_clean(health, mode):
         raise RuntimeError(f"drive left in alarm or not switch_on_disabled after the step: {health}")
     print(
         f"05-23 in CiA 402: {'TRIPPED' if log['triggered'] else 'did not trip'} "
         f"(turning {log['turning_after_polling']} -> {log['turning_after_silence']} inc per 0.1 s)"
+    )
+
+
+def _cia_clean(health, mode) -> bool:
+    """No alarm, and switch_on_disabled while RAM 01-11 is still 5. After a reset node on a drive whose EEP mode
+    is not 5, 6041h reads 0000h (bench 2026-11-16, EEP 01-11 = 1): only the alarm word counts then."""
+    return (
+        isinstance(health, dict)
+        and not health["alarm"]
+        and (mode != 5 or health["state"] == "switch_on_disabled")
     )
 
 

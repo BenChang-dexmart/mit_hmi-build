@@ -1,0 +1,27 @@
+2026-11-16 17:10:32,196 INFO dexmart_hmi: node=3 online model='PJI106' source='device_name' device='01-OMS2C-N015RE' hw='02' fw='OMS2MD1V100b 2026070210T11' driver='OMS2MD1_V0100_Note_CH.mdi2' driver_error='' control=True
+2026-11-16 17:10:32,340 INFO dexmart_hmi: node=6 online model='PJI106' source='device_name' device='01-OMS2C-N015RE' hw='02' fw='OMS2MD1V100b 2026070210T11' driver='OMS2MD1_V0100_Note_CH.mdi2' driver_error='' control=True
+2026-11-16 17:10:32,348 INFO dexmart_hmi: connect backend='socketcan' channel='can0' online=[3, 6]
+2026-11-16 17:10:44,968 INFO dexmart_hmi: parameter write node=6 pid='01-11' target='eep' value=0
+2026-11-16 17:10:45,007 INFO dexmart_hmi: action what='寫入 01-11' ok=True
+2026-11-16 17:11:00,803 INFO dexmart_hmi: parameter write node=6 pid='03-01' target='ram' value=60
+2026-11-16 17:11:00,853 INFO dexmart_hmi: action what='寫入 03-01' ok=True
+2026-11-16 17:11:06,676 INFO dexmart_hmi: action what='Configure' ok=True
+2026-11-16 17:11:13,714 INFO dexmart_hmi: action what='Net IO' ok=True
+2026-11-16 17:11:44,804 INFO dexmart_hmi: confirm what='Multi-Drive' node=3 model='PJI106' source='device_name' answer=True
+2026-11-16 17:11:44,833 INFO dexmart_hmi.multidrive_window: Multi-Drive sent: Node 3  SVON  0 0
+2026-11-16 17:11:44,833 INFO dexmart_hmi.multidrive_window: Multi-Drive received: Node 3  3046h.01=4  3046h.02=0  3046h.05=0  3046h.16=2  3046h.17=8167
+2026-11-16 17:12:20,219 INFO dexmart_hmi: confirm what='Multi-Drive' node=3 model='PJI106' source='device_name' answer=True
+2026-11-16 17:12:20,244 INFO dexmart_hmi.multidrive_window: Multi-Drive sent: Node 3  JG  0 60
+2026-11-16 17:12:20,245 INFO dexmart_hmi.multidrive_window: Multi-Drive received: Node 3  3046h.01=7  3046h.02=0  3046h.05=0  3046h.16=2  3046h.17=8168
+2026-11-16 17:12:39,926 INFO dexmart_hmi: confirm what='寫入 Net IO X' node=6 model='PJI106' source='device_name' answer=True
+2026-11-16 17:12:39,942 INFO dexmart_hmi: net io write node=6 x='0001h'
+2026-11-16 17:12:39,968 INFO dexmart_hmi: action what='寫入 Net IO' ok=True
+2026-11-16 17:12:39,999 INFO dexmart_hmi: action what='Net IO' ok=True
+2026-11-16 17:12:51,199 INFO dexmart_hmi: emergency stop nodes=[3, 6] fd_errors=None
+2026-11-16 17:12:51,832 INFO dexmart_hmi: action what='Net IO' ok=True
+2026-11-16 17:12:59,386 INFO dexmart_hmi.multidrive_window: Multi-Drive close: FREE to node 3
+2026-11-16 17:13:22,164 INFO dexmart_hmi: parameter write node=6 pid='01-11' target='eep' value=1
+2026-11-16 17:13:22,215 INFO dexmart_hmi: action what='寫入 01-11' ok=True
+2026-11-16 17:13:24,093 INFO dexmart_hmi: emergency stop nodes=[3, 6] fd_errors=None
+2026-11-16 17:13:24,095 INFO dexmart_hmi: disconnect
+2026-11-16 17:13:24,272 INFO dexmart_hmi: action what='中斷連線' ok=True

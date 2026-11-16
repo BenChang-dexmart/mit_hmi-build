@@ -1,0 +1,13 @@
+homing probe, read only, can0 2026-11-16 14:23:33
+nodes answering: [6]
+
+== node 6
+  1008h: 01-OMS2C-N015RE | 100Ah: OMS2MD1V100b 2026070210T11
+  01-11 EEP 3001h:0B = 1 | RAM 303Dh:0B = 5
+  60E3h count: 31
+  60E3h methods: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 33, 34, 37]
+  6098h method: 33 | 6099h speeds: 10000 10000
+  609Ah accel: 400000 | 607Ch offset: 0
+  60FDh digital inputs: 4294901760 | 6064h position: 4294967169
+  6041h statusword: 4416 | 6061h mode display: 6
+  1001h error register: 0

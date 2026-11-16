@@ -576,6 +576,10 @@ class Cia402:
         self._write(0x6040, 0, ENABLE_OPERATION, "controlword homing base", motion=True)
         self._write(0x6040, 0, ENABLE_OPERATION | HOMING_START, "controlword homing start", motion=True)
 
+    def homing_methods(self) -> list[int]:
+        """The methods the drive lists in 60E3h (§17.6.6.2). PJI106 and PJI78: 1-14, 17-30, 33, 34, 37."""
+        return [self.read_object(0x60E3, i) for i in range(1, self.read_object(0x60E3, 0) + 1)]
+
     def homing_status(self) -> str:
         return homing_status(self.statusword())
 

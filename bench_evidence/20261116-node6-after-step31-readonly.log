@@ -1,0 +1,5 @@
+after step 31, read only, can0 2026-11-16 14:53:50
+01-11 ram = 1 | eep = 1
+05-23 ram = 0 | eep = 0
+Data01 status = 0 | Data02 alarm = 0
+6041h = 0x0 | 6061h = 0 | 1001h = 0

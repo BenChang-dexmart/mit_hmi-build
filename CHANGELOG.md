@@ -1,5 +1,26 @@
 # 變更紀錄
 
+## 未發布
+
+### 新功能與修正
+
+- CiA 402 Homing（實機 2026-11-16，PJI106，`docs/ACCEPTANCE.md`「步驟 22」）：method 33、34（只找編碼器 Z 相）通過：33 往負方向、34 往正方向，最多約一圈馬達，找到後回到 Z 相並把位置歸零。以 bench 腳本執行（歸原速度 10000 inc/s）。HMI 視窗（vmax 1000）：35 被擋下、33 與 34 完成；33／34 用「找零點」的速度 vmax ÷ 4（實測 248 inc/s），34 走約 17700 inc 用了 73 秒。確認框現在會寫出這個速度與最長時間。
+- HMI Homing 面板：Enable 時讀驅動器支援的 method（60E3h），不在清單內的 method（例如 15、16、35）不送出並列出可用的；確認框依 method 寫出動作（37 不轉；33／34 轉動找 Z 相；1～30 要接開關、未實機測過、沒接開關會一直轉）。SDK：`Cia402.homing_methods()`。
+- `bench_operator.py cia402-homing`：行程保護拿歸零後的位置跟歸零前的起點相減，起點離 0 很遠時（實機 179964）在找到原點後誤送 Quick stop。改成驅動器已回報找到原點時不比行程。
+- 驅動器的 CAN 通訊逾時（05-23）在 CiA 402 下的實機結果（2026-11-16，PJI106，PV 2000 inc/s，05-23 = 500 ms，`docs/ACCEPTANCE.md`「步驟 31」）：只有 SDO 輪詢時不觸發；完全沒有 frame 1.5 秒內觸發，EMCY 8100h、alarm 21、fault，馬達停止；NMT reset node 清掉警報。力矩模式（PT，50‰）下強制結束 HMI：約 0.5 秒後同樣進入 alarm 21 並停下，6071h 仍留著 50。HMI 還沒有使用這個保護；說明書力矩模式的注意事項加上 05-23 的說明。
+- **緊急停止、中斷連線與關閉程式現在會把 Net IO 設為 OFF**（實機 2026-11-16，PJI106，CAN）：Net IO 的 FWD 轉動中按 Esc 五次，FD 都送出，馬達沒有停；「全部取消」才停。SDK：`Motor.write_net_io()` 登記一個停止動作，`Controller.close()`／`run_stops()` 在 FD 之後把 3014h 寫成 0（09-16 不是 0 時不寫並回報；不是這次連線寫的不動）。HMI 停止後重讀 Net IO 視窗。改完後實機重測：Esc 與中斷連線都停下。
+- HMI 日誌：Net IO 寫入記錄 X 的值，參數寫入記錄目標（RAM／EEP）與數值；控制中被拒絕的動作（Configure、寫參數、Set Zero）也記錄。
+- 存取等級與進階設定在實機看過一次（`docs/ACCEPTANCE.md`「步驟 33 實機」等）：等級 0／3 的切換與寫入驅動器、清除異常紀錄、驅動器型號改選、清除警告紀錄（300Ah = 0025h，驅動器接受）。參數回復預設（0020h）與 IO 功能回復預設（0021h）驅動器也接受：參數回復預設立刻把 RAM 與 EEP 寫回預設值，在 PJI106 上改掉的是控制模式 01-11、位置校正值 01-24 與 Node ID 09-19（重置後才以新的 Node ID 回應）。
+- 2026-11-12 加的保護在實機看過一次（`docs/ACCEPTANCE.md`「步驟 32 實機」）：EEP 寫入確認、參數檔寫入前的備份、MIT 與 CiA 402 控制中的拒絕、確認框的 Node／型號、斷電時的錯誤訊息，都通過。
+- 兩顆 PJI106 實機（2026-11-16，node 3、6，空載）：切換目前軸後視窗標題與確認框跟著換；存取等級寫入兩顆；Multi-Drive 視窗兩軸的 CS、CMR、CMA、全部 ISTOP；兩顆用不同視窗同時運轉時按緊急停止都停下（Multi-Drive 加 Net IO、Multi-Drive 加 MIT）；MIT 控制中不能切換軸；一顆斷電時另一顆照常更新，電源接回後自己恢復。EEP 01-11 = 6 的驅動器也只改 RAM 01-11 = 2 加 Configure 就能用 Multi-Drive。
+- 日誌補記：MIT Enable 失敗的原因、節點離線與恢復連線。
+- HMI Multi-Drive 視窗的位置指令（實機 2026-11-16，PJI106 單軸）：CS、CMR、CMA、IMR 通過。EEP 01-11 = 1 的驅動器只改 RAM 01-11 = 2 加 Configure 就能用 Multi-Drive（說明書 6.5 補上）。
+- CiA 402 視窗的「Fault reset」：還沒 Prepare 時提示「請先 Prepare」（原本顯示 SDK 的錯誤文字）。
+- 通訊逾時警報（alarm 21）的解除（實機 2026-11-16）：CiA 402 的 Fault reset 可以解除，之後能再 Enable 運轉；Alarm Reset（R）不行。沒有 Enable 時，沒有通訊也不會觸發。Alarm Reset 的確認框與說明書照這個改。
+- HMI PT／CST 負方向（−50‰，實機 2026-11-16，PJI106 node 6）通過。這一台正負方向都約 25000 inc/s（另一台是 90000）：介面與說明書的參考值改成 25000～90000 inc/s，並不再寫「會加速到速度上限並維持」。
+- `bench_operator.py cia402-comm-timeout`：接受「RAM 01-11 = 5、EEP 是別的模式」；reset node 後驅動器回到 EEP 的模式時，收尾只看警報字（原本等 switch_on_disabled，誤報失敗）。
+- 使用說明書 8.1：「存取等級寫入驅動器」的說明在 1.6.0 被驗證範圍的文字蓋掉，8.2 仍寫 UART 上沒寫過；兩處改正。「存取等級」一列不再寫「CAN 版只在程式內生效」（1.5.0 起就會寫入驅動器）。
+
 ## 1.6.0 — 2026-11-16
 
 ### 新功能

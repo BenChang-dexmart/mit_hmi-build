@@ -59,19 +59,19 @@ SDK 的 MIT 看門狗預設 0.1 秒（2026-10-05 加入）：手動逐行執行 
 19. （選做，01-11 ∈ {0, 2}）`multidrive-jog`：確認 SVON、JG、ISTOP、FREE 的 echo 內容，以及作動條件不滿足時驅動器在 CAN 上如何回應（UNKNOWN）。
 20. （選做，01-11 = 5）`cia402-velocity`：確認狀態機轉換、PV 實際速度、Disable voltage；記錄 Factor group 的預設值。
 21. （1.3.0，驅動名稱放行）1008h 不在任何型號清單的馬達（例如「test」）：HMI 連線設定選對型號，確認狀態列標「型號取自連線設定」、MIT Enable 確認框寫出型號與峰值力矩；Enable、小幅移動、Disable。UNKNOWN：實機上名稱對不到時的行為只有 mock 測過。
-22. （Homing 33／34）`cia402-homing --method 33`、`--method 34`（01-11 = 5，空載）：確認 homing attained、轉動不超過約一圈、6064h 歸原後的值；UNKNOWN：PJI 的編碼器 Z 相位置與 33／34 實際方向。
+22. （Homing 33／34）`cia402-homing --method 33`、`--method 34`（01-11 = 5，空載）：確認 homing attained、轉動不超過約一圈、6064h 歸原後的值；UNKNOWN：PJI 的編碼器 Z 相位置與 33／34 實際方向。→ 2026-11-16 通過（PJI106），見「步驟 22 Homing 33／34 實機」。
 23. （1.5.0，HMI，空載）CiA 402 視窗（01-11 = 5）：PV、CSV 各送一次小速度再歸零；Homing method 37；CSP 在安全窗口內移動 +200 inc；PT、CST 送小力矩（例如 50‰）0.5 s 再歸零。每個模式之後按 Disable Voltage。記錄 6064h、6041h 與是否轉動。通過後才拿掉該模式的「僅模擬測試，未實機驗收」。UNKNOWN：6071h 換算基準；CSP 不送 SYNC 時是否跟 607Ah。
-24. （1.5.0，HMI，01-11 ∈ {0, 2}）工具 → Multi-Drive、Multi-Drive Lite：單軸與兩軸各一次 SVON、JG（填速度上限）、ISTOP、FREE；關閉視窗確認送 FREE；兩個視窗都開時，確認另一個視窗被拒絕。
+24. （1.5.0，HMI，01-11 ∈ {0, 2}）工具 → Multi-Drive、Multi-Drive Lite：單軸與兩軸各一次 SVON、JG（填速度上限）、ISTOP、FREE；關閉視窗確認送 FREE；兩個視窗都開時，確認另一個視窗被拒絕。 位置指令（CS、CMR、CMA、IMR）：2026-11-16 單軸通過，見「HMI Multi-Drive 視窗的位置指令」。
 25. （1.5.0，HMI）工具 → Mini-Master：監聽時操作其他頁面，確認收發幀都列出；送 `60X#4018100100000000`（1018h:01，X = node）看回覆；存檔後用 `canplayer -I 檔案 vcan0=can0` 或 `cat` 確認格式。
 26. （已移除）自訂馬達：功能在 2026-11-11 依使用者決定拿掉。
 27. （1.5.0，有新驅動板時）新 DRIVERLIST 的驅動板（OMS1 V0102、OMS2 V0101、OMJ1 V0101、OM11、OM21、RMS1 或其他系列）：連線、讀參數、Monitor 各分區、英文介面的參數名稱；有 MIT 的韌體確認 01-11 可設 6。
 28. （空載，馬達可能加速）`cia402-torque-probe --torque N`：找出 PT／CST 出力的條件。最多 7 次嘗試，各 1.5 s：CST、CST＋SYNC、PT、PT＋SYNC，再加 60C9h／60C8h = ±60000 inc/s 重做。每次取樣 6041h、6064h、606Ch、6071h、6074h、6077h、6078h、60CCh，歸零後 Disable Voltage；第一次量到電流或位移就停。超過 100000 inc/s 送 Quick stop。結束時寫回 60C8h／60C9h。執行前先讓 HMI 中斷連線。
 29. （空載，馬達會轉）`cia402-bjc-damping --torque 100`：Basic Joint Control（6060h = −1）在 Kp = 0、60FFh = 0 時，RAM 07-22（Ks）= 3、10、30、100（由弱到強）各 1.5 s 的終端速度；最後 Ks = 0、RAM 03-05（Duty 上限）= 50。Enable 後先空等 0.5 s 再給力矩；6078h 超過 300‰（增益造成振盪）就立刻 Disable Voltage，之後較強的 Ks 跳過；由 6064h 算出的速度超過 100000 inc/s 就歸零並 Quick stop。結束時寫回 07-21、07-22、03-05。2026-11-12 第一版由強到弱（1000、300）：兩個都振盪，見下方紀錄；HMI 的力矩模式不需要這一步（Kp = Ks = 0）。
 30. （空載，馬達會轉）HMI CiA 402 視窗的 PT 與 CST 面板（兩者都以 Basic Joint Control 6060h = −1、Kp = Ks = 0 送 6071h）：Prepare、Enable（確認框列出力矩上限、力矩模式速度上限、Kp = Ks = 0）、目標力矩 50、送出。預期：馬達加速，速度接近「力矩模式速度上限」時力矩自動減小並維持在上限附近，**不會自己停**（2026-11-12 下午拿掉 3 秒自動歸零）；狀態欄的力矩列持續更新；運轉中送新的目標力矩直接生效；按「歸零」、Halt 或其他停止後不再出力，馬達滑行停下，沒有錯誤框；Halt 之後再送力矩會被拒絕（要先 Disable Voltage 再 Enable）；速度超過上限 1.5 倍時歸零並 Quick stop。PT 以 1000‰/s 斜坡加力矩，CST 直接寫入。紀錄在 `~/.local/state/dexmart/hmi_cia402.csv`（事件 `torque`、`torque_run`）。14:10 的通過紀錄是有自動歸零的版本；拿掉之後 14:49 重做通過（見「1.5.0 HMI 實機驗收」）。
-31. （空載，馬達慢速轉；先關 HMI）`cia402-comm-timeout --timeout-ms 500 --velocity 2000 --max-velocity 2000`：驅動器的 CAN 逾時（05-23）在 CiA 402 下是否作用。RAM 05-23 = 500 加 Configure，PV 模式 2000 inc/s；先只用 SDO 輪詢 1 s（看 SDO 流量是否維持不觸發），再完全不送任何 frame 1.5 s；記錄 EMCY、6041h、警報字與馬達是否還在轉。結束時 Disable Voltage、05-23 寫回並 Configure，驅動器留在警報時 NMT reset node。不寫 EEP。目的：HMI 力矩模式的限速在程式裡，程式當掉或 CAN 斷線時驅動器保持最後的 6071h；如果 05-23 在 CiA 402 會讓驅動器停下，HMI 就能在力矩模式 Enable 時要求它非 0。2026-10-05 實機只知道 05-23 在 MIT enable 時作用、disable 時不作用；CiA 402：UNKNOWN。只在 mock 排練過（mock 不模擬這個逾時）。
-32. （HMI，空載；2026-11-12 新增的保護，寫好時只在 mock 測過）逐項在實機看一次：(a) 小算盤寫 EEP 03-01：確認框寫出 Node、舊值、新值，按「否」不寫入；(b) 參數檔視窗「寫入驅動器」：先出現備份檔（設定資料夾 `backups/eep-node<n>-*.json`），確認框的不同參數數量與「比較」一致，按「否」不寫入；(c) MIT Enable 後在位置欄輸入 99：不送出，視窗出現紅字，馬達不動；(d) MIT 連續送出中按 C、Set Zero、雙擊參數寫入：都被拒絕，訊息寫出 MIT 在控制；(e) CiA 402 Enable 中按 C：被拒絕；(f) MIT、CiA 402、Net IO 視窗的標題與每個確認框第一行是正確的 Node 與型號，切換目前軸後跟著變；(g) 拔掉馬達電源後按 Enable：錯誤框第一行是「沒有回應」與檢查事項，下一行是原始訊息。未列入（需要故障才看得到）：停止沒有確認的警告、FD／FREE 送不出去的警告。
-33. （HMI；2026-11-12 存取等級與驅動器型號，寫好時只在 mock 測過）(a) 開程式後參數頁的工程級參數（例如 01-01、01-23）參數欄是「-」，雙擊跳出「需要存取等級 3」，數值照常更新；(b) 進階 → 進階設定輸入錯的密碼按 Ok：等級仍是 0，詢問是否關閉；輸入正確密碼：等級 3，標題出現「存取等級 3」，01-01 出現名稱並可開小算盤；密碼留空按 Ok 回到 0；(c) 等級 0 按「清除異常紀錄」：確認後 Alarm 歷史清空（不分等級，與 A_HMI 相同；先確認紀錄可以清）；(d) 連 PJI106／PJI78：右下角馬達型號正確，可以控制；(e) 有 device name 對不到型號的驅動器時：標示「馬達型號未辨識：不可控制」且 MIT／CiA 402 的 Prepare 被拒絕；以 `--model 型號` 啟動並連線後，標示「型號由 --model 指定」，確認框寫出型號與峰值力矩。UNKNOWN：驅動器自己是否有存取等級（A_HMI 經 Modbus 寫 100-123）、等級 0 時驅動器是否拒絕工程級參數的 SDO 寫入。
-34. （HMI；2026-11-12 進階設定照 A_HMI：驅動器型號與進階工具，寫好時只在 mock 測過；(c)-(e) 是 SDO 寫入，只由操作員執行）(a) 連線後開進階設定：驅動器型號顯示 Auto 與目前軸的參數檔版本（PJI106：V0100）；(b) 選 OMS2MD1 再選 V0101（不分等級）：出現「強制使用不同的說明顯示檔有風險」，參數頁改用該檔，右下角標示「指定參數檔 OMS2MD1 V0101」，控制照常可用（使用者 2026-11-12：照 A_HMI，所選的檔案當成驅動器自己的檔案）；選回 Auto；中斷再連線後是 Auto；(c) 清除警告紀錄（300Ah = 0025h）：記下 SDO 結果（成功或 abort code）與警告紀錄是否清空；(d) IO功能回復預設（300Ah = 0021h）：先另存參數檔，記下 SDO 結果與哪些參數變了；(e) 參數回復預設（300Ah = 0020h）：只在已另存參數檔、可以重新校正的驅動器上做；記下 SDO 結果、與備份比對哪些參數變了（特別是 09-19 Node ID、01-23／01-24 位置校正值）、是立刻生效還是 Reset Drive 後才生效，做完把備份寫回。(f) 存取等級寫入驅動器（3064h sub 7Bh，SDO 寫入）：按 Ok（等級 3，再按一次空白回到 0），看 log 的「存取等級」那一行有沒有 refused，並記下驅動器在等級 0／3 時對工程級參數（例如 01-01）的 SDO 寫入有沒有不同。已知（2026-11-12 唯讀探測，node 6 PJI106 `OMS2MD1V100b`，`bench_evidence/20261112-node6-3064h-read-probe.log`）：3064h sub 7Bh 讀取回 06010001（write only），sub 00h 與 7Ch 回 06020000；3062h／3063h sub 00h 可讀（28 bytes 的字串，未讀完）。UNKNOWN：驅動器是否接受 16-bit 寫入、等級在驅動器裡改變什麼。UNKNOWN：這三個命令碼取自 A_HMI（32、33、37），CANopen 說明 v8 §14.3 只記載 0000h／0022h／0026h／0027h；驅動器是否接受、效果與生效時機都未知。mock 只記錄收到的命令碼，不模擬效果。
+31. （空載，馬達慢速轉；先關 HMI）`cia402-comm-timeout --timeout-ms 500 --velocity 2000 --max-velocity 2000`：驅動器的 CAN 逾時（05-23）在 CiA 402 下是否作用。RAM 05-23 = 500 加 Configure，PV 模式 2000 inc/s；先只用 SDO 輪詢 1 s（看 SDO 流量是否維持不觸發），再完全不送任何 frame 1.5 s；記錄 EMCY、6041h、警報字與馬達是否還在轉。結束時 Disable Voltage、05-23 寫回並 Configure，驅動器留在警報時 NMT reset node。不寫 EEP。目的：HMI 力矩模式的限速在程式裡，程式當掉或 CAN 斷線時驅動器保持最後的 6071h；如果 05-23 在 CiA 402 會讓驅動器停下，HMI 就能在力矩模式 Enable 時要求它非 0。2026-10-05 實機只知道 05-23 在 MIT enable 時作用、disable 時不作用；**實機 2026-11-16 通過：05-23 在 CiA 402（PV）下作用，見「步驟 31 實機」。** 力矩模式（6060h = −1）下也會觸發（同日，HMI 強制結束）。
+32. （HMI，空載；2026-11-12 新增的保護，寫好時只在 mock 測過）逐項在實機看一次：(a) 小算盤寫 EEP 03-01：確認框寫出 Node、舊值、新值，按「否」不寫入；(b) 參數檔視窗「寫入驅動器」：先出現備份檔（設定資料夾 `backups/eep-node<n>-*.json`），確認框的不同參數數量與「比較」一致，按「否」不寫入；(c) MIT Enable 後在位置欄輸入 99：不送出，視窗出現紅字，馬達不動；(d) MIT 連續送出中按 C、Set Zero、雙擊參數寫入：都被拒絕，訊息寫出 MIT 在控制；(e) CiA 402 Enable 中按 C：被拒絕；(f) MIT、CiA 402、Net IO 視窗的標題與每個確認框第一行是正確的 Node 與型號，切換目前軸後跟著變；(g) 拔掉馬達電源後按 Enable：錯誤框第一行是「沒有回應」與檢查事項，下一行是原始訊息。未列入（需要故障才看得到）：停止沒有確認的警告、FD／FREE 送不出去的警告。 **實機 2026-11-16 通過（(f) 的切換軸除外），見「步驟 32 實機」。**
+33. （HMI；2026-11-12 存取等級與驅動器型號，寫好時只在 mock 測過）(a) 開程式後參數頁的工程級參數（例如 01-01、01-23）參數欄是「-」，雙擊跳出「需要存取等級 3」，數值照常更新；(b) 進階 → 進階設定輸入錯的密碼按 Ok：等級仍是 0，詢問是否關閉；輸入正確密碼：等級 3，標題出現「存取等級 3」，01-01 出現名稱並可開小算盤；密碼留空按 Ok 回到 0；(c) 等級 0 按「清除異常紀錄」：確認後 Alarm 歷史清空（不分等級，與 A_HMI 相同；先確認紀錄可以清）；(d) 連 PJI106／PJI78：右下角馬達型號正確，可以控制；(e) 有 device name 對不到型號的驅動器時：標示「馬達型號未辨識：不可控制」且 MIT／CiA 402 的 Prepare 被拒絕；以 `--model 型號` 啟動並連線後，標示「型號由 --model 指定」，確認框寫出型號與峰值力矩。UNKNOWN：驅動器自己是否有存取等級（A_HMI 經 Modbus 寫 100-123）、等級 0 時驅動器是否拒絕工程級參數的 SDO 寫入。 **實機 2026-11-16：(a)～(d) 通過，(e) 沒有這種驅動器。**
+34. （HMI；2026-11-12 進階設定照 A_HMI：驅動器型號與進階工具，寫好時只在 mock 測過；(c)-(e) 是 SDO 寫入，只由操作員執行）(a) 連線後開進階設定：驅動器型號顯示 Auto 與目前軸的參數檔版本（PJI106：V0100）；(b) 選 OMS2MD1 再選 V0101（不分等級）：出現「強制使用不同的說明顯示檔有風險」，參數頁改用該檔，右下角標示「指定參數檔 OMS2MD1 V0101」，控制照常可用（使用者 2026-11-12：照 A_HMI，所選的檔案當成驅動器自己的檔案）；選回 Auto；中斷再連線後是 Auto；(c) 清除警告紀錄（300Ah = 0025h）：記下 SDO 結果（成功或 abort code）與警告紀錄是否清空；(d) IO功能回復預設（300Ah = 0021h）：先另存參數檔，記下 SDO 結果與哪些參數變了；(e) 參數回復預設（300Ah = 0020h）：只在已另存參數檔、可以重新校正的驅動器上做；記下 SDO 結果、與備份比對哪些參數變了（特別是 09-19 Node ID、01-23／01-24 位置校正值）、是立刻生效還是 Reset Drive 後才生效，做完把備份寫回。(f) 存取等級寫入驅動器（3064h sub 7Bh，SDO 寫入）：按 Ok（等級 3，再按一次空白回到 0），看 log 的「存取等級」那一行有沒有 refused，並記下驅動器在等級 0／3 時對工程級參數（例如 01-01）的 SDO 寫入有沒有不同。已知（2026-11-12 唯讀探測，node 6 PJI106 `OMS2MD1V100b`，`bench_evidence/20261112-node6-3064h-read-probe.log`）：3064h sub 7Bh 讀取回 06010001（write only），sub 00h 與 7Ch 回 06020000；3062h／3063h sub 00h 可讀（28 bytes 的字串，未讀完）。UNKNOWN：驅動器是否接受 16-bit 寫入、等級在驅動器裡改變什麼。UNKNOWN：這三個命令碼取自 A_HMI（32、33、37），CANopen 說明 v8 §14.3 只記載 0000h／0022h／0026h／0027h；驅動器是否接受、效果與生效時機都未知。mock 只記錄收到的命令碼，不模擬效果。 **實機 2026-11-16：(a)～(f) 都做過：0020h、0021h、0025h 與存取等級寫入都被接受；0020h 把 01-11、01-24、09-19 改回預設值。**
 35. （HMI，UART；2026-11-13 寫好時只在 mock 測過；(a)(b) 只讀，(c)-(e) 是寫入，只由操作員執行）USB 轉 RS-485 接上驅動器的 UART 埠，連線設定選 UART（RS-485）、序列埠、115200、站號 255（不通再試 17 與 09-19 的值）。(a) 連線：右下角 device name、韌體與 CAN 連線時相同（6300h／6200h 與 1008h／100Ah 是否相同 UNKNOWN），Node 等於 09-19，參數頁、監視資料、診斷有值；記錄日誌裡的 COM 碼（`COM code` 行，8000h 的第一個值）；(b) 監視資料與 A_HMI 同時間讀到的值一致；動態資料頁（09-17）切換後讀到該頁；(c) 寫 RAM 09-17 0 → 1 → 0，讀回一致；寫超出範圍的值被拒絕（Modbus 例外 3 → 介面顯示驅動器拒絕）；(d) Configure（0A27h）、Net IO 勾一個非運轉的輸入再全部取消；(e) 進階設定按 Ok：存取等級寫到 647Bh 是否被接受；(f) 改用 Modbus ASCII（驅動器也要設成 ASCII）重做 (a)；不勾 RS485（站號 17）重做 (a)；(g)（只由操作員，空載）Multi-Drive 視窗送 SVON 再 FREE、Lite 送 JG 小速度再 ISTOP，記錄接收區的位元組；關閉視窗確認送出 FREE；(h) Mini-Master 送 `FF 03 80 00 00 05`（勾加檢查碼）看回覆；(i) Reset Drive（DTR）有沒有讓驅動器重開。UNKNOWN：Multi-Drive／Lite 的 SubID 是不是 09-19、回覆格式、Lite Echo 位元；JGF／JGR／JGS／JG0／MR／MA 的 Data 意義（速度上限只檢查 JG；JGS 若是改速度，不受上限檢查）；Data 不為 0 的 FREE／ISTOP 會不會被拒（UART 下 Data 照輸入送出）；驅動器的 ASCII 接收遇到中途的 `:` 是否重新開始一幀；ASCII 模式字串讀取的格式（照 A_HMI：字元直接放在資料欄）；DTR 是否接到驅動器；驅動器 UART 的站號規則（255／17／09-19）、COM 碼與區塊大小、一次讀 32 個暫存器是否被接受（不接受時程式改逐個讀）、兩個請求之間要多少間隔（目前 2 ms）、逾時 0.3 s 是否夠、USB 轉 RS-485 轉接器是否回音、8000h 第 4 個值是否就是 1009h 的硬體版本、647Bh 是否可讀、UART 有沒有通訊逾時的停止動作、寫入回例外 4（slave device failure）時是否保證沒寫入（程式當成結果不明並停止後續寫入）、超出範圍的寫入回哪個例外碼、逾時後才到的舊回覆會不會被當成下一筆同長度 FC3 的答案、RS-485 收發切換的雜訊位元組、驅動器會不會回比要求少的暫存器（程式會一直逾時，不會改逐個讀）。
 
 ### B 部分實機結果（2026-10-05，PJI106，node 6，操作員執行）
@@ -209,7 +209,7 @@ SDK 的 MIT 看門狗預設 0.1 秒（2026-10-05 加入）：手動逐行執行 
   - 斷電／上電過程 can1 進過一次 ERROR-PASSIVE（error-pass 計數 1），down／up 後恢復 ERROR-ACTIVE。
   - 未測：運轉（`send_mit_many`、多軸急停）——連桿相連，操作員決定不轉。
 - 多馬達（2026-10-07 實作，mock 驗證）：兩顆不同 Node ID 同時連線、總覽、單軸視窗、急停全部 FD；`send_mit_many` 2 顆 × 200 Hz 的掉幀與延遲；一顆斷電時其他顆的監控延遲；匯流排實際負載與估算（每幀 125 bit）比較；出廠 Node ID 是否都是 6；驅動器是否接受大於 32 的 Node ID。需要第二顆馬達（2026-10-07 掃描 node 1～15 只有 node 6 回應）。
-- FD 是否能停住 Net IO X（3014h）啟動的 FWD／REV／SERVO-ON（模式 0／1／2）：急停與 close 都只送 FD。
+- FD 是否能停住 Net IO X（3014h）啟動的 FWD／REV／SERVO-ON（模式 0／1／2）：**不能**（2026-11-16，模式 0 的 FWD；見「HMI Net IO 視窗（CAN）與緊急停止」）。急停與 close 現在另外把 X 寫成 0。
 - Net IO 視窗（2026-10-07 簡化，mock 驗證）：3014h 是否依 09-16 反向（HMI 遇到反向設定直接拒送）；ALM-RST／EBRAKE/ALM-RST 在 FWD 已開啟時解除 alarm 會不會恢復運轉；FREE、EBRAKE 是否放掉保持力；取消 STOP／STOP-MODE／CW-LIMIT／CCW-LIMIT 時若 FWD／REV 仍開啟會不會開始轉。HMI 只把 FWD、REV、SERVO-ON、HOME 和說明裡沒列的代碼標紅。
 - 零增益時回饋 tau 有約 +0.3 Nm 的量測偏移（停用時也有）：確定是量測偏移，來源 UNKNOWN（原記於 STATUS.md）。
 - PJI78（`01-OMS1C-N010RE`／`OMS1MD1V101b 2026080210T3`，node 3，2026-10-19 只讀檢查）依 2026-10-19 規則（同一型號的 `.mdi2` 與 `.ddi2`（檔頭 Model／FW／Version 相同）都在、且 1008h device name 列在該型號的 `device_names`，或韌體在 `verified_firmware`）已可寫入與控制。操作員實機（2026-10-19，SOULDE `/dev/ttyACM0@1`，無負載）：`prepare` 讀到 MIT 範圍 12.5／65／18（07-23..25 為 0 時的預設）；`ram-write` RAM 09-17 0→1 讀回 1、EEP 不變、改回 0；`enable-zero` 與 `mit-move`（±0.5 rad 步階，kp 20／kd 1）completed，最終誤差 ≤ 0.018 rad、超越 ≤ 0.06 rad、每段約 266 幀／1.5 s，Disable 後 Data01 = 6。證據：`bench_evidence/20261019-1617*-op-*-node3.json`、`20261019-161801-op-mit-move-node3.json`。CiA 402（01-11 = 5，2026-10-19 16:26，無負載）：`cia402-homing` method 37 attained（6064h 199193 → 9，不轉）；`cia402-pp` 往 +180000 inc 到 180009、回 6，halt 停在 18114，quick stop 後 switch_on_disabled（605Ah = 2），fault reset 無副作用，completed（證據 `20261019-1626*-op-cia402-*-node3.json`）。`eep-readback` 被拒、沒送任何東西：檔案保留列 RAM 07-21 = 163、07-22 = 819，EEP 都是 0（驅動器自己寫的 RAM 值）；`reset-node` 收到 boot-up 後 RAM 07-21／07-22 回 0，再跑 `eep-readback` completed：EEP 09-17 0 → 1、0.5 s 後讀回 1、改回 0（只讀確認 EEP 09-17 = 0）（證據 `20261019-1629*-op-*-node3.json`）。仍 UNKNOWN：Net IO X；Multi-Drive、有負載、多顆同時暫時無法測試（使用者 2026-10-19），維持 UNKNOWN。1008h 是驅動器名稱：別的馬達是否回同一字串 UNKNOWN（會被當成 PJI78，tau 上限 18 Nm）。同版號不同 build 的行為差異 UNKNOWN（比對不看版本字母與 build stamp）。PJI57 CAN 版 device name 與精確型號未知。
@@ -340,6 +340,161 @@ SDK 的 MIT 看門狗預設 0.1 秒（2026-10-05 加入）：手動逐行執行 
 - 未做：RS232（站號 17，要 USB 轉 RS-232 轉接器接驅動器的 RS-232 埠）。
 - 拔線與斷電（操作員，12:40～12:42，HMI 監視頁）：拔 RS-485 A／B 線約 5 s 再插回、驅動器斷電約 5 s 再上電：如預期，插回或上電後自己恢復。拔 USB 約 5 s 再插回：不會自己恢復，要 ✖ 再 ✔；插回後 Linux 把裝置改名成 `/dev/ttyACM1`（舊的 ttyACM0 還被 HMI 開著），存好的 `/dev/ttyACM0` 連不上。已改：序列埠清單改用 `/dev/serial/by-id/` 的固定名稱；連線狀態改變（逾時、轉接器錯誤、恢復）寫入日誌（之前這三項測試日誌都沒有紀錄）。兩項只在自動測試驗證。
 
+### 步驟 22 Homing 33／34 實機（2026-11-16 14:15～14:25，PJI106，node 6，韌體 OMS2MD1V100b，can0 1 Mbps，空載，操作員執行）
+
+證據：`bench_evidence/20261116-14*-op-cia402-homing-node6.json`、`20261116-1424*-op-cia402-pp-node6.json`、`20261116-homing-33-34-candump.log`、`20261116-homing-33-34-round2-candump.log`、`20261116-node6-homing-readonly-probe.log`（唯讀，Claude）。RAM 01-11 = 5 由 HMI 寫入加 Configure（EEP 01-11 = 1，`mode-set` 在 EEP 不是 6 時拒絕）。歸原速度 6099h = 10000／10000 inc/s，609Ah = 400000，607Ch = 0。
+
+- 60E3h（PJI106）：31 種，1～14、17～30、33、34、37，與 PJI78 相同。
+- method 37（14:15:31）：6064h 7905 → 0，馬達不轉，attained。
+- method 33（14:15:48）：從 0 往**負方向**，10000 inc/s（馬達側 30 rpm），到 −8460 找到 Z 相後回頭，位置改成從 Z 相算，停在 −2；1.6 s。6041h：搜尋中 0337h，看到 Z 相 1337h（attained、target 未到；此時 6064h 還是舊座標），回到定位 1737h。沒有 EMCY。
+- method 34（14:16:04）：起點 −14（就在 Z 相前），0.2 s 內 attained，只動 6 inc：方向看不出來。
+- method 33（14:20:43，6064h 起點 179964）：往負方向 20520 inc（約一圈馬達）找到 Z 相、位置歸零（−102）。**腳本的行程保護誤判**：拿歸零後的 −102 與起點 179964 相減得 180066 > 30000，送了 Quick stop。已修：先讀位置再讀狀態，驅動器已回報 attained（含 target 未到）時不比行程（`test_cia402_homing_travel_guard_ignores_the_new_count_after_the_home`）。起點為什麼是 179964（之前停在 −8）沒有記錄到原因：UNKNOWN。
+- 用 `cia402-pp` 把馬達帶離 Z 相（結束在起點 +17598／+17942）後：
+  - method 34（14:24:35）：從 17598 往**正方向**到 19767，找到 Z 相後位置歸零，停在 −5；1.0 s，attained。
+  - method 33（14:24:59）：從 17942 往**負方向**到 0 附近，停在 +8；3.45 s，attained。
+- 結論：33 = 負方向、34 = 正方向（與 CiA 402 相同）；Z 相每圈馬達一個（約 20000 inc）；兩個方向找到的原點相差約 13 inc；找到後驅動器自己回到 Z 相並把 6064h 歸零。
+- HMI CiA 402 視窗（14:35～14:37，vmax 1000 → 6099h = 1000／250，`~/.local/state/dexmart/hmi_cia402.csv`、HMI 日誌）：
+  - method 35：不送出，提示「驅動器不支援」並列出 60E3h 的清單。
+  - method 33（14:36:14，起點 23）：0337h 2.2 s → 1337h → 1737h（14:36:18.7），位置在 −2～35 之間，停在 8：完成（Z 相就在旁邊，行程很短）。
+  - method 34（14:36:46，起點 5，沒有先 Disable Voltage）：6041h 由 1737h 變 1337h（bit 12 沒有清掉：**連續第二次 Homing 時搜尋途中就顯示 attained、target 未到**），馬達以約 240 inc/s 往正方向走（= 6099h sub 2 的 250：33／34 用「找零點」的速度；推論自這一次），9.8 s 後操作員按 Disable Voltage，停在 2350。**沒有跑完**（這個速度一圈要 80 s）。
+  - 之後 HMI 的確認框對 33／34 寫出找 Z 相的速度與最長時間。
+  - method 34 重跑（14:39:30，先 Disable Voltage 再 Prepare、Enable，vmax 1000，起點 2349）：搜尋中 0337h（重新 Enable 後 bit 12 是清掉的），往正方向以 248 inc/s（5400 → 8591 用 12.9 s，= 6099h sub 2 的 250，第二次量到）走到 20026，14:40:43 變 1337h，14:40:44.9 變 1737h，停在 10：**完成，72.7 s**。
+- 未測：其他歸原速度；帶負載；607Ch 不是 0；需要開關的 method 1～30；PJI78 的 33／34；歸原後的零點斷電後是否保留。
+
+### 步驟 31 CiA 402 通訊逾時實機（2026-11-16 14:52，PJI106，node 6，韌體 OMS2MD1V100b，can0 1 Mbps，空載，操作員執行）
+
+`cia402-comm-timeout --timeout-ms 500 --velocity 2000 --max-velocity 2000`，`bench_evidence/20261116-145253-op-cia402-comm-timeout-node6.json`。開始時 RAM 01-11 = 5（已生效）、EEP 01-11 = 1；05-23 原值 0。
+
+- RAM 05-23 = 500 加 Configure：RAM 500、EEP 0（Configure 不寫 EEP，與 2026-10-05 相同）。
+- PV 2000 inc/s，只用 SDO 輪詢（約每 50 ms）0.95 s：6041h 0337h，位置 3 → 1594，沒有觸發（**SDO 流量會重置逾時計時，CiA 402 下也一樣**）。輪詢結束時 198 inc／0.1 s。
+- 之後 1.5 s 不送任何 frame：**觸發**。EMCY `00 81 10 00 00 00 15 00`（8100h、M1 alarm 21，與 MIT 下相同）；6041h 為 fault，Data01 = 5、Data02 = 21；馬達停止（0 inc／0.1 s）。
+- 收尾：Disable Voltage、RAM 05-23 寫回 0、Configure，警報仍在（fault、21）；NMT reset node 後 boot-up，警報清掉。RAM 01-11 回到 EEP 的 1，此時 6041h = 0000h、6061h = 0、Data01 = 0（唯讀確認 14:53:50，`bench_evidence/20261116-node6-after-step31-readonly.log`）。
+- 腳本最後回報 RuntimeError 是收尾檢查的誤判（它等 switch_on_disabled，EEP 模式不是 5 時 reset 後 6041h 是 0）；已改成這種情況只看警報字（`_cia_clean`）。腳本也改成接受「RAM 01-11 = 5、EEP 是別的模式」。
+- 未測：從最後一筆 frame 到觸發的實際時間（只知道在 1.5 s 內）；觸發後馬達是煞停還是滑行；Alarm Reset（6040h bit 7）能不能清掉這個警報（腳本直接 reset node；MIT 下不能）；PP／CSP／CSV；其他逾時值；帶負載。
+
+### HMI PT／CST 負方向與力矩模式的通訊逾時（2026-11-16 15:01～15:06，PJI106，node 6，韌體 OMS2MD1V100b，can0 1 Mbps，空載，操作員執行）
+
+HMI 1.6.0 之後的原始碼。RAM 01-11 = 5、RAM 05-23 = 500 加 Configure（EEP 01-11 = 1、05-23 = 0）；力矩上限 100、力矩模式速度上限 100000。紀錄：`bench_evidence/20261116-hmi-cia402-torque-negative-and-kill-node6.csv`、HMI 日誌、唯讀 `bench_evidence/20261116-node6-after-torque-kill-readonly.log`。
+
+- **PT −50 通過**（15:02:35～15:02:52，17 s）：往負方向，速度穩在約 −25400 inc/s（−23000～−31000），送出的 6071h 一直是 −50（沒到上限的一半，限速沒有介入）；歸零後 6071h = 0，約 440 inc 內停下。走了 −432336 inc。
+- **CST −50 通過**（15:03:40～15:03:56，16 s）：約 −25100 inc/s，歸零後約 360 inc 內停下。走了 −420351 inc。
+- 這一台（node 6）50‰ 只到約 25000 inc/s，正方向也是（下一項）；2026-11-12 的 node 3 是約 90000 inc/s、歸零後滑行約 60000 inc。同型號的兩台差很多（摩擦不同），介面與說明書的參考值改成 25000～90000。
+- **力矩模式下 05-23 會觸發**：PT +50（15:04:28 起，約 +25400 inc/s），HMI 的輪詢與限速執行緒在跑的 11 s 內沒有觸發；操作員以 `pkill -9` 強制結束 HMI（紀錄最後一筆 15:04:39.745，位置 −551886）。之後唯讀（15:05:02、15:06:10、15:06:55）：6041h = 1308h（fault）、603Fh = 8100h、1001h = 10h、Data01 = 5、Data02 = 21、6061h = −1；位置停在 −537863 不再動。最後一筆紀錄後走了 14023 inc，以 25400 inc/s 算約 0.55 s：與 05-23 = 500 ms 相符（由行程推算，沒有抓封包）。
+- 觸發後 **6071h 仍是 50**（驅動器不清掉目標力矩；SDK 的 `enable_operation()` 會先寫 0）。
+- 重開 HMI 連線（15:13:46）：CiA 402 視窗顯示 fault、1308h。
+- 「Fault reset」（15:13:56，沒有先 Prepare）：SDK 拒絕，`SafetyError: call prepare() first`，沒有送出。已改：沒 Prepare 時按鈕提示「請先 Prepare」。
+- 工具列 R（Alarm Reset，300Ah，15:14:18）：送出成功，18 s 後仍是 fault、1308h：**清不掉 alarm 21**（與 2026-10-05 MIT 下相同；確認框原本就這樣寫）。
+- **Prepare 後「Fault reset」（6040h bit 7，15:20:09）清掉 CiA 402 的 fault**：6041h 1308h → 0340h（switch_on_disabled），Data01 5 → 6。再按兩次沒有變化。但 **Data02 仍是 21**（警報字不清；只聽 HMI 的輪詢，15:21，`bench_evidence/20261116-node6-after-fault-reset-listen.log`），RAM 05-23 仍是 500。
+- Fault reset 之後不重置驅動器直接再用（15:22～15:23，PV，速度上限 2000）：
+  - 加減速 2000：Enable 成功（1737h），目標 2000 送出後 25 s 位置不變（−537856），6041h 一直是 1737h：**不起步**（與 2026-11-11／12 node 3 相同，這是第二台）。
+  - 加減速 200000：目標 2000 後以約 2000 inc/s 轉 8 s（−537857 → −522209），歸零、Disable Voltage 正常。**警報字留著 21 不妨礙再 Enable 運轉。**
+- HMI 正常關閉（15:23:29）後 20 s 唯讀（`bench_evidence/20261116-node6-idle-with-05-23-readonly.log`）：6041h = 1540h、Data01 = 6、**Data02 = 0**、603Fh = 0、1001h = 0，RAM 05-23 仍是 500：**沒有 Enable 時，沒有通訊也不觸發**（與 MIT 相同）。Data02 在 15:21 之後的某一步變回 0（哪一步不知道）。6071h 仍是 50。
+- 結論：alarm 21 在 CiA 402 下可用 Fault reset 解除並繼續使用；Alarm Reset（300Ah）不行。Alarm Reset 的確認框與說明書照這個改。
+- 未測：觸發時刻的封包（EMCY 時間）；帶負載時觸發後軸的行為；大於 100‰；其他種類的警報（過流、過壓等）用 Alarm Reset／Fault reset 能否解除。
+
+### HMI Multi-Drive 視窗的位置指令（2026-11-16 15:34～15:37，PJI106，node 6，韌體 OMS2MD1V100b，can0 1 Mbps，空載，操作員執行）
+
+斷電重開後 EEP 01-11 = 1；RAM 01-11 = 2 加 Configure。HMI 日誌節錄：`bench_evidence/20261116-hmi-multidrive-position-node6.log`。回傳是指令執行前的狀態，所以每個指令的結果看下一筆回傳（3046h.16／.17 = 位置 High／Low）。
+
+- SDK 的檢查通過，SVON 送出：**EEP 01-11 = 1 的驅動器，上電時的 RPDO 就是 Multi-Drive 對應**，只改 RAM 01-11 = 2 加 Configure 就能用（要改 EEP 並重置的只有 EEP 01-11 = 5 的驅動器）。
+- CS 0 0（之前位置 17795）→ 下一筆回傳位置 0：通過。
+- CMR 0 20000 → 下一筆回傳位置 20000：通過。
+- CMA 0 0 → 下一筆回傳位置 0：通過。
+- JG 0 60（速度上限 60）：39.6 s 後回傳 Data01 = 2、速度 60 r/min、位置 12／2815（789247；60 r/min × 39.6 s = 792000）。
+- 轉動中 IMR 0 20000 → 12.9 s 後回傳速度 0、位置 12／22834（809266 = 送出前的回傳位置 + 20019）：再走 20000 後停下，通過。
+- FREE、關閉視窗（送 FREE）：正常。全程 Data02 = 0。
+- 沒有記到：確認框裡合成位置的文字（日誌不記內容）；各指令的移動速度。未測：負的位置、超過 16 位元的位置（Data1 ≠ 0）、SO、兩軸以上的位置指令。
+
+### HMI Net IO 視窗（CAN）與緊急停止（2026-11-16 15:41～15:45，PJI106，node 6，韌體 OMS2MD1V100b，can0 1 Mbps，空載，操作員執行）
+
+RAM 03-01 = 60（EEP 1500）、01-11 = 0（Speed）加 Configure。09-01～09-06 = 1、2、5、8、10、11（X0 S/S/FWD、X1 CCW/CW/REV、X2 FREE、X3 ALM-RST、X4／X5 D0／D1），09-16 = 0。HMI 日誌節錄：`bench_evidence/20261116-hmi-netio-node6.log`（當時的日誌不記 X 的值）；唯讀 `bench_evidence/20261116-node6-after-hmi-netio-readonly.log`。馬達的動作是操作員的觀察。
+
+- X2（FREE）送出、全部取消；X0（FWD）送出後轉動、取消 X0 後停下；X0＋X1 送出、全部取消：操作員回報都做完，沒有回報異常。
+- **X0（FWD）轉動中按 Esc（15:43:30～15:43:59 共 5 次，FD 都送出，`fd_errors=None`）：馬達沒有停下。** 15:44:09「全部取消」後停下（15:45 唯讀：3014h = 0、Data01 = 0、轉速 0、沒有警報）。結論：**FD 停不住 Net IO 啟動的運轉；X = 0 可以**（「已知限制」裡的 UNKNOWN 有答案了）。
+- 已改（寫好時只在 mock 測過）：`Motor.write_net_io()` 會登記一個停止動作，緊急停止、中斷連線與 `Controller.close()` 在 FD 之後把 3014h 寫成 0（09-16 不是 0 時不寫並回報）；HMI 之後重讀 Net IO 視窗。HMI 日誌現在記錄 Net IO 寫入的 X 與參數寫入的目標和數值。
+- 另外：唯讀讀到 **EEP 01-11 = 0**（15:32 時是 1）。這次測試中 01-11 被寫進了 EEP；當時的日誌不記目標，無法從紀錄確認。
+- **改過的緊急停止實機通過**（15:57，重開 HMI；`bench_evidence/20261116-hmi-netio-stop-retest-node6.log`）：X = 0001h（FWD）轉動中按 Esc（15:57:40）馬達停下，Net IO 視窗 0.13 s 後重讀；再送 0001h，轉動中按「中斷連線」（15:57:57）馬達停下。15:58:21 唯讀：3014h = 0、Data01 = 0、轉速 0（`bench_evidence/20261116-node6-after-netio-stop-retest-readonly.log`）。馬達停下是操作員的觀察。
+- 未測：SERVO-ON、HOME；模式 1／2 下的 FWD；反向邏輯（09-16 ≠ 0）；UART 上的同一件事。
+
+### 步驟 32 實機（2026-11-16 16:05～16:22，PJI106，node 6，韌體 OMS2MD1V100b，can0 1 Mbps，空載，操作員執行）
+
+HMI 1.6.0 之後的原始碼。HMI 日誌節錄：`bench_evidence/20261116-hmi-step32-node6.log`。畫面上的文字是操作員的回報；日誌能核對的另外寫出。
+
+- (a) 小算盤寫 EEP 03-01、按「否」：通過（日誌沒有 03-01 的寫入）。
+- (b) 參數檔視窗（`tests/data/106.PELB`）「比較」後「寫入驅動器」兩次、都按「否」：通過。兩次都先產生備份（`backups/eep-node6-20261116-160631.json`、`-160639.json`），兩份備份的 288 個值相同（EEP 沒被改）。確認框的數量與「比較」一致是操作員的回報。
+- (c)(d) MIT（EEP 01-11 = 6 加 Configure）：操作員回報完成。日誌：Enable 兩次（16:07:01、16:08:01），期間沒有 Configure、Set Zero 或參數寫入被執行；SDK 看門狗在 16:07:44 與 16:08:32 各觸發一次（原因沒有確認：停止連續送出後不再送幀就會觸發）。
+- (e) CiA 402 Enable 中（PV，16:14:37 起）按 C：被拒絕（操作員回報；日誌沒有 Configure 被執行）。Enable 之前按 C（16:09:09、16:14:25，只按過 Prepare）會執行：這是設計（Prepare 不算控制中）。當時被拒絕的動作不寫日誌，已補上（`refused while controlled`）。
+- (f) MIT、CiA 402、Net IO 視窗的標題與確認框第一行是 Node 6 與 PJI106：通過（操作員回報；日誌的每個 confirm 行都是 node=6 model='PJI106'）。只有一台，切換目前軸後跟著變沒有測。
+- (g) 拔掉馬達電源後按 Prepare（16:21:36）：錯誤框是「驅動器沒有回應。請檢查馬達電源、CAN 線、Node 與傳輸速率。」，空一行，「SdoTimeoutError: node 6: no SDO reply in 1.0s」：通過。
+- 觀察：
+  - 小算盤的寫入對象預設是「數值」（EEP，與 A_HMI 相同）：操作員三次要寫 RAM 01-11 都寫進了 EEP（EEP 寫入有確認框）。EEP 寫入後 RAM 讀到相同的值，Configure 後該模式可用。
+  - 16:10 左右監視資料 Data02 = 23（參數檔的警報表只列到 22；Data01 = 6）。出現在 EEP 01-11 由 6 改成 5 並 Configure 之後；不妨礙之後的 CiA 402 Enable；斷電重開後是 0。原因 UNKNOWN。
+  - 斷電約 20 s 後接回電源的瞬間，連線狀態出現一次 `CAN send failed: [Errno 105] No buffer space available`（Link Error），0.8 s 後自己回到 Fine。
+- 切換目前軸後標題跟著變：2026-11-16 17:02 兩台通過（見「兩軸實機」）。未測：停止沒有確認、FD／FREE 送不出去的警告（要故障）。
+
+### 步驟 33 實機（2026-11-16 16:23～16:27，PJI106，node 6，can0，操作員執行；(c) 另記）
+
+- (a) 等級 0 時 01-01、01-23 的參數欄是「-」、雙擊提示需要存取等級 3；(b) 錯的密碼 → 等級 0 並詢問是否關閉，225 → 等級 3（標題、01-01 的名稱、小算盤），空白 → 等級 0：操作員回報做完，沒有回報不同。
+- 日誌：16:25:08 level=0、16:25:21 level=3、16:25:41 level=0，每次都寫到 node 6（3064h sub 7Bh），`refused={} failed={}`：**CAN 上驅動器接受存取等級的寫入**（步驟 34 (f) 的前半；UART 上 11:35 已測）。等級在驅動器裡改變什麼仍是 UNKNOWN。
+- (d) 型號：今天每次連線都是 `model='PJI106' source='device_name' control=True`。(e) 沒有辨識不到型號的驅動器，沒測。
+- 清除紀錄之前的唯讀（16:27:13，`bench_evidence/20261116-node6-history-before-clear-readonly.log`）：Alarm 紀錄 1～7 = 23、21、21、21、23、23、23，8～10 = 0，EEP 錯誤指引 = 80；通訊錯誤紀錄與警告紀錄全是 0。**警報 23 不在參數檔的警報表裡（只列到 22）**，今天至少出現過一次（16:10，EEP 01-11 由 6 改 5 並 Configure 之後），意義 UNKNOWN（已列入要問公司的問題）。紀錄的新舊順序沒有確認。
+
+### 步驟 33 (c) 與步驟 34 (a)～(c) 實機（2026-11-16 16:28～16:30，PJI106，node 6，can0，操作員執行）
+
+HMI 日誌節錄：`bench_evidence/20261116-hmi-step33-34-node6.log`；之後的唯讀：`bench_evidence/20261116-node6-history-after-clear-readonly.log`。
+
+- 33 (c) 等級 0 按「清除異常紀錄」（16:29:03，成功）：16:30:25 唯讀，Alarm 紀錄 1～10 全是 0（之前是 23、21、21、21、23、23、23），EEP 錯誤指引 80 → 0：**通過**。
+- 34 (a)(b) 驅動器型號 Auto／V0100、改選 OMS2MD1 V0101 再選回 Auto（16:29:26、16:29:32 兩次「驅動器型號」成功）：操作員回報做完，沒有回報不同。中斷再連線後是否回到 Auto 沒有看。
+- 34 (c) 「清除警告紀錄」（300Ah = 0025h，16:29:47）：**驅動器接受，沒有 SDO abort**。警告紀錄之前就全是 0，所以有沒有清掉看不出來。
+- 34 (f)：見「步驟 33 實機」（CAN 上等級 0／3 的寫入都被接受）。
+- 34 (d)(e)：見「步驟 34 (d)(e) 實機」。
+
+### 步驟 34 (d)(e) 實機：IO 功能回復預設與參數回復預設（2026-11-16 16:32～16:38，PJI106，node 6，韌體 OMS2MD1V100b，can0，操作員執行）
+
+之前與之後各唯讀一次全部 288 個參數的 RAM 與 EEP（`bench_evidence/20261116-node6-params-before-step34d.json`、`-after-step34de.json`、`-after-writeback-1.json`、`-after-writeback-2.json`），預設值 `-params-default.json`；HMI 日誌節錄 `20261116-hmi-step34de-node6.log`。
+
+- 之前（16:32）：EEP 與預設值只差 01-11（5，預設 6）、01-24（21，預設 0）、09-19（6，預設 1）；06 群與 09-01～09-16 全部等於預設值；RAM = EEP。
+- 16:33:22「IO功能回復預設」（300Ah = 0021h）、16:33:51「參數回復預設」（300Ah = 0020h）：**驅動器都接受，沒有 SDO abort**。兩個指令之間沒有讀取。
+- 之後（16:35:14）：RAM 與 EEP 都只變了這 3 個：01-11 5 → 6、01-24 21 → 0、09-19 6 → 1；其他 285 個不變，Net IO 不變。**立刻生效（不用重置），RAM 與 EEP 一起改**。Node ID 改了之後驅動器在重置前仍以 Node 6 回應。
+- 結論：**「參數回復預設」把 01～09 群的參數寫回預設值表，包含控制模式、位置校正值與 Node ID**（HMI 的確認框與說明書原本就這樣警告）。「IO功能回復預設」：IO 參數本來就是預設值，效果看不出來，只知道驅動器接受。
+- 寫回（操作員，HMI 小算盤，EEP）：01-24 = 21、01-11 = 1（今天開始時的值）；第一次把 09-19 誤點成 09-16（09-16 = 6，16:36:33），唯讀比對發現後改回 09-16 = 0、09-19 = 6（16:38）。16:38:29 唯讀：與 16:32 的對照只差 01-11（5 → 1，刻意的），RAM = EEP。
+- 斷電重開後（16:40:00 唯讀，`bench_evidence/20261116-node6-params-after-power-cycle.json`）：仍以 Node 6 回應；288 個參數的 RAM 與 EEP 與 16:32 的對照只差 01-11（5 → 1）；Data01 = 0、Data02 = 0；Alarm 紀錄仍是空的。
+- 未測：預設值表以外（01～09 群以外）有沒有被改；IO 功能不是預設值時 0021h 的效果；位置校正值寫回後零點是否與之前相同（沒有量測方法）。
+
+### 兩軸實機（2026-11-16 17:00 起，PJI106 node 3 與 node 6，韌體都是 OMS2MD1V100b，can0 1 Mbps，空載，操作員執行）
+
+準備（唯讀，17:00:51～17:01:11，`bench_evidence/20261116-two-drives-node3-node6-readonly.log`、`20261116-node3-params-reference.json`）：兩台都回應；各連續讀 1000h 1000 次 0 次失敗；node 3 的 RAM = EEP，01-11 = 6，node 6 的 01-11 = 1；兩台 EEP 只差 01-11、01-23／01-24（校正值）、03-05（1000 對 100）、09-19。**EEP 01-11 = 6 的驅動器上電時的 RPDO1 也是 Multi-Drive 對應**（30510108／30510210／30510310，RPDO4 = 305B…；之前只知道 1 有、5 沒有）。接上第二台的過程中 bus 有錯誤訊框，兩台一度都不回應（16:58:40～16:59:36），重新接好後穩定。
+
+- 掃描、連線、切換軸、存取等級（17:02～17:04，馬達不動，`20261116-hmi-two-axis-switch-node3-node6.log`）：連線設定的掃描列出 node 3、6；連線後兩台都 online；目前軸 6 → 3 時 MIT、CiA 402、Net IO 視窗的標題跟著換成 Node 3，Alarm Reset 確認框第一行是目前軸的 Node 與型號（取消，沒有執行）；進階設定 Ok 後 `access level to drives level=3 sent=[3, 6]`，沒有被拒絕或失敗。**通過**（標題與確認框是操作員回報；日誌有掃描、連線與存取等級）。
+- Multi-Drive 視窗兩軸位置指令（17:05～17:09，`20261116-hmi-multidrive-two-axis-position-node3-node6.log`、之後唯讀 `20261116-two-drives-after-multidrive-readonly.log`）。準備：兩台 RAM 01-11 = 2 加 Configure（node 3 的 EEP 是 6：**EEP 6 的驅動器也只要改 RAM 加 Configure**）。回傳是指令執行前的狀態，結果看下一筆回傳。
+  - 兩列選同一個 SubID 時被擋下（`同一個 SubID 選了兩次`）。
+  - SVON 兩台（之前位置 2／36957、2／20875）；CS 0 0 → 下一筆回傳兩台都是 0／0：通過。
+  - CMR 0 20000（17:07:36）→ 5 s 後的回傳 20000、20002：兩台各走 20000 inc，通過。操作員再送一次 CMR → 之後回傳兩台都是 40000。
+  - CMA 0 0（17:08:01）→ 下一筆回傳 node 3 = 0／0、node 6 = 65535／65535（−1）：兩台回到 0，通過。
+  - JG 60 兩台，7.1 s 後「全部 ISTOP」（兩幀相隔 2 ms，日誌時間）；13 s 後 FREE 的回傳兩台 Data01 = 7、速度 0、位置 139243 與 139154（60 r/min × 7.1 s = 141400）：兩台都停，通過。
+  - FREE、關窗 FREE 兩台；全程 Data02 = 0；之後唯讀兩台 Data01 = 4。操作員回報都如預期。
+  - 兩台的指令在同一毫秒內送出（日誌時間差 1～2 ms）；兩台實際起動的時間差沒有量。
+  - 操作失誤：node 6 的 01-11 先寫進了 EEP（17:05:50，預設寫入對象），EEP 01-11 現在是 2（今天開始時 1）。
+  - 未測：負的位置、超過 16 位元的位置、SO、兩台轉動中送 IMR。
+- 兩軸、不同視窗同時運轉時的緊急停止（17:10～17:13，`20261116-hmi-two-axis-mixed-estop-node3-node6.log`、之後唯讀 `20261116-two-drives-after-mixed-estop-readonly.log`）。node 3：RAM 01-11 = 2，Multi-Drive 視窗只對它送 SVON、JG 60（17:12:20）。node 6：01-11 = 0（Speed）、RAM 03-01 = 60 加 Configure，Net IO 視窗 X = 0001h（FWD，17:12:39）。
+  - 兩台都在轉時按 Esc（17:12:51.199，`emergency stop nodes=[3, 6] fd_errors=None`）：**兩台都停**（操作員回報）；Net IO 視窗 0.63 s 後重讀。
+  - 17:13:41 唯讀：node 6 的 3014h = 0、Data01 = 0、轉速 0；node 3 Data01 = 4、轉速 0；兩台 Data02 = 0。
+  - 結論：緊急停止在兩軸下對各軸送各自需要的停止（FD 兩台、node 3 FREE、node 6 X = 0），**通過**。
+  - 操作失誤與還原：node 6 的 01-11 = 0 又寫進 EEP（17:10:44，預設寫入對象），17:13:22 寫回 EEP 01-11 = 1。唯讀比對：node 6 的 EEP 與 16:40 的對照完全相同，RAM 只差 03-01（60，重開後回到 1500）；node 3 的 EEP 與 17:01 的對照完全相同，RAM 只差 01-11（2）。
+  - 觀察：今天日誌記到 9 筆 01-11 寫入，請操作員寫 RAM 的 7 次裡有 5 次寫進了 EEP（16:03:02、16:06:53、16:08:46、17:05:50、17:10:44）（小算盤的預設對象是「數值」，與 A_HMI 相同；EEP 寫入有確認框，操作員照樣按了「是」）。
+- 切換軸的保護、MIT 加 Multi-Drive 的緊急停止（17:19～17:21，兩台斷電重開後；`20261116-hmi-two-axis-mit-multidrive-estop-node3-node6.log`、之後唯讀 `20261116-two-drives-after-mit-multidrive-estop-readonly.log`）。node 6：RAM 01-11 = 2 加 Configure；node 3：EEP 的 MIT 模式。
+  - node 3 的 MIT 視窗 Enable（17:20:11，Kp = Kd = 0）後，軸選單改選 node 6：被擋下，目前軸仍是 node 3；按 Configure：被擋下。**通過**（操作員回報；當時執行中的 HMI 是 15:54 啟動的，還沒有「被擋下的動作寫日誌」那一行，日誌只能看出沒有 Configure 被執行）。
+  - MIT 仍 Enable 時，Multi-Drive 視窗只對 node 6 送 SVON、JG 60（17:20:54）；8 s 後按 Esc（17:21:02.734，`emergency stop nodes=[3, 6] fd_errors=None`）：node 6 停下、node 3 放鬆（操作員回報）。17:21:44 唯讀：node 3 Data01 = 6、node 6 Data01 = 4，兩台轉速 0、Data02 = 0；兩台 EEP 與對照相同。**通過**。
+  - 觀察：17:19:48 目前軸還是 node 6（模式 2）時按了 MIT 的 Enable 並確認，之後沒有 `mit enable` 紀錄：Enable 失敗只跳錯誤框、不寫日誌（操作員沒有回報當時的訊息）。已補上 `mit enable failed`（節點與原因）。
+  - 未測：CiA 402 啟用中、Net IO 運轉輸入開著時切換軸被擋下；一台斷電時另一台的操作。
+- 一台斷電時另一台的操作（17:28～17:30，馬達不動，重開過的 HMI；`20261116-hmi-two-axis-one-drive-off-node3-node6.log`）。目前軸 node 6，只拔掉 node 3 的電源（之後唯讀：node 3 的 RAM 回到 EEP、node 6 的 RAM 01-11 仍是 2，確認只有 node 3 斷過電）。
+  - 日誌：17:29:22 連線狀態 `Time Out`（`node 3: no SDO reply in 1.0s`，can0 ERROR-PASSIVE）→ 17:29:32 `Fine` → 17:29:48 `Time Out` → 17:29:52 `Fine`。
+  - 操作員回報：狀態欄顯示連線錯誤；node 6 的監視數值持續更新；電源接回後 node 3 很快自己恢復。沒有回報錯誤框。**通過**（一台斷電不影響另一台，恢復不用重新連線）。
+  - 軸選單改選斷電的 node 3：**可以切過去**，只是沒有數據（操作員回報），沒有跳「Node 3 離線，不能切換」。原因（讀程式確認）：節點的離線／恢復只由「多軸總覽」視窗的輪詢更新（`OverviewWindow._tick` → `App.mark_offline`／`mark_online`）；總覽沒開時，連線後才斷電的節點仍算在線，連線時就沒回應的節點也不會自己恢復成在線。切到沒回應的節點只會讀取逾時（狀態欄 Time Out），不會送出控制。說明書 2.2 原本寫「每 10 秒重試」沒有說要開總覽，已改。要不要改成不開總覽也追蹤：待使用者決定。
+  - 沒有確認：兩次 `Time Out` 各對應哪個動作（推測第二次是切到 node 3）。
+  - 觀察：離線的不是目前軸時，狀態欄仍顯示整條連線 Time Out，要等下一個成功的動作才回到 Fine。節點離線與恢復原本不寫日誌，已補上（`node offline`、`node online again`）。
+  - 確認框按了「是」：Alarm Reset 執行 3 次（當時沒有警報）。
+
 ## 已知限制（1.0.0）
 
 不修、等上機或下一版才處理的行為（來源：2026-10-05 全面審查的 🟢 與「已知限制」、各子專案 ledger 核對後仍開放的項目、1.0.0 最終審查）：
@@ -356,7 +511,7 @@ SDK 的 MIT 看門狗預設 0.1 秒（2026-10-05 加入）：手動逐行執行 
 - mock：dynamic 選頁（寫 09-17）立即生效，實機切換時機 UNKNOWN；沒有 TPDO event timer（與 bench 驅動器一致，TPDO 只在 SYNC 或 RPDO echo 時送出）。mock 在 NMT Stopped 下回應 MIT，與 2026-10-06 實機一致（SDO 不回的部分 mock 未模擬）。
 - `bench_operator.py` 的 `_disabled_after`／`_cia_disabled_after`：停止指令本身丟例外時不會記錄 `state_after`／`status_after_disable`（JSON 仍寫出，例外文字在 `result`）。
 - 1.0.0 最終審查（2026-10-07，三個 reviewer，mock）已修：SDO 分段上傳遇到空段無限迴圈、設定檔型別錯誤讓程式起不來、python-can 收到超過 8 byte 的 frame 會結束 RX、急停時正在執行中的 Net IO 寫入仍會送出、`send_rpdo` 的 `expect_mapping` 可繞過 Multi-Drive 檢查、MIT 頻率欄位未限制、急停丟掉排隊工作後參數／診斷頁與連線按鈕卡住、Disconnect 的 close 被急停丟掉、Dynamic 確認只問一次。未修（🟢）：`toggle_logger` 開檔失敗只記到 `report_callback_exception`（exe 看不到）；`test_language_switch_with_a_monitor_read_in_flight_keeps_the_worker_alive` 沒有真的讓舊回呼丟例外。
-- 急停、中斷連線、`Controller.close()` 只送 FD，不會清 3014h（Net IO X）：FD 能否停住 Net IO 的 FWD／REV／SERVO-ON 運轉 UNKNOWN（實機只量過 FD 停不住 Multi-Drive JG）；README 寫「請直接切斷電源」。
+- 急停、中斷連線、`Controller.close()` 只送 FD，不會清 3014h（Net IO X）：FD 停不住 Net IO 的 FWD 運轉（實機 2026-11-16）。2026-11-16 起這三者在 FD 之後把這次連線寫過的 3014h 清成 0（09-16 ≠ 0 時不清並回報；不是這次連線寫的不清）。
 - 2026-10-07 安全審查（兩個 reviewer，mock）已修：`send_rpdo` 可經 RPDO 寫參數物件（例：預設 RPDO3 把 RAM 03-01 寫成 65535，跳過 Max/Min、讀回與寫入封鎖）與送 M2 Multi-Drive（3052h）JG；參數檔「寫入驅動器」會把別台的 09-19 寫進來（重新上電後兩台同 ID）；其他主站送 reset communication 後的開機心跳清掉 01-11 未生效鎖定；SDO 逾時填 nan／inf 讓工作執行緒與中斷連線永遠卡住、bitrate 不在清單也接受。未修（🟢）：急停落在「Enable 工作已在執行」時，FD 可能早於 FC，馬達留在 motor mode 直到 Enable 的 wait_state 結束（≤ 0.3 s）或看門狗（0.1 s）送 FD；`theme.load_settings` 遇到極深巢狀的 settings.json 丟 RecursionError，程式起不來（刪掉該檔即可）。CAN 沒有身分驗證的固有限制：偽造的開機心跳（700h+node）仍會清掉 01-11 鎖定；`prepare()` 時偽造的 SDO 回覆可改讀到的 MIT 範圍（07-23～25）；Enable 後 0.3 s 內偽造的 0x10+id 回饋會成為保持位置。需上機確認：驅動器是否檢查 RPDO 寫入參數的範圍、RPDO 寫 07-23～25 是否立即改變 MIT 換算、OMS2 單軸驅動器是否處理 3052h／305Ch、FC 之後沒有 MIT 命令時是否出力、gs_usb 以清單外 bitrate 開啟時的行為。
 - 2026-10-05 之前各子專案 ledger 的 25 條「minor (deferred)」已於 2026-10-07 逐條對程式核對：其餘 31 項（含子項）已修正，證據為程式位置（mock 驗證）。
 

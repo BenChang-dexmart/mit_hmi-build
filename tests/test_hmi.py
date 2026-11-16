@@ -350,7 +350,10 @@ def test_language_switch_with_a_monitor_read_in_flight_keeps_the_worker_alive(ap
     done = []
     app.worker.submit(lambda: 1, done.append, done.append)
     _until(app, lambda: done == [1])
-    assert app.pages["monitor"] is not old and not app.pages["monitor"]._pending
+    assert app.pages["monitor"] is not old
+    # the new page polls on its own: _pending is true while one of its reads is out, so wait for it to clear
+    # instead of looking once (failed twice in full runs under load, 2026-11-16; never alone)
+    _until(app, lambda: not app.pages["monitor"]._pending)
 
 
 def test_overview_polls_round_robin_and_retries_offline(multi):
@@ -690,6 +693,19 @@ def test_emergency_stop_cancels_a_net_io_write_already_running(multi, monkeypatc
     assert drive.od[(0x3014, 0)] == 0  # the run command was not written after the stop
 
 
+def test_emergency_stop_switches_off_the_net_io_inputs_this_window_switched_on(multi, monkeypatch):
+    # bench 2026-11-16: FD did not stop a Net IO FWD run; the stops now write X = 0
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda *a, **k: None)
+    monkeypatch.setattr(multi, "confirm", lambda *a, **k: True)
+    page, drive = _net_io(multi, {(9, 1): 1})  # X0 = FWD
+    page.x_vars[0].set(True)
+    page.write()
+    _until(multi, lambda: drive.od[(0x3014, 0)] == 1 and page.motion_on())
+    multi.emergency_stop()
+    _until(multi, lambda: drive.od[(0x3014, 0)] == 0)
+    _until(multi, lambda: not page.x_vars[0].get() and not page.motion_on())  # the window re-read the drive
+
+
 def test_mit_streamer_rejects_rates_outside_20_to_500():
     from dexmart.errors import ConfigError
 
@@ -934,7 +950,33 @@ def test_cia402_homing_sets_speeds_from_vmax_and_starts_the_method(cia):
     _set(page.inputs["hm"], "37")
     page.do_homing()
     _until(app, lambda: app.motor.cia402().homing_status() == "attained" and not page._busy)
-    assert drive.od[(0x6098, 0)] == 37 and "37" in cia.asked[-1]
+    assert drive.od[(0x6098, 0)] == 37 and "馬達不轉" in cia.asked[-1]
+
+
+def test_cia402_homing_checks_the_method_against_the_drive_and_says_what_it_does(cia):
+    """Bench 2026-11-16 (PJI106): 60E3h lists 1-14, 17-30, 33, 34, 37; 33 turns negative and 34 positive to the
+    Z pulse. A method outside the list is not sent; 1-30 need a switch and are untested."""
+    app = cia.app
+    drive = _ready(cia)
+    page = _page(app)
+    _enable_mode(cia, "hm")
+    assert page._hm_methods == [*range(1, 15), *range(17, 31), 33, 34, 37]
+    asked, words = len(cia.asked), len(drive.controlwords)
+    for method in ("35", "15", "0"):
+        _set(page.inputs["hm"], method)
+        page.do_homing()
+        assert f"method {method}" in cia.warnings[-1] and "33, 34, 37" in cia.warnings[-1]
+    assert len(cia.asked) == asked and len(drive.controlwords) == words and drive.od[(0x6098, 0)] != 15
+    cia.answer = False
+    _set(page.inputs["hm"], "17")
+    page.do_homing()
+    assert "開關" in cia.asked[-1] and "一直轉" in cia.asked[-1] and len(drive.controlwords) == words
+    cia.answer = True
+    _set(page.inputs["hm"], "34")
+    page.do_homing()
+    _until(app, lambda: drive.od[(0x6098, 0)] == 34 and not page._busy)
+    assert "Z 相" in cia.asked[-1] and "34 往正方向" in cia.asked[-1]
+    assert "250 inc/s" in cia.asked[-1] and "80 秒" in cia.asked[-1]  # vmax 1000: one motor turn at 250 inc/s
 
 
 def test_cia402_csp_ramps_inside_the_window_with_sync(cia, monkeypatch):
@@ -1242,6 +1284,10 @@ def test_cia402_fault_reset_sends_the_two_word_sequence_without_asking(cia):
     _page(app).do_fault_reset()
     _until(app, lambda: drive.controlwords[-2:] == [0x00, 0x80])
     assert cia.asked == [] and cia.errors == []
+    app.motor.cia402().prepared = False  # e.g. the HMI was restarted on a drive left in fault
+    sent = len(drive.controlwords)
+    _page(app).do_fault_reset()
+    assert cia.warnings[-1] == "請先 Prepare" and len(drive.controlwords) == sent
 
 
 def test_cia402_estimated_angle_uses_the_stated_factors():

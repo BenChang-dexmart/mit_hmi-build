@@ -1,0 +1,7 @@
+after the mixed two-axis emergency stop, read only, can0 2026-11-16 17:13:41
+node 3 eep changed since 2026-11-16 17:01:11: {}
+node 3 ram changed since 2026-11-16 17:01:11: {'01-11': (6, 2)}
+node 3 net io: (0, 24850) | Data01 = 4 | Data02 = 0 | Data05 speed = 0
+node 6 eep changed since 2026-11-16 16:40:00: {}
+node 6 ram changed since 2026-11-16 16:40:00: {'03-01': (1500, 60)}
+node 6 net io: (0, 16658) | Data01 = 0 | Data02 = 0 | Data05 speed = 0

@@ -1,0 +1,15 @@
+2026-11-16 17:27:59,119 INFO dexmart_hmi: start app='Dexmart HMI 1.6.0' python='3.14.4' os='Linux-7.0.0-43-generic-x86_64-with-glibc2.43' baud=115200 protocol='rtu' bytesize=8 parity='N' stopbits=1 rs485=True slave=255 backend='socketcan' channel='can0' bitrate=1000000 nodes='3,6' current=3 model='Auto' sdo_timeout=1.0
+2026-11-16 17:28:02,968 INFO dexmart_hmi: scan backend='socketcan' channel='can0' up=True nodes=[3, 6]
+2026-11-16 17:28:03,173 INFO dexmart_hmi: node=3 online model='PJI106' source='device_name' device='01-OMS2C-N015RE' hw='02' fw='OMS2MD1V100b 2026070210T11' driver='OMS2MD1_V0100_Note_CH.mdi2' driver_error='' control=True
+2026-11-16 17:28:03,323 INFO dexmart_hmi: node=6 online model='PJI106' source='device_name' device='01-OMS2C-N015RE' hw='02' fw='OMS2MD1V100b 2026070210T11' driver='OMS2MD1_V0100_Note_CH.mdi2' driver_error='' control=True
+2026-11-16 17:28:03,330 INFO dexmart_hmi: connect backend='socketcan' channel='can0' online=[3, 6]
+2026-11-16 17:28:54,966 INFO dexmart_hmi: action what='Alarm Reset' ok=True
+2026-11-16 17:29:05,136 INFO dexmart_hmi: action what='Alarm Reset' ok=True
+2026-11-16 17:29:22,763 INFO dexmart_hmi: link state='Time Out' error='SdoTimeoutError: node 3: no SDO reply in 1.0s' can_state='ERROR-PASSIVE'
+2026-11-16 17:29:32,629 INFO dexmart_hmi: link state='Fine' error='' can_state=''
+2026-11-16 17:29:33,259 INFO dexmart_hmi: action what='Alarm Reset' ok=True
+2026-11-16 17:29:48,073 INFO dexmart_hmi: link state='Time Out' error='SdoTimeoutError: node 3: no SDO reply in 1.0s' can_state='ERROR-PASSIVE'
+2026-11-16 17:29:52,088 INFO dexmart_hmi: link state='Fine' error='' can_state=''
+2026-11-16 17:29:57,843 INFO dexmart_hmi: emergency stop nodes=[3, 6] fd_errors=None
+2026-11-16 17:29:57,845 INFO dexmart_hmi: disconnect
+2026-11-16 17:29:58,004 INFO dexmart_hmi: action what='中斷連線' ok=True

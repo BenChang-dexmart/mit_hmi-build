@@ -684,3 +684,9 @@ def test_basic_joint_gain_write_and_enable_do_not_interleave(cia):
     c.enable_operation(confirm=True)
     assert free == [True, False]  # the check before any controlword, then the one held up to the enable word
     c.disable_voltage()
+
+
+def test_homing_methods_reads_the_drive_list(rig):
+    """60E3h, bench 2026-11-16 (PJI106) and 2026-10-19 (PJI78): the same 31 methods."""
+    _controller, m, _drive = rig
+    assert m.cia402().homing_methods() == [*range(1, 15), *range(17, 31), 33, 34, 37]

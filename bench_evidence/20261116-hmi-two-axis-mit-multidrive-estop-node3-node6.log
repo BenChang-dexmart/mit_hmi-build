@@ -1,0 +1,20 @@
+2026-11-16 17:19:16,266 INFO dexmart_hmi: node=3 online model='PJI106' source='device_name' device='01-OMS2C-N015RE' hw='02' fw='OMS2MD1V100b 2026070210T11' driver='OMS2MD1_V0100_Note_CH.mdi2' driver_error='' control=True
+2026-11-16 17:19:16,395 INFO dexmart_hmi: node=6 online model='PJI106' source='device_name' device='01-OMS2C-N015RE' hw='02' fw='OMS2MD1V100b 2026070210T11' driver='OMS2MD1_V0100_Note_CH.mdi2' driver_error='' control=True
+2026-11-16 17:19:16,396 INFO dexmart_hmi: connect backend='socketcan' channel='can0' online=[3, 6]
+2026-11-16 17:19:37,351 INFO dexmart_hmi: parameter write node=6 pid='01-11' target='ram' value=2
+2026-11-16 17:19:37,377 INFO dexmart_hmi: action what='寫入 01-11' ok=True
+2026-11-16 17:19:39,595 INFO dexmart_hmi: action what='Configure' ok=True
+2026-11-16 17:19:48,410 INFO dexmart_hmi: confirm what='Enable' node=6 model='PJI106' source='device_name' answer=True
+2026-11-16 17:20:11,056 INFO dexmart_hmi: confirm what='Enable' node=3 model='PJI106' source='device_name' answer=True
+2026-11-16 17:20:11,070 INFO dexmart_hmi: mit enable node=3 kp=0.0 kd=0.0 tau=0.0
+2026-11-16 17:20:46,212 INFO dexmart_hmi: confirm what='Multi-Drive' node=6 model='PJI106' source='device_name' answer=True
+2026-11-16 17:20:46,237 INFO dexmart_hmi.multidrive_window: Multi-Drive sent: Node 6  SVON  0 0
+2026-11-16 17:20:46,237 INFO dexmart_hmi.multidrive_window: Multi-Drive received: Node 6  3046h.01=7  3046h.02=0  3046h.05=0  3046h.16=2  3046h.17=24569
+2026-11-16 17:20:54,632 INFO dexmart_hmi: confirm what='Multi-Drive' node=6 model='PJI106' source='device_name' answer=True
+2026-11-16 17:20:54,660 INFO dexmart_hmi.multidrive_window: Multi-Drive sent: Node 6  JG  0 60
+2026-11-16 17:20:54,660 INFO dexmart_hmi.multidrive_window: Multi-Drive received: Node 6  3046h.01=7  3046h.02=0  3046h.05=0  3046h.16=2  3046h.17=24569
+2026-11-16 17:21:02,734 INFO dexmart_hmi: emergency stop nodes=[3, 6] fd_errors=None
+2026-11-16 17:21:04,898 INFO dexmart_hmi.multidrive_window: Multi-Drive close: FREE to node 6
+2026-11-16 17:21:05,479 INFO dexmart_hmi: emergency stop nodes=[3, 6] fd_errors=None
+2026-11-16 17:21:05,480 INFO dexmart_hmi: disconnect
+2026-11-16 17:21:05,628 INFO dexmart_hmi: action what='中斷連線' ok=True

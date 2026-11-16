@@ -1,0 +1,29 @@
+2026-11-16 16:33:14,552 INFO dexmart_hmi: node=6 online model='PJI106' source='device_name' device='01-OMS2C-N015RE' hw='02' fw='OMS2MD1V100b 2026070210T11' driver='OMS2MD1_V0100_Note_CH.mdi2' driver_error='' control=True
+2026-11-16 16:33:14,574 INFO dexmart_hmi: connect backend='socketcan' channel='can0' online=[6]
+2026-11-16 16:33:22,937 INFO dexmart_hmi: action what='IO功能回復預設' ok=True
+2026-11-16 16:33:51,300 INFO dexmart_hmi: action what='參數回復預設' ok=True
+2026-11-16 16:34:58,170 INFO dexmart_hmi: emergency stop nodes=[6] fd_errors=None
+2026-11-16 16:34:58,172 INFO dexmart_hmi: disconnect
+2026-11-16 16:34:58,301 INFO dexmart_hmi: action what='中斷連線' ok=True
+2026-11-16 16:35:43,624 INFO dexmart_hmi: node=6 online model='PJI106' source='device_name' device='01-OMS2C-N015RE' hw='02' fw='OMS2MD1V100b 2026070210T11' driver='OMS2MD1_V0100_Note_CH.mdi2' driver_error='' control=True
+2026-11-16 16:35:43,642 INFO dexmart_hmi: connect backend='socketcan' channel='can0' online=[6]
+2026-11-16 16:35:59,100 INFO dexmart_hmi: access level level=3
+2026-11-16 16:35:59,307 INFO dexmart_hmi: access level to drives level=3 sent=[6] skipped=[] refused={} failed={}
+2026-11-16 16:36:22,144 INFO dexmart_hmi: parameter write node=6 pid='01-24' target='eep' value=21
+2026-11-16 16:36:22,186 INFO dexmart_hmi: action what='寫入 01-24' ok=True
+2026-11-16 16:36:33,565 INFO dexmart_hmi: parameter write node=6 pid='09-16' target='eep' value=6
+2026-11-16 16:36:33,607 INFO dexmart_hmi: action what='寫入 09-16' ok=True
+2026-11-16 16:36:52,942 INFO dexmart_hmi: parameter write node=6 pid='01-11' target='eep' value=1
+2026-11-16 16:36:52,970 INFO dexmart_hmi: action what='寫入 01-11' ok=True
+2026-11-16 16:36:59,529 INFO dexmart_hmi: emergency stop nodes=[6] fd_errors=None
+2026-11-16 16:36:59,531 INFO dexmart_hmi: disconnect
+2026-11-16 16:36:59,671 INFO dexmart_hmi: action what='中斷連線' ok=True
+2026-11-16 16:37:44,866 INFO dexmart_hmi: node=6 online model='PJI106' source='device_name' device='01-OMS2C-N015RE' hw='02' fw='OMS2MD1V100b 2026070210T11' driver='OMS2MD1_V0100_Note_CH.mdi2' driver_error='' control=True
+2026-11-16 16:37:44,869 INFO dexmart_hmi: connect backend='socketcan' channel='can0' online=[6]
+2026-11-16 16:38:06,595 INFO dexmart_hmi: parameter write node=6 pid='09-16' target='eep' value=0
+2026-11-16 16:38:06,643 INFO dexmart_hmi: action what='寫入 09-16' ok=True
+2026-11-16 16:38:15,623 INFO dexmart_hmi: parameter write node=6 pid='09-19' target='eep' value=6
+2026-11-16 16:38:15,656 INFO dexmart_hmi: action what='寫入 09-19' ok=True
+2026-11-16 16:38:18,253 INFO dexmart_hmi: emergency stop nodes=[6] fd_errors=None
+2026-11-16 16:38:18,255 INFO dexmart_hmi: disconnect
+2026-11-16 16:38:18,691 INFO dexmart_hmi: action what='中斷連線' ok=True

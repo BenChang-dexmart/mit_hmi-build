@@ -1,0 +1,6 @@
+idle after fault reset and a PV run, HMI closed 15:23:29, read only, can0 2026-11-16 15:23:49
+01-11 ram = 5 | eep = 1
+05-23 ram = 500 | eep = 0
+Data01 status = 6 | Data02 alarm = 0
+6041h = 0x1540 | 6061h = 3 | 1001h = 0
+2026-11-16 15:23:49 6064h = -522208 | 6041h = 0x1540 | 6071h = 50 | 603Fh = 0x0

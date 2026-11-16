@@ -325,6 +325,7 @@ class CalcDialog(tk.Toplevel):
         self.destroy()
 
         def write():
+            log.info("parameter write", node=m.node, pid=pid, target=target, value=raw)
             m.write_raw(pid, raw, target, confirm=target == "eep")
             try:
                 return m.read_raw(pid, target)
@@ -1460,7 +1461,7 @@ CIA402_MODES = (
         BASIC_JOINT,
         "PT 力矩（斜坡）",
         True,
-        "力矩以 Basic Joint Control（6060h = −1）送出，單位 ‰ 是額定力矩的千分之一。力矩以 1000‰/s 加上去；速度接近「力矩模式速度上限」時自動減小。空載時馬達會加速到速度上限並維持；歸零後滑行停下。參考：PJI106、空載、50‰ 約 90000 inc/s。",
+        "力矩以 Basic Joint Control（6060h = −1）送出，單位 ‰ 是額定力矩的千分之一。力矩以 1000‰/s 加上去；速度接近「力矩模式速度上限」時自動減小。空載時馬達會加速，最高到速度上限；歸零後滑行停下。參考：PJI106、空載、50‰ 約 25000～90000 inc/s（依個體）。",
         "按「送出」後力矩以斜坡加上並維持；「歸零」只放掉力矩，不煞車。100‰ = 額定力矩的 10%。",
     ),
     (
@@ -1468,8 +1469,8 @@ CIA402_MODES = (
         HOMING,
         "Homing 原點復歸",
         True,
-        "PJI106 實機：method 37 把目前位置設為 0，馬達不轉；其他 method 未測。",
-        "輸入 method，按「開始 Homing」。37：把目前位置設為 0，馬達不轉。",
+        "PJI106 實機：method 37 把目前位置設為 0，馬達不轉。method 33／34 只找編碼器 Z 相：33 往負方向、34 往正方向，最多約一圈馬達（20000 inc），找到後回到 Z 相並把位置歸零（Homing 速度 10000 inc/s）。需要限位或原點開關的 method（1～30）未測。",
+        "輸入 method，按「開始 Homing」。37 不轉；33／34 轉動找 Z 相。",
     ),
     (
         "csp",
@@ -1492,7 +1493,7 @@ CIA402_MODES = (
         BASIC_JOINT,
         "CST 力矩（直接）",
         True,
-        "力矩以 Basic Joint Control（6060h = −1）送出，單位 ‰ 是額定力矩的千分之一。力矩直接寫入，不加斜坡；速度接近「力矩模式速度上限」時自動減小。空載時馬達會加速到速度上限並維持；歸零後滑行停下。參考：PJI106、空載、50‰ 約 90000 inc/s。",
+        "力矩以 Basic Joint Control（6060h = −1）送出，單位 ‰ 是額定力矩的千分之一。力矩直接寫入，不加斜坡；速度接近「力矩模式速度上限」時自動減小。空載時馬達會加速，最高到速度上限；歸零後滑行停下。參考：PJI106、空載、50‰ 約 25000～90000 inc/s（依個體）。",
         "按「送出」後力矩直接給並維持；「歸零」只放掉力矩，不煞車。100‰ = 額定力矩的 10%。",
     ),
 )
@@ -1693,6 +1694,8 @@ class Cia402Page(ToolPage):
         self.tq_vmax: int | None = None  # speed limit of a torque run (inc/s), set by a PT/CST Enable
         self._info = None  # the 說明 window, one at a time
         self._tq_target = 0  # 6071h asked for (Tk thread writes, the guard thread reads); 0 ends the guard
+        self._hm_methods = None  # 60E3h of the enabled drive, read by Enable in Homing (None: not read)
+        self._hm_zero = 0  # 6099h sub 2 that Enable set (inc/s); 0: not set
         self._tq_running = False  # a guard thread is alive and will see a new target (under _tq_lock)
         self._tq_lock = threading.Lock()
         self.inputs: dict[str, ttk.Entry] = {}  # the set-point entry of each mode panel but PP (self.target)
@@ -2089,6 +2092,8 @@ class Cia402Page(ToolPage):
         m = self.app.require_motor()
         if m is None:
             return
+        if not m.cia402().prepared:  # bench 2026-11-16: the SDK's "call prepare() first" reached the operator
+            return self._warn(T("請先 Prepare"))
         self.app.run(
             self._logged("fault_reset", m, "start", m.cia402().fault_reset),
             lambda _r: self.app.note(T("已送出 {what}", what=T("Fault reset")), theme.OK),
@@ -2168,6 +2173,11 @@ class Cia402Page(ToolPage):
                     c.set_profile(acceleration=acc, deceleration=acc, confirm=True)
                 elif key == "hm":
                     c.set_homing_speeds(vmax, max(1, vmax // 4), confirm=True)
+                    self._hm_zero = max(1, vmax // 4)
+                    try:  # do_homing refuses a method the drive does not list
+                        self._hm_methods = c.homing_methods()
+                    except SdoAbortError:  # a firmware without 60E3h: the drive decides
+                        self._hm_methods = None
                 check()
                 c.enable_operation(confirm=True)
                 pos = c.position()
@@ -2429,12 +2439,36 @@ class Cia402Page(ToolPage):
             method = _int_in(self.inputs["hm"].get(), -128, 127, T("Homing method（6098h）"))
         except ValueError as exc:
             return self._warn(str(exc))
-        if not self.app.confirm(
-            T("CiA 402"),
-            T(
-                "開始 Homing（method {n}）？\nmethod 37 只把目前位置設為 0，馬達不轉；其他 method 可能讓馬達轉動去找開關。\n請確認軸周圍淨空。",
+        if self._hm_methods is not None and method not in self._hm_methods:
+            return self._warn(
+                T(
+                    "驅動器不支援 Homing method {n}。支援的 method：{list}",
+                    n=method,
+                    list=", ".join(map(str, self._hm_methods)),
+                )
+            )
+        if method == 37:
+            what = T("method 37 把目前位置設為 0，馬達不轉。")
+        elif method in (33, 34):
+            what = T(
+                "method {n} 只找編碼器 Z 相：馬達以 Homing 速度轉動，最多約一圈馬達，找到後位置歸零。PJI106：33 往負方向，34 往正方向。",
                 n=method,
-            ),
+            )
+            if (
+                self._hm_zero
+            ):  # bench 2026-11-16: 34 crept at 6099h sub 2 (250 inc/s at vmax 1000), 80 s a turn
+                what += "\n" + T(
+                    "找 Z 相的速度是 vmax ÷ 4 = {z} inc/s：PJI106 一圈馬達 20000 inc，最多約 {s} 秒。",
+                    z=self._hm_zero,
+                    s=-(-20000 // self._hm_zero),
+                )
+        else:
+            what = T(
+                "method {n} 要接限位或原點開關，尚未在實機測過。沒有接開關時，馬達會一直轉，直到按停止。",
+                n=method,
+            )
+        if not self.app.confirm(
+            T("CiA 402"), T("開始 Homing（method {n}）？", n=method) + f"\n{what}\n" + T("請確認軸周圍淨空。")
         ):
             return
         c = m.cia402()
@@ -3156,6 +3190,9 @@ class MitPage(ToolPage):
             if isinstance(pos, BaseException):
                 streamer.stop()
                 self._send_fd(m)
+                log.error(
+                    "mit enable failed", node=m.node, error=brief(pos)
+                )  # bench 2026-11-16: left no trace
                 messagebox.showerror("Enable", describe(pos))
                 return
             if pos is None:
@@ -3479,6 +3516,7 @@ class NetIoPage(ToolPage):
                 )
             if x and self.app.stop_gen != gen:  # an e-stop landed while this job waited: never switch on
                 raise SafetyError(T("已按緊急停止，Node {n} 的 Net IO 沒有送出。", n=m.node))
+            log.info("net io write", node=m.node, x=f"{x:04X}h")
             m.write_net_io(x, confirm=True)
 
         def ended(_result):  # done or failed: read what X is now, from the motor that was written

@@ -17,7 +17,7 @@
 
 ## 已驗證（實機）
 
-- PJI106（`OMS2MD1V100b`）：MIT、參數讀寫、監控、Configure、Alarm Reset、NMT、通訊逾時、PDO echo、看門狗、set zero、維護功能；SDK 的 Multi-Drive JG／位置／Net IO／Lite（2026-10-05～06）；HMI CiA 402 視窗五種模式（2026-11-11）；HMI Multi-Drive／Lite 視窗單軸與兩軸、兩顆轉動中急停（Multi-Drive）、CiA 402 轉動中急停、參數複製到第二顆（2026-11-12）。
+- PJI106（`OMS2MD1V100b`）：MIT、參數讀寫、監控、Configure、Alarm Reset、NMT、通訊逾時、PDO echo、看門狗、set zero、維護功能；SDK 的 Multi-Drive JG／位置／Net IO／Lite（2026-10-05～06）；HMI CiA 402 視窗五種模式（2026-11-11）；HMI Multi-Drive／Lite 視窗單軸與兩軸、兩顆轉動中急停（Multi-Drive）、CiA 402 轉動中急停、參數複製到第二顆（2026-11-12）；兩顆（node 3、6）切換軸、兩軸位置指令、Multi-Drive 加 Net IO 與 Multi-Drive 加 MIT 的急停、一顆斷電時另一顆照常（2026-11-16）。
 - PJI78（`OMS1MD1V101b`）：參數寫入、單顆 MIT、CiA 402 Homing（method 37）與 PP（SDK 腳本，2026-10-19）；Mini-Master（2026-11-11）。
 - HMI 唯讀：單顆與三顆（node 10～12）的掃描、連線、總覽、單軸視窗、斷電偵測與恢復（2026-10-06～08）。
 - Windows：gs_usb 連線與讀值（人工觀察，2026-10-07、10-08）；1.5.1 安裝檔連線（2026-11-16）。
@@ -25,16 +25,16 @@
 
 ## 只在 mock
 
-- HMI 的 Net IO 送出；外部 driverlist 資料夾；新版參數檔的 Monitor 分區與英文／簡體名稱。
+- 外部 driverlist 資料夾；新版參數檔的 Monitor 分區與英文／簡體名稱。
 - UART：晚到回覆的修正（下一筆請求前等線路安靜 50 ms）只在模擬下驗證（實機上修正前 50 次中 17 次讀錯）；Windows 上的 UART 還沒跑過。
 - 2026-11-16：背景執行的「偵測通道與 Node」、CAN 介面狀態（`can_state`）與 BUS-OFF 提示、幫助 → 檢視日誌。
 - 2026-11-13 全專案審查的修正（CHANGELOG「未發布」→「修正」）：Multi-Drive 等待期間的停止、Basic Joint Control 增益檢查與 Enable 的鎖、6060h RPDO 要先 `prepare()`、Net IO 全部取消、`params.json` 只套用在關節模組的參數檔、參數複製在控制中拒絕。
 - 存取等級、驅動器型號、進階工具：步驟 33、34。
-- 2026-11-12 給內部與客戶使用前的整理（CHANGELOG「安全與錯誤處理」）：EEP 寫入確認、參數檔寫入前的備份與差異確認、控制中拒絕 Configure／寫參數／Set Zero、MIT 目標範圍檢查、停止沒有確認的警告、Net IO 的關窗與切換軸提醒、確認框與標題的 Node／型號、新的錯誤訊息。實機檢查項目：`docs/ACCEPTANCE.md` 步驟 32；步驟 31（05-23 在 CiA 402 下是否作用）也還沒跑。
+- 2026-11-12 給內部與客戶使用前的整理（CHANGELOG「安全與錯誤處理」）：EEP 寫入確認、參數檔寫入前的備份與差異確認、控制中拒絕 Configure／寫參數／Set Zero、MIT 目標範圍檢查、停止沒有確認的警告、Net IO 的關窗與切換軸提醒、確認框與標題的 Node／型號、新的錯誤訊息。實機檢查項目：`docs/ACCEPTANCE.md` 步驟 32；步驟 31（05-23 在 CiA 402 下是否作用）2026-11-16 跑過：PV 下會觸發。
 
 ## 未驗證或未解決
 
-- 標準 PT（4）／CST（10）不出力的原因、Basic Joint Control 的 Kp／Ks 可用範圍（Ks = 300 振盪）；HMI 力矩模式的負方向、大於 100‰、帶負載未測；PP／PV 加減速 2000 不起步的原因（要問公司的問題整理在 `docs/COMPANY_QUESTIONS.md`）。
+- 標準 PT（4）／CST（10）不出力的原因、Basic Joint Control 的 Kp／Ks 可用範圍（Ks = 300 振盪）；HMI 力矩模式大於 100‰、帶負載未測（負方向 2026-11-16 通過）；PP／PV 加減速 2000 不起步的原因（要問公司的問題整理在 `docs/COMPANY_QUESTIONS.md`）。
 - PJI57；帶負載；同一條匯流排多顆同時運轉。
 - Windows：Setup.exe 的 WinUSB 在實際電腦上自動綁定、程式碼簽章、100%／125%／150% 縮放版面、寫入與控制、UART（RS-485）。
 - UART：Reset Drive（DTR）在只有 A／B 兩線的轉接器上沒有作用；RS232（站號 17）、其他型號、一條 RS-485 線多台驅動器沒有測（使用者 2026-11-16：只需要再做 Windows 的 RS-485，其他型號跟 CAN 一致，先不接多台）；拔掉 USB 轉接器後要手動 ✖ 再 ✔（使用者 2026-11-16 決定維持）。
@@ -43,7 +43,8 @@
 ## 之後
 
 - 用 1.6.0 的安裝檔在 Windows 跑 RS-485（步驟 35 的 (a)、(c)、(g)，再拔一次線看日誌的 `link` 行）。
-- 手邊的 PJI106 可以做、還沒做的實機驗收：步驟 32（客戶用前的保護）、33～34（存取等級、驅動器型號、進階工具）、31（05-23 在 CiA 402 下）、CAN 上 HMI 的 Net IO 送出、UART 晚到回覆修正的實機確認（唯讀）。
+- 2026-11-16 起逐項補測（使用者：一個一個測完整）。已完成：Homing 33／34（步驟 22，通過；HMI Homing 面板加上 60E3h 檢查與依 method 的確認內容，HMI 按鈕送 33／34 也通過）；步驟 31（05-23 在 CiA 402 PV 下會觸發並停下馬達，SDO 輪詢會重置計時；力矩模式下 HMI 被強制結束後約 0.5 秒也觸發；HMI 還沒有用它）；PT／CST 負方向（−50‰ 通過）；Alarm Reset（真實的 alarm 21：R 清不掉，CiA 402 Fault reset 可以，之後能再運轉；其他種類的警報沒有機會測）；Multi-Drive 視窗的位置指令（CS／CMR／CMA／IMR 單軸通過）；CAN 的 Net IO（FWD、反轉、FREE、全部取消通過；Esc 停不住 Net IO 的運轉，已改成停止時把 X 清成 0，實機重測通過）；步驟 32（客戶用前的保護，(a)～(g) 通過，切換軸與故障時的警告除外）；步驟 33（存取等級、清除異常紀錄通過）；步驟 34 (a)(b)(c)(f)（清除警告紀錄 0025h 與存取等級寫入被驅動器接受）。34 (d)(e)：驅動器接受兩個回復預設指令；參數回復預設立刻把 RAM 與 EEP 的 01-11、01-24、09-19 改回預設值，其他不變。逐項補測到此做完。
+- 手邊的 PJI106 可以做、還沒做的實機驗收：UART 晚到回覆修正的實機確認（唯讀）。
 - 待問公司的見 `docs/COMPANY_QUESTIONS.md`（8 題，含有沒有 Modbus 重啟命令）。
 - `tests/test_hmi.py::test_cia402_pt_ramps_the_torque` 偶爾失敗（`61 <= 60`）：2026-11-16 改成依每筆寫入的時間檢查斜率。同一天 `test_cia402_halt_while_a_torque_is_on_zeroes_it` 的競態也修掉（測試的問題，不是程式）。
 - 全套測試：785 通過、1 略過（2026-11-16）；`scripts/check.sh` 分兩個行程跑，約 5 分 20 秒。

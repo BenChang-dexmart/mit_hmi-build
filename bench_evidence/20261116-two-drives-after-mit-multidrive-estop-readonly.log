@@ -1,0 +1,7 @@
+after the MIT + Multi-Drive emergency stop, read only, can0 2026-11-16 17:21:44
+node 3 eep changed since 2026-11-16 17:01:11: {}
+node 3 ram changed since 2026-11-16 17:01:11: {}
+node 3 net io: (0, 20754) | Data01 = 6 | Data02 = 0 | Data05 speed = 0
+node 6 eep changed since 2026-11-16 16:40:00: {}
+node 6 ram changed since 2026-11-16 16:40:00: {'01-11': (1, 2)}
+node 6 net io: (0, 28946) | Data01 = 4 | Data02 = 0 | Data05 speed = 0

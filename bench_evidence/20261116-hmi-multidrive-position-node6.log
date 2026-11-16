@@ -1,0 +1,23 @@
+2026-11-16 15:34:32,301 INFO dexmart_hmi: action what='寫入 01-11' ok=True
+2026-11-16 15:34:35,058 INFO dexmart_hmi: action what='Configure' ok=True
+2026-11-16 15:35:05,649 INFO dexmart_hmi: confirm what='Multi-Drive' node=6 model='PJI106' source='device_name' answer=True
+2026-11-16 15:35:05,702 INFO dexmart_hmi.multidrive_window: Multi-Drive sent: Node 6  SVON  0 0
+2026-11-16 15:35:05,704 INFO dexmart_hmi.multidrive_window: Multi-Drive received: Node 6  3046h.01=7  3046h.02=0  3046h.05=0  3046h.16=0  3046h.17=17796
+2026-11-16 15:35:16,956 INFO dexmart_hmi: confirm what='Multi-Drive' node=6 model='PJI106' source='device_name' answer=True
+2026-11-16 15:35:16,966 INFO dexmart_hmi.multidrive_window: Multi-Drive sent: Node 6  CS  0 0
+2026-11-16 15:35:16,967 INFO dexmart_hmi.multidrive_window: Multi-Drive received: Node 6  3046h.01=7  3046h.02=0  3046h.05=0  3046h.16=0  3046h.17=17795
+2026-11-16 15:35:36,064 INFO dexmart_hmi: confirm what='Multi-Drive' node=6 model='PJI106' source='device_name' answer=True
+2026-11-16 15:35:36,076 INFO dexmart_hmi.multidrive_window: Multi-Drive sent: Node 6  CMR  0 20000
+2026-11-16 15:35:36,077 INFO dexmart_hmi.multidrive_window: Multi-Drive received: Node 6  3046h.01=7  3046h.02=0  3046h.05=0  3046h.16=0  3046h.17=0
+2026-11-16 15:35:55,763 INFO dexmart_hmi: confirm what='Multi-Drive' node=6 model='PJI106' source='device_name' answer=True
+2026-11-16 15:35:55,787 INFO dexmart_hmi.multidrive_window: Multi-Drive sent: Node 6  CMA  0 0
+2026-11-16 15:35:55,788 INFO dexmart_hmi.multidrive_window: Multi-Drive received: Node 6  3046h.01=7  3046h.02=0  3046h.05=0  3046h.16=0  3046h.17=20000
+2026-11-16 15:36:13,700 INFO dexmart_hmi: confirm what='Multi-Drive' node=6 model='PJI106' source='device_name' answer=True
+2026-11-16 15:36:13,716 INFO dexmart_hmi.multidrive_window: Multi-Drive sent: Node 6  JG  0 60
+2026-11-16 15:36:13,716 INFO dexmart_hmi.multidrive_window: Multi-Drive received: Node 6  3046h.01=7  3046h.02=0  3046h.05=0  3046h.16=0  3046h.17=0
+2026-11-16 15:36:53,304 INFO dexmart_hmi: confirm what='Multi-Drive' node=6 model='PJI106' source='device_name' answer=True
+2026-11-16 15:36:53,328 INFO dexmart_hmi.multidrive_window: Multi-Drive sent: Node 6  IMR  0 20000
+2026-11-16 15:36:53,328 INFO dexmart_hmi.multidrive_window: Multi-Drive received: Node 6  3046h.01=2  3046h.02=0  3046h.05=60  3046h.16=12  3046h.17=2815
+2026-11-16 15:37:06,249 INFO dexmart_hmi.multidrive_window: Multi-Drive sent: Node 6  FREE  0 0
+2026-11-16 15:37:06,251 INFO dexmart_hmi.multidrive_window: Multi-Drive received: Node 6  3046h.01=7  3046h.02=0  3046h.05=0  3046h.16=12  3046h.17=22834
+2026-11-16 15:37:16,935 INFO dexmart_hmi.multidrive_window: Multi-Drive close: FREE to node 6

@@ -1614,6 +1614,8 @@ class App(tk.Tk):
             self.open_axis_monitor(m.node, kind)
 
     def mark_online(self, node: int):
+        if node not in self.online:
+            log.info("node online again", node=node)  # bench 2026-11-16: a drop left only the link line
         self.online.add(node)
         self._refresh_axis_box()
         for window in list(self.axis_windows.values()):
@@ -1621,6 +1623,8 @@ class App(tk.Tk):
                 window.show_online(True)
 
     def mark_offline(self, node: int):
+        if node in self.online:
+            log.info("node offline", node=node)
         self.online.discard(node)
         self._refresh_axis_box()
         for window in list(self.axis_windows.values()):
@@ -1781,7 +1785,7 @@ class App(tk.Tk):
         if m and self.confirm(
             "Alarm Reset",
             T(
-                "送出 Alarm Reset？\n警報解除後，先前的運轉指令可能繼續執行：請確認軸周圍淨空。\n通訊逾時（alarm 21）無法用此解除，需 Reset Drive。"
+                "送出 Alarm Reset？\n警報解除後，先前的運轉指令可能繼續執行：請確認軸周圍淨空。\n通訊逾時（alarm 21）無法用此解除：CiA 402 模式用 CiA 402 視窗的 Fault reset，其他模式需 Reset Drive。"
             ),
         ):
             self.run(lambda: m.alarm_reset(confirm=True), None, "Alarm Reset")
@@ -1840,8 +1844,9 @@ class App(tk.Tk):
         thread = threading.Thread(
             target=self._run_stops, args=(controller, motors, failed), name="hmi-estop", daemon=True
         )
+        net_io = [m for m in motors if m._net_io_written]
         thread.start()
-        self.after(100, lambda: self._await_stops(thread, failed))
+        self.after(100, lambda: self._await_stops(thread, failed, net_io))
         if fd_errors:
             detail = "; ".join(f"Node {n}: {', '.join(e)}" for n, e in sorted(fd_errors.items()))
             log.error("emergency stop: FD not sent", detail=detail)
@@ -1865,11 +1870,15 @@ class App(tk.Tk):
             if c is not None and c.enabled:
                 failed.setdefault(m.node, []).append("CiA 402 Disable Voltage not acknowledged")
 
-    def _await_stops(self, thread, failed: dict) -> None:
-        """Tk thread: a box once the stop thread has ended with a stop that failed or was not acknowledged."""
+    def _await_stops(self, thread, failed: dict, net_io=()) -> None:
+        """Tk thread: a box once the stop thread has ended with a stop that failed or was not acknowledged.
+        net_io: the motors whose Net IO X this session wrote (the stops clear it)."""
         if thread.is_alive():
-            self.after(100, lambda: self._await_stops(thread, failed))
+            self.after(100, lambda: self._await_stops(thread, failed, net_io))
             return
+        page = self.netio.page
+        if self.controller is not None and page.motor in net_io:
+            page.refresh(page.motor)  # the stops set X = 0 (Motor._net_io_off): show what the drive has now
         if failed:
             detail = "; ".join(f"Node {n}: {', '.join(e)}" for n, e in sorted(failed.items()))
             log.error("emergency stop: stop not confirmed", detail=detail)
@@ -1897,6 +1906,7 @@ class App(tk.Tk):
         holder = self.control_holder(m)
         if not holder or (mit_only and holder != "MIT"):
             return False
+        log.info("refused while controlled", what=title, holder=holder)  # bench 2026-11-16: left no trace
         messagebox.showwarning(
             title, T("{w} 控制中：請先停止（Disable、Disable Voltage 或關閉該視窗）再執行。", w=holder)
         )

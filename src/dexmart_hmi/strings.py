@@ -96,9 +96,27 @@ TABLE: dict[str, tuple[str, str]] = {
     "力矩上限 (‰)": ("力矩上限 (‰)", "Torque cap (‰)"),
     "已按停止：未送出。": ("已按停止：未发送。", "A stop was pressed: not sent."),
     "已送出{name} = {v}{u}": ("已发送{name} = {v}{u}", "Sent {name} = {v}{u}"),
-    "開始 Homing（method {n}）？\nmethod 37 只把目前位置設為 0，馬達不轉；其他 method 可能讓馬達轉動去找開關。\n請確認軸周圍淨空。": (
-        "开始 Homing（method {n}）？\nmethod 37 只把当前位置设为 0，电机不转；其他 method 可能让电机转动去找开关。\n请确认轴周围净空。",
-        "Start homing (method {n})?\nMethod 37 only sets the current position to 0 and does not turn the motor; other methods may turn the motor to find a switch.\nMake sure the axis is clear.",
+    "開始 Homing（method {n}）？": ("开始 Homing（method {n}）？", "Start homing (method {n})?"),
+    "請確認軸周圍淨空。": ("请确认轴周围净空。", "Make sure the axis is clear."),
+    "method 37 把目前位置設為 0，馬達不轉。": (
+        "method 37 把当前位置设为 0，电机不转。",
+        "Method 37 sets the current position to 0; the motor does not turn.",
+    ),
+    "method {n} 只找編碼器 Z 相：馬達以 Homing 速度轉動，最多約一圈馬達，找到後位置歸零。PJI106：33 往負方向，34 往正方向。": (
+        "method {n} 只找编码器 Z 相：电机以 Homing 速度转动，最多约一圈电机，找到后位置归零。PJI106：33 往负方向，34 往正方向。",
+        "Method {n} looks for the encoder Z pulse only: the motor turns at the homing speed, up to about one motor turn, and the position becomes 0 there. PJI106: 33 turns negative, 34 positive.",
+    ),
+    "method {n} 要接限位或原點開關，尚未在實機測過。沒有接開關時，馬達會一直轉，直到按停止。": (
+        "method {n} 要接限位或原点开关，尚未在实机测过。没有接开关时，电机会一直转，直到按停止。",
+        "Method {n} needs a limit or home switch and has not been run on hardware. Without a switch the motor keeps turning until a stop is pressed.",
+    ),
+    "找 Z 相的速度是 vmax ÷ 4 = {z} inc/s：PJI106 一圈馬達 20000 inc，最多約 {s} 秒。": (
+        "找 Z 相的速度是 vmax ÷ 4 = {z} inc/s：PJI106 一圈电机 20000 inc，最多约 {s} 秒。",
+        "The Z pulse is searched at vmax / 4 = {z} inc/s: one PJI106 motor turn is 20000 inc, so up to about {s} s.",
+    ),
+    "驅動器不支援 Homing method {n}。支援的 method：{list}": (
+        "驱动器不支持 Homing method {n}。支持的 method：{list}",
+        "The drive does not support homing method {n}. Supported methods: {list}",
     ),
     "CSP 需要速度上限 vmax ≥ 100 inc/s（每 10 ms 至少 1 inc）。": (
         "CSP 需要速度上限 vmax ≥ 100 inc/s（每 10 ms 至少 1 inc）。",
@@ -414,9 +432,9 @@ TABLE: dict[str, tuple[str, str]] = {
     "型號：{m}（峰值力矩 {t} Nm）": ("型号：{m}（峰值力矩 {t} Nm）", "Model: {m} (peak torque {t} Nm)"),
     "韌體已驗證：{v}": ("固件已验证：{v}", "Firmware verified: {v}"),
     "是": ("是", "yes"),
-    "送出 Alarm Reset？\n警報解除後，先前的運轉指令可能繼續執行：請確認軸周圍淨空。\n通訊逾時（alarm 21）無法用此解除，需 Reset Drive。": (
-        "发送 Alarm Reset？\n报警解除后，先前的运转指令可能继续执行：请确认轴周围净空。\n通信超时（alarm 21）无法用此解除，需 Reset Drive。",
-        "Send Alarm Reset?\nA run command given before the alarm may resume once it is cleared: make sure the axis is clear.\nA CAN timeout (alarm 21) is not cleared by this; use Reset Drive.",
+    "送出 Alarm Reset？\n警報解除後，先前的運轉指令可能繼續執行：請確認軸周圍淨空。\n通訊逾時（alarm 21）無法用此解除：CiA 402 模式用 CiA 402 視窗的 Fault reset，其他模式需 Reset Drive。": (
+        "发送 Alarm Reset？\n报警解除后，先前的运转指令可能继续执行：请确认轴周围净空。\n通信超时（alarm 21）无法用此解除：CiA 402 模式用 CiA 402 窗口的 Fault reset，其他模式需 Reset Drive。",
+        "Send Alarm Reset?\nA run command given before the alarm may resume once it is cleared: make sure the axis is clear.\nA CAN timeout (alarm 21) is not cleared by this: in CiA 402 mode use Fault reset in the CiA 402 window, in other modes use Reset Drive.",
     ),
     "送出 Configure？\nRAM 中生效方式為 C 的參數會生效（不會寫入 EEP）。": (
         "发送 Configure？\nRAM 中生效方式为 C 的参数会生效（不会写入 EEP）。",
@@ -594,9 +612,9 @@ TABLE: dict[str, tuple[str, str]] = {
         "PJI106 实机：2000 inc/s 会转，归零后停下。加减速太小（2000 inc/s²）时速度命令一直是 0。",
         "PJI106 hardware: 2000 inc/s turns the motor and a zero stops it. With a small acceleration (2000 inc/s²) the velocity demand stays 0.",
     ),
-    "PJI106 實機：method 37 把目前位置設為 0，馬達不轉；其他 method 未測。": (
-        "PJI106 实机：method 37 把当前位置设为 0，电机不转；其他 method 未测。",
-        "PJI106 hardware: method 37 sets the current position to 0 without turning the motor; other methods are untested.",
+    "PJI106 實機：method 37 把目前位置設為 0，馬達不轉。method 33／34 只找編碼器 Z 相：33 往負方向、34 往正方向，最多約一圈馬達（20000 inc），找到後回到 Z 相並把位置歸零（Homing 速度 10000 inc/s）。需要限位或原點開關的 method（1～30）未測。": (
+        "PJI106 实机：method 37 把当前位置设为 0，电机不转。method 33／34 只找编码器 Z 相：33 往负方向、34 往正方向，最多约一圈电机（20000 inc），找到后回到 Z 相并把位置归零（Homing 速度 10000 inc/s）。需要限位或原点开关的 method（1～30）未测。",
+        "PJI106 hardware: method 37 sets the current position to 0 without turning the motor. Methods 33/34 look for the encoder Z pulse only: 33 turns negative, 34 positive, up to about one motor turn (20000 inc), then the motor returns to the Z pulse and the position becomes 0 (homing speed 10000 inc/s). Methods that need a limit or home switch (1-30) are untested.",
     ),
     "驅動器在 CSP 沒有軌跡：本視窗每 10 ms 送一步 607Ah 再送 SYNC，一步最多 vmax × 10 ms。PJI106 實機：20000 inc 約 2.6 秒走完。": (
         "驱动器在 CSP 没有轨迹：本窗口每 10 ms 发送一步 607Ah 再发送 SYNC，一步最多 vmax × 10 ms。PJI106 实机：20000 inc 约 2.6 秒走完。",
@@ -751,13 +769,13 @@ TABLE: dict[str, tuple[str, str]] = {
         "CST 力矩（直接）",
         "CST torque (direct)",
     ),
-    "力矩以 Basic Joint Control（6060h = −1）送出，單位 ‰ 是額定力矩的千分之一。力矩以 1000‰/s 加上去；速度接近「力矩模式速度上限」時自動減小。空載時馬達會加速到速度上限並維持；歸零後滑行停下。參考：PJI106、空載、50‰ 約 90000 inc/s。": (
-        "力矩以 Basic Joint Control（6060h = −1）发送，单位 ‰ 是额定力矩的千分之一。力矩以 1000‰/s 加上去；速度接近「力矩模式速度上限」时自动减小。空载时电机会加速到速度上限并保持；归零后滑行停下。参考：PJI106、空载、50‰ 约 90000 inc/s。",
-        "Torque is sent in Basic Joint Control (6060h = −1); the unit ‰ is one thousandth of the rated torque. It ramps at 1000‰/s and is reduced as the speed nears the torque-mode speed limit. With no load the motor accelerates to that limit and stays there; after Zero it coasts to a stop. Reference: PJI106, no load, 50‰, about 90000 inc/s.",
+    "力矩以 Basic Joint Control（6060h = −1）送出，單位 ‰ 是額定力矩的千分之一。力矩以 1000‰/s 加上去；速度接近「力矩模式速度上限」時自動減小。空載時馬達會加速，最高到速度上限；歸零後滑行停下。參考：PJI106、空載、50‰ 約 25000～90000 inc/s（依個體）。": (
+        "力矩以 Basic Joint Control（6060h = −1）发送，单位 ‰ 是额定力矩的千分之一。力矩以 1000‰/s 加上去；速度接近「力矩模式速度上限」时自动减小。空载时电机会加速，最高到速度上限；归零后滑行停下。参考：PJI106、空载、50‰ 约 25000～90000 inc/s（依个体）。",
+        "Torque is sent in Basic Joint Control (6060h = −1); the unit ‰ is one thousandth of the rated torque. It ramps at 1000‰/s and is reduced as the speed nears the torque-mode speed limit. With no load the motor accelerates, at most to that limit; after Zero it coasts to a stop. Reference: PJI106, no load, 50‰, about 25000 to 90000 inc/s (varies by unit).",
     ),
-    "力矩以 Basic Joint Control（6060h = −1）送出，單位 ‰ 是額定力矩的千分之一。力矩直接寫入，不加斜坡；速度接近「力矩模式速度上限」時自動減小。空載時馬達會加速到速度上限並維持；歸零後滑行停下。參考：PJI106、空載、50‰ 約 90000 inc/s。": (
-        "力矩以 Basic Joint Control（6060h = −1）发送，单位 ‰ 是额定力矩的千分之一。力矩直接写入，不加斜坡；速度接近「力矩模式速度上限」时自动减小。空载时电机会加速到速度上限并保持；归零后滑行停下。参考：PJI106、空载、50‰ 约 90000 inc/s。",
-        "Torque is sent in Basic Joint Control (6060h = −1); the unit ‰ is one thousandth of the rated torque. It is written at once, with no ramp, and is reduced as the speed nears the torque-mode speed limit. With no load the motor accelerates to that limit and stays there; after Zero it coasts to a stop. Reference: PJI106, no load, 50‰, about 90000 inc/s.",
+    "力矩以 Basic Joint Control（6060h = −1）送出，單位 ‰ 是額定力矩的千分之一。力矩直接寫入，不加斜坡；速度接近「力矩模式速度上限」時自動減小。空載時馬達會加速，最高到速度上限；歸零後滑行停下。參考：PJI106、空載、50‰ 約 25000～90000 inc/s（依個體）。": (
+        "力矩以 Basic Joint Control（6060h = −1）发送，单位 ‰ 是额定力矩的千分之一。力矩直接写入，不加斜坡；速度接近「力矩模式速度上限」时自动减小。空载时电机会加速，最高到速度上限；归零后滑行停下。参考：PJI106、空载、50‰ 约 25000～90000 inc/s（依个体）。",
+        "Torque is sent in Basic Joint Control (6060h = −1); the unit ‰ is one thousandth of the rated torque. It is written at once, with no ramp, and is reduced as the speed nears the torque-mode speed limit. With no load the motor accelerates, at most to that limit; after Zero it coasts to a stop. Reference: PJI106, no load, 50‰, about 25000 to 90000 inc/s (varies by unit).",
     ),
     "尚未實機測試": (
         "尚未实机测试",
@@ -787,9 +805,9 @@ TABLE: dict[str, tuple[str, str]] = {
         "输入速度，按「发送」。按「归零」或任一红色停止键才会停。",
         "Enter a velocity and press Send. It stays until Zero or any red stop button.",
     ),
-    "輸入 method，按「開始 Homing」。37：把目前位置設為 0，馬達不轉。": (
-        "输入 method，按「开始 Homing」。37：把当前位置设为 0，电机不转。",
-        "Enter a method and press Start Homing. 37 sets the current position to 0; the motor does not turn.",
+    "輸入 method，按「開始 Homing」。37 不轉；33／34 轉動找 Z 相。": (
+        "输入 method，按「开始 Homing」。37 不转；33／34 转动找 Z 相。",
+        "Enter a method and press Start Homing. 37: no motion; 33/34: turns to find the Z pulse.",
     ),
     "輸入絕對位置，按 Move。程式分小步走到目標，目標必須在安全窗口內。": (
         "输入绝对位置，按 Move。程序分小步走到目标，目标必须在安全窗口内。",

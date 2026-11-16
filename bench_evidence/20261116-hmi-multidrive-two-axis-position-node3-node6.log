@@ -1,0 +1,53 @@
+2026-11-16 17:05:34,500 INFO dexmart_hmi: node=3 online model='PJI106' source='device_name' device='01-OMS2C-N015RE' hw='02' fw='OMS2MD1V100b 2026070210T11' driver='OMS2MD1_V0100_Note_CH.mdi2' driver_error='' control=True
+2026-11-16 17:05:34,639 INFO dexmart_hmi: node=6 online model='PJI106' source='device_name' device='01-OMS2C-N015RE' hw='02' fw='OMS2MD1V100b 2026070210T11' driver='OMS2MD1_V0100_Note_CH.mdi2' driver_error='' control=True
+2026-11-16 17:05:34,662 INFO dexmart_hmi: connect backend='socketcan' channel='can0' online=[3, 6]
+2026-11-16 17:05:50,321 INFO dexmart_hmi: parameter write node=6 pid='01-11' target='eep' value=2
+2026-11-16 17:05:50,371 INFO dexmart_hmi: action what='寫入 01-11' ok=True
+2026-11-16 17:05:57,801 INFO dexmart_hmi: parameter write node=6 pid='01-11' target='ram' value=2
+2026-11-16 17:05:57,838 INFO dexmart_hmi: action what='寫入 01-11' ok=True
+2026-11-16 17:06:01,344 INFO dexmart_hmi: action what='Configure' ok=True
+2026-11-16 17:06:14,043 INFO dexmart_hmi: parameter write node=3 pid='01-11' target='ram' value=2
+2026-11-16 17:06:14,076 INFO dexmart_hmi: action what='寫入 01-11' ok=True
+2026-11-16 17:06:15,790 INFO dexmart_hmi: action what='Configure' ok=True
+2026-11-16 17:06:36,339 WARNING dexmart_hmi.multidrive_window: Multi-Drive refused: 同一個 SubID 選了兩次
+2026-11-16 17:06:41,871 INFO dexmart_hmi: confirm what='Multi-Drive' node=3 model='PJI106' source='device_name' answer=True
+2026-11-16 17:06:41,945 INFO dexmart_hmi.multidrive_window: Multi-Drive sent: Node 3  SVON  0 0
+2026-11-16 17:06:41,948 INFO dexmart_hmi.multidrive_window: Multi-Drive received: Node 3  3046h.01=7  3046h.02=0  3046h.05=0  3046h.16=2  3046h.17=36957
+2026-11-16 17:06:41,949 INFO dexmart_hmi.multidrive_window: Multi-Drive sent: Node 6  SVON  0 0
+2026-11-16 17:06:41,949 INFO dexmart_hmi.multidrive_window: Multi-Drive received: Node 6  3046h.01=7  3046h.02=0  3046h.05=0  3046h.16=2  3046h.17=20875
+2026-11-16 17:06:51,610 INFO dexmart_hmi: confirm what='Multi-Drive' node=3 model='PJI106' source='device_name' answer=True
+2026-11-16 17:06:51,642 INFO dexmart_hmi.multidrive_window: Multi-Drive sent: Node 3  CS  0 0
+2026-11-16 17:06:51,643 INFO dexmart_hmi.multidrive_window: Multi-Drive received: Node 3  3046h.01=7  3046h.02=0  3046h.05=0  3046h.16=2  3046h.17=36958
+2026-11-16 17:06:51,643 INFO dexmart_hmi.multidrive_window: Multi-Drive sent: Node 6  CS  0 0
+2026-11-16 17:06:51,644 INFO dexmart_hmi.multidrive_window: Multi-Drive received: Node 6  3046h.01=7  3046h.02=0  3046h.05=0  3046h.16=2  3046h.17=20877
+2026-11-16 17:07:36,226 INFO dexmart_hmi: confirm what='Multi-Drive' node=3 model='PJI106' source='device_name' answer=True
+2026-11-16 17:07:36,250 INFO dexmart_hmi.multidrive_window: Multi-Drive sent: Node 3  CMR  0 20000
+2026-11-16 17:07:36,251 INFO dexmart_hmi.multidrive_window: Multi-Drive received: Node 3  3046h.01=7  3046h.02=0  3046h.05=0  3046h.16=0  3046h.17=0
+2026-11-16 17:07:36,251 INFO dexmart_hmi.multidrive_window: Multi-Drive sent: Node 6  CMR  0 20000
+2026-11-16 17:07:36,252 INFO dexmart_hmi.multidrive_window: Multi-Drive received: Node 6  3046h.01=7  3046h.02=0  3046h.05=0  3046h.16=0  3046h.17=0
+2026-11-16 17:07:41,287 INFO dexmart_hmi: confirm what='Multi-Drive' node=3 model='PJI106' source='device_name' answer=True
+2026-11-16 17:07:41,294 INFO dexmart_hmi.multidrive_window: Multi-Drive sent: Node 3  CMR  0 20000
+2026-11-16 17:07:41,294 INFO dexmart_hmi.multidrive_window: Multi-Drive received: Node 3  3046h.01=7  3046h.02=0  3046h.05=0  3046h.16=0  3046h.17=20000
+2026-11-16 17:07:41,295 INFO dexmart_hmi.multidrive_window: Multi-Drive sent: Node 6  CMR  0 20000
+2026-11-16 17:07:41,295 INFO dexmart_hmi.multidrive_window: Multi-Drive received: Node 6  3046h.01=7  3046h.02=0  3046h.05=0  3046h.16=0  3046h.17=20002
+2026-11-16 17:08:01,236 INFO dexmart_hmi: confirm what='Multi-Drive' node=3 model='PJI106' source='device_name' answer=True
+2026-11-16 17:08:01,261 INFO dexmart_hmi.multidrive_window: Multi-Drive sent: Node 3  CMA  0 0
+2026-11-16 17:08:01,261 INFO dexmart_hmi.multidrive_window: Multi-Drive received: Node 3  3046h.01=7  3046h.02=0  3046h.05=0  3046h.16=0  3046h.17=40000
+2026-11-16 17:08:01,262 INFO dexmart_hmi.multidrive_window: Multi-Drive sent: Node 6  CMA  0 0
+2026-11-16 17:08:01,263 INFO dexmart_hmi.multidrive_window: Multi-Drive received: Node 6  3046h.01=7  3046h.02=0  3046h.05=0  3046h.16=0  3046h.17=40000
+2026-11-16 17:08:29,257 INFO dexmart_hmi: confirm what='Multi-Drive' node=3 model='PJI106' source='device_name' answer=True
+2026-11-16 17:08:29,276 INFO dexmart_hmi.multidrive_window: Multi-Drive sent: Node 3  JG  0 60
+2026-11-16 17:08:29,277 INFO dexmart_hmi.multidrive_window: Multi-Drive received: Node 3  3046h.01=7  3046h.02=0  3046h.05=0  3046h.16=0  3046h.17=0
+2026-11-16 17:08:29,277 INFO dexmart_hmi.multidrive_window: Multi-Drive sent: Node 6  JG  0 60
+2026-11-16 17:08:29,277 INFO dexmart_hmi.multidrive_window: Multi-Drive received: Node 6  3046h.01=7  3046h.02=0  3046h.05=0  3046h.16=65535  3046h.17=65535
+2026-11-16 17:08:36,342 INFO dexmart_hmi.multidrive_window: Multi-Drive sent: Node 3  ISTOP
+2026-11-16 17:08:36,344 INFO dexmart_hmi.multidrive_window: Multi-Drive sent: Node 6  ISTOP
+2026-11-16 17:08:49,868 INFO dexmart_hmi.multidrive_window: Multi-Drive sent: Node 3  FREE  0 0
+2026-11-16 17:08:49,869 INFO dexmart_hmi.multidrive_window: Multi-Drive received: Node 3  3046h.01=7  3046h.02=0  3046h.05=0  3046h.16=2  3046h.17=8171
+2026-11-16 17:08:49,871 INFO dexmart_hmi.multidrive_window: Multi-Drive sent: Node 6  FREE  0 0
+2026-11-16 17:08:49,871 INFO dexmart_hmi.multidrive_window: Multi-Drive received: Node 6  3046h.01=7  3046h.02=0  3046h.05=0  3046h.16=2  3046h.17=8082
+2026-11-16 17:08:53,178 INFO dexmart_hmi.multidrive_window: Multi-Drive close: FREE to node 3
+2026-11-16 17:08:53,178 INFO dexmart_hmi.multidrive_window: Multi-Drive close: FREE to node 6
+2026-11-16 17:08:55,065 INFO dexmart_hmi: emergency stop nodes=[3, 6] fd_errors=None
+2026-11-16 17:08:55,067 INFO dexmart_hmi: disconnect
+2026-11-16 17:08:55,204 INFO dexmart_hmi: action what='中斷連線' ok=True

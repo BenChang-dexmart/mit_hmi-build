@@ -1,0 +1,18 @@
+2026-11-16 16:25:08,738 INFO dexmart_hmi: access level level=0
+2026-11-16 16:25:08,753 INFO dexmart_hmi: access level to drives level=0 sent=[6] skipped=[] refused={} failed={}
+2026-11-16 16:25:21,222 INFO dexmart_hmi: access level level=3
+2026-11-16 16:25:21,615 INFO dexmart_hmi: access level to drives level=3 sent=[6] skipped=[] refused={} failed={}
+2026-11-16 16:25:41,454 INFO dexmart_hmi: access level level=0
+2026-11-16 16:25:41,684 INFO dexmart_hmi: access level to drives level=0 sent=[6] skipped=[] refused={} failed={}
+2026-11-16 16:26:40,026 INFO dexmart_hmi: emergency stop nodes=[6] fd_errors=None
+2026-11-16 16:26:40,027 INFO dexmart_hmi: disconnect
+2026-11-16 16:26:40,254 INFO dexmart_hmi: action what='中斷連線' ok=True
+2026-11-16 16:28:18,189 INFO dexmart_hmi: node=6 online model='PJI106' source='device_name' device='01-OMS2C-N015RE' hw='02' fw='OMS2MD1V100b 2026070210T11' driver='OMS2MD1_V0100_Note_CH.mdi2' driver_error='' control=True
+2026-11-16 16:28:18,201 INFO dexmart_hmi: connect backend='socketcan' channel='can0' online=[6]
+2026-11-16 16:29:03,862 INFO dexmart_hmi: action what='清除異常紀錄' ok=True
+2026-11-16 16:29:26,636 INFO dexmart_hmi: action what='驅動器型號' ok=True
+2026-11-16 16:29:32,357 INFO dexmart_hmi: action what='驅動器型號' ok=True
+2026-11-16 16:29:47,494 INFO dexmart_hmi: action what='清除警告紀錄' ok=True
+2026-11-16 16:30:07,502 INFO dexmart_hmi: emergency stop nodes=[6] fd_errors=None
+2026-11-16 16:30:07,504 INFO dexmart_hmi: disconnect
+2026-11-16 16:30:07,680 INFO dexmart_hmi: action what='中斷連線' ok=True

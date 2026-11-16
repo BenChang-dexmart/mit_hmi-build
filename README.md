@@ -5,7 +5,7 @@ Dexmart 關節模組（PJI106／PJI78／PJI57）的設定與控制工具，分�
 - **Dexmart HMI**：桌面程式，介面依照 A_HMI，有參數、監視、診斷，另外加上 MIT 控制、CiA 402、Net IO 和多軸總覽。Windows 和 Linux 都可以直接執行。
 - **dexmart SDK**：純 Python 函式庫，只用標準函式庫，提供 OMX MIT 控制，以及 CANopen 的 SDO、PDO、NMT、EMCY、Multi-Drive、CiA 402。
 
-![version](https://img.shields.io/badge/version-1.5.0-blue) ![python](https://img.shields.io/badge/python-3.11%2B-blue) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-lightgrey) ![deps](https://img.shields.io/badge/SDK%20dependencies-none-green)
+![version](https://img.shields.io/badge/version-1.6.0-blue) ![python](https://img.shields.io/badge/python-3.11%2B-blue) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-lightgrey) ![deps](https://img.shields.io/badge/SDK%20dependencies-none-green)
 
 公司內部使用（[LICENSE](LICENSE)）。
 
@@ -20,7 +20,7 @@ Dexmart 關節模組（PJI106／PJI78／PJI57）的設定與控制工具，分�
 | **CANopen** | CiA 402（PP、PV、PT、CSP、CSV、CST、Homing）、Multi-Drive、PDO、NMT、EMCY、心跳 |
 | **多軸** | 同一條匯流排接多顆，用 `send_mit_many` 一次送出；HMI 有多軸總覽 |
 | **工具** | Multi-Drive、Multi-Drive Lite 視窗（照 A_HMI）；Mini-Master 匯流排監聽（只送 SDO 讀取與停止幀，可存 candump .log）；CiA 402 視窗七種模式 |
-| **轉接器** | gs_usb（InnoMaker、candleLight）：Windows 經 WinUSB，Linux 經 SocketCAN |
+| **轉接器** | CAN：gs_usb（InnoMaker、candleLight），Windows 經 WinUSB，Linux 經 SocketCAN。UART：USB 轉 RS-485（Modbus RTU／ASCII，照 A_HMI），可用參數、監視、診斷、Net IO、Multi-Drive／Lite、Mini-Master；MIT 與 CiA 402 需要 CAN |
 
 ## 支援的硬體
 
@@ -28,11 +28,11 @@ Dexmart 關節模組（PJI106／PJI78／PJI57）的設定與控制工具，分�
 |---|---|---|---|
 | PJI106 | OMS2 | `01-OMS2C-N015RE` | 完整控制，實機驗證過：參數寫入、MIT、CiA 402（PP、PV、CSV、CSP、Homing） |
 | PJI78 | OMS1 | `01-OMS1C-N010RE` | 完整控制，實機驗證過：參數寫入、MIT、CiA 402 |
-| PJI57 | OMJ1 | 尚未登記 | 未實機驗證；控制時要在連線設定選 PJI57（力矩上限跟著型號） |
+| PJI57 | OMJ1 | 尚未登記 | 未實機驗證；要控制請用命令列 `--model PJI57` 啟動（力矩上限跟著型號） |
 
 CiA 402 視窗的 PT、CST 以 Basic Joint Control（6060h = −1）送力矩（標準的 PT／CST 在 PJI106 不出力）；實機只測過空載 50‰；新版參數檔的驅動板尚未在實機驗證。
 
-控制的條件：同一型號的 `.mdi2` 和 `.ddi2` 都在。device name 對不到型號時（例如測試用的「test」）仍可控制，型號與力矩上限改用連線設定選的型號，確認框會提醒。只有 `.mdi2` 時只能讀寫參數；連 `.mdi2` 都沒有時只能讀取。
+控制的條件：同一型號的 `.mdi2` 和 `.ddi2` 都在。device name 對不到型號時不能控制；要控制請用命令列 `--model 型號` 啟動，力矩上限用這個型號，確認框會寫出來。只有 `.mdi2` 時只能讀寫參數；連 `.mdi2` 都沒有時只能讀取。
 
 ## 下載與執行
 
@@ -43,6 +43,7 @@ CiA 402 視窗的 PT、CST 以 Basic Joint Control（6060h = −1）送力矩（
 ```bash
 python -m dexmart_hmi --backend mock                                           # 模擬，不需硬體
 python -m dexmart_hmi --backend socketcan --channel can0 --nodes 1-4,6            # Linux SocketCAN
+python -m dexmart_hmi --backend uart --channel COM3 --baud 115200 --slave 255     # USB 轉 RS-485（要 pyserial）
 ```
 
 上面的指令要在 `src/` 下執行，或把 `src/` 加進 `PYTHONPATH`。Linux 可以直接用 `scripts/hmi_linux.sh`，Windows 用 `scripts\hmi_windows.bat`。

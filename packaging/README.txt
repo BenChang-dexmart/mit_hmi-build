@@ -40,6 +40,12 @@ Dexmart 關節模組（PJI57／PJI78／PJI106）的參數、監視、診斷與 �
       例如 candleLight 或 USB2CAN）→ 右邊的驅動選 WinUSB → Replace Driver（或 Install Driver）。只需做一次。
     Linux：介面選 socketcan，通道 can0（預設）。install-linux.sh 跑過一次後，插上就是 1 Mbps、UP，拔插也一樣。
     沒跑時要手動執行：sudo ip link set can0 type can bitrate 1000000 && sudo ip link set can0 up
+  UART（USB 轉 RS-485，1.6.0 起；與 A_HMI 相同的 Modbus RTU／ASCII）
+    「⚙ 連線設定」的介面選「UART（RS-485）」，選序列埠，鮑率 115200、站號 255（與 A_HMI 預設相同），按 OK 再按「✔」。
+    一個序列埠連一台驅動器。可用：參數、參數檔、監視、診斷、Net IO、Multi-Drive／Lite、Mini-Master、進階設定。
+    MIT 與 CiA 402 需要 CAN。選 Modbus ASCII 時會自動改成 8、N、1（驅動器的 09-18 要先改成 ASCII 並斷電重開）。
+    Linux：使用者要在 dialout 群組才能開序列埠（sudo usermod -aG dialout $USER，登出再登入）。
+    同一個序列埠不能同時給 A_HMI 和本程式用。細節見說明書 2.5。
   開啟時會自動掃描介面上的 node 1–32（只讀取），找到就連線。沒找到時，狀態列會寫原因。
   手動：「⚙ 連線設定」→「偵測通道與 Node」會掃 node 1–32 並帶入；按 OK，再按「✔」連線。
 

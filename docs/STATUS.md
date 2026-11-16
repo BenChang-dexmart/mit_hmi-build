@@ -2,8 +2,8 @@
 
 ## 版本
 
-- 已發布：1.5.1（tag `v1.5.1`，分支 `release-1.5` = 1.5.0 加上 Windows gs_usb `Access denied` 修正，2026-11-16 公開，Release 頁面的 Latest；只有 CAN，沒有 UART；Windows 實機確認可以連線）。1.5.0（tag `v1.5.0` = `4f9f79f`，2026-11-12 建置）。計畫：`docs/superpowers/plans/2026-11-11-release-1.5.0.md`。
-- master（2026-11-16）：1.5.1 之後加上 UART、2026-11-13 全專案審查的修正、2026-11-16 的 UART 實機修正、幫助 → 檢視日誌、背景偵測與 CAN 介面狀態提示，CHANGELOG「未發布」，未打 tag。UART 已在 Linux 實機測過（步驟 35）；其餘只在模擬下測過。下一版是 1.6.0。
+- 已發布：1.6.0（tag `v1.6.0`，2026-11-16，master）：1.5.1 加上 UART（USB 轉 RS-485，Linux 實機測過，步驟 35；Windows 上的 UART 還沒跑過）、2026-11-13 全專案審查的修正、幫助 → 檢視日誌、背景偵測與 CAN 介面狀態提示（後三項只在模擬下測過）。
+- 1.5.1（tag `v1.5.1`，分支 `release-1.5` = 1.5.0 加上 Windows gs_usb `Access denied` 修正，只有 CAN；Windows 實機確認可以連線）。1.5.0（tag `v1.5.0` = `4f9f79f`，2026-11-12 建置）。計畫：`docs/superpowers/plans/2026-11-11-release-1.5.0.md`。
 
 ## 1.5.0 實機驗收（`docs/ACCEPTANCE.md` 步驟 23～27）
 
@@ -42,7 +42,7 @@
 
 ## 之後
 
-- 發 1.6.0（含 UART），在 Windows 跑 RS-485（步驟 35 的 (a)、(c)、(g)，再拔一次線看日誌的 `link` 行）。
+- 用 1.6.0 的安裝檔在 Windows 跑 RS-485（步驟 35 的 (a)、(c)、(g)，再拔一次線看日誌的 `link` 行）。
 - 手邊的 PJI106 可以做、還沒做的實機驗收：步驟 32（客戶用前的保護）、33～34（存取等級、驅動器型號、進階工具）、31（05-23 在 CiA 402 下）、CAN 上 HMI 的 Net IO 送出、UART 晚到回覆修正的實機確認（唯讀）。
 - 待問公司的見 `docs/COMPANY_QUESTIONS.md`（8 題，含有沒有 Modbus 重啟命令）。
 - `tests/test_hmi.py::test_cia402_pt_ramps_the_torque` 偶爾失敗（`61 <= 60`）：2026-11-16 改成依每筆寫入的時間檢查斜率。同一天 `test_cia402_halt_while_a_torque_is_on_zeroes_it` 的競態也修掉（測試的問題，不是程式）。

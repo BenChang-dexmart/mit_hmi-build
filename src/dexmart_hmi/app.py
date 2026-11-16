@@ -476,6 +476,62 @@ class ConnectDialog(tk.Toplevel):
         messagebox.showinfo(title, "\n".join(lines), parent=self)
 
 
+class LogWindow(tk.Toplevel):
+    """幫助 → 檢視日誌: the newest log file, last LINES lines, newest at the bottom; 重新整理 reads it again,
+    開啟資料夾 opens the log folder in the file manager."""
+
+    LINES = 2000
+
+    def __init__(self, master, directory: Path | None = None):
+        super().__init__(master)
+        self.directory = directory or log.log_dir()
+        self.title(T("檢視日誌"))
+        self.geometry("900x500")
+        outer = ttk.Frame(self, padding=10)
+        outer.pack(fill="both", expand=True)
+        buttons = ttk.Frame(outer)
+        buttons.pack(side="bottom", fill="x", pady=(8, 0))
+        ttk.Button(buttons, text=T("關閉"), command=self.destroy).pack(side="right")
+        ttk.Button(buttons, text=T("開啟資料夾"), command=self.open_folder).pack(side="right", padx=6)
+        ttk.Button(buttons, text=T("重新整理"), command=self.refresh).pack(side="right")
+        self.name = ttk.Label(buttons, style="Muted.TLabel")
+        self.name.pack(side="left")
+        ys, xs = ttk.Scrollbar(outer, orient="vertical"), ttk.Scrollbar(outer, orient="horizontal")
+        self.text = tk.Text(
+            outer, wrap="none", font="TkFixedFont", yscrollcommand=ys.set, xscrollcommand=xs.set
+        )
+        ys.configure(command=self.text.yview)
+        xs.configure(command=self.text.xview)
+        ys.pack(side="right", fill="y")
+        xs.pack(side="bottom", fill="x")
+        self.text.pack(side="left", fill="both", expand=True)
+        self.refresh()
+
+    def newest(self) -> Path | None:
+        files = sorted(self.directory.glob("hmi-*.log"))
+        return files[-1] if files else None
+
+    def refresh(self):
+        file = self.newest()
+        if file is None:
+            lines, name = [T("沒有日誌")], ""
+        else:
+            lines = file.read_text(encoding="utf-8", errors="replace").splitlines()[-self.LINES :]
+            name = str(file)
+        self.name.configure(text=name)
+        self.text.configure(state="normal")
+        self.text.delete("1.0", "end")
+        self.text.insert("1.0", "\n".join(lines))
+        self.text.configure(state="disabled")
+        self.text.see("end")
+
+    def open_folder(self):
+        import webbrowser
+
+        self.directory.mkdir(parents=True, exist_ok=True)
+        webbrowser.open(self.directory.as_uri())
+
+
 class AdvancedDialog(tk.Toplevel):
     """進階設定, laid out as A_HMI's Settings form: 驅動器型號 (the DRIVERLIST Model+FW and its version, "Auto"
     = the file the firmware names), 存取等級 with its password, and the five 進階工具. Unlike A_HMI, a model
@@ -1029,6 +1085,7 @@ class App(tk.Tk):
             "幫助",
             [
                 ("使用說明書", self.open_manual),
+                ("檢視日誌", lambda: LogWindow(self)),
                 ("匯出診斷包…", self.export_diagnostics_dialog),
                 ("關於", self.show_about),
             ],

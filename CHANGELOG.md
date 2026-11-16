@@ -12,6 +12,7 @@
 - SDK：`Controller.uart(port, baudrate, slave=..., protocol="rtu"|"ascii", bytesize, parity, stopbits)`、`Controller.can_frames`、`dexmart.modbus`（FC3／FC6 編解碼、CRC、暫存器對應）、`transport.modbus_serial.ModbusSerialTransport`（把 SDK 的 SDO 讀寫轉成 Modbus：群組一次讀一個區塊、寫入用 FC6、300Ah 命令寫到 0A00h＋命令碼、Modbus 例外變成 SDO abort、沒有回應或回覆不對就當成逾時、讀取多試一次、寫入不重送）、`transport.mock.MockSerialPort`；`ModbusSerialTransport.send_raw()`（Mini-Master、Multi-Drive）與 `pulse_dtr()`；`modbus.multidrive_body()`、`ascii_frame()`。ASCII 模式的識別字串照 A_HMI 讀（字元直接放在資料欄，每個暫存器 4 個字元）。第一次通訊讀 8000h（COM 碼決定區塊大小與識別字串的讀法）；回覆跟請求一模一樣時判定為轉接器回音或 TXD／RXD 短路，之後所有通訊都拒絕（避免把回音當成寫入成功）。pyserial 是選用套件，Windows 安裝檔與 .deb 已內含。
 - 連線設定選 Modbus ASCII 時，資料位元、同位、停止位元自動改成 8、N、1（PJI 驅動器的 ASCII 是 8N1，7 位元的設定不會回應；2026-11-16 實機）。之後仍可手動修改。
 - UART 修正（2026-11-16 實機壓力測試）：一筆請求沒收到完整回覆後，下一筆先等線路安靜 50 ms 再送，避免把晚到的舊回覆當成答案（實機 50 次中 17 次讀錯，修正只在模擬下驗證）；連不上時（鮑率、站號、通訊協議不對）提示檢查 RS-485 線、站號、鮑率與通訊協議，不再顯示「轉接器或 CAN 介面出錯」；Linux 的序列埠清單用 `/dev/serial/by-id/` 的固定名稱（USB 重插後 ttyACM0 會變 ttyACM1）；連線狀態改變（逾時、轉接器錯誤、恢復）寫入日誌。
+- 幫助 → 檢視日誌：在 HMI 裡看今天的日誌（最新的在最下面），可重新整理或開啟日誌資料夾。
 - **UART 實機**（`docs/ACCEPTANCE.md` 步驟 35，PJI106，2026-11-16）：連線、全部參數與監視資料的讀取（與 CAN 逐項比對）、參數寫入、Configure、Net IO、存取等級、Mini-Master、Multi-Drive／Lite（空載）、動態資料頁切換、Modbus ASCII（驅動器 09-18 要斷電重開才生效，ASCII 也是 8N1）通過；Reset Drive（DTR）在只有 A／B 兩線的轉接器上沒有作用（要斷電重開）；RS232（站號 17）還沒測。
 
 ### 修正（Windows gs_usb，2026-11-16，已含在 1.5.1）

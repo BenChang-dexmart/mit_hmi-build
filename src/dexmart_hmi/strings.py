@@ -971,6 +971,10 @@ TABLE: dict[str, tuple[str, str]] = {
         "请检查驱动器电源、RS-485 线（A／B）、串口、站号、波特率与通信协议（RTU／ASCII 与 8N1 等设置要与驱动器相同）。",
         "Check drive power, the RS-485 wires (A/B), the serial port, slave id, baud rate and protocol (RTU/ASCII and 8N1 etc. must match the drive).",
     ),
+    "檢視日誌": ("查看日志", "View log"),
+    "開啟資料夾": ("打开文件夹", "Open folder"),
+    "重新整理": ("刷新", "Refresh"),
+    "沒有日誌": ("没有日志", "No log yet"),
     "驅動器拒絕這個指令": (
         "驱动器拒绝这个指令",
         "The drive rejected the command",

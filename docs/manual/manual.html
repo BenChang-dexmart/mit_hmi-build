@@ -119,6 +119,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <tr><td>連線與更新</td><td>SDO 逾時與畫面更新間隔，見 7.2</td></tr>
 <tr><td>語言 (Language)</td><td>中文(繁)／中文(简)／English</td><td>切換介面語言，見 7.3</td></tr>
 <tr><td rowspan="3">幫助</td><td>使用說明書</td><td>開啟本說明書（PDF）</td></tr>
+<tr><td>檢視日誌</td><td>顯示今天的日誌（最新的在最下面），可重新整理或開啟日誌資料夾，見 7.4</td></tr>
 <tr><td>匯出診斷包…</td><td>把日誌與設定打包成 zip，回報問題時附上，見 7.4</td></tr>
 <tr><td>關於</td><td>顯示程式版本</td></tr>
 </table>
@@ -536,7 +537,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <h2 id="s7-3">7.3 語言</h2>
 <p>語言 (Language) 選單：中文(繁)、中文(简)、English。切換時連線不中斷；MIT 執行中、CiA 402 仍啟用、或 Multi-Drive 視窗送過運轉指令（先關閉該視窗）時不能切換。參數、監視、診斷的名稱與說明來自參數檔：該型號有英文或簡體檔時跟著介面語言，沒有時顯示繁體中文。預設值與最大／最小值一律取自繁體中文檔，切換語言不會改變寫入範圍。語言與連線設定存在 <code>~/.config/dexmart_hmi/settings.json</code>（Windows：<code>%APPDATA%\dexmart_hmi\</code>）。</p>
 <h2 id="s7-4">7.4 日誌與回報問題</h2>
-<p>啟動、掃描、連線、寫入、Enable／Disable、緊急停止與程式錯誤都記錄在日誌：Linux <code>~/.config/dexmart_hmi/logs/</code>，Windows <code>%APPDATA%\dexmart_hmi\logs\</code>，每天一檔，保留 14 天。程式發生錯誤時會跳出「程式錯誤」對話框並寫出日誌路徑。</p>
+<p>啟動、掃描、連線、連線狀態的改變（逾時、轉接器錯誤、恢復，日誌中的 <code>link</code>）、寫入、Enable／Disable、緊急停止與程式錯誤都記錄在日誌；點擊 幫助 → 檢視日誌 可直接查看。日誌位置：Linux <code>~/.config/dexmart_hmi/logs/</code>，Windows <code>%APPDATA%\dexmart_hmi\logs\</code>，每天一檔，保留 14 天。程式發生錯誤時會跳出「程式錯誤」對話框並寫出日誌路徑。</p>
 <p><b>回報問題時</b>：點擊 幫助 → 匯出診斷包…，另存 zip（內含日誌、設定、版本、每個 Node 的識別資訊與 CiA 402 視窗的操作紀錄），連同操作步驟與發生時間一起交給 Dexmart 的聯絡窗口。</p>
 
 <!-- ================================================================ 8 -->

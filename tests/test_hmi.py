@@ -3473,3 +3473,24 @@ def test_link_changes_are_logged_once(app, monkeypatch):
     ):
         app._set_status(status, exc)
     assert [kw["state"] for e, kw in seen if e == "link"] == [TIME_OUT, LINK_ERROR, FINE]
+
+
+def test_log_window_shows_the_newest_log(app, tmp_path, monkeypatch):
+    from dexmart_hmi.app import LogWindow
+
+    (tmp_path / "hmi-20261115.log").write_text("old\n", encoding="utf-8")
+    (tmp_path / "hmi-20261116.log").write_text("".join(f"line {i}\n" for i in range(2500)), encoding="utf-8")
+    opened = []
+    monkeypatch.setattr("webbrowser.open", opened.append)
+    w = LogWindow(app, tmp_path)
+    text = w.text.get("1.0", "end")
+    assert "line 2499" in text and "line 499\n" not in text and "old" not in text  # last LINES of the newest
+    (tmp_path / "hmi-20261116.log").write_text("fresh\n", encoding="utf-8")
+    w.refresh()
+    assert w.text.get("1.0", "end").strip() == "fresh"
+    w.open_folder()
+    assert opened == [tmp_path.as_uri()]
+    w.destroy()
+    empty = LogWindow(app, tmp_path / "none")
+    assert empty.text.get("1.0", "end").strip() == "沒有日誌"
+    empty.destroy()

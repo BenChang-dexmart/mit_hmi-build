@@ -349,7 +349,7 @@ SDK 的 MIT 看門狗預設 0.1 秒（2026-10-05 加入）：手動逐行執行 
 - Multi-Drive 停機計數：計數在送出停機幀之前增加，兩個停機同時執行時 `+1` 不是原子操作；依 §15，FREE／ISTOP／SVOFF／BRAKE 都不會激磁，實機行為 UNKNOWN。
 - Net IO 視窗不支援 09-16 反向邏輯（遇到就拒送）；Y 輸出（301Eh）各位元功能手冊未列，HMI 不顯示。
 - HMI 的 SDO 全部在同一條工作執行緒依序執行：離線的 node 每次重試要等滿 `sdo_timeout`（預設 1 s），這段期間其他視窗的更新會延後。
-- 轉接器進入 ERROR-PASSIVE（例如拔插馬達電源）後，HMI 不會自動復原介面，要 `ip link set canX down && up`。
+- HMI 不能自己重新啟動 CAN 介面（Linux 要 root）。2026-11-16 起：連線狀態改變時用 `ip -details link show` 讀介面狀態寫進日誌（`link` 行的 `can_state`），BUS-OFF 時狀態列顯示 `sudo ip link set canX down && sudo ip link set canX up`；ERROR-PASSIVE 只記錄（照 CAN 規格仍可通訊，會自己回到 ERROR-ACTIVE；實機沒有單獨確認，2026-10-07 那次是 down／up 後恢復）。只在模擬下測過（`ip` 的輸出格式照 iproute2，沒有在實機擷取）；每次狀態改變只讀一次，之後才進 BUS-OFF 不會顯示；Windows gs_usb 讀不到介面狀態。
 - `PdoMapping.pack(values, signed=None)` 與沒傳 `signed` 的 `send_rpdo` 接受有號與無號範圍的聯集（i16 欄位可寫 40000，會以 -25536 送出）；只有 Multi-Drive 路徑傳入 `SIGNED` 做嚴格檢查（ledger C 核對，2026-10-07 仍開放）。
 - 經 `send_rpdo` 送出的 CiA 402 欄位（60FFh、6071h、607Ah）沒有速度或力矩上限；上限只套用在 `set_velocity`、`set_torque`（README 已註明）。
 - mock 的 PDO 對應固定是 MultiCMD（§16.1），不隨 01-11 改變；實機在上電時依 EEP 01-11 建立對應（01-11 = 5 時是 CiA 402 CAN 對應，Configure 不重建，2026-11-12）。所以 mock 上「RAM 01-11 = 2 + Configure 後 Multi-Drive 可用」在實機不成立，要寫 EEP 再重置。

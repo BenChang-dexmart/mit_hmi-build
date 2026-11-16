@@ -7,13 +7,21 @@
 - UART 連線（USB 轉 RS-485，照 A_HMI V3.02 搬入，使用者 2026-11-13）：連線設定的「介面」多了「UART（RS-485）」，欄位同 A_HMI：序列埠、鮑率（預設 115200）、資料位元 7／8、同位 N／E／O、停止位元 1／2、通訊協議 Modbus RTU／Modbus ASCII、RS485 勾選與站號（Slave ID，預設 255，同 A_HMI 隨附的 Init.txt；不勾 RS485 時固定用 17）。一個序列埠只連一台驅動器，Node 取自驅動器的 09-19。參數讀寫、參數檔、參數複製、監視資料、歷史紀錄、診斷、多軸總覽、Net IO、Configure、Alarm Reset、進階設定（含存取等級與進階工具）都照常使用。MIT 與 CiA 402 需要 CAN，UART 連線時拒絕並說明。啟動時不掃描，直接連設定的序列埠與站號。命令列：`--backend uart --channel COM3 --baud 115200 --protocol rtu --slave 255`（`--rs232` = 站號 17）；`--backend mock-uart` 是模擬。
 - UART 上的 Multi-Drive／Multi-Drive Lite：照 A_HMI 送一個廣播幀（站號 0，FC 65h／41h，最多 8 列，每列 SubID、CMD、Data1、Data2），指令表照 A_HMI（Multi-Drive：ISTOP、JGF、JGR、JGS、JG0、FREE、SVON、SVOFF、JG、IMR、MR、MA、CS、CMR、CMA、NULL；Lite：ISTOP、JG、FREE、SVON、SVOFF、RST、EBrake、NULL），SubID 可直接輸入，不勾 Echo = 指令碼加 100（Lite 的 Echo 勾選 = Data2 回傳全部 7 項）。送出與驅動器回傳的位元組以 16 進位列出（回傳格式未知；2026-11-16 起，之前是十進位）。保留 CAN 版的保護（A_HMI 沒有）：運轉指令送出前確認、JG 速度上限、關閉視窗與緊急停止對送過運轉指令的 SubID 送 FREE、全部 ISTOP。
 - UART 上的 Mini-Master：照 A_HMI 輸入以空白分開的 16 進位位元組，勾「加檢查碼」時自動加 CRC（RTU）或 `:`、LRC、CR LF（ASCII），送出與收到的位元組以 16 進位顯示，和輸入相同（可改以字元顯示；2026-11-16 起，之前是十進位）。只送讀取（FC3）與每一列都是停止指令的 Multi-Drive／Lite 幀，與 CAN 版相同；A_HMI 什麼都送。
-- UART 上的 Reset Drive：照 A_HMI 送 DTR 脈衝（A_HMI 不確認，本程式先確認）；DTR 在 USB 轉 RS-485 轉接器上有沒有接到驅動器未知。
+- UART 上的 Reset Drive：照 A_HMI 送 DTR 脈衝（A_HMI 不確認，本程式先確認）。只有 A／B 兩線的 USB 轉 RS-485 轉接器上沒有作用（2026-11-16 實機：DTR 沒有接到驅動器，要斷電重開）。
 - UART 上沒有通用的停止命令：緊急停止對 Multi-Drive 視窗送過運轉指令的 SubID 送 FREE，並在狀態列提示 Net IO 要按「全部取消」，必要時切斷電源。
 - SDK：`Controller.uart(port, baudrate, slave=..., protocol="rtu"|"ascii", bytesize, parity, stopbits)`、`Controller.can_frames`、`dexmart.modbus`（FC3／FC6 編解碼、CRC、暫存器對應）、`transport.modbus_serial.ModbusSerialTransport`（把 SDK 的 SDO 讀寫轉成 Modbus：群組一次讀一個區塊、寫入用 FC6、300Ah 命令寫到 0A00h＋命令碼、Modbus 例外變成 SDO abort、沒有回應或回覆不對就當成逾時、讀取多試一次、寫入不重送）、`transport.mock.MockSerialPort`；`ModbusSerialTransport.send_raw()`（Mini-Master、Multi-Drive）與 `pulse_dtr()`；`modbus.multidrive_body()`、`ascii_frame()`。ASCII 模式的識別字串照 A_HMI 讀（字元直接放在資料欄，每個暫存器 4 個字元）。第一次通訊讀 8000h（COM 碼決定區塊大小與識別字串的讀法）；回覆跟請求一模一樣時判定為轉接器回音或 TXD／RXD 短路，之後所有通訊都拒絕（避免把回音當成寫入成功）。pyserial 是選用套件，Windows 安裝檔與 .deb 已內含。
 - 連線設定選 Modbus ASCII 時，資料位元、同位、停止位元自動改成 8、N、1（PJI 驅動器的 ASCII 是 8N1，7 位元的設定不會回應；2026-11-16 實機）。之後仍可手動修改。
 - UART 修正（2026-11-16 實機壓力測試）：一筆請求沒收到完整回覆後，下一筆先等線路安靜 50 ms 再送，避免把晚到的舊回覆當成答案（實機 50 次中 17 次讀錯，修正只在模擬下驗證）；連不上時（鮑率、站號、通訊協議不對）提示檢查 RS-485 線、站號、鮑率與通訊協議，不再顯示「轉接器或 CAN 介面出錯」；Linux 的序列埠清單用 `/dev/serial/by-id/` 的固定名稱（USB 重插後 ttyACM0 會變 ttyACM1）；連線狀態改變（逾時、轉接器錯誤、恢復）寫入日誌。
 - 幫助 → 檢視日誌：在 HMI 裡看今天的日誌（最新的在最下面），可重新整理或開啟日誌資料夾。
 - **UART 實機**（`docs/ACCEPTANCE.md` 步驟 35，PJI106，2026-11-16）：連線、全部參數與監視資料的讀取（與 CAN 逐項比對）、參數寫入、Configure、Net IO、存取等級、Mini-Master、Multi-Drive／Lite（空載）、動態資料頁切換、Modbus ASCII（驅動器 09-18 要斷電重開才生效，ASCII 也是 8N1）通過；Reset Drive（DTR）在只有 A／B 兩線的轉接器上沒有作用（要斷電重開）；RS232（站號 17）還沒測。
+
+### 修正與改進（2026-11-16，只在模擬下測過）
+
+- 連線設定的「偵測通道與 Node」改在背景執行：掃描期間（每個通道最多約 3 秒）視窗不再沒有反應；掃描占用轉接器，期間視窗不能關閉、OK 無效，偵測按鈕停用。傳輸速率欄位填錯時跳提示，不再是程式錯誤。
+- Linux（SocketCAN）：連線狀態改變時讀 CAN 介面的狀態（`ip -details link show`）寫進日誌的 `link` 行（`can_state`）。介面是 BUS-OFF 時，狀態列直接顯示要執行的指令（`sudo ip link set can0 down && sudo ip link set can0 up`）；ERROR-PASSIVE 只記錄。程式沒有權限自己重新啟動介面。Windows 的 gs_usb 讀不到介面狀態。
+- 測試：`test_cia402_pt_ramps_the_torque` 改成依每一筆寫入的時間檢查斜率（之前假設剛好 0.3 秒，電腦忙的時候偶爾得到 61 > 60）。
+- 測試：`test_cia402_halt_while_a_torque_is_on_zeroes_it` 改成等 Halt 送出（Halt 與力矩歸零在不同執行緒，誰先完成不一定；單獨跑三次失敗過一次）。
+- `scripts/check.sh` 不帶參數時把測試分成兩個行程同時跑（HMI 視窗測試、其餘）：全套由 10 分 40 秒降到 5 分 20 秒。CI 不變。
 
 ### 修正（Windows gs_usb，2026-11-16，已含在 1.5.1）
 

@@ -307,6 +307,10 @@ TABLE: dict[str, tuple[str, str]] = {
     "{old} 不在，改用 {new}。": ("{old} 不在，改用 {new}。", "{old} is gone; using {new}."),
     "找到 {n} 個通道": ("找到 {n} 个通道", "{n} channel(s) found"),
     "{c} 未啟用，請在終端機執行：": ("{c} 未启用，请在终端机执行：", "{c} is down; run in a terminal:"),
+    "{c} 是 BUS-OFF，請在終端機執行：": (
+        "{c} 是 BUS-OFF，请在终端机执行：",
+        "{c} is BUS-OFF; run in a terminal:",
+    ),
     "找不到 CAN 介面（/sys/class/net）。": (
         "找不到 CAN 接口（/sys/class/net）。",
         "No CAN interface found (/sys/class/net).",

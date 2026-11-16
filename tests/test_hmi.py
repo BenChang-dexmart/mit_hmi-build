@@ -731,7 +731,9 @@ def test_settings_dialogs_refuse_a_bad_sdo_timeout(app, monkeypatch, value):
     TimingDialog._ok(SimpleNamespace(app=app, sdo=Var(value), destroy=lambda: None))
     assert app.settings["sdo_timeout"] == before and errors
     s = {**app.settings, "sdo_timeout": value}
-    dialog = SimpleNamespace(vars={k: Var(str(v)) for k, v in s.items()}, result=None, rs485=Var(True))
+    dialog = SimpleNamespace(
+        vars={k: Var(str(v)) for k, v in s.items()}, result=None, rs485=Var(True), _scanning=False
+    )
     dialog.destroy = lambda: None
     ConnectDialog._ok(dialog)
     assert dialog.result is None and len(errors) == 2
@@ -2575,6 +2577,7 @@ def _torque_guard(cia, monkeypatch, speed, slope=None, fail_at=None, target=100,
             raise SdoTimeoutError("6064h timed out")
         return int((time.monotonic() - t0) * speed)
 
+    page.sent_at = []  # seconds since t0 of each torque sent
     page._tq_target, page._tq_running = target, True
     timer = threading.Timer(run, lambda: setattr(page, "_tq_target", 0))
     timer.start()
@@ -2582,7 +2585,13 @@ def _torque_guard(cia, monkeypatch, speed, slope=None, fail_at=None, target=100,
         with monkeypatch.context() as mp:
             mp.setattr(c, "position", position)
             mp.setattr(
-                c, "set_torque", lambda v, confirm=False: (sent.append(v), send(v, confirm=confirm))[1]
+                c,
+                "set_torque",
+                lambda v, confirm=False: (
+                    sent.append(v),
+                    page.sent_at.append(time.monotonic() - t0),
+                    send(v, confirm=confirm),
+                )[2],
             )
             page._torque_guard(app.motor, c, 100000, slope, app.stop_gen)
     finally:
@@ -2616,7 +2625,9 @@ def test_cia402_torque_guard_trips_above_the_limit_and_quick_stops(cia, monkeypa
 def test_cia402_pt_ramps_the_torque(cia, monkeypatch):
     page, sent, error, _words = _torque_guard(cia, monkeypatch, 0, slope=200)
     assert sent == sorted(sent) and len(sent) > 5 and error is None
-    assert max(sent) <= 60  # 200 per mille/s for 0.3 s
+    # 200 per mille/s: checked against the time of each write, not a fixed 0.3 s (a late timer under load
+    # gave 61 once); the target 100 is not reached in this run
+    assert all(v <= 200 * t + 1 for v, t in zip(sent, page.sent_at, strict=True)) and max(sent) < 100
 
 
 def test_cia402_torque_guard_zeroes_and_quick_stops_when_a_read_fails(cia, monkeypatch):
@@ -2636,8 +2647,11 @@ def test_cia402_halt_while_a_torque_is_on_zeroes_it(cia):
     page.do_setpoint()
     _until(app, lambda: drive.od[(0x6071, 0)] == 80)
     page.do_halt()
-    _until(app, lambda: drive.od[(0x6071, 0)] == 0 and not page._tq_running)
-    assert app.motor.cia402().stopped and not cia.errors
+    c = app.motor.cia402()
+    # the Halt goes out on its own thread while the guard writes the 0: either may finish first (the assert
+    # on `stopped` right after the 0 failed once in three runs, 2026-11-16)
+    _until(app, lambda: drive.od[(0x6071, 0)] == 0 and not page._tq_running and c.stopped)
+    assert not cia.errors
     page.do_disable_voltage()
     _until(app, lambda: not app.motor.cia402().enabled)
 
@@ -3116,6 +3130,32 @@ def test_connection_dialog_has_no_model_field(app):
     assert dialog.result and "model" not in dialog.result
 
 
+def test_connection_dialog_scans_on_a_thread_and_stays_open_meanwhile(app, monkeypatch):
+    """The scan took up to 3.2 s per channel on the Tk thread: the dialog did not repaint. It may not close
+    while the scan holds the adapter."""
+    import dexmart_hmi.app as hmi_app
+    from dexmart_hmi.detect import Channel
+
+    go, shown = threading.Event(), []
+    monkeypatch.setattr(
+        hmi_app, "detect_nodes", lambda s: go.wait(10) and [(Channel("can1", "can1  (UP)"), [3, 6])]
+    )
+    monkeypatch.setattr("tkinter.messagebox.showinfo", lambda title, text, **k: shown.append(text))
+    dialog = hmi_app.ConnectDialog(app, {**app.settings, "backend": "socketcan"})
+    dialog._scan()
+    _pump(app, 0.2)  # the window keeps running while the scan waits
+    assert dialog._scanning and dialog.scan.instate(["disabled"]) and not shown
+    dialog._ok()
+    dialog.destroy()
+    assert dialog.winfo_exists() and dialog.result is None
+    go.set()
+    _until(app, lambda: not dialog._scanning)
+    assert shown == ["can1  (UP)：3, 6"] and dialog.vars["nodes"].get() == "3,6"
+    assert dialog.vars["channel"].get() == "can1  (UP)" and dialog.scan.instate(["!disabled"])
+    dialog.destroy()
+    assert not dialog.winfo_exists()
+
+
 def test_advanced_drive_model_is_the_driverlist_file_and_goes_to_the_current_axis(app, monkeypatch):
     from dexmart_hmi.app import AdvancedDialog
 
@@ -3473,6 +3513,29 @@ def test_link_changes_are_logged_once(app, monkeypatch):
     ):
         app._set_status(status, exc)
     assert [kw["state"] for e, kw in seen if e == "link"] == [TIME_OUT, LINK_ERROR, FINE]
+
+
+def test_bus_off_shows_the_restart_command(app, monkeypatch):
+    """A BUS-OFF interface stays off (restart-ms 0) and the HMI has no root: say what to run. ERROR-PASSIVE is
+    what a powered-off motor gives and ends on its own: logged only."""
+    from dexmart_hmi import app as hmi_app
+    from dexmart_hmi.worker import FINE, TIME_OUT
+
+    seen = []
+    monkeypatch.setattr(hmi_app.log, "info", lambda event, **kw: seen.append(kw))
+    _connect(app)
+    state = ["ERROR-PASSIVE"]
+    monkeypatch.setattr(app, "_can_state", lambda: state[0])
+    monkeypatch.setitem(app.settings, "channel", "can1")
+    app._set_status(TIME_OUT, OSError("a"))
+    assert "ip link" not in app.status_label.cget("text") and seen[-1]["can_state"] == "ERROR-PASSIVE"
+    app._set_status(FINE, None)
+    state[0] = "BUS-OFF"
+    app._set_status(TIME_OUT, OSError("a"))
+    app._set_status(TIME_OUT, OSError("b"))  # the hint stays while the link is down
+    assert "sudo ip link set can1 down && sudo ip link set can1 up" in app.status_label.cget("text")
+    app._set_status(FINE, None)
+    assert "ip link" not in app.status_label.cget("text")
 
 
 def test_log_window_shows_the_newest_log(app, tmp_path, monkeypatch):

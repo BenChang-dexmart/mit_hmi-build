@@ -273,6 +273,8 @@ def scan_nodes(s: dict) -> list[int]:
 class ConnectDialog(tk.Toplevel):
     """連線設定 (A_HMI §2 Step 2): on CAN the port settings become interface, channel, bitrate and node."""
 
+    _scanning = False  # True while the scan thread holds the adapter
+
     def __init__(self, master, settings: dict):
         super().__init__(master)
         self.title(T("連線設定"))
@@ -419,6 +421,8 @@ class ConnectDialog(tk.Toplevel):
         self.note.configure(text=note)
 
     def _ok(self):
+        if self._scanning:
+            return
         try:
             self.result = {
                 "backend": self.vars["backend"].get(),
@@ -440,20 +444,50 @@ class ConnectDialog(tk.Toplevel):
         self.destroy()
 
     def _scan(self):
-        """Every channel, nodes 1-15 on each (SDO reads only); the first channel with nodes fills the form."""
-        s = {k: v.get() for k, v in self.vars.items()}
-        s["bitrate"] = int(s["bitrate"])
-        title = T("偵測通道與 Node")
-        self.configure(cursor="watch")
-        self.update_idletasks()
-        try:  # ponytail: blocks the dialog up to 3.2 s per channel (32 nodes x 0.1 s); move to the worker if that ever matters
-            rows = detect_nodes(s)
-        except Exception as exc:
-            log.info("scan", backend=s["backend"], error=f"{type(exc).__name__}: {exc}")
-            messagebox.showerror(title, describe(exc), parent=self)
+        """Every channel, nodes 1-32 on each (SDO reads only); the first channel with nodes fills the form. It
+        runs on its own thread (up to 3.2 s per channel) so the dialog keeps painting; the dialog cannot close
+        meanwhile, because the scan holds the adapter (gs_usb opens once)."""
+        if self._scanning:
             return
-        finally:
+        s = {k: v.get() for k, v in self.vars.items()}
+        try:
+            s["bitrate"] = theme.bitrate(s["bitrate"])
+        except ValueError as exc:
+            messagebox.showerror(T("連線設定"), T("數值錯誤：{e}", e=exc), parent=self)
+            return
+        out = []
+
+        def work():
+            try:
+                out.append(detect_nodes(s))
+            except Exception as exc:
+                out.append(exc)
+
+        def poll():
+            if not out:
+                self.after(50, poll)
+                return
+            self._scanning = False
+            self.scan.state(["!disabled"])
             self.configure(cursor="")
+            self._scan_done(s, out[0])
+
+        self._scanning = True
+        self.scan.state(["disabled"])
+        self.configure(cursor="watch")
+        threading.Thread(target=work, name="hmi-scan", daemon=True).start()
+        poll()
+
+    def destroy(self):
+        if not self._scanning:
+            super().destroy()
+
+    def _scan_done(self, s: dict, rows):
+        title = T("偵測通道與 Node")
+        if isinstance(rows, Exception):
+            log.info("scan", backend=s["backend"], error=f"{type(rows).__name__}: {rows}")
+            messagebox.showerror(title, describe(rows), parent=self)
+            return
         for c, nodes in rows:
             log.info("scan", backend=s["backend"], channel=c.channel, up=c.up, nodes=nodes)
         if not rows:
@@ -802,6 +836,7 @@ class App(tk.Tk):
         self._connecting = False
         self._note_until = 0.0
         self._link_logged = FINE  # last link state written to the log
+        self._link_hint = ""  # what to do about the CAN interface, shown while the link is not fine
         self.worker = Worker(self, self._set_status)
         log.setup(log.log_dir())
         theme.dialogs_follow_focus(self)
@@ -1167,7 +1202,21 @@ class App(tk.Tk):
         link = status if status in (TIME_OUT, FRAME_ERROR, LINK_ERROR) else FINE if status == FINE else None
         if link is not None and link != self._link_logged:  # each change once: a pulled cable, power off
             self._link_logged = link
-            log.info("link", state=link, error="" if exc is None else f"{type(exc).__name__}: {exc}")
+            can = self._can_state() if link != FINE else ""
+            # BUS-OFF does not end on its own (restart-ms is 0 unless set) and the HMI has no root to
+            # restart the interface. ERROR-PASSIVE is what a powered-off motor gives (no ACK); by the CAN
+            # rules the interface still sends and counts back down, so it is logged only (not checked alone
+            # on the bench). ponytail: read once per link change; a BUS-OFF that comes later is not seen
+            self._link_hint = (
+                T("{c} 是 BUS-OFF，請在終端機執行：", c=self.settings["channel"])
+                + " "
+                + detect.restart_hint(str(self.settings["channel"]))
+                if can == "BUS-OFF"
+                else ""
+            )
+            log.info(
+                "link", state=link, error="" if exc is None else f"{type(exc).__name__}: {exc}", can_state=can
+            )
         text, colour = status_text(status)
         if self.controller is None and status in (FINE, READY):
             text, colour = status_text(READY)
@@ -1176,7 +1225,15 @@ class App(tk.Tk):
         if status == FINE and self.controller is not None and exc is None and held:
             return  # the polls report FINE twice a second: a note would be gone before it is read
         self._note_until = 0.0
+        if link not in (None, FINE) and self._link_hint:
+            text = f"{text}：{self._link_hint}"
         self.status_label.configure(text=text if exc is None else f"{text}：{exc}", fg=colour)
+
+    def _can_state(self) -> str:
+        """SocketCAN only: gs_usb through python-can (Windows) does not report the controller state."""
+        if self.controller is None or self.settings.get("backend") != "socketcan":
+            return ""
+        return detect.can_state(str(self.settings["channel"]))
 
     NOTE_HOLD = 6.0  # seconds a note stays before the next "連線正常" may replace it
 

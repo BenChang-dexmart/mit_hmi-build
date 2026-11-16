@@ -2,6 +2,7 @@
 (can0) while gs_usb numbers the adapters in USB scan order (0, 1, ...). Nothing here sends on the bus."""
 
 import re
+import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -98,3 +99,20 @@ def normalize_channel(backend: str, text: str) -> str:
 
 def down_hint(channel: str, bitrate: int) -> str:
     return f"sudo ip link set {channel} type can bitrate {bitrate} && sudo ip link set {channel} up"
+
+
+def can_state(channel: str, run=subprocess.run) -> str:
+    """The SocketCAN controller state of an interface as `ip -details link show` prints it (ERROR-ACTIVE,
+    ERROR-WARNING, ERROR-PASSIVE, BUS-OFF, STOPPED), "" when it cannot be read. Reading needs no root."""
+    try:
+        out = run(
+            ["ip", "-details", "link", "show", channel], capture_output=True, text=True, timeout=1
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    m = re.search(r"\bcan (?:<[^>]*> )?state (\S+)", out)
+    return m.group(1) if m else ""
+
+
+def restart_hint(channel: str) -> str:
+    return f"sudo ip link set {channel} down && sudo ip link set {channel} up"

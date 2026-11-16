@@ -281,3 +281,36 @@ def test_uart_ports_use_the_stable_by_id_name(monkeypatch, tmp_path):
     found = {c.channel: c.label for c in detect.channels("uart", by_id_dir=tmp_path / "by-id")}
     assert str(link) in found and "ttyACM1" in found[str(link)]
     assert "/dev/ttyS0" in found  # a port without a by-id name keeps its device name
+
+
+def test_can_state_reads_the_controller_state_from_ip():
+    """Format of iproute2 `ip -details link show can0`; not captured on this bench (UNKNOWN beyond the format)."""
+    import subprocess
+    from types import SimpleNamespace
+
+    text = (
+        "3: can0: <NOARP,UP,LOWER_UP,ECHO> mtu 16 qdisc pfifo_fast state UP mode DEFAULT group default qlen 10\n"
+        "    link/can  promiscuity 0 minmtu 0 maxmtu 0\n"
+        "    can state {} (berr-counter tx 128 rx 0) restart-ms 0\n"
+        "          bitrate 1000000 sample-point 0.750\n"
+    )
+    calls = []
+
+    def run(argv, **kw):
+        calls.append(argv)
+        return SimpleNamespace(stdout=text.format("BUS-OFF"))
+
+    assert detect.can_state("can0", run) == "BUS-OFF" and calls == [
+        ["ip", "-details", "link", "show", "can0"]
+    ]
+    listen = text.format("ERROR-PASSIVE").replace("can state", "can <LISTEN-ONLY> state")
+    assert detect.can_state("can0", lambda *a, **k: SimpleNamespace(stdout=listen)) == "ERROR-PASSIVE"
+    assert detect.can_state("can0", lambda *a, **k: SimpleNamespace(stdout="Device does not exist")) == ""
+
+    def missing(*a, **k):
+        raise FileNotFoundError("ip")
+
+    def slow(*a, **k):
+        raise subprocess.TimeoutExpired("ip", 1)
+
+    assert detect.can_state("can0", missing) == "" and detect.can_state("can0", slow) == ""

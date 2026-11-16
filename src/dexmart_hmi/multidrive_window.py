@@ -582,10 +582,10 @@ class MultiDrivePage(ttk.Frame):
                 self._refused(describe(result))
                 return
             result = result[0]
-            self._append(self.sent, " ".join(str(b) for b in frame))
+            self._append(self.sent, " ".join(f"{b:02X}" for b in frame))
             for r in rows:
                 self._append(self.sent, f"  SubID {r.sub_id}  {r.name}  {r.data1}  {r.data2}")
-            self._append(self.received, " ".join(str(b) for b in result) if result else T("無回應"))
+            self._append(self.received, " ".join(f"{b:02X}" for b in result) if result else T("無回應"))
 
         self.app.worker.submit(job, done, done)
 

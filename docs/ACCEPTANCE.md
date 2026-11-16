@@ -304,6 +304,24 @@ SDK 的 MIT 看門狗預設 0.1 秒（2026-10-05 加入）：手動逐行執行 
   - 還原（11:07）：兩顆各寫 EEP 01-11 = 5 再 NMT reset node；讀回兩顆 EEP 01-11 = 5、1600h:01 = 60400010h。
   - 證據：`bench_evidence/20261112-hmi-multidrive-2axis-candump.log`（去掉 SDO 讀取與 CiA 402 模式下每 10 ms 的 TPDO1）。
 
+### 步驟 35 UART 實機（2026-11-16，PJI106，node 6，韌體 OMS2MD1V100b，USB 轉 RS-485 `1a86` `/dev/ttyACM0`，Modbus RTU 115200 8N1）
+
+唯讀部分由 Claude 執行（只送 FC3 讀取），證據 `bench_evidence/20261116-uart-rtu-8000h-read-probe.log`、`bench_evidence/20261116-uart-rtu-sdk-readonly.log`。
+
+- 站號：255 與 6（= 09-19）都回覆；17、1、3 不回覆。轉接器沒有回音（收到的只有驅動器的回覆）。
+- 8000h 五個值：86、86、82、85、83；COM 碼 86。第 4 個值 85 不是 CAN 1009h 讀到的 `"02"`：UART 下的硬體版本和 CAN 不同（介面顯示 85）。
+- SDK（`Controller.uart`）：`read_node()` = 6；1008h `01-OMS2C-N015RE`、100Ah `OMS2MD1V100b 2026070210T11`，與 CAN 相同。01-11、09-19、09-17、09-27、03-01、05-23 的 EEP／RAM 讀取都有值（03-01 = 1500，與 2026-11-12 CAN 參數複製寫入的值一致）。Monitor User 32 項 0.19 s 讀完，值合理（Data08 驅動電壓 23.96 V）。
+- (a) HMI 介面連線（操作員，Linux，`--backend uart --channel /dev/ttyACM0 --slave 255`）：通過。
+- (b) 監視資料比對：Ubuntu 不能跑 A_HMI，改成同一顆驅動器同時用 CAN（can0）與 UART 唯讀（`bench_evidence/20261116-uart-vs-can-monitor-readonly.log`）。Monitor User 32 項中 30 項相同；不同的只有 Data08 驅動電壓（UART 2396、CAN 2393，0.01 V）與 Data10 輸出平均電流（46 對 48／38，0.01 A），屬於量測變動。01-11、03-01、05-23、09-17、09-19、09-27 的 EEP 兩邊相同；1008h、100Ah 相同，硬體版本 UART 85、CAN `"02"`。UART 第二輪 0.01 s：0.2 s 內的重讀用快取（`CACHE_S`），所以監視更新間隔小於 200 ms 時，有一半的更新是同一份資料。動態資料頁切換（寫 RAM 09-17）未做。
+- 全面唯讀比對（11:19～11:22，`bench_evidence/20261116-uart-vs-can-full-readonly.log`，CAN 與 UART 同時接著）：
+  - 01～09 群組 288 個暫存器 × RAM、EEP、Default、Max、Min：五項都 288/288 相同。UART 每項 0.14～0.17 s，CAN 0.27～0.31 s。
+  - 異常紀錄 11/11、通訊異常紀錄 10/10、警告紀錄 32 個值相同；Net IO 相同（0, 16658）。診斷 23 項、Monitor User 32 項、動態資料第 0 頁（09-17 本來就是 0，沒有切換）只有電壓、電流這類即時值差幾個單位。
+  - Monitor Engineer（Modbus 4900h～491Fh = CAN 3049h）：UART 讀得到 32 個值，CAN 每一項都回 SDO abort 0x06020000（物件不存在）。這一區只有 UART 讀得到。
+  - UART 穩定度：不用快取連續讀 300 次 01-11，錯誤 0，每次中位數 13.8 ms、p95 14.5 ms、最大 18.1 ms（逾時 0.3 s 足夠）。
+  - Modbus 原始讀取：一次 32 個暫存器被接受；站號 6 也回覆；7F00h（不是參數區）照樣回值，不回例外；FFF0h 回例外 2（illegal data address），程式轉成 SDO abort。
+- (h) Mini-Master（操作員，11:28）：送 `FF 03 80 00 00 05` 勾加檢查碼，回覆 COM 86、86、82、85、83，CRC 正確：通過。當時接收區以十進位顯示（`255 03 128 …`），之後改成十六進位（使用者 2026-11-16）。
+- 未做：(b) 的動態資料頁切換，以及 (c)～(g)、(i)（寫入與運轉，只由操作員執行）。
+
 ## 已知限制（1.0.0）
 
 不修、等上機或下一版才處理的行為（來源：2026-10-05 全面審查的 🟢 與「已知限制」、各子專案 ledger 核對後仍開放的項目、1.0.0 最終審查）：

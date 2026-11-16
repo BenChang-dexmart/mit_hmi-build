@@ -3286,7 +3286,9 @@ def test_uart_multidrive_minimaster_and_dtr(app, monkeypatch):
     mm.entry.set("FF 03 80 00 00 05")
     mm.send_frame()
     _until(app, lambda: "RX" in mm.text.get("1.0", "end"))
-    assert "255 03 10" in mm.text.get("1.0", "end")
+    assert "TX  FF 03 80 00 00 05 B9 D7" in mm.text.get("1.0", "end") and "RX  FF 03 0A" in mm.text.get(
+        "1.0", "end"
+    )
     app.reset_node()
     _until(app, lambda: serial.dtr_pulses == 1)
 

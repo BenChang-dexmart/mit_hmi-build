@@ -1,0 +1,17 @@
+monitor User: UART RTU /dev/ttyACM0 slave 255 vs CAN can0, node 6, read only 2026-11-16 11:18:02
+round 0: UART 0.22s, CAN 0.17s
+  same 30/32
+  differ Data08 2396 2393 M1: 驅動電壓
+  differ Data10 46 48 M1: 輸出平均電流
+round 1: UART 0.01s, CAN 0.03s
+  same 30/32
+  differ Data08 2396 2393 M1: 驅動電壓
+  differ Data10 46 38 M1: 輸出平均電流
+01-11 eep uart/can 6 6
+03-01 eep uart/can 1500 1500
+05-23 eep uart/can 0 0
+09-17 eep uart/can 0 0
+09-19 eep uart/can 6 6
+09-27 eep uart/can 4368 4368
+identity uart: Identity(device_name='01-OMS2C-N015RE', hardware_version='85', firmware_version='OMS2MD1V100b 2026070210T11')
+identity can:  Identity(device_name='01-OMS2C-N015RE', hardware_version='02', firmware_version='OMS2MD1V100b 2026070210T11')

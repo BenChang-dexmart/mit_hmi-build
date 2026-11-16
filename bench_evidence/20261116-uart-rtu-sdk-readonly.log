@@ -1,0 +1,30 @@
+dexmart.transport.modbus_serial Modbus slave 255: COM code 86
+SDK read-only over UART RTU /dev/ttyACM0 115200 slave 255 2026-11-16 11:11:59
+node (09-19): 6
+identity: Identity(device_name='01-OMS2C-N015RE', hardware_version='85', firmware_version='OMS2MD1V100b 2026070210T11')
+driver file: None None
+01-11 eep 6
+01-11 ram 6
+09-19 eep 6
+09-19 ram 6
+09-17 eep 0
+09-17 ram 0
+09-27 eep 4368
+09-27 ram 4368
+03-01 eep 1500
+03-01 ram 1500
+05-23 eep 0
+05-23 ram 0
+monitor User 32 items in 0.19s
+  Data01 Reading(key='Data01', name='M1: 馬達狀態', raw=6, value=6, description='0 = Stop, 1 = Starting, 2 = Running, 3 = Breaking, 4 = Freeing, 5 = Fault, 6 = Servo Off, 7 = Moving, 8 = SPK, 9 = STO')
+  Data02 Reading(key='Data02', name='M1: 報警狀態', raw=0, value=0, description='0 = 正常, 1=過電流, 2=過載, 3=Hall, 4=過電壓, 5=低電壓, 6=Mos OT, 7=啟動不良, 8=EEP, 9=RGN OT, 10=Motor OT, 12=過速, 13=Encoder Error, 14=PWR ON RUN, 15=EXT Error, 16=PowLoss(MotorNFault), 20=Hall序列, 21=指令, 22=參數(EEP), 其他=保留')
+  Data03 Reading(key='Data03', name='M1: 運轉段數', raw=0, value=0, description='M1 x 2 + M0')
+  Data04 Reading(key='Data04', name='M1: 目標轉速', raw=0, value=0, description='單位: RPM')
+  Data05 Reading(key='Data05', name='M1: 當前轉速', raw=0, value=0, description='單位: RPM')
+  Data06 Reading(key='Data06', name='實體I/O X狀態', raw=65535, value=65535, description='將此數值轉換至二進制後，Bit 0~14表示X0~X14的狀態')
+  Data07 Reading(key='Data07', name='M1: 輸出功率', raw=0, value=0, description='單位: W')
+  Data08 Reading(key='Data08', name='M1: 驅動電壓', raw=2396, value=2396, description='單位: 0.01V')
+  Data09 Reading(key='Data09', name='M1: 輸出Duty', raw=0, value=0, description='單位: 0.1%')
+  Data10 Reading(key='Data10', name='M1: 輸出平均電流', raw=49, value=49, description='單位: 0.01A')
+  Data11 Reading(key='Data11', name='M1: 扭矩限制', raw=4500, value=4500, description='單位: 0.01A')
+  Data12 Reading(key='Data12', name='M1: 加速度時間', raw=0, value=0, description='單位：0.1s')

@@ -1,0 +1,69 @@
+UART RTU /dev/ttyACM0 115200 slave 255 vs CAN can0, node 6, read only 2026-11-16 11:19:54
+
+== identity
+uart Identity(device_name='01-OMS2C-N015RE', hardware_version='85', firmware_version='OMS2MD1V100b 2026070210T11')
+can  Identity(device_name='01-OMS2C-N015RE', hardware_version='02', firmware_version='OMS2MD1V100b 2026070210T11')
+catalog file uart/can: True True
+
+== all 288 registers per target
+[ram] uart 0.16s can 0.29s
+  ram: 288/288 same (live values)
+[eep] uart 0.14s can 0.28s
+  eep: 288/288 same
+[default] uart 0.15s can 0.27s
+  default: 288/288 same
+[max] uart 0.15s can 0.30s
+  max: 288/288 same
+[min] uart 0.14s can 0.27s
+  min: 288/288 same
+
+== monitor sections
+  [User] 32 items, Modbus 4600h..461Fh
+  User: 31/32 same (live values)
+   differ Data10 38 49
+  [Engineer] 32 items, Modbus 4900h..491Fh
+  Engineer: 0/32 same (live values)
+   differ Data01 2062 SdoAbortError: does not exist in the object dictionary.
+   differ Data02 2060 SdoAbortError: does not exist in the object dictionary.
+   differ Data03 2029 SdoAbortError: does not exist in the object dictionary.
+   differ Data04 2933 SdoAbortError: does not exist in the object dictionary.
+   differ Data05 3942 SdoAbortError: does not exist in the object dictionary.
+   differ Data06 0 SdoAbortError: does not exist in the object dictionary.
+   differ Data07 0 SdoAbortError: does not exist in the object dictionary.
+   differ Data08 0 SdoAbortError: does not exist in the object dictionary.
+   differ Data09 950 SdoAbortError: does not exist in the object dictionary.
+   differ Data10 3498 SdoAbortError: does not exist in the object dictionary.
+   differ Data11 956 SdoAbortError: does not exist in the object dictionary.
+   differ Data12 0 SdoAbortError: does not exist in the object dictionary.
+   differ Data13 4029 SdoAbortError: does not exist in the object dictionary.
+   differ Data14 0 SdoAbortError: does not exist in the object dictionary.
+   differ Data15 21 SdoAbortError: does not exist in the object dictionary.
+
+== histories, diagnosis, dynamic, net io
+  alarm history: 11/11 same
+  com error history: 10/10 same
+  warning history raw same: True 32
+  diagnosis: 21/23 same (live values)
+   differ Diag03 2393 2396
+   differ Diag04 38 40
+  09-17 ram = 0 (that page only, no switch)
+  dynamic page 0: 30/32 same (live values)
+   differ Data10 2396 2393
+   differ Data13 49 48
+  net io uart/can: (0, 16658) (0, 16658)
+
+== UART robustness: 300 uncached reads of 01-11 eep
+  errors 0/300, ms median 13.8 p95 14.5 max 18.1
+
+== raw Modbus FC3: unknown address, block sizes, slave 6
+  slave 255 FC3 7F00h x1: rx 7 bytes -> 1 regs
+  slave 255 FC3 0100h x32: rx 69 bytes -> 32 regs
+Traceback (most recent call last):
+  File "/data/tmp/claude-1000/-data-Dexmart-mit-hmi/5b078928-32c8-4752-a79c-8ef00c3e0595/scratchpad/uart_full.py", line 108, in <module>
+    req = modbus.read_request(slave, addr, n)
+  File "/data/Dexmart/mit_hmi/src/dexmart/modbus.py", line 55, in read_request
+    raise ValueError(f"register count {count} outside 1..{MAX_READ}")
+ValueError: register count 33 outside 1..32
+  slave 6 FC3 0100h x4: rx 06 03 08 00 1c 00 01 00 28 10 5c e2 53 -> [28, 1, 40, 4188]
+  slave 255 FC3 7F00h x4: rx ff 03 08 00 00 00 00 bb 02 00 00 27 18 -> [0, 0, 47874, 0]
+  slave 255 FC3 FFF0h x4: rx ff 83 02 a1 01 -> ModbusError: slave 255: Modbus exception 2 to function 3: illegal data address

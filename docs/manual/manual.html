@@ -229,8 +229,8 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 </table>
 <p>UART 上的不同處：</p>
 <ul>
-<li><b>Multi-Drive／Lite</b>：送一個廣播幀（站號 0）給所有 SubID，指令表與 A_HMI 相同（多了 JGF、JGR、JGS、JG0、MR、MA，少了 CAN 版的 ALM-RST、BRAKE、NET-IO、SO）。SubID 可以直接輸入。Data1／Data2 照輸入送出。不勾 Echo 時指令碼加 100。Lite 的 Echo 勾選表示回傳全部項目。接收區列出收到的位元組（十進位）。運轉指令送出前會確認；關閉視窗與緊急停止會對送過運轉指令的 SubID 送 FREE。</li>
-<li><b>Mini-Master</b>：輸入以空白分開的 16 進位位元組，例如 <code>FF 03 80 00 00 05</code>。勾選「加檢查碼」時自動加上 CRC（RTU）或 <code>:</code>、LRC、CR LF（ASCII）。送出與收到的位元組以十進位顯示。只送讀取（FC3）與停止指令。</li>
+<li><b>Multi-Drive／Lite</b>：送一個廣播幀（站號 0）給所有 SubID，指令表與 A_HMI 相同（多了 JGF、JGR、JGS、JG0、MR、MA，少了 CAN 版的 ALM-RST、BRAKE、NET-IO、SO）。SubID 可以直接輸入。Data1／Data2 照輸入送出。不勾 Echo 時指令碼加 100。Lite 的 Echo 勾選表示回傳全部項目。送出區與接收區的位元組以 16 進位顯示。運轉指令送出前會確認；關閉視窗與緊急停止會對送過運轉指令的 SubID 送 FREE。</li>
+<li><b>Mini-Master</b>：輸入以空白分開的 16 進位位元組，例如 <code>FF 03 80 00 00 05</code>。勾選「加檢查碼」時自動加上 CRC（RTU）或 <code>:</code>、LRC、CR LF（ASCII）。送出與收到的位元組以 16 進位顯示。只送讀取（FC3）與停止指令。</li>
 <li><b>Reset Drive</b>：送 DTR 重置訊號（同 A_HMI 的「重置驅動器」）。轉接器沒有把 DTR 接到驅動器時沒有作用。</li>
 </ul>
 <p><b>UART 上沒有通用的停止命令。</b>按緊急停止時，只對 Multi-Drive 送過運轉指令的 SubID 送 FREE；狀態列會提示 Net IO 要按「全部取消」，必要時切斷電源。</p>

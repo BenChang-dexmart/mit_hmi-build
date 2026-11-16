@@ -316,11 +316,11 @@ class MiniMasterWindow(tk.Toplevel):
             shown = (
                 result.decode("ascii", errors="replace").strip()
                 if self.as_chars.get()
-                else " ".join(f"{b:02d}" for b in result)
+                else " ".join(f"{b:02X}" for b in result)
             )
             self._append(
                 [
-                    f"{stamp}  TX  " + " ".join(f"{b:02d}" for b in frame),
+                    f"{stamp}  TX  " + " ".join(f"{b:02X}" for b in frame),
                     f"{stamp}  RX  {shown or T('無回應')}",
                 ]
             )

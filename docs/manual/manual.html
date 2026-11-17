@@ -581,7 +581,7 @@ DELAY 500</pre>
 <tr><td>CiA 402 PT、CST</td><td>以 Basic Joint Control（6060h = −1）送出力矩，限速由本程式執行（見 6.2）。只測過 PJI106、空載、正方向、50‰。</td></tr>
 <tr><td>CiA 402 Homing</td><td>驗證過 method 37、33、34（PJI106，空載；33／34 以測試腳本、Homing 速度 10000 inc/s 執行；本視窗的按鈕以 vmax 1000 送過 33 與 34，都完成（34 走了約 17700 inc，用了 73 秒））。method 1、2、3 以 Net IO 的輸入當限位與原點開關測過（PJI106，空載，vmax 4000，各一到兩次）；4～30、實體開關、帶負載未測。Homing 的逾時與行程上限由本程式執行（視窗要開著），只在模擬下測過；程式關閉或 CAN 斷線時馬達會繼續找原點。</td></tr>
 <tr><td>UART（RS-485、Modbus）</td><td>一個序列埠只連一台驅動器（Multi-Drive 廣播除外）；MIT、CiA 402 只能用 CAN（見 2.5）。Mini-Master 的指令清單只送讀取與停止，含其他幀的 A_HMI 指令清單不能執行，且只在模擬下測過；不能開啟 .PEL2、.PEL 參數檔；Lite 的 Echo 只能全選或不選。</td></tr>
-<tr><td>Net IO 未測的功能</td><td>實機用過的輸入功能是代碼 1、2、5、6（Speed 模式）與 25、26、27（01-11 = 5 的 Homing 開關訊號）。其他代碼（7～21）未測：Net IO 視窗照樣列出，勾選後的動作未知。25、26、27 在 01-11 不是 5 時有沒有作用也未測。</td></tr>
+<tr><td>Net IO 未測的功能</td><td>實機用過的輸入功能：Speed 模式的 1、2、5、6、7（煞車）、8（ALM-RST，取消輸入時清掉警報 15）、13（煞車）、17（停止）、21（產生警報 15）；01-11 = 5 的 25、26、27（Homing 開關訊號，在 PV 只擋往該方向的運轉）。14（SERVO-ON）轉動中送出沒有變化，作用未知；10、11（D0、D1）未測。改了 09-01～09-15 要按 Configure 才生效。25、26、27 在 01-11 不是 5 時有沒有作用未測。</td></tr>
 <tr><td>存取等級</td><td>只有等級 0 與 3（同 A_HMI），控制功能不分等級。按 Ok 時等級也會寫入驅動器（見「存取等級寫入驅動器」）。</td></tr>
 <tr><td>分頁拖出</td><td>監視、診斷只能從選單另開視窗，分頁不能用滑鼠拖出。</td></tr>
 <tr><td>轉接器錯誤自動復原</td><td>程式不能自己重新啟動 CAN 介面（Linux 需要管理員權限）。介面進入 BUS-OFF 時，狀態列會顯示要執行的指令（<code>sudo ip link set can0 down</code> 再 <code>up</code>），或重新插拔轉接器。Windows 的 gs_usb 讀不到介面狀態，連不回來時請重新插拔轉接器再連線。</td></tr>
@@ -616,10 +616,10 @@ DELAY 500</pre>
 <tr><td>多顆同時 MIT</td><td>多顆馬達同時 MIT 未驗證。兩顆同時運轉時的緊急停止測過三種組合：兩顆都是 Multi-Drive、Multi-Drive 加 Net IO、Multi-Drive 加 MIT（PJI106，空載）。</td></tr>
 <tr><td>參數複製</td><td>實機只驗證過 PJI106 → PJI106（同韌體，一顆目標）。01-23、01-24（位置校正值）與名稱含 Offset 的參數是每顆各自的值，預設不複製。不同型號或韌體之間的複製未驗證。</td></tr>
 <tr><td>Multi-Drive 三顆以上</td><td>Multi-Drive／Lite 視窗只驗證到兩顆；Lite 沒有回傳時每列相隔 0.3 秒送出。</td></tr>
-<tr><td>Net IO</td><td>已在實機測過（PJI106、CAN、Speed 模式）：FWD、反轉、FREE、全部取消；FD 停不住 Net IO 的運轉，緊急停止與中斷連線會把輸入設為 OFF 來停。未測：SERVO-ON、HOME、Duty／Position 模式、反向邏輯（09-16）、UART 連線上的緊急停止。</td></tr>
+<tr><td>Net IO</td><td>已在實機測過（PJI106、CAN、Speed 模式）：FWD、反轉、FREE、全部取消；FD 停不住 Net IO 的運轉，緊急停止與中斷連線會把輸入設為 OFF 來停。未測：SERVO-ON 的作用、D0／D1、Duty／Position 模式、反向邏輯（09-16）、UART 連線上的緊急停止。</td></tr>
 <tr><td>Windows</td><td>Setup.exe 的 WinUSB 驅動在實際電腦上自動綁定未驗證；Windows 100%／125%／150% 縮放的版面未檢查。</td></tr>
 <tr><td>Linux .deb</td><td>在 Ubuntu 22.04／24.04 接實際轉接器未驗證。</td></tr>
-<tr><td>Alarm Reset</td><td>實機測試時沒有 alarm，能否清除 alarm 未驗證。</td></tr>
+<tr><td>Alarm Reset</td><td>Net IO 的 ALM-RST 在實機清掉過 EXT-ERROR 產生的警報 15（PJI106，Speed 模式）。工具列 R（Alarm Reset）清不掉 CAN 通訊逾時的警報 21，要用 CiA 402 的 Fault reset；R 對其他警報的效果未驗證。</td></tr>
 <tr><td>回饋力矩</td><td>回饋力矩有約 ±0.5 Nm 的量測偏移，原因尚未確認。</td></tr>
 </table>
 

@@ -68,14 +68,6 @@ _FONTS = {  # first installed family wins
         "WenQuanYi Micro Hei",
         "Droid Sans Fallback",
     ],
-    "zh_CN": [
-        "Microsoft YaHei UI",
-        "Microsoft YaHei",
-        "Noto Sans CJK SC",
-        "PingFang SC",
-        "WenQuanYi Micro Hei",
-        "Droid Sans Fallback",
-    ],
     "en": [],  # CJK family: parameter texts stay Chinese and per-glyph fallback in a Latin font is slow
 }
 _MONO = [
@@ -196,13 +188,57 @@ def center(win, master):
     win.geometry(f"+{max(0, x)}+{max(0, y)}")
 
 
+def _fit_text_columns(tree: ttk.Treeview, keys: list[str], titles: dict[str, str]) -> None:
+    """Keep the text columns as wide as their longest text; the last one also takes the room left in the
+    window. ttk cuts a stretch column to the window, so the horizontal scrollbar never reached the end of a
+    long description (user 2026-11-17)."""
+    font = tkfont.nametofont("TkDefaultFont")
+    order = list(tree["columns"])
+    need: dict[str, int] = {}
+    pending = []
+
+    def fit(_event=None):
+        pending.clear()
+        if not tree.winfo_exists():
+            return
+        if not need:
+            rows = [tree.item(i, "values") for i in tree.get_children()]
+            for k in keys:
+                j = order.index(k)
+                texts = [titles[k], *(str(r[j]) for r in rows if j < len(r))]
+                need[k] = max(font.measure(t) for t in texts) + 24
+        room = tree.winfo_width() - sum(tree.column(c, "width") for c in order if c not in keys)
+        for k in keys[:-1]:
+            tree.column(k, width=need[k])
+            room -= need[k]
+        tree.column(keys[-1], width=max(need[keys[-1]], room))
+
+    def watch(name):
+        method = getattr(tree, name)
+
+        def call(*args, **kwargs):
+            result = method(*args, **kwargs)
+            if name in ("insert", "delete") or kwargs.get("values") is not None or len(args) > 2:
+                need.clear()  # measured again once, after the caller has filled its rows
+                if not pending:
+                    pending.append(tree.after_idle(fit))
+            return result
+
+        setattr(tree, name, call)
+
+    for name in ("insert", "delete", "item", "set"):
+        watch(name)
+    tree.bind("<Configure>", fit, add="+")
+
+
 def table(parent, columns: list[tuple[str, str, int, bool]], height: int = 20) -> ttk.Treeview:
-    """Treeview with vertical and horizontal scrollbars. columns: (key, title, width, stretch)."""
+    """Treeview with vertical and horizontal scrollbars. columns: (key, title, width, text): a text column is
+    sized to its longest text (_fit_text_columns), the others keep width."""
     frame = ttk.Frame(parent)
     tree = ttk.Treeview(frame, columns=[c[0] for c in columns], show="headings", height=height)
-    for key, title, width, stretch in columns:
+    for key, title, width, _text in columns:
         tree.heading(key, text=title, anchor="w")
-        tree.column(key, width=width, minwidth=40, anchor="w", stretch=stretch)
+        tree.column(key, width=width, minwidth=40, anchor="w", stretch=False)
     ys = ttk.Scrollbar(frame, orient="vertical", command=tree.yview)
     xs = ttk.Scrollbar(frame, orient="horizontal", command=tree.xview)
     tree.configure(yscrollcommand=ys.set, xscrollcommand=xs.set)
@@ -216,6 +252,9 @@ def table(parent, columns: list[tuple[str, str, int, bool]], height: int = 20) -
     tree.tag_configure("diff", background=DIFF_BG)
     tree.tag_configure("link", foreground=ACCENT)
     tree.frame = frame
+    text = [c[0] for c in columns if c[3]]
+    if text:
+        _fit_text_columns(tree, text, {c[0]: c[1] for c in columns})
     return tree
 
 

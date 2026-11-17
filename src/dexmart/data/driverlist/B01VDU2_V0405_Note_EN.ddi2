@@ -81,7 +81,7 @@ Reg,Index,Item,Description,,,,,,,,,
 480Fh,Data16,-,Reserved,,,,,,,,,
 DataEnd,,,,,,,,,,,,
 DataType,Diagnosis,,,,,,,,,,,
-Index,Item,Group,DataType,Address,Description,Source,Special Function,引數1,引數2,引數3,引數4,引數5
+Index,Item,Group,DataType,Address,Description,Source,Special Function,Arg1,Arg2,Arg3,Arg4,Arg5
 Diag01,Motor Statte,Motor State,MeansByFunction,0000h,Indicate motor operation status,NA,"0 = Stop, 1 = Starting, 2 = Running, 3 = Breaking, 4 = Freeing, 5 = Fault, 6 = Servo Off, 7 = Moving, 8 = SPK",,,,,
 Diag02,Alarm Status,Motor State,MeansByFunction,0003h,Error Code,NA,"1=OCP, 2=OverLoad, 3=Hall Fault, 4=OVP, 5=UVP, 6=Mos OT, 7=Start Failed, 8=EEP, 9=RGN OT, 10=Motor OT, 12=OverSpeed, 13=Encoder Error, 14=PWR ON RUN, 15=EXT Error, 20=Hall Seq, 21=CMD, 22=EEP, Other=Reserved",,,,,
 Diag03,Input Voltage,Monitor Data,Unsigned,0009h,Unit: 0.01V,B+ V,,,,,,

@@ -1,5 +1,6 @@
 """HMI logic without hardware: status mapping, the python-can transport, and a window smoke test on mock."""
 
+import re
 import threading
 import time
 from types import SimpleNamespace
@@ -297,7 +298,7 @@ def test_every_interface_string_has_simplified_and_english():
         missing += [text for text in (mode[2], mode[4], mode[5]) if text not in TABLE]
     missing += [label for _key, label, *_ in MitPage.FIELDS if label not in TABLE and not label.isascii()]
     assert missing == []
-    assert all(len(row) == 2 and all(row) for row in TABLE.values())
+    assert all(isinstance(row, str) and row for row in TABLE.values())
 
 
 def test_language_switch_rebuilds_and_keeps_the_connection(app):
@@ -310,9 +311,12 @@ def test_language_switch_rebuilds_and_keeps_the_connection(app):
     app._note_until = 0.0  # a note from the rebuild holds for NOTE_HOLD; the next good poll then replaces it
     _until(app, lambda: app.status_label.cget("text") == "Connected")
     assert app.pages["params"].tree.exists("01-11")
-    app.set_language("zh_CN")
+    row = " ".join(str(v) for v in app.pages["params"].tree.item("02-01", "values"))
+    assert "Upper Limit" in row and row.isascii()  # parameter texts follow the language
+    app.set_language("zh_CN")  # dropped 2026-11-17: an old settings.json value falls back to Chinese
     _pump(app, 1.0)
-    assert app.notebook.tab(1, "text") == "监视数据"
+    assert app.notebook.tab(1, "text") == "監視資料"
+    assert "調速上限" in " ".join(str(v) for v in app.pages["params"].tree.item("02-01", "values"))
     app.set_language("zh_TW")
 
 
@@ -575,6 +579,7 @@ def test_net_io_names_each_x_function_and_marks_motion(multi):
     assert "FWD" in page.functions[0].get() and "SERVO-ON" in page.functions[2].get()
     assert "ALM-RST" in page.functions[3].get() and not page.functions[0].get()[0].isdigit()
     assert page.motion_bits == {0, 2} and not hasattr(page, "y_vars")
+    assert [page._rows[b][2].cget("text") for b in page.visible_bits] == ["X0", "X2", "X3"]  # user 2026-11-17
     assert "12" in page.note.cget("text")  # the 12 unassigned inputs are named, not listed
 
 
@@ -999,7 +1004,7 @@ def test_cia402_homing_sets_speeds_from_vmax_and_starts_the_method(cia):
 
 def test_cia402_homing_checks_the_method_against_the_drive_and_says_what_it_does(cia):
     """Bench 2026-11-16 (PJI106): 60E3h lists 1-14, 17-30, 33, 34, 37; 33 turns negative and 34 positive to the
-    Z pulse. A method outside the list is not sent; 1-30 need a switch and are untested."""
+    Z pulse. A method outside the list is not sent; 4-30 need a switch and are untested (1-3: bench 2026-11-17)."""
     app = cia.app
     drive = _ready(cia)
     page = _page(app)
@@ -1015,12 +1020,103 @@ def test_cia402_homing_checks_the_method_against_the_drive_and_says_what_it_does
     _set(page.inputs["hm"], "17")
     page.do_homing()
     assert "開關" in cia.asked[-1] and "一直轉" in cia.asked[-1] and len(drive.controlwords) == words
+    assert "尚未在實機測過" in cia.asked[-1]
+    for method, switch in (
+        ("1", "負限位"),
+        ("2", "正限位"),
+        ("3", "原點開關"),
+    ):  # bench 2026-11-17, Net IO as switch
+        _set(page.inputs["hm"], method)
+        page.do_homing()
+        assert switch in cia.asked[-1] and "尚未在實機測過" not in cia.asked[-1]
+    assert "已經 ON" in cia.asked[-1] and "往負方向" in cia.asked[-1]  # method 3, v8 17.6.5.3 case 2
+    assert len(drive.controlwords) == words
     cia.answer = True
     _set(page.inputs["hm"], "34")
     page.do_homing()
     _until(app, lambda: drive.od[(0x6098, 0)] == 34 and not page._busy)
     assert "Z 相" in cia.asked[-1] and "34 往正方向" in cia.asked[-1]
     assert "250 inc/s" in cia.asked[-1] and "80 秒" in cia.asked[-1]  # vmax 1000: one motor turn at 250 inc/s
+
+
+def test_cia402_homing_guard_sends_quick_stop_on_timeout_or_travel(cia):
+    """Bench 2026-11-17: a method 1 run went 191800 inc before its (Net IO) switch came; the window had no guard."""
+    app = cia.app
+    drive = _ready(cia)
+    page = _page(app)
+    _enable_mode(cia, "hm")
+    m = app.motor
+    words = len(drive.controlwords)
+    _set(page.inputs["hm"], "1")
+    _set(page.hm_travel_inc, "0")
+    page.do_homing()
+    assert "行程上限" in cia.warnings[-1] and len(drive.controlwords) == words  # refused, never clipped
+    _set(page.hm_travel_inc, "5000")
+    _set(page.hm_timeout_s, "30")
+    seen, real = [], page._homing_guard
+    page._homing_guard = lambda *a: (seen.append(page._hm_run), real(*a))
+    page.do_homing()
+    # the job sets the watch, the poll hands its readings to the guard, the mock's "attained" ends it
+    _until(app, lambda: any(run is not None and run[0] is m and run[3:] == (30, 5000) for run in seen))
+    _until(app, lambda: page._hm_run is None and not page._busy)
+    page._homing_guard = real
+    assert drive.od[(0x6098, 0)] == 1 and "30 秒" in cia.asked[-1] and "5000 inc" in cia.asked[-1]
+    warned = len(cia.warnings)
+    page._hm_run = (m, time.monotonic(), 0, 30, 5000)
+    now = time.monotonic() + 1
+    page._homing_guard(m, 0x0337, 4000, now)  # searching, inside both limits
+    page._homing_guard(
+        m, 0x1337, 9000, now
+    )  # home seen: 6064h counts from the new zero, travel is not compared
+    assert page._hm_run is not None and len(cia.warnings) == warned
+    words = len(drive.controlwords)
+    page._homing_guard(m, 0x0337, -5001, now)
+    app.update()  # the box opens from after(), outside the poll callback
+    assert page._hm_run is None and "5000 inc" in cia.warnings[-1]
+    _until(app, lambda: drive.controlwords[words:] == [0x02])  # quick stop
+    page._hm_run = (m, time.monotonic() - 31, 0, 30, 5000)
+    page._homing_guard(m, 0x0337, 0, now)
+    app.update()
+    assert page._hm_run is None and "30 秒" in cia.warnings[-1]
+    page._hm_run = (m, time.monotonic(), 0, 30, 5000)
+    page._homing_guard(
+        m, 0x1737, 0, time.monotonic() - 5
+    )  # read before the start (the last run's "attained")
+    assert page._hm_run is not None
+    page._homing_guard(m, 0x1737, 0, now)  # attained: the watch ends without a stop
+    assert page._hm_run is None and len(cia.warnings) == warned + 2
+    page._hm_run = (m, time.monotonic() - 31, 0, 30, 5000)
+    page.do_halt()  # any stop of the window ends the watch
+    assert page._hm_run is None
+
+
+def test_cia402_second_homing_in_one_enable_is_refused(cia):
+    """Bench 2026-11-17: bit 12 stays set after a homing, so a second run in the same Enable had no travel
+    check (method 1 went 307000 inc). The start is refused until Disable voltage + Enable."""
+    app = cia.app
+    drive = _ready(cia)
+    page = _page(app)
+    _enable_mode(cia, "hm")
+    _set(page.inputs["hm"], "34")
+    page.do_homing()
+    _until(
+        app, lambda: drive.od[(0x6041, 0)] & 0x1000 and page._hm_run is None and not page._busy
+    )  # attained
+    words = len(drive.controlwords)
+    _set(page.inputs["hm"], "1")
+    page.do_homing()
+    _until(app, lambda: cia.errors and not page._busy)
+    assert "Disable voltage" in cia.errors[-1] and len(drive.controlwords) == words and page._hm_run is None
+    _set(page.inputs["hm"], "37")  # does not move: allowed
+    page.do_homing()
+    _until(app, lambda: len(drive.controlwords) > words and not page._busy)
+    page.do_disable_voltage()
+    _until(app, lambda: not app.motor.cia402().enabled)
+    cia.errors.clear()
+    _enable_mode(cia, "hm")
+    _set(page.inputs["hm"], "1")
+    page.do_homing()
+    _until(app, lambda: drive.od[(0x6098, 0)] == 1 and not page._busy)
 
 
 def test_cia402_csp_ramps_inside_the_window_with_sync(cia, monkeypatch):
@@ -1634,30 +1730,30 @@ def test_export_diagnostics_bundle(app, tmp_path, monkeypatch):
     assert "Dexmart HMI" in info and "OMS2MD1V100b" in info and "node=6" in info
 
 
-def test_auto_connect_scans_and_connects_without_a_dialog(app):
-    app.settings["nodes"] = "40"  # saved node does not answer: the scan fills in what does (mock: every node)
-    app.auto_connect()
-    _until(app, lambda: app.motor is not None, 15.0)
-    assert app.settings["nodes"] == ",".join(map(str, range(1, 33)))
-    assert "OMS2MD1V100b" in app.conn_text.cget("text")
+def test_text_columns_are_as_wide_as_their_longest_text(app):
+    """User 2026-11-17: the horizontal scrollbar had nothing to scroll; long descriptions were cut (the
+    diagnosis page first, then the monitor page in a small window)."""
+    from tkinter import font as tkfont
+
+    _connect(app)
+    font = tkfont.nametofont("TkDefaultFont")
+    for name in ("diag", "monitor", "params"):
+        tree = app.pages[name].tree
+        app.notebook.select(app.pages[name])
+        _until(app, lambda tree=tree: len(tree.get_children()) > 5)
+        _pump(app, 0.3)  # the idle fit after the rows
+        cols = list(tree["columns"])
+        for col in (c for c in cols if c in ("name", "source", "desc")):
+            j = cols.index(col)
+            longest = max(font.measure(str(tree.item(i, "values")[j])) for i in tree.get_children())
+            assert tree.column(col, "width") >= longest and not tree.column(col, "stretch"), (name, col)
+    assert max(font.measure(r.description or "") for r in app.pages["diag"].rows.values()) > 420
 
 
-def test_auto_connect_reason_names_the_down_interface_or_the_checklist():
-    from dexmart_hmi import detect
-    from dexmart_hmi.app import _no_node_reason
-
-    s = {"backend": "socketcan", "channel": "can0", "bitrate": 1_000_000}
-    down = _no_node_reason(s, [(detect.Channel("can0", "can0  (DOWN)", False), None)])
-    assert "sudo ip link set can0 type can bitrate 1000000" in down
-    assert "README" in _no_node_reason(s, [(detect.Channel("can0", "can0  (UP)", True), [])])
-
-
-def test_auto_connect_is_dropped_after_an_emergency_stop(app):
-    app.auto_connect()
-    app.emergency_stop()  # pressed while the scan runs: no connect afterwards
-    _until(app, lambda: not app._connecting, 15.0)
-    _pump(app, 0.5)
-    assert app.controller is None and app.settings["nodes"] == "6"
+def test_start_up_does_not_connect(app):
+    """User 2026-11-17: no automatic connect; the operator presses ✔."""
+    _pump(app, 1.0)
+    assert app.controller is None and not app._connecting and not hasattr(app, "auto_connect")
 
 
 def test_connect_dialog_offers_only_this_os_interfaces(monkeypatch):
@@ -2194,6 +2290,70 @@ def test_minimaster_parses_cansend_and_sends_only_safe_frames(app):
     assert plan(c, parse_cansend("206#0500000000"))[0] and plan(c, parse_cansend("206#6900000000"))[0]
     with pytest.raises(ValueError):
         plan(c, parse_cansend("206#0600000000"))  # SVON
+
+
+def test_minimaster_runs_a_command_list_and_refuses_one_with_an_unsafe_frame(app, monkeypatch, tmp_path):
+    """A_HMI's .CL file (CMD / DELAY). A_HMI sends any frame; here the whole file passes the send rules first."""
+    from dexmart_hmi.minimaster import parse_command_list
+
+    assert parse_command_list("CMD 11 03 00 0F 00 01\n\nDELAY 20\n") == [
+        (1, "CMD", "11 03 00 0F 00 01"),
+        (3, "DELAY", 20),
+    ]
+    for bad in ("DELAY 20", "CMD 606#40\nDELAY 0", "CMD 606#40\nWAIT 5", "CMD", "CMD 606#40\nDELAY 1 2"):
+        with pytest.raises(ValueError):
+            parse_command_list(bad)
+    rec = _recorder(app, monkeypatch)
+    _connect(app)
+    window, drive = app.minimaster, _drive(app)
+    words = len(drive.controlwords)
+    bad = tmp_path / "bad.CL"
+    bad.write_text("CMD 606#4001100000000000\nDELAY 5\nCMD 606#2B40600006000000\n")  # line 3: 6040h download
+    reads = []
+    real = window.send_frame
+    monkeypatch.setattr(
+        window, "send_frame", lambda text=None, then=None: (reads.append(text), real(text, then))
+    )
+    window.run_script(bad)
+    assert "3" in rec.errors.pop() and not reads and window._script is None  # not even the read of line 1
+    good = tmp_path / "good.CL"
+    good.write_text("CMD 606#4001100000000000\nDELAY 5\nCMD 606#4041600000000000\n")
+    window.run_script(good)
+    assert window.run_button.instate(["disabled"]) and window.stop_button.instate(["!disabled"])
+    _until(app, lambda: window._script is None)
+    assert reads == ["606#4001100000000000", "606#4041600000000000"] and not rec.errors
+    window.cycle.set(True)  # again from the top until stopped
+    window.run_script(good)
+    _until(app, lambda: len(reads) >= 6)
+    window.stop_script()
+    count = len(reads)
+    for _ in range(20):
+        app.update()
+        time.sleep(0.005)
+    assert len(reads) <= count + 1 and window._script is None and window.run_button.instate(["!disabled"])
+    window.cycle.set(False)
+    timeout = tmp_path / "timeout.CL"
+    timeout.write_text("CMD 607#4001100000000000\nCMD 606#4001100000000000\n")  # node 7 is not on the bus
+    window.run_script(timeout)
+    _until(app, lambda: window._script is None, 15.0)
+    assert "第 1 行" in rec.errors.pop() and reads[-1].startswith("607#") and len(drive.controlwords) == words
+    stops = tmp_path / "stops.CL"
+    stops.write_text("CMD 006#FFFFFFFFFFFFFFFD\nDELAY 1\nCMD 606#4001100000000000\n")  # FD, then a read
+    window.run_script(stops)
+    _until(app, lambda: window._script is None)
+    assert reads[-2:] == ["006#FFFFFFFFFFFFFFFD", "606#4001100000000000"] and not rec.errors
+
+    def dead():
+        raise OSError("No buffer space available")
+
+    monkeypatch.setattr(app.motor, "disable", dead)  # a stop that cannot go out ends the list, with one box
+    window.run_script(stops)
+    _until(app, lambda: window._script is None)
+    assert (
+        "第 1 行" in rec.errors[-1]
+        and reads[-1].startswith("006#")
+        and window.run_button.instate(["!disabled"])
+    )
 
 
 def test_minimaster_window_captures_both_directions_and_stops_listening_when_closed(
@@ -3493,13 +3653,6 @@ def test_uart_minimaster_stop_does_not_wait_for_the_worker(app):
         release.set()
 
 
-def test_uart_auto_connect_takes_the_port_not_a_can_channel(app):
-    app.settings.update(backend="mock-uart", channel="can0", nodes="6")
-    app.auto_connect()
-    _until(app, lambda: app.controller is not None)
-    assert app.settings["channel"] == "mock" and not app.controller.can_frames
-
-
 # ---- review 2026-11-13 (whole project)
 def _quiet(monkeypatch, window):
     for name in ("showerror", "showwarning", "showinfo"):
@@ -3647,3 +3800,35 @@ def test_log_window_shows_the_newest_log(app, tmp_path, monkeypatch):
     empty = LogWindow(app, tmp_path / "none")
     assert empty.text.get("1.0", "end").strip() == "沒有日誌"
     empty.destroy()
+
+
+def test_access_level_keeps_the_parameter_texts_in_english(app):
+    """User 2026-11-17: after level 3 in 進階設定 the parameter names were Chinese again."""
+    _connect(app)
+    app.set_language("en")
+    _pump(app, 2.0)
+    tree = app.pages["params"].tree
+    names = lambda: [str(tree.item(i, "values")[2]) for i in tree.get_children() if not i.startswith("g")]  # noqa: E731
+    assert all(n.isascii() for n in names())
+    app.set_access_level(3)
+    app.send_access_level()
+    _pump(app, 3.0)
+    tree = app.pages["params"].tree
+    bad = [n for n in names() if not n.isascii()]
+    assert not bad, bad[:5]
+
+
+def test_offline_view_shows_the_file_of_the_last_connected_drive(app):
+    """User 2026-11-17: without a connect at start-up the offline view showed the first file of the list (another
+    drive family, Chinese only) instead of the drive's own."""
+    page = app.pages["params"]
+    assert not page.offline_box.get().startswith("OMS2MD1 V0100")
+    _connect(app)
+    app.disconnect()
+    _until(app, lambda: app.controller is None)
+    assert page.offline_box.get().startswith("OMS2MD1 V0100") and page.offline_catalog["02-01"].name
+    app.set_language("en")  # the saved label ends in （內建）; the English list says (bundled)
+    _until(app, lambda: app.pages["params"] is not page)  # the rebuild runs after the menu callback
+    page = app.pages["params"]
+    assert page.offline_box.get().startswith("OMS2MD1 V0100")
+    assert not re.search("[\u4e00-\u9fff]", page.offline_catalog["02-01"].name)

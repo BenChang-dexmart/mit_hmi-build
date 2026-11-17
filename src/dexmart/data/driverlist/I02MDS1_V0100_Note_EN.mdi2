@@ -1,0 +1,161 @@
+Profile,MDI2,,,,,,,,,,,,
+Code,85,,,,,,,,,,,,
+Model,I02,,,,,,,,,,,,
+FW,MDS1,,,,,,,,,,,,
+Version,100,,,,,,,,,,,,
+Language,English,,,,,,,,,,,,
+Document,NC,,,,,,,,,,,,
+ID,Value,Def,Max,Min,Ram,Addrees,Lv,Type,Parameter,HMI Description,Apply,Version,Document Page
+,value,def,max,min,Ram,,,,1,Motor,,,
+01-01:,1,1,1,0,1,0100h,0,Motor,Hall Sequence,"0 = B, 1 = A",C,100,0
+01-02:,8,8,10,2,8,0101h,0,Motor,Motor Poles,"2, 4, 8, 10...",C,100,0
+01-03:,4188,4188,65535,0,4188,0102h,0,Motor,No Load Full Speed (Reserved),Unit: r/min,C,100,0
+01-04:,0,0,1,0,0,0103h,0,Motor,CW View,"0 = from shaft, 1 = from Bottom",C,100,0
+01-05:,0,0,0,0,0,0104h,1,-,-,Reserved,-,100,0
+01-06:,1,1,2,0,1,0105h,0,Motor,Overtemperature Sensor Type,"0 = Normal Open, 1 = Normal Closed, 2 = Disabled",C,100,0
+01-07:,0,0,0,0,0,0106h,0,-,-,Reserved,-,100,0
+01-08:,0,0,0,0,0,0107h,0,-,-,Reserved,-,100,0
+01-09:,2,2,2,0,0,0108h,0,Common,Control Mode,"0 = Speed, 1 = Duty, 2 = Position",,100,0
+01-10:,1,1,1,0,1,0109h,0,Common,Proportional / Switch Type Setting,"0 = Proportional Type, 1 = Switch Type",C,100,0
+01-11:,0,0,0,0,0,010Ah,-,-,-,Reserved,-,100,0
+01-12:,0,0,0,0,0,010Bh,-,-,-,Reserved,-,100,0
+01-13:,0,0,1,0,0,010Ch,0,Common,Analog Command Signal Setting,"0 = Voltage Input ( 2 ~ 10V ), 1 = Current Input ( 4 ~ 20mA )",C,100,0
+01-14:,0,0,0,0,0,010Dh,-,-,-,Reserved,-,100,0
+01-15:,0,0,0,0,0,0,-,-,-,Reserved,-,100,0
+01-16:,0,0,0,0,0,010Fh,-,-,-,Reserved,-,100,0
+,value,def,max,min,Ram,,,,2,General,,,
+02-01:,200,200,1000,0,200,0200h,0,Operation Data,V CMD Input 0,Unit: 0.01V,-,100,0
+02-02:,0,0,1000,0,0,0201h,0,Operation Data,V CMD Position 0,Unit: Pos,-,100,0
+02-03:,1000,1000,1000,0,1000,0202h,0,Operation Data,V CMD Input 1,Unit: 0.01V,-,100,36
+02-04:,900,900,1000,0,900,0203h,0,Operation Data,V CMD Position 1,Unit: Pos,-,100,0
+02-05:,400,400,2000,0,400,0204h,0,Operation Data,I CMD Input 0,Unit: 0.01mA,-,100,0
+02-06:,0,0,1000,0,0,0205h,0,Operation Data,I CMD Position 0,Unit: Pos,-,100,0
+02-07:,2000,2000,2000,0,2000,0206h,0,Operation Data,I CMD Input 1,Unit: 0.01mA,-,100,0
+02-08:,900,900,1000,0,900,0207h,0,Operation Data,I CMD Position 1,Unit: Pos,-,100,0
+02-09:,0,0,0,0,0,0208h,0,-,-,Reserved,-,100,0
+02-10:,0,0,0,0,0,0209h,0,-,-,Reserved,-,100,0
+02-11:,0,0,0,0,0,020Ah,0,-,-,Reserved,-,100,0
+02-12:,0,0,0,0,0,020Bh,0,-,-,Reserved,-,100,0
+02-13:,0,0,0,0,0,020Ch,0,-,-,Reserved,-,100,0
+02-14:,0,0,0,0,0,020Dh,0,-,-,Reserved,-,100,0
+02-15:,0,0,0,0,0,020Eh,0,-,-,Reserved,-,100,0
+02-16:,0,0,0,0,0,020Fh,0,-,-,Reserved,-,100,0
+,value,def,max,min,Ram,,,,3,Speed,,,
+03-01:,900,900,10000,60,900,0300h,0,Operation Data,Digital Setting Speed No.0,Unit: r/min,A,100,0
+03-02:,0,0,0,0,0,0301h,0,-,-,Reserved,-,100,0
+03-03:,0,0,0,0,0,0302h,0,-,-,Reserved,-,100,0
+03-04:,0,0,0,0,0,0303h,0,-,-,Reserved,-,100,0
+03-05:,800,800,1000,0,800,0304h,0,Operation Data,Digital Setting Duty No.0,Unit: 0.1%,A,100,0
+03-06:,0,0,0,0,0,0305h,0,-,-,Reserved,-,100,0
+03-07:,0,0,0,0,0,0306h,0,-,-,Reserved,-,100,0
+03-08:,0,0,0,0,0,0307h,0,-,-,Reserved,-,100,0
+03-09:,0,0,65535,0,0,0308h,0,Operation Data,Switch Type Pos No.0,Unit: Pos,A,100,0
+03-10:,300,300,65535,0,300,0309h,0,Operation Data,Switch Type Pos No.1,Unit: Pos,A,100,0
+03-11:,600,600,65535,0,600,030Ah,0,Operation Data,Switch Type Pos No.2,Unit: Pos,A,100,0
+03-12:,900,900,65535,0,900,030Bh,0,Operation Data,Switch Type Pos No.3,Unit: Pos,A,100,0
+03-13:,0,0,65535,0,0,030Ch,0,Operation Data,Power-off Return Pos,Unit: Pos,A,100,0
+03-14:,0,0,65535,0,0,030Dh,0,Operation Data,Close Pos,Unit: Pos,-,100,0
+03-15:,900,900,65535,0,900,030Eh,0,Operation Data,Open Pos,Unit: Pos,-,100,0
+03-16:,0,0,65535,0,0,030Fh,0,-,-,-,-,100,0
+,value,def,max,min,Ram,,,,4,ACC_DEC,,,
+04-01:,10,10,150,1,10,0400h,0,Operation Data,Digital Setting ACC No.0,Unit: 0.1 sec,A,100,0
+04-02:,0,0,0,0,0,0401h,0,-,-,Reserved,-,100,0
+04-03:,0,0,0,0,0,0402h,0,-,-,Reserved,-,100,0
+04-04:,0,0,0,0,0,0403h,0,-,-,Reserved,-,100,0
+04-05:,10,10,150,1,10,0404h,0,Operation Data,Digital Setting DEC No.0,Unit: 0.1 sec,A,100,0
+04-06:,0,0,0,0,0,0405h,0,-,-,Reserved,-,100,0
+04-07:,0,0,0,0,0,0406h,0,-,-,Reserved,-,100,0
+04-08:,0,0,0,0,0,0407h,0,-,-,Reserved,-,100,0
+04-09:,10,10,1023,0,10,0408h,0,IO,VR Pos Calibration ADC 0,ADC value of Pos 0 ( Dynamic Data 16 ),A,100,0
+04-10:,0,0,1000,0,0,0409h,0,IO,VR Pos Calibration Pos 0,Pos 0 Position,A,100,0
+04-11:,505,505,1023,0,505,040Ah,0,IO,VR Pos Calibration ADC 1,ADC value of Pos 1 ( Dynamic Data 16 ),A,100,0
+04-12:,900,900,1000,0,900,040Bh,0,IO,VR Pos Calibration Pos 1,Pos 1 Position,A,100,0
+04-13:,0,0,0,0,0,040Ch,0,-,-,Reserved,-,100,0
+04-14:,0,0,0,0,0,040Dh,0,-,-,Reserved,-,100,0
+04-15:,0,0,0,0,0,040Eh,0,-,-,Reserved,-,100,0
+04-16:,0,0,0,0,0,040Fh,0,-,-,Reserved,-,100,0
+,value,def,max,min,Ram,,,,5,Protect,,,
+05-01:,0,0,0,0,0,0500h,0,-,-,Reserved,-,100,0
+05-02:,0,0,1,0,0,0501h,0,Protect,Hall Seq Alarm,"0 = Deactive, 1 = Active (only valid when 08-01=0)",A,100,0
+05-03:,4800,4800,10000,0,4800,0502h,0,Protect,Overspeed Alarm Speed,"0 = Disable protection, non-0 = Protection triggered when speed exceeds this setting (Unit: r/min)",A,100,0
+05-04:,100,100,65535,0,100,0503h,0,Protect,OVP UVP Alarm Delay,Stop output when OVP/UVP. Alarm occurs when OVP/UVP last duration is more than this setup.. Unit = 1ms,-,100,0
+05-05:,100,100,65535,0,100,0504h,0,Protect,Hall Alarm Delay,"Driver de-energized on Hall fault; Alarm shutdown when fault duration exceeds this setting, Unit = 1ms",-,100,0
+05-06:,1,1,1,0,1,0505h,0,Protect,Overcurrent Protection,"0 = Foldback(Pull Back), 1 = Alarm after x msec.",C,100,0
+05-07:,1,1,1,0,0,0506h,1,Protect,Over-power Protection,"0 = Foldback, 1 = Alarm",-,100,0
+05-08:,0,0,1023,0,0,0507h,0,Protect,Position VR Signal Minimum,"Minimum allowed Position VR ADC reading, the drive alarms when below this value. ( Unit: ADC )",C,100,0
+05-09:,0,0,65535,0,0,0508h,0,Protect,Position VR Error Detection Constant,The drive raises an alarm when the number of motor revolutions exceeds this value but the position VR ADC does not change. P.S. Setting 0 disables this function.,C,100,0
+05-10:,0,0,0,0,0,0509h,-,-,-,Reserved,-,100,0
+05-11:,0,0,0,0,0,050Ah,-,-,-,Reserved,-,100,0
+05-12:,0,0,0,0,0,050Bh,-,-,-,Reserved,-,100,0
+05-13:,0,0,0,0,0,050Ch,0,-,-,Reserved,-,100,0
+05-14:,0,0,0,0,0,050Dh,-,-,-,Reserved,-,100,0
+05-15:,1000,1000,65535,0,1000,050Eh,1,Protect,Over Power Protection Point,Unit = W,-,100,0
+05-16:,1000,1000,65535,0,150,050Fh,1,Protect,Overcurrent Protection Point,Unit = 0.01A,-,100,0
+,value,def,max,min,Ram,,,,6,I/O,,,
+06-01:,1,1,17,0,1,0600h,0,IO,Input X1 function,"0=NC, 1=FWD, 2=REV,  5 = DAC PWM Switch, 10 = M0, 11 = M1,  13 = Stop, 14 = Close, 15 = Open",C,100,0
+06-02:,2,2,17,0,2,0601h,0,IO,Input X2 function,"0=NC, 1=FWD, 2=REV,  5 = DAC PWM Switch, 10 = M0, 11 = M1,  13 = Stop, 14 = Close, 15 = Open",C,100,0
+06-03:,13,13,13,13,13,0602h,0,IO,Power Loss Function,"0=NC, 1=FWD, 2=REV,  5 = DAC PWM Switch, 10 = M0, 11 = M1,  13 = Stop, 14 = Close, 15 = Open",C,100,0
+06-04:,0,0,17,0,13,0603h,0,IO,Always ON Input 1,"0=NC, 1=FWD, 2=REV,  5 = DAC PWM Switch, 10 = M0, 11 = M1,  13 = Stop, 14 = Close, 15 = Open",C,100,0
+06-05:,0,0,17,0,8,0604h,0,IO,Always ON Input 2,"0=NC, 1=FWD, 2=REV,  5 = DAC PWM Switch, 10 = M0, 11 = M1,  13 = Stop, 14 = Close, 15 = Open",C,100,0
+06-06:,0,0,17,0,0,0605h,0,IO,Always ON Input 3,"0=NC, 1=FWD, 2=REV,  5 = DAC PWM Switch, 10 = M0, 11 = M1,  13 = Stop, 14 = Close, 15 = Open",C,100,0
+06-07:,0,0,17,0,0,0606h,0,IO,Always ON Input 4,"0=NC, 1=FWD, 2=REV,  5 = DAC PWM Switch, 10 = M0, 11 = M1,  13 = Stop, 14 = Close, 15 = Open",C,100,0
+06-08:,0,0,0,0,0,0607h,0,IO,-,Reserved,-,100,0
+06-09:,4,4,5,0,4,0608h,0,IO,Output Y1 function,"0 = NC, 4 = LED CW, 5 = LED CCW",C,100,0
+06-10:,5,5,5,0,5,0609h,0,IO,Y2 Function,"0 = NC, 4 = LED CW, 5 = LED CCW",C,100,0
+06-11:,0,0,0,0,0,060Ah,-,-,-,Reserved,-,100,0
+06-12:,0,0,0,0,0,060Bh,0,-,-,Reserved,-,100,0
+06-13:,0,0,0,0,0,060Ch,0,-,-,Reserved,-,100,0
+06-14:,0,0,0,0,0,060Dh,0,-,-,Reserved,-,100,0
+06-15:,0,0,0,0,0,060Eh,0,-,-,Reserved,-,100,0
+06-16:,65535,65535,65535,0,65535,060Fh,0,IO,I/O ON Logic,"Sets the level at which the input and output functions (06-01~11) act (ON). Convert the setting to base 2; each bit corresponds to one IO; Example: 255 = 0b 000 0000 1111 1111, bit0 is 06-01, bit1 is 06-02, and so on. 0: the ON level is open circuit, 1: the ON level is closed circuit",C,100,0
+,value,def,max,min,Ram,,,,7,Other,,,
+07-01:,0,0,1200,0,0,0700h,1,Advance,DAC PWM Duty,"When IO function DAC PWM Switch (5) = On, output Duty = this parameter, unit: Ticks",-,100,0
+07-02:,0,0,0,0,0,0701h,-,-,-,Reserved,-,100,0
+07-03:,0,0,0,0,0,0702h,-,-,-,Reserved,-,100,0
+07-04:,0,0,0,0,0,0703h,-,-,-,Reserved,-,100,0
+07-05:,0,0,0,0,0,0704h,-,-,-,#REF!,-,100,0
+07-06:,0,0,0,0,0,0705h,-,-,-,Reserved,-,100,0
+07-07:,0,0,0,0,0,0706h,-,-,-,Reserved,-,100,0
+07-08:,0,0,0,0,0,0707h,-,-,-,Reserved,-,100,0
+07-09:,0,0,65535,0,0,0708h,0,Operation Data,Voltage Output Pos 0,Unit: Pos,-,100,0
+07-10:,200,200,1000,0,200,0709h,0,Operation Data,Voltage Output Value 0,Unit: 0.01V,-,100,0
+07-11:,900,900,65535,0,900,070Ah,0,Operation Data,Voltage Output Pos 1,Unit: Pos,-,100,0
+07-12:,1000,1000,1000,0,1000,070Bh,0,Operation Data,Voltage Output Value 1,Unit: 0.01V,-,100,0
+07-13:,0,0,65535,0,0,070Ch,0,Operation Data,Current Output Pos 0,Unit: Pos,-,100,0
+07-14:,400,400,65535,0,400,070Dh,0,Operation Data,Current Output Value 0,Unit: 0.01mA,-,100,0
+07-15:,900,900,65535,0,900,070Eh,0,Operation Data,Current Output Pos 1,Unit: Pos,-,100,0
+07-16:,2000,2000,65535,0,2000,070Fh,0,Operation Data,Current Output Value 1,Unit: 0.01mA,-,100,0
+,value,def,max,min,Ram,,,,8,P8,,,
+08-01:,100,100,65535,0,100,0800h,0,Advance,Control Constant KP,Value: 1 ~ 65535,,100,0
+08-02:,100,100,65535,0,100,0801h,0,Advance,Speed Control P Gain,1 ~ 65535,,100,0
+08-03:,10,10,65535,0,10,0802h,0,Advance,Speed PID Control Constant I,Value: 1 ~ 65535,,100,0
+08-04:,10,10,65535,0,10,0803h,0,Advance,Tq Limit P Gain,1 ~ 65535,,100,0
+08-05:,10,10,65535,0,10,0804h,0,Advance,PID Max Step Change,Value: 1 ~ 65535,,100,0
+08-06:,0,0,0,0,0,0805h,-,-,-,Reserved,,100,0
+08-07:,0,0,0,0,0,0806h,-,-,-,Reserved,,100,0
+08-08:,0,0,0,0,0,0807h,-,-,-,Reserved,-,100,0
+08-09:,0,0,0,0,0,0808h,-,-,-,Reserved,,100,0
+08-10:,0,0,0,0,0,0809h,-,-,-,Reserved,,100,0
+08-11:,0,0,0,0,0,080Ah,-,-,-,Reserved,,100,0
+08-12:,3200,3200,3200,0,3200,080Bh,0,Advance,Overvoltage Protection,Unit: 0.01V,,100,0
+08-13:,3100,3100,3200,0,3100,080Ch,0,Advance,Overvoltage Protection Recovery,Unit: 0.01V,,100,0
+08-14:,1300,1300,3200,0,1300,080Dh,0,Advance,Undervoltage Protection,Unit: 0.01V,,100,0
+08-15:,1600,1600,3200,0,1600,080Eh,0,Advance,Undervoltage Protection Recovery,Unit: 0.01V,,100,0
+08-16:,0,0,0,0,0,080Fh,-,-,-,Reserved,,100,0
+,value,def,max,min,Ram,,,,9,P9,,,
+09-01:,1,1,15,0,1,0900h,0,NET-IO,Remote (NET) I/O X0 Function,"0=NC, 1=FWD, 2=REV,  5 = DAC PWM Switch, 10 = M0, 11 = M1,  13 = Stop, 14 = Close, 15 = Open",C,100,0
+09-02:,2,2,15,0,2,0901h,0,NET-IO,Remote (NET) I/O X1 Function,"0=NC, 1=FWD, 2=REV,  5 = DAC PWM Switch, 10 = M0, 11 = M1,  13 = Stop, 14 = Close, 15 = Open",C,100,0
+09-03:,13,13,15,0,13,0902h,0,NET-IO,Remote (NET) I/O X2 Function,"0=NC, 1=FWD, 2=REV,  5 = DAC PWM Switch, 10 = M0, 11 = M1,  13 = Stop, 14 = Close, 15 = Open",C,100,0
+09-04:,5,5,15,0,5,0903h,0,NET-IO,Remote (NET) I/O X3 Function,"0=NC, 1=FWD, 2=REV,  5 = DAC PWM Switch, 10 = M0, 11 = M1,  13 = Stop, 14 = Close, 15 = Open",C,100,0
+09-05:,10,10,15,0,10,0904h,0,NET-IO,Remote (NET) I/O X4 Function,"0=NC, 1=FWD, 2=REV,  5 = DAC PWM Switch, 10 = M0, 11 = M1,  13 = Stop, 14 = Close, 15 = Open",C,100,0
+09-06:,11,11,15,0,11,0905h,0,NET-IO,Remote (NET) I/O X5 Function,"0=NC, 1=FWD, 2=REV,  5 = DAC PWM Switch, 10 = M0, 11 = M1,  13 = Stop, 14 = Close, 15 = Open",C,100,0
+09-07:,14,14,15,0,14,0906h,0,NET-IO,Remote (NET) I/O X6 Function,"0=NC, 1=FWD, 2=REV,  5 = DAC PWM Switch, 10 = M0, 11 = M1,  13 = Stop, 14 = Close, 15 = Open",C,100,0
+09-08:,15,15,15,0,15,0907h,0,NET-IO,Remote (NET) I/O X7 Function,"0=NC, 1=FWD, 2=REV,  5 = DAC PWM Switch, 10 = M0, 11 = M1,  13 = Stop, 14 = Close, 15 = Open",C,100,0
+09-09:,0,0,1,0,0,0908h,0,Common,WatchData Selection,"Select DynamicData and WatchData page. 0 = Page0, 1 = Page1",C,100,0
+09-10:,1,1,1,0,1,0909h,1,Advance,Bluetooth Switch Setting,"0 = Bluetooth Off, 1 = Bluetooth On",-,100,0
+09-11:,1,1,31,0,0,090Ah,0,Common,RS485 ID,RS485 Slave ID ( 0 is the broadcast station ID; do not use it for RS485 communication ),D,100,0
+09-12:,0,0,0,0,0,090Bh,0,-,-,Reserved,-,100,0
+09-13:,0,0,0,0,0,090Ch,0,-,-,Reserved,-,100,0
+09-14:,0,0,0,0,0,090Dh,-,-,-,Reserved,-,100,0
+09-15:,0,0,0,0,0,090Eh,-,-,-,Reserved,-,100,0
+09-16:,0,0,0,0,0,090Fh,-,-,-,Reserved,-,100,0

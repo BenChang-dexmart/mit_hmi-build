@@ -1,0 +1,17 @@
+net io / homing probe, read only, can0 2026-11-17 13:44:49
+nodes answering: [6]
+
+== node 6
+  1008h: 01-OMS2C-N015RE | 100Ah: OMS2MD1V100b 2026070210T11
+  01-11 EEP = 1 | RAM = 1
+  06-01..14 EEP: [23, 24, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  06-01..14 RAM: [23, 24, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  09-01..15 EEP: [1, 2, 5, 8, 10, 11, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  09-01..15 RAM: [1, 2, 5, 8, 10, 11, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  09-16 logic EEP = 0 | RAM = 0
+  3014h Net IO X = 0000h | 301Eh Net IO Y = 4112h
+  60FDh digital inputs = 00000000h
+  6098h method: 37 | 6099h speeds: 400000 40000
+  609Ah accel: 400000 | 607Ch offset: 0
+  6041h statusword = 0000h | 6061h mode display: 0
+  1001h error register: 0

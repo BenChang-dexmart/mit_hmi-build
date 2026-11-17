@@ -1,0 +1,161 @@
+Profile,MDI2,,,,,,,,,,,,
+Code,85,,,,,,,,,,,,
+Model,H05,,,,,,,,,,,,
+FW,MDS1,,,,,,,,,,,,
+Version,302,,,,,,,,,,,,
+Language,English,,,,,,,,,,,,
+Document,,,,,,,,,,,,,
+ID,Value,Def,Max,Min,Ram,Addrees,Lv,Type,Parameter,HMI Description,Apply,Version,Document Page
+,value,def,max,min,Ram,,,,1,Motor,,,
+01-01:,0,0,0,0,0,0100h,-,-,-,Reserved,-,100,0
+01-02:,8,8,10,2,8,0101h,0,Motor,Motor Poles,"2, 4, 8, 10...",C,100,0
+01-03:,0,0,0,0,0,0102h,-,-,-,Reserved,-,100,0
+01-04:,0,0,0,0,0,0103h,-,-,-,Reserved,-,100,0
+01-05:,0,0,0,0,0,0104h,-,-,-,Reserved,-,100,0
+01-06:,1000,1000,1000,0,1000,0105h,0,Motor,Power Output Rating,Adjust rated output power according to matched motor (Unit: 0.1%),D,100,0
+01-07:,0,0,0,0,0,0106h,-,-,-,Reserved,-,100,0
+01-08:,0,0,0,0,0,0107h,-,-,-,Reserved,-,100,0
+01-09:,0,0,0,0,0,0108h,-,-,-,Reserved,-,100,0
+01-10:,0,0,65535,0,0,0109h,1,Protect,OVP UVP Alarm Delay,Stop output when OVP/UVP. Alarm occurs when OVP/UVP last duration is more than this setup.. Unit = 1ms,C,100,0
+01-11:,0,0,0,0,0,010Ah,-,-,-,Reserved,-,100,0
+01-12:,0,0,0,0,0,010Bh,-,-,-,Reserved,-,100,0
+01-13:,0,0,0,0,0,010Ch,-,-,-,Reserved,-,100,0
+01-14:,0,0,0,0,0,010Dh,-,-,-,Reserved,-,100,0
+01-15:,0,0,0,0,0,010Eh,-,-,-,Reserved,-,100,0
+01-16:,0,0,0,0,0,010Fh,1,Advance,LED Display,"0 = Normal LED Mechanism, 1 ~ 9 = Forced Display 1 ~ 9, Other = Reserved",A,100,0
+,value,def,max,min,Ram,,,,2,General,,,
+02-01:,0,0,0,0,0,0200h,-,-,-,Reserved,-,100,0
+02-02:,0,0,300,0,0,0201h,0,Operation,Starting Output,Unit: 0.1% Duty,C,100,0
+02-03:,0,0,1,0,0,0202h,0,Common,Command Source,"0 = EXT VR, 1 = Digital",C,100,36
+02-04:,55,55,100,50,55,0203h,0,Common,Blind Drive Duty Percentage Setting at 110VAC,"Because an ABS drive is used, it cannot be set below 50% (Unit: 1%)",D,100,0
+02-05:,53,53,100,50,53,0204h,0,Common,Blind Drive Duty Percentage Setting at 220VAC,"Because an ABS drive is used, it cannot be set below 50% (Unit: 0.1%)",D,100,0
+02-06:,28000,28000,28000,28000,28000,0205h,0,Common,BUSV Voltage Judgment Criterion,"If BUSV is greater than this voltage, the input power is judged to be 220V, otherwise it is regarded as 110V (Unit: 0.01V)",D,100,0
+02-07:,120,120,300,100,120,0206h,0,Common,Blind Drive Speed,Speed during blind drive (Unit: r/min),C,100,0
+02-08:,48,48,120,24,48,0207h,0,Common,Blind Drive Phase Count,Number of phases driven blind before the first acceleration starts (Unit: 1 phase ),C,100,0
+02-09:,10,10,100,1,10,0208h,0,Common,Acceleration at First Acceleration,Acceleration at the first acceleration after blind drive (Unit: 0.1 sec),C,100,0
+02-10:,0,0,0,0,0,0209h,-,-,-,Reserved,-,100,0
+02-11:,0,0,0,0,0,020Ah,-,-,-,Reserved,-,100,0
+02-12:,0,0,0,0,0,020Bh,-,-,-,Reserved,-,100,0
+02-13:,0,0,0,0,0,020Ch,-,-,-,Reserved,-,100,0
+02-14:,1,0,2,0,1,020Dh,0,Common,SERVO-ON Mode,"0 = Enters Servo On directly; 1 = A command is needed to enter ServoOn, and the external brake is controlled by Free ( Off = Lock, On = Unlock ); 2 = A command is needed to enter ServoOn, and the external brake is Unlock. ( The command is I/O function 14 or Multi-Control FC6,7 )",C,100,0
+02-15:,100,100,1000,0,100,020Eh,0,IO,VA-OUT Speed Range,VA-OUT is ON when the difference of motor speed and target speed is smaller than this range. (Unit: r/min),C,100,0
+02-16:,1000,1000,10000,200,1000,020Fh,0,IO,EN-OUT Speed,EN-OUT activates when motor speed exceeds this setting (Unit: r/min),C,100,0
+,value,def,max,min,Ram,,,,3,Speed,,,
+03-01:,7000,7000,10000,100,7000,0300h,0,A/P Input,Indexing Speed 1,Target speed when command < 1.5V,A,100,0
+03-02:,700,700,10000,1,700,0301h,0,A/P Input,Indexing Speed 2,Target speed when command ~=1.5V,A,100,0
+03-03:,0,0,0,0,0,0302h,0,A/P Input,Indexing Speed 3,Target speed when command ~=2.0V,A,100,0
+03-04:,0,0,0,0,0,0303h,0,A/P Input,Indexing Speed 4,Target speed when command ~=2.5V,A,100,0
+03-05:,0,0,0,0,0,0304h,0,A/P Input,Indexing Speed 5,Target speed when command ~=3.0V,A,100,0
+03-06:,0,0,0,0,0,0305h,0,A/P Input,Indexing Speed 6,Target speed when command ~=3.5V,A,100,0
+03-07:,1000,1000,1000,0,1000,0306h,0,A/P Input,Indexing Speed 7,Target speed when command ~=4.0V,A,100,0
+03-08:,150,0,1000,0,150,0307h,0,A/P Input,Indexing Speed 8,Target speed when command ~=4.5V,A,100,0
+03-09:,3000,3000,10000,60,3000,0308h,0,A/P Input,Indexing Speed 9,Target speed when command ~=5.0V,A,100,0
+03-10:,3000,3000,10000,60,3000,0309h,0,A/P Input,Indexing Speed 10,Target speed when command ~=5.5V,A,100,0
+03-11:,3000,3000,10000,60,3000,030Ah,0,A/P Input,Indexing Speed 11,Target speed when command ~=6.0V,A,100,0
+03-12:,3000,3000,10000,60,3000,030Bh,0,A/P Input,Indexing Speed 12,Target speed when command ~=6.5V,A,100,0
+03-13:,3000,3000,10000,60,3000,030Ch,0,A/P Input,Indexing Speed 13,Target speed when command ~=7.0V,A,100,0
+03-14:,3000,3000,10000,60,3000,030Dh,0,A/P Input,Indexing Speed 14,Target speed when command ~=7.5V,A,100,0
+03-15:,3000,3000,10000,60,3000,030Eh,0,A/P Input,Indexing Speed 15,Target speed when command ~=8.0V,A,100,0
+03-16:,3000,3000,10000,60,3000,030Fh,0,A/P Input,Indexing Speed 16,Target speed when command ~=8.5V,A,100,0
+,value,def,max,min,Ram,,,,4,ACC_DEC,,,
+04-01:,10,10,100,1,10,0400h,0,Operation Data,Indexing Speed 17,Target speed when command ~=9.0V,A,100,0
+04-02:,10,10,100,1,10,0401h,0,Operation Data,Indexing Speed 18,Target speed when command ~=9.5V,A,100,0
+04-03:,10,10,100,1,10,0402h,0,Operation Data,Indexing Speed 19,Target speed when command ~=10.0V,A,100,0
+04-04:,10,10,100,1,10,0403h,0,Operation Data,Digital Setting ACC No.0,Unit: 0.1 sec,A,100,0
+04-05:,10,10,100,1,10,0404h,0,Operation Data,Digital Setting ACC No.1,Unit: 0.1 sec,A,100,0
+04-06:,10,10,100,1,10,0405h,0,Operation Data,Digital Setting ACC No.2,Unit: 0.1 sec,A,100,0
+04-07:,10,10,100,1,10,0406h,0,Operation Data,Digital Setting ACC No.3,Unit: 0.1 sec,A,100,0
+04-08:,10,10,100,1,10,0407h,0,Operation Data,Digital Setting DEC No.0,Unit: 0.1 sec,A,100,0
+04-09:,10,10,100,1,10,0408h,0,Operation Data,Digital Setting DEC No.1,Unit: 0.1 sec,A,100,0
+04-10:,10,10,100,1,10,0409h,0,Operation Data,Digital Setting DEC No.2,Unit: 0.1 sec,A,100,0
+04-11:,10,10,100,1,10,040Ah,0,Operation Data,Digital Setting DEC No.3,Unit: 0.1 sec,A,100,0
+04-12:,10,10,100,1,10,040Bh,0,Operation Data,,,A,100,0
+04-13:,10,10,100,1,10,040Ch,0,Operation Data,,,A,100,0
+04-14:,10,10,100,1,10,040Dh,0,Operation Data,,,A,100,0
+04-15:,10,10,100,1,10,040Eh,0,Operation Data,,,A,100,0
+04-16:,10,10,100,1,10,040Fh,0,Operation Data,,,A,100,0
+,value,def,max,min,Ram,,,,5,Protect,,,
+05-01:,0,0,0,0,0,0500h,0,Motor,Motor OT Sensor Type,"0 = Normal Open, 1 = Normal Closed, 2 = Disabled",C,100,0
+05-02:,0,0,1,0,0,0501h,0,Protect,Power On Run Inhibit Alarm,Power on run inhibit alarm funciton. 0 = Disable. 1= Enable,C,100,0
+05-03:,0,0,0,0,0,0502h,-,-,-,Reserved,-,100,0
+05-04:,0,0,0,0,0,0503h,-,-,-,Reserved,-,100,0
+05-05:,10,0,1000,0,10,0504h,1,Protect,Fault Auto-reset Time,"<Low Byte>: 0 = Start/Stop must be Off to Reset, 1 = Auto Reset 0.1 seconds after an error occurs (errors that can be cleared automatically are set by 05-06), <High Byte>: Number of times errors can be cleared automatically",C,100,0
+05-06:,130,0,65535,0,130,0505h,1,Protect,Set Auto-resettable Faults,"A protection that is set is released automatically when the condition of ""05-05: Fault Auto Reset Time"" is met. If the setting value is 48 ( 0b 0000 0000 0011 0000 ), bit 4 and bit 5 are not 0, which means the faults with indicator 4 and 5 can be released automatically. When Bit0=0, Enable ON/OFF reset is possible. When Bit0=1, only a power-cycle reset is possible.",C,100,0
+05-07:,0,3000,65535,0,0,0506h,0,Operation,Stall Tq Limit Alarm,"0 = Cont. outputs, 1000 = Alarm in 1.0s after stall",C,100,0
+05-08:,0,300,1000,0,0,0507h,0,Operatoin,Tq Limit Overboost Time,Allowed time for output current to over limit value. Unit: 0.1 sec,C,100,0
+05-09:,1,600,1000,0,1,0508h,0,Operatoin,Tq Limit Recover Time,Output current have to be smaller than limit value over this time to be able to boost again. Unit: 0.1 sec,C,100,0
+05-10:,39500,39500,39500,39500,39500,0509h,1,Protect,Overvoltage Protection Point,Unit: 0.01V,C,100,0
+05-11:,39000,39000,39000,39000,39000,050Ah,1,Protect,Overvoltage Recovery Point,Unit: 0.01V,C,100,0
+05-12:,6000,6000,6000,6000,6000,050Bh,1,Protect,Undervoltage Protection Point,Unit: 0.01V,C,100,0
+05-13:,6500,6500,6500,6500,6500,050Ch,1,Protect,Undervoltage Recovery Point,Unit: 0.01V,C,100,0
+05-14:,6000,6000,6000,6000,6000,050Dh,1,Protect,LVP Protection Point,Unit: 0.01V,C,100,0
+05-15:,1,0,1,0,1,050Eh,0,Protect,Over Load Protect,"0 = Foldback, 1= Alarm",C,100,0
+05-16:,1,0,1,0,1,050Fh,0,Protect,Over Power Protect,"0 = Foldback, 1= Alarm",C,100,0
+,value,def,max,min,Ram,,,,6,I/O,,,
+06-01:,14,14,21,0,14,0600h,0,IO,Always ON Input 1,"0=NC, 1=S/S(SC)/FWD(CC), 2=CCW/CW(SC)/REV(CC), 5=FREE, 6=STOP-MODE, 7=EBRAKE/ALM-RST, 8=ALM-RST, 9=STOP-MODE2,10=M0, 11=M1, 12=M2, 13=EBRAKE, 14=SERVO-ON, 17=STOP, 20=RGN-OT, 21=EXT-ERROR",C,100,0
+06-02:,1,1,21,0,1,0601h,0,IO,Always ON Input 2,"0=NC, 1=S/S(SC)/FWD(CC), 2=CCW/CW(SC)/REV(CC), 5=FREE, 6=STOP-MODE, 7=EBRAKE/ALM-RST, 8=ALM-RST, 9=STOP-MODE2,10=M0, 11=M1, 12=M2, 13=EBRAKE, 14=SERVO-ON, 17=STOP, 20=RGN-OT, 21=EXT-ERROR",C,100,0
+06-03:,0,0,21,0,0,0602h,0,IO,Always ON Input 3,"0=NC, 1=S/S(SC)/FWD(CC), 2=CCW/CW(SC)/REV(CC), 5=FREE, 6=STOP-MODE, 7=EBRAKE/ALM-RST, 8=ALM-RST, 9=STOP-MODE2,10=M0, 11=M1, 12=M2, 13=EBRAKE, 14=SERVO-ON, 17=STOP, 20=RGN-OT, 21=EXT-ERROR",C,100,0
+06-04:,0,0,21,0,0,0603h,0,IO,Always ON Input 4,"0=NC, 1=S/S(SC)/FWD(CC), 2=CCW/CW(SC)/REV(CC), 5=FREE, 6=STOP-MODE, 7=EBRAKE/ALM-RST, 8=ALM-RST, 9=STOP-MODE2,10=M0, 11=M1, 12=M2, 13=EBRAKE, 14=SERVO-ON, 17=STOP, 20=RGN-OT, 21=EXT-ERROR",C,100,0
+06-05:,0,0,21,0,0,0604h,0,IO,Always ON Input 5,"0=NC(PULSE-INPUT), 1=S/S(SC)/FWD(CC), 2=CCW/CW(SC)/REV(CC), 5=FREE, 6=STOP-MODE, 7=EBRAKE/ALM-RST, 8=ALM-RST,9=STOP-MOD2,10=M0, 11=M1, 12=M2, 13=EBRAKE, 14=SERVO-ON, 17=STOP, 20=RGN-OT, 21=EXT-ERROR",C,100,0
+06-06:,0,0,21,0,0,0605h,0,IO,Always ON Input 6,"0=NC, 1=S/S(SC)/FWD(CC), 2=CCW/CW(SC)/REV(CC), 5=FREE, 6=STOP-MODE, 7=EBRAKE/ALM-RST, 8=ALM-RST,9=STOP-MODE2,10=M0, 11=M1, 12=M2, 13=EBRAKE, 14=SERVO-ON, 17=STOP, 20=RGN-OT, 21=EXT-ERROR",C,100,0
+06-07:,0,0,21,0,0,0606h,0,IO,Always ON Input 7,"0=NC, 1=S/S(SC)/FWD(CC), 2=CCW/CW(SC)/REV(CC), 5=FREE, 6=STOP-MODE, 7=EBRAKE/ALM-RST, 8=ALM-RST, 9=STOP-MODE2,10=M0, 11=M1, 12=M2, 13=EBRAKE, 14=SERVO-ON, 17=STOP, 20=RGN-OT, 21=EXT-ERROR",C,100,0
+06-08:,0,0,21,0,0,0607h,0,IO,Always ON Input 3,"0=NC, 1=S/S(SC)/FWD(CC), 2=CCW/CW(SC)/REV(CC), 5=FREE, 6=STOP-MODE, 7=EBRAKE/ALM-RST, 8=ALM-RST, 9=STOP-MODE2,10=M0, 11=M1, 12=M2, 13=EBRAKE, 14=SERVO-ON, 17=STOP, 20=RGN-OT, 21=EXT-ERROR",C,100,0
+06-09:,17,17,17,0,17,0608h,0,IO,Y1 Function,"0= NC, 1= SPD-OUT, 2= ALM-OUT, 3= BUSY-OUT, 4= VA-OUT, 5= EN-OUT, 6= ALM-PULSE, 7= BUSY-ALM-PULSE, 11= RUN-OUT, 12= DIR-OUT, 13= MBRAKE, 14= MBRAKE-RELEASE, 15= VA-OUT2, 16= VA-EN-OUT 17=OK_OUT",C,100,0
+06-10:,0,0,0,0,0,0609h,-,-,-,Reserved,-,100,0
+06-11:,0,0,0,0,0,060Ah,-,-,-,Reserved,-,100,0
+06-12:,0,0,0,0,0,060Bh,-,-,-,Reserved,-,100,0
+06-13:,0,0,0,0,0,060Ch,-,-,-,Reserved,-,100,0
+06-14:,0,0,0,0,0,060Dh,-,-,-,Reserved,-,100,0
+06-15:,0,0,0,0,0,060Eh,-,-,-,Reserved,-,100,0
+06-16:,65535,65535,65535,0,65535,060Fh,0,IO,I/O ON Logic,"Sets the level at which the input and output functions (06-01~11) act (ON). Convert the setting to base 2; each bit corresponds to one IO; Example: 255 = 0b 000 0000 1111 1111, bit0 is 06-01, bit1 is 06-02, and so on. 0: the ON level is open circuit, 1: the ON level is closed circuit",C,100,0
+,value,def,max,min,Ram,,,,7,Other,,,
+07-01:,727,2000,2000,0,727,0700h,0,Operation Data,Digital Setting Tq Limit No.0,Unit: 0.1%,A,100,0
+07-02:,1539,2000,2000,0,1539,0701h,0,Operation Data,Digital Setting Tq Limit No.1,Unit: 0.1%,A,100,0
+07-03:,1539,2000,2000,0,1539,0702h,0,Operation Data,Digital Setting Tq Limit No.2,Unit: 0.1%,A,100,0
+07-04:,1539,2000,2000,0,1539,0703h,0,Operation Data,Digital Setting Tq Limit No.3,Unit: 0.1%,A,100,0
+07-05:,1539,2000,2000,0,1539,0704h,0,Operation Data,Digital Setting Tq Limit No.4,Unit: 0.1%,A,100,0
+07-06:,1539,2000,2000,0,1539,0705h,0,Operation Data,Digital Setting Tq Limit No.5,Unit: 0.1%,A,100,0
+07-07:,1539,2000,2000,0,1539,0706h,0,Operation Data,Digital Setting Tq Limit No.6,Unit: 0.1%,A,100,0
+07-08:,1539,2000,2000,0,1539,0707h,0,Operation Data,Digital Setting Tq Limit No.7,Unit: 0.1%,A,100,0
+07-09:,100,100,1000,0,100,0708h,0,Operation Data,Digital Setting Duty No.0,Unit: 0.1%,A,100,0
+07-10:,200,200,1000,0,200,0709h,0,Operation Data,Digital Setting Duty No.1,Unit: 0.1%,A,100,0
+07-11:,300,300,1000,0,300,070Ah,0,Operation Data,Digital Setting Duty No.2,Unit: 0.1%,A,100,0
+07-12:,400,400,1000,0,400,070Bh,0,Operation Data,Digital Setting Duty No.3,Unit: 0.1%,A,100,0
+07-13:,500,500,1000,0,500,070Ch,0,Operation Data,Digital Setting Duty No.4,Unit: 0.1%,A,100,0
+07-14:,600,600,1000,0,600,070Dh,0,Operation Data,Digital Setting Duty No.5,Unit: 0.1%,A,100,0
+07-15:,800,800,1000,0,800,070Eh,0,Operation Data,Digital Setting Duty No.6,Unit: 0.1%,A,100,0
+07-16:,1000,1000,1000,0,1000,070Fh,0,Operation Data,Digital Setting Duty No.7,Unit: 0.1%,A,100,0
+,value,def,max,min,Ram,,,,8,P8,,,
+08-01:,0,0,1,0,0,0800h,0,Common,Control Mode,"0 = Speed, 1 = Duty",C,100,0
+08-02:,1,10,65535,0,1,0801h,0,Advance,Speed Control P Gain,Value: 1 ~ 65535. Speed Control P,C,100,0
+08-03:,0,0,0,0,0,0802h,-,-,-,Reserved,-,100,0
+08-04:,50,50,65535,0,50,0803h,0,Advance,Tq Limit P Gain,1 ~ 65535,C,100,0
+08-05:,1,20,100,0,1,0804h,0,Advance,PID Max Step Change,Unit：0.02% Duty,C,100,0
+08-06:,1,1,1,0,1,0805h,0,Advance,DEC Operation,0 = Inverse Output Disabled，1 = Inverse Output Enabled,C,100,0
+08-07:,1,1,1,0,1,0806h,0,Advance,Reverse Operation,"0 = Cannot change direction during operation, 1 = Can change direction on the run.",C,100,0
+08-08:,1,1,1,0,1,0807h,0,Advance,Brake Function,"0 = Disabled, 1 = Enabled",C,100,0
+08-09:,0,0,0,0,0,0808h,-,-,-,Reserved,-,100,0
+08-10:,0,0,0,0,0,0809h,-,-,-,Reserved,-,100,0
+08-11:,0,1,2,0,0,080Ah,0,Operation,Position Keeping,"0 = Free, 1 = Dynamic Brake(Motor Short), 2 = Slight position-keeping (SPK)",C,100,0
+08-12:,0,0,0,0,0,080Bh,-,-,-,Reserved,-,100,0
+08-13:,0,0,300,0,0,080Ch,1,Advance,STOP-MODE DEC,The ACC time for inversed operation when STOP-MODE is ON. (Unity: 0.1 sec),C,100,0
+08-14:,0,0,300,0,0,080Dh,1,Advance,STOP-MODE ACC,The DEC time when stop using STOP-MODE. (Unity: 0.1 sec),C,100,0
+08-15:,0,0,0,0,0,080Eh,-,-,-,Reserved,-,100,0
+08-16:,0,0,0,0,0,080Fh,-,-,-,Reserved,-,100,0
+,value,def,max,min,Ram,,,,9,P9,,,
+09-01:,1,1,21,0,1,0900h,0,NET-IO,NET-I/O X0 Function,"0=NC, 1=S/S(SC)/FWD(CC), 2=CCW/CW(SC)/REV(CC), 5=FREE, 6=STOP-MODE, 7=EBRAKE/ALM-RST, 8=ALM-RST, 9=STOP-MODE2,10=M0, 11=M1, 12=M2, 13=EBRAKE, 14=SERVO-ON, 17=STOP, 20=RGN-OT, 21=EXT-ERROR",C,100,0
+09-02:,2,2,21,0,2,0901h,0,NET-IO,NET-I/O X1 Function,"0=NC, 1=S/S(SC)/FWD(CC), 2=CCW/CW(SC)/REV(CC), 5=FREE, 6=STOP-MODE, 7=EBRAKE/ALM-RST, 8=ALM-RST, 9=STOP-MODE2,10=M0, 11=M1, 12=M2, 13=EBRAKE, 14=SERVO-ON, 17=STOP, 20=RGN-OT, 21=EXT-ERROR",C,100,0
+09-03:,8,8,21,0,8,0902h,0,NET-IO,NET-I/O X2 Function,"0=NC, 1=S/S(SC)/FWD(CC), 2=CCW/CW(SC)/REV(CC), 5=FREE, 6=STOP-MODE, 7=EBRAKE/ALM-RST, 8=ALM-RST, 9=STOP-MODE2,10=M0, 11=M1, 12=M2, 13=EBRAKE, 14=SERVO-ON, 17=STOP, 20=RGN-OT, 21=EXT-ERROR",C,100,0
+09-04:,6,6,21,0,6,0903h,0,NET-IO,NET-I/O X3 Function,"0=NC, 1=S/S(SC)/FWD(CC), 2=CCW/CW(SC)/REV(CC), 5=FREE, 6=STOP-MODE, 7=EBRAKE/ALM-RST, 8=ALM-RST, 9=STOP-MODE2,10=M0, 11=M1, 12=M2, 13=EBRAKE, 14=SERVO-ON, 17=STOP, 20=RGN-OT, 21=EXT-ERROR",C,100,0
+09-05:,10,10,21,0,10,0904h,0,NET-IO,NET-I/O X4 Function,"0=NC, 1=S/S(SC)/FWD(CC), 2=CCW/CW(SC)/REV(CC), 5=FREE, 6=STOP-MODE, 7=EBRAKE/ALM-RST, 8=ALM-RST, 9=STOP-MODE2,10=M0, 11=M1, 12=M2, 13=EBRAKE, 14=SERVO-ON, 17=STOP, 20=RGN-OT, 21=EXT-ERROR",C,100,0
+09-06:,11,11,21,0,11,0905h,0,NET-IO,NET-I/O X5 Function,"0=NC, 1=S/S(SC)/FWD(CC), 2=CCW/CW(SC)/REV(CC), 5=FREE, 6=STOP-MODE, 7=EBRAKE/ALM-RST, 8=ALM-RST, 9=STOP-MODE2,10=M0, 11=M1, 12=M2, 13=EBRAKE, 14=SERVO-ON, 17=STOP, 20=RGN-OT, 21=EXT-ERROR",C,100,0
+09-07:,0,0,21,0,0,0906h,0,NET-IO,NET-I/O X6 Function,"0=NC, 1=S/S(SC)/FWD(CC), 2=CCW/CW(SC)/REV(CC), 5=FREE, 6=STOP-MODE, 7=EBRAKE/ALM-RST, 8=ALM-RST, 9=STOP-MODE2,10=M0, 11=M1, 12=M2, 13=EBRAKE, 14=SERVO-ON, 17=STOP, 20=RGN-OT, 21=EXT-ERROR",C,100,0
+09-08:,0,0,21,0,0,0907h,0,NET-IO,NET-I/O X7 Function,"0=NC, 1=S/S(SC)/FWD(CC), 2=CCW/CW(SC)/REV(CC), 5=FREE, 6=STOP-MODE, 7=EBRAKE/ALM-RST, 8=ALM-RST, 9=STOP-MODE2,10=M0, 11=M1, 12=M2, 13=EBRAKE, 14=SERVO-ON, 17=STOP, 20=RGN-OT, 21=EXT-ERROR",C,100,0
+09-09:,0,0,0,0,0,0908h,0,-,-,Reserved,-,100,0
+09-10:,0,0,2,0,0,0909h,0,Protect,Communication Fault Protection Behavior,"0 = Alarm, 1 = Virtual I/O state clear, 2 = Alarm + Virtual I/O state clear",C,100,0
+09-11:,0,0,3,0,0,090Ah,0,Common,WatchData Selection,"Select DynamicData and WatchData page. 0 = Page0, 1 = Page1",C,100,0
+09-12:,0,0,0,0,0,090Bh,0,-,-,Reserved,-,100,0
+09-13:,0,0,0,0,0,090Ch,0,-,-,Reserved,-,100,0
+09-14:,0,0,10000,0,0,090Dh,0,Protect,Timeout,"0 = Disabled, 1000 = Alarm after 1000ms when no signal.",C,100,0
+09-15:,0,0,10,0,0,090Eh,0,Protect,COMM Alarm,Alarm when the number of COMM error is greater than this setting.,C,100,0
+09-16:,1,1,255,0,1,090Fh,0,Common,Communication ID,"Slave ID ( 0 is the broadcast Station ID, do not use it with RS485 communication; 255 is the universal ID and can be used without setting )",D,100,0

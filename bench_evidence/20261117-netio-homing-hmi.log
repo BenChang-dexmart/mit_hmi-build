@@ -1,0 +1,182 @@
+2026-11-17 13:50:50,390 INFO dexmart_hmi: start app='Dexmart HMI 1.6.1' python='3.14.4' os='Linux-7.0.0-43-generic-x86_64-with-glibc2.43' baud=115200 protocol='rtu' bytesize=8 parity='N' stopbits=1 rs485=True slave=255 backend='socketcan' channel='can0' bitrate=1000000 nodes='3,6' current=6 model='Auto' sdo_timeout=1.0
+2026-11-17 13:51:10,632 INFO dexmart_hmi: node=3 offline
+2026-11-17 13:51:10,951 INFO dexmart_hmi: node=6 online model='PJI106' source='device_name' device='01-OMS2C-N015RE' hw='02' fw='OMS2MD1V100b 2026070210T11' driver='OMS2MD1_V0100_Note_CH.mdi2' driver_error='' control=True
+2026-11-17 13:51:10,955 INFO dexmart_hmi: connect backend='socketcan' channel='can0' online=[6]
+2026-11-17 13:51:35,945 INFO dexmart_hmi: parameter write node=6 pid='09-07' target='ram' value=25
+2026-11-17 13:51:35,955 INFO dexmart_hmi: action what='寫入 09-07' ok=True
+2026-11-17 13:51:45,944 INFO dexmart_hmi: parameter write node=6 pid='09-08' target='ram' value=26
+2026-11-17 13:51:45,950 INFO dexmart_hmi: action what='寫入 09-08' ok=True
+2026-11-17 13:51:47,792 INFO dexmart_hmi: parameter write node=6 pid='09-09' target='ram' value=27
+2026-11-17 13:51:47,819 INFO dexmart_hmi: action what='寫入 09-09' ok=True
+2026-11-17 13:51:55,952 INFO dexmart_hmi: action what='Net IO' ok=True
+2026-11-17 13:51:58,652 INFO dexmart_hmi: action what='Net IO' ok=True
+2026-11-17 13:52:50,634 INFO dexmart_hmi: emergency stop nodes=[3, 6] fd_errors=None
+2026-11-17 13:52:50,635 INFO dexmart_hmi: disconnect
+2026-11-17 13:52:51,003 INFO dexmart_hmi: action what='中斷連線' ok=True
+2026-11-17 13:54:54,634 INFO dexmart_hmi: start app='Dexmart HMI 1.6.1' python='3.14.4' os='Linux-7.0.0-43-generic-x86_64-with-glibc2.43' baud=115200 protocol='rtu' bytesize=8 parity='N' stopbits=1 rs485=True slave=255 backend='socketcan' channel='can0' bitrate=1000000 nodes='3,6' current=6 model='Auto' sdo_timeout=1.0
+2026-11-17 13:55:05,791 INFO dexmart_hmi: node=3 offline
+2026-11-17 13:55:06,100 INFO dexmart_hmi: node=6 online model='PJI106' source='device_name' device='01-OMS2C-N015RE' hw='02' fw='OMS2MD1V100b 2026070210T11' driver='OMS2MD1_V0100_Note_CH.mdi2' driver_error='' control=True
+2026-11-17 13:55:06,121 INFO dexmart_hmi: connect backend='socketcan' channel='can0' online=[6]
+2026-11-17 13:55:50,986 INFO dexmart_hmi: action what='Net IO' ok=True
+2026-11-17 13:55:52,223 INFO dexmart_hmi: action what='Net IO' ok=True
+2026-11-17 13:56:10,802 INFO dexmart_hmi: confirm what='寫入 Net IO X' node=6 model='PJI106' source='device_name' answer=True
+2026-11-17 13:56:10,816 INFO dexmart_hmi: net io write node=6 x='0040h'
+2026-11-17 13:56:10,825 INFO dexmart_hmi: action what='寫入 Net IO' ok=True
+2026-11-17 13:56:10,857 INFO dexmart_hmi: action what='Net IO' ok=True
+2026-11-17 13:57:09,941 INFO dexmart_hmi: confirm what='寫入 Net IO X' node=6 model='PJI106' source='device_name' answer=True
+2026-11-17 13:57:10,793 INFO dexmart_hmi: net io write node=6 x='0080h'
+2026-11-17 13:57:10,817 INFO dexmart_hmi: action what='寫入 Net IO' ok=True
+2026-11-17 13:57:10,849 INFO dexmart_hmi: action what='Net IO' ok=True
+2026-11-17 13:57:21,861 INFO dexmart_hmi: confirm what='寫入 Net IO X' node=6 model='PJI106' source='device_name' answer=True
+2026-11-17 13:57:21,878 INFO dexmart_hmi: net io write node=6 x='0100h'
+2026-11-17 13:57:21,900 INFO dexmart_hmi: action what='寫入 Net IO' ok=True
+2026-11-17 13:57:21,964 INFO dexmart_hmi: action what='Net IO' ok=True
+2026-11-17 14:00:01,811 INFO dexmart_hmi: net io write node=6 x='0000h'
+2026-11-17 14:00:01,839 INFO dexmart_hmi: action what='寫入 Net IO' ok=True
+2026-11-17 14:00:01,872 INFO dexmart_hmi: action what='Net IO' ok=True
+2026-11-17 14:00:08,437 INFO dexmart_hmi: action what='Configure' ok=True
+2026-11-17 14:00:16,834 INFO dexmart_hmi: action what='Net IO' ok=True
+2026-11-17 14:00:31,046 INFO dexmart_hmi: confirm what='寫入 Net IO X' node=6 model='PJI106' source='device_name' answer=True
+2026-11-17 14:00:31,062 INFO dexmart_hmi: net io write node=6 x='0040h'
+2026-11-17 14:00:31,083 INFO dexmart_hmi: action what='寫入 Net IO' ok=True
+2026-11-17 14:00:31,115 INFO dexmart_hmi: action what='Net IO' ok=True
+2026-11-17 14:00:38,409 INFO dexmart_hmi: confirm what='寫入 Net IO X' node=6 model='PJI106' source='device_name' answer=True
+2026-11-17 14:00:38,424 INFO dexmart_hmi: net io write node=6 x='0080h'
+2026-11-17 14:00:38,448 INFO dexmart_hmi: action what='寫入 Net IO' ok=True
+2026-11-17 14:00:38,479 INFO dexmart_hmi: action what='Net IO' ok=True
+2026-11-17 14:00:45,863 INFO dexmart_hmi: confirm what='寫入 Net IO X' node=6 model='PJI106' source='device_name' answer=True
+2026-11-17 14:00:46,797 INFO dexmart_hmi: net io write node=6 x='0100h'
+2026-11-17 14:00:46,811 INFO dexmart_hmi: action what='寫入 Net IO' ok=True
+2026-11-17 14:00:46,842 INFO dexmart_hmi: action what='Net IO' ok=True
+2026-11-17 14:02:26,771 INFO dexmart_hmi: net io write node=6 x='0000h'
+2026-11-17 14:02:26,774 INFO dexmart_hmi: action what='寫入 Net IO' ok=True
+2026-11-17 14:02:26,805 INFO dexmart_hmi: action what='Net IO' ok=True
+2026-11-17 14:02:34,195 INFO dexmart_hmi: parameter write node=6 pid='01-11' target='eep' value=5
+2026-11-17 14:02:34,240 INFO dexmart_hmi: action what='寫入 01-11' ok=True
+2026-11-17 14:02:39,295 INFO dexmart_hmi: action what='Configure' ok=True
+2026-11-17 14:03:08,128 INFO dexmart_hmi: confirm what='寫入 Net IO X' node=6 model='PJI106' source='device_name' answer=True
+2026-11-17 14:03:08,143 INFO dexmart_hmi: net io write node=6 x='0040h'
+2026-11-17 14:03:08,157 INFO dexmart_hmi: action what='寫入 Net IO' ok=True
+2026-11-17 14:03:08,187 INFO dexmart_hmi: action what='Net IO' ok=True
+2026-11-17 14:03:12,672 INFO dexmart_hmi: confirm what='寫入 Net IO X' node=6 model='PJI106' source='device_name' answer=True
+2026-11-17 14:03:12,687 INFO dexmart_hmi: net io write node=6 x='0080h'
+2026-11-17 14:03:12,711 INFO dexmart_hmi: action what='寫入 Net IO' ok=True
+2026-11-17 14:03:12,742 INFO dexmart_hmi: action what='Net IO' ok=True
+2026-11-17 14:03:16,505 INFO dexmart_hmi: confirm what='寫入 Net IO X' node=6 model='PJI106' source='device_name' answer=True
+2026-11-17 14:03:16,520 INFO dexmart_hmi: net io write node=6 x='0100h'
+2026-11-17 14:03:16,548 INFO dexmart_hmi: action what='寫入 Net IO' ok=True
+2026-11-17 14:03:16,579 INFO dexmart_hmi: action what='Net IO' ok=True
+2026-11-17 14:06:03,325 INFO dexmart_hmi: net io write node=6 x='0000h'
+2026-11-17 14:06:03,345 INFO dexmart_hmi: action what='寫入 Net IO' ok=True
+2026-11-17 14:06:03,377 INFO dexmart_hmi: action what='Net IO' ok=True
+2026-11-17 14:14:22,970 INFO dexmart_hmi: action what='Net IO' ok=True
+2026-11-17 14:14:35,575 INFO dexmart_hmi: net io write node=6 x='0000h'
+2026-11-17 14:14:35,594 INFO dexmart_hmi: action what='寫入 Net IO' ok=True
+2026-11-17 14:14:35,625 INFO dexmart_hmi: action what='Net IO' ok=True
+2026-11-17 14:14:52,862 INFO dexmart_hmi: parameter write node=6 pid='05-23' target='ram' value=500
+2026-11-17 14:14:52,893 INFO dexmart_hmi: action what='寫入 05-23' ok=True
+2026-11-17 14:15:01,130 INFO dexmart_hmi: action what='Configure' ok=True
+2026-11-17 14:16:01,178 INFO dexmart_hmi: action what='Net IO' ok=True
+2026-11-17 14:17:01,126 INFO dexmart_hmi: cia402 prepare node=6 detail='start' ok=True
+2026-11-17 14:17:01,145 INFO dexmart_hmi: action what='Prepare' ok=True
+2026-11-17 14:17:14,806 INFO dexmart_hmi: confirm what='CiA 402 Enable' node=6 model='PJI106' source='device_name' answer=True
+2026-11-17 14:17:14,867 INFO dexmart_hmi: cia402 enable node=6 detail='start mode=6 vmax=4000 acc=None torque=None' ok=True
+2026-11-17 14:17:40,715 INFO dexmart_hmi: confirm what='寫入 Net IO X' node=6 model='PJI106' source='device_name' answer=True
+2026-11-17 14:17:40,732 INFO dexmart_hmi: net io write node=6 x='0080h'
+2026-11-17 14:17:40,761 INFO dexmart_hmi: action what='寫入 Net IO' ok=True
+2026-11-17 14:17:40,792 INFO dexmart_hmi: action what='Net IO' ok=True
+2026-11-17 14:18:20,216 INFO dexmart_hmi: net io write node=6 x='0000h'
+2026-11-17 14:18:20,226 INFO dexmart_hmi: action what='寫入 Net IO' ok=True
+2026-11-17 14:18:20,289 INFO dexmart_hmi: action what='Net IO' ok=True
+2026-11-17 14:18:35,624 INFO dexmart_hmi: confirm what='寫入 Net IO X' node=6 model='PJI106' source='device_name' answer=True
+2026-11-17 14:18:36,200 INFO dexmart_hmi: net io write node=6 x='0040h'
+2026-11-17 14:18:36,227 INFO dexmart_hmi: action what='寫入 Net IO' ok=True
+2026-11-17 14:18:36,262 INFO dexmart_hmi: action what='Net IO' ok=True
+2026-11-17 14:18:44,277 INFO dexmart_hmi: net io write node=6 x='0000h'
+2026-11-17 14:18:44,319 INFO dexmart_hmi: action what='寫入 Net IO' ok=True
+2026-11-17 14:18:44,350 INFO dexmart_hmi: action what='Net IO' ok=True
+2026-11-17 14:18:49,990 INFO dexmart_hmi: confirm what='寫入 Net IO X' node=6 model='PJI106' source='device_name' answer=True
+2026-11-17 14:18:50,233 INFO dexmart_hmi: net io write node=6 x='0100h'
+2026-11-17 14:18:50,248 INFO dexmart_hmi: action what='寫入 Net IO' ok=True
+2026-11-17 14:18:50,312 INFO dexmart_hmi: action what='Net IO' ok=True
+2026-11-17 14:19:00,214 INFO dexmart_hmi: net io write node=6 x='0000h'
+2026-11-17 14:19:00,254 INFO dexmart_hmi: action what='寫入 Net IO' ok=True
+2026-11-17 14:19:00,287 INFO dexmart_hmi: action what='Net IO' ok=True
+2026-11-17 14:19:41,181 INFO dexmart_hmi: net io write node=6 x='0000h'
+2026-11-17 14:19:41,200 INFO dexmart_hmi: action what='寫入 Net IO' ok=True
+2026-11-17 14:19:41,233 INFO dexmart_hmi: action what='Net IO' ok=True
+2026-11-17 14:19:54,237 INFO dexmart_hmi: cia402 prepare node=6 detail='start' ok=True
+2026-11-17 14:19:54,241 INFO dexmart_hmi: action what='Prepare' ok=True
+2026-11-17 14:19:56,034 INFO dexmart_hmi: confirm what='CiA 402 Enable' node=6 model='PJI106' source='device_name' answer=True
+2026-11-17 14:19:59,202 INFO dexmart_hmi: cia402 enable node=6 detail='start mode=6 vmax=4000 acc=None torque=None' ok=True
+2026-11-17 14:20:06,899 INFO dexmart_hmi: cia402 homing node=6 detail='start method=34' ok=True
+2026-11-17 14:21:28,264 INFO dexmart_hmi: net io write node=6 x='0000h'
+2026-11-17 14:21:28,268 INFO dexmart_hmi: action what='寫入 Net IO' ok=True
+2026-11-17 14:21:28,299 INFO dexmart_hmi: action what='Net IO' ok=True
+2026-11-17 14:21:34,940 INFO dexmart_hmi: cia402 prepare node=6 detail='start' ok=True
+2026-11-17 14:21:34,957 INFO dexmart_hmi: action what='Prepare' ok=True
+2026-11-17 14:21:36,277 INFO dexmart_hmi: cia402 prepare node=6 detail='start' ok=True
+2026-11-17 14:21:36,281 INFO dexmart_hmi: cia402 prepare node=6 detail='start' ok=True
+2026-11-17 14:21:36,291 INFO dexmart_hmi: action what='Prepare' ok=True
+2026-11-17 14:21:36,291 INFO dexmart_hmi: action what='Prepare' ok=True
+2026-11-17 14:21:38,960 INFO dexmart_hmi: confirm what='CiA 402 Enable' node=6 model='PJI106' source='device_name' answer=True
+2026-11-17 14:21:39,011 INFO dexmart_hmi: cia402 enable node=6 detail='start mode=6 vmax=4000 acc=None torque=None' ok=True
+2026-11-17 14:21:54,536 INFO dexmart_hmi: cia402 homing node=6 detail='start method=1' ok=True
+2026-11-17 14:22:42,592 INFO dexmart_hmi: confirm what='寫入 Net IO X' node=6 model='PJI106' source='device_name' answer=True
+2026-11-17 14:22:42,612 INFO dexmart_hmi: net io write node=6 x='0080h'
+2026-11-17 14:22:42,624 INFO dexmart_hmi: action what='寫入 Net IO' ok=True
+2026-11-17 14:22:42,656 INFO dexmart_hmi: action what='Net IO' ok=True
+2026-11-17 14:23:23,530 INFO dexmart_hmi: net io write node=6 x='0000h'
+2026-11-17 14:23:23,553 INFO dexmart_hmi: action what='寫入 Net IO' ok=True
+2026-11-17 14:23:23,585 INFO dexmart_hmi: action what='Net IO' ok=True
+2026-11-17 14:25:06,703 INFO dexmart_hmi: net io write node=6 x='0000h'
+2026-11-17 14:25:06,716 INFO dexmart_hmi: action what='寫入 Net IO' ok=True
+2026-11-17 14:25:06,747 INFO dexmart_hmi: action what='Net IO' ok=True
+2026-11-17 14:25:16,669 INFO dexmart_hmi: cia402 prepare node=6 detail='start' ok=True
+2026-11-17 14:25:16,685 INFO dexmart_hmi: action what='Prepare' ok=True
+2026-11-17 14:25:19,493 INFO dexmart_hmi: confirm what='CiA 402 Enable' node=6 model='PJI106' source='device_name' answer=True
+2026-11-17 14:25:19,544 INFO dexmart_hmi: cia402 enable node=6 detail='start mode=6 vmax=4000 acc=None torque=None' ok=True
+2026-11-17 14:25:36,593 INFO dexmart_hmi: cia402 homing node=6 detail='start method=2' ok=True
+2026-11-17 14:25:43,652 INFO dexmart_hmi: confirm what='寫入 Net IO X' node=6 model='PJI106' source='device_name' answer=True
+2026-11-17 14:25:43,689 INFO dexmart_hmi: net io write node=6 x='0040h'
+2026-11-17 14:25:43,719 INFO dexmart_hmi: action what='寫入 Net IO' ok=True
+2026-11-17 14:25:44,424 INFO dexmart_hmi: action what='Net IO' ok=True
+2026-11-17 14:25:54,553 INFO dexmart_hmi: net io write node=6 x='0000h'
+2026-11-17 14:25:54,567 INFO dexmart_hmi: action what='寫入 Net IO' ok=True
+2026-11-17 14:25:54,598 INFO dexmart_hmi: action what='Net IO' ok=True
+2026-11-17 14:27:27,274 INFO dexmart_hmi: net io write node=6 x='0000h'
+2026-11-17 14:27:27,310 INFO dexmart_hmi: action what='寫入 Net IO' ok=True
+2026-11-17 14:27:27,344 INFO dexmart_hmi: action what='Net IO' ok=True
+2026-11-17 14:27:32,446 INFO dexmart_hmi: cia402 prepare node=6 detail='start' ok=True
+2026-11-17 14:27:32,469 INFO dexmart_hmi: action what='Prepare' ok=True
+2026-11-17 14:27:36,893 INFO dexmart_hmi: confirm what='CiA 402 Enable' node=6 model='PJI106' source='device_name' answer=True
+2026-11-17 14:27:37,362 INFO dexmart_hmi: cia402 enable node=6 detail='start mode=6 vmax=4000 acc=None torque=None' ok=True
+2026-11-17 14:27:46,992 INFO dexmart_hmi: cia402 homing node=6 detail='start method=3' ok=True
+2026-11-17 14:27:56,352 INFO dexmart_hmi: confirm what='寫入 Net IO X' node=6 model='PJI106' source='device_name' answer=True
+2026-11-17 14:27:56,492 INFO dexmart_hmi: net io write node=6 x='0100h'
+2026-11-17 14:27:56,523 INFO dexmart_hmi: action what='寫入 Net IO' ok=True
+2026-11-17 14:27:56,554 INFO dexmart_hmi: action what='Net IO' ok=True
+2026-11-17 14:28:01,664 INFO dexmart_hmi: net io write node=6 x='0000h'
+2026-11-17 14:28:01,685 INFO dexmart_hmi: action what='寫入 Net IO' ok=True
+2026-11-17 14:28:01,718 INFO dexmart_hmi: action what='Net IO' ok=True
+2026-11-17 14:29:25,299 INFO dexmart_hmi: net io write node=6 x='0000h'
+2026-11-17 14:29:25,328 INFO dexmart_hmi: action what='寫入 Net IO' ok=True
+2026-11-17 14:29:25,362 INFO dexmart_hmi: action what='Net IO' ok=True
+2026-11-17 14:29:30,452 INFO dexmart_hmi: cia402 prepare node=6 detail='start' ok=True
+2026-11-17 14:29:30,457 INFO dexmart_hmi: action what='Prepare' ok=True
+2026-11-17 14:29:32,461 INFO dexmart_hmi: confirm what='CiA 402 Enable' node=6 model='PJI106' source='device_name' answer=True
+2026-11-17 14:29:35,367 INFO dexmart_hmi: cia402 enable node=6 detail='start mode=6 vmax=4000 acc=None torque=None' ok=True
+2026-11-17 14:29:41,547 INFO dexmart_hmi: cia402 homing node=6 detail='start method=1' ok=True
+2026-11-17 14:29:51,873 INFO dexmart_hmi: confirm what='寫入 Net IO X' node=6 model='PJI106' source='device_name' answer=True
+2026-11-17 14:29:52,441 INFO dexmart_hmi: net io write node=6 x='0080h'
+2026-11-17 14:29:52,453 INFO dexmart_hmi: action what='寫入 Net IO' ok=True
+2026-11-17 14:29:52,521 INFO dexmart_hmi: action what='Net IO' ok=True
+2026-11-17 14:30:06,818 INFO dexmart_hmi: net io write node=6 x='0000h'
+2026-11-17 14:30:06,827 INFO dexmart_hmi: action what='寫入 Net IO' ok=True
+2026-11-17 14:30:06,859 INFO dexmart_hmi: action what='Net IO' ok=True
+2026-11-17 14:31:38,509 INFO dexmart_hmi: net io write node=6 x='0000h'
+2026-11-17 14:31:38,537 INFO dexmart_hmi: action what='寫入 Net IO' ok=True
+2026-11-17 14:31:38,569 INFO dexmart_hmi: action what='Net IO' ok=True
+2026-11-17 14:32:03,083 INFO dexmart_hmi: parameter write node=6 pid='05-23' target='ram' value=0
+2026-11-17 14:32:03,113 INFO dexmart_hmi: action what='寫入 05-23' ok=True
+2026-11-17 14:32:07,373 INFO dexmart_hmi: action what='Configure' ok=True

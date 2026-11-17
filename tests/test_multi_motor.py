@@ -139,6 +139,12 @@ def test_mit_notes_are_appended_to_01_11_and_09_19(pair):
     assert m.param_info("09-19").description.endswith(
         "；MIT 只能用 1～15（MIT 合法 ID 與參數檔 Max 32 的交集）"
     )
+    from dexmart import driverlist
+
+    driverlist.set_language("EN")
+    m.reload_driver_texts()
+    assert m.param_info("01-11").description.endswith("; 6 = MIT_Mode (MIT v7 §6)")
+    assert m.param_info("09-19").description.endswith("(the MIT IDs within the file's Max 32)")
 
 
 def test_disable_all_reports_a_started_sdo_only_node(verified_model):

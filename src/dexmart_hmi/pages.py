@@ -420,8 +420,9 @@ class ParamsPage(Page):
         self._offline_files, problem = offline_files()
         labels = list(self._offline_files)
         self.offline_box.configure(values=labels)
-        wanted = self.app.settings.get("offline_file")
-        pick = wanted if wanted in labels else (labels[0] if labels else "")
+        # the part before the bracket: the word in the bracket follows the interface language
+        wanted = (self.app.settings.get("offline_file") or "").split("（")[0]
+        pick = next((x for x in labels if x.split("（")[0] == wanted), labels[0] if labels else "")
         self.offline_box.set(pick)
         self.offline_note.configure(text=problem)
         if pick:
@@ -480,6 +481,11 @@ class ParamsPage(Page):
         super().on_connected(motor)
         if was_offline:
             self._offline_mismatch_note(motor)
+        d = motor.driver
+        for label, fs in self._offline_files.items() if d is not None else ():
+            if (fs.model, fs.fw, fs.version) == (d.model, d.fw, d.version):
+                # the next offline view (disconnect, next start) shows this drive's file, not the first of the list
+                self.app.settings["offline_file"] = label
         self.offline_bar.pack_forget()
         self.values = {}
         self._fill()
@@ -658,7 +664,7 @@ class ParamsPage(Page):
         path = filedialog.askopenfilename(
             title=T("開啟檔案"),
             filetypes=[
-                (T("A_HMI 參數檔"), "*.PELB *.PEL2 *.PEL"),
+                (T("A_HMI 參數檔"), "*.PELB"),
                 (T("JSON 快照"), "*.json"),
                 (T("全部"), "*.*"),
             ],
@@ -1012,7 +1018,7 @@ class MonitorPage(Page):
             [
                 ("addr", T("位址"), 70, False),
                 ("key", T("代碼"), 70, False),
-                ("name", T("項目"), 220, False),
+                ("name", T("項目"), 220, True),
                 ("value", T("數值"), 90, False),
                 ("desc", T("說明"), 520, True),
             ],
@@ -1302,9 +1308,9 @@ class DiagnosisPage(Page):
         self.tree = theme.table(
             self,
             [
-                ("name", T("項目"), 230, False),
-                ("source", T("來源 / 參數"), 160, False),
-                ("value", T("狀態 / 數值 / 功能"), 240, False),
+                ("name", T("項目"), 230, True),
+                ("source", T("來源 / 參數"), 160, True),
+                ("value", T("狀態 / 數值 / 功能"), 240, True),
                 ("desc", T("說明"), 420, True),
             ],
         )
@@ -1430,6 +1436,9 @@ TORQUE_DEFAULT, TORQUE_MAX = 100, 1000
 # 歸零 or a stop (user 2026-11-12: the 3 s auto zero of 2026-11-11 was for testing), so this guard runs on its
 # own thread for as long as the torque is on.
 TQ_VMAX_DEFAULT, TQ_VMAX_MAX = 100000, 300000  # inc/s (100000 = 5 motor rev/s)
+# homing guard of the window (bench 2026-11-17: a method 1 run went 191800 inc before its switch came)
+HM_TIMEOUT_DEFAULT, HM_TIMEOUT_MAX = 120, 3600  # s (33/34 at vmax 1000 need up to 80 s)
+HM_TRAVEL_DEFAULT, HM_TRAVEL_MAX = 200000, 10000000  # inc (PJI106: 180000 = one output turn)
 TQ_FADE, TQ_TRIP = 0.5, 1.5
 TQ_PERIOD = 0.005  # s between speed samples (6064h differences; 606Ch lags about 0.1 s)
 PT_SLOPE = 1000  # per mille per s: the PT panel ramps 6071h itself (the drive's 6087h reads 1000)
@@ -1469,7 +1478,7 @@ CIA402_MODES = (
         HOMING,
         "Homing 原點復歸",
         True,
-        "PJI106 實機：method 37 把目前位置設為 0，馬達不轉。method 33／34 只找編碼器 Z 相：33 往負方向、34 往正方向，最多約一圈馬達（20000 inc），找到後回到 Z 相並把位置歸零（Homing 速度 10000 inc/s）。需要限位或原點開關的 method（1～30）未測。",
+        "PJI106 實機：method 37 把目前位置設為 0，馬達不轉。method 33／34 只找編碼器 Z 相：33 往負方向、34 往正方向，最多約一圈馬達（20000 inc），找到後回到 Z 相並把位置歸零（Homing 速度 10000 inc/s）。method 1／2／3 以 Net IO 輸入當限位與原點開關測過（09-xx = 26／25／27，01-11 = 5）；4～30 未測。",
         "輸入 method，按「開始 Homing」。37 不轉；33／34 轉動找 Z 相。",
     ),
     (
@@ -1696,6 +1705,8 @@ class Cia402Page(ToolPage):
         self._tq_target = 0  # 6071h asked for (Tk thread writes, the guard thread reads); 0 ends the guard
         self._hm_methods = None  # 60E3h of the enabled drive, read by Enable in Homing (None: not read)
         self._hm_zero = 0  # 6099h sub 2 that Enable set (inc/s); 0: not set
+        # a homing run the poll watches: (motor, start time, start position, timeout s, travel inc), else None
+        self._hm_run = None
         self._tq_running = False  # a guard thread is alive and will see a new target (under _tq_lock)
         self._tq_lock = threading.Lock()
         self.inputs: dict[str, ttk.Entry] = {}  # the set-point entry of each mode panel but PP (self.target)
@@ -1830,6 +1841,8 @@ class Cia402Page(ToolPage):
         self.acc_inc = ttk.Entry(limits, width=10)
         self.torque_pm = ttk.Entry(limits, width=10)
         self.tq_vmax_inc = ttk.Entry(limits, width=10)
+        self.hm_timeout_s = ttk.Entry(limits, width=10)
+        self.hm_travel_inc = ttk.Entry(limits, width=10)
         self._limit_rows = []  # (widgets of one row, the modes that use it)
         for r, (label, entry, default, top, modes) in enumerate(
             (
@@ -1844,6 +1857,8 @@ class Cia402Page(ToolPage):
                 (T("加減速 (inc/s²)"), self.acc_inc, ACC_DEFAULT, ACC_MAX, ("pp", "pv")),
                 (T("力矩上限 (‰)"), self.torque_pm, TORQUE_DEFAULT, TORQUE_MAX, TORQUE_MODES),
                 (T("力矩模式速度上限 (inc/s)"), self.tq_vmax_inc, TQ_VMAX_DEFAULT, TQ_VMAX_MAX, TORQUE_MODES),
+                (T("Homing 逾時 (秒)"), self.hm_timeout_s, HM_TIMEOUT_DEFAULT, HM_TIMEOUT_MAX, ("hm",)),
+                (T("Homing 行程上限 (inc)"), self.hm_travel_inc, HM_TRAVEL_DEFAULT, HM_TRAVEL_MAX, ("hm",)),
             )
         ):
             name = ttk.Label(limits, text=label, width=22)
@@ -1854,7 +1869,7 @@ class Cia402Page(ToolPage):
             span.grid(row=r, column=2, sticky="w")
             self._limit_rows.append(((name, entry, span), modes))
         self.center_text = ttk.Label(limits, text="", style="Muted.TLabel")
-        self.center_text.grid(row=5, column=0, columnspan=3, sticky="w", pady=(6, 0))
+        self.center_text.grid(row=7, column=0, columnspan=3, sticky="w", pady=(6, 0))
 
     def do_info(self) -> None:
         """The bench record of the shown mode and what to know before using it, kept out of the window itself."""
@@ -1968,6 +1983,7 @@ class Cia402Page(ToolPage):
         self._pending = True
 
         def read():
+            at = time.monotonic()  # the homing guard skips a reading taken before its run started
             c = m.cia402()
             sw, mode, pos = c.statusword(), c.mode_display(), c.position()
             torque = None
@@ -1976,7 +1992,7 @@ class Cia402Page(ToolPage):
                     torque = tuple(c.read_object(index) for index in TORQUE_READOUT)
                 except (SdoAbortError, SdoProtocolError):
                     pass  # an object this drive lacks or sizes differently: the row stays empty, the poll goes on
-            return sw, mode, pos, torque
+            return sw, mode, pos, torque, at
 
         def done(result):
             self._pending = False
@@ -1989,12 +2005,36 @@ class Cia402Page(ToolPage):
                 )
                 return
             self._backoff = 0
-            self._show(m, *result)
+            self._show(m, *result[:4])
+            self._homing_guard(m, result[0], result[2], result[4])
             torque = result[3]
             detail = "" if torque is None else "tq demand={} actual={} current={} lim={:02X}h".format(*torque)
             _cia402_log("poll", m.node, self.center, detail=detail, reading=result[:3])
 
         self.app.worker.submit(read, done, done)
+
+    def _homing_guard(self, m, sw: int, pos: int, at: float) -> None:
+        """Quick stop when a homing run takes too long or travels too far (Tk thread, from the poll, so only
+        while the window is shown). The travel is not compared once the drive reports the home: 6064h then
+        counts from the new zero (bench 2026-11-16)."""
+        run = self._hm_run
+        if run is None or run[0] is not m or at < run[1]:  # a reading from before the start says nothing
+            return
+        _m, t0, p0, timeout, travel = run
+        status = homing_status(sw)
+        if decode_state(sw) != "operation_enabled" or status in ("attained", "error_moving", "error_stopped"):
+            self._hm_run = None  # done, failed, or the drive is no longer enabled
+            return
+        if time.monotonic() - t0 > timeout:
+            why = T("Homing 超過 {s} 秒沒有完成：已送出 Quick stop。", s=timeout)
+        elif status != "attained_target_not_reached" and abs(pos - p0) > travel:
+            why = T("Homing 走了超過 {n} inc 沒有完成：已送出 Quick stop。", n=travel)
+        else:
+            return
+        self.do_quick_stop()  # clears _hm_run
+        # ponytail: a box opened inside a worker callback holds Worker._pump (no poll, no result) until it
+        # closes; after() keeps this one out of the callback. Other error boxes from done callbacks still do.
+        self.after(0, self._warn, why)
 
     def _show(self, m, sw=None, mode=None, pos=None, torque=None):
         """Dashes unless a reading is given. The last EMCY is read here on the Tk thread (no SDO)."""
@@ -2146,6 +2186,8 @@ class Cia402Page(ToolPage):
         gen = self.app.stop_gen
         self._busy = True
 
+        self._hm_run = None  # a homing watch never outlives its Enable
+
         def job():
             self.center = None  # the old window is void from here on: a failed walk must not keep it
             self._tq_target = 0  # a guard left from the last Enable ends before this one
@@ -2265,7 +2307,9 @@ class Cia402Page(ToolPage):
                 if setpoint and c.enabled and not c.stopped:
                     self.do_quick_stop()  # before the dialog: it blocks until the operator answers
                     self.app.note(T("目標沒有送達：已送出 Quick stop"), theme.DANGER)
-                self._error(title, result)
+                # after(): a box inside this callback would hold Worker._pump, and with it the poll and the
+                # homing guard of a run whose start word may have gone out
+                self.after(0, self._error, title, result)
             else:
                 self.app.note(ok_text, theme.OK)
 
@@ -2457,6 +2501,11 @@ class Cia402Page(ToolPage):
                     list=", ".join(map(str, self._hm_methods)),
                 )
             )
+        try:
+            timeout = _int_in(self.hm_timeout_s.get(), 1, HM_TIMEOUT_MAX, T("Homing 逾時 (秒)"))
+            travel = _int_in(self.hm_travel_inc.get(), 1, HM_TRAVEL_MAX, T("Homing 行程上限 (inc)"))
+        except ValueError as exc:
+            return self._warn(str(exc))
         if method == 37:
             what = T("method 37 把目前位置設為 0，馬達不轉。")
         elif method in (33, 34):
@@ -2472,22 +2521,62 @@ class Cia402Page(ToolPage):
                     z=self._hm_zero,
                     s=-(-20000 // self._hm_zero),
                 )
+        elif method in (
+            1,
+            2,
+            3,
+        ):  # bench 2026-11-17 (PJI106): Net IO inputs as the switches, 09-xx = 26 / 25 / 27
+            what = {
+                1: T(
+                    "method 1 往負方向找負限位開關：開關 ON 後反轉，OFF 後停在第一個 Z 相。沒有開關訊號時，馬達會一直轉，直到按停止。"
+                ),
+                2: T(
+                    "method 2 往正方向找正限位開關：開關 ON 後反轉，OFF 後停在第一個 Z 相。沒有開關訊號時，馬達會一直轉，直到按停止。"
+                ),
+                3: T(
+                    "method 3 往正方向找原點開關：開關 ON 後反轉，OFF 後停在第一個 Z 相。開始時開關已經 ON，會直接往負方向。沒有開關訊號時，馬達會一直轉，直到按停止。"
+                ),
+            }[method]
         else:
             what = T(
                 "method {n} 要接限位或原點開關，尚未在實機測過。沒有接開關時，馬達會一直轉，直到按停止。",
                 n=method,
+            )
+        if method != 37:
+            what += "\n" + T(
+                "超過 {s} 秒或走超過 {n} inc 還沒完成時，程式會送出 Quick stop。", s=timeout, n=travel
             )
         if not self.app.confirm(
             T("CiA 402"), T("開始 Homing（method {n}）？", n=method) + f"\n{what}\n" + T("請確認軸周圍淨空。")
         ):
             return
         c = m.cia402()
+
+        def start(stopped):
+            # bench 2026-11-17: a second homing in the same Enable showed bit 12 (attained) from its first poll,
+            # so the travel check never ran and method 1 went 307000 inc. A new Enable clears the bit.
+            if method != 37 and c.statusword() & 0x1000:
+                raise SafetyError(
+                    T("上一次 Homing 的完成狀態還在：請先 Disable voltage 再 Enable，然後再開始 Homing。")
+                )
+            p0 = c.position()
+            if stopped():  # any stop since the click (MIT Disable too, which the SDK does not see here)
+                raise SafetyError(T("已按停止：未送出。"))
+            if method != 37:  # 37 does not move
+                # before the start word: when its answer is lost the drive may be homing all the same
+                self._hm_run = (m, time.monotonic(), p0, timeout, travel)
+            try:
+                c.start_homing(method, confirm=True)
+            except (SafetyError, SdoAbortError):  # refused: nothing started
+                self._hm_run = None
+                raise
+
         self._submit(
             m,
             "homing",
             f"start method={method}",
             T("CiA 402"),
-            lambda _stopped: c.start_homing(method, confirm=True),
+            start,
             T("已送出 {what}", what=T("開始 Homing")),
         )
 
@@ -2638,6 +2727,7 @@ class Cia402Page(ToolPage):
             return
         clicked = datetime.now()
         self.app.stop_gen += 1
+        self._hm_run = None  # a stopped homing run is no longer watched
         c = m.cia402()
 
         def run():
@@ -3405,12 +3495,15 @@ class NetIoPage(ToolPage):
                 row, variable=self.x_vars[bit], command=self._mark, bg=theme.BG, highlightthickness=0
             )
             box.pack(side="left")
+            num = tk.Label(row, text=f"X{bit}", width=4, anchor="w", bg=theme.BG)
+            num.pack(side="left")
+            num.bind("<Button-1>", lambda _e, b=bit: self._toggle(b))
             label = tk.Label(row, textvariable=self.functions[bit], anchor="w", bg=theme.BG)
             label.pack(side="left", fill="x", expand=True)
             label.bind("<Button-1>", lambda _e, b=bit: self._toggle(b))
             if bit in self.motion_bits:
                 label.configure(fg=theme.DANGER)
-            self._rows[bit] = (row, box, label)
+            self._rows[bit] = (row, box, num, label)
         if unassigned and not note:
             note = T("其餘 {n} 個輸入未指定功能（參數 09-01～09-15 設為 0 = NC），勾選無作用。", n=unassigned)
         self.note.configure(text=note)
@@ -3510,7 +3603,7 @@ class NetIoPage(ToolPage):
         if m is None:
             return
         x = sum(1 << b for b in self.visible_bits if self.x_vars[b].get())  # unassigned inputs go out as 0
-        on = [self.functions[b].get() or f"X{b}" for b in range(15) if x >> b & 1]
+        on = [f"X{b} {self.functions[b].get()}".strip() for b in range(15) if x >> b & 1]
         moving = [self.functions[b].get() for b in range(15) if x >> b & 1 and b in self.motion_bits]
         if not self.app.confirm(
             T("寫入 Net IO X"),

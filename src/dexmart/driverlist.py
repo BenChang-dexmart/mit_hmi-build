@@ -33,6 +33,10 @@ def set_language(code: str) -> None:
     _language = code
 
 
+def language() -> str:
+    return _language
+
+
 def file_language(name: str) -> str:
     """'EN' for 'OMS2MD1_V0101_Note_EN.mdi2'; files without a token count as CH."""
     m = _LANG_TOKEN.search(PurePath(name).stem)
@@ -332,8 +336,29 @@ def _texts_from(base: list, other: list) -> list:
     out = []
     for item in base:
         o = names.get((item.key, item.modbus))
-        out.append(replace(item, name=o.name, description=o.description) if o else item)
+        if o is None:
+            out.append(item)
+        elif isinstance(item, DiagItem):  # its source column is text too ("參數 01-11" / "Parameter 01-11")
+            out.append(replace(item, name=o.name, description=o.description, source=o.source))
+        else:
+            out.append(replace(item, name=o.name, description=o.description))
     return out
+
+
+def misaligned_groups(params: dict, groups: dict, texts: dict, titles: dict) -> set[int]:
+    """Parameter groups whose translated texts do not sit on their own rows; such a group keeps the base
+    language. Two signs, both seen in RD's files (OMS2MD1 and RMS1MD1 V0101 EN had names one or two rows off,
+    so 02-01 was shown as the lower limit that 02-02 is): the group's section row does not carry its number,
+    or a parameter the base file reserves has a name here.
+    """
+    # ponytail: a shift inside a group with a good section row and no reserved row is not seen; the bundled
+    # files are covered by tests/test_driverlist.py, an external folder is not
+    return {
+        int(pid[:2])
+        for pid, q in texts.items()
+        if (int(pid[:2]) in groups and int(pid[:2]) not in titles)
+        or (params[pid].reserved and not q.reserved)
+    }
 
 
 def _localize(params: dict, groups: dict, data: dict, found: FileSet) -> None:
@@ -341,14 +366,18 @@ def _localize(params: dict, groups: dict, data: dict, found: FileSet) -> None:
     stay from the base."""
     text = _text(found.text_mdi2)
     other = parse_mdi2(text)[1]
-    for pid, p in params.items():
-        o = other.get(pid)
-        if o is None:
-            continue
-        q = replace(p, name=o.name, description=o.description)
-        if q.reserved == p.reserved:  # the flag is read from the text: a translation must not flip it
+    titles = parse_group_titles(text)
+    texts = {
+        pid: replace(p, name=other[pid].name, description=other[pid].description)
+        for pid, p in params.items()
+        if pid in other
+    }
+    bad = misaligned_groups(params, groups, texts, titles)
+    for pid, q in texts.items():
+        # the reserved flag is read from the text: a translation must not flip it
+        if int(pid[:2]) not in bad and q.reserved == params[pid].reserved:
             params[pid] = q
-    groups.update(parse_group_titles(text))
+    groups.update({g: t for g, t in titles.items() if g not in bad})
     if found.ddi2 is None or found.text_ddi2 is None:
         return
     odata = parse_ddi2(_text(found.text_ddi2))

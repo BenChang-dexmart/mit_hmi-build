@@ -10,7 +10,11 @@ form and goes into the diagnostics zip.
 On a UART link (user 2026-11-13: A_HMI's UART moved in) it is A_HMI's Mini-Master: hex bytes typed with spaces,
 the CRC (RTU) or ':' LRC CR LF (ASCII) added when 加檢查碼 is on, sent and received bytes shown in decimal
 (or the reply as characters). Only a read (FC3) and a Multi-Drive / Lite broadcast whose every row is a stop
-are sent, the same rule as on CAN; A_HMI sends anything."""
+are sent, the same rule as on CAN; A_HMI sends anything.
+
+Command list (A_HMI's .CL file, Mini_Master.h): `CMD <frame as typed>` and `DELAY <ms>` lines, run in order,
+again from the top with 循環. Every CMD is checked against the rules above before the first one goes out, and
+the run stops at the first frame that fails (A_HMI checks nothing and never stops)."""
 
 import collections
 import re
@@ -29,6 +33,7 @@ from .worker import describe
 
 CAPTURE_MAX = 200_000  # frames kept for saving (a 1 Mbit/s bus fills it in a few minutes)
 SHOWN_MAX = 2000  # lines kept in the window
+CL_DELAY_MAX = 600_000  # ms, the longest DELAY of a command list
 _CANSEND = re.compile(r"\s*([0-9A-Fa-f]{1,3})#([0-9A-Fa-f.]*)\s*")
 
 
@@ -41,6 +46,37 @@ def parse_cansend(text: str) -> Frame:
     if len(hex_data) % 2:
         raise ValueError(T("資料的 16 進位位數要是偶數"))
     return Frame(int(m[1], 16), bytes.fromhex(hex_data))  # Frame refuses > 7FFh and > 8 bytes
+
+
+def parse_command_list(text: str) -> list[tuple[int, str, object]]:
+    """(line number, "CMD", frame text) and (line number, "DELAY", ms) of an A_HMI .CL file. Blank lines are
+    skipped; A_HMI repeats the previous line for anything it does not know, this raises ValueError."""
+    steps = []
+    for n, line in enumerate(text.splitlines(), 1):
+        words = line.split()
+        if not words:
+            continue
+        if words[0] == "CMD" and len(words) > 1:
+            steps.append((n, "CMD", " ".join(words[1:])))
+        elif (
+            words[0] == "DELAY"
+            and len(words) == 2
+            and words[1].isdecimal()
+            and 0 < int(words[1]) <= CL_DELAY_MAX
+        ):
+            steps.append((n, "DELAY", int(words[1])))
+        else:
+            raise ValueError(
+                T(
+                    "第 {n} 行不是 CMD 或 DELAY（1～{max} ms）：{line}",
+                    n=n,
+                    max=CL_DELAY_MAX,
+                    line=line.strip(),
+                )
+            )
+    if not any(kind == "CMD" for _n, kind, _v in steps):
+        raise ValueError(T("檔案裡沒有 CMD"))
+    return steps
 
 
 def candump_line(t: float, frame: Frame, channel: str = "can0") -> str:
@@ -101,7 +137,10 @@ def parse_uart(text: str, add_check: bool, ascii: bool) -> tuple[bytes, bytes]:
     try:
         data = bytes(int(t, 16) for t in text.split())
     except ValueError:
-        data = None
+        try:
+            data = bytes.fromhex(text)  # no spaces, as in A_HMI's ASCII command lists
+        except ValueError:
+            data = None
     if not data:
         raise ValueError(T("格式要像 11 03 80 00 00 05（16 進位位元組，以空白分開）"))
     if add_check:
@@ -145,6 +184,8 @@ class MiniMasterWindow(tk.Toplevel):
         self._new: collections.deque = collections.deque()  # frames not shown yet (filled on other threads)
         self._session = None
         self._job = None
+        self._script = None  # steps of the command list that is running
+        self._at = 0
         outer = ttk.Frame(self, padding=12)
         outer.pack(fill="both", expand=True)
         self.hint = ttk.Label(outer, style="Muted.TLabel", wraplength=theme.em(44), justify="left")
@@ -172,6 +213,15 @@ class MiniMasterWindow(tk.Toplevel):
         self.listen_box.pack(side="left", padx=(12, 0))
         ttk.Button(bar, text=T("清除"), command=self.clear).pack(side="right")
         ttk.Button(bar, text=T("存檔…"), command=self.save_dialog).pack(side="right", padx=6)
+        script_bar = ttk.Frame(outer)
+        script_bar.pack(fill="x", pady=(6, 0))
+        self.run_button = ttk.Button(script_bar, text=T("執行指令清單…"), command=self.run_dialog)
+        self.run_button.pack(side="left")
+        self.cycle = tk.BooleanVar(value=False)
+        ttk.Checkbutton(script_bar, text=T("循環"), variable=self.cycle).pack(side="left", padx=(12, 0))
+        self.stop_button = ttk.Button(script_bar, text=T("停止執行"), command=self.stop_script)
+        self.stop_button.pack(side="left", padx=(12, 0))
+        self.stop_button.state(["disabled"])
         self.text = tk.Text(outer, height=24, width=70, state="disabled", font="TkFixedFont")
         self.text.pack(fill="both", expand=True, pady=(8, 0))
         self.status = ttk.Label(outer, text="", style="Muted.TLabel")
@@ -272,46 +322,66 @@ class MiniMasterWindow(tk.Toplevel):
             messagebox.showerror("Mini-Master", describe(exc), parent=self)
 
     # ---------------------------------------------------------------- send
-    def send_frame(self):
+    def _fail(self, text: str, then) -> None:
+        if then is None:
+            messagebox.showerror("Mini-Master", text, parent=self)
+        else:
+            then(text)
+
+    def send_frame(self, text=None, then=None):
+        """Sends the typed frame, or text for a command list: then(None) when it is done, then(why) when it
+        was not sent or failed (no box)."""
         controller = self.app.controller
         if controller is None:
-            messagebox.showwarning(T("未連線"), T("請先連線"), parent=self)
+            if then is None:
+                messagebox.showwarning(T("未連線"), T("請先連線"), parent=self)
+            else:
+                then(T("請先連線"))
             return
+        if text is None:
+            text = self.entry.get()
         if self.uart:
-            self._send_uart(controller)
+            self._send_uart(controller, text, then)
             return
         try:
-            frame = parse_cansend(self.entry.get())
+            frame = parse_cansend(text)
             stop, what, call = plan(controller, frame)
         except ValueError as exc:
-            messagebox.showerror("Mini-Master", str(exc), parent=self)
-            return
+            return self._fail(str(exc), then)
         if stop:
-            call()  # stops go out now, on this thread, like the emergency stop
+            try:
+                call()  # stops go out now, on this thread, like the emergency stop
+            except Exception as exc:  # a full TX queue or BUS-OFF: a command list must hear of it
+                return self._fail(f"{what}\n\n{describe(exc)}", then)
             self.status.configure(text=T("已送出：{w}", w=what))
+            if then is not None:
+                then(None)
             return
 
         def done(result):
+            if not self.winfo_exists():  # language rebuild while the job ran
+                return
             if isinstance(result, BaseException):
-                messagebox.showerror("Mini-Master", f"{what}\n\n{describe(result)}", parent=self)
-            else:
-                self.status.configure(text=T("{w}：回覆 {r}", w=what, r=result.hex(" ").upper()))
+                return self._fail(f"{what}\n\n{describe(result)}", then)
+            self.status.configure(text=T("{w}：回覆 {r}", w=what, r=result.hex(" ").upper()))
+            if then is not None:
+                then(None)
 
         self.app.worker.submit(call, done, done)
 
-    def _send_uart(self, controller):
+    def _send_uart(self, controller, text, then=None):
         transport = controller.transport
         try:
-            frame, body = parse_uart(self.entry.get(), self.add_check.get(), transport.ascii)
+            frame, body = parse_uart(text, self.add_check.get(), transport.ascii)
             what = plan_uart(body)
         except ValueError as exc:
-            messagebox.showerror("Mini-Master", str(exc), parent=self)
-            return
+            return self._fail(str(exc), then)
 
         def done(result):
-            if isinstance(result, BaseException):
-                messagebox.showerror("Mini-Master", f"{what}\n\n{describe(result)}", parent=self)
+            if not self.winfo_exists():  # language rebuild while the job ran
                 return
+            if isinstance(result, BaseException):
+                return self._fail(f"{what}\n\n{describe(result)}", then)
             stamp = time.strftime("%H:%M:%S")
             shown = (
                 result.decode("ascii", errors="replace").strip()
@@ -325,6 +395,8 @@ class MiniMasterWindow(tk.Toplevel):
                 ]
             )
             self.status.configure(text=what)
+            if then is not None:
+                then(None)
 
         if body[0] == modbus.BROADCAST:  # a stop: now, on this thread, never behind the worker queue
             try:
@@ -334,6 +406,72 @@ class MiniMasterWindow(tk.Toplevel):
             return
         self.app.worker.submit(lambda: transport.send_raw(frame), done, done)
 
+    # ---------------------------------------------------------------- command list
+    def run_dialog(self):
+        path = filedialog.askopenfilename(
+            parent=self, title=T("執行指令清單…"), filetypes=[("Command List", "*.CL *.cl"), ("*", "*")]
+        )
+        if path:
+            self.run_script(path)
+
+    def run_script(self, path) -> None:
+        """Checks the whole file against the send rules, then runs it; nothing goes out when a line fails."""
+        controller = self.app.controller
+        if controller is None:
+            messagebox.showwarning(T("未連線"), T("請先連線"), parent=self)
+            return
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                steps = parse_command_list(f.read())
+        except (OSError, ValueError) as exc:
+            messagebox.showerror(
+                "Mini-Master", str(exc) if isinstance(exc, ValueError) else describe(exc), parent=self
+            )
+            return
+        for n, kind, value in steps:
+            if kind != "CMD":
+                continue
+            try:
+                if self.uart:
+                    plan_uart(parse_uart(value, self.add_check.get(), controller.transport.ascii)[1])
+                else:
+                    plan(controller, parse_cansend(value))
+            except ValueError as exc:
+                messagebox.showerror("Mini-Master", T("第 {n} 行：{e}", n=n, e=exc), parent=self)
+                return
+        self._set_script(steps)
+        self._step(steps)
+
+    def stop_script(self) -> None:
+        self._set_script(None)
+
+    def _set_script(self, steps) -> None:
+        self._script, self._at = steps, 0
+        self.run_button.state(["disabled" if steps else "!disabled"])
+        self.stop_button.state(["!disabled" if steps else "disabled"])
+
+    def _step(self, steps, error=None) -> None:
+        if steps is not self._script:  # stopped, or another list runs now
+            return
+        if error is not None:
+            line = steps[self._at - 1][0]
+            self._set_script(None)
+            messagebox.showerror(
+                "Mini-Master", T("指令清單停在第 {n} 行。", n=line) + f"\n\n{error}", parent=self
+            )
+            return
+        if self._at >= len(steps):
+            if not self.cycle.get():
+                self._set_script(None)
+                return
+            self._at = 0
+        _line, kind, value = steps[self._at]
+        self._at += 1
+        if kind == "DELAY":
+            self.after(value, self._step, steps)
+        else:  # the next line from the event loop: a list of stops must not hold the window
+            self.send_frame(value, lambda err: self.after(1, self._step, steps, err))
+
     # ---------------------------------------------------------------- window
     def show(self):
         self.deiconify()
@@ -342,6 +480,7 @@ class MiniMasterWindow(tk.Toplevel):
         self._tap_changed()
 
     def _close(self):
+        self.stop_script()
         self.withdraw()
         self._tap_changed()
 
@@ -350,6 +489,7 @@ class MiniMasterWindow(tk.Toplevel):
         self._tap_changed()
 
     def on_disconnected(self):
+        self.stop_script()
         self._layout()
         self._tap_changed()
 

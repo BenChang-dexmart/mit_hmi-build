@@ -78,7 +78,7 @@ for key in ("monitor", "diag"):
     report[f"{key}_sample"] = first[:8]
     report[f"{key}_changed_rows_in_2s"] = sum(a != b for a, b in zip(first, second, strict=False))
 app.notebook.select(app.pages["params"])
-for code in ("en", "zh_CN", "zh_TW"):
+for code in ("en", "zh_TW"):
     app.set_language(code)
     pump(3)
     report[f"lang_{code}"] = {

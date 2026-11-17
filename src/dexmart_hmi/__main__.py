@@ -87,7 +87,7 @@ def main(argv=None) -> int:
     )
     ap.add_argument("--model", help="for a drive whose device name no model lists; default Auto")
     ap.add_argument("--sdo-timeout", type=sdo_timeout, dest="sdo_timeout", help="seconds, 0.05..10")
-    ap.add_argument("--lang", choices=["zh_TW", "zh_CN", "en"])
+    ap.add_argument("--lang", choices=["zh_TW", "en"])
     args = vars(ap.parse_args(argv))
     from . import theme
     from .app import App
@@ -96,9 +96,8 @@ def main(argv=None) -> int:
     settings = merge_settings(defaults, saved, args)
     if args["lang"]:
         theme.save_settings({**saved, "lang": args["lang"]})
-    # start-up scan and connect, unless the command line names the bus (scripts and explicit setups)
     lock = theme.instance_lock()  # held until the process ends
-    app = App(settings, auto_connect=args["channel"] is None and args["nodes"] is None)
+    app = App(settings)  # no connect at start-up (user 2026-11-17): the operator presses ✔
     if lock is False:
         app.after(300, app.warn_second_instance)
     app.mainloop()

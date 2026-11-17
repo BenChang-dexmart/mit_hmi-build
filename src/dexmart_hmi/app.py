@@ -195,24 +195,6 @@ def pick_detected(rows, current: str, backend: str):
     return next(((c, n) for c, n in with_nodes if c.channel == want), None) or next(iter(with_nodes), None)
 
 
-def _no_node_reason(s: dict, rows) -> str:
-    """Status-bar text when the start-up scan found no node: the first concrete cause, else the checklist."""
-    if not rows:
-        return channel_choices(s["backend"], str(s["channel"]), int(s["bitrate"]))[2] or T("找不到轉接器。")
-    for c, nodes in rows:
-        if nodes is None:
-            return (
-                T("{c} 未啟用，請在終端機執行：", c=c.channel)
-                + " "
-                + detect.down_hint(c.channel, int(s["bitrate"]))
-            )
-        if isinstance(nodes, str):
-            return f"{c.channel}：{nodes}"
-    return T(
-        "轉接器正常，但沒有 node 回應：檢查馬達電源、CAN 線、終端電阻與通道（README「連不上時」），再到 ⚙ 按「偵測通道與 Node」。"
-    )
-
-
 def user_backends() -> list[str]:
     """Interfaces offered in 連線設定: what works on this OS. mock and mock-uart stay command-line options for
     tests and demos; socketcan is Linux only, gs_usb is offered on Windows (on Linux it detaches can0)."""
@@ -813,7 +795,7 @@ class TimingDialog(tk.Toplevel):
 
 
 class App(tk.Tk):
-    def __init__(self, settings: dict, auto_connect: bool = False):
+    def __init__(self, settings: dict):
         super().__init__()
         self.settings = {
             **UART_DEFAULTS,
@@ -862,8 +844,6 @@ class App(tk.Tk):
         self.bind_all("<Escape>", lambda _e: self.emergency_stop(), add="+")
         self.protocol("WM_DELETE_WINDOW", self._quit)
         self.after(self.WATCH_MS, self._watch)
-        if auto_connect:
-            self.after(300, self.auto_connect)
 
     def save(self):
         # the motor model is not saved: it comes from the device name, or from --model for this run
@@ -1350,8 +1330,7 @@ class App(tk.Tk):
             self.settings.update(dialog.result)
             self.save()
 
-    def connect(self, *, quiet: bool = False):
-        """quiet: a failure goes to the status bar, not a box (the start-up connect)."""
+    def connect(self):
         if self.controller is not None or self._connecting:
             return
         self._connecting = True
@@ -1412,10 +1391,7 @@ class App(tk.Tk):
                 self._set_status(READY, None)
                 if not isinstance(result, JobCancelled):
                     log.info("connect", error=f"{type(result).__name__}: {result}")
-                    if quiet:
-                        self.note(T("自動連線失敗：{e}", e=brief(result)), theme.DANGER)
-                    else:
-                        messagebox.showerror(T("連線"), describe(result))
+                    messagebox.showerror(T("連線"), describe(result))
                 return
             log.info("connect", backend=s["backend"], channel=s["channel"], online=list(result[1]))
             self.controller, online, current, self.model_source = result
@@ -1432,51 +1408,6 @@ class App(tk.Tk):
                 page.on_connected(self.motor)
 
         self.worker.submit(open_bus, done, done)
-
-    def auto_connect(self):
-        """Start-up: scan every channel of the saved interface (SDO reads of 1001h only, nodes 1-32) and connect
-        to the first one with nodes, so plugging in the adapter and opening the HMI is enough. Nothing found:
-        the status bar says why; no dialog."""
-        if self.controller is not None or self._connecting:
-            return
-        if self.settings["backend"] in UART_BACKENDS:  # no scan: one drive per port, at the slave id given
-            ports = [c.channel for c in detect.channels(self.settings["backend"])]
-            if self.settings["channel"] not in ports:  # e.g. "can0" left from a CAN connection
-                if len(ports) != 1:
-                    self.note(T("自動連線失敗：{e}", e=T("請在連線設定選擇序列埠")), theme.DANGER)
-                    return
-                self.settings["channel"] = ports[0]
-            self.connect(quiet=True)
-            return
-        self._connecting = True
-        self._update_buttons()
-        self.note(T("自動偵測轉接器與 Node…"), theme.MUTED)
-        s = dict(self.settings)
-        stop_gen = self.stop_gen
-
-        def done(rows):
-            self._connecting = False
-            self._update_buttons()
-            if (
-                self.settings != s or self.stop_gen != stop_gen
-            ):  # ⚙ changed the settings or ■ was pressed meanwhile
-                self.note(T("自動連線已取消。"), theme.MUTED)
-                return
-            if isinstance(rows, BaseException):
-                log.info("scan", backend=s["backend"], error=f"{type(rows).__name__}: {rows}")
-                self.note(T("自動連線失敗：{e}", e=brief(rows)), theme.DANGER)
-                return
-            for c, nodes in rows:
-                log.info("scan", backend=s["backend"], channel=c.channel, up=c.up, nodes=nodes)
-            best = pick_detected(rows, str(s["channel"]), s["backend"])
-            if best is None:
-                self.note(_no_node_reason(s, rows), theme.DANGER)
-                return
-            self.settings.update(channel=best[0].channel, nodes=",".join(map(str, best[1])))
-            self.save()
-            self.connect()
-
-        self.worker.submit(lambda: detect_nodes(s), done, done)
 
     def _show_connection(self):
         s, m = self.connected_with, self.motor

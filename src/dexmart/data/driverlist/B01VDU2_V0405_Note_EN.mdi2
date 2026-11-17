@@ -24,7 +24,7 @@ ID,Value,Def,Max,Min,Ram,Addrees,Lv,Type,Parameter,HMI Description,Apply,Version
 01-15:,1000,1000,65535,0,1000,010Eh,1,Protect,UVP Alarm Delay,Stop output when UVP. Alarm occurs when UVP last is more than this value.. Unit = 1ms,C,100,0
 01-16:,100,100,65535,0,100,010Fh,1,Protect,Hall Alarm Delay,Stop output when Hall Fault. Alarm occurs when Hall fault last is more than this value.. Unit = 1ms,C,100,0
 ,value,def,max,min,Ram,,,,2,General,,,
-02-01:,0,0,1,0,0,0200h,0,IO,SC/CC 模式,"0 = SC Mode, 1 = CC Mode",C,100,0
+02-01:,0,0,1,0,0,0200h,0,IO,SC/CC Mode,"0 = SC Mode, 1 = CC Mode",C,100,0
 02-02:,0,0,1,0,0,0201h,1,Advance,Phase ADV ON/oFF,"0 = OFF, 1 = ON",C,100,0
 02-03:,128,128,255,0,0,0202h,1,Advance,Phase ADV ratio,128: Normal，>128 :adv for (x - 128)/128，<128 :lag for (128 - x)/128,C,100,36
 02-04:,3,3,3,3,3,0203h,1,Advance,Drive Type,0 = Slow Decay，1 = Fast Decay，2 = Abs Drive，3 = Single Abs Drive，4 = Sine Wave (res),C,100,0
@@ -139,9 +139,9 @@ this setting. 0 = disabled ; 1~100 = 0.1 ~ 10 sec",C,100,0
 08-09:,1,1,1,0,1,0808h,0,Operation,Position Keeping,"0 = Free, 1 = Dynamic Brake(Motor Short),",C,100,0
 08-10:,200,200,400,0,200,0809h,0,IO,VA-OUT Speed Range,VA-OUT is ON when the difference of motor speed and target speed is smaller than this range. (Unit: r/min),C,100,0
 08-11:,30,30,100,0,30,080Ah,0,Operation,BRAKE Delay,"The delay time for BRAKE-OUT to
-lock the brake after motor stop ( Unit：0.1秒 )",C,100,0
+lock the brake after motor stop ( Unit: 0.1 s )",C,100,0
 08-12:,25,25,100,0,25,080Bh,0,Operation,KEY-SWITCH Off Delay,"The motor delecerate to stop in this
-time after KEY-SWITCH is off. (Unit：0.1秒)",C,100,0
+time after KEY-SWITCH is off. (Unit: 0.1 s)",C,100,0
 08-13:,1,1,1000,0,1,080Ch,1,Advance,Emergancy ACC,Unit：0.1 sec,C,100,0
 08-14:,2,2,1000,0,2,080Dh,1,Advance,Emergancy DEC,Unit：0.1 sec,C,100,0
 08-15:,2400,2400,65535,0,2400,080Eh,0,Common,BATT-GAUGE1 Voltage,Unit：0.01V,C,100,0

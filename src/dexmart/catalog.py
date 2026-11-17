@@ -3,7 +3,7 @@
 import math
 from dataclasses import dataclass
 
-from .driverlist import DriverFile
+from .driverlist import DriverFile, language
 from .errors import ConfigError
 from .params import ParamSpec
 
@@ -88,9 +88,13 @@ MIT_FILES = frozenset(
 OVERLAY_FAMILY = frozenset((model, fw) for model, fw, _version in MIT_FILES)
 
 # Shown after the file's own text on MIT firmware: the files predate MIT (spec 2026-10-07 multi-motor).
+# (Chinese, English): by the DRIVERLIST text language, as the description they follow
 MIT_NOTES = {
-    "01-11": "；6 = MIT_Mode（MIT v7 §6）",
-    "09-19": "；MIT 只能用 1～15（MIT 合法 ID 與參數檔 Max 32 的交集）",
+    "01-11": ("；6 = MIT_Mode（MIT v7 §6）", "; 6 = MIT_Mode (MIT v7 §6)"),
+    "09-19": (
+        "；MIT 只能用 1～15（MIT 合法 ID 與參數檔 Max 32 的交集）",
+        "; MIT can use only 1 to 15 (the MIT IDs within the file's Max 32)",
+    ),
 }
 
 
@@ -114,7 +118,7 @@ def build_catalog(driver: DriverFile, overlay: dict[str, ParamSpec]) -> dict[str
             note = f"{driver.model} V{driver.version:04d} file marks {pid} reserved; the drive's own Max/Min apply"
             check_drive_range = True
         if mit_file and pid in MIT_NOTES and not (pid == "01-11" and "MIT" in description):
-            description += MIT_NOTES[pid]
+            description += MIT_NOTES[pid][1 if language() == "EN" else 0]
         catalog[pid] = Entry(
             id=pid,
             name=name,

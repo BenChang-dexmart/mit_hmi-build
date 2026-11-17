@@ -260,6 +260,118 @@ def test_english_texts_but_chinese_numbers(tmp_path):
     )
 
 
+@pytest.mark.parametrize("lang", ["EN", "CHS"])
+def test_bundled_translations_sit_on_their_own_rows(lang):
+    """RD's OMS2MD1 and RMS1MD1 V0101 EN files had names one or two rows off (repaired 2026-11-17)."""
+    from dataclasses import replace
+
+    from dexmart import driverlist
+    from dexmart.driverlist import _text, misaligned_groups, parse_group_titles, parse_mdi2
+
+    driverlist.set_language(lang)
+    sets = [f for f in scan_files().files.values() if f.text_mdi2 is not None]
+    assert sets
+    for found in sets:
+        base, other = _text(found.mdi2), _text(found.text_mdi2)
+        params, texts = parse_mdi2(base)[1], parse_mdi2(other)[1]
+        texts = {
+            pid: replace(p, name=texts[pid].name, description=texts[pid].description)
+            for pid, p in params.items()
+            if pid in texts
+        }
+        bad = misaligned_groups(params, parse_group_titles(base), texts, parse_group_titles(other))
+        assert not bad, (found.text_mdi2.name, bad)
+        if found.text_ddi2 is not None:  # monitor, history and diagnosis: reserved items in the same places
+            key = (found.model, found.fw, found.version)
+            there = {(i.key, i.modbus): i.name for i in _monitor_items(load_driver_file(*key))}
+            driverlist.set_language("CH")
+            here = {(i.key, i.modbus): i.name for i in _monitor_items(load_driver_file(*key))}
+            driverlist.set_language(lang)
+            off = [k for k in here if (here[k] == "-") != (there[k] == "-")]
+            assert not off, (found.text_ddi2.name, off)
+
+
+def test_every_bundled_file_has_english_texts():
+    """User 2026-11-17: the offline view in English showed Chinese for every drive family without an EN file."""
+    import re
+
+    from dexmart import driverlist
+    from dexmart.driverlist import _load
+
+    cjk = re.compile("[\u4e00-\u9fff]")
+    driverlist.set_language("EN")
+    for key, found in scan_files().files.items():
+        assert found.text_mdi2 is not None and (found.ddi2 is None or found.text_ddi2 is not None), key
+        d = _load(found)
+        texts = [p.name + p.description for p in d.params.values()] + list(d.groups.values())
+        texts += [i.name for i in _monitor_items(d)]
+        assert not [t for t in texts if cjk.search(t)], key
+
+
+def _monitor_items(d):
+    groups = [*d.monitor.values(), d.alarm_history, d.com_error_history, d.diagnosis]
+    return [i for items in groups for i in items]
+
+
+def test_a_misaligned_translation_group_keeps_the_base_language(tmp_path):
+    from dexmart import driverlist
+
+    _copy_bundled(tmp_path, "OMS2MD1_V0101_Note_CH", "OMS2MD1_V0101_Note_CH")
+    src = files("dexmart").joinpath("data", "driverlist")
+    en = src.joinpath("OMS2MD1_V0101_Note_EN.mdi2").read_text(encoding="utf-8-sig")
+    # group 2 as RD's file had it: the section row carries the first name; group 3: a name on a reserved row
+    assert ",2,General," in en and "\n03-16:" in en
+    en = en.replace(",2,General,", ",Speed Control Upper Limit,Upper limit,")
+    row = next(line for line in en.splitlines() if line.startswith("03-16:"))
+    en = en.replace(row, row.replace(",-,Reserved,", ",M1: Something,Unit: 1ms,"))
+    (tmp_path / "OMS2MD1_V0101_Note_EN.mdi2").write_text(en, encoding="utf-8")
+
+    ch = load_driver_file("OMS2", "MD1", 101, external=tmp_path)
+    driverlist.set_language("EN")
+    d = load_driver_file("OMS2", "MD1", 101, external=tmp_path)
+    assert d.params["01-11"].name == "M1: Control Mode" and d.params["04-01"].name != ch.params["04-01"].name
+    for pid in ("02-01", "02-02", "03-01", "03-16"):
+        assert d.params[pid].name == ch.params[pid].name
+    assert d.groups[2] == ch.groups[2]
+
+
+def test_bundled_english_names_of_the_repaired_files():
+    from dexmart import driverlist
+
+    driverlist.set_language("EN")
+    for model in ("OMS2", "RMS1"):
+        p = load_driver_file(model, "MD1", 101).params
+        assert p["02-01"].name.endswith("Upper Limit") and p["05-23"].name == "CAN Communication Timeout"
+        assert p["06-01"].name.startswith("X0") and p["07-01"].name == "M1: Control Algorithm"
+        assert p["09-19"].name == "RS485/CAN ID" and p["09-32"].name == "RS485/CAN Selection"
+
+
+def test_every_joint_module_file_has_english_texts():
+    """User 2026-11-17: parameter texts follow the interface language. RD supplied EN files for OMS2 V0101 and
+    RMS1 V0101 only; the others were made from their own CH files (same rows and numbers, texts translated)."""
+    import re
+
+    from dexmart import driverlist
+    from dexmart.catalog import MIT_FILES, build_catalog
+    from dexmart.models import load_params
+
+    cjk = re.compile(r"[\u4e00-\u9fff]")
+    for key in sorted(MIT_FILES):
+        ch = load_driver_file(*key)
+        driverlist.set_language("EN")
+        en = load_driver_file(*key)
+        notes = [e.description for e in build_catalog(en, load_params()).values()]  # MIT notes follow it too
+        driverlist.set_language("CH")
+        texts = notes + [t for p in en.params.values() for t in (p.name, p.description)]
+        texts += [t for i in _monitor_items(en) for t in (i.name, i.description)]
+        texts += [t for items in en.dynamic.values() for i in items for t in (i.name, i.description)]
+        texts += [i.source for i in en.diagnosis]
+        assert not [t for t in texts if cjk.search(t)], key
+        numbers = [[(p.default, p.max, p.min, p.reserved) for p in d.params.values()] for d in (ch, en)]
+        assert numbers[0] == numbers[1], key
+        assert any(cjk.search(i.source) for i in ch.diagnosis)  # the Chinese load keeps its own source texts
+
+
 def test_two_files_of_one_language_and_header_are_a_duplicate(tmp_path):
     _copy_bundled(tmp_path, "OMS2MD1_V0101_Note_EN", "a_EN")
     _copy_bundled(tmp_path, "OMS2MD1_V0101_Note_EN", "b_EN")

@@ -199,7 +199,7 @@ ID,Value,Def,Max,Min,Ram,Addrees,Lv,Type,Parameter,HMI Description,Apply,Version
 06-25:,0,0,0,0,0,0618h,0,IO,-,Reserved,,100,0
 06-26:,0,0,0,0,0,0619h,0,IO,-,Reserved,,100,0
 06-27:,0,0,0,0,0,061Ah,0,IO,-,Reserved,,100,0
-06-28:,0,0,2,0,0,061Bh,0,IO,Encoder Out Mode,0 = Direction ( DIR_OUT ) + Pulse ( SPD_OUT ); 1 = Encoder A + B; 2 = Encoder A + B Reversed ( Encoder A + B 分別為 SPD_OUT 與 DIR_OUT ) ,C,100,0
+06-28:,0,0,2,0,0,061Bh,0,IO,Encoder Out Mode,0 = Direction ( DIR_OUT ) + Pulse ( SPD_OUT ); 1 = Encoder A + B; 2 = Encoder A + B Reversed ( Encoder A + B are SPD_OUT and DIR_OUT respectively ) ,C,100,0
 06-29:,0,0,65535,0,0,061Ch,0,IO,MBRAKE function,"0=GPIO type ; other=PWM: Compensation(1ditgit, 0=disabled)+Time(2digits, 0.1sec)+ Duty(3digits, 0.1%). Ex:5050=50%duty after 5.0sec.",C,100,0
 06-30:,100,100,1000,0,100,061Dh,0,IO,VA-OUT Speed Range,VA-OUT is ON when the difference of motor speed and target speed is smaller than this range. (Unit: r/min),C,100,0
 06-31:,1000,1000,10000,0,1000,061Eh,0,IO,EN-OUT Speed,EN-OUT is ON when motor speed is higher than this value.(Unit: r/min),C,100,0

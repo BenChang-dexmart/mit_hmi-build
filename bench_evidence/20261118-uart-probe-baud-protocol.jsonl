@@ -1,0 +1,14 @@
+# 2026-11-18 read-only UART probe (Modbus reads, slave 255) on the bench PJI106 over USB-RS-485 (CH343, /dev/ttyACM0); script: Controller.uart + transport.read_node() per baud x protocol, default transport timeout
+{"port": "/dev/serial/by-id/usb-1a86_USB_Single_Serial_5ACB042037-if00", "protocol": "rtu", "baud": 230400, "slave": 255, "error": "OSError: Modbus slave 255: no answer", "s": 0.807}
+{"port": "/dev/serial/by-id/usb-1a86_USB_Single_Serial_5ACB042037-if00", "protocol": "rtu", "baud": 115200, "slave": 255, "node": 6, "s": 0.092}
+{"port": "/dev/serial/by-id/usb-1a86_USB_Single_Serial_5ACB042037-if00", "protocol": "rtu", "baud": 57600, "slave": 255, "error": "OSError: Modbus slave 255: no answer", "s": 0.792}
+{"port": "/dev/serial/by-id/usb-1a86_USB_Single_Serial_5ACB042037-if00", "protocol": "rtu", "baud": 38400, "slave": 255, "error": "OSError: Modbus slave 255: no answer", "s": 0.792}
+{"port": "/dev/serial/by-id/usb-1a86_USB_Single_Serial_5ACB042037-if00", "protocol": "rtu", "baud": 19200, "slave": 255, "error": "OSError: Modbus slave 255: no answer", "s": 0.742}
+{"port": "/dev/serial/by-id/usb-1a86_USB_Single_Serial_5ACB042037-if00", "protocol": "rtu", "baud": 9600, "slave": 255, "error": "OSError: Modbus slave 255: no answer", "s": 0.795}
+{"port": "/dev/serial/by-id/usb-1a86_USB_Single_Serial_5ACB042037-if00", "protocol": "ascii", "baud": 230400, "slave": 255, "error": "OSError: Modbus slave 255: no answer", "s": 0.74}
+{"port": "/dev/serial/by-id/usb-1a86_USB_Single_Serial_5ACB042037-if00", "protocol": "ascii", "baud": 115200, "slave": 255, "error": "OSError: Modbus slave 255: no answer", "s": 0.742}
+{"port": "/dev/serial/by-id/usb-1a86_USB_Single_Serial_5ACB042037-if00", "protocol": "ascii", "baud": 57600, "slave": 255, "error": "OSError: Modbus slave 255: no answer", "s": 0.742}
+{"port": "/dev/serial/by-id/usb-1a86_USB_Single_Serial_5ACB042037-if00", "protocol": "ascii", "baud": 38400, "slave": 255, "error": "OSError: Modbus slave 255: no answer", "s": 0.744}
+{"port": "/dev/serial/by-id/usb-1a86_USB_Single_Serial_5ACB042037-if00", "protocol": "ascii", "baud": 19200, "slave": 255, "error": "OSError: Modbus slave 255: no answer", "s": 0.744}
+{"port": "/dev/serial/by-id/usb-1a86_USB_Single_Serial_5ACB042037-if00", "protocol": "ascii", "baud": 9600, "slave": 255, "error": "OSError: Modbus slave 255: no answer", "s": 0.795}
+{"after_sweep": true, "baud": 115200, "protocol": "rtu", "node": 6, "s": 0.03}

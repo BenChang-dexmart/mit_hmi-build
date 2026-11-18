@@ -3044,9 +3044,9 @@ class MitPage(ToolPage):
             self.vars[key] = var
             ttk.Label(grid, text=T(label), width=14).grid(row=r, column=0, sticky="w", pady=3)
             ttk.Label(grid, text=f"{lo:g}", style="Muted.TLabel").grid(row=r, column=1, sticky="e")
-            ttk.Scale(grid, from_=lo, to=hi, variable=var, command=self._slid(var, step, digits)).grid(
-                row=r, column=2, sticky="ew", padx=6
-            )
+            ttk.Scale(  # no keyboard focus: Tab would land on it and End jumps to the range end
+                grid, from_=lo, to=hi, variable=var, command=self._slid(var, step, digits), takefocus=False
+            ).grid(row=r, column=2, sticky="ew", padx=6)
             ttk.Label(grid, text=f"{hi:g}", style="Muted.TLabel").grid(row=r, column=3, sticky="w")
             spin = ttk.Spinbox(
                 grid,
@@ -3150,6 +3150,8 @@ class MitPage(ToolPage):
         m = self.motor
         if m is None or not self.visible or self.active() or self._check is not None:
             return
+        if self.app.mit_group.page.holds(m):  # prepare() holds _op_lock and would block the group's send_mit
+            return
         self._check = ("busy", "")
 
         def done(result):
@@ -3171,6 +3173,7 @@ class MitPage(ToolPage):
             and self._enabled_motor is m
             and self._enabled_gen == self.app.stop_gen
             and not m.watchdog_tripped
+            and not self.app.mit_group.page.holds(m)
         )
 
     def _ready_state(self) -> tuple[str, str]:
@@ -3212,6 +3215,14 @@ class MitPage(ToolPage):
         m = self.app.require_motor()
         if m is None or self.active() or self._checked_target() is None:
             return
+        if self.app.mit_group.page.holds(m):
+            self.app.warn("Enable", T("Node {n} 由 {w} 控制中，請先停止。", n=m.node, w=T("MIT 多軸控制")))
+            return
+        refusal = self.app.mit_group.page.bus_refusal(self._rate())
+        if refusal:
+            self.app.warn("Enable", refusal)
+            return
+        gen = self.app.stop_gen
         if not self.app.confirm(
             "Enable",
             T(
@@ -3223,10 +3234,12 @@ class MitPage(ToolPage):
             m,
         ):
             return
+        if self.app.stop_gen != gen:  # Esc while the box was open: a stop outranks the yes
+            log.info("mit enable cancelled by a stop during the confirm", node=m.node)
+            return
         self.stop_stream()
         _pos, _vel, kp, kd, tau = self._target()
         streamer = self.streamer = MitStreamer(m, self._rate())
-        gen = self.app.stop_gen
         self._enabling = True
 
         def cancelled():
@@ -3278,6 +3291,9 @@ class MitPage(ToolPage):
         self._enabled_gen = None
         self.app.stop_gen += 1
         self.stop_stream()
+        if self.app.mit_group.page.holds(self.motor):  # never one axis of a group: FD to all of them
+            self.app.mit_group.page.disable()
+            return
         if self.motor is not None and self._send_fd(self.motor):  # lock-free, on the Tk thread
             log.info("mit disable", node=self.motor.node)  # after the FD: a slow log write must not delay it
 
@@ -3304,8 +3320,8 @@ class MitPage(ToolPage):
         m = self.app.require_motor()
         if m is None:
             return
-        if self.active() or self.can_send():  # a new zero under a running stream is a position step
-            messagebox.showwarning("Set Zero", T("請先按 Disable，再設定零點。"), parent=self)
+        if self.active() or self.can_send() or self.app.mit_group.page.holds(m):  # a position step
+            self.app.warn("Set Zero", T("請先按 Disable，再設定零點。"), parent=self)
             return
         if self.app.confirm(
             "Set Zero",
@@ -3354,6 +3370,10 @@ class MitPage(ToolPage):
             return
         target = self._checked_target()
         if target is None:
+            return
+        refusal = self.app.mit_group.page.bus_refusal(self._rate())
+        if refusal:
+            self.app.warn("MIT", refusal)
             return
         self.streamer = MitStreamer(m, self._rate())
         self.streamer.set_target(*target)

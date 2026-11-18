@@ -665,6 +665,9 @@ class AdvancedDialog(tk.Toplevel):
         prepare() and the pages are bound again)."""
         if self.app.refuse_while_controlled(title, m):
             return True
+        if self.app.mit_group.active():  # driver_file_changed rebinds every page: the group would get FD
+            self.app.warn(title, T("MIT 多軸控制執行中，請先停止。"), parent=self)
+            return True
         if self.app.netio.page.motion_on():
             messagebox.showwarning(
                 title,
@@ -925,7 +928,7 @@ class App(tk.Tk):
     def _show_crash(self, text: str):
         """After the traceback is logged: status bar while MIT runs (a modal box would hide the stop button,
         same rule as App.run), one dialog at a time otherwise (a failing periodic callback must not stack them)."""
-        if self.mit.active() or self._crash_box_open:
+        if self.mit_active() or self._crash_box_open:
             self.note(T("程式錯誤") + f"：{text.splitlines()[0]}", theme.DANGER)
             return
         self._crash_box_open = True
@@ -1015,6 +1018,9 @@ class App(tk.Tk):
             self.notebook.add(page, text=title)
             self.pages[key] = page
         self.mit = MitWindow(self)  # tool windows exist all the time, hidden until opened
+        from .mit_group_window import MitGroupWindow
+
+        self.mit_group = MitGroupWindow(self)
         self.cia402 = Cia402Window(self)
         self.netio = NetIoWindow(self)
         from .multidrive_window import MultiDriveWindow
@@ -1027,6 +1033,7 @@ class App(tk.Tk):
         self._listeners = [
             *self.pages.values(),
             self.mit,
+            self.mit_group,
             self.cia402,
             self.netio,
             self.md_window,
@@ -1078,6 +1085,7 @@ class App(tk.Tk):
             "工具",
             [
                 ("MIT 控制", self.open_mit),
+                ("MIT 多軸控制", self.open_mit_group),
                 ("CiA 402 控制", self.open_cia402),
                 ("Net IO", self.open_netio),
                 ("Multi-Drive", lambda: self.md_window.show()),
@@ -1124,7 +1132,7 @@ class App(tk.Tk):
         """Rebuild every window in the new language; the connection and the drive state are kept."""
         if code == lang():
             return
-        if self.mit.active():
+        if self.mit_active():
             messagebox.showwarning(T("語言"), T("MIT 控制執行中，請先停止再切換語言。"))
             self.lang_var.set(lang())
             return
@@ -1162,6 +1170,7 @@ class App(tk.Tk):
             page.on_disconnected()
         for win in (
             self.mit,
+            self.mit_group,
             self.cia402,
             self.netio,
             self.md_window,
@@ -1258,7 +1267,7 @@ class App(tk.Tk):
                     )
                 return
             log.info("action", what=what, error=f"{type(exc).__name__}: {exc}")
-            if self.mit.active():  # no modal box while MIT runs: it would hide the stop button
+            if self.mit_active():  # no modal box while MIT runs: it would hide the stop button
                 self._set_status(T("{what} 失敗", what=what or T("錯誤")), exc)
                 return
             messagebox.showerror(what or T("錯誤"), describe(exc))
@@ -1453,7 +1462,7 @@ class App(tk.Tk):
         if node not in self.online:
             messagebox.showwarning(T("目前軸"), T("Node {n} 離線，不能切換。", n=node))
             return
-        if self.mit.active():
+        if self.mit_active():
             messagebox.showwarning(T("目前軸"), T("MIT 控制執行中，請先停止再切換軸。"))
             return
         if self.cia402.active():  # same as MIT: the drive stays enabled and its window would be gone
@@ -1513,6 +1522,20 @@ class App(tk.Tk):
     def open_mit(self):
         if not self.can_only(T("MIT 控制")):
             self.mit.show()
+
+    def open_mit_group(self):
+        if not self.can_only(T("MIT 多軸控制")):
+            self.mit_group.show()
+
+    def mit_active(self) -> bool:
+        return self.mit.active() or self.mit_group.active()
+
+    def warn(self, title: str, text: str, parent=None) -> None:
+        """A warning box, or the status bar while MIT streams (a modal box would hide the stop button)."""
+        if self.mit_active():
+            self.note(f"{title}：{text}".replace("\n", " "), theme.DANGER)
+        else:
+            messagebox.showwarning(title, text, parent=parent or self)
 
     def open_cia402(self):
         if not self.can_only(T("CiA 402 控制")):
@@ -1863,6 +1886,10 @@ class App(tk.Tk):
             self.mit.stop_stream()  # frames after the FD meet a disabled drive
         except Exception:
             pass
+        try:
+            self.mit_group.page.stop_streams()
+        except Exception:
+            pass
         if controller is None:
             return
         motors = list(controller.motors.values())
@@ -1917,7 +1944,7 @@ class App(tk.Tk):
         m = m or self.motor
         if m is None:
             return ""
-        if m is self.motor and self.mit.active():
+        if (m is self.motor and self.mit.active()) or self.mit_group.page.holds(m):
             return "MIT"
         if m is self.motor and self.cia402.active():
             return "CiA 402"
@@ -1933,9 +1960,7 @@ class App(tk.Tk):
         if not holder or (mit_only and holder != "MIT"):
             return False
         log.info("refused while controlled", what=title, holder=holder)  # bench 2026-11-16: left no trace
-        messagebox.showwarning(
-            title, T("{w} 控制中：請先停止（Disable、Disable Voltage 或關閉該視窗）再執行。", w=holder)
-        )
+        self.warn(title, T("{w} 控制中：請先停止（Disable、Disable Voltage 或關閉該視窗）再執行。", w=holder))
         return True
 
     def _quit(self):

@@ -1902,6 +1902,22 @@ def test_mit_window_checks_by_itself_and_sends_only_after_enable(app, monkeypatc
     assert not page.visible
 
 
+def test_mit_esc_while_the_enable_confirm_is_open_starts_nothing(app, monkeypatch):
+    def esc_then_yes(*_a, **_k):  # Esc is the emergency stop in dialogs too
+        app.emergency_stop()
+        return True
+
+    monkeypatch.setattr(app, "confirm", esc_then_yes)
+    _connect(app)
+    page = app.mit.page
+    drive = _drive(app)
+    app.open_mit()
+    _until(app, lambda: page.ready_text.cget("text").startswith("就緒"))
+    page.enable()
+    _pump(app, 0.5)
+    assert not drive.enabled and not page.active()
+
+
 def test_mit_window_shows_why_it_is_not_ready(app):
     _connect(app)
     _drive(app).ram[(1, 11)] = 5  # CiA 402, not MIT
@@ -3120,7 +3136,8 @@ def test_set_zero_and_configure_are_refused_while_mit_holds_the_axis(app, monkey
     try:
         page.set_zero()
         app.configure_drive()
-        assert len(warnings) == 2 and "MIT" in warnings[1] and asked == []
+        assert warnings == [] and asked == []  # no box while MIT runs: it would hide the stop button
+        assert "MIT" in app.status_label.cget("text")  # Configure's refusal, after Set Zero's
     finally:
         page.streamer = None
     app.configure_drive()
@@ -3832,3 +3849,532 @@ def test_offline_view_shows_the_file_of_the_last_connected_drive(app):
     page = app.pages["params"]
     assert page.offline_box.get().startswith("OMS2MD1 V0100")
     assert not re.search("[\u4e00-\u9fff]", page.offline_catalog["02-01"].name)
+
+
+def _group(multi, monkeypatch, nodes=(6, 7)):
+    """The MIT multi-axis page with nodes ticked; confirm answers yes and records its text."""
+    asked = []
+    monkeypatch.setattr(multi, "confirm", lambda title, text, *a, **k: asked.append(text) or True)
+    monkeypatch.setattr("tkinter.messagebox.showwarning", lambda *a, **k: asked.append(a))
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda *a, **k: asked.append(a))
+    multi.mit_group.show()
+    page = multi.mit_group.page
+    assert set(page.rows) == {6, 7}  # node 8 is offline
+    for n in nodes:
+        page.rows[n]["on"].set(True)
+    return page, asked
+
+
+def _hmi_mit_threads():
+    import threading
+
+    return [t for t in threading.enumerate() if t.name == "hmi-mit" and t.is_alive()]
+
+
+def test_mit_group_enables_and_disables_both_axes(multi, monkeypatch):
+    page, asked = _group(multi, monkeypatch)
+    drives = multi.controller.transport.drives
+    page.enable()
+    _until(multi, lambda: not page._enabling)
+    assert len(asked) == 1 and "Node 6" in asked[0] and "Node 7" in asked[0]
+    assert drives[6].enabled and drives[7].enabled
+    assert all(s.running for _m, s in page.group.values()) and len(page.group) == 2
+    _pump(multi, 0.5)  # the trip tick sees fresh feedback on both
+    assert len(page.group) == 2
+    assert multi.control_holder(multi.controller.motors[7]) == "MIT"  # held, not the current axis
+    multi.select_axis(7)
+    _pump(multi, 0.2)
+    assert multi.motor.node == 6  # axis switch refused
+    page.disable()
+    _pump(multi, 0.3)
+    assert not drives[6].enabled and not drives[7].enabled and not _hmi_mit_threads()
+
+
+def test_mit_group_refuses_a_driver_change_on_another_axis_without_a_box(multi, monkeypatch):
+    from dexmart_hmi.app import AdvancedDialog
+
+    page, asked = _group(multi, monkeypatch, nodes=(7,))  # node 6, the current axis, stays free
+    drives = multi.controller.transport.drives
+    page.enable()
+    _until(multi, lambda: not page._enabling)
+    assert multi.control_holder(multi.motor) == ""
+    dialog = AdvancedDialog(multi, multi)
+    try:
+        assert dialog._busy("x", multi.motor)  # its rebind would send FD to node 7
+    finally:
+        dialog.destroy()
+    assert len(asked) == 1  # the confirm only: a box while MIT streams hides the stop button
+    _pump(multi, 0.3)
+    assert drives[7].enabled and 7 in page.group
+    page.disable()
+    _pump(multi, 0.3)
+    assert not drives[7].enabled
+
+
+def test_mit_group_sends_nothing_when_one_prepare_is_refused(multi, monkeypatch):
+    from dexmart.errors import SafetyError
+
+    page, _asked = _group(multi, monkeypatch)
+    m7 = multi.controller.motors[7]
+
+    def refused():
+        raise SafetyError("no")
+
+    monkeypatch.setattr(m7, "prepare", refused)
+    fcs = []
+    for m in multi.controller.motors.values():
+        monkeypatch.setattr(m, "enable", lambda m=m: fcs.append(m.node))
+    drives = multi.controller.transport.drives
+    page.enable()
+    _until(multi, lambda: not page._job)
+    _pump(multi, 0.2)
+    assert fcs == [] and not page.group  # not one FC: every prepare() runs before the first FC
+    assert not any(d.enabled for d in drives.values())
+
+
+def test_mit_group_trips_both_axes_when_one_streamer_fails(multi, monkeypatch):
+    page, asked = _group(multi, monkeypatch)
+    drives = multi.controller.transport.drives
+    page.enable()
+    _until(multi, lambda: not page._enabling)
+    assert drives[6].enabled and drives[7].enabled
+    page.group[7][1].error = OSError("link")
+    _until(multi, lambda: not page.group)
+    _pump(multi, 0.3)
+    assert not drives[6].enabled and not drives[7].enabled and not _hmi_mit_threads()
+    assert any(isinstance(a, tuple) for a in asked)  # one warning box, from after(0)
+
+
+def test_mit_group_is_stopped_by_the_emergency_stop(multi, monkeypatch):
+    page, _asked = _group(multi, monkeypatch)
+    drives = multi.controller.transport.drives
+    page.enable()
+    _until(multi, lambda: not page._enabling)
+    multi.emergency_stop()
+    _pump(multi, 0.3)
+    assert not drives[6].enabled and not drives[7].enabled and not page.active() and not _hmi_mit_threads()
+
+
+def test_mit_group_refuses_tau_above_peak_torque(multi, monkeypatch):
+    page, asked = _group(multi, monkeypatch)
+    import dataclasses
+
+    m7 = multi.controller.motors[7]
+    monkeypatch.setattr(m7, "model", dataclasses.replace(m7.model, peak_torque_nm=2.0))
+    page.rows[7]["tau"].set("3")  # inside the field range of +-5, above this peak
+    page.enable()
+    _pump(multi, 0.3)
+    drives = multi.controller.transport.drives
+    assert not page.active() and not any(d.enabled for d in drives.values())
+    assert asked and not isinstance(asked[0], str)  # a refusal box, no confirm
+
+
+def test_mit_group_emergency_stop_during_enable_disables_both(multi, monkeypatch):
+    page, _asked = _group(multi, monkeypatch)
+    import threading
+
+    m7 = multi.controller.motors[7]
+    real = m7.enable
+    entered, stopped, sent = threading.Event(), threading.Event(), []
+
+    def late_enable():
+        entered.set()
+        stopped.wait(5)
+        real()
+        sent.append(7)
+
+    monkeypatch.setattr(m7, "enable", late_enable)
+    drives = multi.controller.transport.drives
+    page.enable()
+    _until(multi, entered.is_set)  # the job is inside node 7's enable, past its cancelled() check
+    multi.emergency_stop()
+    stopped.set()  # node 7's FC goes out after the e-stop's FD
+    assert page.active()  # the job is still running: no second Enable before its done
+    _until(multi, lambda: not page._job)
+    _pump(multi, 0.3)
+    assert sent == [7]  # the race happened
+    assert not drives[6].enabled and not drives[7].enabled and not _hmi_mit_threads()
+
+
+def test_mit_group_axis_is_not_driven_by_the_single_window_and_its_disable_stops_all(multi, monkeypatch):
+    page, _asked = _group(multi, monkeypatch)
+    drives = multi.controller.transport.drives
+    single = multi.mit.page
+    single._enabled_gen, single._enabled_motor = multi.stop_gen, multi.motor  # a stale single-axis Enable
+    page.enable()
+    _until(multi, lambda: not page._job)
+    assert drives[6].enabled and drives[7].enabled
+    assert not single.can_send()  # the group holds node 6
+    single.disable()
+    _pump(multi, 0.3)
+    assert not page.group and not drives[6].enabled and not drives[7].enabled and not _hmi_mit_threads()
+
+
+def test_mit_group_disable_during_enable_leaves_the_window_usable(multi, monkeypatch):
+    import threading
+
+    page, _asked = _group(multi, monkeypatch)
+    m7 = multi.controller.motors[7]
+    real, go_on = m7.enable, threading.Event()
+
+    def late_enable():
+        go_on.wait(5)
+        real()
+
+    monkeypatch.setattr(m7, "enable", late_enable)
+    drives = multi.controller.transport.drives
+    page.enable()
+    _until(multi, lambda: drives[6].enabled)
+    page.disable()
+    go_on.set()
+    _until(multi, lambda: not page._job)
+    _pump(multi, 0.3)
+    assert not page.active() and not any(d.enabled for d in drives.values()) and not _hmi_mit_threads()
+
+
+def test_mit_group_confirm_names_the_model_note_and_decline_starts_nothing(multi, monkeypatch, tmp_path):
+    multi.model_source[7] = "dialog"  # node 7's model was not identified from 1008h: the note is due
+    page, asked = _group(multi, monkeypatch)
+    drives = multi.controller.transport.drives
+    m6, m7 = multi.controller.motors[6], multi.controller.motors[7]
+    assert multi.model_note(m6) == "" and multi.model_note(m7)
+    monkeypatch.setattr(multi, "confirm", lambda title, text, *a, **k: asked.append(text) or False)
+    page.enable()
+    _pump(multi, 0.2)
+    assert asked[0].startswith(multi.model_note(m7))  # the model warning comes first
+    assert not page.active() and not page.group and not any(d.enabled for d in drives.values())
+    log_text = _log_text(tmp_path)
+    assert f"confirm what='Enable' node=7 model={m7.model.name!r} source='dialog' answer=False" in log_text
+    assert (
+        f"confirm what='Enable' node=6 model={m6.model.name!r} source='device_name' answer=False" in log_text
+    )
+    monkeypatch.setattr(multi, "confirm", lambda title, text, *a, **k: asked.append(text) or True)
+    page.enable()
+    _until(multi, lambda: not page._enabling)
+    assert drives[6].enabled and drives[7].enabled
+    log_text = _log_text(tmp_path)
+    assert f"confirm what='Enable' node=7 model={m7.model.name!r} source='dialog' answer=True" in log_text
+    page.disable()
+    _pump(multi, 0.3)
+    assert not drives[6].enabled and not drives[7].enabled and not _hmi_mit_threads()
+
+
+def test_mit_group_stale_feedback_on_one_axis_disables_both(multi, monkeypatch):
+    page, _asked = _group(multi, monkeypatch)
+    drives = multi.controller.transport.drives
+    page.enable()
+    _until(multi, lambda: not page._enabling)
+    assert drives[6].enabled and drives[7].enabled
+    real_mit = drives[7]._mit
+
+    def silent(data):  # node 7 still acts on each MIT frame but answers none, so its feedback goes stale
+        real_mit(data)
+        return []
+
+    monkeypatch.setattr(drives[7], "_mit", silent)
+    _until(multi, lambda: not page.group)  # the tick trips on node 7's feedback age
+    _pump(multi, 0.3)
+    assert not drives[6].enabled and not drives[7].enabled and not _hmi_mit_threads()
+    assert "Node 7" in page.note.cget("text")
+
+
+def test_mit_group_earlier_axis_error_stops_the_job_before_the_next_fc(multi, monkeypatch):
+    page, asked = _group(multi, monkeypatch)
+    drives = multi.controller.transport.drives
+    m6, m7 = multi.controller.motors[6], multi.controller.motors[7]
+    fcs = []
+    real_enable7, real_wait6 = m7.enable, m6.wait_state
+    monkeypatch.setattr(m7, "enable", lambda: fcs.append(7) or real_enable7())
+
+    def wait_then_fail(timeout, after_seq=0):  # node 6 errors after its FC, before node 7's FC is sent
+        state = real_wait6(timeout, after_seq=after_seq)
+        page.group[6][1].error = OSError("link")
+        return state
+
+    monkeypatch.setattr(m6, "wait_state", wait_then_fail)
+    page.enable()
+    _until(multi, lambda: not page._job)
+    _pump(multi, 0.3)
+    assert fcs == [] and not drives[6].enabled and not drives[7].enabled
+    assert not page.group and not _hmi_mit_threads()
+    assert any(isinstance(a, tuple) and "Node 6" in a[1] for a in asked)  # the Enable warning names node 6
+
+
+def test_mit_group_dead_streamer_trips_the_group_while_the_next_axis_enables(multi, monkeypatch):
+    page, _asked = _group(multi, monkeypatch)
+    drives = multi.controller.transport.drives
+    m6, m7 = multi.controller.motors[6], multi.controller.motors[7]
+    real_enable7, entered, go_on = m7.enable, threading.Event(), threading.Event()
+
+    def held_enable():  # node 7's FC waits while node 6 streams; longer than the trip check below
+        entered.set()
+        go_on.wait(10)
+        real_enable7()
+
+    def link_down(*_args, **_kwargs):
+        raise OSError("link")
+
+    monkeypatch.setattr(m7, "enable", held_enable)
+    page.enable()
+    _until(multi, entered.is_set)
+    monkeypatch.setattr(m6, "send_mit", link_down)  # node 6's streamer dies with an error
+    # the group trips within 3 s, while node 7's enable is still held (a job that finished would trip it later)
+    _until(multi, lambda: not page.group, 3.0)
+    assert not go_on.is_set()
+    go_on.set()
+    _until(multi, lambda: not page._job)
+    _pump(multi, 0.3)
+    assert not drives[6].enabled and not drives[7].enabled and not page.group and not _hmi_mit_threads()
+
+
+def test_mit_group_refuses_an_axis_taken_while_the_confirm_is_open(multi, monkeypatch):
+    page, asked = _group(multi, monkeypatch)
+    drives = multi.controller.transport.drives
+    m7 = multi.controller.motors[7]
+    real_holder = multi.control_holder
+
+    def confirm_then_take_node7(title, text, *a, **k):  # another window takes node 7 while the box is open
+        asked.append(text)
+        monkeypatch.setattr(
+            multi, "control_holder", lambda m=None: "Multi-Drive" if m is m7 else real_holder(m)
+        )
+        return True
+
+    monkeypatch.setattr(multi, "confirm", confirm_then_take_node7)
+    page.enable()
+    _pump(multi, 0.3)
+    assert not page.active() and not page.group and not any(d.enabled for d in drives.values())
+    assert "Node 7" in page.note.cget("text") and "Multi-Drive" in page.note.cget("text")
+
+
+def test_mit_group_esc_while_the_confirm_is_open_starts_nothing(multi, monkeypatch):
+    page, asked = _group(multi, monkeypatch)
+    drives = multi.controller.transport.drives
+
+    def esc_then_yes(title, text, *a, **k):  # Esc is the emergency stop in dialogs too
+        asked.append(text)
+        multi.emergency_stop()
+        return True
+
+    monkeypatch.setattr(multi, "confirm", esc_then_yes)
+    page.enable()
+    _pump(multi, 0.5)
+    assert not page.active() and not page.group and not any(d.enabled for d in drives.values())
+
+
+def test_mit_group_bitrate_comes_from_the_live_connection(multi, monkeypatch):
+    from dexmart_hmi import detect
+
+    page = multi.mit_group.page
+    calls = []
+    monkeypatch.setattr(detect, "can_bitrate", lambda channel, run=None: calls.append(channel) or 250_000)
+    multi.settings.update(
+        bitrate=250_000, backend="socketcan", channel="7"
+    )  # the dialog, edited after connect
+    assert page._bitrate() == 1_000_000 and calls == []  # the mock connection's 1 Mbit counts
+    assert page.bus_refusal(2000) == "" and page.bus_refusal(2001)  # 50 % of 1 Mbit: 2000 frames per second
+    monkeypatch.delattr(multi, "connected_with")  # no connection record: the dialog's settings count again
+    assert page._bitrate() == 250_000 and calls == ["can7"]
+
+
+def test_mit_group_closing_the_window_disables_both_axes(multi, monkeypatch):
+    page, _asked = _group(multi, monkeypatch)
+    drives = multi.controller.transport.drives
+    page.enable()
+    _until(multi, lambda: not page._enabling)
+    assert drives[6].enabled and drives[7].enabled
+    multi.mit_group._close()
+    _pump(multi, 0.3)
+    assert not drives[6].enabled and not drives[7].enabled and not page.group and not _hmi_mit_threads()
+    assert multi.mit_group.state() == "withdrawn"
+
+
+def test_mit_group_disconnect_disables_both_axes(multi, monkeypatch):
+    page, _asked = _group(multi, monkeypatch)
+    drives = multi.controller.transport.drives
+    page.enable()
+    _until(multi, lambda: not page._enabling)
+    assert drives[6].enabled and drives[7].enabled
+    multi.disconnect()
+    _until(multi, lambda: multi.controller is None)
+    _pump(multi, 0.3)
+    assert not drives[6].enabled and not drives[7].enabled and not page.group and not _hmi_mit_threads()
+
+
+def _radio(page, n):
+    from tkinter import ttk
+
+    return next(
+        w for w in page.table.winfo_children() if isinstance(w, ttk.Radiobutton) and w.cget("text") == str(n)
+    )
+
+
+def _entry(page, n, key):
+    """The table entry of a node's field (rows start at 1, fields at column 4)."""
+    from dexmart_hmi.mit_group_window import KEYS
+
+    row = sorted(page.rows).index(n) + 1
+    return page.table.grid_slaves(row=row, column=4 + KEYS.index(key))[0]
+
+
+def _target(page, n):
+    return page.group[n][1]._target
+
+
+def _press_enter(window, entry):
+    entry.focus_force()
+    window.update()
+    entry.event_generate("<Return>")
+    window.update()
+
+
+def test_mit_group_radio_button_moves_the_sliders_to_that_axis(multi, monkeypatch):
+    import dataclasses
+
+    page, _asked = _group(multi, monkeypatch)
+    m7 = multi.controller.motors[7]
+    monkeypatch.setattr(m7, "model", dataclasses.replace(m7.model, peak_torque_nm=2.0))
+    assert page.selected.get() == 6 and "Node 6" in page.panel.cget("text")
+    page.rows[6]["pos"].set("0.5")
+    page.rows[7]["pos"].set("1.5")
+    page.rows[7]["kp"].set("30")
+    page.rows[7]["tau"].set("-1")
+    assert page.scales["pos"].get() == pytest.approx(0.5)
+    _radio(page, 7).invoke()
+    assert page.selected.get() == 7
+    assert "Node 7" in page.panel.cget("text") and m7.model.name in page.panel.cget("text")
+    assert page.scales["pos"].get() == pytest.approx(1.5)
+    assert page.scales["kp"].get() == pytest.approx(30)
+    assert page.scales["tau"].get() == pytest.approx(-1)
+    page._build_rows()  # the rows are rebuilt (a node came online): node 7 stays selected
+    assert page.selected.get() == 7 and "Node 7" in page.panel.cget("text")
+
+
+def test_mit_group_tau_slider_range_is_the_smaller_of_5_and_the_peak_torque(multi, monkeypatch):
+    import dataclasses
+
+    page, _asked = _group(multi, monkeypatch)
+    for n, peak, limit in ((6, 8.0, 5.0), (7, 2.0, 2.0)):
+        m = multi.controller.motors[n]
+        monkeypatch.setattr(m, "model", dataclasses.replace(m.model, peak_torque_nm=peak))
+        _radio(page, n).invoke()
+        scale = page.scales["tau"]
+        assert float(scale.cget("from")) == -limit and float(scale.cget("to")) == limit
+        lo_label, hi_label = page._range_labels["tau"]
+        assert lo_label.cget("text") == f"{-limit:g}" and hi_label.cget("text") == f"{limit:g}"
+    assert float(page.scales["kp"].cget("to")) == 100.0
+
+
+def test_mit_group_slider_drag_writes_the_field_and_pushes_only_that_axis(multi, monkeypatch):
+    page, asked = _group(multi, monkeypatch)
+    page.enable()
+    _until(multi, lambda: not page._enabling)
+    _radio(page, 7).invoke()
+    before6 = _target(page, 6)
+    page.scales["pos"].set(0.5004)  # a drag: the value snaps to the 0.001 step
+    assert page.rows[7]["pos"].get() == "0.5"
+    assert _target(page, 7)[0] == pytest.approx(0.5)
+    assert _target(page, 6) == before6
+    page.scales["kp"].set(12.4)
+    assert page.rows[7]["kp"].get() == "12" and _target(page, 7)[2] == 12
+    assert page.rows[6]["kp"].get() == "0" and _target(page, 6) == before6
+    assert len(asked) == 1  # the confirm only: no box
+    page.disable()
+    _pump(multi, 0.3)
+
+
+def test_mit_group_enter_in_a_field_refuses_or_applies_that_axis(multi, monkeypatch):
+    page, asked = _group(multi, monkeypatch)
+    page.enable()
+    _until(multi, lambda: not page._enabling)
+    before6, before7 = _target(page, 6), _target(page, 7)
+    kp6 = _entry(page, 6, "kp")
+    page.rows[6]["kp"].set("150")
+    _press_enter(multi, kp6)
+    assert "Node 6" in page.note.cget("text") and "150" in page.note.cget("text")
+    assert _target(page, 6) == before6 and _target(page, 7) == before7
+    assert len(asked) == 1
+    page.rows[6]["kp"].set("5")
+    _press_enter(multi, kp6)
+    assert page.note.cget("text") == "" and _target(page, 6)[2] == 5
+    assert _target(page, 7) == before7
+    page.disable()
+    _pump(multi, 0.3)
+
+
+def test_mit_group_typing_moves_the_slider_but_sends_nothing_until_enter(multi, monkeypatch):
+    page, _asked = _group(multi, monkeypatch)
+    page.enable()
+    _until(multi, lambda: not page._enabling)
+    _radio(page, 7).invoke()
+    before = _target(page, 7)
+    page.rows[7]["kd"].set("2.5")
+    assert page.scales["kd"].get() == pytest.approx(2.5)
+    page.rows[7]["pos"].set("99")  # outside the scale: it sits at the end and the field is not rewritten
+    assert page.scales["pos"].get() == pytest.approx(12.0) and page.rows[7]["pos"].get() == "99"
+    page.rows[7]["kp"].set("abc")  # not a number: the scale stays where it was
+    assert page.rows[7]["kp"].get() == "abc"
+    _pump(multi, 0.2)
+    assert _target(page, 7) == before
+    page.rows[7]["pos"].set("0.25")
+    page.rows[7]["kp"].set("3")
+    _press_enter(multi, _entry(page, 7, "kd"))
+    assert _target(page, 7) == (0.25, 0.0, 3.0, 2.5, before[4])
+    page.disable()
+    _pump(multi, 0.3)
+
+
+def test_mit_group_slider_without_a_running_group_only_edits_the_field(multi, monkeypatch):
+    page, asked = _group(multi, monkeypatch)
+    page.scales["kp"].set(40)
+    assert page.rows[6]["kp"].get() == "40" and not page.group and not asked
+    _press_enter(multi, _entry(page, 6, "kp"))
+    assert not page.group and not asked and page.note.cget("text") == ""
+
+
+def test_mit_sliders_take_no_keyboard_focus(multi, monkeypatch):
+    """Tab from a field must not land on a slider: End there jumps the target to the range end (12 rad)."""
+    page, _asked = _group(multi, monkeypatch)
+    single = [w for w in _all_widgets(multi.mit.page) if w.winfo_class() == "TScale"]
+    assert single and all(not multi.getboolean(s.cget("takefocus")) for s in [*page.scales.values(), *single])
+    assert _entry(page, 7, "tau").tk_focusNext() not in page.scales.values()
+
+
+def test_mit_group_sliders_are_disabled_while_the_group_enables(multi, monkeypatch):
+    page, _asked = _group(multi, monkeypatch)
+    page.enable()
+    assert all(s.instate(["disabled"]) for s in page.scales.values())  # a drag would not reach the stream
+    _until(multi, lambda: not page._enabling)
+    assert all(not s.instate(["disabled"]) for s in page.scales.values())
+    page.disable()
+
+
+def test_mit_bus_load_counts_the_running_streams(multi, monkeypatch):
+    from types import SimpleNamespace
+
+    page = multi.mit_group.page
+    monkeypatch.setattr(page, "_bitrate", lambda: 250_000)  # 50 % = 500 MIT frames per second
+    assert page.bus_refusal(500) == ""
+    assert page.bus_refusal(501)
+    single = multi.mit.page
+    monkeypatch.setattr(single, "streamer", SimpleNamespace(rate_hz=300, running=True))
+    assert page.bus_refusal(200) == "" and page.bus_refusal(201)  # the single stream's real rate counts
+    monkeypatch.setattr(single, "_enabling", True)  # its Enable job: the stream starts after the FC
+    single.streamer = SimpleNamespace(rate_hz=300, running=False)
+    assert page.bus_refusal(201)
+    single._enabling = False
+    page.group = {7: (None, SimpleNamespace(rate_hz=400, stop=lambda: None))}
+    try:
+        assert page.bus_refusal(100) == "" and page.bus_refusal(101)  # the group's streams count
+    finally:
+        page.group = {}
+
+
+def test_can_bitrate_reads_ip_link():
+    from types import SimpleNamespace
+
+    from dexmart_hmi import detect
+
+    out = "3: can0: <NOARP,UP> mtu 16\n    can state ERROR-ACTIVE restart-ms 0\n\t  bitrate 500000 sample-point 0.875"
+    assert detect.can_bitrate("can0", run=lambda *a, **k: SimpleNamespace(stdout=out)) == 500000
+    assert detect.can_bitrate("vcan0", run=lambda *a, **k: SimpleNamespace(stdout="vcan")) is None

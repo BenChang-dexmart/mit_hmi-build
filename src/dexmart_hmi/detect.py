@@ -114,5 +114,17 @@ def can_state(channel: str, run=subprocess.run) -> str:
     return m.group(1) if m else ""
 
 
+def can_bitrate(channel: str, run=subprocess.run) -> int | None:
+    """The bitrate SocketCAN set on an interface (`ip -details link show`), None when it cannot be read."""
+    try:
+        out = run(
+            ["ip", "-details", "link", "show", channel], capture_output=True, text=True, timeout=1
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    m = re.search(r"\bbitrate (\d+)", out)
+    return int(m.group(1)) if m else None
+
+
 def restart_hint(channel: str) -> str:
     return f"sudo ip link set {channel} down && sudo ip link set {channel} up"

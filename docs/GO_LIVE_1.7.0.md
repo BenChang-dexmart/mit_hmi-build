@@ -1,0 +1,51 @@
+# 1.7.0 上線驗收清單
+
+給操作員做最後驗收與上線。程式碼已完成，下面每一項都還沒有在實機或 Windows 上跑過；在模擬（mock）下通過的不算驗收。結果記在 `docs/ACCEPTANCE.md` 各步驟下，證據放 `bench_evidence/`。
+
+1.7.0 相對 1.6.1 的內容見 `CHANGELOG.md`「未發布」：MIT 多軸控制視窗（含拉桿）、MIT Enable 確認框開著時按 Esc 不再激磁（單軸也有這個問題）、開程式不自動連線、英文參數檔、Mini-Master 指令清單、Homing 逾時與行程上限等。
+
+## A. 實機（Linux，兩顆 PJI106 node 3、6，空載）
+
+開始前另開一個終端機只聽匯流排，存證據：
+
+```bash
+candump -l can0
+```
+
+| 順序 | 步驟 | 內容 | 擋上線 |
+|---|---|---|---|
+| 1 | `docs/ACCEPTANCE.md` 步驟 42 (n) | `ip -details link show can0` 有沒有 `bitrate`；沒有時 2 軸 × 200 Hz 會被拒絕 | 是 |
+| 2 | 步驟 42 (a)～(g) | 多軸 Enable、送出目標、Disable、Esc、占用拒絕、拔電跳脫、關窗 | 是 |
+| 3 | 步驟 42 (o) | 拉桿：只動選取的那一軸，Enter 只套用該列 | 是 |
+| 4 | 步驟 42 (m) | 確認框開著時按 Esc 再按「是」：不激磁（多軸、單軸各一次） | 是 |
+| 5 | 步驟 42 (h)～(l) | 500 Hz、20 Hz 30 秒、Kp 150 拒絕、換驅動器型號拒絕、狀態列訊息 | 是 |
+| 6 | 步驟 41 | Mini-Master 指令清單（只送讀取） | 是 |
+| 7 | 步驟 39、40 | Homing 補測、Net IO 其他功能代碼 | 否，補強覆蓋 |
+
+步驟 42 的 UNKNOWN（掉幀、回授延遲、MIT 回授錯誤欄、Multi-Drive 在 01-11 = 6 的行為）請照實記錄，不論結果如何。
+
+## B. Windows（真實電腦）
+
+| 項目 | 內容 | 擋上線 |
+|---|---|---|
+| Setup.exe | 安裝、WinUSB 自動綁定、開程式、✔ 連線、讀參數 | 是 |
+| 確認框的 Esc | MIT 控制視窗 Enable 確認框開著時按 Esc：馬達不激磁；記錄對話框是否關閉、日誌有沒有 `emergency stop`。Windows 原生對話框可能吃掉 Esc，這只能在 Windows 上確認 | 是 |
+| 步驟 35 (a)(c)(g) | USB 轉 RS-485 的 UART 連線、寫入、拔線後的日誌 `link` 行 | 否（1.6.1 起就待測） |
+| 縮放 | 100%／125%／150% 下多軸視窗的拉桿與表格是否完整 | 否 |
+
+## C. 驗收通過後的發布步驟
+
+依 `docs/DEVELOPMENT.md`「發布流程」。
+
+1. 版本改成 1.7.0：`pyproject.toml` 的 `version`、`src/dexmart/__init__.py` 的 `__version__`。
+2. 說明書頁尾 Revision 與日期，`/usr/bin/python3 docs/manual/build.py` 重建 PDF。
+3. `CHANGELOG.md` 的「未發布」改成「1.7.0 — 日期」，`docs/STATUS.md` 更新版本段落。
+4. 全部測試：`bash scripts/check.sh`。
+5. commit、`git tag -a v1.7.0`。push 與否由專案負責人決定；push tag 後 `release.yml` 建 Linux 與 Windows 版並開 Release 草稿。
+6. Release 說明：產品介紹、功能、快速開始，不貼整份 CHANGELOG。
+
+## D. 已知、不擋上線
+
+- `tests/test_hmi.py` 整份執行偶發失敗（每次不同的測試，單獨重跑都通過；2026-11-18 記在 `docs/STATUS.md`）。
+- `docs/COMPANY_QUESTIONS.md` 待公司回覆的問題。
+- PJI57、帶負載、Windows 程式碼簽章。

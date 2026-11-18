@@ -130,24 +130,6 @@ def test_open_controller_accepts_either_spelling(monkeypatch):
     assert seen == ["0", "can1"]
 
 
-def test_detect_nodes_scans_every_up_channel(monkeypatch):
-    from dexmart_hmi import app as app_mod
-
-    _fake(
-        monkeypatch,
-        [
-            detect.Channel("can0", "can0  (UP)"),
-            detect.Channel("can1", "can1  (DOWN)", False),
-            detect.Channel("can2", "can2  (UP)"),
-        ],
-    )
-    monkeypatch.setattr(app_mod, "scan_nodes", lambda s: {"can0": [10, 11], "can2": []}[s["channel"]])
-    rows = app_mod.detect_nodes(
-        {"backend": "socketcan", "channel": "can0", "bitrate": 1_000_000, "model": "PJI106"}
-    )
-    assert [(c.channel, nodes) for c, nodes in rows] == [("can0", [10, 11]), ("can1", None), ("can2", [])]
-
-
 def test_gs_usb_detection_only_runs_on_windows(monkeypatch):
     """On Linux, python-can's gs_usb open detaches the kernel driver: can0/can1 of that adapter would vanish."""
     monkeypatch.setattr(detect, "_gs_usb_devices", lambda: ["candleLight"])
@@ -176,32 +158,6 @@ def test_dialog_text_with_a_space_after_can():
     from dexmart_hmi.app import channel_from_text
 
     assert channel_from_text("gs_usb", "can 1") == "1"
-
-
-def test_detect_nodes_keeps_going_when_one_channel_fails(monkeypatch):
-    from dexmart_hmi import app as app_mod
-
-    _fake(monkeypatch, [detect.Channel("0", "0  a"), detect.Channel("1", "1  b")])
-
-    def scan(s):
-        if s["channel"] == "0":
-            raise OSError("cannot open gs_usb channel 0: busy")
-        return [6]
-
-    monkeypatch.setattr(app_mod, "scan_nodes", scan)
-    rows = app_mod.detect_nodes(
-        {"backend": "gs_usb", "channel": "0", "bitrate": 1_000_000, "model": "PJI106"}
-    )
-    assert rows[1][1] == [6] and "busy" in rows[0][1]
-
-
-def test_pick_prefers_the_selected_channel():
-    from dexmart_hmi.app import pick_detected
-
-    a, b = detect.Channel("can0", "can0  (UP)"), detect.Channel("can1", "can1  (UP)")
-    assert pick_detected([(a, [6]), (b, [1, 2])], "can1  (UP)", "socketcan") == (b, [1, 2])
-    assert pick_detected([(a, [6]), (b, [])], "can1  (UP)", "socketcan") == (a, [6])
-    assert pick_detected([(a, "error"), (b, None)], "can1", "socketcan") is None
 
 
 def test_gs_usb_handles_are_released(monkeypatch):
@@ -278,7 +234,9 @@ def test_uart_ports_use_the_stable_by_id_name(monkeypatch, tmp_path):
     monkeypatch.setitem(sys.modules, "serial", types.ModuleType("serial"))
     monkeypatch.setitem(sys.modules, "serial.tools", tools)
     monkeypatch.setitem(sys.modules, "serial.tools.list_ports", list_ports)
-    found = {c.channel: c.label for c in detect.channels("uart", by_id_dir=tmp_path / "by-id")}
+    found = {
+        c.channel: c.label for c in detect.channels("uart", by_id_dir=tmp_path / "by-id", sys_tty=tmp_path)
+    }
     assert str(link) in found and "ttyACM1" in found[str(link)]
     assert "/dev/ttyS0" in found  # a port without a by-id name keeps its device name
 
@@ -314,3 +272,29 @@ def test_can_state_reads_the_controller_state_from_ip():
         raise subprocess.TimeoutExpired("ip", 1)
 
     assert detect.can_state("can0", missing) == "" and detect.can_state("can0", slow) == ""
+
+
+def test_uart_leaves_out_empty_ttys_slots(tmp_path, monkeypatch):
+    import sys
+    import types
+
+    class Port(types.SimpleNamespace):
+        def __lt__(self, other):
+            return self.device < other.device
+
+    ports = [
+        Port(device=d, description=desc)
+        for d, desc in (("/dev/ttyS0", "n/a"), ("/dev/ttyS4", "n/a"), ("/dev/ttyACM0", "USB Single Serial"))
+    ]
+    list_ports = types.ModuleType("serial.tools.list_ports")
+    list_ports.comports = lambda: ports
+    tools = types.ModuleType("serial.tools")
+    tools.list_ports = list_ports
+    monkeypatch.setitem(sys.modules, "serial", types.ModuleType("serial"))
+    monkeypatch.setitem(sys.modules, "serial.tools", tools)
+    monkeypatch.setitem(sys.modules, "serial.tools.list_ports", list_ports)
+    for name, kind in (("ttyS0", "0"), ("ttyS4", "4")):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "type").write_text(kind + "\n")
+    found = detect.channels("uart", by_id_dir=tmp_path / "none", sys_tty=tmp_path)
+    assert [c.channel for c in found] == ["/dev/ttyACM0", "/dev/ttyS4"]

@@ -38,6 +38,7 @@ from dexmart.snapshot import Snapshot, load_pelb, save_pelb
 
 from . import log, theme
 from .i18n import T
+from .param_search import param_matches
 from .worker import JobCancelled, MitStreamer, brief, describe
 
 _PID = re.compile(r"\d\d-\d\d")
@@ -405,6 +406,26 @@ class ParamsPage(Page):
         self.desc = _desc_box(self)
         self.desc.pack(side="bottom", fill="x", pady=(4, 0))
         self.tree.frame.pack(side="top", fill="both", expand=True)
+        self.search = tk.StringVar()
+        self._matches: list[str] = []  # ids of the rows with the "match" tag, in table order
+        self._cur = -1  # index in _matches of the selected match
+        self.search_bar = ttk.Frame(self, padding=(0, 0, 0, 4))
+        ttk.Label(self.search_bar, text=T("搜尋")).pack(side="left")
+        self.search_entry = ttk.Entry(self.search_bar, textvariable=self.search, width=28)
+        self.search_entry.pack(side="left", padx=(6, 0))
+        self.search_count = ttk.Label(self.search_bar, text="", width=8)
+        self.search_count.pack(side="left", padx=(8, 0))
+        self.search_prev = ttk.Button(self.search_bar, text="▲", width=3, command=lambda: self._step(-1))
+        self.search_prev.pack(side="left", padx=(4, 0))
+        self.search_next = ttk.Button(self.search_bar, text="▼", width=3, command=lambda: self._step(1))
+        self.search_next.pack(side="left", padx=(4, 0))
+        self.search_bar.pack(side="top", fill="x", before=self.tree.frame)
+        self.search.trace_add("write", lambda *_: self._rematch(jump=True))
+        for key in ("<Return>", "<KP_Enter>"):
+            self.search_entry.bind(key, lambda _e: self._step(1))
+            self.search_entry.bind("<Shift-" + key[1:], lambda _e: self._step(-1))
+        # no "break": the app-wide Esc emergency stop (bind_all) still runs; clearing waits for idle, so the stop goes first
+        self.search_entry.bind("<Escape>", lambda _e: self.after_idle(lambda: self.search.set("")), add="+")
         self._show_offline()
         self.tree.bind("<<TreeviewSelect>>", self._show_desc)
         self.tree.bind("<Double-1>", self._edit)
@@ -416,7 +437,7 @@ class ParamsPage(Page):
 
     def _show_offline(self):
         """Offline bar and table; the last picked file (settings 'offline_file') is shown again."""
-        self.offline_bar.pack(side="top", fill="x", before=self.tree.frame)
+        self.offline_bar.pack(side="top", fill="x", before=self.search_bar)
         self._offline_files, problem = offline_files()
         labels = list(self._offline_files)
         self.offline_box.configure(values=labels)
@@ -522,9 +543,15 @@ class ParamsPage(Page):
         super().on_disconnected()
         self.values = {}
         self.tree.delete(*self.tree.get_children())
+        self._rematch()
         self._show_offline()
 
     def _fill(self):
+        keep = self._matches[self._cur] if self._cur >= 0 else None
+        self._fill_tree()
+        self._rematch(keep)
+
+    def _fill_tree(self):
         self.tree.delete(*self.tree.get_children())
         m = self.motor
         if m is None:
@@ -570,6 +597,44 @@ class ParamsPage(Page):
             for pid, v in self.values.get(col, {}).items():
                 if self.tree.exists(pid):
                     self.tree.set(pid, col, v)
+
+    def _mark(self, pid: str, on: bool):
+        if not self.tree.exists(pid):
+            return
+        tags = [t for t in self.tree.item(pid, "tags") if t != "match"]
+        self.tree.item(pid, tags=[*tags, "match"] if on else tags)
+
+    def _rematch(self, keep: str | None = None, jump: bool = False):
+        """Tag the rows the search text finds. The selection moves only when the text changed (jump: first
+        match) or after the rows were rebuilt (keep: the match that was selected); a periodic cell update
+        never gets here."""
+        for pid in self._matches:
+            self._mark(pid, False)
+        catalog = self._catalog() or {}
+        found = param_matches(catalog, self.search.get(), self.app.locked_ids(catalog))
+        self._matches = [pid for pid in found if self.tree.exists(pid)]
+        for pid in self._matches:
+            self._mark(pid, True)
+        if not self._matches:
+            self._cur = -1
+            self.search_count.configure(text="0" if self.search.get().strip() else "")
+        else:
+            self._goto(self._matches.index(keep) if keep in self._matches and not jump else 0)
+
+    def _goto(self, i: int):
+        self._cur = i
+        pid = self._matches[i]
+        self.tree.selection_set(pid)
+        self.tree.focus(pid)
+        below = self.tree.next(pid)
+        if below:  # see() alone leaves a row below the view cut off at the bottom edge
+            self.tree.see(below)
+        self.tree.see(pid)
+        self.search_count.configure(text=f"{i + 1}／{len(self._matches)}")
+
+    def _step(self, delta: int):
+        if self._matches:
+            self._goto((self._cur + delta) % len(self._matches))
 
     def _show_desc(self, _event=None):
         sel = self.tree.selection()

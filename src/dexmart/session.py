@@ -52,6 +52,9 @@ class Session:
         """Call `handler(frame)` on the RX thread for every frame with `can_id`."""
         self._handlers[can_id] = handler
 
+    def unsubscribe(self, can_id: int) -> None:
+        self._handlers.pop(can_id, None)
+
     def _rx_loop(self) -> None:
         while not self._closed.is_set():
             try:

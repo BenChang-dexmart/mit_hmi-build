@@ -64,8 +64,10 @@ class MockDrive:
         device_name: str = "01-OMS2C-N015RE",
         hardware_version: str = "02",
         firmware_version: str = "OMS2MD1V100b 2026070210T11",
+        bitrate: int | None = None,
     ):
         self.node = node
+        self.bitrate = bitrate  # the CAN rate the drive is set to; None = it answers at any rate
         self.strings = {0x1008: device_name, 0x1009: hardware_version, 0x100A: firmware_version}
         self.eep = {(g, i): 0 for g in range(1, 10) for i in range(1, 33)}
         self.eep.update(_DEFAULTS)
@@ -561,7 +563,10 @@ class MockDrive:
 class MockTransport:
     """Transport that hands each sent frame to in-process MockDrive objects."""
 
-    def __init__(self, drives: list[MockDrive] | None = None):
+    def __init__(self, drives: list[MockDrive] | None = None, bitrate: int | None = None):
+        """bitrate: the rate this bus is opened at; a drive set to another rate (MockDrive.bitrate) does not
+        answer. None = any drive answers."""
+        self.bitrate = bitrate
         self.drives = {d.node: d for d in (drives or [MockDrive()])}
         self.sent: list[Frame] = []
         self.rx_broken = False  # recv raises OSError, like an unplugged adapter
@@ -575,6 +580,8 @@ class MockTransport:
             raise OSError("mock transport cannot send")
         self.sent.append(frame)
         for drive in self.drives.values():
+            if None not in (drive.bitrate, self.bitrate) and drive.bitrate != self.bitrate:
+                continue
             for reply in drive.handle(frame):
                 self._rx.put(reply)
 
@@ -639,8 +646,20 @@ class MockSerialPort:
         com: int = 86,
         echo: bool = False,
         ascii: bool = False,
+        baud: int | None = None,
+        port_baud: int | None = None,
+        also: tuple[int, ...] = (),
+        line: tuple[int, str, int] | None = None,
     ):
+        """baud: the rate the drive is set to; port_baud: the rate the host opened the port at. Both given and
+        different: the drive does not answer. ascii is the drive's protocol: a request of the other one is not
+        answered either. also: more slave ids the drive answers (the bench PJI106 answers 255 and its 09-19).
+        line: the drive's (data bits, parity, stop bits); it does not answer a host whose bytesize, parity
+        and stopbits attributes (pyserial's names, 8N1 at first) differ. None = any framing."""
         self.drive, self.slave, self.com, self.echo, self.ascii = drive, slave, com, echo, ascii
+        self.baud, self.port_baud = baud, port_baud
+        self.also, self.line = tuple(also), line
+        self.bytesize, self.parity, self.stopbits = 8, "N", 1
         self.requests: list[bytes] = []
         self.broadcasts: list[bytes] = []
         self.dtr_pulses = 0
@@ -651,6 +670,14 @@ class MockSerialPort:
         self._out = b""
         self._pending: list[tuple[float, bytes]] = []  # (readable at, bytes) still on the wire
         self._dtr = False
+
+    @property
+    def baudrate(self) -> int | None:
+        return self.port_baud
+
+    @baudrate.setter
+    def baudrate(self, value: int) -> None:
+        self.port_baud = value
 
     @property
     def dtr(self) -> bool:
@@ -697,7 +724,9 @@ class MockSerialPort:
     def _answer(self, request: bytes) -> bytes:
         from .. import modbus
 
-        if self.drive is None:
+        if self.drive is None or (None not in (self.baud, self.port_baud) and self.baud != self.port_baud):
+            return b""
+        if self.line is not None and self.line != (self.bytesize, self.parity, self.stopbits):
             return b""
         if self.ascii:
             try:
@@ -711,25 +740,25 @@ class MockSerialPort:
         if modbus.parse_multidrive(body) is not None:
             self.broadcasts.append(body)
             return b""
-        if len(body) != 6 or body[0] != self.slave:
+        if len(body) != 6 or body[0] not in (self.slave, *self.also):
             return b""
-        function, address, value = body[1], *struct.unpack(">HH", body[2:6])
+        asked, function, address, value = body[0], body[1], *struct.unpack(">HH", body[2:6])
         if self.ascii and function == 3 and address in self._strings():  # characters in place of hex digits
             text = self._strings()[address][: 4 * value].ljust(4 * value, b"\0")
-            head = bytes([self.slave, 3, 2 * value])
+            head = bytes([asked, 3, 2 * value])
             check = -sum(head + bytes(modbus.ascii_byte(text, i) for i in range(0, len(text), 2))) & 0xFF
             return b":" + head.hex().upper().encode() + text + f"{check:02X}".encode() + b"\r\n"
         try:
             if function == 3:
                 values = [self._get(a) for a in range(address, address + value)]
-                reply = bytes([self.slave, 3, 2 * value]) + struct.pack(f">{value}H", *values)
+                reply = bytes([asked, 3, 2 * value]) + struct.pack(f">{value}H", *values)
             elif function == 6:
                 self._set(address, value)
                 reply = body
             else:
                 raise _Refused(1)
         except _Refused as exc:
-            reply = bytes([self.slave, function | 0x80, exc.code])
+            reply = bytes([asked, function | 0x80, exc.code])
         return modbus.ascii_frame(reply) if self.ascii else reply + struct.pack("<H", modbus.crc16(reply))
 
     def _strings(self) -> dict[int, bytes]:

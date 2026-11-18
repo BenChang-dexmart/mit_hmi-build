@@ -784,7 +784,7 @@ def test_settings_dialogs_refuse_a_bad_sdo_timeout(app, monkeypatch, value):
     assert app.settings["sdo_timeout"] == before and errors
     s = {**app.settings, "sdo_timeout": value}
     dialog = SimpleNamespace(
-        vars={k: Var(str(v)) for k, v in s.items()}, result=None, rs485=Var(True), _scanning=False
+        vars={k: Var(str(v)) for k, v in s.items()}, result=None, rs485=Var(True), _searching=False
     )
     dialog.destroy = lambda: None
     ConnectDialog._ok(dialog)
@@ -1781,7 +1781,8 @@ def test_connect_dialog_shows_labels_and_keeps_backend_names(app, monkeypatch):
         box.event_generate("<<ComboboxSelected>>")
         assert dialog.vars["backend"].get() == "uart"
         dialog.update()
-        assert dialog.protocol_box.get() == "Modbus RTU" and not dialog.scan.winfo_ismapped()
+        assert dialog.protocol_box.get() == "Modbus RTU"
+        assert dialog.search_button.grid_info() and not dialog.nodes_hint.grid_info()
         dialog.protocol_box.current(1)
         dialog.protocol_box.event_generate("<<ComboboxSelected>>")
         assert dialog.vars["protocol"].get() == "ascii"
@@ -3397,30 +3398,617 @@ def test_connection_dialog_has_no_model_field(app):
     assert dialog.result and "model" not in dialog.result
 
 
-def test_connection_dialog_scans_on_a_thread_and_stays_open_meanwhile(app, monkeypatch):
-    """The scan took up to 3.2 s per channel on the Tk thread: the dialog did not repaint. It may not close
-    while the scan holds the adapter."""
+def _search_dialog(app, backend="mock"):
     import dexmart_hmi.app as hmi_app
-    from dexmart_hmi.detect import Channel
+
+    return hmi_app.ConnectDialog(app, {**app.settings, "backend": backend})
+
+
+@pytest.fixture
+def mock_search(monkeypatch):
+    """Mock drives in place of adapters, with next to no wait for an answer that does not come. The drive on
+    both mock backends answers only at the link set here (4800 baud and 33333 bit/s are not in the lists)."""
+    import dexmart_hmi.app as hmi_app
+
+    monkeypatch.setattr(hmi_app, "SCAN_WAIT", 0.02)
+    monkeypatch.setattr("dexmart.transport.modbus_serial.probe_seconds", lambda baud, ascii: 0.0)
+
+    def link(**kw):
+        monkeypatch.setattr(hmi_app, "MOCK_LINK", hmi_app.MockLink(**{"bitrate": 33_333, "baud": 4800, **kw}))
+
+    link()
+    yield link
+    hmi_app.close_probes()
+
+
+def test_connection_dialog_searches_on_a_thread_and_stays_open_meanwhile(app, monkeypatch):
+    """The scan took up to 3.2 s per channel on the Tk thread: the dialog did not repaint. It may not close
+    while the search holds an adapter; its button reads 停止 meanwhile."""
+    import dexmart_hmi.app as hmi_app
 
     go, shown = threading.Event(), []
     monkeypatch.setattr(
-        hmi_app, "detect_nodes", lambda s: go.wait(10) and [(Channel("can1", "can1  (UP)"), [3, 6])]
+        hmi_app, "probe_attempt", lambda a, base: go.wait(10) and ([6] if a.backend == "mock" else [])
     )
     monkeypatch.setattr("tkinter.messagebox.showinfo", lambda title, text, **k: shown.append(text))
-    dialog = hmi_app.ConnectDialog(app, {**app.settings, "backend": "socketcan"})
-    dialog._scan()
-    _pump(app, 0.2)  # the window keeps running while the scan waits
-    assert dialog._scanning and dialog.scan.instate(["disabled"]) and not shown
+    dialog = _search_dialog(app)
+    _chooser_driver(dialog, hmi_app, [], 0)
+    dialog._search_clicked()
+    _pump(app, 0.2)  # the window keeps running while the search waits
+    assert dialog._searching and dialog.search_button.cget("text") == "停止" and not shown
+    assert "搜尋中：" in dialog.note.cget("text")
     dialog._ok()
     dialog.destroy()
+    dialog.tk.eval(dialog.protocol("WM_DELETE_WINDOW"))
     assert dialog.winfo_exists() and dialog.result is None
     go.set()
-    _until(app, lambda: not dialog._scanning)
-    assert shown == ["can1  (UP)：3, 6"] and dialog.vars["nodes"].get() == "3,6"
-    assert dialog.vars["channel"].get() == "can1  (UP)" and dialog.scan.instate(["!disabled"])
+    _until(app, lambda: dialog.result is not None)
+    assert dialog.result["backend"] == "mock" and dialog.connect_requested and not shown
+    assert not dialog.winfo_exists()
+
+
+def test_search_found_at_a_non_default_bitrate_fills_the_form_and_connects(app, mock_search, monkeypatch):
+    import dexmart_hmi.app as hmi_app
+
+    mock_search(bitrate=250_000)
+    real, made = hmi_app.ConnectDialog, []
+
+    def dialog_that_searches(master, settings):
+        dialog = real(master, settings)
+        made.append(dialog)
+        _chooser_driver(dialog, hmi_app, [], 0)
+        dialog.after(50, dialog._search_clicked)
+        return dialog
+
+    monkeypatch.setattr(hmi_app, "ConnectDialog", dialog_that_searches)
+    app.edit_settings()  # returns when the operator has pressed OK in the chooser
+    assert made[0].result["bitrate"] == 250_000 and made[0].result["backend"] == "mock"
+    assert app.settings["bitrate"] == 250_000
+    _until(app, lambda: app.motor is not None)
+    assert app.connected_with["bitrate"] == 250_000
+
+
+def test_search_found_on_uart_fills_baud_and_protocol(app, mock_search):
+    import dexmart_hmi.app as hmi_app
+
+    mock_search(baud=57600, protocol="ascii")
+    dialog = _search_dialog(app)
+    _chooser_driver(dialog, hmi_app, [], 0)
+    dialog._search_clicked()
+    _until(app, lambda: dialog.result is not None, 30)
+    r = dialog.result
+    assert (r["backend"], r["baud"], r["protocol"], r["slave"], r["rs485"]) == (
+        "mock-uart",
+        57600,
+        "ascii",
+        255,
+        True,
+    )
+    assert (r["bytesize"], r["parity"], r["stopbits"]) == (8, "N", 1) and dialog.connect_requested
+
+
+def _chooser_driver(dialog, hmi_app, seen, row):
+    dialog.master.deiconify()  # a transient of a withdrawn window is withdrawn too: the chooser would never show
+    dialog.deiconify()
+
+    def pick():
+        boxes = [w for w in dialog.winfo_children() if isinstance(w, hmi_app.FoundChooser)]
+        if not boxes:
+            dialog.after(20, pick)
+            return
+        box = boxes[0]
+        if not box.winfo_viewable():  # theme.modal is still waiting for it to appear
+            dialog.after(20, pick)
+            return
+        seen.extend(box.listbox.get(0, "end"))
+        if row is None:
+            box.destroy()
+            return
+        box.listbox.selection_clear(0, "end")
+        box.listbox.selection_set(row)
+        box.ok_button.invoke()
+
+    dialog.after(20, pick)
+
+
+def test_search_with_several_finds_asks_which_one(app, mock_search):
+    import dexmart_hmi.app as hmi_app
+
+    mock_search(bitrate=None, baud=None)  # both mock drives answer at the first attempt
+    dialog, seen = _search_dialog(app), []
+    _chooser_driver(dialog, hmi_app, seen, 1)
+    dialog._search_clicked()
+    _until(app, lambda: dialog.result is not None, 30)
+    assert len(seen) == 2 and seen[0].endswith("Node 6") and "RTU 115200" in seen[1]
+    assert dialog.result["backend"] == "mock-uart" and dialog.result["baud"] == 115200
+
+
+def test_cancelling_the_chooser_leaves_the_dialog_open(app, mock_search):
+    import dexmart_hmi.app as hmi_app
+
+    mock_search(bitrate=None, baud=None)
+    dialog, seen = _search_dialog(app), []
+    _chooser_driver(dialog, hmi_app, seen, None)
+    dialog._search_clicked()
+    _until(app, lambda: len(seen) == 2 and not dialog._searching, 30)
+    _pump(app, 0.1)
+    assert dialog.winfo_exists() and dialog.result is None and not dialog.connect_requested
+    dialog.destroy()
+
+
+def test_search_that_finds_nothing_lists_every_channel_and_offers_the_rest(app, mock_search, monkeypatch):
+    asked, shown = [], []
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda title, text, **k: asked.append(text) and False)
+    monkeypatch.setattr("tkinter.messagebox.showinfo", lambda title, text, **k: shown.append(text))
+    dialog = _search_dialog(app)
+    dialog._search_clicked()
+    _until(app, lambda: asked, 30)
+    text = asked[0]
+    assert text.startswith("沒有通道找到驅動器。")
+    assert "已試：1M, 500K, 250K, 125K, 100K" in text
+    assert (
+        "已試：RTU／ASCII，鮑率 230400, 115200, 57600, 38400, 19200, 9600，格式 8N1 等 12 種，站號 1-32, 255"
+        in text
+    )
+    assert "站號 33～254 還沒有搜尋" in text and "分鐘" in text
+    assert dialog.winfo_exists() and dialog.result is None and not dialog._searching and not shown
+    assert dialog.search_button.cget("text") == "自動搜尋" and dialog.search_button.instate(["!disabled"])
+    dialog.destroy()
+
+
+def test_search_goes_on_to_the_other_slave_ids_when_asked_and_finds_the_drive(app, mock_search, monkeypatch):
+    import dexmart_hmi.app as hmi_app
+
+    mock_search(baud=19200, protocol="rtu", slave=200)
+    asked = []
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda title, text, **k: asked.append(text) or True)
+    dialog = _search_dialog(app)
+    _chooser_driver(dialog, hmi_app, [], 0)
+    dialog._search_clicked()
+    _until(app, lambda: dialog.result is not None, 60)
+    r = dialog.result
+    assert len(asked) == 1 and (r["backend"], r["baud"], r["slave"], r["rs485"]) == (
+        "mock-uart",
+        19200,
+        200,
+        True,
+    )
+    assert dialog.connect_requested
+
+
+def test_a_second_search_that_finds_nothing_does_not_ask_again(app, mock_search, monkeypatch):
+    asked, shown = [], []
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda title, text, **k: asked.append(text) or True)
+    monkeypatch.setattr("tkinter.messagebox.showinfo", lambda title, text, **k: shown.append(text))
+    dialog = _search_dialog(app)
+    dialog._search_clicked()
+    _until(app, lambda: shown, 60)
+    assert len(asked) == 1 and "站號 33-254" in shown[0] and not dialog._searching
+    dialog.destroy()
+
+
+def test_search_finds_a_drive_with_parity_and_a_changed_slave_id(app, mock_search):
+    import dexmart_hmi.app as hmi_app
+
+    mock_search(baud=9600, protocol="ascii", line=(7, "E", 1), slave=12)
+    dialog = _search_dialog(app)
+    _chooser_driver(dialog, hmi_app, [], 0)
+    dialog._search_clicked()
+    _until(app, lambda: dialog.result is not None, 60)
+    r = dialog.result
+    assert (r["baud"], r["protocol"], r["bytesize"], r["parity"], r["stopbits"], r["slave"]) == (
+        9600,
+        "ascii",
+        7,
+        "E",
+        1,
+        12,
+    )
+
+
+def test_stop_ends_the_search_between_two_attempts(app, monkeypatch):
+    import dexmart_hmi.app as hmi_app
+
+    go, calls, shown = threading.Event(), [], []
+
+    def probe(a, base):
+        calls.append(a)
+        go.wait(10)
+        return []
+
+    monkeypatch.setattr(hmi_app, "probe_attempt", probe)
+    monkeypatch.setattr("tkinter.messagebox.showinfo", lambda title, text, **k: shown.append(text))
+    dialog = _search_dialog(app)
+    dialog._search_clicked()
+    _until(app, lambda: calls)
+    dialog._search_clicked()
+    assert dialog.search_button.instate(["disabled"])
+    go.set()
+    _until(app, lambda: not dialog._searching)
+    assert len(calls) == 1 and not shown and dialog.note.cget("text") == "已停止"
+    assert dialog.search_button.cget("text") == "自動搜尋" and dialog.search_button.instate(["!disabled"])
     dialog.destroy()
     assert not dialog.winfo_exists()
+
+
+def test_the_search_closes_its_ports_before_the_dialog_acts_on_the_result(app, monkeypatch):
+    """Windows opens a COM port exclusively, and a new search's probes could be closed by the old thread."""
+    import dexmart_hmi.app as hmi_app
+
+    closing, go, shown = threading.Event(), threading.Event(), []
+
+    def slow_close():
+        closing.set()
+        go.wait(10)
+
+    monkeypatch.setattr(hmi_app, "probe_attempt", lambda a, base: [])
+    monkeypatch.setattr(hmi_app, "close_probes", slow_close)
+    monkeypatch.setattr("tkinter.messagebox.showinfo", lambda title, text, **k: shown.append(text))
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda title, text, **k: shown.append(text) and False)
+    dialog = _search_dialog(app)
+    dialog._search_clicked()
+    _until(app, closing.is_set, 30)
+    _pump(app, 0.3)
+    assert dialog._searching and dialog.search_button.cget("text") == "停止" and not shown
+    go.set()
+    _until(app, lambda: not dialog._searching, 30)
+    assert shown
+    dialog.destroy()
+
+
+def test_a_search_that_fails_closes_its_ports_and_still_reports_the_error(app, monkeypatch):
+    import dexmart_hmi.app as hmi_app
+    from dexmart_hmi import search
+
+    order, shown = [], []
+
+    def broken(*args, **kw):
+        order.append("run")
+        raise RuntimeError("plan broke")
+
+    monkeypatch.setattr(search, "run", broken)
+    monkeypatch.setattr(hmi_app, "close_probes", lambda: order.append("close"))
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda title, text, **k: shown.append(text))
+    dialog = _search_dialog(app)
+    dialog._search_clicked()
+    _until(app, lambda: shown, 30)
+    assert order == ["run", "close"] and "plan broke" in shown[0]
+    assert not dialog._searching
+    dialog.destroy()
+
+
+def test_no_deep_search_is_offered_when_no_serial_channel_opened(app, mock_search, monkeypatch):
+    import dexmart_hmi.app as hmi_app
+
+    asked, shown = [], []
+
+    def probe(a, base):
+        if a.uart:
+            raise OSError("cannot open serial port: busy")
+        return []
+
+    monkeypatch.setattr(hmi_app, "probe_attempt", probe)
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda title, text, **k: asked.append(text) or False)
+    monkeypatch.setattr("tkinter.messagebox.showinfo", lambda title, text, **k: shown.append(text))
+    dialog = _search_dialog(app)
+    dialog._search_clicked()
+    _until(app, lambda: shown or asked, 30)
+    assert not asked and shown[0].startswith("沒有通道找到驅動器。") and "busy" in shown[0]
+    assert "33" not in shown[0]
+    dialog.destroy()
+
+
+def test_the_deep_search_runs_only_on_the_channels_that_opened(app, mock_search, monkeypatch):
+    import dexmart_hmi.app as hmi_app
+    from dexmart_hmi import search
+    from dexmart_hmi.detect import Channel
+
+    deep = []
+
+    def probe(a, base):
+        if a.stage == search.DEEP_STAGE:
+            deep.append(a.channel)
+        if a.channel == "/dev/ttyBAD":
+            raise OSError("busy")
+        return []
+
+    real = hmi_app.detect.channels
+
+    def channels(backend):
+        found = real(backend)
+        return [*found, Channel("/dev/ttyBAD", "bad")] if backend == "mock-uart" else found
+
+    monkeypatch.setattr(hmi_app, "probe_attempt", probe)
+    monkeypatch.setattr(hmi_app.detect, "channels", channels)
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda title, text, **k: True)
+    monkeypatch.setattr("tkinter.messagebox.showinfo", lambda title, text, **k: None)
+    dialog = _search_dialog(app)
+    dialog._search_clicked()
+    _until(app, lambda: deep and not dialog._searching, 60)
+    assert set(deep) == {"mock"}
+    dialog.destroy()
+
+
+def _candidate_probe(monkeypatch, hmi_app):
+    from dexmart_hmi import search
+
+    def probe(a, base):
+        if a.uart and a.backend == "mock-uart":
+            return search.Found(a, (), 9, candidate=True)
+        return []
+
+    monkeypatch.setattr(hmi_app, "probe_attempt", probe)
+
+
+def test_a_lone_candidate_is_shown_in_the_chooser_and_not_connected_by_itself(app, mock_search, monkeypatch):
+    import dexmart_hmi.app as hmi_app
+
+    _candidate_probe(monkeypatch, hmi_app)
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda title, text, **k: False)
+    dialog, seen = _search_dialog(app), []
+    _chooser_driver(dialog, hmi_app, seen, None)
+    dialog._search_clicked()
+    _until(app, lambda: seen and not dialog._searching, 60)
+    _pump(app, 0.1)
+    assert len(seen) == 1 and "站號 9" in seen[0]
+    assert dialog.winfo_exists() and dialog.result is None and not dialog.connect_requested
+    dialog.destroy()
+
+
+def test_a_candidate_the_operator_picks_is_connected(app, mock_search, monkeypatch):
+    import dexmart_hmi.app as hmi_app
+
+    _candidate_probe(monkeypatch, hmi_app)
+    dialog, seen = _search_dialog(app), []
+    _chooser_driver(dialog, hmi_app, seen, 0)
+    dialog._search_clicked()
+    _until(app, lambda: dialog.result is not None, 60)
+    assert dialog.result["backend"] == "mock-uart" and dialog.result["slave"] == 9
+
+
+def test_a_lone_drive_waits_in_the_chooser_and_cancel_does_not_connect(app, mock_search, monkeypatch):
+    import dexmart_hmi.app as hmi_app
+
+    mock_search(bitrate=250_000)
+    boxes = []
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda title, text, **k: boxes.append(text))
+    monkeypatch.setattr("tkinter.messagebox.showinfo", lambda title, text, **k: boxes.append(text))
+    dialog, seen = _search_dialog(app), []
+    _chooser_driver(dialog, hmi_app, seen, None)
+    dialog._search_clicked()
+    _until(app, lambda: seen and not dialog._searching, 30)
+    _pump(app, 0.1)
+    assert not boxes and len(seen) == 1 and seen[0].endswith("Node 6")
+    assert dialog.winfo_exists() and dialog.result is None and not dialog.connect_requested
+    dialog.destroy()
+
+
+def test_enter_on_the_cancel_button_of_the_chooser_does_not_connect(app, mock_search):
+    import dexmart_hmi.app as hmi_app
+
+    mock_search(bitrate=250_000)
+    dialog, pressed = _search_dialog(app), []
+    dialog.master.deiconify()
+    dialog.deiconify()
+
+    def press():
+        boxes = [w for w in dialog.winfo_children() if isinstance(w, hmi_app.FoundChooser)]
+        if not boxes or not boxes[0].winfo_viewable():
+            dialog.after(20, press)
+            return
+        boxes[0].cancel_button.focus_force()
+        boxes[0].update()
+        boxes[0].cancel_button.event_generate("<Return>")
+        pressed.append(True)
+
+    dialog.after(20, press)
+    dialog._search_clicked()
+    _until(app, lambda: pressed and not dialog._searching, 30)
+    _pump(app, 0.2)
+    assert dialog.result is None and not dialog.connect_requested
+    dialog.destroy()
+
+
+def test_enter_in_the_chooser_connects_the_first_row(app, mock_search):
+    import dexmart_hmi.app as hmi_app
+
+    mock_search(bitrate=250_000)
+    dialog, selected = _search_dialog(app), []
+    dialog.master.deiconify()
+    dialog.deiconify()
+
+    def press():
+        boxes = [w for w in dialog.winfo_children() if isinstance(w, hmi_app.FoundChooser)]
+        if not boxes or not boxes[0].winfo_viewable():
+            dialog.after(20, press)
+            return
+        selected.extend(boxes[0].listbox.curselection())
+        boxes[0].focus_force()
+        boxes[0].update()
+        boxes[0].event_generate("<Return>")
+
+    dialog.after(20, press)
+    dialog._search_clicked()
+    _until(app, lambda: dialog.result is not None, 30)
+    assert selected == [0]
+    assert dialog.result["bitrate"] == 250_000 and dialog.connect_requested
+
+
+def test_cancelling_a_chooser_of_candidates_goes_on_as_a_search_that_found_no_drive(
+    app, mock_search, monkeypatch
+):
+    import dexmart_hmi.app as hmi_app
+
+    _candidate_probe(monkeypatch, hmi_app)
+    asked, seen = [], []
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda title, text, **k: asked.append(text) and False)
+    dialog = _search_dialog(app)
+    _chooser_driver(dialog, hmi_app, seen, None)
+    dialog._search_clicked()
+    _until(app, lambda: asked, 60)
+    assert asked[0].startswith("沒有通道找到驅動器。") and "已試：RTU／ASCII" in asked[0]
+    assert "站號 33～254 還沒有搜尋" in asked[0]
+    assert dialog.result is None and not dialog.connect_requested
+    dialog.destroy()
+
+
+def test_cancelling_a_chooser_that_held_a_drive_asks_nothing_more(app, mock_search, monkeypatch):
+    import dexmart_hmi.app as hmi_app
+
+    mock_search(bitrate=250_000)
+    asked = []
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda title, text, **k: asked.append(text))
+    monkeypatch.setattr("tkinter.messagebox.showinfo", lambda title, text, **k: asked.append(text))
+    dialog, seen = _search_dialog(app), []
+    _chooser_driver(dialog, hmi_app, seen, None)
+    dialog._search_clicked()
+    _until(app, lambda: seen and not dialog._searching, 30)
+    _pump(app, 0.1)
+    assert not asked
+    dialog.destroy()
+
+
+def _stopped_on_a_candidate(app, monkeypatch, hmi_app):
+    from dexmart_hmi import search
+
+    go, calls = threading.Event(), []
+
+    def probe(a, base):
+        calls.append(a)
+        go.wait(10)
+        return search.Found(a, (), 9, candidate=True) if a.uart else []
+
+    attempts = tuple(
+        search.Attempt("mock-uart", "mock", "mock", baud, search.RTU, slaves=(9,)) for baud in (9600, 19200)
+    )
+    monkeypatch.setattr(hmi_app, "probe_attempt", probe)
+    monkeypatch.setattr(hmi_app.search, "plan", lambda *a, **k: search.Plan(attempts, ()))
+    return go, calls
+
+
+def test_stop_shows_the_candidates_seen_so_far_in_the_chooser(app, monkeypatch):
+    import dexmart_hmi.app as hmi_app
+
+    go, calls = _stopped_on_a_candidate(app, monkeypatch, hmi_app)
+    dialog, seen = _search_dialog(app), []
+    _chooser_driver(dialog, hmi_app, seen, 0)
+    dialog._search_clicked()
+    _until(app, lambda: calls)
+    dialog._search_clicked()
+    go.set()
+    _until(app, lambda: seen and not dialog._searching, 30)
+    _pump(app, 0.1)
+    assert "站號 9" in seen[0] and dialog.vars["slave"].get() == "9"
+    assert dialog.result is None and not dialog.connect_requested  # after 停止 the operator presses OK
+    dialog.destroy()
+
+
+def test_stop_then_cancelling_the_candidates_shows_stopped_and_asks_nothing(app, monkeypatch):
+    import dexmart_hmi.app as hmi_app
+
+    go, calls = _stopped_on_a_candidate(app, monkeypatch, hmi_app)
+    asked = []
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda title, text, **k: asked.append(text))
+    monkeypatch.setattr("tkinter.messagebox.showinfo", lambda title, text, **k: asked.append(text))
+    dialog, seen = _search_dialog(app), []
+    _chooser_driver(dialog, hmi_app, seen, None)
+    dialog._search_clicked()
+    _until(app, lambda: calls)
+    dialog._search_clicked()
+    go.set()
+    _until(app, lambda: seen and not dialog._searching, 30)
+    _pump(app, 0.1)
+    assert not asked and dialog.note.cget("text") == "已停止"
+    dialog.destroy()
+
+
+def _refuse_on_error(monkeypatch, dialogs):
+    """A refused OK fails the test: the real box would never return here, and the dialog would stay open."""
+    errors = []
+
+    def showerror(title, text, **k):
+        errors.append(text)
+        for dialog in dialogs:
+            dialog.destroy()
+
+    monkeypatch.setattr("tkinter.messagebox.showerror", showerror)
+    return errors
+
+
+def test_ok_ignores_a_blank_field_of_the_interface_not_in_use(app, monkeypatch):
+    errors = _refuse_on_error(monkeypatch, [])
+    dialog = _search_dialog(app, "mock-uart")
+    dialog.vars["nodes"].set("")
+    dialog._ok()
+    assert not errors
+    assert dialog.result and dialog.result["backend"] == "mock-uart" and "nodes" not in dialog.result
+
+    dialog = _search_dialog(app, "mock")
+    for key in ("baud", "slave"):
+        dialog.vars[key].set("")
+    dialog._ok()
+    assert not errors
+    assert dialog.result and dialog.result["backend"] == "mock"
+    assert "baud" not in dialog.result and "slave" not in dialog.result
+
+
+@pytest.mark.parametrize(
+    "backend, key, bad",
+    [("mock", "nodes", ""), ("mock", "nodes", "200"), ("mock-uart", "baud", ""), ("mock-uart", "slave", "0")],
+)
+def test_ok_refuses_a_bad_value_of_the_interface_in_use(app, monkeypatch, backend, key, bad):
+    errors = []
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda title, text, **k: errors.append(text))
+    dialog = _search_dialog(app, backend)
+    dialog.vars[key].set(bad)
+    dialog._ok()
+    assert dialog.result is None and errors and dialog.winfo_exists()
+    dialog.destroy()
+
+
+def test_a_uart_find_connects_with_the_node_ids_field_blank(app, mock_search, monkeypatch):
+    import dexmart_hmi.app as hmi_app
+
+    mock_search(bitrate=None, baud=57600, protocol="rtu")
+    real, seen, made = hmi_app.ConnectDialog, [], []
+    errors = _refuse_on_error(monkeypatch, made)
+
+    def dialog_that_searches(master, settings):
+        dialog = real(master, {**settings, "backend": "mock-uart"})
+        made.append(dialog)
+        dialog.vars["nodes"].set("")
+        _chooser_driver(dialog, hmi_app, seen, 0)
+        dialog.after(50, dialog._search_clicked)
+        return dialog
+
+    monkeypatch.setattr(hmi_app, "ConnectDialog", dialog_that_searches)
+    app.edit_settings()
+    assert not errors
+    assert app.settings["backend"] == "mock-uart" and app.settings["nodes"]
+    _until(app, lambda: app.motor is not None, 30)
+
+
+def test_a_can_find_connects_with_the_baud_field_blank(app, mock_search, monkeypatch):
+    import dexmart_hmi.app as hmi_app
+
+    mock_search(bitrate=250_000)
+    real, seen, made = hmi_app.ConnectDialog, [], []
+    errors = _refuse_on_error(monkeypatch, made)
+    baud = app.settings["baud"]
+
+    def dialog_that_searches(master, settings):
+        dialog = real(master, settings)
+        made.append(dialog)
+        dialog.vars["baud"].set("")
+        _chooser_driver(dialog, hmi_app, seen, 0)
+        dialog.after(50, dialog._search_clicked)
+        return dialog
+
+    monkeypatch.setattr(hmi_app, "ConnectDialog", dialog_that_searches)
+    app.edit_settings()
+    assert not errors
+    assert app.settings["bitrate"] == 250_000 and app.settings["baud"] == baud
+    _until(app, lambda: app.motor is not None, 30)
 
 
 def test_advanced_drive_model_is_the_driverlist_file_and_goes_to_the_current_axis(app, monkeypatch):
@@ -4378,3 +4966,166 @@ def test_can_bitrate_reads_ip_link():
     out = "3: can0: <NOARP,UP> mtu 16\n    can state ERROR-ACTIVE restart-ms 0\n\t  bitrate 500000 sample-point 0.875"
     assert detect.can_bitrate("can0", run=lambda *a, **k: SimpleNamespace(stdout=out)) == 500000
     assert detect.can_bitrate("vcan0", run=lambda *a, **k: SimpleNamespace(stdout="vcan")) is None
+
+
+def test_stop_after_a_find_fills_the_form_and_leaves_the_dialog_open(app, monkeypatch):
+    import dexmart_hmi.app as hmi_app
+
+    go, calls = threading.Event(), []
+
+    def probe(a, base):
+        calls.append(a)
+        go.wait(10)
+        return [3] if a.backend == "mock" else []
+
+    monkeypatch.setattr(hmi_app, "probe_attempt", probe)
+    dialog, seen = _search_dialog(app), []
+    _chooser_driver(dialog, hmi_app, seen, 0)
+    dialog._search_clicked()
+    _until(app, lambda: calls)
+    dialog._search_clicked()
+    go.set()
+    _until(app, lambda: seen and not dialog._searching, 30)
+    _pump(app, 0.1)
+    assert dialog.winfo_exists() and dialog.result is None and not dialog.connect_requested
+    assert dialog.vars["nodes"].get() == "3" and dialog.vars["backend"].get() == "mock"
+    dialog.destroy()
+
+
+def _tagged(params):
+    return [p for p in params.tree.get_children() if "match" in params.tree.item(p, "tags")]
+
+
+def _press_in_search(app, *keys):
+    """Key events reach a widget only through the focus, and a withdrawn app has none: map it for the keys."""
+    params = app.pages["params"]
+    app.deiconify()
+    try:
+        app.notebook.select(params)
+        app.update()
+        params.search_entry.focus_force()
+        app.update()
+        for key in keys:
+            params.search_entry.event_generate(key)
+            app.update()
+    finally:
+        app.withdraw()
+
+
+def test_params_search_shows_the_whole_row_it_jumps_to(app):
+    params = app.pages["params"]
+    app.deiconify()
+    app.notebook.select(params)
+    _pump(app, 0.3)
+    rows = [p for p in params.tree.get_children() if p in params.offline_catalog]
+    for pid in rows[len(rows) // 4 :: len(rows) // 4]:
+        params.tree.yview_moveto(0)
+        _pump(app, 0.05)
+        params.search.set(pid)
+        _pump(app, 0.2)
+        _x, y, _w, height = params.tree.bbox(pid)
+        full_height = params.tree.bbox(params.tree.get_children()[0], "#1") or (0, 0, 0, height)
+        assert height == full_height[3] and y + height <= params.tree.winfo_height()
+
+
+def test_params_search_tags_the_matches_and_selects_the_first(app):
+    from dexmart_hmi.param_search import param_matches
+
+    params = app.pages["params"]
+    catalog = params.offline_catalog
+    odd = next(p for p in params.tree.get_children() if "odd" in params.tree.item(p, "tags"))
+    expected = param_matches(catalog, odd, app.locked_ids(catalog))
+    assert odd in expected
+    params.search.set(odd)
+    _pump(app, 0.1)
+    assert _tagged(params) == expected and all(p in catalog for p in expected)  # section rows never match
+    assert {"odd", "match"} <= set(params.tree.item(odd, "tags"))  # the stripe stays under the highlight
+    assert params.tree.selection() == (expected[0],)
+    assert params.search_count.cget("text") == f"1／{len(expected)}"
+    assert expected[0] in params.desc.cget("text")
+
+    params.search.set("zzzz-no-such-parameter")
+    _pump(app, 0.05)
+    assert _tagged(params) == [] and params.search_count.cget("text") == "0"
+    params.search.set("")
+    _pump(app, 0.05)
+    assert _tagged(params) == [] and params.search_count.cget("text") == ""
+
+
+def test_params_search_after_the_rows_are_gone_points_at_nothing(app, monkeypatch):
+    """Disconnect with no offline file to show: the table empties; the count and ▼ must not use deleted rows."""
+    params = app.pages["params"]
+    params.search.set("01-")
+    _pump(app, 0.05)
+    assert params.search_count.cget("text").startswith("1／")
+    monkeypatch.setattr("dexmart_hmi.pages.offline_files", lambda: ({}, ""))
+    params.on_disconnected()
+    assert params.tree.get_children() == () and params.search_count.cget("text") == "0"
+    params._step(1)
+
+
+def test_params_search_next_and_previous_wrap(app):
+    from dexmart_hmi.param_search import param_matches
+
+    params = app.pages["params"]
+    catalog = params.offline_catalog
+    text = sorted(catalog)[0][:3]  # "01-": every parameter of the first group
+    expected = param_matches(catalog, text, app.locked_ids(catalog))
+    assert len(expected) >= 3
+    params.search.set(text)
+    _pump(app, 0.05)
+    n = len(expected)
+    assert params.tree.selection() == (expected[0],)
+    params.search_prev.invoke()
+    assert params.tree.selection() == (expected[-1],) and params.search_count.cget("text") == f"{n}／{n}"
+    params.search_next.invoke()
+    assert params.tree.selection() == (expected[0],) and params.search_count.cget("text") == f"1／{n}"
+    _press_in_search(app, "<Return>")
+    assert params.tree.selection() == (expected[1],)
+    _press_in_search(app, "<Shift-Return>", "<Shift-Return>")
+    assert params.tree.selection() == (expected[-1],)
+
+
+def test_params_search_survives_a_refill_and_a_refresh_without_stealing_the_selection(app):
+    from dexmart_hmi.param_search import param_matches
+
+    _connect(app)
+    params = app.pages["params"]
+    catalog = params.motor.catalog
+    text = sorted(catalog)[0][:3]
+    expected = param_matches(catalog, text, app.locked_ids(catalog))
+    params.search.set(text)
+    _pump(app, 0.05)
+    params.search_next.invoke()
+    chosen = params.tree.selection()
+    assert _tagged(params) == expected and chosen == (expected[1],)
+
+    params._fill()  # rows rebuilt: tags and the selected match come back
+    _pump(app, 0.05)
+    assert _tagged(params) == expected and params.tree.selection() == chosen
+
+    other = expected[2]
+    params.tree.selection_set(other)
+    _until(app, lambda: not params._pending)
+    params.read_all()
+    _until(app, lambda: not params._pending)
+    _pump(app, 0.2)
+    assert params.tree.selection() == (other,) and _tagged(params) == expected
+
+
+def test_escape_in_the_search_box_still_runs_the_emergency_stop_and_then_clears(app, monkeypatch):
+    _connect(app)
+    params = app.pages["params"]
+    params.search.set("01")
+    _pump(app, 0.05)
+    assert _tagged(params)
+    order = []
+    stop = app.emergency_stop
+    monkeypatch.setattr(app, "emergency_stop", lambda: (order.append("stop"), stop()))
+    params.search.trace_add("write", lambda *_: order.append("text=" + repr(params.search.get())))
+    gen = app.stop_gen
+    _press_in_search(app, "<Escape>")
+    _until(app, lambda: params.search.get() == "")
+    assert app.stop_gen == gen + 1
+    assert order == ["stop", "text=''"]
+    assert _tagged(params) == []

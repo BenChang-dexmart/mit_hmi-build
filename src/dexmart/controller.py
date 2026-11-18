@@ -13,13 +13,14 @@ from .errors import (
     SdoTimeoutError,
     SessionClosedError,
     StaleStateError,
+    TransportError,
 )
 from .frame import Frame
 from .models import ModelSpec, get_model, load_params
 from .motor import WATCHDOG_DEFAULT, Motor, MotorState
 from .nmt import NMT_ID, NmtCommand
 from .pdo import SYNC_ID
-from .sdo import SdoClient
+from .sdo import RX_BASE, TX_BASE, SdoClient
 from .session import Session
 
 log = logging.getLogger(__name__)
@@ -153,6 +154,44 @@ class Controller:
         except SdoTimeoutError:
             return False
         return True
+
+    def probe_nodes(self, nodes, wait: float = 0.3, gap: float = 0.0) -> list[int]:
+        """The nodes that answer an SDO read of 1001h (an abort about 1001h counts, any other frame does not):
+        every request is sent first, `gap` seconds apart (a frame time, so the adapter's send queue does not
+        fill), then the replies of all are collected for `wait` seconds. For a search of a whole id range on a
+        controller without motors: no Motor is created. A send that fails does not end the scan. TransportError
+        only when no node answered and a send failed or the session's receive thread has failed."""
+        s, answered, error = self._session, set(), None
+        request = bytes([0x40, 0x01, 0x10, 0x00, 0, 0, 0, 0])
+        nodes = list(nodes)
+
+        def on_reply(frame: Frame, n: int) -> None:
+            data = bytes(frame.data)
+            upload_or_abort = len(data) >= 4 and (data[0] == 0x80 or data[0] >> 5 == 2)
+            if upload_or_abort and data[1:4] == request[1:4]:
+                answered.add(n)
+
+        for n in nodes:
+            s.subscribe(RX_BASE + n, lambda frame, n=n: on_reply(frame, n))
+        try:
+            with s._sdo_lock:
+                for n in nodes:
+                    try:
+                        s.send_best_effort(Frame(TX_BASE + n, request))
+                    except TransportError as exc:
+                        error = error or exc
+                    if gap:
+                        time.sleep(gap)
+                time.sleep(wait)
+        finally:
+            for n in nodes:
+                s.unsubscribe(RX_BASE + n)
+        if not answered:
+            if s.failure is not None:
+                raise TransportError(f"CAN receive failed: {s.failure}")
+            if error is not None:
+                raise error
+        return sorted(answered)
 
     def send_mit_many(self, commands: dict[int, tuple[float, float, float, float, float]]) -> dict[int, bool]:
         """One MIT frame per motor, all sent before any reply is awaited. Each goes through Motor.send_mit

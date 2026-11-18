@@ -8,7 +8,7 @@ from pathlib import Path
 from tkinter import font as tkfont
 from tkinter import messagebox, ttk
 
-BITRATES = (1_000_000, 500_000, 250_000, 125_000)
+BITRATES = (1_000_000, 500_000, 250_000, 125_000, 100_000)
 
 
 def sdo_timeout(value) -> float:
@@ -19,7 +19,7 @@ def sdo_timeout(value) -> float:
     return seconds
 
 
-BAUDS = (115200, 57600, 38400, 19200, 9600)
+BAUDS = (230400, 115200, 57600, 38400, 19200, 9600)
 
 
 def baud(value) -> int:
@@ -58,6 +58,7 @@ STRIPE = "#f6f8fa"
 SECTION_BG = "#ddf4ff"
 SECTION_FG = "#0550ae"
 DIFF_BG = "#fff8c5"
+MATCH_BG = "#ffd8b1"
 
 _FONTS = {  # first installed family wins
     "zh_TW": [
@@ -247,6 +248,8 @@ def table(parent, columns: list[tuple[str, str, int, bool]], height: int = 20) -
     xs.grid(row=1, column=0, sticky="ew")
     frame.rowconfigure(0, weight=1)
     frame.columnconfigure(0, weight=1)
+    # a tag configured earlier wins over a later one whatever the order in an item's tags (measured, Tk 8.6.17)
+    tree.tag_configure("match", background=MATCH_BG)
     tree.tag_configure("section", background=SECTION_BG, foreground=SECTION_FG, font=("TkHeadingFont",))
     tree.tag_configure("odd", background=STRIPE)
     tree.tag_configure("diff", background=DIFF_BG)

@@ -420,3 +420,147 @@ class ModbusSerialTransport:
         if not self._closed:
             self._closed = True
             self._port.close()
+
+
+PROBE_WAIT_S = 0.06  # s LineProbe waits for a reply to begin: the PJI106 sent its whole reply within 18 ms
+_PROBE_KEEP = 128
+PROBE_WRITE_TIMEOUT_S = 1.0  # a write that never ends would keep 停止 from being asked
+
+
+def probe_seconds(baudrate: int, ascii: bool) -> float:
+    """How long LineProbe.ask() spends on one slave that does not answer: the request on the wire (8 bytes, 17
+    characters in ASCII, 11 bits each) plus PROBE_WAIT_S."""
+    return (17 if ascii else 8) * 11 / baudrate + PROBE_WAIT_S
+
+
+class LineProbe:
+    """A serial port kept open while link settings nobody knows are searched for: set_line() changes the baud
+    rate and the framing, ask() sends one FC3 read of 09-19 to each slave id in turn. Reads only. A slave is
+    asked a second time only when bytes other than the echo came back and none of them was a valid reply. What
+    a drive answers at a wrong setting is UNKNOWN; nothing is expected."""
+
+    def __init__(self, port: str, serial_port=None):
+        """serial_port: an object with pyserial's baudrate, bytesize, parity and stopbits attributes (the mock)
+        instead of opening `port`."""
+        self._name, self._port = port, serial_port
+        self._baudrate = 115200
+
+    def set_line(self, baudrate: int, bytesize: int = 8, parity: str = "N", stopbits: int = 1) -> None:
+        """OSError when the port cannot be opened or refuses the setting."""
+        self._baudrate = baudrate
+        try:
+            if self._port is None:
+                try:
+                    import serial
+                except ImportError as exc:
+                    raise OSError("pyserial is not installed: pip install pyserial") from exc
+                self._port = serial.Serial(
+                    self._name,
+                    baudrate,
+                    bytesize=bytesize,
+                    parity=parity,
+                    stopbits=stopbits,
+                    timeout=0.005,
+                    write_timeout=PROBE_WRITE_TIMEOUT_S,
+                )
+                return
+            port = self._port
+            port.baudrate, port.bytesize, port.parity, port.stopbits = baudrate, bytesize, parity, stopbits
+        except OSError:
+            raise
+        except Exception as exc:  # pyserial: SerialException (an OSError) or ValueError
+            raise OSError(f"cannot open serial port {self._name}: {exc}") from exc
+
+    def ask(self, slaves, ascii: bool = False) -> tuple[int, int | None] | None:
+        """(slave id, its 09-19) for the first of `slaves` whose reply holds a node id, 1..127. Otherwise the
+        first slave that gave any other answer, a Modbus exception or a value that is no node id, with None for
+        the 09-19: any Modbus device can answer so, and the slaves after it are still asked. None when none
+        answered. The id is the one in the reply, so a reply that comes late, during the wait for the next
+        slave, still names its sender."""
+        other = None
+        for slave in slaves:
+            request = modbus.encode(modbus.read_request(slave, NODE_REGISTER, 1)[:-2], ascii)
+            hit, garbled = self._ask_one(request, ascii)
+            if hit is None and garbled:
+                hit, _ = self._ask_one(request, ascii)
+            if hit is None:
+                continue
+            if hit[1] is not None and 1 <= hit[1] <= 127:
+                return hit
+            other = other or (hit[0], None)
+        return other
+
+    def _ask_one(self, request: bytes, ascii: bool) -> tuple[tuple[int, int | None] | None, bool]:
+        """(the reply or None, whether bytes other than the echo of the request came back)."""
+        char = 11 / self._baudrate
+        try:
+            self._port.reset_input_buffer()
+            self._port.write(request)
+            deadline = time.monotonic() + probe_seconds(self._baudrate, ascii)
+            data, begun = b"", False
+            while True:
+                chunk = self._port.read(64)
+                if chunk:
+                    if not begun:  # room for an adapter's echo of the request and the whole reply
+                        begun, deadline = True, deadline + (len(request) + 20) * char + 0.03
+                    data = (data + chunk)[-_PROBE_KEEP:]
+                    hit = _probe_reply(data, request, ascii)
+                    if hit is not None:
+                        return hit, True
+                if time.monotonic() >= deadline:
+                    break
+                if not chunk:
+                    time.sleep(0.001)
+        except Exception as exc:
+            raise OSError(f"serial port failed: {exc}") from exc
+        return None, bool(data.replace(request, b""))
+
+    def close(self) -> None:
+        if self._port is not None:
+            self._port.close()
+            self._port = None
+
+
+def _probe_reply(data: bytes, request: bytes, ascii: bool) -> tuple[int, int | None] | None:
+    """The (slave, 09-19) of a whole, valid FC3 reply in `data`, else None (not yet whole, or noise). The reply
+    may start at any offset (RTU: the CRC decides; ASCII: any ':', the LRC decides), and an echo of the request
+    is skipped."""
+    if ascii:
+        start = data.find(b":")
+        while start >= 0:
+            end = data.find(b"\n", start)
+            if end < 0:
+                return None
+            if not data.startswith(request, start):
+                try:
+                    hit = _rtu_reply(modbus.as_rtu(data[start : end + 1]))
+                except modbus.ModbusFrameError:
+                    hit = None
+                if hit is not None:
+                    return hit
+            start = data.find(b":", start + 1)
+        return None
+    i = 0
+    while i < len(data):
+        if data.startswith(request, i):
+            i += len(request)
+            continue
+        hit = _rtu_reply(data[i:])
+        if hit is not None:
+            return hit
+        i += 1
+    return None
+
+
+def _rtu_reply(data: bytes) -> tuple[int, int | None] | None:
+    """The reply that `data` starts with, if it is whole and its CRC is right."""
+    if len(data) < 5 or data[1] & 0x7F != modbus.READ:
+        return None
+    frame = data[: modbus.reply_length(data[:3])]
+    if len(frame) < modbus.reply_length(data[:3]) or modbus.crc16(frame[:-2]) != int.from_bytes(
+        frame[-2:], "little"
+    ):
+        return None
+    if frame[1] & 0x80:
+        return frame[0], None
+    return (frame[0], int.from_bytes(frame[3:5], "big")) if frame[2] == 2 else None

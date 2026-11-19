@@ -73,6 +73,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: linux
+          retention-days: 1  # only the release job reads it; kept artifacts filled the storage quota (v1.7.0)
           path: |
             dist/linux/DexmartHMI
             dist/deb/*.deb
@@ -136,6 +137,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: windows
+          retention-days: 1
           path: |
             dist/DexmartHMI.exe
             release/*-Windows-Setup.exe
@@ -163,6 +165,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: release
+          retention-days: 3  # a tag build also puts these files on the Release page
           path: release/*
       - uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/tags/')

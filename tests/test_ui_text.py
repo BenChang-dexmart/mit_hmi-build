@@ -21,10 +21,11 @@ def interface_text_findings(folder: Path) -> list[str]:
             if isinstance(node, owners) and node.body and isinstance(node.body[0], ast.Expr)
         }
         shown = {
-            id(arg)
+            id(inner)
             for node in ast.walk(tree)
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "T"
-            for arg in node.args
+            for value in [*node.args, *(keyword.value for keyword in node.keywords)]
+            for inner in ast.walk(value)
         }
         for node in ast.walk(tree):
             if (
@@ -60,13 +61,17 @@ def test_the_scan_sees_text_in_every_shape(tmp_path):
         '    box.tip = "mocked, mockup"\n'
         '    box.since = T("2026年11月12日起")\n'
         '    box.mode = T("MOCK mode")\n'
-        '    box.label = T("mock")\n',
+        '    box.label = T("mock")\n'
+        '    box.link = T("{mode}", mode="mock")\n'
+        '    box.state = T("mock" if box.offline else "CAN")\n',
         encoding="utf-8",
     )
     assert sorted(interface_text_findings(tmp_path)) == [
         "page.py:10: '2026年11月' in '2026年11月12日起'",
         "page.py:11: 'MOCK' in 'MOCK mode'",
         "page.py:12: 'mock' in 'mock'",
+        "page.py:13: 'mock' in 'mock'",
+        "page.py:14: 'mock' in 'mock'",
         "page.py:4: '2026-11-12' in '已在實機驗證（2026-11-12）'",
         "page.py:5: 'Mock' in 'Mock drive '",
         "page.py:5: 'UNKNOWN' in '模式 UNKNOWN'",

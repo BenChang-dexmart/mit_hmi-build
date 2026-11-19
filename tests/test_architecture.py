@@ -41,6 +41,41 @@ def absolute_imports(tree: ast.Module, package: str) -> set[str]:
     return found
 
 
+def thread_uses(tree: ast.Module) -> list[int]:
+    """Lines that use threading.Thread or threading.Timer (call, subclass, alias) outside type annotations and
+    `if TYPE_CHECKING:`."""
+    modules, names = set(), set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            modules |= {alias.asname or alias.name for alias in node.names if alias.name == "threading"}
+        elif isinstance(node, ast.ImportFrom) and node.module == "threading":
+            names |= {alias.asname or alias.name for alias in node.names if alias.name in THREAD_NAMES}
+    skipped = type_checking_only(tree)
+    for node in ast.walk(tree):
+        annotations = []
+        if isinstance(node, ast.AnnAssign):
+            annotations = [node.annotation]
+        elif isinstance(node, ast.arg) and node.annotation:
+            annotations = [node.annotation]
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.returns:
+            annotations = [node.returns]
+        skipped |= {id(inner) for annotation in annotations for inner in ast.walk(annotation)}
+    return [
+        node.lineno
+        for node in ast.walk(tree)
+        if id(node) not in skipped
+        and (
+            (
+                isinstance(node, ast.Attribute)
+                and node.attr in THREAD_NAMES
+                and isinstance(node.value, ast.Name)
+                and node.value.id in modules
+            )
+            or (isinstance(node, ast.Name) and node.id in names)
+        )
+    ]
+
+
 def public_names(init: Path) -> dict[str, str]:
     """Names `dexmart/__init__.py` re-exports, mapped to the module that defines them."""
     if not init.exists():
@@ -86,17 +121,7 @@ def layer_findings(src: Path) -> list[str]:
                 ", ".join(sorted(own & ABOVE_TRANSPORT)),
                 "a transport moves frames and knows nothing above them",
             )
-        type_only = type_checking_only(tree)
-        threads = [
-            node.lineno
-            for node in ast.walk(tree)
-            if isinstance(node, ast.Call)
-            and id(node) not in type_only
-            and (
-                (isinstance(node.func, ast.Attribute) and node.func.attr in THREAD_NAMES)
-                or (isinstance(node.func, ast.Name) and node.func.id in THREAD_NAMES)
-            )
-        ]
+        threads = thread_uses(tree)
         if threads and name not in THREAD_OWNERS:
             owners = ", ".join(f"{module}.py ({why})" for module, why in THREAD_OWNERS.items())
             findings.append(
@@ -142,6 +167,9 @@ INIT = "from .controller import Controller\nfrom .motor import Motor\nfrom . imp
         ),
         ("multidrive.py", "import threading\nt = threading.Timer(1, print)\n", "multidrive.py:2 starts a"),
         ("transport/pycan.py", "import threading\nr = threading.Thread()\n", "pycan.py:2 starts a thread"),
+        ("cia402.py", "import threading\nclass W(threading.Thread):\n    pass\n", "cia402.py:2 starts a"),
+        ("cia402.py", "from threading import Thread as Th\nw = Th()\n", "cia402.py:2 starts a thread"),
+        ("cia402.py", "import threading as t\nw = t.Timer(1, print)\n", "cia402.py:2 starts a thread"),
     ],
 )
 def test_each_layer_rule_catches_its_violation(tmp_path, module, text, finding):
@@ -164,7 +192,11 @@ def test_allowed_imports_and_threads_pass(tmp_path):
         "session.py": "import threading\nfrom . import sdo\nrx = threading.Thread(target=print)\n",
         "monitor.py": (
             "import threading\nfrom typing import TYPE_CHECKING\nif TYPE_CHECKING:\n"
-            "    from .session import Session\n    w: threading.Thread\n"
+            "    from .session import Session\n    w: threading.Thread\n    t = threading.Timer(1, print)\n"
+        ),
+        "catalog.py": (
+            "import threading\nimport timeit\nclock = timeit.Timer('pass')\n"
+            "def wait(worker: threading.Thread) -> threading.Thread:\n    return worker\n"
         ),
         "transport/mock.py": "from ..cia402 import OBJECTS\nfrom ..frame import Frame\n",
         "transport/socketcan.py": "import socket\nimport can\nfrom .. import mit\n",

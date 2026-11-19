@@ -5,7 +5,9 @@ from pathlib import Path
 from dexmart_hmi.search import MOCK_BACKENDS
 
 HMI = Path(__file__).resolve().parents[1] / "src" / "dexmart_hmi"
-NOT_FOR_CUSTOMERS = re.compile(r"20\d\d[-/.]\d{1,2}[-/.]\d{1,2}|\b[Mm]ock\b|UNKNOWN")
+NOT_FOR_CUSTOMERS = re.compile(
+    r"20\d\d(?:[-/.]\d{1,2}[-/.]\d{1,2}|\s*年\s*\d{1,2}\s*月)|(?<![A-Za-z])[Mm]ock(?![A-Za-z])|UNKNOWN"
+)
 
 
 def interface_text_findings(folder: Path) -> list[str]:
@@ -47,11 +49,14 @@ def test_the_scan_sees_text_in_every_shape(tmp_path):
         '    box.title = T("已在實機驗證（2026-11-12）")\n'
         '    box.rows = ["模式 UNKNOWN", f"Mock drive {box.node}"]\n'
         '    box.backend = "mock"\n'
-        '    box.note = "Unknown firmware"\n',
+        '    box.note = "Unknown firmware"\n'
+        '    box.hint = T("已在mock上驗證，2026年11月12日")\n'
+        '    box.tip = "mocked, mockup"\n',
         encoding="utf-8",
     )
-    assert interface_text_findings(tmp_path) == [
+    assert sorted(interface_text_findings(tmp_path)) == [
         "page.py:4: '2026-11-12' in '已在實機驗證（2026-11-12）'",
-        "page.py:5: 'UNKNOWN' in '模式 UNKNOWN'",
         "page.py:5: 'Mock' in 'Mock drive '",
+        "page.py:5: 'UNKNOWN' in '模式 UNKNOWN'",
+        "page.py:8: 'mock' in '已在mock上驗證，2026年11月12日'",
     ]

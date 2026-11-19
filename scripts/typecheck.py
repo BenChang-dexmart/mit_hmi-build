@@ -93,29 +93,43 @@ def baseline_growth(baseline: dict[str, list[str]], ref: str) -> list[str]:
     return grown
 
 
-def scopes(path: Path) -> list[tuple[int, int, str]]:
-    """(first line, last line, qualified name) of every class, function and lambda in the file; a class or
-    function starts at its first decorator, and a lambda assigned to a name takes that name."""
+Position = tuple[int, int]  # (1-based line, 0-based UTF-16 column), as pyright reports a range start
+
+
+def scopes(path: Path) -> list[tuple[Position, Position, str]]:
+    """(start, end, qualified name) of every class, function and lambda in the file. A class or function spans
+    whole lines from its first decorator; a lambda spans its own columns, so an error elsewhere on its line
+    stays with the enclosing scope. A lambda assigned to a name takes that name."""
+    text = path.read_text(encoding="utf-8")
+    lines = text.splitlines()
     found = []
+
+    def at(line: int, byte: int) -> Position:
+        # ast counts UTF-8 bytes, pyright UTF-16 units; the HMI's lines carry Chinese text.
+        before = (
+            lines[line - 1].encode("utf-8")[:byte].decode("utf-8", "replace") if line <= len(lines) else ""
+        )
+        return line, len(before.encode("utf-16-le")) // 2
 
     def walk(node: ast.AST, prefix: str) -> None:
         for child in ast.iter_child_nodes(node):
             if isinstance(child, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
                 name = f"{prefix}{child.name}"
                 first = min([child.lineno, *(d.lineno for d in child.decorator_list)])
-                found.append((first, child.end_lineno or child.lineno, name))
+                found.append(((first, 0), (child.end_lineno or child.lineno, 1 << 30), name))
                 walk(child, f"{name}.")
             elif isinstance(child, ast.Lambda):
                 target = getattr(node, "targets", [getattr(node, "target", None)])
                 named = len(target) == 1 and isinstance(target[0], ast.Name)
                 name = f"{prefix}{target[0].id if named else '<lambda>'}"
-                found.append((child.lineno, child.end_lineno or child.lineno, name))
+                end = at(child.end_lineno or child.lineno, child.end_col_offset or 0)
+                found.append((at(child.lineno, child.col_offset), end, name))
                 walk(child, f"{name}.")
             else:
                 walk(child, prefix)
 
     try:
-        walk(ast.parse(path.read_text(encoding="utf-8")), "")
+        walk(ast.parse(text), "")
     except SyntaxError:
         return []  # pyright still reports the file's errors; they all key as <module>
     return found
@@ -125,15 +139,17 @@ def by_file(errors: list[dict]) -> tuple[dict[str, list[str]], dict[tuple[str, s
     """Each file's errors as "scope: rule: message" (the innermost class or function, no line numbers), and the
     lines that carry each of them."""
     found, lines = collections.defaultdict(list), collections.defaultdict(list)
-    tables: dict[str, list[tuple[int, int, str]]] = {}
+    tables: dict[str, list[tuple[Position, Position, str]]] = {}
     for error in errors:
         file = Path(error["file"]).resolve()
         path = file.relative_to(ROOT).as_posix()
-        line = error["range"]["start"]["line"] + 1
+        start = error["range"]["start"]
+        line = start["line"] + 1
+        where = (line, start["character"])
         if path not in tables:
             tables[path] = scopes(file)
         table = tables[path]
-        inner = [(first, name) for first, last, name in table if first <= line <= last]
+        inner = [(first, name) for first, last, name in table if first <= where < last]
         scope = max(inner)[1] if inner else "<module>"
         key = f"{scope}: {error.get('rule', 'error')}: {error['message']}"
         found[path].append(key)

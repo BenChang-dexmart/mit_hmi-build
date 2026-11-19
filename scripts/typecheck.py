@@ -63,7 +63,9 @@ def run_pyright() -> list[dict]:
 
 def baseline_growth(baseline: dict[str, list[str]], ref: str) -> list[str]:
     """Entries the baseline has that the one at `ref` lacks: an --update that recorded new errors."""
-    known = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"], cwd=ROOT)
+    known = subprocess.run(
+        ["git", "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"], cwd=ROOT, capture_output=True
+    )
     if known.returncode != 0:
         sys.exit(f"--base {ref}: no such commit here (fetch it first)")
     shown = subprocess.run(
@@ -72,12 +74,13 @@ def baseline_growth(baseline: dict[str, list[str]], ref: str) -> list[str]:
     if shown.returncode != 0:
         print(f"no baseline at {ref}: nothing to compare the baseline with")
         return []
-    before = json.loads(shown.stdout)
-    grown = []
-    for path, items in sorted(baseline.items()):
-        extra = collections.Counter(items) - collections.Counter(before.get(path, []))
-        grown += [f"{path}: {item}" for item in sorted(extra.elements())]
-    return grown
+
+    # Compared across files, so renaming a module or splitting pages.py keeps the errors it moves.
+    def everywhere(table: dict[str, list[str]]) -> collections.Counter:
+        return collections.Counter(item for items in table.values() for item in items)
+
+    extra = everywhere(baseline) - everywhere(json.loads(shown.stdout))
+    return sorted(extra.elements())
 
 
 def scopes(path: Path) -> list[tuple[int, int, str]]:

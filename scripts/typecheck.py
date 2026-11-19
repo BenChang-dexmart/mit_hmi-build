@@ -1,14 +1,16 @@
 """Type errors in src/ may only go down: compare pyright's errors with scripts/pyright-baseline.json.
 
-The baseline lists each file's errors as "rule: message" without line numbers, so moving code does not count as
-a change. A new error fails the run and is printed with its line. A fixed error also fails until the baseline is
-rewritten with --update, so the lower count is kept. With --base REF (CI passes the PR's base branch) the
-baseline itself may not gain entries, so a new error cannot be accepted by running --update.
+The baseline lists each file's errors as "scope: rule: message" (the innermost class or function, no line
+numbers), so moving code does not count as a change. A new error fails the run and is printed with its line. A
+fixed error also fails until the baseline is rewritten with --update, so the lower count is kept. With --base REF
+(CI passes the PR's base branch) the baseline itself may not gain entries, so a new error cannot be accepted by
+running --update.
 
-Known limit: within one file, fixing an error and adding another with the same message passes.
+Known limit: within one function, fixing an error and adding another with the same message passes.
 """
 
 import argparse
+import ast
 import collections
 import json
 import os
@@ -32,7 +34,8 @@ def run_pyright() -> list[dict]:
     if pyright is None:
         sys.exit(f"pyright not found: python -m pip install pyright=={PYRIGHT_VERSION}")
     # The messages depend on the locale, the target platform and any PYTHONPATH: fix all three.
-    env = {k: v for k, v in os.environ.items() if k not in {"PYTHONPATH", "LANGUAGE", "LC_MESSAGES"}}
+    dropped = {"PYTHONPATH", "LANGUAGE", "LC_MESSAGES", "VSCODE_NLS_CONFIG"}
+    env = {k: v for k, v in os.environ.items() if k not in dropped}
     env |= {"LC_ALL": "C.UTF-8", "LANG": "C.UTF-8"}
     with tempfile.TemporaryDirectory() as empty:
         # No third-party packages, the same as CI: an installed pyserial or python-can changes the errors.
@@ -60,6 +63,9 @@ def run_pyright() -> list[dict]:
 
 def baseline_growth(baseline: dict[str, list[str]], ref: str) -> list[str]:
     """Entries the baseline has that the one at `ref` lacks: an --update that recorded new errors."""
+    known = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"], cwd=ROOT)
+    if known.returncode != 0:
+        sys.exit(f"--base {ref}: no such commit here (fetch it first)")
     shown = subprocess.run(
         ["git", "show", f"{ref}:scripts/pyright-baseline.json"], cwd=ROOT, capture_output=True, text=True
     )
@@ -74,12 +80,39 @@ def baseline_growth(baseline: dict[str, list[str]], ref: str) -> list[str]:
     return grown
 
 
-def by_file(errors: list[dict]) -> dict[str, list[str]]:
-    found = collections.defaultdict(list)
+def scopes(path: Path) -> list[tuple[int, int, str]]:
+    """(first line, last line, qualified name) of every class and function in the file."""
+    found = []
+
+    def walk(node: ast.AST, prefix: str) -> None:
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+                name = f"{prefix}{child.name}"
+                found.append((child.lineno, child.end_lineno or child.lineno, name))
+                walk(child, f"{name}.")
+            else:
+                walk(child, prefix)
+
+    walk(ast.parse(path.read_text(encoding="utf-8")), "")
+    return found
+
+
+def by_file(errors: list[dict]) -> tuple[dict[str, list[str]], dict[tuple[str, str], list[int]]]:
+    """Each file's errors as "scope: rule: message" (the innermost class or function, no line numbers), and the
+    lines that carry each of them."""
+    found, lines = collections.defaultdict(list), collections.defaultdict(list)
+    tables: dict[str, list[tuple[int, int, str]]] = {}
     for error in errors:
-        path = Path(error["file"]).resolve().relative_to(ROOT).as_posix()
-        found[path].append(f"{error.get('rule', 'error')}: {error['message']}")
-    return {path: sorted(items) for path, items in sorted(found.items())}
+        file = Path(error["file"]).resolve()
+        path = file.relative_to(ROOT).as_posix()
+        line = error["range"]["start"]["line"] + 1
+        table = tables.setdefault(path, scopes(file))
+        inner = [(first, name) for first, last, name in table if first <= line <= last]
+        scope = max(inner)[1] if inner else "<module>"
+        key = f"{scope}: {error.get('rule', 'error')}: {error['message']}"
+        found[path].append(key)
+        lines[path, key].append(line)
+    return {path: sorted(items) for path, items in sorted(found.items())}, lines
 
 
 def main() -> int:
@@ -99,7 +132,7 @@ def main() -> int:
             print("\n".join(grown))
             return 1
     errors = run_pyright()
-    current = by_file(errors)
+    current, where_is = by_file(errors)
     if update:
         BASELINE.write_text(json.dumps(current, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
         print(f"{BASELINE.relative_to(ROOT)}: {len(errors)} errors in {len(current)} files")
@@ -111,15 +144,10 @@ def main() -> int:
         fixed += sum((before - now).values())
         for item, count in sorted((now - before).items()):
             new += count
-            rule, _, message = item.partition(": ")
-            lines = sorted(
-                e["range"]["start"]["line"] + 1
-                for e in errors
-                if e["message"] == message and Path(e["file"]).resolve() == ROOT / path
-            )
+            lines = sorted(where_is[path, item])
             where = ",".join(map(str, lines))
-            extra = f" ({count} new; lines {where} carry this message)" if len(lines) > 1 else ""
-            added.append(f"{path}:{where}: {rule}: {message}{extra}")
+            extra = f" ({count} new; lines {where} carry this error)" if len(lines) > 1 else ""
+            added.append(f"{path}:{where}: {item}{extra}")
     if added:
         print(
             f"{new} new type errors (pyright {PYRIGHT_VERSION}); fix them, do not add them to the baseline:"

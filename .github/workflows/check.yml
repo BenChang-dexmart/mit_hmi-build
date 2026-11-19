@@ -18,6 +18,7 @@ jobs:
       - run: python -m pip install -q "pytest>=8" ruff==0.16.9  # same ruff as .venv: a new ruff may reformat
       - run: ruff check src tests
       - run: ruff format --check src tests
+      - run: python -m pip install -q pyright==1.1.414 && python scripts/typecheck.py  # type errors only go down
       - run: xvfb-run -a python -m pytest -q
         env:
           PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"

@@ -13,6 +13,7 @@ main() {
         run "$@"
         return
     fi
+    env -u PYTHONPATH .venv/bin/python scripts/typecheck.py # whole runs only: about 15 s
     env -u PYTHONPATH PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 .venv/bin/python scripts/check_shards.py
 }
 echo "check.sh log: $log" | tee "$log"

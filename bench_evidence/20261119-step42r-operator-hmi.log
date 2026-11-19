@@ -1,0 +1,39 @@
+2026-11-19 12:44:02,406 INFO dexmart_hmi: start app='Dexmart HMI 1.7.0' python='3.14.4' os='Linux-7.0.0-43-generic-x86_64-with-glibc2.43' baud=115200 protocol='rtu' bytesize=8 parity='N' stopbits=1 rs485=True slave=255 backend='socketcan' channel='can0' bitrate=1000000 nodes='1,6' current=6 model='Auto' sdo_timeout=1.0
+2026-11-19 12:44:18,542 INFO dexmart_hmi: node=1 online model='PJI106' source='device_name' device='01-OMS2C-N015RE' hw='02' fw='OMS2MD1V101b 2026082110' driver='OMS2MD1_V0101_Note_CH.mdi2' driver_error='' control=True
+2026-11-19 12:44:18,763 INFO dexmart_hmi: node=6 online model='PJI106' source='device_name' device='01-OMS2C-N015RE' hw='02' fw='OMS2MD1V100b 2026070210T11' driver='OMS2MD1_V0100_Note_CH.mdi2' driver_error='' control=True
+2026-11-19 12:44:18,764 INFO dexmart_hmi: connect backend='socketcan' channel='can0' online=[1, 6]
+2026-11-19 12:44:26,194 INFO dexmart_hmi: parameter write node=6 pid='01-11' target='eep' value=5
+2026-11-19 12:44:26,224 INFO dexmart_hmi: action what='寫入 01-11' ok=True
+2026-11-19 12:44:34,163 INFO dexmart_hmi: action what='Configure' ok=True
+2026-11-19 12:44:38,679 INFO dexmart_hmi: emergency stop nodes=[1, 6] fd_errors=None
+2026-11-19 12:44:38,682 INFO dexmart_hmi: disconnect
+2026-11-19 12:44:38,961 INFO dexmart_hmi: action what='中斷連線' ok=True
+2026-11-19 12:44:59,898 INFO dexmart_hmi: node=1 online model='PJI106' source='device_name' device='01-OMS2C-N015RE' hw='02' fw='OMS2MD1V101b 2026082110' driver='OMS2MD1_V0101_Note_CH.mdi2' driver_error='' control=True
+2026-11-19 12:45:00,161 INFO dexmart_hmi: node=6 online model='PJI106' source='device_name' device='01-OMS2C-N015RE' hw='02' fw='OMS2MD1V100b 2026070210T11' driver='OMS2MD1_V0100_Note_CH.mdi2' driver_error='' control=True
+2026-11-19 12:45:00,184 INFO dexmart_hmi: connect backend='socketcan' channel='can0' online=[1, 6]
+2026-11-19 12:45:19,580 INFO dexmart_hmi: parameter write node=6 pid='01-11' target='eep' value=6
+2026-11-19 12:45:19,634 INFO dexmart_hmi: action what='寫入 01-11' ok=True
+2026-11-19 12:45:30,976 INFO dexmart_hmi: action what='Configure' ok=True
+2026-11-19 12:45:41,498 INFO dexmart_hmi: confirm what='Enable' node=6 model='PJI106' source='device_name' answer=True
+2026-11-19 12:45:41,505 INFO dexmart_hmi: mit enable node=6 kp=0.0 kd=0.0 tau=0.0
+2026-11-19 12:45:55,694 INFO dexmart_hmi: mit disable node=6
+2026-11-19 12:46:15,160 INFO dexmart_hmi: parameter write node=6 pid='01-11' target='eep' value=5
+2026-11-19 12:46:15,186 INFO dexmart_hmi: action what='寫入 01-11' ok=True
+2026-11-19 12:46:17,046 INFO dexmart_hmi: action what='Configure' ok=True
+2026-11-19 12:46:19,245 INFO dexmart_hmi: emergency stop nodes=[1, 6] fd_errors=None
+2026-11-19 12:46:19,247 INFO dexmart_hmi: disconnect
+2026-11-19 12:46:19,485 INFO dexmart_hmi: action what='中斷連線' ok=True
+2026-11-19 12:46:45,836 INFO dexmart_hmi: node=1 online model='PJI106' source='device_name' device='01-OMS2C-N015RE' hw='02' fw='OMS2MD1V101b 2026082110' driver='OMS2MD1_V0101_Note_CH.mdi2' driver_error='' control=True
+2026-11-19 12:46:46,024 INFO dexmart_hmi: node=6 online model='PJI106' source='device_name' device='01-OMS2C-N015RE' hw='02' fw='OMS2MD1V100b 2026070210T11' driver='OMS2MD1_V0100_Note_CH.mdi2' driver_error='' control=True
+2026-11-19 12:46:46,025 INFO dexmart_hmi: connect backend='socketcan' channel='can0' online=[1, 6]
+2026-11-19 12:46:57,219 INFO dexmart_hmi: parameter write node=6 pid='01-11' target='eep' value=6
+2026-11-19 12:46:57,256 INFO dexmart_hmi: action what='寫入 01-11' ok=True
+2026-11-19 12:47:03,238 INFO dexmart_hmi: confirm what='Enable' node=6 model='PJI106' source='device_name' answer=True
+2026-11-19 12:47:03,270 ERROR dexmart_hmi: mit enable failed node=6 error='安全檢查拒絕了這個操作（node 6: 01-11 was written but not applied; power-cycle or reset the node, or call configure(confirm=True), then prepare() again）'
+2026-11-19 12:47:08,325 INFO dexmart_hmi: action what='Configure' ok=True
+2026-11-19 12:47:14,085 INFO dexmart_hmi: confirm what='Enable' node=6 model='PJI106' source='device_name' answer=True
+2026-11-19 12:47:14,115 INFO dexmart_hmi: mit enable node=6 kp=0.0 kd=0.0 tau=0.0
+2026-11-19 12:47:18,296 INFO dexmart_hmi: mit disable node=6
+2026-11-19 12:47:22,609 INFO dexmart_hmi: emergency stop nodes=[1, 6] fd_errors=None
+2026-11-19 12:47:22,612 INFO dexmart_hmi: disconnect
+2026-11-19 12:47:22,847 INFO dexmart_hmi: action what='中斷連線' ok=True

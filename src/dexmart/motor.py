@@ -762,7 +762,8 @@ class Motor:
         """Refuse when 01-11 (RAM or EEP) was written in this session and no configure(), NMT reset or boot-up
         has happened since: the drive may still run the old mode (RAM 01-11 is Apply C, ACCEPTANCE rounds 2-4;
         after an EEP write RAM read the new value and Enter Motor Mode got no answer until a power cycle,
-        ACCEPTANCE step 42 (p)). Whether Configure applies the mode after an EEP write: UNKNOWN on the drive.
+        ACCEPTANCE step 42 (p)). After an EEP write and Configure the drive answered Enter Motor Mode (step 42
+        (r), node 6, firmware V100b; other firmware UNKNOWN).
         Not seen here: a write by another tool (A_HMI) or by an earlier Controller (e.g. one whose write
         timed out) without Configure. A reset communication does not clear it (whether it applies RAM: UNKNOWN)."""
         with self._cond:

@@ -11,8 +11,8 @@ drive: UNKNOWN) a real drive may refuse mapping edits after power-on. See docs/A
 
 Apply-C parameters (01-11, 05-23) take effect at Configure or power-on, not on the RAM write (bench).
 An EEP write of 01-11 also changes RAM 01-11 at once and leaves the running mode alone (bench 2026-11-19,
-OMS2MD1 V100b and V101b); whether other parameters do the same is UNKNOWN (here they do not). Whether
-Configure applies the mode after such a write is UNKNOWN on the drive (here it does).
+OMS2MD1 V100b and V101b); whether other parameters do the same is UNKNOWN (here they do not). Configure
+after such a write applies the mode (bench 2026-11-19 on V100b: the drive then answered Enter Motor Mode).
 Data01 follows the effective 01-11: 0 -> 0 (Stop), 2 -> 7 (Moving), anything else -> 6 (Servo Off); set
 when the mode changes (bench: mode 0 and 2 after Configure; mode 5 showed 6, other modes UNKNOWN). The
 Multi-Drive TPDO echo carries the state from before the command is processed (bench round 3).

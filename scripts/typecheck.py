@@ -75,28 +75,49 @@ def baseline_growth(baseline: dict[str, list[str]], ref: str) -> list[str]:
         print(f"no baseline at {ref}: nothing to compare the baseline with")
         return []
 
-    # Compared across files, so renaming a module or splitting pages.py keeps the errors it moves.
-    def everywhere(table: dict[str, list[str]]) -> collections.Counter:
-        return collections.Counter(item for items in table.values() for item in items)
-
-    extra = everywhere(baseline) - everywhere(json.loads(shown.stdout))
-    return sorted(extra.elements())
+    before = json.loads(shown.stdout)
+    # A file that is new since `ref` may take over errors other files lost (a rename, or a split of pages.py).
+    # A file that existed at `ref` may not: fixing an error in one module never pays for a new one in another.
+    freed = collections.Counter()
+    for path, items in before.items():
+        freed += collections.Counter(items) - collections.Counter(baseline.get(path, []))
+    grown = []
+    for path, items in sorted(baseline.items()):
+        extra = collections.Counter(items) - collections.Counter(before.get(path, []))
+        existed = subprocess.run(["git", "cat-file", "-e", f"{ref}:{path}"], cwd=ROOT, capture_output=True)
+        if existed.returncode != 0:
+            moved = extra & freed
+            freed -= moved
+            extra -= moved
+        grown += [f"{path}: {item}" for item in sorted(extra.elements())]
+    return grown
 
 
 def scopes(path: Path) -> list[tuple[int, int, str]]:
-    """(first line, last line, qualified name) of every class and function in the file."""
+    """(first line, last line, qualified name) of every class, function and lambda in the file; a class or
+    function starts at its first decorator, and a lambda assigned to a name takes that name."""
     found = []
 
     def walk(node: ast.AST, prefix: str) -> None:
         for child in ast.iter_child_nodes(node):
             if isinstance(child, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
                 name = f"{prefix}{child.name}"
+                first = min([child.lineno, *(d.lineno for d in child.decorator_list)])
+                found.append((first, child.end_lineno or child.lineno, name))
+                walk(child, f"{name}.")
+            elif isinstance(child, ast.Lambda):
+                target = getattr(node, "targets", [getattr(node, "target", None)])
+                named = len(target) == 1 and isinstance(target[0], ast.Name)
+                name = f"{prefix}{target[0].id if named else '<lambda>'}"
                 found.append((child.lineno, child.end_lineno or child.lineno, name))
                 walk(child, f"{name}.")
             else:
                 walk(child, prefix)
 
-    walk(ast.parse(path.read_text(encoding="utf-8")), "")
+    try:
+        walk(ast.parse(path.read_text(encoding="utf-8")), "")
+    except SyntaxError:
+        return []  # pyright still reports the file's errors; they all key as <module>
     return found
 
 
@@ -109,7 +130,9 @@ def by_file(errors: list[dict]) -> tuple[dict[str, list[str]], dict[tuple[str, s
         file = Path(error["file"]).resolve()
         path = file.relative_to(ROOT).as_posix()
         line = error["range"]["start"]["line"] + 1
-        table = tables.setdefault(path, scopes(file))
+        if path not in tables:
+            tables[path] = scopes(file)
+        table = tables[path]
         inner = [(first, name) for first, last, name in table if first <= line <= last]
         scope = max(inner)[1] if inner else "<module>"
         key = f"{scope}: {error.get('rule', 'error')}: {error['message']}"

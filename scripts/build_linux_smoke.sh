@@ -12,7 +12,9 @@ env -u PYTHONPATH HMI_ONEDIR=1 .build-venv/bin/pyinstaller --noconfirm --clean -
 echo "--- checks"
 dist/linux/DexmartHMI --help >/dev/null && echo "help: ok"
 n=$(find dist/linux-dir/DexmartHMI/_internal/dexmart/data/driverlist -name '*.?di2' | wc -l)
-echo "driverlist files bundled: $n (expect 8)"
+want=$(find src/dexmart/data/driverlist -name '*.?di2' | wc -l)
+echo "driverlist files bundled: $n (source has $want)"
+[ "$n" -eq "$want" ] || { echo "driverlist files missing from the bundle"; exit 1; }
 set +e
 timeout 8 env XMODIFIERS=@im=none dist/linux/DexmartHMI --backend mock; rc=$?
 echo "mock run exit: $rc (124 = window stayed open until timeout)"

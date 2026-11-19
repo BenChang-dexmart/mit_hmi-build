@@ -9,13 +9,14 @@ import threading
 import time
 import tkinter as tk
 import zipfile
+from dataclasses import dataclass
 from pathlib import Path
 from tkinter import messagebox, ttk
 
 from dexmart import Controller, __version__
 from dexmart.models import get_model
 
-from . import detect, log, theme
+from . import detect, log, search, theme
 from .i18n import LANGS, T, lang, set_lang
 from .worker import (
     CANCELLED,
@@ -28,7 +29,6 @@ from .worker import (
     TIME_OUT,
     JobCancelled,
     Worker,
-    brief,
     describe,
 )
 
@@ -91,10 +91,34 @@ def parse_nodes(text: str) -> list[int]:
     return sorted(nodes)
 
 
+@dataclass
+class MockLink:
+    """The link settings the mock drives answer at; None = at any setting. Tests set it so that a search on a
+    mock backend finds the drive only at the right bitrate, baud rate, protocol, framing and slave id. With
+    no slave given a searched mock drive answers 255 and its node id, as the bench PJI106 does."""
+
+    bitrate: int | None = None
+    baud: int | None = None
+    protocol: str | None = None
+    line: tuple[int, str, int] | None = None  # data bits, parity, stop bits
+    slave: int | None = None
+
+
+MOCK_LINK = MockLink()
+
+
 def _mock_drives(nodes: list[int]):
     from dexmart import MockDrive
 
-    return [MockDrive(n) for n in nodes]
+    return [MockDrive(n, bitrate=MOCK_LINK.bitrate) for n in nodes]
+
+
+def _mock_nodes(s: dict) -> list[int]:
+    """The nodes the mock drives take from the Node IDs field (a search must not invent 32 of them)."""
+    try:
+        return parse_nodes(str(s.get("nodes", "6")))
+    except ValueError:
+        return [6]
 
 
 def _open_controller(s: dict, nodes: list[int], sdo_timeout: float) -> Controller:
@@ -105,7 +129,11 @@ def _open_controller(s: dict, nodes: list[int], sdo_timeout: float) -> Controlle
             from dexmart.transport.mock import MockSerialPort
 
             serial_port = MockSerialPort(
-                _mock_drives(nodes[:1] or [6])[0], slave=uart_slave(s), ascii=s["protocol"] == "ascii"
+                _mock_drives(nodes[:1] or [6])[0],
+                slave=uart_slave(s),
+                ascii=(MOCK_LINK.protocol or s["protocol"]) == "ascii",
+                baud=MOCK_LINK.baud,
+                port_baud=int(s["baud"]),
             )
         return Controller.uart(
             channel,
@@ -121,7 +149,10 @@ def _open_controller(s: dict, nodes: list[int], sdo_timeout: float) -> Controlle
     if s["backend"] == "socketcan":
         return Controller.socketcan(channel, sdo_timeout=sdo_timeout)
     if s["backend"] == "mock":
-        return Controller.mock(*_mock_drives(nodes), sdo_timeout=sdo_timeout)
+        from dexmart.transport.mock import MockTransport
+
+        bus = MockTransport(_mock_drives(nodes) or None, bitrate=s.get("bitrate"))
+        return Controller(bus, sdo_timeout=sdo_timeout)
     return Controller.pycan(s["backend"], channel, s["bitrate"], sdo_timeout=sdo_timeout)
 
 
@@ -172,36 +203,18 @@ def channel_choices(backend: str, current: str, bitrate: int = 1_000_000) -> tup
     return values, pick.label, replaced + T("找到 {n} 個通道", n=len(found))
 
 
-def detect_nodes(s: dict) -> list[tuple["detect.Channel", "list[int] | str | None"]]:
-    """Every channel of the backend with the nodes 1-15 that answer on it; None for a channel that is down, the
-    error text for one that would not open (the other channels are still scanned)."""
-    rows = []
-    for c in detect.channels(s["backend"]):
-        if not c.up:
-            rows.append((c, None))
-            continue
-        try:
-            rows.append((c, scan_nodes({**s, "channel": c.channel})))
-        except Exception as exc:  # e.g. adapter held by another program
-            rows.append((c, brief(exc)))
-    return rows
-
-
-def pick_detected(rows, current: str, backend: str):
-    """The (channel, nodes) to fill in: the selected channel if it has nodes, else the first that has any."""
-    want = channel_from_text(backend, current)
-    with_nodes = [(c, n) for c, n in rows if isinstance(n, list) and n]
-
-    return next(((c, n) for c, n in with_nodes if c.channel == want), None) or next(iter(with_nodes), None)
-
-
 def user_backends() -> list[str]:
     """Interfaces offered in 連線設定: what works on this OS. mock and mock-uart stay command-line options for
     tests and demos; socketcan is Linux only, gs_usb is offered on Windows (on Linux it detaches can0)."""
     return ["gs_usb" if sys.platform == "win32" else "socketcan", "uart"]
 
 
-UART_BACKENDS = ("uart", "mock-uart")
+def search_backends(current: str) -> list[str]:
+    """What 自動搜尋 goes through: every interface the dialog offers; a run on a mock backend searches the mocks."""
+    return list(search.MOCK_BACKENDS) if current in search.MOCK_BACKENDS else user_backends()
+
+
+UART_BACKENDS = search.UART_BACKENDS
 # A_HMI's UART settings and their defaults (its shipped Init.txt: 115200, 8N1, RTU, RS485 on, SlaveID 255)
 UART_DEFAULTS = {
     "baud": 115200,
@@ -239,23 +252,82 @@ def action_outcome(result) -> dict:
     return {"ok": True}
 
 
-SCAN_NODES = list(range(1, 33))  # 09-19 (node id) Max 32
+SCAN_NODES = list(search.CAN_NODES)
+SCAN_WAIT = 0.3  # s the replies of a whole scan are collected: an SDO reply comes within a few ms
 
 
 def scan_nodes(s: dict) -> list[int]:
-    """Nodes 1-32 that answer an SDO read of 1001h within 0.1 s (an abort counts). Not while connected
-    (gs_usb opens once)."""
-    controller = _open_controller(s, SCAN_NODES, 0.1)
+    """Not while connected (gs_usb opens once)."""
+    controller = _open_controller(s, _mock_nodes(s), 0.1)
+    gap = 0.0 if s["backend"] in search.MOCK_BACKENDS else 200 / (int(s.get("bitrate") or 0) or 100_000)
     try:
-        return [n for n in SCAN_NODES if controller.probe_node(n)]
+        return controller.probe_nodes(SCAN_NODES, SCAN_WAIT, gap)
     finally:
         controller.close()
+
+
+_LINE_PROBES: dict = {}  # (backend, channel) -> the serial port a running search keeps open
+
+
+def _line_probe(a: "search.Attempt", base: dict):
+    from dexmart.transport.modbus_serial import LineProbe
+
+    key = (a.backend, a.channel)
+    if key not in _LINE_PROBES:
+        serial_port = None
+        if a.backend == "mock-uart":
+            from dexmart.transport.mock import MockSerialPort
+
+            drive = _mock_drives(_mock_nodes(base)[:1] or [6])[0]
+            serial_port = MockSerialPort(
+                drive,
+                slave=MOCK_LINK.slave or drive.node,
+                also=() if MOCK_LINK.slave else (255,),
+                ascii=(MOCK_LINK.protocol or a.protocol) == "ascii",
+                baud=MOCK_LINK.baud,
+                line=MOCK_LINK.line,
+            )
+        _LINE_PROBES[key] = LineProbe(detect.normalize_channel(a.backend, a.channel), serial_port)
+    return _LINE_PROBES[key]
+
+
+def close_probes() -> None:
+    while _LINE_PROBES:
+        _LINE_PROBES.popitem()[1].close()
+
+
+def probe_attempt(a: "search.Attempt", base: dict):
+    """One search attempt against the real adapter (or its mock). CAN: the nodes 1-127 that answer. UART: the
+    first of the attempt's slave ids that answers a read of its 09-19 at the attempt's baud rate, protocol
+    and framing, as a Found; the port stays open until close_probes(). An exception = the channel would not
+    open."""
+    if not a.uart:
+        return scan_nodes({**base, "backend": a.backend, "channel": a.channel, "bitrate": a.rate})
+    probe = _line_probe(a, base)
+    probe.set_line(a.rate, a.bytesize, a.parity, a.stopbits)
+    hit = probe.ask(a.slaves, a.protocol == "ascii")
+    if hit is None:
+        return None
+    slave, node = hit
+    return search.Found(a, () if node is None else (node,), slave, candidate=node is None)
+
+
+CAN_FIELDS = {"bitrate": theme.bitrate, "nodes": lambda text: ",".join(map(str, parse_nodes(text)))}
+UART_FIELDS = {
+    "baud": theme.baud,
+    "protocol": str,
+    "bytesize": int,
+    "parity": str,
+    "stopbits": int,
+    "slave": theme.slave,
+}
 
 
 class ConnectDialog(tk.Toplevel):
     """連線設定 (A_HMI §2 Step 2): on CAN the port settings become interface, channel, bitrate and node."""
 
-    _scanning = False  # True while the scan thread holds the adapter
+    _searching = False
+    connect_requested = False  # the operator took a find in the chooser: connect once the dialog closes
 
     def __init__(self, master, settings: dict):
         super().__init__(master)
@@ -263,6 +335,8 @@ class ConnectDialog(tk.Toplevel):
         self.resizable(False, False)
         self.configure(background=theme.BG)
         self.result = None
+        self._stop = threading.Event()
+        self._progress = ""
         self.vars = {k: tk.StringVar(value=str(v)) for k, v in settings.items() if k != "rs485"}
         self.rs485 = tk.BooleanVar(value=bool(settings.get("rs485", True)))
         outer = ttk.Frame(self, padding=12)
@@ -320,10 +394,10 @@ class ConnectDialog(tk.Toplevel):
         self.protocol_box = rows[8][2]
         self.note = ttk.Label(port, style="Muted.TLabel", wraplength=theme.em(25), justify="left")
         self.note.grid(row=counts[port], column=0, columnspan=2, sticky="w", pady=(4, 0))
-        self.scan = scan = ttk.Button(comm, text=T("偵測通道與 Node"), command=self._scan)
-        scan.grid(row=counts[comm], column=1, sticky="w", pady=(4, 0))
+        self.search_button = button = ttk.Button(comm, text=T("自動搜尋"), command=self._search_clicked)
+        button.grid(row=counts[comm], column=1, sticky="w", pady=(4, 0))
         if master.controller is not None or master._connecting:  # gs_usb opens once
-            scan.state(["disabled"])
+            button.state(["disabled"])
         self.nodes_hint = ttk.Label(
             comm,
             text=T("例：6 或 1-4,6；MIT 只能用 1～15"),
@@ -339,6 +413,7 @@ class ConnectDialog(tk.Toplevel):
         ttk.Button(bar, text="OK", style="Accent.TButton", command=self._ok).pack(side="right", padx=6)
         self.bind("<Return>", lambda _e: self._ok())
         self.bind("<Escape>", lambda _e: self.destroy())
+        self.protocol("WM_DELETE_WINDOW", self.destroy)
         theme.center(self, master)
         theme.modal(self, master)
 
@@ -387,13 +462,12 @@ class ConnectDialog(tk.Toplevel):
 
     def _refresh_channels(self):
         """Offer what is plugged in (SocketCAN interfaces / gs_usb adapters / serial ports) and pick one; typing
-        still works. A UART link shows baud rate and slave id in place of bitrate, node ids and the scan."""
+        still works. A UART link shows baud rate and slave id in place of bitrate and node ids."""
         uart = self.vars["backend"].get() in UART_BACKENDS
         for text, widget, only in self.rows:
             for w in (text, widget):
                 w.grid() if only is None or only == uart else w.grid_remove()
-        for w in (self.scan, self.nodes_hint):
-            w.grid_remove() if uart else w.grid()
+        self.nodes_hint.grid_remove() if uart else self.nodes_hint.grid()
         self._rs485_changed()
         values, selected, note = channel_choices(
             self.vars["backend"].get(), self.vars["channel"].get(), int(self.vars["bitrate"].get())
@@ -403,93 +477,219 @@ class ConnectDialog(tk.Toplevel):
         self.note.configure(text=note)
 
     def _ok(self):
-        if self._scanning:
+        if self._searching:
             return
+        backend = self.vars["backend"].get()
+        used, unused = (UART_FIELDS, CAN_FIELDS) if backend in UART_BACKENDS else (CAN_FIELDS, UART_FIELDS)
         try:
-            self.result = {
-                "backend": self.vars["backend"].get(),
-                "channel": channel_from_text(self.vars["backend"].get(), self.vars["channel"].get()),
-                "bitrate": theme.bitrate(self.vars["bitrate"].get()),
-                "nodes": ",".join(map(str, parse_nodes(self.vars["nodes"].get()))),
-                "baud": theme.baud(self.vars["baud"].get()),
-                "protocol": self.vars["protocol"].get(),
-                "bytesize": int(self.vars["bytesize"].get()),
-                "parity": self.vars["parity"].get(),
-                "stopbits": int(self.vars["stopbits"].get()),
+            result = {
+                "backend": backend,
+                "channel": channel_from_text(backend, self.vars["channel"].get()),
                 "rs485": bool(self.rs485.get()),
-                "slave": theme.slave(self.vars["slave"].get()),
                 "sdo_timeout": theme.sdo_timeout(self.vars["sdo_timeout"].get()),
+                **{key: check(self.vars[key].get()) for key, check in used.items()},
             }
         except ValueError as exc:
             messagebox.showerror(T("連線設定"), T("數值錯誤：{e}", e=exc), parent=self)
             return
+        for key, check in unused.items():  # a bad value is left out: the saved setting stays
+            try:
+                result[key] = check(self.vars[key].get())
+            except ValueError:
+                pass
+        self.result = result
         self.destroy()
 
-    def _scan(self):
-        """Every channel, nodes 1-32 on each (SDO reads only); the first channel with nodes fills the form. It
-        runs on its own thread (up to 3.2 s per channel) so the dialog keeps painting; the dialog cannot close
-        meanwhile, because the scan holds the adapter (gs_usb opens once)."""
-        if self._scanning:
+    def _saved_link(self, s: dict) -> dict:
+        """The dialog's current link settings, the ones a search tries first (a bad value is left out)."""
+        saved = {
+            "backend": s["backend"],
+            "channel": channel_from_text(s["backend"], s["channel"]),
+            "protocol": s["protocol"],
+        }
+        checks = (
+            ("bitrate", theme.bitrate),
+            ("baud", theme.baud),
+            ("slave", theme.slave),
+            ("bytesize", int),
+            ("stopbits", int),
+            ("parity", str),
+        )
+        for key, check in checks:
+            try:
+                saved[key] = check(s[key])
+            except (KeyError, ValueError):
+                pass
+        return saved
+
+    def _search_clicked(self, deep: bool = False, only: frozenset | None = None):
+        """自動搜尋: every channel of every interface at every setting (reads only) until a drive answers.
+        It runs on its own thread so the dialog keeps painting; the button becomes 停止, which ends the search
+        between two attempts. The dialog cannot close meanwhile, because the search holds an adapter (gs_usb
+        opens once). deep: the slave ids the first search left out (_search_done asks first), only on the
+        (backend, channel) pairs in `only` (the ones that opened)."""
+        if self._searching:
+            self._stop.set()
+            self.search_button.state(["disabled"])
+            return
+        connected = self.master.controller is not None or self.master._connecting
+        if connected:
+            self.search_button.state(["disabled"])
             return
         s = {k: v.get() for k, v in self.vars.items()}
-        try:
-            s["bitrate"] = theme.bitrate(s["bitrate"])
-        except ValueError as exc:
-            messagebox.showerror(T("連線設定"), T("數值錯誤：{e}", e=exc), parent=self)
-            return
+        backends, saved = search_backends(s["backend"]), self._saved_link(s)
         out = []
+        self._stop.clear()
 
         def work():
             try:
-                out.append(detect_nodes(s))
+                plan = search.plan(
+                    backends,
+                    saved,
+                    channels=detect.channels,
+                    bitrate_of=detect.can_bitrate,
+                    deep=deep,
+                    only=only,
+                )
+                result = search.run(
+                    plan,
+                    lambda a: probe_attempt(a, s),
+                    self._stop.is_set,
+                    lambda a: setattr(self, "_progress", search.progress_text(a)),
+                )
             except Exception as exc:
-                out.append(exc)
+                result = exc
+            try:
+                close_probes()  # before poll() can see the result: a COM port opens exclusively on Windows
+            finally:
+                out.append(result)
 
         def poll():
             if not out:
+                self.note.configure(text=self._progress)
                 self.after(50, poll)
                 return
-            self._scanning = False
-            self.scan.state(["!disabled"])
+            self._searching = False
+            self.search_button.configure(text=T("自動搜尋"))
+            self.search_button.state(["!disabled"])
             self.configure(cursor="")
-            self._scan_done(s, out[0])
+            self.note.configure(text="")
+            self._search_done(out[0], None if deep else (backends, saved))
 
-        self._scanning = True
-        self.scan.state(["disabled"])
+        self._searching = True
+        self._progress = ""
+        self.search_button.configure(text=T("停止"))
         self.configure(cursor="watch")
-        threading.Thread(target=work, name="hmi-scan", daemon=True).start()
+        threading.Thread(target=work, name="hmi-search", daemon=True).start()
         poll()
 
     def destroy(self):
-        if not self._scanning:
+        if not self._searching:
             super().destroy()
 
-    def _scan_done(self, s: dict, rows):
-        title = T("偵測通道與 Node")
-        if isinstance(rows, Exception):
-            log.info("scan", backend=s["backend"], error=f"{type(rows).__name__}: {rows}")
-            messagebox.showerror(title, describe(rows), parent=self)
+    def _search_done(self, outcomes, more=None):
+        """more: (backends, saved) of a first search, so that one that found nothing can offer the rest."""
+        title = T("自動搜尋")
+        if isinstance(outcomes, Exception):
+            log.info("search", error=f"{type(outcomes).__name__}: {outcomes}")
+            messagebox.showerror(title, describe(outcomes), parent=self)
             return
-        for c, nodes in rows:
-            log.info("scan", backend=s["backend"], channel=c.channel, up=c.up, nodes=nodes)
-        if not rows:
-            self._refresh_channels()
-            messagebox.showinfo(title, self.note.cget("text") or T("無"), parent=self)
+        found = [o.found for o in outcomes if o.found]
+        if found:  # what answered may not be a drive: only the operator's OK connects
+            pick = FoundChooser(self, found).choose()
+            try:
+                self.grab_set()  # the chooser's grab ended with it: this dialog is modal again either way
+            except tk.TclError:
+                pass
+            if pick is not None:
+                self._apply(pick)
+                if not self._stop.is_set():  # 停止: the form is filled, the operator presses OK
+                    self._ok()
+                    self.connect_requested = bool(self.result)
+                return
+            if not all(f.candidate for f in found):
+                return
+        if self._stop.is_set():
+            self.note.configure(text=T("已停止"))
             return
-        lines = []
-        for c, nodes in rows:
-            if nodes is None:
-                found = T("未啟用")
-            elif isinstance(nodes, str):
-                found = nodes
-            else:
-                found = ", ".join(map(str, nodes)) or T("無")
-            lines.append(f"{c.label}：{found}")
-        best = pick_detected(rows, self.vars["channel"].get(), s["backend"])
-        if best:
-            self.vars["channel"].set(best[0].label)
-            self.vars["nodes"].set(",".join(map(str, best[1])))
-        messagebox.showinfo(title, "\n".join(lines), parent=self)
+        lines = [f"{o.label}：{o.note}" for o in outcomes]
+        text = "\n\n".join(lines) or T("找不到可搜尋的通道。請確認轉接器已插上。")
+        text = T("沒有通道找到驅動器。") + "\n\n" + text
+        opened = search.opened_channels(outcomes)
+        rest = (
+            search.plan(*more, channels=detect.channels, deep=True, only=opened).attempts
+            if more and opened
+            else ()
+        )
+        if not rest:
+            messagebox.showinfo(title, text, parent=self)
+            return
+        minutes = max(1, round(search.seconds(rest) / 60))
+        ask = T("站號 33～254 還沒有搜尋，約需 {n} 分鐘，可隨時按「停止」。要繼續嗎？", n=minutes)
+        if messagebox.askyesno(title, text + "\n\n" + ask, parent=self):
+            self._search_clicked(deep=True, only=opened)
+
+    def _apply(self, found: "search.Found"):
+        values = search.form_values(found)
+        self.vars["backend"].set(values.pop("backend"))  # first: it refreshes the channel list
+        self.backend_shown.set(backend_label(self.vars["backend"].get()))
+        for key, value in values.items():
+            self.vars[key].set(value)
+        if found.attempt.uart:
+            self._protocol_shown.set("Modbus ASCII" if found.attempt.protocol == "ascii" else "Modbus RTU")
+            self.rs485.set(True)
+            self._rs485_changed()
+
+
+class FoundChooser(tk.Toplevel):
+    """What a search found: one line each (channel, rate, node ids); OK or Enter takes the selected one."""
+
+    def __init__(self, master, found: "list[search.Found]"):
+        super().__init__(master)
+        self.title(T("選擇連線"))
+        self.resizable(False, False)
+        self.configure(background=theme.BG)
+        self.found, self.picked = found, None
+        outer = ttk.Frame(self, padding=12)
+        outer.pack(fill="both", expand=True)
+        if all(f.candidate for f in found):
+            heading = T("有裝置回應，請選一組：")
+        else:
+            heading = T("找到一組連線：") if len(found) == 1 else T("找到多組連線，請選一組：")
+        ttk.Label(outer, text=heading).pack(anchor="w")
+        self.listbox = box = tk.Listbox(
+            outer, height=min(len(found), 10), width=60, exportselection=False, activestyle="none"
+        )
+        for f in found:
+            box.insert("end", search.found_line(f))
+        box.selection_set(0)
+        box.pack(fill="x", pady=8)
+        bar = ttk.Frame(outer)
+        bar.pack(fill="x")
+        self.cancel_button = ttk.Button(bar, text=T("取消"), command=self.destroy)
+        self.cancel_button.pack(side="right")
+        self.cancel_button.bind("<Return>", self._cancel_key)
+        self.ok_button = ttk.Button(bar, text="OK", style="Accent.TButton", command=self._ok)
+        self.ok_button.pack(side="right", padx=6)
+        box.bind("<Double-Button-1>", lambda _e: self._ok())
+        self.bind("<Return>", lambda _e: self._ok())
+        self.bind("<Escape>", lambda _e: self.destroy())
+        theme.center(self, master)
+        theme.modal(self, master)
+
+    def _cancel_key(self, _event):
+        self.destroy()
+        return "break"  # the window's own <Return> means OK
+
+    def _ok(self):
+        chosen = self.listbox.curselection()
+        if chosen:
+            self.picked = self.found[chosen[0]]
+            self.destroy()
+
+    def choose(self) -> "search.Found | None":
+        self.wait_window(self)
+        return self.picked
 
 
 class LogWindow(tk.Toplevel):
@@ -664,6 +864,9 @@ class AdvancedDialog(tk.Toplevel):
         """True, with a box, while a control window or a Net IO run input holds motor m (the change clears
         prepare() and the pages are bound again)."""
         if self.app.refuse_while_controlled(title, m):
+            return True
+        if self.app.mit_group.active():  # driver_file_changed rebinds every page: the group would get FD
+            self.app.warn(title, T("MIT 多軸控制執行中，請先停止。"), parent=self)
             return True
         if self.app.netio.page.motion_on():
             messagebox.showwarning(
@@ -925,7 +1128,7 @@ class App(tk.Tk):
     def _show_crash(self, text: str):
         """After the traceback is logged: status bar while MIT runs (a modal box would hide the stop button,
         same rule as App.run), one dialog at a time otherwise (a failing periodic callback must not stack them)."""
-        if self.mit.active() or self._crash_box_open:
+        if self.mit_active() or self._crash_box_open:
             self.note(T("程式錯誤") + f"：{text.splitlines()[0]}", theme.DANGER)
             return
         self._crash_box_open = True
@@ -1015,6 +1218,9 @@ class App(tk.Tk):
             self.notebook.add(page, text=title)
             self.pages[key] = page
         self.mit = MitWindow(self)  # tool windows exist all the time, hidden until opened
+        from .mit_group_window import MitGroupWindow
+
+        self.mit_group = MitGroupWindow(self)
         self.cia402 = Cia402Window(self)
         self.netio = NetIoWindow(self)
         from .multidrive_window import MultiDriveWindow
@@ -1027,6 +1233,7 @@ class App(tk.Tk):
         self._listeners = [
             *self.pages.values(),
             self.mit,
+            self.mit_group,
             self.cia402,
             self.netio,
             self.md_window,
@@ -1078,6 +1285,7 @@ class App(tk.Tk):
             "工具",
             [
                 ("MIT 控制", self.open_mit),
+                ("MIT 多軸控制", self.open_mit_group),
                 ("CiA 402 控制", self.open_cia402),
                 ("Net IO", self.open_netio),
                 ("Multi-Drive", lambda: self.md_window.show()),
@@ -1124,7 +1332,7 @@ class App(tk.Tk):
         """Rebuild every window in the new language; the connection and the drive state are kept."""
         if code == lang():
             return
-        if self.mit.active():
+        if self.mit_active():
             messagebox.showwarning(T("語言"), T("MIT 控制執行中，請先停止再切換語言。"))
             self.lang_var.set(lang())
             return
@@ -1162,6 +1370,7 @@ class App(tk.Tk):
             page.on_disconnected()
         for win in (
             self.mit,
+            self.mit_group,
             self.cia402,
             self.netio,
             self.md_window,
@@ -1258,7 +1467,7 @@ class App(tk.Tk):
                     )
                 return
             log.info("action", what=what, error=f"{type(exc).__name__}: {exc}")
-            if self.mit.active():  # no modal box while MIT runs: it would hide the stop button
+            if self.mit_active():  # no modal box while MIT runs: it would hide the stop button
                 self._set_status(T("{what} 失敗", what=what or T("錯誤")), exc)
                 return
             messagebox.showerror(what or T("錯誤"), describe(exc))
@@ -1329,6 +1538,8 @@ class App(tk.Tk):
         if dialog.result:
             self.settings.update(dialog.result)
             self.save()
+            if dialog.connect_requested:
+                self.connect()
 
     def connect(self):
         if self.controller is not None or self._connecting:
@@ -1453,7 +1664,7 @@ class App(tk.Tk):
         if node not in self.online:
             messagebox.showwarning(T("目前軸"), T("Node {n} 離線，不能切換。", n=node))
             return
-        if self.mit.active():
+        if self.mit_active():
             messagebox.showwarning(T("目前軸"), T("MIT 控制執行中，請先停止再切換軸。"))
             return
         if self.cia402.active():  # same as MIT: the drive stays enabled and its window would be gone
@@ -1513,6 +1724,20 @@ class App(tk.Tk):
     def open_mit(self):
         if not self.can_only(T("MIT 控制")):
             self.mit.show()
+
+    def open_mit_group(self):
+        if not self.can_only(T("MIT 多軸控制")):
+            self.mit_group.show()
+
+    def mit_active(self) -> bool:
+        return self.mit.active() or self.mit_group.active()
+
+    def warn(self, title: str, text: str, parent=None) -> None:
+        """A warning box, or the status bar while MIT streams (a modal box would hide the stop button)."""
+        if self.mit_active():
+            self.note(f"{title}：{text}".replace("\n", " "), theme.DANGER)
+        else:
+            messagebox.showwarning(title, text, parent=parent or self)
 
     def open_cia402(self):
         if not self.can_only(T("CiA 402 控制")):
@@ -1863,6 +2088,10 @@ class App(tk.Tk):
             self.mit.stop_stream()  # frames after the FD meet a disabled drive
         except Exception:
             pass
+        try:
+            self.mit_group.page.stop_streams()
+        except Exception:
+            pass
         if controller is None:
             return
         motors = list(controller.motors.values())
@@ -1917,7 +2146,7 @@ class App(tk.Tk):
         m = m or self.motor
         if m is None:
             return ""
-        if m is self.motor and self.mit.active():
+        if (m is self.motor and self.mit.active()) or self.mit_group.page.holds(m):
             return "MIT"
         if m is self.motor and self.cia402.active():
             return "CiA 402"
@@ -1933,9 +2162,7 @@ class App(tk.Tk):
         if not holder or (mit_only and holder != "MIT"):
             return False
         log.info("refused while controlled", what=title, holder=holder)  # bench 2026-11-16: left no trace
-        messagebox.showwarning(
-            title, T("{w} 控制中：請先停止（Disable、Disable Voltage 或關閉該視窗）再執行。", w=holder)
-        )
+        self.warn(title, T("{w} 控制中：請先停止（Disable、Disable Voltage 或關閉該視窗）再執行。", w=holder))
         return True
 
     def _quit(self):

@@ -167,6 +167,7 @@ class MitStreamer:
                 f"MIT rate must be {self.RATE_RANGE[0]:g}..{self.RATE_RANGE[1]:g} Hz, not {rate_hz!r}"
             )
         self._motor = motor
+        self.rate_hz = rate_hz
         self._period = 1.0 / rate_hz
         self._lock = threading.Lock()
         self._target = (0.0, 0.0, 0.0, 0.0, 0.0)

@@ -1,7 +1,11 @@
+import time
+
 import pytest
 
 from dexmart import Controller, MockDrive, mit
-from dexmart.errors import ConfigError, SessionClosedError
+from dexmart.errors import ConfigError, SessionClosedError, TransportError
+from dexmart.frame import Frame
+from dexmart.transport.mock import MockTransport
 
 
 def test_public_api_round_trip(rig):
@@ -214,3 +218,73 @@ def test_probe_node_counts_abort_as_alive(rig):
     assert controller.probe_node(6) is True
     assert controller.probe_node(9) is False
     assert 9 not in controller.motors
+
+
+def test_probe_nodes_asks_every_node_first_and_names_the_ones_that_answer():
+    drives = [MockDrive(3), MockDrive(100), MockDrive(127)]
+    del drives[1].od[(0x1001, 0)]  # an abort counts
+    bus = MockTransport(drives)
+    with Controller(bus, sdo_timeout=0.1) as controller:
+        assert controller.probe_nodes(range(1, 128), wait=0.05) == [3, 100, 127]
+        assert not controller.motors and not set(controller._session._handlers) & set(range(0x581, 0x600))
+        assert controller.probe_node(3)
+
+
+def test_probe_nodes_raises_a_failed_send_only_when_nobody_answered():
+    class Full(MockTransport):
+        def send(self, frame):
+            if frame.can_id > 0x604:
+                raise OSError("No buffer space available")
+            super().send(frame)
+
+    with Controller(Full([MockDrive(3)]), sdo_timeout=0.1) as controller:
+        assert controller.probe_nodes(range(1, 128), wait=0.05) == [3]
+    with Controller(Full([MockDrive(9)]), sdo_timeout=0.1) as controller:
+        with pytest.raises(TransportError, match="No buffer space"):
+            controller.probe_nodes(range(1, 128), wait=0.05)
+
+
+def test_probe_nodes_counts_only_sdo_replies_about_1001h():
+    """Another device on 580h+n, or a stray SDO frame, is not a node that answered the read."""
+
+    class Foreign(MockTransport):
+        JUNK = {
+            1: bytes.fromhex("60 01 10 00 00 00 00 00"),  # download response
+            2: bytes.fromhex("43 00 10 00 92 01 02 00"),  # upload response about 1000h
+            3: bytes.fromhex("80 18 10 00 00 00 02 06"),  # abort about 1018h
+            4: bytes.fromhex("43 01 10 01 00 00 00 00"),  # upload response about 1001h sub 1
+            5: bytes.fromhex("4f 01"),  # too short to name an object
+            6: bytes.fromhex("00 01 10 00 00 00 00 00"),  # upload segment
+        }
+
+        def send(self, frame):
+            super().send(frame)
+            if (junk := self.JUNK.get(frame.can_id - 0x600)) is not None:
+                self._rx.put(Frame(0x580 + frame.can_id - 0x600, junk))
+
+    drives = [MockDrive(20), MockDrive(21)]
+    del drives[1].od[(0x1001, 0)]  # an abort about 1001h counts
+    with Controller(Foreign(drives), sdo_timeout=0.1) as controller:
+        assert controller.probe_nodes(range(1, 30), wait=0.05) == [20, 21]
+
+
+def test_probe_nodes_asks_the_other_nodes_after_a_failed_send():
+    class OneFails(MockTransport):
+        def send(self, frame):
+            if frame.can_id == 0x602:
+                raise OSError("No buffer space available")
+            super().send(frame)
+
+    with Controller(OneFails([MockDrive(3)]), sdo_timeout=0.1) as controller:
+        assert controller.probe_nodes(range(1, 10), wait=0.05) == [3]
+
+
+def test_probe_nodes_raises_when_the_receive_thread_failed_and_nobody_answered():
+    bus = MockTransport([MockDrive(3)])
+    with Controller(bus, sdo_timeout=0.1) as controller:
+        bus.rx_broken = True
+        deadline = time.monotonic() + 2
+        while controller._session.failure is None and time.monotonic() < deadline:
+            time.sleep(0.01)
+        with pytest.raises(TransportError, match="receive failed"):
+            controller.probe_nodes(range(1, 10), wait=0.02)

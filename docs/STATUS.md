@@ -1,8 +1,9 @@
-# 進度（2026-11-16 更新）
+# 進度（2026-11-19 更新）
 
 ## 版本
 
-- 已發布：1.6.1（tag `v1.6.1`，2026-11-16，master）：1.6.0 加上 2026-11-16 的實機逐項補測與修正（緊急停止會清 Net IO、Homing 檢查、不開總覽也追蹤離線、PT／CST Enable 要求 05-23、小算盤沿用寫入對象；都在 PJI106 實機測過，步驟 22、31～34、36 與「兩軸實機」）。
+- 預先發行版：1.7.0（tag `v1.7.0`，2026-11-19）：自動搜尋、參數頁搜尋、MIT 多軸控制視窗等，內容見 `CHANGELOG.md`。自動搜尋與參數搜尋已在 Linux 實機驗收（步驟 43 (o)(p)）；MIT 多軸控制（步驟 42）與 Windows 項目還沒有實機驗收，所以不是正式版，待辦見 `docs/GO_LIVE_1.7.0.md`。
+- 正式版（Latest）：1.6.1（tag `v1.6.1`，2026-11-16，master）：1.6.0 加上 2026-11-16 的實機逐項補測與修正（緊急停止會清 Net IO、Homing 檢查、不開總覽也追蹤離線、PT／CST Enable 要求 05-23、小算盤沿用寫入對象；都在 PJI106 實機測過，步驟 22、31～34、36 與「兩軸實機」）。
 - 1.6.0（tag `v1.6.0`，2026-11-16）：1.5.1 加上 UART（USB 轉 RS-485，Linux 實機測過，步驟 35；Windows 上的 UART 還沒跑過）、2026-11-13 全專案審查的修正、幫助 → 檢視日誌、背景偵測與 CAN 介面狀態提示（後三項只在模擬下測過）。
 - 1.5.1（tag `v1.5.1`，分支 `release-1.5` = 1.5.0 加上 Windows gs_usb `Access denied` 修正，只有 CAN；Windows 實機確認可以連線）。1.5.0（tag `v1.5.0` = `4f9f79f`，2026-11-12 建置）。計畫：`docs/superpowers/plans/2026-11-11-release-1.5.0.md`。
 
@@ -26,6 +27,9 @@
 
 ## 只在 mock
 
+- 2026-11-19：連線設定的自動搜尋（站號、資料格式、Node 1～127、找到後由使用者按 OK 才連線、候選裝置、回覆損壞重問）與參數頁搜尋。同日 Linux 實機（PJI106）已驗收 RTU 9600、ASCII 57600、站號與 Node 改成 7、選擇視窗與參數搜尋（`docs/ACCEPTANCE.md` 步驟 43 (o)(p)）；Windows、gs_usb 跨速率、CAN 錯誤速率、8N1 以外的資料格式與深度搜尋仍只在 mock。
+- 2026-11-18：MIT 多軸控制視窗（工具 → MIT 多軸控制；勾選的軸一起 Enable、各自連續送 MIT、送出目標、一起 Disable；任一軸出錯、看門狗、回授超過 0.1 秒全部 Disable；前饋力矩上限、匯流排負載 50% 上限；單軸 MIT、Multi-Drive 對被占用的軸拒絕）。實機待步驟 42。同日審查兩輪後修正：確認框的型號警告與每軸日誌、Enable 途中已啟動的軸出錯就不再送下一軸的 FC、負載用目前連線的 bitrate、確認後再查占用；單軸與多軸的 Enable 確認框開著時按 Esc 不再在「是」之後激磁（單軸是 1.6.1 以前就有的問題）。拉桿（使用者 2026-11-18）：選一軸的拉桿面板，拖動立即套用到該軸，Enter 套用該列，說明書 6.7（步驟 42 (o)）。`.claude/skills/verify`（本機，不在 git）用真的 HMI 視窗跑多軸流程：`bash .claude/skills/verify/run.sh mit_group`。
+
 - 外部 driverlist 資料夾；新版參數檔的 Monitor 分區與英文／簡體名稱。
 - UART：晚到回覆的修正（下一筆請求前等線路安靜 50 ms）只在模擬下驗證（實機上修正前 50 次中 17 次讀錯）；Windows 上的 UART 還沒跑過。
 - 2026-11-16：背景執行的「偵測通道與 Node」、CAN 介面狀態（`can_state`）與 BUS-OFF 提示、幫助 → 檢視日誌。
@@ -48,6 +52,7 @@
 - 手邊的 PJI106 可以做、還沒做的實機驗收：UART 晚到回覆修正的實機確認（唯讀）。
 - 待問公司的見 `docs/COMPANY_QUESTIONS.md`（8 題，含有沒有 Modbus 重啟命令）。
 - `tests/test_hmi.py::test_cia402_pt_ramps_the_torque` 偶爾失敗（`61 <= 60`）：2026-11-16 改成依每筆寫入的時間檢查斜率。同一天 `test_cia402_halt_while_a_torque_is_on_zeroes_it` 的競態也修掉（測試的問題，不是程式）。
+- 2026-11-18 全套 `test_hmi.py` 兩次各有不同的測試偶發失敗，單獨重跑都通過：`test_mit_group_stale_feedback_on_one_axis_disables_both`（失敗那次日誌在預期跳脫前出現一次不明的 emergency stop，懷疑是桌面上的 Esc，未證實）、`test_minimaster_window_captures_both_directions_and_stops_listening_when_closed`、`test_cia402_torque_guard_fades_the_torque_near_the_speed_limit`（−73 超出 −50）。原因未查明。
 - 全套測試：785 通過、1 略過（2026-11-16）；`scripts/check.sh` 分兩個行程跑，約 5 分 20 秒。
 - 存取等級與進階設定（2026-11-12 完成，mock）：進階設定與 A_HMI 相同（驅動器型號 = DRIVERLIST 的型號與版本、存取等級 0／3、密碼同 A_HMI、五個進階工具）；介面上不再選馬達型號（只剩命令列 `--model`）。參數回復預設、IO功能回復預設、清除警告紀錄用 A_HMI 的命令碼送到 300Ah（0020h／0021h／0025h），文件沒有記載，待實機（`docs/ACCEPTANCE.md` 步驟 34）與公司回覆（`docs/COMPANY_QUESTIONS.md`）；進階工具與驅動器型號不分等級、強制的檔案當成驅動器自己的檔案（可控制）、按 Ok 把等級寫入驅動器（3064h sub 7Bh；實機只做過唯讀探測，確認是只能寫入的物件），三項都照 A_HMI（使用者 2026-11-12）。
 - 多軸時降低參數頁重讀頻率；英文說明書（介面有英文，說明書只有中文）；Windows 程式碼簽章（要憑證）。

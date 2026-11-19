@@ -2,13 +2,13 @@
 <html lang="zh-Hant">
 <head>
 <meta charset="utf-8">
-<title>DexmartHMI 1.6.1 使用說明</title>
+<title>DexmartHMI 1.7.0 使用說明</title>
 <style>
 @page {
   size: A4;
   margin: 22mm 18mm 20mm 18mm;
-  @top-right { content: "DexmartHMI 1.6.1　使用說明"; font: 8pt "Noto Sans CJK TC"; color: #555; }
-  @bottom-left { content: "Revision 1.4　　Release Date 2026-11-16"; font: 8pt "Noto Sans CJK TC"; color: #555; }
+  @top-right { content: "DexmartHMI 1.7.0　使用說明"; font: 8pt "Noto Sans CJK TC"; color: #555; }
+  @bottom-left { content: "Revision 1.5　　Release Date 2026-11-19"; font: 8pt "Noto Sans CJK TC"; color: #555; }
   @bottom-center { content: "創盟電子工業股份有限公司"; font: 8pt "Noto Sans CJK TC"; color: #555; }
   @bottom-right { content: "Page " counter(page) " of " counter(pages); font: 8pt "Noto Sans CJK TC"; color: #555; }
 }
@@ -55,9 +55,9 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <section class="cover">
   <div class="co">創盟電子工業股份有限公司　Dexmart 關節模組</div>
   <div>
-    <div class="t1">DexmartHMI 1.6.1</div>
+    <div class="t1">DexmartHMI 1.7.0</div>
     <div class="t2">使用說明</div>
-    <div class="t3">Revision 1.4 — 2026-11-16</div>
+    <div class="t3">Revision 1.5 — 2026-11-19</div>
     <div class="t3">適用馬達：PJI106（OMS2）、PJI78（OMS1）、PJI57 CAN 版（OMJ1）</div>
   </div>
   <div class="foot">本說明書依 A_HMI V3.00 使用說明（UM-01-S0281）的章節編排。<br>
@@ -70,17 +70,17 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <li><a href="#s1">1. 介面介紹<span class="dots"></span><span class="pn">4</span></a>
   <ol><li><a href="#s1-1">1.1 動作選單<span class="dots"></span><span class="pn">4</span></a></li><li><a href="#s1-2">1.2 快速工具列<span class="dots"></span><span class="pn">5</span></a></li><li><a href="#s1-3">1.3 主要功能與目前軸<span class="dots"></span><span class="pn">6</span></a></li><li><a href="#s1-4">1.4 連線狀態<span class="dots"></span><span class="pn">6</span></a></li></ol></li>
 <li><a href="#s2">2. 安裝與連線步驟<span class="dots"></span><span class="pn">7</span></a>
-  <ol><li><a href="#s2-1">2.1 安裝<span class="dots"></span><span class="pn">7</span></a></li><li><a href="#s2-2">2.2 連線步驟<span class="dots"></span><span class="pn">7</span></a></li><li><a href="#s2-3">2.3 型號與控制權限<span class="dots"></span><span class="pn">8</span></a></li><li><a href="#s2-4">2.4 連不上時<span class="dots"></span><span class="pn">8</span></a></li></ol></li>
+  <ol><li><a href="#s2-1">2.1 安裝<span class="dots"></span><span class="pn">7</span></a></li><li><a href="#s2-2">2.2 連線步驟<span class="dots"></span><span class="pn">7</span></a></li><li><a href="#s2-3">2.3 型號與控制權限<span class="dots"></span><span class="pn">8</span></a></li><li><a href="#s2-4">2.4 連不上時<span class="dots"></span><span class="pn">9</span></a></li></ol></li>
 <li><a href="#s3">3. 參數<span class="dots"></span><span class="pn">11</span></a>
   <ol><li><a href="#s3-1">3.1 參數讀取<span class="dots"></span><span class="pn">11</span></a></li><li><a href="#s3-2">3.2 參數寫入<span class="dots"></span><span class="pn">11</span></a></li><li><a href="#s3-3">3.3 驅動器參數存檔<span class="dots"></span><span class="pn">12</span></a></li><li><a href="#s3-4">3.4 開啟儲存的參數檔<span class="dots"></span><span class="pn">12</span></a></li><li><a href="#s3-5">3.5 離線檢視參數檔<span class="dots"></span><span class="pn">14</span></a></li><li><a href="#s3-6">3.6 參數複製到多顆馬達<span class="dots"></span><span class="pn">14</span></a></li></ol></li>
 <li><a href="#s4">4. 監視資料<span class="dots"></span><span class="pn">16</span></a>
   <ol><li><a href="#s4-1">4.1 介面<span class="dots"></span><span class="pn">16</span></a></li><li><a href="#s4-2">4.2 監視項目<span class="dots"></span><span class="pn">16</span></a></li><li><a href="#s4-3">4.3 圖表<span class="dots"></span><span class="pn">16</span></a></li><li><a href="#s4-4">4.4 數據紀錄器<span class="dots"></span><span class="pn">17</span></a></li><li><a href="#s4-5">4.5 另開視窗<span class="dots"></span><span class="pn">17</span></a></li></ol></li>
 <li><a href="#s5">5. 診斷<span class="dots"></span><span class="pn">18</span></a></li>
 <li><a href="#s6">6. 控制功能<span class="dots"></span><span class="pn">19</span></a>
-  <ol><li><a href="#s6-0">6.0 安全須知<span class="dots"></span><span class="pn">19</span></a></li><li><a href="#s6-1">6.1 MIT 控制<span class="dots"></span><span class="pn">19</span></a></li><li><a href="#s6-2">6.2 CiA 402 控制<span class="dots"></span><span class="pn">20</span></a></li><li><a href="#s6-3">6.3 Net IO<span class="dots"></span><span class="pn">25</span></a></li><li><a href="#s6-4">6.4 多軸總覽<span class="dots"></span><span class="pn">27</span></a></li><li><a href="#s6-5">6.5 Multi-Drive 與 Multi-Drive Lite<span class="dots"></span><span class="pn">27</span></a></li><li><a href="#s6-6">6.6 Mini-Master<span class="dots"></span><span class="pn">28</span></a></li></ol></li>
-<li><a href="#s7">7. 其他功能<span class="dots"></span><span class="pn">31</span></a>
-  <ol><li><a href="#s7-1">7.1 驅動器資料<span class="dots"></span><span class="pn">31</span></a></li><li><a href="#s7-2">7.2 進階設定<span class="dots"></span><span class="pn">31</span></a></li><li><a href="#s7-3">7.3 語言<span class="dots"></span><span class="pn">32</span></a></li><li><a href="#s7-4">7.4 日誌與回報問題<span class="dots"></span><span class="pn">33</span></a></li></ol></li>
-<li><a href="#s8">8. 已知限制與尚未測試的項目<span class="dots"></span><span class="pn">34</span></a></li>
+  <ol><li><a href="#s6-0">6.0 安全須知<span class="dots"></span><span class="pn">19</span></a></li><li><a href="#s6-1">6.1 MIT 控制<span class="dots"></span><span class="pn">19</span></a></li><li><a href="#s6-2">6.2 CiA 402 控制<span class="dots"></span><span class="pn">20</span></a></li><li><a href="#s6-3">6.3 Net IO<span class="dots"></span><span class="pn">25</span></a></li><li><a href="#s6-4">6.4 多軸總覽<span class="dots"></span><span class="pn">27</span></a></li><li><a href="#s6-5">6.5 Multi-Drive 與 Multi-Drive Lite<span class="dots"></span><span class="pn">27</span></a></li><li><a href="#s6-6">6.6 Mini-Master<span class="dots"></span><span class="pn">28</span></a></li><li><a href="#s6-7">6.7 MIT 多軸控制<span class="dots"></span><span class="pn">30</span></a></li></ol></li>
+<li><a href="#s7">7. 其他功能<span class="dots"></span><span class="pn">32</span></a>
+  <ol><li><a href="#s7-1">7.1 驅動器資料<span class="dots"></span><span class="pn">32</span></a></li><li><a href="#s7-2">7.2 進階設定<span class="dots"></span><span class="pn">32</span></a></li><li><a href="#s7-3">7.3 語言<span class="dots"></span><span class="pn">33</span></a></li><li><a href="#s7-4">7.4 日誌與回報問題<span class="dots"></span><span class="pn">34</span></a></li></ol></li>
+<li><a href="#s8">8. 已知限制與尚未測試的項目<span class="dots"></span><span class="pn">35</span></a></li>
 </ol>
 </nav>
 
@@ -186,7 +186,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <li>通道：下拉選單會列出插著的通道。Linux 介面未啟用時，會顯示要執行的 <code>ip link</code> 指令。</li>
 <li>傳輸速率：驅動器固定 1 Mbps。Linux 的速率由 <code>ip link</code> 設定（安裝時的 udev 規則已設為 1 Mbps），這個欄位只對 Windows 的 gs_usb 有作用。</li>
 <li>Node IDs：可填 <code>6</code> 或 <code>1-4,6</code>。MIT 只能用 Node 1～15。</li>
-<li>不確定 Node 時，按「偵測通道與 Node」：對每個通道掃 Node 1～32，把找到的通道與 Node 帶入。每個通道最多約 3 秒，掃描期間連線設定視窗不能關閉。</li>
+<li>不知道馬達的通訊設定時，按「自動搜尋」：程式依序試每個介面（CAN、UART）的每個通道。CAN 在 Windows 試 1M、500K、250K、125K、100K 的位元率（Node 1～127）；Linux 的 SocketCAN 位元率由系統設定、本程式無法更改，只用介面目前的位元率試一次。UART 分四個階段，前一階段沒找到才進下一階段：先用站號 255、17、1 試 RTU 與 ASCII 的各種鮑率（8N1）；再試站號 1～32；最後把這些站號配上其他同位檢查、停止位元與資料位元再試一遍。四個階段約需 4 分鐘；都沒有回應時會問是否繼續搜尋站號 33～254（約二十多分鐘）。找到後會列出結果，確認後按 OK 或 Enter 才連線，按「取消」不連線；有裝置回應但無法確定是驅動器時也會列出，請確認接線後再選；都沒有時列出每個通道試過什麼。搜尋時按「停止」可在下一次嘗試前中止，已找到的結果仍會列出，選好後按 OK 會填入表單，再按連線設定的 OK 連線；搜尋期間連線設定視窗不能關閉。每個 CAN 速率不到 1 秒，UART 每個站號約 0.1 秒。全部都沒有回應時，先檢查馬達電源、接線（RS-485 的 A／B、CAN_H／CAN_L）與終端電阻，這些不是搜尋能解決的。</li>
 </ul>
 <p><span class="step">Step 3</span>　按 OK，再點擊 ✔（連線）。</p>
 <figure><img src="img/connect.png" style="width:48%"><figcaption>圖 2-1　連線設定</figcaption></figure>
@@ -208,7 +208,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <ol>
 <li><b>找不到轉接器</b>：換 USB 孔或線，拔插一次。Windows 重新執行安裝程式（會安裝 WinUSB 驅動）；免安裝版要用 Zadig 把轉接器的驅動換成 WinUSB。Linux 用 <code>ip -br link</code> 確認有 <code>can0</code>；顯示 DOWN 時執行 <code>sudo ip link set can0 type can bitrate 1000000 &amp;&amp; sudo ip link set can0 up</code>。</li>
 <li><b>轉接器被占用</b>：轉接器同時只能給一個程式用。關掉其他 HMI、A_HMI 或 CAN 工具，或拔插 USB。</li>
-<li><b>轉接器正常，但掃不到 Node</b>：馬達有沒有上電；通道對不對（接了兩支轉接器時用「偵測通道與 Node」）；CAN_H／CAN_L 有沒有接反、有沒有接牢；匯流排兩端各要一個 120 Ω 終端；驅動器的 CAN 速率要是 1 Mbps。</li>
+<li><b>轉接器正常，但掃不到 Node</b>：馬達有沒有上電；通道對不對（接了兩支轉接器時用「自動搜尋」）；CAN_H／CAN_L 有沒有接反、有沒有接牢；匯流排兩端各要一個 120 Ω 終端；驅動器的 CAN 速率要和介面一致（不確定時用「自動搜尋」；Linux 需先把介面設成該速率）。</li>
 <li><b>以上都對還是沒回應</b>：先拔插轉接器的 USB，再把馬達斷電重開，然後重新掃描。</li>
 <li><b>Linux 的介面狀態</b>：<code>ip -details link show can0</code> 要是 UP、ERROR-ACTIVE。介面是 BUS-OFF 時不會自己恢復，連線中斷時狀態列會直接顯示要執行的指令：<code>sudo ip link set can0 down &amp;&amp; sudo ip link set can0 up</code>。ERROR-PASSIVE 常見於馬達沒上電或線沒接好（沒有裝置回應），接好後通訊正常就會回到 ERROR-ACTIVE；沒有恢復時也執行同一個指令。每次連線狀態改變，日誌的 <code>link</code> 行會記下當時的介面狀態（<code>can_state</code>）。</li>
 <li><b>還是不行</b>：用 幫助 → 匯出診斷包…，把 zip 連同操作步驟交給 Dexmart 的聯絡窗口（見 7.4）。</li>
@@ -241,6 +241,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <h2 id="s3-1">3.1 參數讀取</h2>
 <p>連線後自動讀取全部參數，依群組分段（Motor、General…）。欄位為：位址、ID、參數、數值（EEP）、預設值、最大值、最小值、Ram。顯示這一頁時，每 2 秒重讀一次（間隔可在進階設定修改）。用滑鼠滾輪或拖曳捲軸瀏覽；點一列，下方「說明」會顯示該參數的說明。</p>
 <figure><img src="img/params.png" style="width:80%"><figcaption>圖 3-1　參數分頁</figcaption></figure>
+<p>搜尋：表格上方的搜尋欄輸入關鍵字（不分大小寫），符合的參數整列標成橘色，並自動選到第一筆，下方「說明」顯示它的說明。可以搜尋 ID（<code>01-29</code>、<code>1-29</code>、<code>0129</code> 都找得到 01-29）、位址（<code>011C</code>）、參數名稱與說明，名稱與說明依介面語言，例如「減速比」、<code>gear</code>、<code>KT</code>。搜尋欄右側顯示目前是第幾筆／共幾筆，沒有符合時顯示 0。按 Enter 或 ▼ 跳到下一筆（最後一筆再按回到第一筆），按 Shift+Enter 或 ▲ 回上一筆；清除搜尋文字就取消標色。離線檢視與連線時都能搜尋。存取等級 0 時，需要等級 3 的參數只能用 ID 與位址找到。在搜尋欄按 Esc 仍是緊急停止，搜尋文字也會一併清除。</p>
 
 <h2 id="s3-2">3.2 參數寫入</h2>
 <p><span class="step">Step 1</span>　滑鼠雙擊要修改的參數，出現小算盤。</p>
@@ -343,6 +344,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <p><span class="step">Step 3</span>　按 Enable (FC)，確認框寫出 Node、型號、Kp、Kd 與前饋力矩（型號由 --model 指定時另外寫出峰值力矩），按「是」。Enable 後立刻以設定的頻率（預設 200 Hz）連續送出，目標位置先設成目前位置。</p>
 <p><span class="step">Step 4</span>　拖動滑桿或輸入數值，改動立即套用。輸入的值超出滑桿兩側標示的範圍時不會送出（視窗內以紅字寫出原因），連續送出維持上一個目標。下方「回饋」顯示實際位置、速度、力矩。</p>
 <p><span class="step">Step 5</span>　結束時按 Disable (FD)。關閉視窗也會停止並送 FD。</p>
+<p>同時控制多顆馬達請用 MIT 多軸控制（6.7）。</p>
 <p>其他按鈕：</p>
 <ul>
 <li>目前位置當目標：把目標設成目前位置。</li>
@@ -519,6 +521,21 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <pre>CMD 606#4041600000000000
 DELAY 500</pre>
 
+<h2 id="s6-7">6.7 MIT 多軸控制</h2>
+<p>工具 → MIT 多軸控制。同時以 MIT 控制多顆馬達，每顆都需要 RAM 01-11 = 6（MIT 模式）。送出頻率使用 MIT 控制視窗（6.1）的 Hz 欄，每一軸都以這個頻率連續送出。</p>
+<figure><img src="img/mit-group.png" style="width:75%"><figcaption>圖 6-7　MIT 多軸控制視窗</figcaption></figure>
+<p><span class="step">Step 1</span>　勾選要控制的軸。清單只列出目前連線中、可以用 MIT 控制的軸。在各列填入 Kp、Kd、前饋力矩。</p>
+<p><span class="step">Step 2</span>　按 Enable (FC)。確認框列出每一軸的 Node、型號、Kp、Kd 與前饋力矩，按「是」。程式先檢查每一軸，有一軸不通過就一軸都不送。通過後逐軸送出 FC 並開始連續送出，目標位置先設成各軸目前位置，狀態欄出現 ●。</p>
+<p><span class="step">Step 3</span>　調整目標。點選 Node 號碼，下方的拉桿就調整那一軸；拖動拉桿，改動立即套用到該軸。也可以直接在表格輸入數值：按 Enter 只套用該列，按「送出目標」一次套用全部軸。前饋力矩拉桿的範圍在該型號的峰值力矩以內。輸入的值超出範圍時不會送出，原因以紅字寫在視窗內與主視窗狀態列，該軸維持上一個目標。</p>
+<p><span class="step">Step 4</span>　結束時按 Disable (FD)，全部軸一起停止。按 ■／Esc、關閉視窗、中斷連線也會對全部軸送 FD。</p>
+<div class="info">保護：
+<ul>
+<li>任一軸送出失敗、看門狗觸發，或回授超過 0.1 秒沒有更新（送出頻率低於 30 Hz 時為 3 個送出週期），全部軸 Disable，視窗內寫出是哪一軸。</li>
+<li>多軸與 MIT 控制視窗合計的送出頻率，估計會讓 CAN 匯流排負載超過 50% 時，Enable 會被拒絕。估計方式：每次送出算 2 幀（命令與回授）、每幀約 125 bit。CAN 的 bitrate 依目前的連線；Linux 讀不到介面的 bitrate 時以驅動器最慢的 100 kbps 計算。</li>
+<li>正在多軸控制的軸，MIT 控制視窗、Multi-Drive、Set Zero、Configure、切換目前軸、更換驅動器型號都會拒絕。在 MIT 控制視窗對它按 Disable，會停下整組。</li>
+<li>確認框開著時按 Esc 也算緊急停止，之後再按「是」不會 Enable。</li>
+</ul></div>
+
 <!-- ================================================================ 7 -->
 <h1 id="s7">7. 其他功能</h1>
 <h2 id="s7-1">7.1 驅動器資料</h2>
@@ -595,6 +612,7 @@ DELAY 500</pre>
 <h2>8.2 只在模擬下測過</h2>
 <table>
 <tr><th style="width:24%">項目</th><th>說明</th></tr>
+<tr><td>MIT 多軸控制</td><td>本版新增（6.7），尚未在實機測試。兩軸以上同時連續送出時的掉幀、回授延遲與匯流排負載未在實機確認。</td></tr>
 <tr><td>device name 對不到型號的馬達</td><td>確認框顯示型號與峰值力矩、Enable、移動、Disable 都只在模擬下測過。</td></tr>
 <tr><td>新版參數檔的驅動板</td><td>本版新增的參數檔（OMS1 V0102、OMS2 V0101、OMJ1 V0101、OM11、OM21、RMS1 與其他系列）都沒有在實機連線過；Monitor 的新分區（Motor1、「HIMI, GW」等）也未在實機確認。</td></tr>
 <tr><td>進階工具的三個命令</td><td>三個命令碼取自 A_HMI，CANopen 說明文件沒有記載。PJI106 實機：三個命令驅動器都接受。「參數回復預設」立刻把 RAM 與 EEP 寫回預設值（當時改掉的是 01-11、01-24、09-19，其他參數本來就是預設值）；Node ID 改了之後要 Reset Drive 才以新的 Node 回應。「清除警告紀錄」「IO功能回復預設」執行時紀錄與 IO 設定本來就是空的／預設值，效果沒有看到。其他型號未測。</td></tr>
@@ -602,7 +620,7 @@ DELAY 500</pre>
 <tr><td>UART 連線</td><td>實機測過的範圍：PJI106、Linux、USB 轉 RS-485（2026-11-16）：RTU 與 ASCII 連線、全部參數與監視資料讀取、參數寫入、Configure、Net IO、存取等級、Mini-Master、Multi-Drive／Lite（空載）。還沒有在實機測過：Windows 上的 UART、RS232（不勾 RS485，站號 17）、其他型號、一條 RS-485 線接多台驅動器。Reset Drive 在只有 A／B 兩線的轉接器上沒有作用。一筆請求沒有收到完整回覆後，等線路安靜再送下一筆的處理只在模擬下驗證。</td></tr>
 <tr><td>存取等級寫入驅動器</td><td>CAN 與 UART 上都在實機寫過等級 0 與 3，驅動器接受（PJI106）。驅動器拿到等級後做什麼未知。</td></tr>
 <tr><td>本版新增的保護</td><td>EEP 寫入確認、寫入參數檔前的備份與差異確認、MIT 目標範圍檢查、控制中禁止 Configure／寫參數、斷電時的錯誤訊息已在實機測過（PJI106，單軸）；MIT 控制中禁止切換軸、兩顆時切換軸後視窗標題與確認框跟著換，也在實機測過（PJI106 兩顆）。存取等級的切換與清除異常紀錄也在實機測過。停止沒有確認時的警告、Net IO 的關窗與切換軸提醒只在模擬下測過。</td></tr>
-<tr><td>CAN 介面狀態提示、背景執行的偵測</td><td>BUS-OFF 時狀態列顯示的指令、日誌的 <code>can_state</code>、「偵測通道與 Node」改在背景執行，都只在模擬下測過。</td></tr>
+<tr><td>CAN 介面狀態提示、背景執行的偵測</td><td>BUS-OFF 時狀態列顯示的指令、日誌的 <code>can_state</code>、「自動搜尋」（UART 的 RTU 115200 已在實機量過），都只在模擬下測過。</td></tr>
 <tr><td>參數小算盤 Bit 列</td><td>以 bit 定義的參數勾選後寫入、讀回，待實機確認。</td></tr>
 <tr><td>診斷 Table03 列</td><td>Table03 的列對應到哪一段 03-xx／04-xx 參數尚未確認，本版不能從診斷頁修改這些列。</td></tr>
 <tr><td>外部參數檔資料夾</td><td><code>driverlist/</code> 放新檔案的流程只在模擬下測過。</td></tr>

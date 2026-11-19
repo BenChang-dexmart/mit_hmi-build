@@ -190,3 +190,18 @@ def test_mock_can_timeout_needs_configure_trips_and_only_reset_node_clears():
     assert drive.error_code == 0xD and drive.od[(0x3046, 2)] == 21
     drive.handle(Frame(0x000, bytes([0x81, 6])))
     assert (drive.error_code, drive.od[(0x3046, 2)], drive.timed_out) == (0, 0, False)
+
+
+def test_a_mock_drive_set_to_another_bitrate_does_not_answer():
+    from dexmart import Controller, MockDrive
+    from dexmart.transport.mock import MockTransport
+
+    def answers(bus_rate):
+        controller = Controller(
+            MockTransport([MockDrive(6, bitrate=500_000)], bitrate=bus_rate), sdo_timeout=0.1
+        )
+        with controller:
+            return controller.probe_node(6)
+
+    assert answers(500_000) and not answers(1_000_000)
+    assert answers(None)  # a bus with no rate set reaches every drive

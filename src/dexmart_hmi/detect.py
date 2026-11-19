@@ -37,8 +37,23 @@ def _gs_usb_devices() -> list[str]:
     return names
 
 
+def _no_uart_hardware(device: str, sys_tty: str | Path) -> bool:
+    """Linux lists every 8250 slot as /dev/ttyS*; a slot with no chip has type 0 (PORT_UNKNOWN) in sysfs and
+    fails to open (32 such on the bench PC, 2026-11-18). Other names and unreadable files count as hardware."""
+    name = Path(device).name
+    if not name.startswith("ttyS"):
+        return False
+    try:
+        return (Path(sys_tty) / name / "type").read_text().strip() == "0"
+    except OSError:
+        return False
+
+
 def channels(
-    backend: str, sys_net: str | Path = "/sys/class/net", by_id_dir: str | Path = "/dev/serial/by-id"
+    backend: str,
+    sys_net: str | Path = "/sys/class/net",
+    by_id_dir: str | Path = "/dev/serial/by-id",
+    sys_tty: str | Path = "/sys/class/tty",
 ) -> list[Channel]:
     global _last_error
     _last_error = ""
@@ -61,6 +76,7 @@ def channels(
                 f"{by_id.get(p.device, p.device)}  ({p.device}  {p.description})",
             )
             for p in sorted(list_ports.comports())
+            if not _no_uart_hardware(p.device, sys_tty)
         ]
     if backend == "socketcan":
         found = []
@@ -112,6 +128,18 @@ def can_state(channel: str, run=subprocess.run) -> str:
         return ""
     m = re.search(r"\bcan (?:<[^>]*> )?state (\S+)", out)
     return m.group(1) if m else ""
+
+
+def can_bitrate(channel: str, run=subprocess.run) -> int | None:
+    """The bitrate SocketCAN set on an interface (`ip -details link show`), None when it cannot be read."""
+    try:
+        out = run(
+            ["ip", "-details", "link", "show", channel], capture_output=True, text=True, timeout=1
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    m = re.search(r"\bbitrate (\d+)", out)
+    return int(m.group(1)) if m else None
 
 
 def restart_hint(channel: str) -> str:

@@ -51,10 +51,12 @@ def test_the_scan_sees_text_in_every_shape(tmp_path):
         '    box.backend = "mock"\n'
         '    box.note = "Unknown firmware"\n'
         '    box.hint = T("已在mock上驗證，2026年11月12日")\n'
-        '    box.tip = "mocked, mockup"\n',
+        '    box.tip = "mocked, mockup"\n'
+        '    box.since = T("2026年11月12日起")\n',
         encoding="utf-8",
     )
     assert sorted(interface_text_findings(tmp_path)) == [
+        "page.py:10: '2026年11月' in '2026年11月12日起'",
         "page.py:4: '2026-11-12' in '已在實機驗證（2026-11-12）'",
         "page.py:5: 'Mock' in 'Mock drive '",
         "page.py:5: 'UNKNOWN' in '模式 UNKNOWN'",

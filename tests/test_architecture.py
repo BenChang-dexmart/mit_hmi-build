@@ -1,6 +1,8 @@
 import ast
 from pathlib import Path
 
+import pytest
+
 SRC = Path(__file__).resolve().parents[1] / "src"
 CODECS = {"errors", "frame", "mit", "sdo", "pdo", "nmt", "modbus", "params"}
 HARDWARE_LIBRARIES = {"serial", "can", "usb", "gs_usb"}
@@ -39,15 +41,28 @@ def absolute_imports(tree: ast.Module, package: str) -> set[str]:
     return found
 
 
+def public_names(init: Path) -> dict[str, str]:
+    """Names `dexmart/__init__.py` re-exports, mapped to the module that defines them."""
+    if not init.exists():
+        return {}
+    found = {}
+    for node in ast.parse(init.read_text(encoding="utf-8")).body:
+        if isinstance(node, ast.ImportFrom) and node.level == 1 and node.module:
+            found |= {alias.asname or alias.name: node.module.split(".")[0] for alias in node.names}
+    return found
+
+
 def layer_findings(src: Path) -> list[str]:
     findings = []
     sdk = src / "dexmart"
+    exports = public_names(sdk / "__init__.py")
     for path in sorted(sdk.rglob("*.py")):
         parts = path.relative_to(src).with_suffix("").parts
         name = ".".join(parts[1:])
         tree = ast.parse(path.read_text(encoding="utf-8"))
         used = absolute_imports(tree, ".".join(parts[:-1]))
         own = {m.removeprefix("dexmart.").split(".")[0] for m in used if m.startswith("dexmart.")}
+        own = {exports.get(m, m) for m in own}
         tops = {m.split(".")[0] for m in used}
 
         def refuse(what: str, instead: str) -> None:
@@ -71,11 +86,16 @@ def layer_findings(src: Path) -> list[str]:
                 ", ".join(sorted(own & ABOVE_TRANSPORT)),
                 "a transport moves frames and knows nothing above them",
             )
+        type_only = type_checking_only(tree)
         threads = [
             node.lineno
             for node in ast.walk(tree)
-            if (isinstance(node, ast.Attribute) and node.attr in THREAD_NAMES)
-            or (isinstance(node, ast.Name) and node.id in THREAD_NAMES)
+            if isinstance(node, ast.Call)
+            and id(node) not in type_only
+            and (
+                (isinstance(node.func, ast.Attribute) and node.func.attr in THREAD_NAMES)
+                or (isinstance(node.func, ast.Name) and node.func.id in THREAD_NAMES)
+            )
         ]
         if threads and name not in THREAD_OWNERS:
             owners = ", ".join(f"{module}.py ({why})" for module, why in THREAD_OWNERS.items())
@@ -90,43 +110,65 @@ def test_sdk_layers_hold():
     assert findings == [], "\n".join(findings)
 
 
-def test_each_layer_rule_catches_its_violation(tmp_path):
+INIT = "from .controller import Controller\nfrom .motor import Motor\nfrom . import mit\n"
+
+
+@pytest.mark.parametrize(
+    ("module", "text", "finding"),
+    [
+        ("monitor.py", "import dexmart_hmi.app\n", "monitor.py imports the HMI or tkinter"),
+        ("monitor.py", "import tkinter\n", "monitor.py imports the HMI or tkinter"),
+        ("nmt.py", "import can\n", "nmt.py imports a hardware library"),
+        ("modbus.py", "import serial\n", "modbus.py imports a hardware library"),
+        ("catalog.py", "import usb.util\n", "catalog.py imports a hardware library"),
+        ("catalog.py", "from gs_usb.gs_usb import GsUsb\n", "catalog.py imports a hardware library"),
+        ("mit.py", "from .session import Session\n", "mit.py imports session: a codec is pure"),
+        ("motor.py", "from .session import Session\n", "motor.py imports session: these use the Session"),
+        ("catalog.py", "from dexmart import controller\n", "catalog.py imports controller: these use"),
+        ("catalog.py", "from dexmart import Controller\n", "catalog.py imports controller: these use"),
+        ("snapshot.py", "from .transport.socketcan import x\n", "snapshot.py imports transport: these use"),
+        (
+            "transport/mock.py",
+            "from ..controller import Controller\n",
+            "imports controller: a transport moves",
+        ),
+        ("transport/mock.py", "from .. import Motor\n", "transport/mock.py imports motor: a transport moves"),
+        ("transport/mock.py", "from ..session import Session\n", "imports session: a transport moves"),
+        ("transport/mock.py", "from ..multidrive import x\n", "imports multidrive: a transport moves"),
+        (
+            "cia402.py",
+            "from threading import Thread\nw = Thread(target=print)\n",
+            "cia402.py:2 starts a thread",
+        ),
+        ("multidrive.py", "import threading\nt = threading.Timer(1, print)\n", "multidrive.py:2 starts a"),
+        ("transport/pycan.py", "import threading\nr = threading.Thread()\n", "pycan.py:2 starts a thread"),
+    ],
+)
+def test_each_layer_rule_catches_its_violation(tmp_path, module, text, finding):
+    sdk = tmp_path / "dexmart"
+    (sdk / "transport").mkdir(parents=True)
+    (sdk / "__init__.py").write_text(INIT, encoding="utf-8")
+    (sdk / module).write_text(text, encoding="utf-8")
+    findings = layer_findings(tmp_path)
+    assert len(findings) == 1 and finding in findings[0], findings
+
+
+def test_allowed_imports_and_threads_pass(tmp_path):
     sdk = tmp_path / "dexmart"
     (sdk / "transport").mkdir(parents=True)
     files = {
+        "__init__.py": INIT,
         "errors.py": "",
-        "catalog.py": "from dexmart import controller\n",
-        "cia402.py": "from threading import Thread\nworker = Thread(target=print)\n",
-        "mit.py": "from .errors import ConfigError\nfrom .session import Session\n",
-        "modbus.py": "import serial\n",
-        "monitor.py": "import tkinter\n",
-        "motor.py": (
-            "import threading\nfrom typing import TYPE_CHECKING\nfrom .mit import encode\n"
-            "if TYPE_CHECKING:\n    from .session import Session\nwatchdog = threading.Thread(target=print)\n"
-        ),
-        "multidrive.py": "import threading\nfrom . import session\nstop = threading.Timer(1, print)\n",
-        "nmt.py": "import can\n",
         "pdo.py": "from .errors import ConfigError\n",
+        "motor.py": "import threading\nfrom .mit import encode\nwatchdog = threading.Thread(target=print)\n",
         "session.py": "import threading\nfrom . import sdo\nrx = threading.Thread(target=print)\n",
-        "snapshot.py": "from .transport.socketcan import open_bus\n",
-        "transport/__init__.py": "from ..frame import Frame\n",
+        "monitor.py": (
+            "import threading\nfrom typing import TYPE_CHECKING\nif TYPE_CHECKING:\n"
+            "    from .session import Session\n    w: threading.Thread\n"
+        ),
         "transport/mock.py": "from ..cia402 import OBJECTS\nfrom ..frame import Frame\n",
-        "transport/pycan.py": "import can\nimport threading\nreader = threading.Thread(target=print)\n",
-        "transport/socketcan.py": "import socket\nfrom ..frame import Frame\nfrom ..motor import Motor\n",
+        "transport/socketcan.py": "import socket\nimport can\nfrom .. import mit\n",
     }
     for name, text in files.items():
         (sdk / name).write_text(text, encoding="utf-8")
-    owners = "session.py (the only RX thread), motor.py (the MIT watchdog)"
-    assert layer_findings(tmp_path) == [
-        "dexmart/catalog.py imports controller: these use the Session that Controller hands them",
-        f"dexmart/cia402.py:2 starts a thread: the SDK's threads live in {owners}",
-        "dexmart/mit.py imports session: a codec is pure: it takes and returns bytes and values",
-        "dexmart/modbus.py imports a hardware library: only dexmart/transport/ talks to adapters; the SDK core is stdlib only",
-        "dexmart/monitor.py imports the HMI or tkinter: the SDK runs without a display; put window code in src/dexmart_hmi",
-        "dexmart/multidrive.py imports session: these use the Session that Controller hands them",
-        f"dexmart/multidrive.py:3 starts a thread: the SDK's threads live in {owners}",
-        "dexmart/nmt.py imports a hardware library: only dexmart/transport/ talks to adapters; the SDK core is stdlib only",
-        "dexmart/snapshot.py imports transport: these use the Session that Controller hands them",
-        f"dexmart/transport/pycan.py:3 starts a thread: the SDK's threads live in {owners}",
-        "dexmart/transport/socketcan.py imports motor: a transport moves frames and knows nothing above them",
-    ]
+    assert layer_findings(tmp_path) == []

@@ -490,8 +490,10 @@ class Motor:
         self._check_mask(pid, mask, index, sub, raw)
         if self._catalog[pid].check_drive_range:
             self._check_drive_range(pid, raw)
-        mode_write = pid == "01-11" and target == "ram"
-        if pid == "01-11":
+        # RAM or EEP: an EEP write also changed RAM 01-11 at once while the drive kept its power-on mode
+        # (bench 2026-11-19, OMS2MD1 V100b and V101b)
+        mode_write = pid == "01-11"
+        if mode_write:
             self._invalidate_modes()
         if invalidate:
             with self._cond:
@@ -757,15 +759,17 @@ class Motor:
             self._invalidate_modes()
 
     def _require_mode_applied(self) -> None:
-        """Refuse when RAM 01-11 was written in this session and no configure(), NMT reset or boot-up has
-        happened since: the drive may still run the old mode (RAM 01-11 is Apply C, ACCEPTANCE rounds 2-4).
-        Not seen here: a RAM write by another tool (A_HMI) or by an earlier Controller (e.g. one whose write
+        """Refuse when 01-11 (RAM or EEP) was written in this session and no configure(), NMT reset or boot-up
+        has happened since: the drive may still run the old mode (RAM 01-11 is Apply C, ACCEPTANCE rounds 2-4;
+        after an EEP write RAM read the new value and Enter Motor Mode got no answer until a power cycle,
+        ACCEPTANCE step 42 (p)). Whether Configure applies the mode after an EEP write: UNKNOWN on the drive.
+        Not seen here: a write by another tool (A_HMI) or by an earlier Controller (e.g. one whose write
         timed out) without Configure. A reset communication does not clear it (whether it applies RAM: UNKNOWN)."""
         with self._cond:
             if self._mode_pending:
                 raise SafetyError(
-                    f"node {self.node}: RAM 01-11 was written but not applied; call configure(confirm=True) "
-                    "or reset the node, then prepare() again"
+                    f"node {self.node}: 01-11 was written but not applied; power-cycle or reset the node, "
+                    "or call configure(confirm=True), then prepare() again"
                 )
 
     def _mode_generation(self) -> int:

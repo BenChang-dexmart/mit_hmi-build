@@ -602,6 +602,31 @@ def test_mode_write_needs_configure_before_prepare(bench):
     assert motor.prepare() is not None
 
 
+def test_eep_mode_write_needs_configure_or_boot_up_before_prepare(bench):
+    # bench 2026-11-19: after an EEP write of 01-11 the drive read RAM 01-11 = 6 at once and still ran its
+    # power-on mode, so Enter Motor Mode got no answer until a power cycle
+    motor, drive, *_ = bench
+    drive.eep[(1, 11)] = 5
+    drive.power_cycle()
+    motor.write_raw("01-11", 6, "eep", confirm=True)
+    assert motor.read_raw("01-11", "ram") == 6 and drive.mode == 5
+    with pytest.raises(SafetyError, match="01-11 was written but not applied"):
+        motor.prepare()
+    motor.configure(confirm=True)
+    assert motor.prepare() is not None and drive.mode == 6
+
+
+def test_eep_mode_write_is_applied_by_a_boot_up(bench):
+    motor, drive, transport, _session = bench
+    motor.write_raw("01-11", 6, "eep", confirm=True)
+    with pytest.raises(SafetyError, match="not applied"):
+        motor.prepare()
+    drive.power_cycle()
+    transport.inject_rx(Frame(0x706, b"\x00"))
+    motor.read_raw("01-11", "ram")  # its reply comes through the RX thread after the boot-up frame
+    assert motor.prepare() is not None
+
+
 def test_mode_write_reaching_prepare_midway_is_refused(bench):
     import threading
 

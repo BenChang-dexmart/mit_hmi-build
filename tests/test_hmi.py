@@ -8,7 +8,14 @@ from types import SimpleNamespace
 import pytest
 
 from dexmart.cia402 import decode_state
-from dexmart.errors import ConfigError, SafetyError, SdoAbortError, SdoTimeoutError, TransportError
+from dexmart.errors import (
+    ConfigError,
+    SafetyError,
+    SdoAbortError,
+    SdoTimeoutError,
+    StaleStateError,
+    TransportError,
+)
 from dexmart.frame import Frame
 from dexmart_hmi import worker
 
@@ -3181,6 +3188,16 @@ def test_error_text_says_what_happened_and_what_to_do(app):
     assert worker.brief(TransportError("CAN send failed")) == "轉接器或 CAN 介面出錯（CAN send failed）"
     uart = worker.describe(OSError("Modbus slave 255: no answer"))  # wrong baud, slave or protocol
     assert uart.startswith("驅動器沒有回應") and "鮑率" in uart and "CAN" not in uart.split("\n")[0]
+    silent = StaleStateError("node 1: no MIT feedback within 0.3s")  # bench 2026-11-19: 01-11 not applied yet
+    assert worker.brief(silent) == "驅動器沒有回傳 MIT 回授（node 1: no MIT feedback within 0.3s）"
+    assert "重新上電" in worker.describe(silent) and "未預期" not in worker.describe(silent)
+    tripped = worker.describe(StaleStateError("node 1: no MIT feedback in the last 0.1s"))
+    assert tripped.startswith("驅動器沒有回傳 MIT 回授。請檢查馬達電源與 CAN 線")
+    # a CiA 402 state that does not arrive is answered over a working CAN link: no "check the cable" advice
+    fault = worker.describe(
+        StaleStateError("CiA 402 state stayed 'fault'; expected 'operation_enabled' within 2.0s")
+    )
+    assert "CAN 線" not in fault and "01-11" not in fault
 
 
 def test_tool_windows_and_confirms_name_the_axis(multi, monkeypatch):

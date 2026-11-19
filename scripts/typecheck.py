@@ -101,7 +101,7 @@ def scopes(path: Path) -> list[tuple[Position, Position, str]]:
     whole lines from its first decorator; a lambda spans its own columns, so an error elsewhere on its line
     stays with the enclosing scope. A lambda assigned to a name takes that name."""
     text = path.read_text(encoding="utf-8")
-    lines = text.splitlines()
+    lines = text.split("\n")  # not splitlines(): ast counts only newlines, not form feeds or U+2028
     found = []
 
     def at(line: int, byte: int) -> Position:

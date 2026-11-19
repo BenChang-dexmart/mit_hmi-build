@@ -79,6 +79,17 @@ def app(tmp_path, monkeypatch):
     monkeypatch.setenv("XMODIFIERS", "@im=none")  # same as hmi_linux.sh: Tk with ibus XIM is very slow
     from dexmart_hmi.app import App
 
+    # The tests pump Tk with update(), not mainloop(). tkinter then makes a call from another thread wait a
+    # second before it gives up, and Variable.__del__ is such a call when the worker thread frees a window's
+    # variables (language rebuild). Under mainloop() the call returns at once. Seen as CI failures on 3.13.
+    free_variable = tk.Variable.__del__
+
+    def free_on_the_tk_thread_only(variable):
+        if threading.current_thread() is threading.main_thread():
+            free_variable(variable)
+
+    monkeypatch.setattr(tk.Variable, "__del__", free_on_the_tk_thread_only)
+
     settings = {
         "backend": "mock",
         "channel": "can0",
@@ -94,7 +105,6 @@ def app(tmp_path, monkeypatch):
         pytest.skip("no display")
     window.withdraw()
     import sys
-    import threading
 
     hooks = sys.excepthook, threading.excepthook
     yield window
@@ -318,6 +328,22 @@ def test_language_switch_rebuilds_and_keeps_the_connection(app):
     assert app.notebook.tab(1, "text") == "監視資料"
     assert "調速上限" in " ".join(str(v) for v in app.pages["params"].tree.item("02-01", "values"))
     app.set_language("zh_TW")
+
+
+def test_tk_variables_freed_on_the_worker_thread_do_not_stall_it(app):
+    import tkinter as tk
+
+    held = [tk.StringVar(app) for _ in range(3)]
+
+    def free():
+        start = time.monotonic()
+        held.clear()
+        return time.monotonic() - start
+
+    took = []
+    app.worker.submit(free, took.append, took.append)
+    _until(app, lambda: took, 30)
+    assert took[0] < 0.5
 
 
 def test_keypad_opens_from_diagnosis_and_writes_ram(app):

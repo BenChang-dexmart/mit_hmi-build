@@ -3519,7 +3519,7 @@ def test_search_with_several_finds_asks_which_one(app, mock_search):
     _chooser_driver(dialog, hmi_app, seen, 1)
     dialog._search_clicked()
     _until(app, lambda: dialog.result is not None, 30)
-    assert len(seen) == 2 and seen[0].endswith("Node 6") and "RTU 115200" in seen[1]
+    assert len(seen) == 2 and seen[0].endswith("Node 6") and "RTU　鮑率 115200" in seen[1]
     assert dialog.result["backend"] == "mock-uart" and dialog.result["baud"] == 115200
 
 
@@ -3781,6 +3781,23 @@ def test_a_lone_drive_waits_in_the_chooser_and_cancel_does_not_connect(app, mock
     assert not boxes and len(seen) == 1 and seen[0].endswith("Node 6")
     assert dialog.winfo_exists() and dialog.result is None and not dialog.connect_requested
     dialog.destroy()
+
+
+def test_the_chooser_shows_the_whole_uart_line(app):
+    from tkinter import font as tkfont
+
+    import dexmart_hmi.app as hmi_app
+    from dexmart_hmi import search
+
+    channel = "/dev/serial/by-id/usb-1a86_USB_Single_Serial_5ACB042037-if00"
+    label = f"{channel}  (/dev/ttyACM0  USB Single Serial)"
+    found = search.Found(search.Attempt("uart", channel, label, 115200, "rtu"), (6,), 255)
+    chooser = hmi_app.FoundChooser(app, [found])
+    chooser.update_idletasks()
+    line = chooser.listbox.get(0)
+    assert all(text in line for text in ("115200", "255", "ID 6"))
+    assert tkfont.Font(font=chooser.listbox["font"]).measure(line) <= chooser.listbox.winfo_reqwidth()
+    chooser.destroy()
 
 
 def test_enter_on_the_cancel_button_of_the_chooser_does_not_connect(app, mock_search):

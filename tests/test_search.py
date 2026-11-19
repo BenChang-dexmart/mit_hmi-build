@@ -319,10 +319,27 @@ def test_a_uart_find_fills_its_framing_and_the_slave_id_that_answered():
     found = search.Found(a, (3,), 3)
     values = search.form_values(found)
     assert (values["bytesize"], values["parity"], values["stopbits"], values["slave"]) == ("7", "E", "2", "3")
-    assert search.found_line(found) == "u　ASCII 19200 7E2　站號 3　Node 3"
+    assert search.found_line(found) == "ttyUSB0　ASCII　鮑率 19200　7E2　站號 3　ID 3"
     assert (
-        search.found_line(search.Found(a, (), 3)) == "u　ASCII 19200 7E2　站號 3"
+        search.found_line(search.Found(a, (), 3)) == "ttyUSB0　ASCII　鮑率 19200　7E2　站號 3"
     )  # it refused the 09-19 read
+
+
+@pytest.mark.parametrize(
+    "channel, label, port",
+    [
+        (
+            "/dev/serial/by-id/usb-1a86_USB_Single_Serial_5ACB042037-if00",
+            "/dev/serial/by-id/usb-1a86_USB_Single_Serial_5ACB042037-if00  (/dev/ttyACM0  USB Single Serial)",
+            "ttyACM0",
+        ),
+        ("/dev/ttyUSB1", "/dev/ttyUSB1", "ttyUSB1"),
+        ("COM3", "COM3  (USB Serial Device)", "COM3"),
+    ],
+)
+def test_a_uart_find_names_the_port_short(channel, label, port):
+    found = search.Found(Attempt("uart", channel, label, 115200, "rtu"), (6,), 255)
+    assert search.found_line(found) == f"{port}　RTU　鮑率 115200　8N1　站號 255　ID 6"
 
 
 def test_progress_and_line_texts():

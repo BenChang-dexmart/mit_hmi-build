@@ -325,13 +325,23 @@ def form_values(found: Found) -> dict[str, str]:
     return {**values, **bitrate, "nodes": ",".join(map(str, found.ids))}
 
 
+def _port_name(a: Attempt) -> str:
+    """A /dev/serial/by-id label ends with the device it links to, in brackets."""
+    bracket = a.label.partition("(")[2].split()
+    name = bracket[0] if bracket and bracket[0].startswith("/dev/") else a.channel
+    return name.rsplit("/", 1)[-1]
+
+
 def found_line(found: Found) -> str:
     a = found.attempt
     ids = ", ".join(map(str, found.ids))
     if not a.uart:
         return f"{a.label}　{rate_text(a)}　Node {ids}"
-    return (
-        f"{a.label}　{rate_text(a)} {a.line}　"
-        + T("站號 {n}", n=found.slave)
-        + (f"　Node {ids}" if ids else "")
-    )
+    parts = [
+        _port_name(a),
+        "RTU" if a.protocol == RTU else "ASCII",
+        T("鮑率 {n}", n=a.rate),
+        a.line,
+        T("站號 {n}", n=found.slave),
+    ]
+    return "　".join(parts + ([f"ID {ids}"] if ids else []))

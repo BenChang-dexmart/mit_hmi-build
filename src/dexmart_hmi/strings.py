@@ -190,6 +190,7 @@ TABLE: dict[str, str] = {
     "已試：{protocols}，鮑率 {rates}，格式 {lines}，站號 {ids}": "Tried: {protocols}, baud {rates}, framing {lines}, slave {ids}",
     "{first} 等 {n} 種": "{first} and {n} in all",
     "站號 {n}": "Slave {n}",
+    "鮑率 {n}": "Baud {n}",
     "站號 33～254 還沒有搜尋，約需 {n} 分鐘，可隨時按「停止」。要繼續嗎？": "Slave ids 33 to 254 have not been searched. That takes about {n} minutes and can be stopped at any time. Continue?",
     "{c} 的位元率由系統設定（{r}），無法由本程式更改。要試其他速率，請先停用介面再在終端機執行：": "The bitrate of {c} is set by the system ({r}) and this program cannot change it. To try another rate, take the interface down and run in a terminal:",
     "選擇連線": "Choose a connection",

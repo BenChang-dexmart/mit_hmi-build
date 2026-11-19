@@ -1,0 +1,181 @@
+frames 1839615 11:24:40.371 -> 11:56:54.535
+== events
+11:27:51.242 TX node 1 FC
+11:27:51.343 TX node 1 FD
+11:27:51.558 TX node 1 FD
+11:27:51.558 TX node 6 FD
+11:31:40.251 TX node 1 FD
+11:31:40.251 TX node 6 FD
+11:31:40.642 TX node 1 FD
+11:31:47.630 EMCY 081 00 30 04 00 00 00 05 00
+11:31:49.802 boot-up 706 00
+11:31:49.802 boot-up 701 00
+11:32:23.798 TX node 1 FC
+11:32:23.800 TX node 6 FC
+11:33:15.958 TX node 1 FD
+11:33:15.959 TX node 6 FD
+11:33:20.631 TX node 1 FC
+11:33:20.633 TX node 6 FC
+11:33:27.772 TX node 1 FD
+11:33:27.772 TX node 6 FD
+11:33:32.497 TX node 1 FC
+11:33:32.499 TX node 6 FC
+11:33:40.114 TX node 1 FD
+11:33:40.114 TX node 6 FD
+11:33:45.763 TX node 1 FD
+11:33:45.763 TX node 6 FD
+11:34:09.811 TX node 1 FC
+11:34:09.814 TX node 6 FC
+11:35:22.423 TX node 1 FD
+11:35:22.423 TX node 6 FD
+11:36:43.375 TX node 1 FD
+11:36:43.375 TX node 6 FD
+11:42:41.737 TX node 1 FD
+11:42:41.737 TX node 6 FD
+11:42:42.121 TX node 1 FD
+11:42:42.121 TX node 6 FD
+11:43:40.942 TX node 1 FC
+11:43:40.943 TX node 6 FC
+11:43:49.826 TX node 1 FD
+11:43:49.826 TX node 6 FD
+11:44:17.795 TX node 1 FC
+11:44:17.798 TX node 6 FC
+11:45:00.039 TX node 1 FD
+11:45:00.039 TX node 6 FD
+11:46:14.992 TX node 1 FC
+11:46:14.994 TX node 6 FC
+11:48:30.055 TX node 1 FD
+11:48:30.056 TX node 6 FD
+11:48:31.841 TX node 1 FC
+11:48:31.842 TX node 6 FC
+11:49:20.194 TX node 1 FD
+11:49:20.194 TX node 6 FD
+11:49:27.380 TX node 1 FC
+11:49:27.382 TX node 6 FC
+11:50:02.628 TX node 1 FD
+11:50:02.628 TX node 6 FD
+11:50:05.029 TX node 1 FC
+11:50:05.031 TX node 6 FC
+11:52:28.270 TX node 1 FD
+11:52:28.270 TX node 6 FD
+11:53:01.238 TX node 1 FD
+11:53:05.597 TX node 1 FD
+11:53:06.746 TX node 1 FD
+11:53:07.465 TX node 1 FD
+11:53:54.621 TX node 1 FD
+11:53:54.622 TX node 6 FD
+11:54:04.511 TX node 1 FD
+11:54:05.421 TX node 1 FD
+11:54:05.580 TX node 1 FD
+11:55:11.957 TX node 1 FC
+11:55:11.959 TX node 6 FC
+11:55:53.579 TX node 1 FD
+11:55:53.579 TX node 6 FD
+11:56:05.921 boot-up 701 00
+11:56:07.563 TX node 1 FD
+11:56:07.563 TX node 6 FD
+11:56:07.805 TX node 1 FD
+11:56:07.805 TX node 6 FD
+11:56:20.520 TX node 1 FD
+11:56:20.520 TX node 6 FD
+11:56:24.695 TX node 1 FC
+11:56:24.697 TX node 6 FC
+11:56:27.876 TX node 1 FD
+11:56:27.876 TX node 6 FD
+11:56:30.860 TX node 1 FD
+11:56:37.140 TX node 1 FD
+11:56:54.024 TX node 1 FD
+11:56:54.024 TX node 6 FD
+11:56:54.535 TX node 1 FD
+11:56:54.535 TX node 6 FD
+== 186 TPDO first/last 11:24:40.371 11:31:47.631 count 42596
+== sessions (FC .. next FD) per node
+node 1 11:27:51.242    0.10s cmd=0 (    0 Hz, max gap 0 ms) fb=0 (max gap 0 ms, first after None ms) err={} fbpos +0.000..+0.000 targets=0
+node 1 11:32:23.798   52.16s cmd=10432 (  200 Hz, max gap 8 ms) fb=10434 (max gap 8 ms, first after 0.4 ms) err={0: 10434} fbpos +1.432..+1.518 targets=2
+      11:32:23.799 pos=+1.438 kp=4.9 kd=0.5 tau=-0.0
+      11:32:51.159 pos=+1.538 kp=4.9 kd=0.5 tau=-0.0
+node 1 11:33:20.631    7.14s cmd=1428 (  200 Hz, max gap 8 ms) fb=1430 (max gap 8 ms, first after 0.6 ms) err={0: 1430} fbpos +1.513..+1.515 targets=1
+      11:33:20.633 pos=+1.515 kp=4.9 kd=0.5 tau=-0.0
+node 1 11:33:32.497    7.62s cmd=1523 (  200 Hz, max gap 9 ms) fb=1525 (max gap 9 ms, first after 0.3 ms) err={0: 1525} fbpos +1.514..+1.514 targets=1
+      11:33:32.498 pos=+1.514 kp=4.9 kd=0.5 tau=-0.0
+node 1 11:34:09.811   72.61s cmd=14522 (  200 Hz, max gap 11 ms) fb=14522 (max gap 11 ms, first after 0.4 ms) err={0: 14522} fbpos -1.597..+1.514 targets=885
+      11:34:09.813 pos=+1.514 kp=4.9 kd=0.5 tau=-0.0
+      11:34:33.883 pos=+1.400 kp=4.9 kd=0.5 tau=-0.0
+      11:34:33.998 pos=+1.333 kp=4.9 kd=0.5 tau=-0.0
+      11:34:49.313 pos=-0.800 kp=4.9 kd=0.5 tau=-0.0
+      11:34:49.323 pos=-0.867 kp=4.9 kd=0.5 tau=-0.0
+      ... 885 target changes, pos -8.267..+5.067, kp values [4.9]
+node 1 11:43:40.942    8.88s cmd=1777 (  200 Hz, max gap 7 ms) fb=1779 (max gap 7 ms, first after 0.4 ms) err={0: 1779} fbpos -0.894..-0.894 targets=1
+      11:43:40.943 pos=-0.894 kp=0.0 kd=0.0 tau=-0.0
+node 1 11:44:17.795   42.24s cmd=8449 (  200 Hz, max gap 9 ms) fb=8451 (max gap 9 ms, first after 0.6 ms) err={0: 8451} fbpos -0.894..-0.893 targets=14
+      11:44:17.797 pos=-0.894 kp=0.0 kd=0.0 tau=-0.0
+      11:44:44.532 pos=-0.893 kp=7.9 kd=0.5 tau=-0.0
+      11:44:45.667 pos=-0.893 kp=8.9 kd=0.5 tau=-0.0
+      11:44:50.652 pos=-0.893 kp=18.9 kd=0.5 tau=-0.0
+      11:44:51.112 pos=-0.893 kp=19.9 kd=0.5 tau=-0.0
+      ... 14 target changes, pos -0.894..-0.893, kp values [0.0, 7.9, 8.9, 9.9, 11.0, 12.0, 12.9, 13.9]
+node 1 11:46:14.992  135.06s cmd=2702 (   20 Hz, max gap 54 ms) fb=2704 (max gap 54 ms, first after 0.4 ms) err={0: 2704} fbpos -0.896..-0.894 targets=1
+      11:46:14.993 pos=-0.894 kp=0.0 kd=0.0 tau=-0.0
+node 1 11:48:31.841   48.35s cmd=24161 (  500 Hz, max gap 8 ms) fb=24146 (max gap 8 ms, first after 0.3 ms) err={0: 24146} fbpos -0.894..-0.894 targets=2
+      11:48:31.842 pos=-0.894 kp=0.0 kd=0.0 tau=-0.0
+      11:48:49.912 pos=-0.794 kp=0.0 kd=0.0 tau=-0.0
+node 1 11:49:27.380   35.25s cmd=17619 (  500 Hz, max gap 5 ms) fb=17613 (max gap 5 ms, first after 0.7 ms) err={0: 17613} fbpos -0.895..-0.796 targets=2
+      11:49:27.382 pos=-0.894 kp=0.0 kd=0.0 tau=-0.0
+      11:49:48.899 pos=-0.794 kp=4.9 kd=0.5 tau=-0.0
+node 1 11:50:05.029  143.24s cmd=71607 (  500 Hz, max gap 11 ms) fb=71594 (max gap 12 ms, first after 0.5 ms) err={0: 71594} fbpos -0.974..-0.106 targets=48
+      11:50:05.031 pos=-0.809 kp=4.9 kd=0.5 tau=-0.0
+      11:50:19.007 pos=-0.708 kp=4.9 kd=0.5 tau=-0.0
+      11:50:41.542 pos=-0.800 kp=4.9 kd=0.5 tau=-0.0
+      11:50:44.290 pos=-0.467 kp=4.9 kd=0.5 tau=-0.0
+      11:50:44.400 pos=-0.400 kp=4.9 kd=0.5 tau=-0.0
+      ... 48 target changes, pos -1.467..-0.133, kp values [4.9]
+node 1 11:55:11.957   41.62s cmd=8324 (  200 Hz, max gap 6 ms) fb=8301 (max gap 6 ms, first after 0.6 ms) err={0: 8301} fbpos -1.374..-0.023 targets=127
+      11:55:11.959 pos=-0.387 kp=0.0 kd=0.0 tau=-0.0
+      11:55:23.944 pos=-0.667 kp=0.0 kd=0.0 tau=-0.0
+      11:55:24.024 pos=-0.600 kp=0.0 kd=0.0 tau=-0.0
+      11:55:41.124 pos=-0.133 kp=4.9 kd=0.5 tau=-0.0
+      11:55:41.254 pos=-0.067 kp=4.9 kd=0.5 tau=-0.0
+      ... 127 target changes, pos -1.600..+0.733, kp values [0.0, 4.9]
+node 1 11:56:24.695    3.18s cmd=636 (  200 Hz, max gap 6 ms) fb=638 (max gap 6 ms, first after 0.5 ms) err={0: 638} fbpos -0.074..-0.074 targets=1
+      11:56:24.697 pos=-0.074 kp=0.0 kd=0.0 tau=-0.0
+node 6 11:32:23.800   52.16s cmd=10432 (  200 Hz, max gap 8 ms) fb=10434 (max gap 8 ms, first after 0.3 ms) err={0: 10434} fbpos -0.306..+0.221 targets=3
+      11:32:23.801 pos=-0.306 kp=4.9 kd=0.5 tau=-0.0
+      11:32:51.156 pos=-0.206 kp=4.9 kd=0.5 tau=-0.0
+      11:33:12.146 pos=+0.206 kp=4.9 kd=0.5 tau=-0.0
+node 6 11:33:20.633    7.14s cmd=1428 (  200 Hz, max gap 8 ms) fb=1430 (max gap 8 ms, first after 0.4 ms) err={0: 1430} fbpos +0.219..+0.220 targets=1
+      11:33:20.634 pos=+0.220 kp=4.9 kd=0.5 tau=-0.0
+node 6 11:33:32.499    7.62s cmd=1523 (  200 Hz, max gap 7 ms) fb=1525 (max gap 7 ms, first after 0.6 ms) err={0: 1525} fbpos +0.219..+0.220 targets=1
+      11:33:32.500 pos=+0.220 kp=4.9 kd=0.5 tau=-0.0
+node 6 11:34:09.814   72.61s cmd=14521 (  200 Hz, max gap 16 ms) fb=14522 (max gap 16 ms, first after 0.4 ms) err={0: 14522} fbpos -0.317..+0.474 targets=34
+      11:34:09.816 pos=+0.220 kp=4.9 kd=0.5 tau=-0.0
+      11:34:16.832 pos=-0.067 kp=4.9 kd=0.5 tau=-0.0
+      11:34:16.842 pos=-0.000 kp=4.9 kd=0.5 tau=-0.0
+      11:34:24.237 pos=+0.400 kp=4.9 kd=0.5 tau=-0.0
+      11:34:24.337 pos=+0.467 kp=4.9 kd=0.5 tau=-0.0
+      ... 34 target changes, pos -0.333..+0.467, kp values [4.9]
+node 6 11:43:40.943    8.88s cmd=1776 (  200 Hz, max gap 10 ms) fb=1777 (max gap 10 ms, first after 0.4 ms) err={0: 1777} fbpos +0.467..+0.468 targets=1
+      11:43:40.945 pos=+0.468 kp=0.0 kd=0.0 tau=-0.0
+node 6 11:44:17.798   42.24s cmd=8449 (  200 Hz, max gap 9 ms) fb=8451 (max gap 9 ms, first after 0.3 ms) err={0: 8451} fbpos +0.466..+0.468 targets=1
+      11:44:17.799 pos=+0.468 kp=0.0 kd=0.0 tau=-0.0
+node 6 11:46:14.994  135.06s cmd=2702 (   20 Hz, max gap 53 ms) fb=2704 (max gap 53 ms, first after 0.4 ms) err={0: 2704} fbpos +0.464..+0.468 targets=1
+      11:46:14.995 pos=+0.468 kp=0.0 kd=0.0 tau=-0.0
+node 6 11:48:31.842   48.35s cmd=24159 (  500 Hz, max gap 7 ms) fb=24148 (max gap 8 ms, first after 0.5 ms) err={0: 24148} fbpos +0.464..+0.467 targets=2
+      11:48:31.844 pos=+0.467 kp=0.0 kd=0.0 tau=-0.0
+      11:48:49.911 pos=+0.567 kp=0.0 kd=0.0 tau=-0.0
+node 6 11:49:27.382   35.25s cmd=17617 (  500 Hz, max gap 5 ms) fb=17613 (max gap 5 ms, first after 0.4 ms) err={0: 17613} fbpos +0.465..+0.472 targets=2
+      11:49:27.383 pos=+0.467 kp=0.0 kd=0.0 tau=-0.0
+      11:49:48.900 pos=+0.567 kp=4.9 kd=0.5 tau=-0.0
+node 6 11:50:05.031  143.24s cmd=71607 (  500 Hz, max gap 10 ms) fb=71593 (max gap 10 ms, first after 0.3 ms) err={0: 71593} fbpos -1.084..+0.472 targets=95
+      11:50:05.032 pos=+0.471 kp=4.9 kd=0.5 tau=-0.0
+      11:50:19.007 pos=+0.571 kp=4.9 kd=0.5 tau=-0.0
+      11:50:47.494 pos=+0.133 kp=4.9 kd=0.5 tau=-0.0
+      11:50:50.036 pos=-1.133 kp=4.9 kd=0.5 tau=-0.0
+      11:50:50.058 pos=-1.067 kp=4.9 kd=0.5 tau=-0.0
+      ... 95 target changes, pos -1.667..+0.733, kp values [4.9]
+node 6 11:55:11.959   41.62s cmd=8324 (  200 Hz, max gap 6 ms) fb=8326 (max gap 6 ms, first after 0.4 ms) err={0: 8326} fbpos -1.079..-1.078 targets=1
+      11:55:11.961 pos=-1.079 kp=0.0 kd=0.0 tau=-0.0
+node 6 11:56:24.697    3.18s cmd=636 (  200 Hz, max gap 6 ms) fb=638 (max gap 6 ms, first after 0.5 ms) err={0: 638} fbpos -1.079..-1.079 targets=1
+      11:56:24.699 pos=-1.079 kp=0.0 kd=0.0 tau=-0.0
+== MIT frames outside any FC..FD session
+node 1 stray MIT TX: 0
+node 6 stray MIT TX: 0

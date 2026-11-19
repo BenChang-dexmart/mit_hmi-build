@@ -518,6 +518,8 @@ TABLE: dict[str, str] = {
     "請按 ✖ 再按 ✔ 重新連線，並重新讀取參數確認。": "Press ✖ then ✔ to reconnect, and read the parameters again to check.",
     "驅動器沒有回應": "The drive did not answer",
     "請檢查馬達電源、CAN 線、Node 與傳輸速率。": "Check motor power, the CAN cable, the node and the bitrate.",
+    "驅動器沒有回傳 MIT 回授": "The drive sent no MIT feedback",
+    "請檢查馬達電源與 CAN 線；01-11 改成 6 之後要重新上電，驅動器才會進入 MIT 模式。": "Check motor power and the CAN cable; after 01-11 is changed to 6 the drive enters MIT mode only after a power cycle.",
     "請檢查驅動器電源、RS-485 線（A／B）、序列埠、站號、鮑率與通訊協議（RTU／ASCII 與 8N1 等設定要與驅動器相同）。": "Check drive power, the RS-485 wires (A/B), the serial port, slave id, baud rate and protocol (RTU/ASCII and 8N1 etc. must match the drive).",
     "檢視日誌": "View log",
     "開啟資料夾": "Open folder",

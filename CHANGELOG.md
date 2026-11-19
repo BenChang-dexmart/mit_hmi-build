@@ -1,5 +1,12 @@
 # 變更紀錄
 
+## 未發布
+
+### 修正
+
+- **01-11 寫入 EEP 之後，要重新上電（或 Configure）才能 Enable**（2026-11-19 實機，`docs/ACCEPTANCE.md` 步驟 42 (p)）：操作員把兩顆 PJI106 的 01-11 寫入 EEP = 6 後沒有重新上電就按 MIT Enable。驅動器的 RAM 01-11 馬上讀到 6，但仍在上電時的模式運作，對 Enter Motor Mode 沒有回應；程式原本只在寫 RAM 的 01-11 之後擋，所以放行了。現在寫 RAM 或 EEP 都一樣：MIT、Multi-Drive、CiA 402 的控制在 Configure、重置或重新上電之前都被拒絕。同日實機（node 6，韌體 V100b，步驟 42 (r)）：寫入 EEP 後按 Enable 被拒絕，按 Configure 後可以 Enable。
+- **驅動器沒有回傳 MIT 回授時，訊息不再是「發生未預期的錯誤」**：改成「驅動器沒有回傳 MIT 回授」，並提示檢查電源與 CAN 線、01-11 改成 6 之後要重新上電。
+
 ## 1.7.0 — 2026-11-19（預先發行版）
 
 MIT 多軸控制（`docs/ACCEPTANCE.md` 步驟 42）與 Windows 上的項目還沒有實機驗收，見 `docs/GO_LIVE_1.7.0.md`；1.6.1 仍是正式版。

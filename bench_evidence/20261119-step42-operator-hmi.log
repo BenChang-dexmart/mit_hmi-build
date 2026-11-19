@@ -1,0 +1,188 @@
+2026-11-19 11:22:39,556 INFO dexmart_hmi: start app='Dexmart HMI 1.7.0' python='3.14.4' os='Linux-7.0.0-43-generic-x86_64-with-glibc2.43' baud=115200 protocol='rtu' bytesize=8 parity='N' stopbits=1 rs485=True slave=255 backend='socketcan' channel='/dev/serial/by-id/usb-1a86_USB_Single_Serial_5ACB042037-if00' bitrate=1000000 nodes='6' current=7 model='Auto' sdo_timeout=1.0
+2026-11-19 11:22:47,167 INFO dexmart_hmi: search backend='socketcan' channel='can0' rate=1000000 protocol='can' ids=[1, 6] slave=0 candidate=False
+2026-11-19 11:22:47,173 INFO dexmart_hmi: search backend='uart' channel='/dev/serial/by-id/usb-1a86_USB_Single_Serial_5ACB042037-if00' rate=115200 protocol='rtu' line='8N1' slaves='1, 17, 255' stage=1 ids=[6] slave=255 candidate=False
+2026-11-19 11:22:47,373 INFO dexmart_hmi: search backend='uart' channel='/dev/ttyS4' rate=115200 protocol='rtu' line='8N1' slaves='1, 17, 255' stage=1 ids=[] slave=0 candidate=False
+2026-11-19 11:22:47,562 INFO dexmart_hmi: search backend='uart' channel='/dev/ttyS4' rate=230400 protocol='rtu' line='8N1' slaves='1, 17, 255' stage=1 ids=[] slave=0 candidate=False
+2026-11-19 11:22:47,752 INFO dexmart_hmi: search backend='uart' channel='/dev/ttyS4' rate=57600 protocol='rtu' line='8N1' slaves='1, 17, 255' stage=1 ids=[] slave=0 candidate=False
+2026-11-19 11:22:47,956 INFO dexmart_hmi: search backend='uart' channel='/dev/ttyS4' rate=38400 protocol='rtu' line='8N1' slaves='1, 17, 255' stage=1 ids=[] slave=0 candidate=False
+2026-11-19 11:22:48,161 INFO dexmart_hmi: search backend='uart' channel='/dev/ttyS4' rate=19200 protocol='rtu' line='8N1' slaves='1, 17, 255' stage=1 ids=[] slave=0 candidate=False
+2026-11-19 11:22:48,385 INFO dexmart_hmi: search backend='uart' channel='/dev/ttyS4' rate=9600 protocol='rtu' line='8N1' slaves='1, 17, 255' stage=1 ids=[] slave=0 candidate=False
+2026-11-19 11:22:48,574 INFO dexmart_hmi: search backend='uart' channel='/dev/ttyS4' rate=230400 protocol='ascii' line='8N1' slaves='1, 17, 255' stage=1 ids=[] slave=0 candidate=False
+2026-11-19 11:22:48,762 INFO dexmart_hmi: search backend='uart' channel='/dev/ttyS4' rate=115200 protocol='ascii' line='8N1' slaves='1, 17, 255' stage=1 ids=[] slave=0 candidate=False
+2026-11-19 11:22:48,966 INFO dexmart_hmi: search backend='uart' channel='/dev/ttyS4' rate=57600 protocol='ascii' line='8N1' slaves='1, 17, 255' stage=1 ids=[] slave=0 candidate=False
+2026-11-19 11:22:49,173 INFO dexmart_hmi: search backend='uart' channel='/dev/ttyS4' rate=38400 protocol='ascii' line='8N1' slaves='1, 17, 255' stage=1 ids=[] slave=0 candidate=False
+2026-11-19 11:22:49,400 INFO dexmart_hmi: search backend='uart' channel='/dev/ttyS4' rate=19200 protocol='ascii' line='8N1' slaves='1, 17, 255' stage=1 ids=[] slave=0 candidate=False
+2026-11-19 11:22:49,644 INFO dexmart_hmi: search backend='uart' channel='/dev/ttyS4' rate=9600 protocol='ascii' line='8N1' slaves='1, 17, 255' stage=1 ids=[] slave=0 candidate=False
+2026-11-19 11:23:05,499 INFO dexmart_hmi: node=1 online model='PJI106' source='device_name' device='01-OMS2C-N015RE' hw='02' fw='OMS2MD1V101b 2026082110' driver='OMS2MD1_V0101_Note_CH.mdi2' driver_error='' control=True
+2026-11-19 11:23:05,708 INFO dexmart_hmi: node=6 online model='PJI106' source='device_name' device='01-OMS2C-N015RE' hw='02' fw='OMS2MD1V100b 2026070210T11' driver='OMS2MD1_V0100_Note_CH.mdi2' driver_error='' control=True
+2026-11-19 11:23:05,709 INFO dexmart_hmi: connect backend='socketcan' channel='can0' online=[1, 6]
+2026-11-19 11:24:17,214 INFO dexmart_hmi: link state='Frame Error' error='SdoProtocolError: node 6: SDO reply is for another object (45 30 12)' can_state='ERROR-PASSIVE'
+2026-11-19 11:24:17,246 INFO dexmart_hmi: link state='Fine' error='' can_state=''
+2026-11-19 11:26:28,980 INFO dexmart_hmi: parameter write node=6 pid='01-11' target='eep' value=6
+2026-11-19 11:26:29,022 INFO dexmart_hmi: action what='寫入 01-11' ok=True
+2026-11-19 11:26:39,721 INFO dexmart_hmi: parameter write node=1 pid='01-11' target='eep' value=6
+2026-11-19 11:26:39,767 INFO dexmart_hmi: action what='寫入 01-11' ok=True
+2026-11-19 11:27:51,231 INFO dexmart_hmi: confirm what='Enable' node=1 model='PJI106' source='device_name' answer=True
+2026-11-19 11:27:51,231 INFO dexmart_hmi: confirm what='Enable' node=6 model='PJI106' source='device_name' answer=True
+2026-11-19 11:27:51,231 INFO dexmart_hmi: mit group confirm node=1 kp=5.0 kd=0.5 tau=0.0
+2026-11-19 11:27:51,231 INFO dexmart_hmi: mit group confirm node=6 kp=5.0 kd=0.5 tau=0.0
+2026-11-19 11:27:51,242 INFO dexmart_hmi: mit group enable node=1
+2026-11-19 11:27:51,342 WARNING dexmart.motor: node 1: no send_mit for 0.1s; watchdog sends Exit Motor Mode
+2026-11-19 11:27:51,558 INFO dexmart_hmi: mit group disable node=1
+2026-11-19 11:27:51,558 INFO dexmart_hmi: mit group disable node=6
+2026-11-19 11:27:51,558 ERROR dexmart_hmi: mit group enable failed error='發生未預期的錯誤（node 1: no MIT feedback within 0.3s）'
+2026-11-19 11:28:22,079 INFO dexmart_hmi: diagnostics exported path='/data/Dexmart/mit_hmi/parameter/dexmart-hmi-diag-20261119-112812.zip'
+2026-11-19 11:31:40,251 INFO dexmart_hmi: emergency stop nodes=[1, 6] fd_errors=None
+2026-11-19 11:31:40,262 INFO dexmart_hmi: disconnect
+2026-11-19 11:31:40,681 INFO dexmart_hmi: action what='中斷連線' ok=True
+2026-11-19 11:31:56,068 INFO dexmart_hmi: start app='Dexmart HMI 1.7.0' python='3.14.4' os='Linux-7.0.0-43-generic-x86_64-with-glibc2.43' baud=115200 protocol='rtu' bytesize=8 parity='N' stopbits=1 rs485=True slave=255 backend='socketcan' channel='can0' bitrate=1000000 nodes='1,6' current=1 model='Auto' sdo_timeout=1.0
+2026-11-19 11:31:59,809 INFO dexmart_hmi: node=1 online model='PJI106' source='device_name' device='01-OMS2C-N015RE' hw='02' fw='OMS2MD1V101b 2026082110' driver='OMS2MD1_V0101_Note_CH.mdi2' driver_error='' control=True
+2026-11-19 11:32:00,134 INFO dexmart_hmi: node=6 online model='PJI106' source='device_name' device='01-OMS2C-N015RE' hw='02' fw='OMS2MD1V100b 2026070210T11' driver='OMS2MD1_V0100_Note_CH.mdi2' driver_error='' control=True
+2026-11-19 11:32:00,135 INFO dexmart_hmi: connect backend='socketcan' channel='can0' online=[1, 6]
+2026-11-19 11:32:23,316 INFO dexmart_hmi: confirm what='Enable' node=1 model='PJI106' source='device_name' answer=True
+2026-11-19 11:32:23,317 INFO dexmart_hmi: confirm what='Enable' node=6 model='PJI106' source='device_name' answer=True
+2026-11-19 11:32:23,317 INFO dexmart_hmi: mit group confirm node=1 kp=5.0 kd=0.5 tau=0.0
+2026-11-19 11:32:23,317 INFO dexmart_hmi: mit group confirm node=6 kp=5.0 kd=0.5 tau=0.0
+2026-11-19 11:32:23,797 INFO dexmart_hmi: mit group enable node=1
+2026-11-19 11:32:23,800 INFO dexmart_hmi: mit group enable node=6
+2026-11-19 11:33:15,958 INFO dexmart_hmi: mit group disable node=1
+2026-11-19 11:33:15,959 INFO dexmart_hmi: mit group disable node=6
+2026-11-19 11:33:20,618 INFO dexmart_hmi: confirm what='Enable' node=1 model='PJI106' source='device_name' answer=True
+2026-11-19 11:33:20,618 INFO dexmart_hmi: confirm what='Enable' node=6 model='PJI106' source='device_name' answer=True
+2026-11-19 11:33:20,618 INFO dexmart_hmi: mit group confirm node=1 kp=5.0 kd=0.5 tau=0.0
+2026-11-19 11:33:20,619 INFO dexmart_hmi: mit group confirm node=6 kp=5.0 kd=0.5 tau=0.0
+2026-11-19 11:33:20,631 INFO dexmart_hmi: mit group enable node=1
+2026-11-19 11:33:20,633 INFO dexmart_hmi: mit group enable node=6
+2026-11-19 11:33:27,772 INFO dexmart_hmi: emergency stop nodes=[1, 6] fd_errors=None
+2026-11-19 11:33:32,484 INFO dexmart_hmi: confirm what='Enable' node=1 model='PJI106' source='device_name' answer=True
+2026-11-19 11:33:32,484 INFO dexmart_hmi: confirm what='Enable' node=6 model='PJI106' source='device_name' answer=True
+2026-11-19 11:33:32,485 INFO dexmart_hmi: mit group confirm node=1 kp=5.0 kd=0.5 tau=0.0
+2026-11-19 11:33:32,485 INFO dexmart_hmi: mit group confirm node=6 kp=5.0 kd=0.5 tau=0.0
+2026-11-19 11:33:32,497 INFO dexmart_hmi: mit group enable node=1
+2026-11-19 11:33:32,499 INFO dexmart_hmi: mit group enable node=6
+2026-11-19 11:33:40,114 INFO dexmart_hmi: mit group disable node=1
+2026-11-19 11:33:40,114 INFO dexmart_hmi: mit group disable node=6
+2026-11-19 11:33:45,763 INFO dexmart_hmi: emergency stop nodes=[1, 6] fd_errors=None
+2026-11-19 11:33:45,766 INFO dexmart_hmi: confirm what='Enable' node=1 model='PJI106' source='device_name' answer=False
+2026-11-19 11:33:45,766 INFO dexmart_hmi: confirm what='Enable' node=6 model='PJI106' source='device_name' answer=False
+2026-11-19 11:34:09,413 INFO dexmart_hmi: confirm what='Enable' node=1 model='PJI106' source='device_name' answer=True
+2026-11-19 11:34:09,413 INFO dexmart_hmi: confirm what='Enable' node=6 model='PJI106' source='device_name' answer=True
+2026-11-19 11:34:09,413 INFO dexmart_hmi: mit group confirm node=1 kp=5.0 kd=0.5 tau=0.0
+2026-11-19 11:34:09,413 INFO dexmart_hmi: mit group confirm node=6 kp=5.0 kd=0.5 tau=0.0
+2026-11-19 11:34:09,811 INFO dexmart_hmi: mit group enable node=1
+2026-11-19 11:34:09,814 INFO dexmart_hmi: mit group enable node=6
+2026-11-19 11:35:17,255 INFO dexmart_hmi: mit group refused reason='Node 6: Kp = 150 超出 0 ~ 100，未送出'
+2026-11-19 11:35:22,423 INFO dexmart_hmi: emergency stop nodes=[1, 6] fd_errors=None
+2026-11-19 11:36:43,375 INFO dexmart_hmi: emergency stop nodes=[1, 6] fd_errors=None
+2026-11-19 11:42:41,737 INFO dexmart_hmi: emergency stop nodes=[1, 6] fd_errors=None
+2026-11-19 11:42:41,738 INFO dexmart_hmi: disconnect
+2026-11-19 11:42:42,140 INFO dexmart_hmi: action what='中斷連線' ok=True
+2026-11-19 11:42:54,808 INFO dexmart_hmi: search backend='socketcan' channel='can0' rate=1000000 protocol='can' ids=[1, 6] slave=0 candidate=False
+2026-11-19 11:42:54,816 INFO dexmart_hmi: search backend='uart' channel='/dev/serial/by-id/usb-1a86_USB_Single_Serial_5ACB042037-if00' rate=115200 protocol='rtu' line='8N1' slaves='1, 17, 255' stage=1 ids=[6] slave=255 candidate=False
+2026-11-19 11:42:55,015 INFO dexmart_hmi: search backend='uart' channel='/dev/ttyS4' rate=115200 protocol='rtu' line='8N1' slaves='1, 17, 255' stage=1 ids=[] slave=0 candidate=False
+2026-11-19 11:42:55,202 INFO dexmart_hmi: search backend='uart' channel='/dev/ttyS4' rate=230400 protocol='rtu' line='8N1' slaves='1, 17, 255' stage=1 ids=[] slave=0 candidate=False
+2026-11-19 11:42:55,403 INFO dexmart_hmi: search backend='uart' channel='/dev/ttyS4' rate=57600 protocol='rtu' line='8N1' slaves='1, 17, 255' stage=1 ids=[] slave=0 candidate=False
+2026-11-19 11:42:55,604 INFO dexmart_hmi: search backend='uart' channel='/dev/ttyS4' rate=38400 protocol='rtu' line='8N1' slaves='1, 17, 255' stage=1 ids=[] slave=0 candidate=False
+2026-11-19 11:42:55,810 INFO dexmart_hmi: search backend='uart' channel='/dev/ttyS4' rate=19200 protocol='rtu' line='8N1' slaves='1, 17, 255' stage=1 ids=[] slave=0 candidate=False
+2026-11-19 11:42:56,036 INFO dexmart_hmi: search backend='uart' channel='/dev/ttyS4' rate=9600 protocol='rtu' line='8N1' slaves='1, 17, 255' stage=1 ids=[] slave=0 candidate=False
+2026-11-19 11:42:56,222 INFO dexmart_hmi: search backend='uart' channel='/dev/ttyS4' rate=230400 protocol='ascii' line='8N1' slaves='1, 17, 255' stage=1 ids=[] slave=0 candidate=False
+2026-11-19 11:42:56,421 INFO dexmart_hmi: search backend='uart' channel='/dev/ttyS4' rate=115200 protocol='ascii' line='8N1' slaves='1, 17, 255' stage=1 ids=[] slave=0 candidate=False
+2026-11-19 11:42:56,627 INFO dexmart_hmi: search backend='uart' channel='/dev/ttyS4' rate=57600 protocol='ascii' line='8N1' slaves='1, 17, 255' stage=1 ids=[] slave=0 candidate=False
+2026-11-19 11:42:56,833 INFO dexmart_hmi: search backend='uart' channel='/dev/ttyS4' rate=38400 protocol='ascii' line='8N1' slaves='1, 17, 255' stage=1 ids=[] slave=0 candidate=False
+2026-11-19 11:42:57,058 INFO dexmart_hmi: search backend='uart' channel='/dev/ttyS4' rate=19200 protocol='ascii' line='8N1' slaves='1, 17, 255' stage=1 ids=[] slave=0 candidate=False
+2026-11-19 11:42:57,303 INFO dexmart_hmi: search backend='uart' channel='/dev/ttyS4' rate=9600 protocol='ascii' line='8N1' slaves='1, 17, 255' stage=1 ids=[] slave=0 candidate=False
+2026-11-19 11:42:58,886 INFO dexmart_hmi: node=1 online model='PJI106' source='device_name' device='01-OMS2C-N015RE' hw='02' fw='OMS2MD1V101b 2026082110' driver='OMS2MD1_V0101_Note_CH.mdi2' driver_error='' control=True
+2026-11-19 11:42:59,251 INFO dexmart_hmi: node=6 online model='PJI106' source='device_name' device='01-OMS2C-N015RE' hw='02' fw='OMS2MD1V100b 2026070210T11' driver='OMS2MD1_V0100_Note_CH.mdi2' driver_error='' control=True
+2026-11-19 11:42:59,281 INFO dexmart_hmi: connect backend='socketcan' channel='can0' online=[1, 6]
+2026-11-19 11:43:30,873 INFO dexmart_hmi: confirm what='Enable' node=1 model='PJI106' source='device_name' answer=False
+2026-11-19 11:43:30,874 INFO dexmart_hmi: confirm what='Enable' node=6 model='PJI106' source='device_name' answer=False
+2026-11-19 11:43:33,090 INFO dexmart_hmi: mit group refused reason='請勾選要控制的軸'
+2026-11-19 11:43:40,394 INFO dexmart_hmi: confirm what='Enable' node=1 model='PJI106' source='device_name' answer=True
+2026-11-19 11:43:40,394 INFO dexmart_hmi: confirm what='Enable' node=6 model='PJI106' source='device_name' answer=True
+2026-11-19 11:43:40,395 INFO dexmart_hmi: mit group confirm node=1 kp=0.0 kd=0.0 tau=0.0
+2026-11-19 11:43:40,395 INFO dexmart_hmi: mit group confirm node=6 kp=0.0 kd=0.0 tau=0.0
+2026-11-19 11:43:40,942 INFO dexmart_hmi: mit group enable node=1
+2026-11-19 11:43:40,943 INFO dexmart_hmi: mit group enable node=6
+2026-11-19 11:43:49,826 INFO dexmart_hmi: mit group disable node=1
+2026-11-19 11:43:49,826 INFO dexmart_hmi: mit group disable node=6
+2026-11-19 11:44:17,784 INFO dexmart_hmi: confirm what='Enable' node=1 model='PJI106' source='device_name' answer=True
+2026-11-19 11:44:17,785 INFO dexmart_hmi: confirm what='Enable' node=6 model='PJI106' source='device_name' answer=True
+2026-11-19 11:44:17,785 INFO dexmart_hmi: mit group confirm node=1 kp=0.0 kd=0.0 tau=0.0
+2026-11-19 11:44:17,785 INFO dexmart_hmi: mit group confirm node=6 kp=0.0 kd=0.0 tau=0.0
+2026-11-19 11:44:17,795 INFO dexmart_hmi: mit group enable node=1
+2026-11-19 11:44:17,797 INFO dexmart_hmi: mit group enable node=6
+2026-11-19 11:45:00,039 INFO dexmart_hmi: mit group disable node=1
+2026-11-19 11:45:00,039 INFO dexmart_hmi: mit group disable node=6
+2026-11-19 11:46:14,982 INFO dexmart_hmi: confirm what='Enable' node=1 model='PJI106' source='device_name' answer=True
+2026-11-19 11:46:14,983 INFO dexmart_hmi: confirm what='Enable' node=6 model='PJI106' source='device_name' answer=True
+2026-11-19 11:46:14,983 INFO dexmart_hmi: mit group confirm node=1 kp=0.0 kd=0.0 tau=0.0
+2026-11-19 11:46:14,983 INFO dexmart_hmi: mit group confirm node=6 kp=0.0 kd=0.0 tau=0.0
+2026-11-19 11:46:14,992 INFO dexmart_hmi: mit group enable node=1
+2026-11-19 11:46:14,994 INFO dexmart_hmi: mit group enable node=6
+2026-11-19 11:48:30,055 INFO dexmart_hmi: mit group disable node=1
+2026-11-19 11:48:30,056 INFO dexmart_hmi: mit group disable node=6
+2026-11-19 11:48:31,828 INFO dexmart_hmi: confirm what='Enable' node=1 model='PJI106' source='device_name' answer=True
+2026-11-19 11:48:31,828 INFO dexmart_hmi: confirm what='Enable' node=6 model='PJI106' source='device_name' answer=True
+2026-11-19 11:48:31,828 INFO dexmart_hmi: mit group confirm node=1 kp=0.0 kd=0.0 tau=0.0
+2026-11-19 11:48:31,828 INFO dexmart_hmi: mit group confirm node=6 kp=0.0 kd=0.0 tau=0.0
+2026-11-19 11:48:31,841 INFO dexmart_hmi: mit group enable node=1
+2026-11-19 11:48:31,842 INFO dexmart_hmi: mit group enable node=6
+2026-11-19 11:49:20,193 INFO dexmart_hmi: mit group disable node=1
+2026-11-19 11:49:20,194 INFO dexmart_hmi: mit group disable node=6
+2026-11-19 11:49:27,368 INFO dexmart_hmi: confirm what='Enable' node=1 model='PJI106' source='device_name' answer=True
+2026-11-19 11:49:27,368 INFO dexmart_hmi: confirm what='Enable' node=6 model='PJI106' source='device_name' answer=True
+2026-11-19 11:49:27,369 INFO dexmart_hmi: mit group confirm node=1 kp=0.0 kd=0.0 tau=0.0
+2026-11-19 11:49:27,369 INFO dexmart_hmi: mit group confirm node=6 kp=0.0 kd=0.0 tau=0.0
+2026-11-19 11:49:27,380 INFO dexmart_hmi: mit group enable node=1
+2026-11-19 11:49:27,382 INFO dexmart_hmi: mit group enable node=6
+2026-11-19 11:50:02,628 INFO dexmart_hmi: mit group disable node=1
+2026-11-19 11:50:02,628 INFO dexmart_hmi: mit group disable node=6
+2026-11-19 11:50:04,658 INFO dexmart_hmi: confirm what='Enable' node=1 model='PJI106' source='device_name' answer=True
+2026-11-19 11:50:04,658 INFO dexmart_hmi: confirm what='Enable' node=6 model='PJI106' source='device_name' answer=True
+2026-11-19 11:50:04,659 INFO dexmart_hmi: mit group confirm node=1 kp=5.0 kd=0.5 tau=0.0
+2026-11-19 11:50:04,659 INFO dexmart_hmi: mit group confirm node=6 kp=5.0 kd=0.5 tau=0.0
+2026-11-19 11:50:05,029 INFO dexmart_hmi: mit group enable node=1
+2026-11-19 11:50:05,031 INFO dexmart_hmi: mit group enable node=6
+2026-11-19 11:51:45,079 WARNING dexmart_hmi.multidrive_window: Multi-Drive refused: Node 1 由 MIT 控制中，請先停止。
+2026-11-19 11:52:13,196 INFO dexmart_hmi: refused while controlled what='Configure' holder='MIT'
+2026-11-19 11:52:28,270 INFO dexmart_hmi: mit group disable node=1
+2026-11-19 11:52:28,270 INFO dexmart_hmi: mit group disable node=6
+2026-11-19 11:53:01,238 INFO dexmart_hmi: mit disable node=1
+2026-11-19 11:53:05,597 INFO dexmart_hmi: mit disable node=1
+2026-11-19 11:53:06,746 INFO dexmart_hmi: mit disable node=1
+2026-11-19 11:53:07,464 INFO dexmart_hmi: mit disable node=1
+2026-11-19 11:53:54,622 INFO dexmart_hmi: emergency stop nodes=[1, 6] fd_errors=None
+2026-11-19 11:54:04,511 INFO dexmart_hmi: mit disable node=1
+2026-11-19 11:54:05,421 INFO dexmart_hmi: mit disable node=1
+2026-11-19 11:54:05,579 INFO dexmart_hmi: mit disable node=1
+2026-11-19 11:55:11,945 INFO dexmart_hmi: confirm what='Enable' node=1 model='PJI106' source='device_name' answer=True
+2026-11-19 11:55:11,945 INFO dexmart_hmi: confirm what='Enable' node=6 model='PJI106' source='device_name' answer=True
+2026-11-19 11:55:11,946 INFO dexmart_hmi: mit group confirm node=1 kp=0.0 kd=0.0 tau=0.0
+2026-11-19 11:55:11,946 INFO dexmart_hmi: mit group confirm node=6 kp=0.0 kd=0.0 tau=0.0
+2026-11-19 11:55:11,957 INFO dexmart_hmi: mit group enable node=1
+2026-11-19 11:55:11,959 INFO dexmart_hmi: mit group enable node=6
+2026-11-19 11:55:53,578 ERROR dexmart_hmi: mit group tripped reason='Node 1: 發生未預期的錯誤（node 1: no MIT feedback in the last 0.1s）'
+2026-11-19 11:55:53,578 INFO dexmart_hmi: mit group disable node=1
+2026-11-19 11:55:53,579 INFO dexmart_hmi: mit group disable node=6
+2026-11-19 11:55:56,861 INFO dexmart_hmi: link state='Time Out' error='SdoTimeoutError: node 1: no SDO reply in 1.0s' can_state='ERROR-PASSIVE'
+2026-11-19 11:56:06,881 INFO dexmart_hmi: link state='Fine' error='' can_state=''
+2026-11-19 11:56:07,563 INFO dexmart_hmi: emergency stop nodes=[1, 6] fd_errors=None
+2026-11-19 11:56:07,564 INFO dexmart_hmi: disconnect
+2026-11-19 11:56:07,845 INFO dexmart_hmi: action what='中斷連線' ok=True
+2026-11-19 11:56:08,795 INFO dexmart_hmi: node=1 online model='PJI106' source='device_name' device='01-OMS2C-N015RE' hw='02' fw='OMS2MD1V101b 2026082110' driver='OMS2MD1_V0101_Note_CH.mdi2' driver_error='' control=True
+2026-11-19 11:56:08,992 INFO dexmart_hmi: node=6 online model='PJI106' source='device_name' device='01-OMS2C-N015RE' hw='02' fw='OMS2MD1V100b 2026070210T11' driver='OMS2MD1_V0100_Note_CH.mdi2' driver_error='' control=True
+2026-11-19 11:56:08,992 INFO dexmart_hmi: connect backend='socketcan' channel='can0' online=[1, 6]
+2026-11-19 11:56:20,520 INFO dexmart_hmi: emergency stop nodes=[1, 6] fd_errors=None
+2026-11-19 11:56:24,155 INFO dexmart_hmi: confirm what='Enable' node=1 model='PJI106' source='device_name' answer=True
+2026-11-19 11:56:24,156 INFO dexmart_hmi: confirm what='Enable' node=6 model='PJI106' source='device_name' answer=True
+2026-11-19 11:56:24,156 INFO dexmart_hmi: mit group confirm node=1 kp=0.0 kd=0.0 tau=0.0
+2026-11-19 11:56:24,156 INFO dexmart_hmi: mit group confirm node=6 kp=0.0 kd=0.0 tau=0.0
+2026-11-19 11:56:24,696 INFO dexmart_hmi: mit group enable node=1
+2026-11-19 11:56:24,697 INFO dexmart_hmi: mit group enable node=6
+2026-11-19 11:56:27,875 INFO dexmart_hmi: mit group disable node=1
+2026-11-19 11:56:27,876 INFO dexmart_hmi: mit group disable node=6
+2026-11-19 11:56:30,860 INFO dexmart_hmi: mit disable node=1
+2026-11-19 11:56:37,140 INFO dexmart_hmi: mit disable node=1
+2026-11-19 11:56:54,024 INFO dexmart_hmi: emergency stop nodes=[1, 6] fd_errors=None
+2026-11-19 11:56:54,025 INFO dexmart_hmi: disconnect
+2026-11-19 11:56:54,562 INFO dexmart_hmi: action what='中斷連線' ok=True

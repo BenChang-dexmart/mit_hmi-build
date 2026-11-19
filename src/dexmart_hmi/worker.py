@@ -12,6 +12,7 @@ from dexmart.errors import (
     SdoProtocolError,
     SdoTimeoutError,
     SessionClosedError,
+    StaleStateError,
     TransportError,
 )
 
@@ -67,6 +68,11 @@ def _explain(exc: BaseException) -> tuple[str, str]:
             T(
                 "請檢查驅動器電源、RS-485 線（A／B）、序列埠、站號、鮑率與通訊協議（RTU／ASCII 與 8N1 等設定要與驅動器相同）。"
             ),
+        )
+    if isinstance(exc, StaleStateError) and "MIT feedback" in text:  # Motor.wait_state / fresh_state
+        return (  # a drive that runs another 01-11 mode does not answer Enter Motor Mode (bench 2026-11-19)
+            T("驅動器沒有回傳 MIT 回授"),
+            T("請檢查馬達電源與 CAN 線；01-11 改成 6 之後要重新上電，驅動器才會進入 MIT 模式。"),
         )
     return {
         TIME_OUT: (T("驅動器沒有回應"), T("請檢查馬達電源、CAN 線、Node 與傳輸速率。")),

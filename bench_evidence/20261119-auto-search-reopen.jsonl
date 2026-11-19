@@ -1,0 +1,6 @@
+{"cycle": 1, "backend": "socketcan", "line": "can0  (UP)　1M　Node 6", "ram_09_19": 6, "ok": true, "open_read_close_s": 0.012}
+{"cycle": 1, "backend": "uart", "line": "/dev/serial/by-id/usb-1a86_USB_Single_Serial_5ACB042037-if00  (/dev/ttyACM0  USB Single Serial)　RTU 115200 8N1　站號 255　Node 6", "ram_09_19": 6, "ok": true, "open_read_close_s": 0.112}
+{"cycle": 2, "backend": "socketcan", "line": "can0  (UP)　1M　Node 6", "ram_09_19": 6, "ok": true, "open_read_close_s": 0.009}
+{"cycle": 2, "backend": "uart", "line": "/dev/serial/by-id/usb-1a86_USB_Single_Serial_5ACB042037-if00  (/dev/ttyACM0  USB Single Serial)　RTU 115200 8N1　站號 255　Node 6", "ram_09_19": 6, "ok": true, "open_read_close_s": 0.113}
+{"cycle": 3, "backend": "socketcan", "line": "can0  (UP)　1M　Node 6", "ram_09_19": 6, "ok": true, "open_read_close_s": 0.01}
+{"cycle": 3, "backend": "uart", "line": "/dev/serial/by-id/usb-1a86_USB_Single_Serial_5ACB042037-if00  (/dev/ttyACM0  USB Single Serial)　RTU 115200 8N1　站號 255　Node 6", "ram_09_19": 6, "ok": true, "open_read_close_s": 0.112}

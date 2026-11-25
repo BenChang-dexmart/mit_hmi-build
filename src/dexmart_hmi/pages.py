@@ -42,7 +42,7 @@ from .param_search import param_matches
 from .worker import JobCancelled, MitStreamer, brief, describe
 
 _PID = re.compile(r"\d\d-\d\d")
-_PID_TOKEN = re.compile(r"(?<![\d-])\d\d-\d\d(?![\d-])")
+_PID_TOKEN = re.compile(r"(?<![0-9A-Za-z-])\d\d-\d\d(?![0-9A-Za-z-])")
 
 
 def _stripe(tree):

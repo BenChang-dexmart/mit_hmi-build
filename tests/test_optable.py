@@ -268,7 +268,7 @@ def test_files_whose_rows_end_in_one_comma_keep_the_hint(key):
 def test_the_rule_never_raises_on_any_bundled_file():
     """Every bundled .ddi2, every ReadOpTable row, register values from nothing to out of range."""
     rnd = random.Random(1)
-    checked = answers = 0
+    checked = answers = parameters = 0
     for key, found in scan_files().files.items():
         if found.ddi2 is None:
             continue
@@ -288,4 +288,40 @@ def test_the_rule_never_raises_on_any_bundled_file():
                 assert got is None or got in known
                 checked += 1
                 answers += got is not None
+                parameters += got is not None and driverlist._PARAM_ID.search(got) is not None
     assert checked > 5000 and answers > 500  # the rule answers on the real files, not only refuses
+    assert parameters > 200
+
+
+def test_a_quoted_section_name_and_a_short_code_line_are_read_as_a_reader_would():
+    text = _oms2_text()
+    values = {"Diag07": 0, "Diag08": 1, "Diag09": 2}
+    assert (
+        _resolve_in(text.replace("DataType,Diagnosis", 'DataType,"Diagnosis"', 1), **values) == "參數 03-03"
+    )
+    assert _resolve_in(text.replace("Code,85" + "," * 18, "Code,85,", 1), **values) is None
+
+
+def test_a_long_number_is_fine_and_an_id_must_be_whole(oms2):
+    row = next(d for d in oms2.diagnosis if d.key == "Diag10")
+    raws = _raws(oms2, Diag07=0, Diag08=1, Diag09=2)
+    padded = replace(row, arguments=("0000000000", "1", "2", "Speed"))
+    assert resolve_op_source(padded, raws, oms2.optables) == "參數 03-03"
+    assert driverlist._PARAM_ID.findall("Parameter 03-05A Input 03-05-1 參數 103-05 參數 03-06") == ["03-06"]
+
+
+def test_the_page_does_not_open_a_letter_glued_id():
+    from types import SimpleNamespace
+
+    from dexmart_hmi.pages import DiagnosisPage
+
+    page = SimpleNamespace(motor=SimpleNamespace(catalog={"03-05": object()}))
+    for text in ("參數 03-05A", "Input CH03-05A"):
+        assert DiagnosisPage._param_id(page, SimpleNamespace(shown_source=text, resolved=text)) is None
+
+
+def test_a_translation_keeps_the_table_a_row_names(oms2):
+    row = next(d for d in oms2.diagnosis if d.key == "Diag10")
+    other = replace(row, source="Table01", name="translated")
+    got = driverlist._texts_from([row], [other])[0]
+    assert got.source == "Table03" and got.name == "translated"

@@ -22,7 +22,7 @@ KEYS = ("Speed", "Duty", "ACC", "DEC", "Torque")
 _NOT_AVAILABLE = "NA"
 _UNKNOWN = "?"  # A_HMI's own 'no such cell'
 _CONTROL_MODE_SPEED, _CONTROL_MODE_DUTY = 0, 1
-_MAX_DEPTH = 32  # a file's tables name each other: a loop must end here, not in a RecursionError
+_MAX_DEPTH = 300  # each nested table uses an argument; a longer row would reach Python's recursion limit
 
 
 class _Unresolved(Exception):
@@ -39,7 +39,7 @@ def _kind(text: str) -> str:
 
 
 def _integer(text: str) -> int:
-    if not re.fullmatch(r"[+-]?\d{1,9}", text):
+    if not re.fullmatch(r"[+-]?\d{1,40}", text):
         raise _Unresolved(f"not a number: {text!r}")
     return int(text)
 

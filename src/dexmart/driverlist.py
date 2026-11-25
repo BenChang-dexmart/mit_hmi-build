@@ -16,7 +16,7 @@ from .errors import ConfigError
 _MAPPED_HIGH = frozenset([0x00, *range(0x01, 0x0A), 0x33, *range(0x3D, 0x4B)])
 _FIRMWARE = re.compile(r"(OM[A-Z]\d)(MD\d)V0*(\d+)")
 _PARAM_ROW = re.compile(r"(\d\d-\d\d):")
-_PARAM_ID = re.compile(r"\d\d-\d\d")
+_PARAM_ID = re.compile(r"(?<![0-9A-Za-z-])\d\d-\d\d(?![0-9A-Za-z-])")
 _BAD_FILE = (OSError, ValueError, IndexError, KeyError, csv.Error)  # what a broken .mdi2 or .ddi2 raises
 # File languages by the stem's _CH / _CHS / _EN token. Numbers (Default/Max/Min, registers, signedness) always
 # come from the CH file: some EN files carry other ranges (E02VDU1 V0405, I04VDU1 V0503, J06VDU1 V0204), and the
@@ -279,7 +279,9 @@ def _ahmi_fields(line: str) -> list[str]:
 def _diagnosis_lines(text: str) -> list[str]:
     """The lines of the Diagnosis section after its header line, up to DataEnd (A_HMI reads it line by line)."""
     lines = re.split(r"\r\n|\n|\r", text)
-    start = next((i for i, line in enumerate(lines) if line.startswith("DataType,Diagnosis")), None)
+    start = next(
+        (i for i, line in enumerate(lines) if _ahmi_fields(line)[:2] == ["DataType", "Diagnosis"]), None
+    )
     if start is None:
         return []
     out = []
@@ -345,7 +347,7 @@ def _parse_diagnosis(lines: list[str]) -> tuple[list[DiagItem], OpTables]:
 
 def parse_ddi2(text: str) -> dict:
     rows = list(csv.reader(io.StringIO(text)))
-    code = next((r[1] for r in rows[:8] if len(r) > 1 and r[0] == "Code"), "")
+    code = next((f[1] for f in map(_ahmi_fields, text.splitlines()[:8]) if len(f) > 1 and f[0] == "Code"), "")
     out = {
         "dynamic": {},
         "monitor_user": [],
@@ -488,7 +490,8 @@ def _texts_from(base: list, other: list) -> list:
         if o is None:
             out.append(item)
         elif isinstance(item, DiagItem):  # its source column is text too ("參數 01-11" / "Parameter 01-11")
-            out.append(replace(item, name=o.name, description=o.description, source=o.source))
+            source = item.source if item.function == "ReadOpTable" else o.source
+            out.append(replace(item, name=o.name, description=o.description, source=source))
         else:
             out.append(replace(item, name=o.name, description=o.description))
     return out

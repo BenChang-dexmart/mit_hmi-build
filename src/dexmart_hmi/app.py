@@ -17,6 +17,7 @@ from dexmart import Controller, __version__
 from dexmart.models import get_model
 
 from . import detect, log, search, theme
+from .daterange import MonthCalendar, RangePick, logged_days
 from .i18n import LANGS, T, lang, set_lang
 from .worker import (
     CANCELLED,
@@ -232,7 +233,7 @@ def uart_slave(s: dict) -> int:
     return int(s["slave"]) if s.get("rs485", True) else RS232_SLAVE
 
 
-BACKEND_LABELS = {"socketcan": "gs_usb（SocketCAN）", "uart": "UART（RS-485）"}  # gs_usb on Linux: can0
+BACKEND_LABELS = {"socketcan": "gs_usb（SocketCAN）", "uart": "UART"}  # gs_usb on Linux: can0
 
 
 def backend_label(backend: str) -> str:
@@ -378,7 +379,7 @@ class ConnectDialog(tk.Toplevel):
             (comm, T("通訊協議"), ttk.Label(comm, text="CANopen + MIT"), False),
             (comm, T("通訊協議"), self._protocol_box(comm), True),
             (comm, "Node IDs", ttk.Entry(comm, textvariable=self.vars["nodes"], width=16), False),
-            (comm, "RS485", ttk.Checkbutton(comm, variable=self.rs485, command=self._rs485_changed), True),
+            (comm, "RS-232 / RS-485", self._rs_radio_frame(comm), True),
             (comm, T("站號 (Slave ID)"), ttk.Entry(comm, textvariable=self.vars["slave"], width=16), True),
         ]
         counts: dict = {}
@@ -451,6 +452,17 @@ class ConnectDialog(tk.Toplevel):
             self.vars["bytesize"].set("8")
             self.vars["parity"].set("N")
             self.vars["stopbits"].set("1")
+
+    def _rs_radio_frame(self, parent) -> ttk.Frame:
+        """Two side-by-side radio buttons for RS-232 / RS-485, sharing self.rs485."""
+        frame = ttk.Frame(parent)
+        ttk.Radiobutton(
+            frame, text="RS-232", variable=self.rs485, value=False, command=self._rs485_changed
+        ).pack(side="left")
+        ttk.Radiobutton(
+            frame, text="RS-485", variable=self.rs485, value=True, command=self._rs485_changed
+        ).pack(side="left", padx=(8, 0))
+        return frame
 
     def _rs485_changed(self):
         """A_HMI: without RS485 the id is fixed at 17 and the SlaveID box does not count."""
@@ -710,6 +722,7 @@ class LogWindow(tk.Toplevel):
         ttk.Button(buttons, text=T("關閉"), command=self.destroy).pack(side="right")
         ttk.Button(buttons, text=T("開啟資料夾"), command=self.open_folder).pack(side="right", padx=6)
         ttk.Button(buttons, text=T("重新整理"), command=self.refresh).pack(side="right")
+        ttk.Button(buttons, text=T("匯出日誌…"), command=self._open_export).pack(side="right", padx=6)
         self.name = ttk.Label(buttons, style="Muted.TLabel")
         self.name.pack(side="left")
         ys, xs = ttk.Scrollbar(outer, orient="vertical"), ttk.Scrollbar(outer, orient="horizontal")
@@ -741,11 +754,179 @@ class LogWindow(tk.Toplevel):
         self.text.configure(state="disabled")
         self.text.see("end")
 
+    def _open_export(self) -> None:
+        """Guard: refuse while MIT streams (a modal dialog would hide the stop button)."""
+        app = self.master
+        if hasattr(app, "mit_active") and app.mit_active():
+            app.warn(T("匯出日誌…"), T("MIT 控制執行中，請先停止。"))
+            return
+        LogExportDialog(self, self.directory)
+
     def open_folder(self):
         import webbrowser
 
         self.directory.mkdir(parents=True, exist_ok=True)
         webbrowser.open(self.directory.as_uri())
+
+
+class LogExportDialog(tk.Toplevel):
+    """匯出日誌…: export lines from the current session or from a day range clicked on a month calendar."""
+
+    def __init__(self, master, directory: Path):
+        from datetime import date, timedelta
+
+        super().__init__(master)
+        self.directory = directory
+        self.title(T("匯出日誌…"))
+        self.resizable(False, False)
+        outer = ttk.Frame(self, padding=12)
+        outer.pack(fill="both", expand=True)
+
+        self.mode = tk.StringVar(value="session")
+        session_ok = log.session_start is not None and log.path is not None
+
+        rb_session = ttk.Radiobutton(
+            outer, text=T("本次連線"), variable=self.mode, value="session", command=self._mode_changed
+        )
+        rb_session.grid(row=0, column=0, sticky="w", pady=3)
+        if not session_ok:
+            rb_session.state(["disabled"])
+            self.mode.set("range")
+
+        rb_range = ttk.Radiobutton(
+            outer, text=T("日期範圍"), variable=self.mode, value="range", command=self._mode_changed
+        )
+        rb_range.grid(row=1, column=0, sticky="w", pady=3)
+
+        btn_frame = ttk.Frame(outer)
+        for label, days in [(T("近 3 天"), 3), (T("近 7 天"), 7), (T("近 30 天"), 30)]:
+            ttk.Button(btn_frame, text=label, command=lambda d=days: self._fill_preset(d)).pack(
+                side="left", padx=(0, 4)
+            )
+        btn_frame.grid(row=2, column=0, sticky="w", pady=(4, 2))
+
+        today = date.today()
+        self.pick = RangePick(today - timedelta(days=6), today)
+        self.range_text = ttk.Label(outer)
+        self.calendar = MonthCalendar(outer, self.pick, logged_days(directory), self._range_changed)
+        self.calendar.grid(row=3, column=0, pady=(6, 2))
+        self.range_text.grid(row=4, column=0, pady=2)
+        self._range_changed()
+
+        self._range_widgets = [btn_frame, self.calendar, self.range_text]
+
+        bar = ttk.Frame(outer)
+        bar.grid(row=5, column=0, sticky="e", pady=(12, 0))
+        ttk.Button(bar, text=T("取消"), command=self.destroy).pack(side="right")
+        ttk.Button(bar, text=T("匯出"), style="Accent.TButton", command=self._export).pack(
+            side="right", padx=6
+        )
+
+        self._mode_changed()
+        theme.center(self, master)
+        theme.modal(self, master)
+
+    def _range_changed(self) -> None:
+        self.range_text.configure(text=self.pick.text())
+
+    def _fill_preset(self, days: int) -> None:
+        from datetime import date, timedelta
+
+        today = date.today()
+        self.pick.set(today - timedelta(days=days - 1), today)
+        self.calendar.show_month(today)
+        self._range_changed()
+
+    def _mode_changed(self) -> None:
+        in_range = self.mode.get() == "range"
+        for w in self._range_widgets:
+            w.grid() if in_range else w.grid_remove()
+
+    def _export(self) -> None:
+        from tkinter import filedialog
+
+        dest = filedialog.asksaveasfilename(
+            parent=self,
+            defaultextension=".log",
+            filetypes=[("log", "*.log")],
+            initialfile=time.strftime("dexmart-hmi-log-%Y%m%d.log"),
+        )
+        if not dest:
+            return
+
+        import re
+
+        dest_path = Path(dest).resolve()
+        if dest_path.parent == self.directory.resolve() and re.match(r"hmi-\d{8}\.log$", dest_path.name):
+            messagebox.showerror(T("匯出日誌…"), T("不能覆寫來源日誌檔案"), parent=self)
+            return
+
+        try:
+            lines = self._collect_lines()
+        except (OSError, ValueError) as exc:
+            messagebox.showerror(T("匯出日誌…"), str(exc), parent=self)
+            return
+
+        if not lines:
+            messagebox.showinfo(T("匯出日誌…"), T("沒有連線記錄可匯出"), parent=self)
+            return
+
+        try:
+            Path(dest).write_text("\n".join(lines) + "\n", encoding="utf-8")
+        except OSError as exc:
+            messagebox.showerror(T("匯出日誌…"), str(exc), parent=self)
+            return
+
+        messagebox.showinfo(T("匯出日誌…"), T("已存到 {p}", p=dest), parent=self)
+        self.destroy()
+
+    def _collect_lines(self) -> list[str]:
+        if self.mode.get() == "session":
+            return self._session_lines()
+
+        return self._range_lines(self.pick.start, self.pick.end)
+
+    def _session_lines(self) -> list[str]:
+        from datetime import datetime
+
+        if log.session_start is None or log.path is None:
+            return []
+        cutoff = datetime.fromtimestamp(log.session_start)
+        try:
+            raw = log.path.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError as exc:
+            raise OSError(str(exc)) from exc
+
+        result: list[str] = []
+        include = False
+        for line in raw:
+            ts_str = line[:23]
+            try:
+                ts = datetime.strptime(ts_str, "%Y-%m-%d %H:%M:%S,%f")
+                include = ts >= cutoff
+            except ValueError:
+                pass  # continuation line: keep the current include state
+            if include:
+                result.append(line)
+        return result
+
+    def _range_lines(self, from_date, to_date) -> list[str]:
+        import re
+
+        from_name = from_date.strftime("hmi-%Y%m%d.log")
+        to_name = to_date.strftime("hmi-%Y%m%d.log")
+        files = sorted(
+            f
+            for f in self.directory.iterdir()
+            if re.match(r"hmi-\d{8}\.log$", f.name) and from_name <= f.name <= to_name
+        )
+        result: list[str] = []
+        for f in files:
+            try:
+                result.extend(f.read_text(encoding="utf-8", errors="replace").splitlines())
+            except OSError as exc:
+                raise OSError(str(exc)) from exc
+        return result
 
 
 class AdvancedDialog(tk.Toplevel):
@@ -1604,6 +1785,9 @@ class App(tk.Tk):
                     log.info("connect", error=f"{type(result).__name__}: {result}")
                     messagebox.showerror(T("連線"), describe(result))
                 return
+            log.session_start = (
+                int(time.time() * 1000) / 1000.0
+            )  # truncate to ms so connect record is included
             log.info("connect", backend=s["backend"], channel=s["channel"], online=list(result[1]))
             self.controller, online, current, self.model_source = result
             self.online = set(online)
@@ -1703,6 +1887,7 @@ class App(tk.Tk):
             return
         self.emergency_stop()
         log.info("disconnect")  # after the FD
+        log.session_start = None
         self._close_axis_windows()
         for page in self._listeners:
             page.on_disconnected()

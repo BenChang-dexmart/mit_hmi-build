@@ -21,6 +21,7 @@ _FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
 log = logging.getLogger("dexmart_hmi")
 _handler: logging.FileHandler | None = None
 path: Path | None = None  # the current log file, None when logging to a file failed
+session_start: float | None = None  # time.time() set at successful connect, None before
 
 
 def log_dir() -> Path:

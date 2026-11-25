@@ -1777,7 +1777,7 @@ def test_connect_dialog_shows_labels_and_keeps_backend_names(app, monkeypatch):
         boxes = [w for w in _all_widgets(dialog) if w.winfo_class() == "TCombobox" and w.cget("width") == 18]
         box = boxes[0]
         assert box.get() == "gs_usb（SocketCAN）"
-        assert list(box.cget("values")) == ["gs_usb（SocketCAN）", "UART（RS-485）"]
+        assert list(box.cget("values")) == ["gs_usb（SocketCAN）", "UART"]
         box.current(1)
         box.event_generate("<<ComboboxSelected>>")
         assert dialog.vars["backend"].get() == "uart"
@@ -4446,6 +4446,96 @@ def test_log_window_shows_the_newest_log(app, tmp_path, monkeypatch):
     empty = LogWindow(app, tmp_path / "none")
     assert empty.text.get("1.0", "end").strip() == "沒有日誌"
     empty.destroy()
+
+
+def test_range_pick_clicks():
+    from datetime import date
+
+    from dexmart_hmi.daterange import RangePick
+
+    d = lambda n: date(2026, 11, n)  # noqa: E731
+    pick = RangePick(d(1), d(7))
+    assert (pick.start, pick.end) == (d(1), d(7)) and pick.contains(d(4)) and not pick.contains(d(8))
+    pick.click(d(20))
+    assert (pick.start, pick.end) == (d(20), d(20))
+    pick.click(d(25))
+    assert (pick.start, pick.end) == (d(20), d(25)) and pick.text() == "2026-11-20 – 2026-11-25"
+    pick.click(d(12))
+    assert (pick.start, pick.end) == (d(12), d(12))
+    pick.click(d(3))
+    assert (pick.start, pick.end) == (d(3), d(12))
+    pick.click(d(30))
+    assert (pick.start, pick.end) == (d(30), d(30))
+    pick.set(d(9), d(2))
+    pick.click(d(15))
+    assert (pick.start, pick.end) == (d(15), d(15))
+
+
+def test_logged_days_reads_only_log_names(tmp_path):
+    from datetime import date
+
+    from dexmart_hmi.daterange import logged_days
+
+    for name in ("hmi-20261115.log", "hmi-20261302.log", "hmi-x.log", "other-20261116.log"):
+        (tmp_path / name).write_text("x\n", encoding="utf-8")
+    assert logged_days(tmp_path) == {date(2026, 11, 15)}
+    assert logged_days(tmp_path / "none") == set()
+
+
+def test_log_export_dialog_exports_the_days_clicked_on_the_calendar(app, tmp_path, monkeypatch):
+    from datetime import date, timedelta
+    from tkinter import filedialog, messagebox
+
+    from dexmart_hmi.app import LogExportDialog
+
+    today = date.today()
+    first = today.replace(day=1)
+    days = [first + timedelta(days=n) for n in range(3)]
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    for day in days:
+        (logs / day.strftime("hmi-%Y%m%d.log")).write_text(f"{day.isoformat()} a\n", encoding="utf-8")
+    dest = tmp_path / "out.log"
+    monkeypatch.setattr(filedialog, "asksaveasfilename", lambda **kw: str(dest))
+    shown = []
+    monkeypatch.setattr(messagebox, "showinfo", lambda *a, **kw: shown.append(a))
+    monkeypatch.setattr(messagebox, "showerror", lambda *a, **kw: shown.append(a))
+    monkeypatch.setattr("dexmart_hmi.app.log.session_start", None)
+    dlg = LogExportDialog(app, logs)
+    assert dlg.mode.get() == "range"
+    dlg.calendar.show_month(first)
+    dlg.calendar.buttons[days[1]].invoke()
+    dlg.calendar.buttons[days[2]].invoke()
+    assert dlg.range_text.cget("text") == f"{days[1].isoformat()} – {days[2].isoformat()}"
+    dlg._export()
+    assert dest.read_text(encoding="utf-8").splitlines() == [
+        f"{days[1].isoformat()} a",
+        f"{days[2].isoformat()} a",
+    ]
+    assert len(shown) == 1 and not dlg.winfo_exists()
+
+
+def test_log_export_dialog_presets_and_month_buttons(app, tmp_path, monkeypatch):
+    from datetime import date, timedelta
+
+    from dexmart_hmi.app import LogExportDialog
+
+    monkeypatch.setattr("dexmart_hmi.app.log.session_start", None)
+    dlg = LogExportDialog(app, tmp_path)
+    today = date.today()
+    assert (dlg.pick.start, dlg.pick.end) == (today - timedelta(days=6), today)
+    month = today.replace(day=1)
+    assert today in dlg.calendar.buttons
+    dlg.calendar._shift(-1)
+    assert dlg.calendar.month == (month - timedelta(days=1)).replace(day=1)
+    assert month not in dlg.calendar.buttons
+    dlg.calendar._shift(1)
+    dlg.calendar._shift(1)
+    assert dlg.calendar.month.month == (month + timedelta(days=31)).month
+    dlg._fill_preset(30)
+    assert dlg.pick.start == today - timedelta(days=29) and dlg.calendar.month == month
+    assert today in dlg.calendar.buttons
+    dlg.destroy()
 
 
 def test_access_level_keeps_the_parameter_texts_in_english(app):

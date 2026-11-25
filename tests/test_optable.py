@@ -1,0 +1,204 @@
+"""The Source cell of ReadOpTable rows (A_HMI tmDiagOPTableLookUpCode85) on the bundled DRIVERLIST files.
+
+The expected texts are derived by hand from the A_HMI code and the file rows named in each case, not from the
+function under test. In OMS2MD1 V0101 / OMS1MD1 V0102 (CH) the rows are Diag10 (Speed), Diag11 (Duty),
+Diag12 (ACC), Diag13 (DEC) and Diag14 (Torque), all `Table03,ReadOpTable,Diag07,Diag08,Diag09,<key>`: Diag07 is
+the control mode, Diag08 the setting method and Diag09 the digital number. Table03 (SpeedSrc) names the table
+by [mode][method]; that table's row [digital number] is searched left to right for the first cell that
+contains the key; its column title is the answer, and for the column 'Digit' it is the key's Digital* list
+entry at the digital number (DigitalSpeed lists '參數 03-01' first, A_HMI reads item n + 1 of the line).
+"""
+
+import random
+from dataclasses import replace
+
+import pytest
+
+from dexmart import driverlist
+from dexmart.driverlist import _ahmi_fields, load_driver_file, scan_files
+from dexmart.optable import resolve_op_source
+
+
+def _raws(f, **values):
+    raws = [0] * len(f.diagnosis)
+    for key, value in values.items():
+        raws[[d.key for d in f.diagnosis].index(key)] = value
+    return raws
+
+
+def _resolve(f, key, mode, method, number):
+    row = next(d for d in f.diagnosis if d.key == key)
+    assert row.source == "Table03" and row.function == "ReadOpTable"
+    return resolve_op_source(row, _raws(f, Diag07=mode, Diag08=method, Diag09=number), f.optables)
+
+
+@pytest.fixture(scope="module")
+def oms2():
+    return load_driver_file("OMS2", "MD1", 101)
+
+
+@pytest.fixture(scope="module")
+def oms1():
+    return load_driver_file("OMS1", "MD1", 102)
+
+
+@pytest.mark.parametrize(
+    "key, mode, method, number, expected",
+    [
+        # Table03[0][1] = Table06 (SpeedMode1): row 2 holds '-' in every column but Digit, which lists Speed;
+        # DigitalSpeed[2] = '參數 03-03'
+        ("Diag10", 0, 1, 2, "參數 03-03"),
+        # Table03[1][1] = Table06; Duty is in Digit; mode 1 is Duty so it stays; DigitalDuty[5] = '參數 03-22'
+        ("Diag11", 1, 1, 5, "參數 03-22"),
+        # Table03[0][0] = Table05: column 'Analog X' holds 'Speed ( Duty )', which contains Speed
+        ("Diag10", 0, 0, 3, "Analog X"),
+        # Table03[0][2] = Table07: column 'XH' holds 'Speed ( Duty )'
+        ("Diag10", 0, 2, 0, "XH"),
+        # the Speed answer is NA unless the control mode is 0, the Duty answer unless it is 1
+        ("Diag10", 1, 1, 2, "NA"),
+        ("Diag11", 0, 1, 5, "NA"),
+        # Table03[2][0] = Table04 (MultiDrive): ACC is only in Digit; DigitalACC[0] = '參數 04-01'
+        ("Diag12", 2, 0, 0, "參數 04-01"),
+        # same table: DigitalDEC[7] = '參數 04-28'
+        ("Diag13", 2, 0, 7, "參數 04-28"),
+        # Table03[0][5] = Table05: Torque is only in Digit; DigitalTorque[4] = '參數 03-25'
+        ("Diag14", 0, 5, 4, "參數 03-25"),
+        # Table03[6][*] = Table11 (MITMode): column MIT_Mode holds 'Speed, Duty, ACC, DEC', before Digit
+        ("Diag12", 6, 3, 1, "MIT_Mode"),
+        ("Diag10", 6, 3, 1, "NA"),
+        # ... but Torque is not in it: Digit, DigitalTorque[7] = '參數 03-28'
+        ("Diag14", 6, 3, 7, "參數 03-28"),
+    ],
+)
+def test_oms2_table03_rows_resolve_as_a_hmi_does(oms2, key, mode, method, number, expected):
+    assert _resolve(oms2, key, mode, method, number) == expected
+
+
+def test_oms1_cia402_modes_name_the_cia402_column(oms1):
+    # Table03[4][*] = Table10 (OMS1 file): column 'Cia402' holds 'Speed, Duty, ACC, DEC, Torque' before Digit
+    assert _resolve(oms1, "Diag12", 4, 0, 3) == "Cia402"
+    assert _resolve(oms1, "Diag10", 4, 0, 3) == "NA"  # mode 4 is not Speed
+    assert _resolve(oms1, "Diag13", 0, 1, 6) == "參數 04-27"  # Table06: DigitalDEC[6]
+
+
+def test_add_argument_offsets_the_digital_list_but_not_the_table_row():
+    """I04VDU1 V0102 M2 rows read `Diag18,Diag19,Add4Diag20,<key>`: Diag18 mode, Diag19 method, Diag20 the
+    digital number n. A_HMI picks the table row n and the Digital* entry 4 + n (M2 uses the second half of the
+    lists: DigitalSpeed[6] = '參數 03-19', DigitalACC[7] = '參數 04-20'). Table03[0][1] = Table06."""
+    f = load_driver_file("I04", "VDU1", 102)
+    by_key = {d.key: d for d in f.diagnosis}
+    raws = _raws(f, Diag18=0, Diag19=1, Diag20=2)
+    assert resolve_op_source(by_key["Diag21"], raws, f.optables) == "參數 03-19"
+    raws = _raws(f, Diag18=0, Diag19=1, Diag20=3)
+    assert resolve_op_source(by_key["Diag23"], raws, f.optables) == "參數 04-20"
+    raws = _raws(f, Diag18=0, Diag19=1, Diag20=4)  # 4 + 4 is past the 8 entries
+    assert resolve_op_source(by_key["Diag21"], raws, f.optables) is None
+
+
+@pytest.mark.parametrize(
+    "mode, method, number, why",
+    [
+        (0, 7, 0, "the method column does not exist (Table03 has columns 0..6): A_HMI answers '?'"),
+        (7, 0, 0, "the mode row does not exist"),
+        (0, 1, 8, "the digital number row does not exist in Table06"),
+        (None, 1, 2, "the register has no value"),
+        (0, None, 2, "the register has no value"),
+        (0, 1, None, "the register has no value"),
+    ],
+)
+def test_undefined_answers_stay_none(oms2, mode, method, number, why):
+    row = next(d for d in oms2.diagnosis if d.key == "Diag10")
+    raws = _raws(oms2, Diag07=mode, Diag08=method, Diag09=number)
+    assert resolve_op_source(row, raws, oms2.optables) is None, why
+
+
+def test_only_read_op_table_rows_of_a_code_a_hmi_parses_resolve(oms2):
+    plain = next(d for d in oms2.diagnosis if d.key == "Diag03")
+    raws = _raws(oms2, Diag07=0, Diag08=1, Diag09=2)
+    assert resolve_op_source(plain, raws, oms2.optables) is None
+    row = next(d for d in oms2.diagnosis if d.key == "Diag10")
+    assert resolve_op_source(row, raws, oms2.optables) == "參數 03-03"
+    for code in ("83", "84", "86", ""):  # A_HMI reads the Diagnosis section only of Code 85 and 91
+        assert resolve_op_source(row, raws, replace(oms2.optables, code=code)) is None
+    assert resolve_op_source(row, raws, replace(oms2.optables, code="91")) == "參數 03-03"
+
+
+def test_a_missing_digital_list_or_table_is_none_not_an_error(oms2):
+    row = next(d for d in oms2.diagnosis if d.key == "Diag10")
+    raws = _raws(oms2, Diag07=0, Diag08=1, Diag09=2)
+    assert resolve_op_source(row, raws, replace(oms2.optables, digital={})) is None
+    assert resolve_op_source(row, raws, replace(oms2.optables, tables=oms2.optables.tables[:5])) is None
+    assert resolve_op_source(row, [], oms2.optables) is None
+
+
+def test_english_files_name_the_same_parameters(oms2):
+    driverlist.set_language("EN")
+    english = load_driver_file("OMS2", "MD1", 101)
+    row = next(d for d in english.diagnosis if d.key == "Diag10")
+    assert resolve_op_source(row, _raws(english, Diag07=0, Diag08=1, Diag09=2), english.optables) == (
+        "Parameter 03-03"
+    )
+    assert english.optables.tables == oms2.optables.tables  # the tables decide the cell: from the CH file
+
+
+def test_ddi2_tables_and_digital_lists_are_kept(oms2):
+    o = oms2.optables
+    assert o.code == "85"
+    assert [t.name for t in o.tables][:4] == ["OPTypeM0", "OPTypeM1", "SpeedSrc", "MultiDrive"]
+    speed_src = o.tables[2]
+    assert speed_src.columns == tuple("0123456") and speed_src.rows == tuple("0123456")
+    assert speed_src.cells[0] == ("Table05", "Table06", "Table07", "Table07", "Table08", "Table05", "Table07")
+    assert o.tables[3].columns == ("Analog X", "XH", "Multi-Drive CMD", "Cia402", "Digit")
+    assert o.digital["Speed"][:2] == ("參數 03-01", "參數 03-02") and len(o.digital["Speed"]) == 8
+    row = next(d for d in oms2.diagnosis if d.key == "Diag10")
+    assert (row.function, row.arguments) == ("ReadOpTable", ("Diag07", "Diag08", "Diag09", "Speed"))
+
+
+@pytest.mark.parametrize(
+    "fields, expected",
+    [
+        (["a", "b", ""], ["a", "b,"]),  # a lone final comma stays in the text
+        (["a", "b", "", ""], ["a", "b", ""]),  # one empty field after the last comma is dropped
+        (["a", "", "", ""], ["a", "", ""]),
+        (["a", "b"], ["a", "b"]),
+        ([""], []),
+    ],
+)
+def test_ahmi_csv_reader_quirk(fields, expected):
+    assert _ahmi_fields(fields) == expected
+
+
+@pytest.mark.parametrize(
+    "key", [("F02", "MDB", 203), ("F02", "MDB", 300), ("F02", "MDB", 400), ("C05", "IDA1", 300)]
+)
+def test_files_whose_rows_end_in_one_comma_keep_the_hint(key):
+    """In these files every ReadOpTable row ends `...,Speed,`: A_HMI reads the key as 'Speed,' and shows
+    'Digit' or 'NA'. The file stays unresolved (the hint) instead of showing what was probably not meant."""
+    f = load_driver_file(*key)
+    rows = [d for d in f.diagnosis if d.function == "ReadOpTable"]
+    assert rows and all(d.arguments[-1].endswith(",") for d in rows)
+    rnd = random.Random(2)
+    for d in rows:
+        for _ in range(20):
+            raws = [rnd.randint(0, 7) for _ in f.diagnosis]
+            assert resolve_op_source(d, raws, f.optables) is None
+
+
+def test_the_rule_never_raises_on_any_bundled_file():
+    """Every bundled .ddi2, every ReadOpTable row, register values from nothing to out of range."""
+    rnd = random.Random(1)
+    checked = answers = 0
+    for key, found in scan_files().files.items():
+        if found.ddi2 is None:
+            continue
+        f = load_driver_file(*key)
+        for d in f.diagnosis:
+            if d.function != "ReadOpTable":
+                continue
+            for _ in range(20):
+                raws = [rnd.choice([0, 1, 2, 3, 4, 5, 6, 7, 8, 99, 65535, None]) for _ in f.diagnosis]
+                got = resolve_op_source(d, raws, f.optables)
+                assert got is None or isinstance(got, str) and got != ""
+                checked += 1
+                answers += got is not None
+    assert checked > 5000 and answers > 500  # the rule answers on the real files, not only refuses

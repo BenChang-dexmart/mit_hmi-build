@@ -16,6 +16,7 @@ from .errors import ConfigError
 _MAPPED_HIGH = frozenset([0x00, *range(0x01, 0x0A), 0x33, *range(0x3D, 0x4B)])
 _FIRMWARE = re.compile(r"(OM[A-Z]\d)(MD\d)V0*(\d+)")
 _PARAM_ROW = re.compile(r"(\d\d-\d\d):")
+_PARAM_ID = re.compile(r"\d\d-\d\d")
 _BAD_FILE = (OSError, ValueError, IndexError, KeyError, csv.Error)  # what a broken .mdi2 or .ddi2 raises
 # File languages by the stem's _CH / _CHS / _EN token. Numbers (Default/Max/Min, registers, signedness) always
 # come from the CH file: some EN files carry other ranges (E02VDU1 V0405, I04VDU1 V0503, J06VDU1 V0204), and the
@@ -104,10 +105,32 @@ class DiagItem:
     modbus: int
     description: str
     source: str
+    function: str = ""  # "Special Function" column; ReadOpTable rows are resolved by optable.py
+    arguments: tuple[str, ...] = ()  # the argument columns up to the first empty cell
 
     @property
     def signed(self) -> bool:
         return self.data_type == "Signed"
+
+
+@dataclass(frozen=True)
+class DiagTable:
+    """One 'TableNN' block of a .ddi2 Diagnosis section, as A_HMI's Struct_Diagnosis_Table holds it."""
+
+    name: str
+    rows: tuple[str, ...]  # first cell of every data row read (A_HMI D1)
+    columns: tuple[str, ...]  # header cells after the first, up to the first empty one (D2)
+    cells: tuple[tuple[str, ...], ...]  # len(columns) cells for each row kept (Dimension_1)
+
+
+@dataclass(frozen=True)
+class OpTables:
+    """What the rule of ReadOpTable rows needs from a .ddi2: its Code, the five Digital* lists
+    ('Speed', 'Duty', 'ACC', 'DEC', 'Torque') and the tables in file order (Table03 is tables[2])."""
+
+    code: str = ""
+    digital: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    tables: tuple[DiagTable, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -124,6 +147,7 @@ class DriverFile:
     alarm_history: list[DataItem] = field(default_factory=list)
     com_error_history: list[DataItem] = field(default_factory=list)
     diagnosis: list[DiagItem] = field(default_factory=list)
+    optables: OpTables = field(default_factory=OpTables)
     groups: dict[int, str] = field(default_factory=dict)  # 1 -> "Motor", the .mdi2 section titles
     origin: str = ""  # "external" (EXTERNAL_DIR) or "bundled"
     source: str = ""  # the .mdi2 path, or its file name when bundled
@@ -193,8 +217,75 @@ def _item(key: str, name: str, description: str, kind: str, modbus: int) -> Data
     return DataItem(key, name, description, kind == "Signed", modbus)
 
 
+_DIGITAL_LISTS = {
+    "DigitalSpeed": "Speed",
+    "DigitalDuty": "Duty",
+    "DigitalACC": "ACC",
+    "DigitalDEC": "DEC",
+    "DigitalTorque": "Torque",
+}
+
+
+def _ahmi_fields(row: list[str]) -> list[str]:
+    """The fields A_HMI's own CSV reader (tm_ReadCSV) makes of a line. It drops the empty field after the last
+    comma, but a single final comma after a text stays in that text ('Speed,'). C05IDA1 V0300 and F02MDB
+    V0203, V0300 and V0400 have such lines, so a table or argument there is not what it was meant to be."""
+    if row and row[-1] == "":
+        if len(row) >= 2 and row[-2] != "":
+            return [*row[:-2], row[-2] + ","]
+        return row[:-1]
+    return row
+
+
+def _until_empty(cells: list[str]) -> tuple[str, ...]:
+    return tuple(itertools.takewhile(lambda cell: cell != "", cells))
+
+
+def _parse_diagnosis(
+    rows: list[list[str]],
+) -> tuple[list[DiagItem], dict[str, tuple[str, ...]], tuple[DiagTable, ...]]:
+    """The Diag rows, Digital* lists and tables of a Diagnosis section, read as A_HMI's tmReadDiagnosisCode85
+    reads them (a table ends at TableEnd or at its first row that is too short)."""
+    items: list[DiagItem] = []
+    digital: dict[str, tuple[str, ...]] = {}
+    tables: list[DiagTable] = []
+    pos = 0
+    while pos < len(rows):
+        r = rows[pos]
+        pos += 1
+        fields = _ahmi_fields(r)
+        head = fields[0] if fields else ""
+        if re.fullmatch(r"Diag\d+", r[0] if r else ""):
+            function = fields[7] if len(fields) > 7 else ""
+            arguments = _until_empty(fields[8:]) if function else ()
+            items.append(DiagItem(r[0], r[1], r[2], r[3], _hex(r[4]), r[5], r[6], function, arguments))
+        elif head in _DIGITAL_LISTS:
+            digital[_DIGITAL_LISTS[head]] = _until_empty(fields[1:])
+        elif head.startswith("Table"):
+            if pos >= len(rows):
+                break
+            columns = _until_empty(_ahmi_fields(rows[pos])[1:])
+            pos += 1
+            labels: list[str] = []
+            cells: list[tuple[str, ...]] = []
+            while pos < len(rows):
+                cur = _ahmi_fields(rows[pos])
+                pos += 1
+                label = cur[0] if cur else ""
+                if label == "TableEnd":
+                    break
+                labels.append(label)
+                if len(cur) < len(columns) + 1:
+                    break
+                cells.append(tuple(cur[1 : 1 + len(columns)]))
+            name = fields[1] if len(fields) > 1 else ""
+            tables.append(DiagTable(name, tuple(labels), columns, tuple(cells)))
+    return items, digital, tuple(tables)
+
+
 def parse_ddi2(text: str) -> dict:
     rows = list(csv.reader(io.StringIO(text)))
+    code = next((r[1] for r in rows[:8] if len(r) > 1 and r[0] == "Code"), "")
     out = {
         "dynamic": {},
         "monitor_user": [],
@@ -203,6 +294,7 @@ def parse_ddi2(text: str) -> dict:
         "alarm_history": [],
         "com_error_history": [],
         "diagnosis": [],
+        "optables": OpTables(code),
     }
     for kind, sub, header, data in _sections(rows):
         if kind == "Dynamic":
@@ -221,11 +313,8 @@ def parse_ddi2(text: str) -> dict:
             key = {"Alarm": "alarm_history", "COM_Error": "com_error_history"}[sub]
             out[key] = [_item(r[1], r[2], r[3], "Unsigned", _hex(r[0])) for r in data]
         elif kind == "Diagnosis":
-            out["diagnosis"] = [
-                DiagItem(r[0], r[1], r[2], r[3], _hex(r[4]), r[5], r[6])
-                for r in data
-                if re.fullmatch(r"Diag\d+", r[0])
-            ]
+            out["diagnosis"], digital, tables = _parse_diagnosis(data)
+            out["optables"] = OpTables(code, digital, tables)
     return out
 
 
@@ -345,6 +434,19 @@ def _texts_from(base: list, other: list) -> list:
     return out
 
 
+def _localize_optables(base: OpTables, other: OpTables) -> OpTables:
+    """The base tables with the other language's texts for the Digital* lists, a list only when it names the
+    same parameters in the same places. Tables and keys stay from the base: they decide which cell is read."""
+    digital = {}
+    for key, cells in base.digital.items():
+        theirs = other.digital.get(key, ())
+        same = len(theirs) == len(cells) and all(
+            _PARAM_ID.findall(a) == _PARAM_ID.findall(b) for a, b in zip(cells, theirs)
+        )
+        digital[key] = theirs if same else cells
+    return replace(base, digital=digital)
+
+
 def misaligned_groups(params: dict, groups: dict, texts: dict, titles: dict) -> set[int]:
     """Parameter groups whose translated texts do not sit on their own rows; such a group keeps the base
     language. Two signs, both seen in RD's files (OMS2MD1 and RMS1MD1 V0101 EN had names one or two rows off,
@@ -392,6 +494,7 @@ def _localize(params: dict, groups: dict, data: dict, found: FileSet) -> None:
     data["dynamic"] = {
         pg: _texts_from(items, odata["dynamic"].get(pg, [])) for pg, items in data["dynamic"].items()
     }
+    data["optables"] = _localize_optables(data["optables"], odata["optables"])
 
 
 def _load(found: FileSet) -> DriverFile:

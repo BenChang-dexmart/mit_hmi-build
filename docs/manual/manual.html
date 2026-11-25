@@ -627,7 +627,7 @@ DELAY 500</pre>
 <table>
 <tr><th style="width:24%">情境</th><th>說明</th></tr>
 <tr><td>有負載</td><td>所有控制都只在無負載下測過。</td></tr>
-<tr><td>CiA 402 其他型號</td><td>七種模式只在 PJI106 一顆上逐一跑過；PJI78 只測過 PP 與 Homing，PJI57 未測。</td></tr>
+<tr><td>CiA 402 其他型號</td><td>PP、PV、PT、Homing 只在 PJI106 一顆上逐一跑過；PJI78 只測過 PP 與 Homing，PJI57 未測。</td></tr>
 <tr><td>多顆同時 MIT</td><td>多顆馬達同時 MIT 未驗證。兩顆同時運轉時的緊急停止測過三種組合：兩顆都是 Multi-Drive、Multi-Drive 加 Net IO、Multi-Drive 加 MIT（PJI106，空載）。</td></tr>
 <tr><td>參數複製</td><td>實機只驗證過 PJI106 → PJI106（同韌體，一顆目標）。01-23、01-24（位置校正值）與名稱含 Offset 的參數是每顆各自的值，預設不複製。不同型號或韌體之間的複製未驗證。</td></tr>
 <tr><td>Multi-Drive 三顆以上</td><td>Multi-Drive／Lite 視窗只驗證到兩顆；Lite 沒有回傳時每列相隔 0.3 秒送出。</td></tr>

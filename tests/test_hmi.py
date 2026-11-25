@@ -2971,7 +2971,15 @@ def test_cia402_window_shows_only_the_limits_of_the_mode_and_keeps_the_notes_in_
     app = cia.app
     _ready(cia)
     page = _page(app)
-    entries = (page.window_inc, page.vmax_inc, page.acc_inc, page.torque_pm, page.tq_vmax_inc)
+    entries = (
+        page.window_inc,
+        page.vmax_inc,
+        page.acc_inc,
+        page.torque_pm,
+        page.tq_vmax_inc,
+        page.hm_timeout_s,
+        page.hm_travel_inc,
+    )
 
     def shown():
         return [e for e in entries if e.winfo_manager()]
@@ -2981,7 +2989,7 @@ def test_cia402_window_shows_only_the_limits_of_the_mode_and_keeps_the_notes_in_
     page.pick_mode("pv")
     assert shown() == [page.vmax_inc, page.acc_inc]
     page.pick_mode("hm")
-    assert shown() == [page.vmax_inc]
+    assert shown() == [page.vmax_inc, page.hm_timeout_s, page.hm_travel_inc]
     page.pick_mode("pp")
     assert shown() == [page.window_inc, page.vmax_inc, page.acc_inc]
     assert all(len(m[5]) < 50 for m in CIA402_MODES)  # the line under the set-point stays one line

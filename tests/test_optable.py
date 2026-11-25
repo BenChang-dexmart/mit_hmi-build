@@ -238,7 +238,12 @@ def test_the_diagnosis_page_opens_only_a_whole_parameter_id():
 
     from dexmart_hmi.pages import DiagnosisPage
 
-    page = SimpleNamespace(motor=SimpleNamespace(catalog={"03-05": object()}))
+    page = SimpleNamespace(
+        motor=SimpleNamespace(
+            catalog={"03-05": object()},
+            driver=SimpleNamespace(params={"03-05": SimpleNamespace(reserved=False)}),
+        )
+    )
 
     def reading(text):
         return SimpleNamespace(shown_source=text, resolved=text)
@@ -315,7 +320,12 @@ def test_the_page_does_not_open_a_letter_glued_id():
 
     from dexmart_hmi.pages import DiagnosisPage
 
-    page = SimpleNamespace(motor=SimpleNamespace(catalog={"03-05": object()}))
+    page = SimpleNamespace(
+        motor=SimpleNamespace(
+            catalog={"03-05": object()},
+            driver=SimpleNamespace(params={"03-05": SimpleNamespace(reserved=False)}),
+        )
+    )
     for text in ("參數 03-05A", "Input CH03-05A"):
         assert DiagnosisPage._param_id(page, SimpleNamespace(shown_source=text, resolved=text)) is None
 

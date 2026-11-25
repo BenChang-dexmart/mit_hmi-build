@@ -8,6 +8,7 @@ import sys
 import threading
 import time
 import tkinter as tk
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
@@ -1417,7 +1418,10 @@ class DiagnosisPage(Page):
 
         def done(rows):
             self._pending = False
-            if isinstance(rows, BaseException) or self.motor is not m:
+            if self.motor is not m:
+                return
+            if isinstance(rows, BaseException):
+                self._drop_resolved()
                 return
             new = False
             group = None
@@ -1445,14 +1449,27 @@ class DiagnosisPage(Page):
 
     def _param_id(self, r) -> str | None:
         """The parameter a row's shown Source names. A resolved OP Data row names one only when this drive's
-        catalog has it: A_HMI opens its modifier for any id, but an id we cannot edit keeps the row's hint."""
+        catalog has it and its .mdi2 row is not reserved: A_HMI opens its modifier for any id, but an id we
+        cannot edit, or one the parameter file calls reserved, keeps the row's hint."""
         match = _PID.search(r.shown_source or "")
         if r.resolved is None:
             return match[0] if match else None
         whole = _PID_TOKEN.search(r.resolved)  # the whole id: '103-05' names none
         if whole is None or whole[0] not in ((self.motor and self.motor.catalog) or {}):
             return None
-        return whole[0]
+        driver = self.motor.driver if self.motor else None
+        row = driver.params.get(whole[0]) if driver else None
+        return None if row is None or row.reserved else whole[0]
+
+    def _drop_resolved(self) -> None:
+        """A failed read: the drive's mode or digital number may have changed, so a resolved Source no longer
+        holds. Those rows show the file's Source and its hint until a read succeeds."""
+        for key, r in self.rows.items():
+            if r.resolved is not None:
+                self.rows[key] = replace(r, resolved=None)
+                self.tree.set(key, "source", r.source)
+        self._mark_links()
+        self._show_desc()
 
     def _mark_links(self) -> None:
         """Blue link style for the rows that name a parameter, by what each shows now (a resolved row changes)."""

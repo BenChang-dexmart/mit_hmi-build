@@ -2097,10 +2097,10 @@ def test_diagnosis_op_data_rows_show_their_parameter_and_open_the_one_shown(app,
     assert diag.tree.set("Diag11", "source") == "NA" and "link" not in diag.tree.item("Diag11", "tags")
     # the digital number changes: the row, its link and the id a double-click opens follow
     diag.tree.selection_set("Diag10")  # selected before the refresh: its hint must follow the new Source
-    drive.od[(0x3046, 3)] = 5
-    _diag_refresh(app, lambda rows: rows["Diag10"].resolved == "參數 03-18")
+    drive.od[(0x3046, 3)] = 3
+    _diag_refresh(app, lambda rows: rows["Diag10"].resolved == "參數 03-04")
     diag._edit(None)
-    assert opened == ["03-18"]  # the id shown now, not the one of the first refresh
+    assert opened == ["03-04"]  # the id shown now, not the one of the first refresh
     assert "雙擊可修改" in diag.desc.cget("text")
     # a non-parameter answer is no link and gives the measured-value hint
     drive.ram[(1, 12)] = 0  # Table05: Speed is the Analog X column
@@ -2121,6 +2121,48 @@ def test_diagnosis_row_resolved_to_a_parameter_the_catalog_lacks_keeps_the_hint(
     diag = _diag_refresh(app, lambda rows: rows["Diag14"].resolved == "參數 03-09")  # Torque, number 0
     assert "link" not in diag.tree.item("Diag14", "tags")
     diag.tree.selection_set("Diag14")
+    diag._edit(None)
+    assert not opened and "03-xx" in shown[-1]
+
+
+def test_diagnosis_row_resolved_to_a_reserved_parameter_keeps_the_hint(app, monkeypatch):
+    from dexmart_hmi import pages
+
+    _connect(app)
+    drive = _drive(app)
+    opened, shown = [], []
+    monkeypatch.setattr(app.pages["params"], "edit", opened.append)
+    monkeypatch.setattr(pages.messagebox, "showinfo", lambda title, text, **k: shown.append(text))
+    # OMS2MD1 V0100: digital number 5 names 03-18, which the .mdi2 marks reserved (range 0..0)
+    drive.ram[(1, 11)], drive.ram[(1, 12)], drive.od[(0x3046, 3)] = 0, 1, 5
+    diag = _diag_refresh(app, lambda rows: rows["Diag10"].resolved == "參數 03-18")
+    assert diag.tree.set("Diag10", "source") == "參數 03-18" and "link" not in diag.tree.item(
+        "Diag10", "tags"
+    )
+    diag.tree.selection_set("Diag10")
+    diag._edit(None)
+    assert not opened and "03-xx" in shown[-1]
+
+
+def test_diagnosis_failed_read_drops_the_resolved_link(app, monkeypatch):
+    from dexmart_hmi import pages
+
+    _connect(app)
+    drive = _drive(app)
+    opened, shown = [], []
+    monkeypatch.setattr(app.pages["params"], "edit", opened.append)
+    monkeypatch.setattr(pages.messagebox, "showinfo", lambda title, text, **k: shown.append(text))
+    drive.ram[(1, 11)], drive.ram[(1, 12)], drive.od[(0x3046, 3)] = 0, 1, 2
+    diag = _diag_refresh(app, lambda rows: rows["Diag10"].resolved == "參數 03-03")
+
+    def fail():
+        raise TimeoutError("no answer")
+
+    monkeypatch.setattr(app.motor, "read_diagnosis", fail)
+    diag.refresh()
+    _until(app, lambda: diag.rows["Diag10"].resolved is None, 10.0)
+    assert diag.tree.set("Diag10", "source") == "Table03" and "link" not in diag.tree.item("Diag10", "tags")
+    diag.tree.selection_set("Diag10")
     diag._edit(None)
     assert not opened and "03-xx" in shown[-1]
 

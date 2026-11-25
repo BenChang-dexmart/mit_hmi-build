@@ -887,7 +887,7 @@ def _ready(rec):
         _connect(app)
     drive = app.controller.transport.drives[app.motor.node]
     drive.ram[(1, 11)] = 5  # CIA402_CAN
-    drive.ram[(5, 23)] = 500  # CAN timeout: PT/CST Enable asks for it
+    drive.ram[(5, 23)] = 500  # CAN timeout: PT Enable asks for it
     app.open_cia402()
     _page(app).do_prepare()
     _until(app, lambda: app.motor.cia402().prepared)
@@ -925,14 +925,18 @@ def test_cia402_is_a_tool_window_not_a_tab(cia):
 
 
 def test_cia402_every_mode_is_open_and_modes_lock_while_active(cia):
+    from dexmart_hmi.i18n import T
     from dexmart_hmi.pages import CIA402_MODES
 
     app = cia.app
     _ready(cia)
     page = _page(app)
-    # bench 2026-11-12: modes 4 and 10 give no torque, so both panels send Basic Joint Control (6060h = -1)
-    assert [m[0] for m in CIA402_MODES if m[1] == -1] == ["pt", "cst"]
-    assert all(m[3] for m in CIA402_MODES)  # PT/CST passed on the PJI106 through 6060h = -1 (2026-11-12)
+    # bench 2026-11-12: mode 4 gives no torque, so the PT panel sends Basic Joint Control (6060h = -1)
+    assert [m[0] for m in CIA402_MODES] == ["pp", "pv", "pt", "hm"]
+    assert list(page.mode_buttons) == list(page.panels) == ["pp", "pv", "pt", "hm"]
+    assert [b.cget("text") for b in page.mode_buttons.values()] == [T(m[2]) for m in CIA402_MODES]
+    assert [m[0] for m in CIA402_MODES if m[1] == -1] == ["pt"]
+    assert all(m[3] for m in CIA402_MODES)  # PT passed on the PJI106 through 6060h = -1 (2026-11-12)
     page.pick_mode("pt")
     assert "已在 PJI106 測試" in page.mode_badge.cget("text") and "disabled" not in page.enable_btn.state()
     assert "6060h = -1" in page.mode_title.cget("text")
@@ -951,62 +955,59 @@ def _enable_mode(rec, key):
     assert not rec.errors and rec.app.motor.cia402().enabled
 
 
-def test_cia402_pv_and_csv_send_velocity_within_vmax(cia):
+def test_cia402_pv_sends_velocity_within_vmax(cia):
     app = cia.app
     drive = _ready(cia)
     page = _page(app)
-    for key, mode in (("pv", 3), ("csv", 9)):
-        _enable_mode(cia, key)
-        assert drive.od[(0x6061, 0)] == mode
-        _set(page.inputs[key], "1001")  # vmax 1000
-        page.do_setpoint()
-        assert "1000" in cia.warnings[-1] and drive.od[(0x606C, 0)] == 0
-        _set(page.inputs[key], "-400")
-        page.do_setpoint()
-        _until(app, lambda: drive.od[(0x606C, 0)] == (-400) & 0xFFFFFFFF and not page._busy)
-        asked = len(cia.asked)
-        page.do_setpoint(zero=True)  # zero goes out without asking
-        _until(app, lambda: drive.od[(0x606C, 0)] == 0 and not page._busy)
-        assert len(cia.asked) == asked
-        page.do_disable_voltage()
-        _until(app, lambda: not app.motor.cia402().enabled)
+    _enable_mode(cia, "pv")
+    assert drive.od[(0x6061, 0)] == 3
+    _set(page.inputs["pv"], "1001")  # vmax 1000
+    page.do_setpoint()
+    assert "1000" in cia.warnings[-1] and drive.od[(0x606C, 0)] == 0
+    _set(page.inputs["pv"], "-400")
+    page.do_setpoint()
+    _until(app, lambda: drive.od[(0x606C, 0)] == (-400) & 0xFFFFFFFF and not page._busy)
+    asked = len(cia.asked)
+    page.do_setpoint(zero=True)  # zero goes out without asking
+    _until(app, lambda: drive.od[(0x606C, 0)] == 0 and not page._busy)
+    assert len(cia.asked) == asked
+    page.do_disable_voltage()
+    _until(app, lambda: not app.motor.cia402().enabled)
     assert drive.od[(0x6083, 0)] == 200000  # PV profile acceleration
 
 
-def test_cia402_pt_and_cst_torque_is_capped_by_the_window_and_the_model(cia):
+def test_cia402_pt_torque_is_capped_by_the_window_and_the_model(cia):
     app = cia.app
     drive = _ready(cia)
     page = _page(app)
-    for key in ("pt", "cst"):
-        _enable_mode(cia, key)
-        assert page.torque_cap == 100
-        _set(page.inputs[key], "101")
-        page.do_setpoint()
-        assert "100" in cia.warnings[-1]
-        assert drive.od[(0x6061, 0)] == 0xFF and page.tq_vmax == 100000  # Basic Joint Control
-        _set(page.inputs[key], "-60")
-        page.do_setpoint()
-        _until(app, lambda: drive.od[(0x6071, 0)] == (-60) & 0xFFFF)  # PT ramps to it, CST writes it at once
-        assert page._tq_running and "一直維持" in cia.asked[-1]  # the guard holds it until 歸零 or a stop
-        _set(page.inputs[key], "30")
-        page.do_setpoint()  # a new target goes to the running guard: no zero in between
-        _until(app, lambda: drive.od[(0x6071, 0)] == 30)
-        page.do_setpoint(zero=True)  # 歸零 ends the guard
-        _until(app, lambda: drive.od[(0x6071, 0)] == 0 and not page._tq_running and not page._busy)
-        page.do_disable_voltage()
-        _until(app, lambda: not app.motor.cia402().enabled)
+    _enable_mode(cia, "pt")
+    assert page.torque_cap == 100
+    _set(page.inputs["pt"], "101")
+    page.do_setpoint()
+    assert "100" in cia.warnings[-1]
+    assert drive.od[(0x6061, 0)] == 0xFF and page.tq_vmax == 100000  # Basic Joint Control
+    _set(page.inputs["pt"], "-60")
+    page.do_setpoint()
+    _until(app, lambda: drive.od[(0x6071, 0)] == (-60) & 0xFFFF)  # PT ramps to it
+    assert page._tq_running and "一直維持" in cia.asked[-1]  # the guard holds it until 歸零 or a stop
+    _set(page.inputs["pt"], "30")
+    page.do_setpoint()  # a new target goes to the running guard: no zero in between
+    _until(app, lambda: drive.od[(0x6071, 0)] == 30)
+    page.do_setpoint(zero=True)  # 歸零 ends the guard
+    _until(app, lambda: drive.od[(0x6071, 0)] == 0 and not page._tq_running and not page._busy)
+    page.do_disable_voltage()
+    _until(app, lambda: not app.motor.cia402().enabled)
 
 
-def test_cia402_pt_and_cst_enable_need_the_drive_can_timeout(cia):
+def test_cia402_pt_enable_need_the_drive_can_timeout(cia):
     app = cia.app
     drive = _ready(cia)
     page = _page(app)
     drive.ram[(5, 23)] = 0  # bench 2026-11-16: without 05-23 a pulled cable leaves the torque on
-    for key in ("pt", "cst"):
-        page.pick_mode(key)
-        page.do_enable()
-        _until(app, lambda: cia.errors and not page._busy)
-        assert "05-23" in cia.errors.pop() and drive.controlwords == [] and drive.od[(0x6061, 0)] == 0
+    page.pick_mode("pt")
+    page.do_enable()
+    _until(app, lambda: cia.errors and not page._busy)
+    assert "05-23" in cia.errors.pop() and drive.controlwords == [] and drive.od[(0x6061, 0)] == 0
 
 
 def test_cia402_pt_enable_is_refused_without_model_currents(cia, monkeypatch):
@@ -1150,39 +1151,6 @@ def test_cia402_second_homing_in_one_enable_is_refused(cia):
     _set(page.inputs["hm"], "1")
     page.do_homing()
     _until(app, lambda: drive.od[(0x6098, 0)] == 1 and not page._busy)
-
-
-def test_cia402_csp_ramps_inside_the_window_with_sync(cia, monkeypatch):
-    app = cia.app
-    drive = _ready(cia)
-    page = _page(app)
-    drive.od[(0x6064, 0)] = 1000
-    _enable_mode(cia, "csp")
-    syncs = []
-    real = app.controller.send_sync
-    monkeypatch.setattr(app.controller, "send_sync", lambda **k: syncs.append(1) or real(**k))
-    _set(page.inputs["csp"], "1501")  # window 500
-    page.do_csp_move()
-    assert "1501" in cia.warnings[-1]
-    _set(page.inputs["csp"], "1045")  # vmax 1000: 10 inc per step
-    page.do_csp_move()
-    _until(app, lambda: drive.od[(0x6064, 0)] == 1045 and not page._busy)
-    assert len(syncs) == 5 and not cia.errors
-
-
-def test_cia402_stop_ends_a_csp_ramp(cia):
-    app = cia.app
-    drive = _ready(cia)
-    page = _page(app)
-    drive.od[(0x6064, 0)] = 0
-    _enable_mode(cia, "csp")
-    _set(page.inputs["csp"], "500")  # 50 steps, about 0.5 s
-    page.do_csp_move()
-    _until(app, lambda: drive.od[(0x6064, 0)] >= 30)
-    page.do_quick_stop()
-    _until(app, lambda: not page._busy)
-    _until(app, lambda: cia.errors)
-    assert drive.od[(0x6064, 0)] < 500
 
 
 def test_cia402_closing_the_window_while_enabled_sends_disable_voltage(cia):
@@ -2586,11 +2554,11 @@ def test_cia402_enable_confirm_lists_only_the_limits_the_mode_applies(cia):
 
     text = Cia402Page._limits_text
     assert "加減速" in text("pv", 1000, 2000, 100) and "力矩" not in text("pv", 1000, 2000, 100)
-    assert "力矩上限 100‰" in text("cst", 1000, 2000, 100) and "加減速" not in text("cst", 1000, 2000, 100)
+    assert "力矩上限 100‰" in text("pt", 1000, 2000, 100) and "加減速" not in text("pt", 1000, 2000, 100)
     assert "速度上限 1000 inc/s" in text("pt", 1000, 2000, 100) and "Kp = Ks = 0" in text(
         "pt", 1000, 2000, 100
     )
-    assert "沒有加減速" in text("csv", 1000, 2000, 100) and "250" in text("hm", 1000, 2000, 100)
+    assert "加減速" not in text("hm", 1000, 2000, 100) and "250" in text("hm", 1000, 2000, 100)
 
 
 def test_multidrive_exclusivity_is_checked_again_on_the_worker(app, monkeypatch):
@@ -2630,7 +2598,7 @@ def test_cia402_enable_ignores_blank_fields_the_mode_does_not_use(cia):
     page.do_enable()
     assert "力矩上限" in cia.warnings[-1]
     _set(page.torque_pm, "100")
-    _set(page.vmax_inc, "")  # bench 2026-11-11: a blank vmax blocked a CST Enable
+    _set(page.vmax_inc, "")  # bench 2026-11-11: a blank vmax blocked a torque-mode Enable (CST then, PT now)
     _set(page.acc_inc, "")
     n = len(cia.warnings)
     _enable(cia)
@@ -2858,14 +2826,17 @@ def test_cia402_torque_reading_of_another_size_does_not_break_the_poll(cia):
     _until(app, lambda: not app.motor.cia402().enabled)
 
 
-def _torque_guard(cia, monkeypatch, speed, slope=None, fail_at=None, target=100, run=0.3):
+FAST_SLOPE = 10**9  # per mille/s: the first step reaches the target
+
+
+def _torque_guard(cia, monkeypatch, speed, slope=FAST_SLOPE, fail_at=None, target=100, run=0.3):
     """Runs Cia402Page._torque_guard here (not on its thread) against a shaft that turns at `speed` inc/s; the
     target goes back to 0 after `run` s. However it ends, 6071h must be 0 afterwards. fail_at: the position
     read that raises SdoTimeoutError. Returns (page, torques sent, error or None)."""
     app = cia.app
     drive = _ready(cia)
     page = _page(app)
-    _enable_mode(cia, "cst")
+    _enable_mode(cia, "pt")
     c = app.motor.cia402()
     t0 = time.monotonic()
     sent, reads = [], []
@@ -2942,8 +2913,8 @@ def test_cia402_halt_while_a_torque_is_on_zeroes_it(cia):
     app = cia.app
     drive = _ready(cia)
     page = _page(app)
-    _enable_mode(cia, "cst")
-    _set(page.inputs["cst"], "80")
+    _enable_mode(cia, "pt")
+    _set(page.inputs["pt"], "80")
     page.do_setpoint()
     _until(app, lambda: drive.od[(0x6071, 0)] == 80)
     page.do_halt()
@@ -2957,12 +2928,12 @@ def test_cia402_halt_while_a_torque_is_on_zeroes_it(cia):
 
 
 def test_cia402_torque_guard_ends_quietly_when_a_stop_beats_its_next_write(cia, monkeypatch):
-    """Bench 2026-11-12: Halt during a CST run raised "a stop was sent" from the next set_torque, and the
+    """Bench 2026-11-12: Halt during a torque run raised "a stop was sent" from the next set_torque, and the
     error box held the window for 19 s."""
     app = cia.app
     drive = _ready(cia)
     page = _page(app)
-    _enable_mode(cia, "cst")
+    _enable_mode(cia, "pt")
     c = app.motor.cia402()
     send = c.set_torque
 
@@ -2972,7 +2943,7 @@ def test_cia402_torque_guard_ends_quietly_when_a_stop_beats_its_next_write(cia, 
 
     monkeypatch.setattr(c, "set_torque", halt_first)
     page._tq_target, page._tq_running = 100, True
-    page._torque_guard(app.motor, c, 100000, None, app.stop_gen)
+    page._torque_guard(app.motor, c, 100000, FAST_SLOPE, app.stop_gen)
     assert drive.od[(0x6071, 0)] == 0 and c.stopped and page._stop_error is None and not page._tq_running
     page.do_disable_voltage()
     _until(app, lambda: not c.enabled)
@@ -2982,10 +2953,10 @@ def test_cia402_a_torque_failure_is_shown_as_a_box(cia, monkeypatch):
     app = cia.app
     _ready(cia)
     page = _page(app)
-    _enable_mode(cia, "cst")
+    _enable_mode(cia, "pt")
     c = app.motor.cia402()
     monkeypatch.setattr(c, "position", lambda: (_ for _ in ()).throw(SdoTimeoutError("6064h timed out")))
-    _set(page.inputs["cst"], "50")
+    _set(page.inputs["pt"], "50")
     page.do_setpoint()
     _until(app, lambda: cia.errors and not page._tq_running)
     assert "SdoTimeoutError" in cia.errors[-1] and c.stopped
@@ -3000,19 +2971,29 @@ def test_cia402_window_shows_only_the_limits_of_the_mode_and_keeps_the_notes_in_
     app = cia.app
     _ready(cia)
     page = _page(app)
-    entries = (page.window_inc, page.vmax_inc, page.acc_inc, page.torque_pm, page.tq_vmax_inc)
+    entries = (
+        page.window_inc,
+        page.vmax_inc,
+        page.acc_inc,
+        page.torque_pm,
+        page.tq_vmax_inc,
+        page.hm_timeout_s,
+        page.hm_travel_inc,
+    )
 
     def shown():
         return [e for e in entries if e.winfo_manager()]
 
     page.pick_mode("pt")
     assert shown() == [page.torque_pm, page.tq_vmax_inc]
-    page.pick_mode("csv")
-    assert shown() == [page.vmax_inc]
+    page.pick_mode("pv")
+    assert shown() == [page.vmax_inc, page.acc_inc]
+    page.pick_mode("hm")
+    assert shown() == [page.vmax_inc, page.hm_timeout_s, page.hm_travel_inc]
     page.pick_mode("pp")
     assert shown() == [page.window_inc, page.vmax_inc, page.acc_inc]
     assert all(len(m[5]) < 50 for m in CIA402_MODES)  # the line under the set-point stays one line
-    page.pick_mode("cst")
+    page.pick_mode("pt")
     page.do_info()  # its own window (user 2026-11-12: the message box was cramped and could not be resized)
     first = page._info
     notes = first.text.get("1.0", "end")
@@ -3030,9 +3011,9 @@ def test_cia402_a_torque_zero_that_fails_after_halt_ends_in_disable_voltage(cia,
     app = cia.app
     drive = _ready(cia)
     page = _page(app)
-    _enable_mode(cia, "cst")
+    _enable_mode(cia, "pt")
     c = app.motor.cia402()
-    _set(page.inputs["cst"], "80")
+    _set(page.inputs["pt"], "80")
     page.do_setpoint()
     _until(app, lambda: drive.od[(0x6071, 0)] == 80)
     monkeypatch.setattr(c, "zero_torque", lambda: (_ for _ in ()).throw(SdoTimeoutError("6071h timed out")))
@@ -3052,11 +3033,11 @@ def test_cia402_torque_is_refused_after_a_stop_until_the_next_enable(cia):
     app = cia.app
     drive = _ready(cia)
     page = _page(app)
-    _enable_mode(cia, "cst")
+    _enable_mode(cia, "pt")
     page.do_halt()
     _until(app, lambda: app.motor.cia402().stopped)
     asked = len(cia.asked)
-    _set(page.inputs["cst"], "50")
+    _set(page.inputs["pt"], "50")
     page.do_setpoint()
     assert "Disable Voltage" in cia.warnings[-1] and len(cia.asked) == asked and not page._tq_running
     assert drive.od[(0x6071, 0)] == 0

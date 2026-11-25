@@ -19,7 +19,7 @@ Dexmart 關節模組（PJI106／PJI78／PJI57）的設定與控制工具，分�
 | **MIT 控制** | 200 Hz 位置／速度／力矩控制；tau 上限是型號的峰值力矩；0.1 s 看門狗 |
 | **CANopen** | CiA 402（PP、PV、PT、CSP、CSV、CST、Homing）、Multi-Drive、PDO、NMT、EMCY、心跳 |
 | **多軸** | 同一條匯流排接多顆，用 `send_mit_many` 一次送出；HMI 有多軸總覽 |
-| **工具** | Multi-Drive、Multi-Drive Lite 視窗（照 A_HMI）；Mini-Master 匯流排監聽（只送 SDO 讀取與停止幀，可存 candump .log）；CiA 402 視窗七種模式 |
+| **工具** | Multi-Drive、Multi-Drive Lite 視窗（照 A_HMI）；Mini-Master 匯流排監聽（只送 SDO 讀取與停止幀，可存 candump .log）；CiA 402 視窗四種模式（PP、PV、PT、Homing） |
 | **轉接器** | CAN：gs_usb（InnoMaker、candleLight），Windows 經 WinUSB，Linux 經 SocketCAN。UART：USB 轉 RS-485（Modbus RTU／ASCII，照 A_HMI），可用參數、監視、診斷、Net IO、Multi-Drive／Lite、Mini-Master；MIT 與 CiA 402 需要 CAN |
 
 ## 支援的硬體
@@ -30,7 +30,7 @@ Dexmart 關節模組（PJI106／PJI78／PJI57）的設定與控制工具，分�
 | PJI78 | OMS1 | `01-OMS1C-N010RE` | 完整控制，實機驗證過：參數寫入、MIT、CiA 402 |
 | PJI57 | OMJ1 | 尚未登記 | 未實機驗證；要控制請用命令列 `--model PJI57` 啟動（力矩上限跟著型號） |
 
-CiA 402 視窗的 PT、CST 以 Basic Joint Control（6060h = −1）送力矩（標準的 PT／CST 在 PJI106 不出力）；實機只測過空載 50‰；新版參數檔的驅動板尚未在實機驗證。
+CiA 402 視窗的 PT 以 Basic Joint Control（6060h = −1）送力矩（標準的 PT 在 PJI106 不出力）；視窗只有 PP、PV、PT、Homing；實機只測過空載 50‰；新版參數檔的驅動板尚未在實機驗證。
 
 控制的條件：同一型號的 `.mdi2` 和 `.ddi2` 都在。device name 對不到型號時不能控制；要控制請用命令列 `--model 型號` 啟動，力矩上限用這個型號，確認框會寫出來。只有 `.mdi2` 時只能讀寫參數；連 `.mdi2` 都沒有時只能讀取。
 

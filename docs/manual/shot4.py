@@ -14,7 +14,7 @@ pump(4)
 app.open_cia402()
 app.cia402.geometry("+60+60")
 page = app.cia402.page
-for key in ("pp", "pv", "pt", "csp"):
+for key in ("pp", "pv", "pt"):
     page.pick_mode(key)
     pump(1)
     grab(app.cia402, "cia402" if key == "pp" else f"cia402-{key}")

@@ -2096,18 +2096,16 @@ def test_diagnosis_op_data_rows_show_their_parameter_and_open_the_one_shown(app,
     assert diag.tree.set("Diag10", "source") == "參數 03-03" and "link" in diag.tree.item("Diag10", "tags")
     assert diag.tree.set("Diag11", "source") == "NA" and "link" not in diag.tree.item("Diag11", "tags")
     # the digital number changes: the row, its link and the id a double-click opens follow
+    diag.tree.selection_set("Diag10")  # selected before the refresh: its hint must follow the new Source
     drive.od[(0x3046, 3)] = 5
     _diag_refresh(app, lambda rows: rows["Diag10"].resolved == "參數 03-18")
-    diag.tree.selection_set("Diag10")
     diag._edit(None)
     assert opened == ["03-18"]  # the id shown now, not the one of the first refresh
-    diag._show_desc()
     assert "雙擊可修改" in diag.desc.cget("text")
     # a non-parameter answer is no link and gives the measured-value hint
     drive.ram[(1, 12)] = 0  # Table05: Speed is the Analog X column
     _diag_refresh(app, lambda rows: rows["Diag10"].resolved == "Analog X")
     assert "link" not in diag.tree.item("Diag10", "tags")
-    diag._show_desc()
     assert "量測值" in diag.desc.cget("text")
 
 

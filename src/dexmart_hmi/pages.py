@@ -42,6 +42,7 @@ from .param_search import param_matches
 from .worker import JobCancelled, MitStreamer, brief, describe
 
 _PID = re.compile(r"\d\d-\d\d")
+_PID_TOKEN = re.compile(r"(?<![\d-])\d\d-\d\d(?![\d-])")
 
 
 def _stripe(tree):
@@ -1438,6 +1439,7 @@ class DiagnosisPage(Page):
             if new:
                 _stripe(self.tree)
             self._mark_links()
+            self._show_desc()  # the selected row's hint follows its new Source
 
         self.app.worker.submit(m.read_diagnosis, done, done)
 
@@ -1445,11 +1447,12 @@ class DiagnosisPage(Page):
         """The parameter a row's shown Source names. A resolved OP Data row names one only when this drive's
         catalog has it: A_HMI opens its modifier for any id, but an id we cannot edit keeps the row's hint."""
         match = _PID.search(r.shown_source or "")
-        if match is None:
+        if r.resolved is None:
+            return match[0] if match else None
+        whole = _PID_TOKEN.search(r.resolved)  # the whole id: '103-05' names none
+        if whole is None or whole[0] not in ((self.motor and self.motor.catalog) or {}):
             return None
-        if r.resolved is not None and match[0] not in ((self.motor and self.motor.catalog) or {}):
-            return None
-        return match[0]
+        return whole[0]
 
     def _mark_links(self) -> None:
         """Blue link style for the rows that name a parameter, by what each shows now (a resolved row changes)."""

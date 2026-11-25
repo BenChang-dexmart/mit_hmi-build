@@ -148,11 +148,11 @@ class DriverFile:
     alarm_history: list[DataItem] = field(default_factory=list)
     com_error_history: list[DataItem] = field(default_factory=list)
     diagnosis: list[DiagItem] = field(default_factory=list)
-    optables: OpTables = field(default_factory=OpTables)
     groups: dict[int, str] = field(default_factory=dict)  # 1 -> "Motor", the .mdi2 section titles
     origin: str = ""  # "external" (EXTERNAL_DIR) or "bundled"
     source: str = ""  # the .mdi2 path, or its file name when bundled
     has_ddi2: bool = True
+    optables: OpTables = field(default_factory=OpTables)
 
 
 def parse_firmware(firmware: str) -> tuple[str, str, int] | None:

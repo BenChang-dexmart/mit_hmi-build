@@ -1809,7 +1809,7 @@ def test_connect_dialog_shows_labels_and_keeps_backend_names(app, monkeypatch):
         boxes = [w for w in _all_widgets(dialog) if w.winfo_class() == "TCombobox" and w.cget("width") == 18]
         box = boxes[0]
         assert box.get() == "gs_usb（SocketCAN）"
-        assert list(box.cget("values")) == ["gs_usb（SocketCAN）", "UART（RS-485）"]
+        assert list(box.cget("values")) == ["gs_usb（SocketCAN）", "UART"]
         box.current(1)
         box.event_generate("<<ComboboxSelected>>")
         assert dialog.vars["backend"].get() == "uart"

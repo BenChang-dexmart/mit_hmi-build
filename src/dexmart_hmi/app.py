@@ -232,7 +232,7 @@ def uart_slave(s: dict) -> int:
     return int(s["slave"]) if s.get("rs485", True) else RS232_SLAVE
 
 
-BACKEND_LABELS = {"socketcan": "gs_usb（SocketCAN）", "uart": "UART（RS-485）"}  # gs_usb on Linux: can0
+BACKEND_LABELS = {"socketcan": "gs_usb（SocketCAN）", "uart": "UART"}  # gs_usb on Linux: can0
 
 
 def backend_label(backend: str) -> str:
@@ -378,7 +378,7 @@ class ConnectDialog(tk.Toplevel):
             (comm, T("通訊協議"), ttk.Label(comm, text="CANopen + MIT"), False),
             (comm, T("通訊協議"), self._protocol_box(comm), True),
             (comm, "Node IDs", ttk.Entry(comm, textvariable=self.vars["nodes"], width=16), False),
-            (comm, "RS485", ttk.Checkbutton(comm, variable=self.rs485, command=self._rs485_changed), True),
+            (comm, "RS-232 / RS-485", self._rs_radio_frame(comm), True),
             (comm, T("站號 (Slave ID)"), ttk.Entry(comm, textvariable=self.vars["slave"], width=16), True),
         ]
         counts: dict = {}
@@ -451,6 +451,17 @@ class ConnectDialog(tk.Toplevel):
             self.vars["bytesize"].set("8")
             self.vars["parity"].set("N")
             self.vars["stopbits"].set("1")
+
+    def _rs_radio_frame(self, parent) -> ttk.Frame:
+        """Two side-by-side radio buttons for RS-232 / RS-485, sharing self.rs485."""
+        frame = ttk.Frame(parent)
+        ttk.Radiobutton(
+            frame, text="RS-232", variable=self.rs485, value=False, command=self._rs485_changed
+        ).pack(side="left")
+        ttk.Radiobutton(
+            frame, text="RS-485", variable=self.rs485, value=True, command=self._rs485_changed
+        ).pack(side="left", padx=(8, 0))
+        return frame
 
     def _rs485_changed(self):
         """A_HMI: without RS485 the id is fixed at 17 and the SlaveID box does not count."""
@@ -710,6 +721,9 @@ class LogWindow(tk.Toplevel):
         ttk.Button(buttons, text=T("關閉"), command=self.destroy).pack(side="right")
         ttk.Button(buttons, text=T("開啟資料夾"), command=self.open_folder).pack(side="right", padx=6)
         ttk.Button(buttons, text=T("重新整理"), command=self.refresh).pack(side="right")
+        ttk.Button(buttons, text=T("匯出日誌…"), command=lambda: LogExportDialog(self, self.directory)).pack(
+            side="right", padx=6
+        )
         self.name = ttk.Label(buttons, style="Muted.TLabel")
         self.name.pack(side="left")
         ys, xs = ttk.Scrollbar(outer, orient="vertical"), ttk.Scrollbar(outer, orient="horizontal")
@@ -746,6 +760,164 @@ class LogWindow(tk.Toplevel):
 
         self.directory.mkdir(parents=True, exist_ok=True)
         webbrowser.open(self.directory.as_uri())
+
+
+class LogExportDialog(tk.Toplevel):
+    """匯出日誌…: export lines from the current session or a user-specified date range."""
+
+    def __init__(self, master, directory: Path):
+        from datetime import date, timedelta
+
+        super().__init__(master)
+        self.directory = directory
+        self.title(T("匯出日誌…"))
+        self.resizable(False, False)
+        outer = ttk.Frame(self, padding=12)
+        outer.pack(fill="both", expand=True)
+
+        self.mode = tk.StringVar(value="session")
+        session_ok = log.session_start is not None and log.path is not None
+
+        rb_session = ttk.Radiobutton(
+            outer, text=T("本次連線"), variable=self.mode, value="session", command=self._mode_changed
+        )
+        rb_session.grid(row=0, column=0, columnspan=2, sticky="w", pady=3)
+        if not session_ok:
+            rb_session.state(["disabled"])
+            self.mode.set("range")
+
+        rb_range = ttk.Radiobutton(
+            outer, text=T("日期範圍"), variable=self.mode, value="range", command=self._mode_changed
+        )
+        rb_range.grid(row=1, column=0, columnspan=2, sticky="w", pady=3)
+
+        # Quick preset buttons
+        btn_frame = ttk.Frame(outer)
+        for label, days in [(T("近 3 天"), 3), (T("近 7 天"), 7), (T("近 30 天"), 30)]:
+            ttk.Button(btn_frame, text=label, command=lambda d=days: self._fill_preset(d)).pack(
+                side="left", padx=(0, 4)
+            )
+        btn_frame.grid(row=2, column=0, columnspan=2, sticky="w", pady=(4, 2))
+
+        # From date row
+        from_label = ttk.Label(outer, text=T("開始日期"))
+        from_label.grid(row=3, column=0, sticky="w", pady=2)
+        today = date.today()
+        self.from_var = tk.StringVar(value=(today - timedelta(days=6)).strftime("%Y-%m-%d"))
+        from_entry = ttk.Entry(outer, textvariable=self.from_var, width=14)
+        from_entry.grid(row=3, column=1, sticky="w", pady=2, padx=(8, 0))
+
+        # To date row
+        to_label = ttk.Label(outer, text=T("結束日期"))
+        to_label.grid(row=4, column=0, sticky="w", pady=2)
+        self.to_var = tk.StringVar(value=today.strftime("%Y-%m-%d"))
+        to_entry = ttk.Entry(outer, textvariable=self.to_var, width=14)
+        to_entry.grid(row=4, column=1, sticky="w", pady=2, padx=(8, 0))
+
+        self._range_widgets = [btn_frame, from_label, from_entry, to_label, to_entry]
+
+        bar = ttk.Frame(outer)
+        bar.grid(row=5, column=0, columnspan=2, sticky="e", pady=(12, 0))
+        ttk.Button(bar, text=T("取消"), command=self.destroy).pack(side="right")
+        ttk.Button(bar, text=T("匯出"), style="Accent.TButton", command=self._export).pack(
+            side="right", padx=6
+        )
+
+        self._mode_changed()
+        theme.center(self, master)
+        theme.modal(self, master)
+
+    def _fill_preset(self, days: int) -> None:
+        from datetime import date, timedelta
+
+        today = date.today()
+        self.from_var.set((today - timedelta(days=days - 1)).strftime("%Y-%m-%d"))
+        self.to_var.set(today.strftime("%Y-%m-%d"))
+
+    def _mode_changed(self) -> None:
+        in_range = self.mode.get() == "range"
+        for w in self._range_widgets:
+            w.grid() if in_range else w.grid_remove()
+
+    def _export(self) -> None:
+        from tkinter import filedialog
+
+        dest = filedialog.asksaveasfilename(
+            parent=self,
+            defaultextension=".log",
+            filetypes=[("log", "*.log")],
+            initialfile=time.strftime("dexmart-hmi-log-%Y%m%d.log"),
+        )
+        if not dest:
+            return
+
+        try:
+            lines = self._collect_lines()
+        except (OSError, ValueError) as exc:
+            messagebox.showerror(T("匯出日誌…"), str(exc), parent=self)
+            return
+
+        if not lines:
+            messagebox.showinfo(T("匯出日誌…"), T("沒有連線記錄可匯出"), parent=self)
+            return
+
+        try:
+            Path(dest).write_text("\n".join(lines) + "\n", encoding="utf-8")
+        except OSError as exc:
+            messagebox.showerror(T("匯出日誌…"), str(exc), parent=self)
+            return
+
+        messagebox.showinfo(T("匯出日誌…"), T("已存到 {p}", p=dest), parent=self)
+        self.destroy()
+
+    def _collect_lines(self) -> list[str]:
+        if self.mode.get() == "session":
+            return self._session_lines()
+
+        from datetime import datetime
+
+        try:
+            from_date = datetime.strptime(self.from_var.get(), "%Y-%m-%d").date()
+            to_date = datetime.strptime(self.to_var.get(), "%Y-%m-%d").date()
+        except ValueError as exc:
+            raise ValueError(T("日期格式錯誤：{e}", e=exc)) from exc
+        return self._range_lines(from_date, to_date)
+
+    def _session_lines(self) -> list[str]:
+        from datetime import datetime
+
+        if log.session_start is None or log.path is None:
+            return []
+        cutoff = datetime.fromtimestamp(log.session_start)
+        try:
+            raw = log.path.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError as exc:
+            raise OSError(str(exc)) from exc
+
+        result: list[str] = []
+        include = False
+        for line in raw:
+            ts_str = line[:23]
+            try:
+                ts = datetime.strptime(ts_str, "%Y-%m-%d %H:%M:%S,%f")
+                include = ts >= cutoff
+            except ValueError:
+                pass  # continuation line: keep the current include state
+            if include:
+                result.append(line)
+        return result
+
+    def _range_lines(self, from_date, to_date) -> list[str]:
+        from_name = from_date.strftime("hmi-%Y%m%d.log")
+        to_name = to_date.strftime("hmi-%Y%m%d.log")
+        files = sorted(f for f in self.directory.glob("hmi-*.log") if from_name <= f.name <= to_name)
+        result: list[str] = []
+        for f in files:
+            try:
+                result.extend(f.read_text(encoding="utf-8", errors="replace").splitlines())
+            except OSError as exc:
+                raise OSError(str(exc)) from exc
+        return result
 
 
 class AdvancedDialog(tk.Toplevel):
@@ -1605,6 +1777,7 @@ class App(tk.Tk):
                     messagebox.showerror(T("連線"), describe(result))
                 return
             log.info("connect", backend=s["backend"], channel=s["channel"], online=list(result[1]))
+            log.session_start = time.time()
             self.controller, online, current, self.model_source = result
             self.online = set(online)
             self._last_retry, self._tried = 0.0, {}

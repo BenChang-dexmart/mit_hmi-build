@@ -585,4 +585,16 @@ TABLE: dict[str, str] = {
     "拉桿：Node {n}　{model}": "Sliders: Node {n}　{model}",
     "拉桿：—": "Sliders: —",
     "搜尋": "Search",
+    # log export dialog
+    "匯出日誌…": "Export log…",
+    "本次連線": "This connection",
+    "日期範圍": "Date range",
+    "近 3 天": "Last 3 days",
+    "近 7 天": "Last 7 days",
+    "近 30 天": "Last 30 days",
+    "匯出": "Export",
+    "沒有連線記錄可匯出": "No connection log to export",
+    "開始日期": "From date",
+    "結束日期": "To date",
+    "日期格式錯誤：{e}": "Invalid date: {e}",
 }

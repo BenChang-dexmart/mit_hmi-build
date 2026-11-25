@@ -22,6 +22,7 @@ KEYS = ("Speed", "Duty", "ACC", "DEC", "Torque")
 _NOT_AVAILABLE = "NA"
 _UNKNOWN = "?"  # A_HMI's own 'no such cell'
 _CONTROL_MODE_SPEED, _CONTROL_MODE_DUTY = 0, 1
+_MAX_DEPTH = 32  # a file's tables name each other: a loop must end here, not in a RecursionError
 
 
 class _Unresolved(Exception):
@@ -38,7 +39,7 @@ def _kind(text: str) -> str:
 
 
 def _integer(text: str) -> int:
-    if not re.fullmatch(r"[+-]?\d+", text):
+    if not re.fullmatch(r"[+-]?\d{1,9}", text):
         raise _Unresolved(f"not a number: {text!r}")
     return int(text)
 
@@ -103,6 +104,8 @@ def _digit_row(
 def _lookup(
     optables: OpTables, table_index: int, args: Sequence[str], start: int, raws: Sequence[int | None]
 ) -> str:
+    if start > _MAX_DEPTH:
+        raise _Unresolved("tables nest too deep")
     _index(table_index)
     if table_index >= len(optables.tables):
         return _UNKNOWN
@@ -139,7 +142,12 @@ def resolve_op_source(item: DiagItem, raws: Sequence[int | None], optables: OpTa
     None when the row is no ReadOpTable row, the file's Code is not one A_HMI handles, or the rule has no
     defined answer here: A_HMI's own '?', an empty cell, a value or index outside a table, or an argument that
     is not a number. The caller keeps the file's Source text then."""
-    if item.function != "ReadOpTable" or _kind(item.source) != "Table" or optables.code not in CODES:
+    if (
+        item.function != "ReadOpTable"
+        or _kind(item.source) != "Table"
+        or optables.code not in CODES
+        or not optables.trusted
+    ):
         return None
     try:
         answer = _lookup(optables, _integer(item.source[5:7]) - 1, item.arguments, 0, raws)

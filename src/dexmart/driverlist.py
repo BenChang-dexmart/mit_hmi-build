@@ -131,6 +131,7 @@ class OpTables:
     code: str = ""
     digital: dict[str, tuple[str, ...]] = field(default_factory=dict)
     tables: tuple[DiagTable, ...] = ()
+    trusted: bool = True  # False when a Diag row was not kept as an item: positions would not match A_HMI's
 
 
 @dataclass(frozen=True)
@@ -226,50 +227,109 @@ _DIGITAL_LISTS = {
 }
 
 
-def _ahmi_fields(row: list[str]) -> list[str]:
-    """The fields A_HMI's own CSV reader (tm_ReadCSV) makes of a line. It drops the empty field after the last
-    comma, but a single final comma after a text stays in that text ('Speed,'). C05IDA1 V0300 and F02MDB
-    V0203, V0300 and V0400 have such lines, so a table or argument there is not what it was meant to be."""
-    if row and row[-1] == "":
-        if len(row) >= 2 and row[-2] != "":
-            return [*row[:-2], row[-2] + ","]
-        return row[:-1]
-    return row
+def _ahmi_fields(line: str) -> list[str]:
+    """The fields A_HMI's own CSV reader (tm_ReadCSV) makes of one line, including what it keeps when it
+    gives up on a bad quote. It drops the empty field after the last comma, but a single final comma after
+    a text stays in that text ('Speed,'): C05IDA1 V0300 and F02MDB V0203, V0300 and V0400 have such lines."""
+    out: list[str] = []
+    state, text, last = "start", "", len(line) - 1
+    i = 0
+    while i <= last:
+        c = line[i]
+        if state == "start":
+            if c == '"':
+                state = "quoted"
+            elif c == ",":
+                out.append(text)
+            else:
+                text += c
+                if i == last:
+                    out.append(text)
+                else:
+                    state = "plain"
+        elif state == "quoted":
+            if c != '"':
+                text += c
+            elif i == last:
+                out.append(text)
+                text, state = "", "start"
+            elif line[i + 1] == '"':
+                text += c
+                i += 1
+            elif line[i + 1] == ",":
+                out.append(text)
+                i += 1
+                text, state = "", "start"
+            else:
+                return out
+        elif c == '"':
+            return out
+        elif i == last:
+            out.append(text + c)
+            text, state = "", "start"
+        elif c == ",":
+            out.append(text)
+            text, state = "", "start"
+        else:
+            text += c
+        i += 1
+    return out
+
+
+def _diagnosis_lines(text: str) -> list[str]:
+    """The lines of the Diagnosis section after its header line, up to DataEnd (A_HMI reads it line by line)."""
+    lines = re.split(r"\r\n|\n|\r", text)
+    start = next((i for i, line in enumerate(lines) if line.startswith("DataType,Diagnosis")), None)
+    if start is None:
+        return []
+    out = []
+    for line in lines[start + 2 :]:
+        if _ahmi_fields(line)[:1] == ["DataEnd"]:
+            break
+        out.append(line)
+    return out
 
 
 def _until_empty(cells: list[str]) -> tuple[str, ...]:
     return tuple(itertools.takewhile(lambda cell: cell != "", cells))
 
 
-def _parse_diagnosis(
-    rows: list[list[str]],
-) -> tuple[list[DiagItem], dict[str, tuple[str, ...]], tuple[DiagTable, ...]]:
+def _parse_diagnosis(lines: list[str]) -> tuple[list[DiagItem], OpTables]:
     """The Diag rows, Digital* lists and tables of a Diagnosis section, read as A_HMI's tmReadDiagnosisCode85
-    reads them (a table ends at TableEnd or at its first row that is too short)."""
+    reads them: line by line with its CSV reader, Digital* lines appended, a table ending at TableEnd or at
+    its first row that is too short. A_HMI counts every row whose first cell starts with 'Diag' as an item
+    and the rule indexes them by position; a row we do not keep as an item would shift that, so the tables
+    are then marked untrusted."""
     items: list[DiagItem] = []
     digital: dict[str, tuple[str, ...]] = {}
     tables: list[DiagTable] = []
+    trusted = True
     pos = 0
-    while pos < len(rows):
-        r = rows[pos]
+    while pos < len(lines):
+        line = lines[pos]
         pos += 1
-        fields = _ahmi_fields(r)
+        fields = _ahmi_fields(line)
         head = fields[0] if fields else ""
-        if re.fullmatch(r"Diag\d+", r[0] if r else ""):
-            function = fields[7] if len(fields) > 7 else ""
-            arguments = _until_empty(fields[8:]) if function else ()
-            items.append(DiagItem(r[0], r[1], r[2], r[3], _hex(r[4]), r[5], r[6], function, arguments))
-        elif head in _DIGITAL_LISTS:
-            digital[_DIGITAL_LISTS[head]] = _until_empty(fields[1:])
+        if head in _DIGITAL_LISTS:
+            key = _DIGITAL_LISTS[head]
+            digital[key] = (*digital.get(key, ()), *_until_empty(fields[1:]))
+        elif head.startswith("Diag"):
+            r = next(csv.reader([line]))
+            if re.fullmatch(r"Diag\d+", r[0]):
+                function = fields[7] if len(fields) > 7 else ""
+                arguments = _until_empty(fields[8:]) if function else ()
+                items.append(DiagItem(r[0], r[1], r[2], r[3], _hex(r[4]), r[5], r[6], function, arguments))
+            else:
+                trusted = False
         elif head.startswith("Table"):
-            if pos >= len(rows):
+            if pos >= len(lines):
                 break
-            columns = _until_empty(_ahmi_fields(rows[pos])[1:])
+            columns = _until_empty(_ahmi_fields(lines[pos])[1:])
             pos += 1
             labels: list[str] = []
             cells: list[tuple[str, ...]] = []
-            while pos < len(rows):
-                cur = _ahmi_fields(rows[pos])
+            while pos < len(lines):
+                cur = _ahmi_fields(lines[pos])
                 pos += 1
                 label = cur[0] if cur else ""
                 if label == "TableEnd":
@@ -280,7 +340,7 @@ def _parse_diagnosis(
                 cells.append(tuple(cur[1 : 1 + len(columns)]))
             name = fields[1] if len(fields) > 1 else ""
             tables.append(DiagTable(name, tuple(labels), columns, tuple(cells)))
-    return items, digital, tuple(tables)
+    return items, OpTables("", digital, tuple(tables), trusted)
 
 
 def parse_ddi2(text: str) -> dict:
@@ -313,8 +373,8 @@ def parse_ddi2(text: str) -> dict:
             key = {"Alarm": "alarm_history", "COM_Error": "com_error_history"}[sub]
             out[key] = [_item(r[1], r[2], r[3], "Unsigned", _hex(r[0])) for r in data]
         elif kind == "Diagnosis":
-            out["diagnosis"], digital, tables = _parse_diagnosis(data)
-            out["optables"] = OpTables(code, digital, tables)
+            out["diagnosis"], tables = _parse_diagnosis(_diagnosis_lines(text))
+            out["optables"] = replace(tables, code=code)
     return out
 
 

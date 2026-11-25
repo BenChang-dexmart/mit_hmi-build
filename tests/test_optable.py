@@ -155,17 +155,98 @@ def test_ddi2_tables_and_digital_lists_are_kept(oms2):
 
 
 @pytest.mark.parametrize(
-    "fields, expected",
+    "line, expected",
     [
-        (["a", "b", ""], ["a", "b,"]),  # a lone final comma stays in the text
-        (["a", "b", "", ""], ["a", "b", ""]),  # one empty field after the last comma is dropped
-        (["a", "", "", ""], ["a", "", ""]),
-        (["a", "b"], ["a", "b"]),
-        ([""], []),
+        ("a,b,", ["a", "b,"]),  # a lone final comma stays in the text
+        ("a,b,,", ["a", "b", ""]),  # one empty field after the last comma is dropped
+        ("a,,,", ["a", "", ""]),
+        ("a,b", ["a", "b"]),
+        ("", []),
+        ('a,"b,c",d', ["a", "b,c", "d"]),
+        ('a,"Speed",', ["a", "Speed"]),  # a quoted last field followed by a comma: no empty field after it
+        ('a,"b""c",d', ["a", 'b"c', "d"]),
+        ('x,y"z,w', ["x"]),  # a quote inside a plain field: the reader gives up and keeps what it had
+        ('x,"y"z,w', ["x"]),  # text after a closing quote: same
     ],
 )
-def test_ahmi_csv_reader_quirk(fields, expected):
-    assert _ahmi_fields(fields) == expected
+def test_ahmi_csv_reader(line, expected):
+    assert _ahmi_fields(line) == expected
+
+
+def _oms2_text():
+    found = scan_files().files[("OMS2", "MD1", 101)]
+    return found.ddi2.read_text(encoding="utf-8-sig")
+
+
+def _resolve_in(text, key="Diag10", **values):
+    parsed = driverlist.parse_ddi2(text)
+    row = next(d for d in parsed["diagnosis"] if d.key == key)
+    raws = [0] * len(parsed["diagnosis"])
+    for k, v in values.items():
+        raws[[d.key for d in parsed["diagnosis"]].index(k)] = v
+    return resolve_op_source(row, raws, parsed["optables"])
+
+
+_SPEED_ROW = "DigitalSpeed,參數 03-01,參數 03-02,"
+
+
+def test_a_broken_quote_in_a_digital_list_leaves_no_entry_to_guess():
+    """A_HMI's reader gives up at the quote and keeps only the cells before it: entry 1 does not exist there."""
+    text = _oms2_text()
+    assert _SPEED_ROW in text
+    values = {"Diag07": 0, "Diag08": 1, "Diag09": 1}
+    assert _resolve_in(text, **values) == "參數 03-02"
+    assert _resolve_in(text.replace(_SPEED_ROW, 'DigitalSpeed,參數 03-01",參數 03-02,'), **values) is None
+
+
+def test_a_quoted_key_with_a_final_comma_is_the_key():
+    text = _oms2_text()
+    row = "Diag10,M1: 目標速度,OP Data,Signed,4603h,單位: RPM,Table03,ReadOpTable,Diag07,Diag08,Diag09,Speed"
+    assert row in text
+    values = {"Diag07": 0, "Diag08": 1, "Diag09": 2}
+    assert _resolve_in(text.replace(row, row.replace(",Speed", ',"Speed",') + ","), **values) == "參數 03-03"
+
+
+def test_a_second_digital_list_line_is_appended_not_substituted():
+    text = _oms2_text()
+    more = text.replace(_SPEED_ROW, "DigitalSpeed,參數 03-05,,\n" + _SPEED_ROW, 1)
+    assert _resolve_in(more, Diag07=0, Diag08=1, Diag09=0) == "參數 03-05"  # the extra line comes first
+    assert _resolve_in(more, Diag07=0, Diag08=1, Diag09=1) == "參數 03-01"
+
+
+def test_a_diag_row_we_do_not_keep_makes_the_positions_untrusted():
+    text = _oms2_text().replace("\nDiag01,", "\nDiagAux,", 1)
+    assert driverlist.parse_ddi2(text)["optables"].trusted is False
+    assert _resolve_in(text, Diag07=0, Diag08=1, Diag09=2) is None
+
+
+def test_malformed_arguments_and_looping_tables_give_none_not_an_error(oms2):
+    row = next(d for d in oms2.diagnosis if d.key == "Diag10")
+    raws = _raws(oms2, Diag07=0, Diag08=1, Diag09=2)
+    assert (
+        resolve_op_source(replace(row, arguments=("9" * 4301, "1", "2", "Speed")), raws, oms2.optables)
+        is None
+    )
+    loop = driverlist.DiagTable("loop", ("0",), ("0",), (("Table01",),))
+    tables = replace(oms2.optables, tables=(loop,))
+    deep = replace(row, source="Table01", arguments=("0",) * 1100)
+    assert resolve_op_source(deep, raws, tables) is None
+
+
+def test_the_diagnosis_page_opens_only_a_whole_parameter_id():
+    from types import SimpleNamespace
+
+    from dexmart_hmi.pages import DiagnosisPage
+
+    page = SimpleNamespace(motor=SimpleNamespace(catalog={"03-05": object()}))
+
+    def reading(text):
+        return SimpleNamespace(shown_source=text, resolved=text)
+
+    assert DiagnosisPage._param_id(page, reading("參數 03-05")) == "03-05"
+    assert DiagnosisPage._param_id(page, reading("參數 103-05")) is None
+    assert DiagnosisPage._param_id(page, reading("Input 03-05-1")) is None
+    assert DiagnosisPage._param_id(page, reading("參數 03-06")) is None
 
 
 @pytest.mark.parametrize(
@@ -192,13 +273,19 @@ def test_the_rule_never_raises_on_any_bundled_file():
         if found.ddi2 is None:
             continue
         f = load_driver_file(*key)
+        known = {"NA"}  # an answer is one of the file's own words, never an invented one
+        for t in f.optables.tables:
+            known.update(t.columns)
+            known.update(c for row in t.cells for c in row)
+        for entries in f.optables.digital.values():
+            known.update(entries)
         for d in f.diagnosis:
             if d.function != "ReadOpTable":
                 continue
             for _ in range(20):
                 raws = [rnd.choice([0, 1, 2, 3, 4, 5, 6, 7, 8, 99, 65535, None]) for _ in f.diagnosis]
                 got = resolve_op_source(d, raws, f.optables)
-                assert got is None or isinstance(got, str) and got != ""
+                assert got is None or got in known
                 checked += 1
                 answers += got is not None
     assert checked > 5000 and answers > 500  # the rule answers on the real files, not only refuses

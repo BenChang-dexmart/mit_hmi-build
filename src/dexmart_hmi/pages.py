@@ -1428,7 +1428,7 @@ class DiagnosisPage(Page):
                             "", "end", iid=f"g:{group}", values=(group, "", "", ""), tags=("section",)
                         )
                 value = "NA" if r.value is None else self._value_text(r)
-                row = (r.name, r.source, value, r.description)
+                row = (r.name, r.shown_source, value, r.description)
                 if self.tree.exists(r.key):
                     self.tree.item(r.key, values=row)
                 else:
@@ -1437,11 +1437,28 @@ class DiagnosisPage(Page):
                 self.rows[r.key] = r
             if new:
                 _stripe(self.tree)
-                for key, r in self.rows.items():
-                    if _PID.search(r.source or ""):
-                        self.tree.item(key, tags=(*self.tree.item(key, "tags"), "link"))
+            self._mark_links()
 
         self.app.worker.submit(m.read_diagnosis, done, done)
+
+    def _param_id(self, r) -> str | None:
+        """The parameter a row's shown Source names. A resolved OP Data row names one only when this drive's
+        catalog has it: A_HMI opens its modifier for any id, but an id we cannot edit keeps the row's hint."""
+        match = _PID.search(r.shown_source or "")
+        if match is None:
+            return None
+        if r.resolved is not None and match[0] not in ((self.motor and self.motor.catalog) or {}):
+            return None
+        return match[0]
+
+    def _mark_links(self) -> None:
+        """Blue link style for the rows that name a parameter, by what each shows now (a resolved row changes)."""
+        for key, r in self.rows.items():
+            tags = [t for t in self.tree.item(key, "tags") if t != "link"]
+            if self._param_id(r) is not None:
+                tags.append("link")
+            if tags != list(self.tree.item(key, "tags")):
+                self.tree.item(key, tags=tags)
 
     @staticmethod
     def _value_text(r):
@@ -1455,14 +1472,14 @@ class DiagnosisPage(Page):
         sel = self.tree.selection()
         r = self.rows.get(sel[0]) if sel else None
         if r is not None:
-            hint = "　" + (T("（雙擊可修改此參數）") if _PID.search(r.source or "") else self._why_not(r))
+            hint = "　" + (T("（雙擊可修改此參數）") if self._param_id(r) else self._why_not(r))
             self.desc.configure(text=f"{r.name}\n{r.description}{hint}")
 
     @staticmethod
     def _why_not(r) -> str:
-        """Why a row without a parameter number cannot be edited here. Table03 rows come from a 03-xx/04-xx
-        segment picked by the drive; the rule (ReadOpTable, Diag07..09) is not parsed, so no row is guessed."""
-        if (r.source or "").startswith("Table03"):
+        """Why a row without a parameter number cannot be edited here. A Table03 row that gave no parameter
+        (the drive's values name none, or the file's rule has no answer) points to the 03/04 groups."""
+        if (r.source or "").startswith("Table03") and (r.resolved is None or _PID.search(r.resolved)):
             return T("此列由 03／04 組參數決定，請到參數分頁修改 03-xx／04-xx。")
         return T("此項為量測值，無法修改。")
 
@@ -1471,15 +1488,15 @@ class DiagnosisPage(Page):
         r = self.rows.get(sel[0]) if sel else None
         if r is None:
             return
-        match = _PID.search(r.source or "")
-        if match and self.motor is not None and self.motor is not self.app.motor:
+        pid = self._param_id(r)
+        if pid and self.motor is not None and self.motor is not self.app.motor:
             # the keypad writes the current axis: a window of another node must not open it
             messagebox.showinfo(
                 r.name, T("要修改請先把目前軸切換到 Node {n}。", n=self.motor.node), parent=self
             )
-        elif match and self.motor and self.motor.catalog and match[0] in self.motor.catalog:
-            self.app.pages["params"].edit(match[0])
-        elif not match:
+        elif pid and self.motor and self.motor.catalog and pid in self.motor.catalog:
+            self.app.pages["params"].edit(pid)
+        elif not pid:
             messagebox.showinfo(r.name, self._why_not(r), parent=self)
 
 

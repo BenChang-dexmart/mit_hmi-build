@@ -2059,23 +2059,82 @@ def test_wrap_width_follows_the_font_and_tool_windows_grow_to_their_content(app)
         app.cia402._close()
 
 
+def _diag_refresh(app, until):
+    diag = app.pages["diag"]
+    _until(app, lambda: not diag._pending)
+    diag.refresh()
+    _until(app, lambda: not diag._pending and until(diag.rows), 10.0)
+    return diag
+
+
 def test_diagnosis_rows_without_a_parameter_explain_why_instead_of_opening_the_keypad(app, monkeypatch):
     from dexmart_hmi import pages
     from dexmart_hmi.pages import CalcDialog
 
     _connect(app)
-    diag = app.pages["diag"]
-    diag.refresh()
-    _until(app, lambda: any((r.source or "") == "Table03" for r in diag.rows.values()), 10.0)
+    # the mock drive runs MIT mode (01-11 = 6) and its file (OMS2MD1 V0100) has no table for it: no answer
+    diag = _diag_refresh(app, lambda rows: "Diag10" in rows)
+    assert diag.tree.set("Diag10", "source") == "Table03" and "link" not in diag.tree.item("Diag10", "tags")
     shown = []
     monkeypatch.setattr(pages.messagebox, "showinfo", lambda title, text, **k: shown.append(text))
-    for source, words in (("Table03", "03-xx"), ("NA", "量測值")):
-        key = next(k for k, r in diag.rows.items() if r.source == source)
+    for key, words in (("Diag10", "03-xx"), ("Diag03", "量測值")):
         diag.tree.selection_set(key)
         diag._edit(None)
         assert words in shown[-1]
     _pump(app, 0.2)
     assert not [w for w in app.winfo_children() if isinstance(w, CalcDialog)]
+
+
+def test_diagnosis_op_data_rows_show_their_parameter_and_open_the_one_shown(app, monkeypatch):
+    _connect(app)
+    drive = _drive(app)
+    opened = []
+    monkeypatch.setattr(app.pages["params"], "edit", opened.append)
+    # Speed mode (01-11 = 0), digital setting (01-12 = 1), digital number 2: Speed names 03-03
+    drive.ram[(1, 11)], drive.ram[(1, 12)], drive.od[(0x3046, 3)] = 0, 1, 2
+    diag = _diag_refresh(app, lambda rows: rows["Diag10"].resolved == "參數 03-03")
+    assert diag.tree.set("Diag10", "source") == "參數 03-03" and "link" in diag.tree.item("Diag10", "tags")
+    assert diag.tree.set("Diag11", "source") == "NA" and "link" not in diag.tree.item("Diag11", "tags")
+    # the digital number changes: the row, its link and the id a double-click opens follow
+    drive.od[(0x3046, 3)] = 5
+    _diag_refresh(app, lambda rows: rows["Diag10"].resolved == "參數 03-18")
+    diag.tree.selection_set("Diag10")
+    diag._edit(None)
+    assert opened == ["03-18"]  # the id shown now, not the one of the first refresh
+    diag._show_desc()
+    assert "雙擊可修改" in diag.desc.cget("text")
+    # a non-parameter answer is no link and gives the measured-value hint
+    drive.ram[(1, 12)] = 0  # Table05: Speed is the Analog X column
+    _diag_refresh(app, lambda rows: rows["Diag10"].resolved == "Analog X")
+    assert "link" not in diag.tree.item("Diag10", "tags")
+    diag._show_desc()
+    assert "量測值" in diag.desc.cget("text")
+
+
+def test_diagnosis_row_resolved_to_a_parameter_the_catalog_lacks_keeps_the_hint(app, monkeypatch):
+    from dexmart_hmi import pages
+
+    _connect(app)
+    monkeypatch.delitem(app.motor.catalog, "03-09")
+    opened, shown = [], []
+    monkeypatch.setattr(app.pages["params"], "edit", opened.append)
+    monkeypatch.setattr(pages.messagebox, "showinfo", lambda title, text, **k: shown.append(text))
+    _drive(app).ram[(1, 11)] = 0
+    diag = _diag_refresh(app, lambda rows: rows["Diag14"].resolved == "參數 03-09")  # Torque, number 0
+    assert "link" not in diag.tree.item("Diag14", "tags")
+    diag.tree.selection_set("Diag14")
+    diag._edit(None)
+    assert not opened and "03-xx" in shown[-1]
+
+
+def test_diagnosis_resolved_text_follows_the_interface_language(app):
+    from dexmart import driverlist
+
+    driverlist.set_language("EN")
+    _connect(app)
+    _drive(app).ram[(1, 11)] = 0
+    diag = _diag_refresh(app, lambda rows: rows["Diag14"].resolved is not None)
+    assert diag.tree.set("Diag14", "source") == "Parameter 03-09"
 
 
 def test_copy_params_writes_eep_to_the_chosen_targets_with_backup_and_read_back(multi, monkeypatch, tmp_path):

@@ -2254,6 +2254,16 @@ def test_diagnosis_opens_in_its_own_window_and_never_edits_another_axis(multi, m
     assert (7, "diag") not in multi.axis_windows
 
 
+def test_a_driver_file_change_closes_the_windows_of_that_axis(multi):
+    multi.select_axis(6)
+    multi.open_axis_monitor(6, "diag")
+    multi.open_axis_monitor(6)
+    multi.open_axis_monitor(7, "diag")
+    multi.motor.use_driver_file(("B01", "VDU2", 401))
+    multi.driver_file_changed(multi.motor)
+    assert list(multi.axis_windows) == [(7, "diag")]
+
+
 def test_copy_params_reports_a_failed_backup_and_writes_nothing(multi, monkeypatch, tmp_path):
     from dexmart_hmi import copy_params
 

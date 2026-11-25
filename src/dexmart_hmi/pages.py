@@ -376,7 +376,7 @@ def _no_data_file(tree, motor, columns) -> bool:
 
 class ParamsPage(Page):
     """Parameters of the current axis. Offline (no connection) a parameter file can be picked to see every row:
-    the drive columns show ？ and default/max/min come from the file. Offline nothing is written or read."""
+    every drive column (value, default, max, min, Ram) shows ？. Offline nothing is written or read."""
 
     def __init__(self, master, app):
         super().__init__(master, app)
@@ -575,8 +575,7 @@ class ParamsPage(Page):
             self._fill_rows(self.offline_catalog, self.offline_groups, None)
 
     def _fill_rows(self, catalog, groups, cells):
-        """Section rows and parameter rows. cells None (offline) shows ？ for the drive values and the file's
-        default/max/min."""
+        """Section rows and parameter rows. cells None (offline) shows ？ in every drive column."""
         group = None
         for pid, e in sorted(catalog.items()):
             g = int(pid[:2])
@@ -585,7 +584,7 @@ class ParamsPage(Page):
                 self.tree.insert(
                     "", "end", iid=f"g{g}", values=("", "", _group_title(groups, g)), tags=("section",)
                 )
-            row = cells or ("？", e.default, e.raw_max, e.raw_min, "？")
+            row = cells or ("？",) * 5
             name = (
                 "-" if self.app.locked(e) else e.name
             )  # as A_HMI: an engineer-level row has no name at level 0

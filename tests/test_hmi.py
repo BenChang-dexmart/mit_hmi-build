@@ -2011,7 +2011,7 @@ def test_params_page_offline_view_shows_a_file_and_hides_when_connected(app):
     pid = next(iter(sorted(params.offline_catalog)))
     row = params.tree.item(pid, "values")
     e = params.offline_catalog[pid]
-    assert row[3] == "？" and row[7] == "？" and row[4] == str(e.default)
+    assert row[3:] == ("？",) * 5
     params.tree.selection_set(pid)
     _pump(app, 0.1)
     assert e.name in params.desc.cget("text")
@@ -2022,7 +2022,18 @@ def test_params_page_offline_view_shows_a_file_and_hides_when_connected(app):
     assert params.tree.item(pid, "values")[3] != "？"
     app.disconnect()
     _until(app, lambda: params.offline_bar.winfo_manager() == "pack")
-    assert params.tree.item(pid, "values")[3] == "？"
+    assert params.tree.item(pid, "values")[3:] == ("？",) * 5
+
+
+def test_params_page_offline_rows_show_question_marks_in_every_value_column(app):
+    params = app.pages["params"]
+    rows = [p for p in params.tree.get_children() if p in params.offline_catalog]
+    assert rows
+    assert all(params.tree.item(p, "values")[3:] == ("？",) * 5 for p in rows)
+    _connect(app)
+    _until(app, lambda: params.offline_bar.winfo_manager() == "")
+    pid = next(p for p in params.tree.get_children() if p in params.offline_catalog)
+    _until(app, lambda: not {"", "？"} & set(params.tree.item(pid, "values")[3:]))
 
 
 def test_file_window_offline_names_rows_from_the_offline_file(app):

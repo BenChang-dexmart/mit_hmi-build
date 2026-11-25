@@ -19,7 +19,7 @@ Dexmart 關節模組（PJI106／PJI78／PJI57）的設定與控制工具，分�
 | **MIT 控制** | 200 Hz 位置／速度／力矩控制；tau 上限是型號的峰值力矩；0.1 s 看門狗 |
 | **CANopen** | CiA 402（PP、PV、PT、CSP、CSV、CST、Homing）、Multi-Drive、PDO、NMT、EMCY、心跳 |
 | **多軸** | 同一條匯流排接多顆，用 `send_mit_many` 一次送出；HMI 有多軸總覽 |
-| **工具** | Multi-Drive、Multi-Drive Lite 視窗（照 A_HMI）；Mini-Master 匯流排監聽（只送 SDO 讀取與停止幀，可存 candump .log）；CiA 402 視窗七種模式 |
+| **工具** | Multi-Drive、Multi-Drive Lite 視窗（照 A_HMI）；Mini-Master 匯流排監聽（只送 SDO 讀取與停止幀，可存 candump .log）；CiA 402 視窗四種模式（PP、PV、PT、Homing） |
 | **轉接器** | CAN：gs_usb（InnoMaker、candleLight），Windows 經 WinUSB，Linux 經 SocketCAN。UART：USB 轉 RS-485（Modbus RTU／ASCII，照 A_HMI），可用參數、監視、診斷、Net IO、Multi-Drive／Lite、Mini-Master；MIT 與 CiA 402 需要 CAN |
 
 ## 支援的硬體

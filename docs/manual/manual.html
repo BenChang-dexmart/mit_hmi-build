@@ -182,7 +182,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <p><span class="step">Step 1</span>　點擊快速工具列的 ⚙（連線設定）。</p>
 <p><span class="step">Step 2</span>　設定連線：</p>
 <ul>
-<li>介面：Linux 為 gs_usb（SocketCAN），Windows 為 gs_usb。接 USB 轉 RS-485 時選 UART（RS-485），見 2.5。</li>
+<li>介面：Linux 為 gs_usb（SocketCAN），Windows 為 gs_usb。接 USB 轉 RS-485 或 RS-232 時選 UART，見 2.5。</li>
 <li>通道：下拉選單會列出插著的通道。Linux 介面未啟用時，會顯示要執行的 <code>ip link</code> 指令。</li>
 <li>傳輸速率：驅動器固定 1 Mbps。Linux 的速率由 <code>ip link</code> 設定（安裝時的 udev 規則已設為 1 Mbps），這個欄位只對 Windows 的 gs_usb 有作用。</li>
 <li>Node IDs：可填 <code>6</code> 或 <code>1-4,6</code>。MIT 只能用 Node 1～15。</li>
@@ -215,12 +215,12 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 </ol>
 
 <h2 id="s2-5">2.5 UART 連線</h2>
-<p>連線設定的「介面」選 <b>UART（RS-485）</b>，欄位改為：</p>
+<p>連線設定的「介面」選 <b>UART</b>，欄位改為：</p>
 <ul>
 <li>通道：序列埠（Windows <code>COM3</code>，Linux <code>/dev/ttyUSB0</code>）。</li>
 <li>鮑率、資料位元、同位檢查、停止位元：預設 115200、8、N、1（同 A_HMI）。</li>
 <li>通訊協議：Modbus RTU 或 Modbus ASCII，要與驅動器的設定相同（參數 09-18 Bit0：0 = RTU、1 = ASCII，寫 EEP 後要斷電重開才生效）。PJI 驅動器的 ASCII 也是 8 個資料位元、無同位、1 個停止位元（8N1），選 Modbus ASCII 時資料位元、同位、停止位元會自動改成 8、N、1。</li>
-<li>RS485 與站號（Slave ID）：勾選 RS485 時用站號欄的值（預設 255）；不勾時固定用 17，與 A_HMI 相同。</li>
+<li>RS-232 / RS-485 與站號（Slave ID）：選 RS-485 時用站號欄的值（預設 255）；選 RS-232 時固定用 17，與 A_HMI 相同，站號欄停用。</li>
 </ul>
 <p>一個序列埠只連一台驅動器，Node 取自驅動器的 09-19。程式開啟時不掃描，直接用設定的序列埠與站號連線。</p>
 <table>
@@ -585,6 +585,11 @@ DELAY 500</pre>
 <p>語言 (Language) 選單：中文(繁)、English。切換時連線不中斷；MIT 執行中、CiA 402 仍啟用、或 Multi-Drive 視窗送過運轉指令（先關閉該視窗）時不能切換。參數、監視、診斷的名稱與說明來自參數檔，跟著介面語言：內建的驅動器參數檔都有英文。預設值與最大／最小值一律取自繁體中文檔，切換語言不會改變寫入範圍。語言與連線設定存在 <code>~/.config/dexmart_hmi/settings.json</code>（Windows：<code>%APPDATA%\dexmart_hmi\</code>）。</p>
 <h2 id="s7-4">7.4 日誌與回報問題</h2>
 <p>啟動、掃描、連線、連線狀態的改變（逾時、轉接器錯誤、恢復，日誌中的 <code>link</code>）、寫入、Enable／Disable、緊急停止與程式錯誤都記錄在日誌；點擊 幫助 → 檢視日誌 可直接查看。日誌位置：Linux <code>~/.config/dexmart_hmi/logs/</code>，Windows <code>%APPDATA%\dexmart_hmi\logs\</code>，每天一檔，保留 14 天。程式發生錯誤時會跳出「程式錯誤」對話框並寫出日誌路徑。</p>
+<p><b>匯出日誌</b>：在「幫助 → 檢視日誌」視窗按「匯出日誌…」，可將日誌內容存成 <code>.log</code> 檔。有兩種模式：</p>
+<ul>
+<li><b>本次連線</b>：匯出從最近一次連線成功起到日誌末尾的所有行；未連線時停用。</li>
+<li><b>日期範圍</b>：輸入開始與結束日期（YYYY-MM-DD），合併該日期範圍內的日誌檔；按「近 3 天」「近 7 天」「近 30 天」快速填入。</li>
+</ul>
 <p><b>回報問題時</b>：點擊 幫助 → 匯出診斷包…，另存 zip（內含日誌、設定、版本、每個 Node 的識別資訊與 CiA 402 視窗的操作紀錄），連同操作步驟與發生時間一起交給 Dexmart 的聯絡窗口。</p>
 
 <!-- ================================================================ 8 -->

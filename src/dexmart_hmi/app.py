@@ -721,9 +721,7 @@ class LogWindow(tk.Toplevel):
         ttk.Button(buttons, text=T("關閉"), command=self.destroy).pack(side="right")
         ttk.Button(buttons, text=T("開啟資料夾"), command=self.open_folder).pack(side="right", padx=6)
         ttk.Button(buttons, text=T("重新整理"), command=self.refresh).pack(side="right")
-        ttk.Button(buttons, text=T("匯出日誌…"), command=lambda: LogExportDialog(self, self.directory)).pack(
-            side="right", padx=6
-        )
+        ttk.Button(buttons, text=T("匯出日誌…"), command=self._open_export).pack(side="right", padx=6)
         self.name = ttk.Label(buttons, style="Muted.TLabel")
         self.name.pack(side="left")
         ys, xs = ttk.Scrollbar(outer, orient="vertical"), ttk.Scrollbar(outer, orient="horizontal")
@@ -754,6 +752,14 @@ class LogWindow(tk.Toplevel):
         self.text.insert("1.0", "\n".join(lines))
         self.text.configure(state="disabled")
         self.text.see("end")
+
+    def _open_export(self) -> None:
+        """Guard: refuse while MIT streams (a modal dialog would hide the stop button)."""
+        app = self.master
+        if hasattr(app, "mit_active") and app.mit_active():
+            app.warn(T("匯出日誌…"), T("MIT 控制執行中，請先停止。"))
+            return
+        LogExportDialog(self, self.directory)
 
     def open_folder(self):
         import webbrowser
@@ -851,6 +857,13 @@ class LogExportDialog(tk.Toplevel):
         if not dest:
             return
 
+        import re
+
+        dest_path = Path(dest).resolve()
+        if dest_path.parent == self.directory.resolve() and re.match(r"hmi-\d{8}\.log$", dest_path.name):
+            messagebox.showerror(T("匯出日誌…"), T("不能覆寫來源日誌檔案"), parent=self)
+            return
+
         try:
             lines = self._collect_lines()
         except (OSError, ValueError) as exc:
@@ -881,6 +894,8 @@ class LogExportDialog(tk.Toplevel):
             to_date = datetime.strptime(self.to_var.get(), "%Y-%m-%d").date()
         except ValueError as exc:
             raise ValueError(T("日期格式錯誤：{e}", e=exc)) from exc
+        if from_date > to_date:
+            raise ValueError(T("開始日期不能晚於結束日期"))
         return self._range_lines(from_date, to_date)
 
     def _session_lines(self) -> list[str]:
@@ -908,9 +923,15 @@ class LogExportDialog(tk.Toplevel):
         return result
 
     def _range_lines(self, from_date, to_date) -> list[str]:
+        import re
+
         from_name = from_date.strftime("hmi-%Y%m%d.log")
         to_name = to_date.strftime("hmi-%Y%m%d.log")
-        files = sorted(f for f in self.directory.glob("hmi-*.log") if from_name <= f.name <= to_name)
+        files = sorted(
+            f
+            for f in self.directory.iterdir()
+            if re.match(r"hmi-\d{8}\.log$", f.name) and from_name <= f.name <= to_name
+        )
         result: list[str] = []
         for f in files:
             try:
@@ -1776,8 +1797,10 @@ class App(tk.Tk):
                     log.info("connect", error=f"{type(result).__name__}: {result}")
                     messagebox.showerror(T("連線"), describe(result))
                 return
+            log.session_start = (
+                int(time.time() * 1000) / 1000.0
+            )  # truncate to ms so connect record is included
             log.info("connect", backend=s["backend"], channel=s["channel"], online=list(result[1]))
-            log.session_start = time.time()
             self.controller, online, current, self.model_source = result
             self.online = set(online)
             self._last_retry, self._tried = 0.0, {}
@@ -1876,6 +1899,7 @@ class App(tk.Tk):
             return
         self.emergency_stop()
         log.info("disconnect")  # after the FD
+        log.session_start = None
         self._close_axis_windows()
         for page in self._listeners:
             page.on_disconnected()

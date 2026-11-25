@@ -597,4 +597,7 @@ TABLE: dict[str, str] = {
     "開始日期": "From date",
     "結束日期": "To date",
     "日期格式錯誤：{e}": "Invalid date: {e}",
+    "開始日期不能晚於結束日期": "Start date cannot be later than end date",
+    "不能覆寫來源日誌檔案": "Cannot overwrite a source log file",
+    "MIT 控制執行中，請先停止。": "Stop MIT control first.",
 }

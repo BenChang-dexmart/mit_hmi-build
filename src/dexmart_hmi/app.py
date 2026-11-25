@@ -17,6 +17,7 @@ from dexmart import Controller, __version__
 from dexmart.models import get_model
 
 from . import detect, log, search, theme
+from .daterange import MonthCalendar, RangePick, logged_days
 from .i18n import LANGS, T, lang, set_lang
 from .worker import (
     CANCELLED,
@@ -769,7 +770,7 @@ class LogWindow(tk.Toplevel):
 
 
 class LogExportDialog(tk.Toplevel):
-    """匯出日誌…: export lines from the current session or a user-specified date range."""
+    """匯出日誌…: export lines from the current session or from a day range clicked on a month calendar."""
 
     def __init__(self, master, directory: Path):
         from datetime import date, timedelta
@@ -787,7 +788,7 @@ class LogExportDialog(tk.Toplevel):
         rb_session = ttk.Radiobutton(
             outer, text=T("本次連線"), variable=self.mode, value="session", command=self._mode_changed
         )
-        rb_session.grid(row=0, column=0, columnspan=2, sticky="w", pady=3)
+        rb_session.grid(row=0, column=0, sticky="w", pady=3)
         if not session_ok:
             rb_session.state(["disabled"])
             self.mode.set("range")
@@ -795,35 +796,27 @@ class LogExportDialog(tk.Toplevel):
         rb_range = ttk.Radiobutton(
             outer, text=T("日期範圍"), variable=self.mode, value="range", command=self._mode_changed
         )
-        rb_range.grid(row=1, column=0, columnspan=2, sticky="w", pady=3)
+        rb_range.grid(row=1, column=0, sticky="w", pady=3)
 
-        # Quick preset buttons
         btn_frame = ttk.Frame(outer)
         for label, days in [(T("近 3 天"), 3), (T("近 7 天"), 7), (T("近 30 天"), 30)]:
             ttk.Button(btn_frame, text=label, command=lambda d=days: self._fill_preset(d)).pack(
                 side="left", padx=(0, 4)
             )
-        btn_frame.grid(row=2, column=0, columnspan=2, sticky="w", pady=(4, 2))
+        btn_frame.grid(row=2, column=0, sticky="w", pady=(4, 2))
 
-        # From date row
-        from_label = ttk.Label(outer, text=T("開始日期"))
-        from_label.grid(row=3, column=0, sticky="w", pady=2)
         today = date.today()
-        self.from_var = tk.StringVar(value=(today - timedelta(days=6)).strftime("%Y-%m-%d"))
-        from_entry = ttk.Entry(outer, textvariable=self.from_var, width=14)
-        from_entry.grid(row=3, column=1, sticky="w", pady=2, padx=(8, 0))
+        self.pick = RangePick(today - timedelta(days=6), today)
+        self.range_text = ttk.Label(outer)
+        self.calendar = MonthCalendar(outer, self.pick, logged_days(directory), self._range_changed)
+        self.calendar.grid(row=3, column=0, pady=(6, 2))
+        self.range_text.grid(row=4, column=0, pady=2)
+        self._range_changed()
 
-        # To date row
-        to_label = ttk.Label(outer, text=T("結束日期"))
-        to_label.grid(row=4, column=0, sticky="w", pady=2)
-        self.to_var = tk.StringVar(value=today.strftime("%Y-%m-%d"))
-        to_entry = ttk.Entry(outer, textvariable=self.to_var, width=14)
-        to_entry.grid(row=4, column=1, sticky="w", pady=2, padx=(8, 0))
-
-        self._range_widgets = [btn_frame, from_label, from_entry, to_label, to_entry]
+        self._range_widgets = [btn_frame, self.calendar, self.range_text]
 
         bar = ttk.Frame(outer)
-        bar.grid(row=5, column=0, columnspan=2, sticky="e", pady=(12, 0))
+        bar.grid(row=5, column=0, sticky="e", pady=(12, 0))
         ttk.Button(bar, text=T("取消"), command=self.destroy).pack(side="right")
         ttk.Button(bar, text=T("匯出"), style="Accent.TButton", command=self._export).pack(
             side="right", padx=6
@@ -833,12 +826,16 @@ class LogExportDialog(tk.Toplevel):
         theme.center(self, master)
         theme.modal(self, master)
 
+    def _range_changed(self) -> None:
+        self.range_text.configure(text=self.pick.text())
+
     def _fill_preset(self, days: int) -> None:
         from datetime import date, timedelta
 
         today = date.today()
-        self.from_var.set((today - timedelta(days=days - 1)).strftime("%Y-%m-%d"))
-        self.to_var.set(today.strftime("%Y-%m-%d"))
+        self.pick.set(today - timedelta(days=days - 1), today)
+        self.calendar.show_month(today)
+        self._range_changed()
 
     def _mode_changed(self) -> None:
         in_range = self.mode.get() == "range"
@@ -887,16 +884,7 @@ class LogExportDialog(tk.Toplevel):
         if self.mode.get() == "session":
             return self._session_lines()
 
-        from datetime import datetime
-
-        try:
-            from_date = datetime.strptime(self.from_var.get(), "%Y-%m-%d").date()
-            to_date = datetime.strptime(self.to_var.get(), "%Y-%m-%d").date()
-        except ValueError as exc:
-            raise ValueError(T("日期格式錯誤：{e}", e=exc)) from exc
-        if from_date > to_date:
-            raise ValueError(T("開始日期不能晚於結束日期"))
-        return self._range_lines(from_date, to_date)
+        return self._range_lines(self.pick.start, self.pick.end)
 
     def _session_lines(self) -> list[str]:
         from datetime import datetime

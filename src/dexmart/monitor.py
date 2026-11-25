@@ -1,9 +1,10 @@
 """Read data registers described by a DRIVERLIST .ddi2 file: monitor, history, dynamic pages, diagnosis."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
-from .driverlist import DataItem, DiagItem, modbus_to_sdo
+from .driverlist import DataItem, DiagItem, OpTables, modbus_to_sdo
 from .errors import ConfigError
+from .optable import resolve_op_source
 
 
 @dataclass(frozen=True)
@@ -24,6 +25,11 @@ class DiagReading:
     value: int | None
     description: str
     source: str
+    resolved: str | None = None  # a ReadOpTable row's Source for the current values (optable.py)
+
+    @property
+    def shown_source(self) -> str:
+        return self.source if self.resolved is None else self.resolved
 
 
 def read_items(sdo, items: list[DataItem]) -> dict[str, Reading]:
@@ -36,7 +42,8 @@ def read_items(sdo, items: list[DataItem]) -> dict[str, Reading]:
     return out
 
 
-def read_diagnosis(sdo, items: list[DiagItem]) -> list[DiagReading]:
+def read_diagnosis(sdo, items: list[DiagItem], optables: OpTables | None = None) -> list[DiagReading]:
+    """One reading per item. With the file's `optables`, a ReadOpTable row also carries its resolved Source."""
     out = []
     for d in items:
         try:
@@ -47,4 +54,10 @@ def read_diagnosis(sdo, items: list[DiagItem]) -> list[DiagReading]:
         raw = sdo.read_u16(*address)
         value = raw - 0x10000 if d.signed and raw & 0x8000 else raw
         out.append(DiagReading(d.key, d.name, d.group, raw, value, d.description, d.source))
-    return out
+    if optables is None:
+        return out
+    raws = [r.raw for r in out]
+    return [
+        replace(r, resolved=resolve_op_source(d, raws, optables)) if d.function == "ReadOpTable" else r
+        for d, r in zip(items, out)
+    ]

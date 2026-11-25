@@ -692,7 +692,8 @@ class Motor:
         return [self._sdo.read_u16(0x3047, sub) for sub in range(1, 33)]
 
     def read_diagnosis(self) -> list["_monitor.DiagReading"]:
-        return _monitor.read_diagnosis(self._sdo, self._require_data_file().diagnosis)
+        data = self._require_data_file()
+        return _monitor.read_diagnosis(self._sdo, data.diagnosis, data.optables)
 
     def read_dynamic(self, page: int) -> dict[str, "_monitor.Reading"]:
         """Select a dynamic page with RAM 09-17, then read 3000h. Does not clear prepare()."""

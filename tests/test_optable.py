@@ -261,6 +261,16 @@ def test_an_add_offset_past_the_c_int_range_gives_none(oms2):
     )
 
 
+def test_an_add_offset_that_is_not_a_c_int_gives_none_even_when_the_sum_is(oms2):
+    # Diag09 = 1 and Table05 row 1 names Speed in 'Analog X'; A_HMI's StrToInt fails on -2147483649 itself
+    row = next(d for d in oms2.diagnosis if d.key == "Diag10")
+    raws = _raws(oms2, Diag07=0, Diag08=0, Diag09=1)
+    add = replace(row, arguments=(*row.arguments[:2], "Add-2147483648Diag09", "Speed"))
+    assert resolve_op_source(add, raws, oms2.optables) == "Analog X"
+    past = replace(row, arguments=(*row.arguments[:2], "Add-2147483649Diag09", "Speed"))
+    assert resolve_op_source(past, raws, oms2.optables) is None
+
+
 def test_a_table_that_runs_into_data_end_makes_the_positions_untrusted():
     text = _oms2_text()
     end = "TableEnd,,,,,,,,,,,,,,,,,,,\nDataEnd,"

@@ -940,6 +940,47 @@ def test_a_language_reload_waits_for_a_write_in_progress(bench):
     assert motor.driver is not shown
 
 
+def test_a_write_is_checked_against_the_file_in_use_when_it_takes_the_lock(bench):
+    motor, drive, *_ = bench
+    motor.use_driver_file(("OMS2", "MD1", 101))  # 02-14 is 0..3 here, 0..1 in V0100
+    before = drive.ram[(2, 14)]
+    errors = []
+
+    def write():
+        try:
+            motor.write_raw("02-14", 3, "ram")
+        except ConfigError as exc:
+            errors.append(exc)
+
+    with motor._op_lock:  # the write waits here; the narrower file lands meanwhile
+        writer = threading.Thread(target=write)
+        writer.start()
+        writer.join(0.3)
+        motor.use_driver_file(("OMS2", "MD1", 100))
+    writer.join(5)
+    assert drive.ram[(2, 14)] == before and motor.catalog["02-14"].raw_max == 1
+    assert errors and "outside 0..1" in str(errors[0])
+
+
+def test_a_write_for_a_changed_file_says_the_file_changed(bench):
+    from dexmart.transport.mock import MockDrive
+
+    motor, _, transport, session = bench
+    motor.use_driver_file(("OMS2", "MD1", 101))
+    shown = motor.driver
+    motor.use_driver_file(("OMS2", "MD1", 100))  # 3 is outside this file's 02-14 range
+    with pytest.raises(SafetyError, match="driver file changed"):
+        motor.write_raw("02-14", 3, "ram", driver=shown)
+    transport.drives[7] = MockDrive(7, firmware_version="ZZZ9MD1V100a 2026010100T00")
+    other = Motor(session, 7, get_model("PJI106"), load_params())
+    other.use_driver_file(("OMS2", "MD1", 101))
+    shown, before = other.driver, transport.drives[7].ram[(2, 14)]
+    other.use_driver_file(None)  # no file and no catalog any more
+    with pytest.raises(SafetyError, match="driver file changed"):
+        other.write_raw("02-14", 1, "ram", driver=shown)
+    assert transport.drives[7].ram[(2, 14)] == before
+
+
 def _change_file_while_reload_loads(motor, monkeypatch, key):
     """Run use_driver_file(key) on another thread once reload_driver_texts() has started loading a file."""
     import dexmart.motor as motor_mod

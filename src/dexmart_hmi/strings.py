@@ -453,6 +453,7 @@ TABLE: dict[str, str] = {
     "診斷（另開視窗）": "Diagnosis (new window)",
     "Node {n} 診斷": "Node {n} diagnosis",
     "要修改請先把目前軸切換到 Node {n}。": "To edit, switch the current axis to Node {n} first.",
+    "Node {n}：驅動器型號已變更，{pid} 未寫入，請重新開啟。": "Node {n}: the drive model file changed; {pid} was not written. Open it again.",
     "偏移與校正類（參數名含 Offset 或校正，每顆馬達各自的值）：{p}": "Offsets and calibration (name contains Offset or correction, per-motor values): {p}",
     "連線已變更，請重新開啟此視窗。": "The connection changed; open this window again.",
     "備份失敗，未寫入：{e}": "Backup failed, not written: {e}",

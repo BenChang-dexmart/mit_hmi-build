@@ -109,6 +109,13 @@ def _desc_box(parent):
 
 
 # --------------------------------------------------------------------------- 小算盤 (A_HMI §3.2)
+def _file_key(m) -> tuple[str, str, int] | None:
+    """The DRIVERLIST file whose names and ranges a keypad shows. A language reload loads another object of
+    the same file: its numbers come from the same CH file, so it keeps the key."""
+    d = m.driver
+    return None if d is None else (d.model, d.fw, d.version)
+
+
 class CalcDialog(tk.Toplevel):
     """Keypad dialog. 數值 writes EEP, Ram writes RAM; 預設值／最大值／最小值 are shown, not writable.
     Rows without an enum get a bit row (bits 15..0) above the keypad, kept in step with the number; bits outside
@@ -120,6 +127,7 @@ class CalcDialog(tk.Toplevel):
         m = app.motor
         entry = m.catalog[pid]
         self.app, self.pid, self.entry, self.on_written = app, pid, entry, on_written
+        self.motor, self.file = m, _file_key(m)  # the write goes to this motor while this file is in use
         self.title(f"{pid}: {entry.name}")
         self.resizable(False, False)
         self.configure(background=theme.BG)
@@ -300,8 +308,13 @@ class CalcDialog(tk.Toplevel):
         except Exception as exc:
             messagebox.showerror(self.title(), str(exc), parent=self)
             return
-        target, pid, m, entry = self.target.get(), self.pid, self.app.motor, self.entry
+        target, pid, m, entry, file = self.target.get(), self.pid, self.motor, self.entry, self.file
         app, on_written = self.app, self.on_written
+        changed = T("Node {n}：驅動器型號已變更，{pid} 未寫入，請重新開啟。", n=m.node, pid=pid)
+        if m is not app.motor or _file_key(m) != file:
+            messagebox.showwarning(self.title(), changed, parent=self)
+            self.destroy()
+            return
         # a write clears the MIT ranges (the stream stops, the watchdog sends FD); 01-11 changes the mode
         if app.refuse_while_controlled(self.title(), m, mit_only=pid != "01-11"):
             return
@@ -327,6 +340,8 @@ class CalcDialog(tk.Toplevel):
         self.destroy()
 
         def write():
+            if _file_key(m) != file:  # a driver-file change queued before this write ran first
+                raise SafetyError(changed)
             log.info("parameter write", node=m.node, pid=pid, target=target, value=raw)
             self.app.calc_target = target
             m.write_raw(pid, raw, target, confirm=target == "eep")

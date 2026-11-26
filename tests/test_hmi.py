@@ -5279,3 +5279,24 @@ def test_escape_in_the_search_box_still_runs_the_emergency_stop_and_then_clears(
     assert app.stop_gen == gen + 1
     assert order == ["stop", "text=''"]
     assert _tagged(params) == []
+
+
+def test_header_shows_the_company_logo(app):
+    from dexmart_hmi import theme
+
+    assert app._logo is not None and app._logo.height() in (28, 56)
+    for size in (28, 56):
+        image = theme.tk.PhotoImage(
+            master=app, file=str(theme.Path(theme.__file__).with_name("assets") / f"logo-{size}.png")
+        )
+        assert image.height() == size
+
+
+def test_logo_ships_in_the_package_and_the_frozen_build():
+    import tomllib
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    data = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
+    assert data["dexmart_hmi"] == ["assets/*.png"]
+    assert 'collect_data_files("dexmart_hmi")' in (root / "packaging" / "dexmart_hmi.spec").read_text()

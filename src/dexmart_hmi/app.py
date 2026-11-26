@@ -1326,9 +1326,13 @@ class App(tk.Tk):
         header = tk.Frame(self.body, bg=theme.HEADER_BG)  # height follows the font, so scaling never clips it
         header.pack(side="top", fill="x")
         brand = ("TkHeadingFont", 15, "bold")
-        tk.Label(header, text="DEXMART", bg=theme.HEADER_BG, fg=theme.ON_ACCENT, font=brand).pack(
-            side="left", padx=(14, 0), pady=6
-        )
+        self._logo = theme.logo(self, brand)
+        if self._logo is not None:
+            tk.Label(header, image=self._logo, bg=theme.HEADER_BG).pack(side="left", padx=(14, 0), pady=6)
+        else:
+            tk.Label(header, text="DEXMART", bg=theme.HEADER_BG, fg=theme.ON_ACCENT, font=brand).pack(
+                side="left", padx=(14, 0), pady=6
+            )
         tk.Label(header, text="HMI", bg=theme.HEADER_BG, fg=theme.BRAND_TEAL, font=brand).pack(
             side="left", padx=(8, 0), pady=6
         )

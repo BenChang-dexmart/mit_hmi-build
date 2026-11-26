@@ -17,6 +17,7 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 dexmart = ["data/*.json", "data/driverlist/*"]
+dexmart_hmi = ["assets/*.png"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

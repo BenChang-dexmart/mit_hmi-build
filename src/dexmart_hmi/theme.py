@@ -166,6 +166,17 @@ def apply(root, lang: str) -> dict:
     return {"mono": mono, "family": family}
 
 
+def logo(root, font) -> tk.PhotoImage | None:
+    """The company logo for the dark header, about as tall as one line of `font` (the 56 px image on
+    scaled screens). None when it cannot be loaded, so the caller shows the name as text."""
+    tall = tkfont.Font(root, font=font).metrics("linespace") >= 42
+    path = Path(__file__).with_name("assets") / f"logo-{56 if tall else 28}.png"
+    try:
+        return tk.PhotoImage(master=root, file=str(path))
+    except (tk.TclError, OSError):
+        return None
+
+
 def em(n: float) -> int:
     """Width of n CJK characters of the default font, in pixels. Wrap widths use it so lines break at the
     same text whatever the font size or screen scaling (a fixed pixel width breaks early when the font grows)."""

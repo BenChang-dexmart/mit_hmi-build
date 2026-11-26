@@ -8,12 +8,12 @@ win_src=$1 lin_src=$2
 ver=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' src/dexmart/__init__.py)
 
 rm -rf app
-mkdir -p app/driverlist
+mkdir -p app
 cp "$win_src" "app/DexmartHMI-$ver-Windows.exe"
 cp "$lin_src" "app/DexmartHMI-$ver-Linux"  # an ELF: GNOME Files runs it on double-click, a .sh it does not
 chmod 755 "app/DexmartHMI-$ver-Linux"
-cp src/dexmart/data/driverlist/*.mdi2 src/dexmart/data/driverlist/*.ddi2 app/driverlist/
+bash scripts/layout_driverlist.sh app/driverlist
 cp scripts/99-dexmart-gsusb-can.rules scripts/install-linux.sh LICENSE packaging/README.txt docs/manual/DexmartHMI-Manual.pdf app/
 sed -i "s/@VERSION@/$ver/g" app/README.txt
-( cd app && sha256sum DexmartHMI-* driverlist/* 99-dexmart-*.rules > SHA256SUMS.txt && cat SHA256SUMS.txt )
+( cd app && sha256sum DexmartHMI-* $(find driverlist -type f | sort) 99-dexmart-*.rules > SHA256SUMS.txt && cat SHA256SUMS.txt )
 echo "app/ ready ($ver)"

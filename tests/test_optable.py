@@ -214,6 +214,21 @@ def test_a_second_digital_list_line_is_appended_not_substituted():
     assert _resolve_in(more, Diag07=0, Diag08=1, Diag09=1) == "參數 03-01"
 
 
+def test_a_quoted_newline_in_a_diag_description_keeps_every_row_and_the_other_rules():
+    """A CSV reader of the whole file reads the row whole (as before the rule was added); A_HMI's line reader
+    loses its rule columns, so that row keeps the file's Source. The other rows still resolve."""
+    text = _oms2_text()
+    row = "Diag10,M1: 目標速度,OP Data,Signed,4603h,單位: RPM,Table03,"
+    assert row in text
+    broken = text.replace(row, row.replace("單位: RPM", '"單位:\nRPM"'))
+    keys = [d.key for d in driverlist.parse_ddi2(text)["diagnosis"]]
+    parsed = driverlist.parse_ddi2(broken)
+    assert [d.key for d in parsed["diagnosis"]] == keys
+    assert next(d for d in parsed["diagnosis"] if d.key == "Diag10").description == "單位:\nRPM"
+    assert _resolve_in(broken, Diag07=0, Diag08=1, Diag09=2) is None
+    assert _resolve_in(broken, "Diag12", Diag07=2, Diag08=0, Diag09=0) == "參數 04-01"
+
+
 def test_a_diag_row_we_do_not_keep_makes_the_positions_untrusted():
     text = _oms2_text().replace("\nDiag01,", "\nDiagAux,", 1)
     assert driverlist.parse_ddi2(text)["optables"].trusted is False

@@ -5,7 +5,7 @@ frames it can cause on a write go through the 參數 page's keypad. Mock only.""
 import time
 
 import pytest
-from test_hmi import _connect, _drive, _pump, _until, app  # noqa: F401  (app is a fixture)
+from test_hmi import _connect, _drive, _pump, _until, app, multi  # noqa: F401  (app and multi are fixtures)
 
 from dexmart import eds
 from dexmart.driverlist import driver_file_for
@@ -163,6 +163,13 @@ def _double_click(app, od, iid):
     app.update()
     od._edit()  # what <Double-1> on the row calls
     app.update()
+
+
+def _keypad(app):
+    """The keypad a double-click on a parameter opens once the row's value has been read again."""
+    _until(app, lambda: _keypads(app))
+    [keypad] = _keypads(app)
+    return keypad
 
 
 def _keypads(app):
@@ -346,7 +353,7 @@ def test_double_click_on_a_ram_parameter_opens_the_keypad_on_ram_and_writes_thro
     _until(app, lambda: od.tree.set("3045:11", "value") == "1 (0x0001)")
     start = _settle(app)
     _double_click(app, od, "3045:11")
-    [keypad] = _keypads(app)
+    keypad = _keypad(app)
     assert keypad.pid == "09-17" and keypad.target.get() == "ram" and keypad.display.get() == "1"
     keypad._key("2")
     keypad._ok()
@@ -367,7 +374,7 @@ def test_double_click_on_an_eep_parameter_asks_before_writing(app, boxes, monkey
     _until(app, lambda: od.tree.set("3009:11", "value") != "")
     start = _settle(app)
     _double_click(app, od, "3009:11")
-    [keypad] = _keypads(app)
+    keypad = _keypad(app)
     assert keypad.target.get() == "eep"
     keypad._key("3")
     keypad._ok()  # answered no
@@ -384,7 +391,7 @@ def test_a_value_outside_the_file_range_is_refused_and_nothing_is_sent(app, boxe
     _expand(od, "3045")
     _until(app, lambda: od.tree.set("3045:11", "value") != "")
     _double_click(app, od, "3045:11")
-    [keypad] = _keypads(app)
+    keypad = _keypad(app)
     high = app.motor.catalog["09-17"].raw_max + 1
     keypad.display.set(str(high))
     keypad._ok()
@@ -520,6 +527,100 @@ def test_language_switch_keeps_the_tab_and_translates_names(app):
     app.set_language("zh_TW")
     _pump(app, 2.0)
     assert app.pages["od"].tree.set("3001:0B", "name") == "01-11  M1: 控制模式"
+
+
+def test_an_external_eds_that_cannot_be_read_says_so_and_breaks_no_other_window(app, monkeypatch, tmp_path):
+    from importlib.resources import files
+
+    name = "OMS2MD1_V0100_20260506_R10_CIA402CAN.eds"
+    text = files("dexmart").joinpath("data", "eds", name).read_text(encoding="utf-8-sig")
+    (tmp_path / name).write_text(text, encoding="utf-16")  # saved as "Unicode" in a text editor
+    monkeypatch.setattr(eds, "EXTERNAL_DIR", tmp_path)
+    od = _show(app)
+    od.eds_box.set("OMS2MD1 V0100")
+    od.eds_box.event_generate("<<ComboboxSelected>>")
+    app.update()
+    assert od.tree.get_children() == ("no-eds",) and od.tree.set("no-eds", "name") == "EDS 檔無法讀取"
+    _connect(app)
+    assert od.tree.get_children() == ("no-eds",) and od.tree.set("no-eds", "name") == "EDS 檔無法讀取"
+    assert app.cia402.page.motor is app.motor and app.netio.page.motor is app.motor  # listeners after the tab
+    od.reread.invoke()
+    app.disconnect()
+    _until(app, lambda: app.controller is None)
+    assert od.tree.get_children() == ("no-eds",)
+
+
+def test_the_keypad_starts_from_the_value_the_drive_has_now(app, boxes):
+    od = _show(app)
+    _connect(app)
+    drive = _drive(app)
+    drive.ram[(9, 17)] = 1
+    _expand(od, "3045")
+    _until(app, lambda: od.tree.set("3045:11", "value") == "1 (0x0001)")
+    drive.ram[(9, 17)] = 2  # changed since the tab read it (another window, another master)
+    _settle(app)
+    _double_click(app, od, "3045:11")
+    keypad = _keypad(app)
+    assert keypad.display.get() == "2" and od.tree.set("3045:11", "value") == "2 (0x0002)"
+    assert app.pages["params"].values["ram"]["09-17"] == 2
+    keypad.destroy()
+
+
+def test_a_write_that_lands_after_an_axis_switch_is_not_shown_on_the_new_axis(multi, monkeypatch):
+    app = multi
+    od = _show(app)
+    heard = {}
+    monkeypatch.setattr(app.pages["params"], "edit", lambda pid, **kw: heard.update(kw, pid=pid))
+    _expand(od, "3045")
+    _until(app, lambda: od.tree.set("3045:11", "value") != "")
+    _double_click(app, od, "3045:11")
+    _until(app, lambda: "then" in heard)
+    app.select_axis(7)
+    _until(app, lambda: app.motor.node == 7)
+    _expand(od, "3045")
+    _until(app, lambda: od.tree.set("3045:11", "value") == "0 (0x0000)")
+    heard["then"](heard["pid"], "ram", 2)  # node 6's keypad wrote 2 and read it back
+    assert od.tree.set("3045:11", "value") == "0 (0x0000)"  # node 7 still has 0
+
+
+def test_many_clicks_on_a_silent_drive_cost_one_timeout(app):
+    od = _show(app)
+    _connect(app)
+    start = _settle(app)
+    _drive(app).nmt_state = 0x04  # stopped: no SDO answer
+    singles = [i for i in od.tree.get_children() if not od.tree.get_children(i)][:8]
+    for iid in singles:
+        od.tree.selection_set(iid)
+        app.update()
+    _until(app, lambda: app.status_label.cget("text").startswith("連線逾時"), 15)
+    _settle(app)
+    assert _sdo(app, start) == [("up", int(singles[0], 16), 0)] * 3  # the first row and its two retries
+    _drive(app).nmt_state = 0x7F
+    od.tree.selection_set(singles[1])
+    _until(app, lambda: od.tree.set(singles[1], "value") != "")
+
+
+def test_no_download_from_start_to_disconnect_with_the_tab_on(od_saved, multi):
+    """Connect, access level, axis switch and language rebuild with the tab shown: uploads only."""
+    app = multi
+    sent = app.controller.transport.sent
+    od = app.pages["od"]
+    app.notebook.select(od)
+    _expand(od, "3001")
+    _until(app, lambda: od.tree.set("3001:20", "value") != "")
+    app.set_access_level(3)
+    app.select_axis(7)
+    _until(app, lambda: app.motor.node == 7)
+    _expand(od, "303D")
+    _until(app, lambda: od.tree.set("303D:20", "value") != "")
+    app.set_language("en")
+    _pump(app, 2.0)
+    app.pages["od"].reread.invoke()
+    _settle(app)
+    app.disconnect()
+    _until(app, lambda: app.controller is None)
+    downloads = [f for f in sent if 0x600 < f.can_id < 0x680 and f.data[0] >> 5 == 1]
+    assert downloads == [] and len(sent) > 100
 
 
 def test_disconnect_clears_the_values_and_keeps_the_dictionary(app):

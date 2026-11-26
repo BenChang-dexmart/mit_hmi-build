@@ -150,7 +150,9 @@ class OdPage(Page):
         self._order: list[Row] = []
         self._rows: dict[str, Row] = {}
         self._data: dict[str, bytes | BaseException] = {}  # what each row's last read gave
-        self._pending: set[str] = set()  # rows a queued job will read
+        self._wanted: dict[str, eds.OdEntry] = {}  # rows the next read job takes, in the order asked
+        self._batch: frozenset[str] = frozenset()  # rows of the one job queued or running; empty when idle
+        self._edit_row = ""  # a parameter row whose keypad opens once its value has been read again
         self.refresh()
 
     # ------------------------------------------------------------------ what the tree shows
@@ -167,7 +169,8 @@ class OdPage(Page):
     def refresh(self):
         """Fill the tree for the connected drive, or for the offline choice. While the tab is off (檢視 → OD
         not ticked, or a UART link) nothing is loaded."""
-        self._pending.clear()
+        self._wanted.clear()
+        self._edit_row = ""
         self._data = {}
         m = self.motor
         if not self.app.od_var.get() or (m is not None and not self.app.controller.can_frames):
@@ -238,6 +241,9 @@ class OdPage(Page):
         where = T("內建") if file.origin == "bundled" else T("外部")
         self.file_text.configure(text=f"{file.name}（{where}）")
         self._fit_bar()
+        if not dictionary.objects:  # not an EDS text, or saved in another encoding: the log says why
+            self.tree.insert("", "end", iid="no-eds", values=(T("EDS 檔無法讀取"), "", "", ""))
+            return
         self._source = (dictionary, driver, catalog)
         self._name_rows(*self._source)
         for r in self._order:
@@ -328,30 +334,41 @@ class OdPage(Page):
             self._read(self.tree.get_children(iid))
 
     def read_open(self):
-        """重新讀取: every single-value object in the tree and the sub-indexes of every open object."""
+        """重新讀取: every single-value object the tree shows and the sub-indexes of every open object (with a
+        search text, the rows it shows)."""
         tops = self.tree.get_children()
-        self._read([i for i in tops if i in self._rows and self._rows[i].entry is not None])
-        for iid in tops:
-            if self.tree.item(iid, "open"):
-                self._read(self.tree.get_children(iid))
+        self._read(
+            [
+                *tops,
+                *(sub for top in tops if self.tree.item(top, "open") for sub in self.tree.get_children(top)),
+            ]
+        )
 
     def _read(self, iids):
-        """One worker job reads these rows in order. Write-only rows are skipped. An SDO abort is that row's
-        value and the next row is still read; a silent drive ends the job (one timeout, not one per row) and
-        the status bar says so. Motor.read_object takes no operation lock, so MIT frames are not held up."""
-        m = self.motor
-        wanted: list[tuple[str, eds.OdEntry]] = []
+        """Ask for these rows' values (write-only rows are skipped). The page has one read job at a time:
+        rows asked for while it runs wait for the next one, so clicks never pile jobs up in the worker."""
         for iid in iids:
             entry = self._rows[iid].entry if iid in self._rows else None
-            if entry is not None and entry.readable and iid not in self._pending:
-                wanted.append((iid, entry))
-        if m is None or not wanted:
+            if entry is not None and entry.readable and iid not in self._batch:
+                self._wanted[iid] = entry
+        self._start()
+
+    def _start(self):
+        """One worker job reads the waiting rows in order. An SDO abort is that row's value and the next row
+        is still read. A silent drive ends the job at its first timeout (the status bar says so) and the
+        rows still waiting are dropped. The job stops when the page has moved to another axis.
+        Motor.read_object takes no operation lock, so MIT frames are not held up."""
+        m = self.motor
+        if m is None or self._batch or not self._wanted:
             return
-        self._pending.update(i for i, _e in wanted)
+        batch, self._wanted = list(self._wanted.items()), {}
+        self._batch = frozenset(iid for iid, _entry in batch)
         got: dict[str, bytes | BaseException] = {}
 
         def read():
-            for iid, entry in wanted:
+            for iid, entry in batch:
+                if self.motor is not m:
+                    return
                 try:
                     got[iid] = m.read_object(entry.index, entry.sub)
                 except (SdoAbortError, SdoProtocolError) as exc:
@@ -360,44 +377,58 @@ class OdPage(Page):
                     got[iid] = exc
                     raise
 
-        def done(_result):
-            if self.motor is not m:
-                return
-            self._pending.difference_update(i for i, _e in wanted)
-            for iid, entry in wanted:
-                if iid in got and iid in self._rows:
-                    self._data[iid] = got[iid]
-                    self._show_value(iid, entry)
+        def done(result):
+            self._batch = frozenset()
+            if self.motor is m:
+                for iid, entry in batch:
+                    if iid in got and iid in self._rows:
+                        self._data[iid] = got[iid]
+                        self._show_value(iid, entry)
+                if isinstance(result, BaseException):  # no answer, or an emergency stop emptied the queue
+                    self._wanted.clear()
+                    self._edit_row = ""
+                elif self._edit_row in got:
+                    self._open_keypad(m)
+            self._start()
 
         self.app.worker.submit(read, done, done)
 
     # ------------------------------------------------------------------ writing: the 參數 page's keypad only
     def _edit(self, event=None):
-        """<Double-1>: the row under the pointer (a double-click on a heading or below the rows is no row)."""
+        """<Double-1>: the row under the pointer (a double-click on a heading or below the rows is no row).
+        A parameter row is read once more first, so the keypad starts from the value the drive has now."""
         iid = self.tree.identify_row(event.y) if event is not None else next(iter(self.tree.selection()), "")
         row = self._rows.get(iid)
         if row is None or row.entry is None:
             return  # an object with sub-indexes: the double-click opens or closes it
         m = self.motor
+        catalog = (m.catalog or {}) if m is not None else {}
         if m is None:
             self.app.note(T("請先連線"))
-        elif row.param is None or row.param[0] not in (m.catalog or {}):
+        elif row.param is None or row.param[0] not in catalog:
             self.app.note(T("{o} 在 OD 分頁是唯讀。", o=row.label))
-        else:
-            value = self._data.get(row.iid)
-            value = row.entry.decode(value) if isinstance(value, bytes) else None
-            self.app.pages["params"].edit(
-                row.param[0],
-                target=row.param[1],
-                current=value if isinstance(value, int) else None,
-                then=self._written,
-            )
+        elif self.app.pages["params"].may_edit(row.param[0], catalog[row.param[0]]):
+            self._edit_row = row.iid
+            self._read([row.iid])
 
-    def _written(self, pid: str, target: str, back: int):
-        """The keypad wrote and read back: show it in the row of the target it wrote."""
+    def _open_keypad(self, m):
+        row, self._edit_row = self._rows.get(self._edit_row), ""
+        data = None if row is None else self._data.get(row.iid)
+        if row is None or row.entry is None or row.param is None or not isinstance(data, bytes):
+            return  # the read was refused: the abort is in the row
+        value = row.entry.decode(data)
+        self.app.pages["params"].edit(
+            row.param[0],
+            target=row.param[1],
+            current=value if isinstance(value, int) else None,
+            then=lambda pid, target, back: self._written(m, pid, target, back),
+        )
+
+    def _written(self, m, pid: str, target: str, back: int):
+        """The keypad wrote to `m` and read back: show it in the row of the target it wrote."""
         index, sub = ParamId.parse(pid).address(target)
         row = self._rows.get(f"{index:04X}:{sub:02X}")
-        if self.motor is None or row is None or row.entry is None:
+        if self.motor is not m or row is None or row.entry is None:
             return
-        self._data[row.iid] = back.to_bytes(row.entry.size or 2, "little")
+        self._data[row.iid] = back.to_bytes(2, "little")  # a parameter is 16 bits, whatever the EDS says
         self._show_value(row.iid, row.entry)

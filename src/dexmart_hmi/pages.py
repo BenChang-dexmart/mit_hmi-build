@@ -670,15 +670,24 @@ class ParamsPage(Page):
             return
         self.edit(sel[0])
 
-    def edit(self, pid: str, target: str | None = None, current: int | None = None, then=None):
-        """Open the keypad. The OD tab passes the table its row is in (`target`), the value it just read
-        there (`current`) and `then(pid, target, back)` to hear the write as this page does."""
+    def may_edit(self, pid: str, info) -> bool:
+        """False, and the user is told why, while MIT streams or when the parameter (`info`, its catalog row)
+        needs access level 3."""
         if self.app.mit_active():  # the keypad and the level box are modal: they would hide the stop button
             log.info("refused while MIT", what="keypad", pid=pid)
             self.app.warn(T("參數"), T("MIT 控制執行中，請先停止再修改參數。"))
-            return
-        if self.app.locked(self.motor.catalog[pid]):  # the diagnosis page's parameter rows come here too
+            return False
+        if self.app.locked(info):
             self.app.require_level(pid)
+            return False
+        return True
+
+    def edit(self, pid: str, target: str | None = None, current: int | None = None, then=None):
+        """Open the keypad. The OD tab passes the table its row is in (`target`), the value it read there
+        just before this call (`current`) and `then(pid, target, back)` to hear the write as this page does."""
+        if not self.may_edit(
+            pid, self.motor.catalog[pid]
+        ):  # the diagnosis page's parameter rows come here too
             return
         if current is not None:
             self._written(pid, target, current)

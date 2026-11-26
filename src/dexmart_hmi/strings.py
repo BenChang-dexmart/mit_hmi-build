@@ -613,5 +613,6 @@ TABLE: dict[str, str] = {
     "資料型別": "Data type",
     "存取": "Access",
     "此型號沒有 EDS 檔": "No EDS file for this model",
+    "EDS 檔無法讀取": "The EDS file cannot be read",
     "{o} 在 OD 分頁是唯讀。": "{o} is read-only in the OD tab.",
 }

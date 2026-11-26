@@ -10,7 +10,7 @@
 
 ### 修正
 
-- **MIT Enable 正在啟動連續送出時按 Disable，不再中斷停止流程**：MIT 控制視窗或 MIT 多軸控制的 Enable 剛送出 FC、正要開始連續送出的那一瞬間按 Disable，停止流程會出錯（`cannot join thread before it is started`），Disable 在送 FD 之前就結束；FD 要等 Enable 的背景工作發現停止後才送出。現在停止連續送出不會出錯，FD 立即送出，還沒開始的連續送出一個 MIT 幀也不送。另外，任何一軸停止連續送出失敗時只寫進日誌，不會略過其他軸的停止與 FD。正常操作時線上的幀順序不變（先停連續送出，再送 FD）。只在模擬下測過。
+- **MIT Enable 正在啟動連續送出時按 Disable，不再中斷停止流程**：MIT 控制視窗或 MIT 多軸控制的 Enable 剛送出 FC、正要開始連續送出的那一瞬間按 Disable，停止流程會出錯（`cannot join thread before it is started`），Disable 在送 FD 之前就結束；FD 要等 Enable 的背景工作發現停止後才送出。現在停止連續送出不會出錯，FD 立即送出，還沒開始的連續送出一個 MIT 幀也不送。另外，任何一軸停止連續送出失敗時只寫進日誌，不會略過其他軸的停止與 FD。正常操作時線上的幀順序不變（先停連續送出，再送 FD）；只有落在這個瞬間的 Disable，FD 會提早送出，Enable 的背景工作之後再補送一次 FD。只在模擬下測過。
 
 ## 1.7.1 — 2026-11-19（預先發行版）
 

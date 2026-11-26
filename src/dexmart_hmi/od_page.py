@@ -362,7 +362,10 @@ class OdPage(Page):
         is still read. A silent drive ends the job at its first timeout (the status bar says so) and the
         rows still waiting are dropped; an emergency stop does the same. The job also ends when the tree
         was filled again (another axis, a disconnect, the tab hidden): its values belong to the old tree.
-        Motor.read_object takes no operation lock, so MIT frames are not held up."""
+        Motor.read_object takes no operation lock, so MIT frames are not held up.
+        Some stops are worker jobs (Net IO X = 0, a Multi-Drive stop row, a CiA 402 zero set-point, the
+        disconnect): once another job waits, this one ends after the row on its way and the rows it left
+        are read by the next job, behind the one that waited."""
         m = self.motor
         if m is None or self._reading or not self._wanted:
             return
@@ -374,6 +377,9 @@ class OdPage(Page):
         def read():
             for iid, entry in batch:
                 if self._tree_gen != tree or self.app.stop_gen != stop:
+                    return
+                # one row first: a queue that is never empty must not starve the tab
+                if got and self.app.worker.busy():
                     return
                 try:
                     got[iid] = m.read_object(entry.index, entry.sub)
@@ -393,8 +399,11 @@ class OdPage(Page):
                 if isinstance(result, BaseException) or self.app.stop_gen != stop:
                     self._wanted.clear()
                     self._edit_row = ""
-                elif self._edit_row in got and self._edit_row not in self._wanted:
-                    self._open_keypad(m)  # still waiting: this job read the row before the double-click
+                else:
+                    left = {iid: entry for iid, entry in batch if iid not in got}
+                    self._wanted = {**left, **self._wanted}  # before the rows asked for meanwhile
+                    if self._edit_row in got and self._edit_row not in self._wanted:
+                        self._open_keypad(m)  # still waiting: this job read the row before the double-click
             self._start()  # rows asked for meanwhile, also those of the tree that replaced this job's
 
         self.app.worker.submit(read, done, done)

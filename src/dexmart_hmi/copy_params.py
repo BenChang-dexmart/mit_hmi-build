@@ -57,20 +57,24 @@ def motor_offset_ids(motor) -> list[str]:
     return sorted({*offset_ids(motor.catalog), *offset_ids(motor.firmware_catalog)})
 
 
-def _view(wanted: dict[str, int], target) -> TargetView:
+def _view(wanted: dict[str, int], target, locked: set[str]) -> TargetView:
     """A target that gives no answer, has no parameter file or holds a write of unknown result gets `error`:
-    nothing goes to it."""
+    nothing goes to it. A differing row in `locked` is refused like one the drive's checks refuse."""
     try:
         now = target.read_all("eep").values
         differing = {pid: v for pid, v in wanted.items() if now.get(pid) != v}
-        refused = target.check_many(differing, "eep")
+        refused = {pid: T("在這顆目標的參數檔是工程級，需要存取等級 3") for pid in differing if pid in locked}
+        refused |= {pid: brief(exc) for pid, exc in target.check_many(differing, "eep").items()}
     except Exception as exc:
         return TargetView(target.node, error=brief(exc))
-    return TargetView(target.node, now, {pid: brief(exc) for pid, exc in refused.items()})
+    return TargetView(target.node, now, refused)
 
 
-def read_comparison(source, targets, excluded: set[str], stopped=lambda: False) -> Comparison:
+def read_comparison(
+    source, targets, excluded: set[str], locked: dict[int, set[str]], stopped=lambda: False
+) -> Comparison:
     """Reads only: the source's EEP, then each target's EEP and which of the differing rows it would refuse.
+    locked: per target node, the rows its own parameter file keeps from the current access level.
     A failed source read raises; a target that cannot be read gets its error in its TargetView."""
     values = source.read_all("eep").values
     catalog = source.catalog or {}
@@ -79,7 +83,7 @@ def read_comparison(source, targets, excluded: set[str], stopped=lambda: False) 
     for target in targets:
         if stopped():
             raise JobCancelled("compare stopped")
-        views.append(_view(wanted, target))
+        views.append(_view(wanted, target, locked[target.node]))
     return Comparison(wanted, copy_plan.left_out(values, catalog, excluded), tuple(views))
 
 
@@ -641,6 +645,7 @@ class CopyDialog(tk.Toplevel):
         for group, menu in self.menus.items():
             menu.choices = choices[group]
         self.set_excluded(copy_plan.default_excluded(choices))
+        self.status.configure(text=T("存取等級已變更，請重新比較。"))
         return True
 
     # ------------------------------------------------------------------ compare
@@ -658,12 +663,13 @@ class CopyDialog(tk.Toplevel):
         excluded = set(self.excluded)
         app, source = self.app, self.source
         targets = [app.controller.motors[n] for n in chosen]
+        locked = {t.node: app.locked_ids(t.catalog) for t in targets}  # each target's own file decides
         gen = app.stop_gen
         self._show_stage(results=False)
         self._set_busy(True, T("進行中，請耐心等待…"))
 
         def job():
-            return read_comparison(source, targets, excluded, stopped=lambda: app.stop_gen != gen)
+            return read_comparison(source, targets, excluded, locked, stopped=lambda: app.stop_gen != gen)
 
         def done(result):
             if isinstance(result, BaseException):

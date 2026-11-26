@@ -2438,6 +2438,46 @@ def test_copy_writes_no_engineer_row_once_the_access_level_dropped(app, copy_bus
         assert not copy_bus.asked
     assert drives[7].eep[row] != drives[6].eep[row] and not list(copy_bus.backups.glob("*.json"))
     assert dialog.table.rows() == () and pid in dialog.excluded and dialog.go_btn.instate(["disabled"])
+    assert dialog.status.cget("text") == "存取等級已變更，請重新比較。"  # why the table is empty
+    dialog.destroy()
+
+
+def test_copy_refuses_a_row_that_is_engineer_level_in_the_targets_own_file(app, copy_bus):
+    """08-04 is reserved in OMS2MD1 V0100 (the source and node 7) and engineer-level in V0101 (node 8)."""
+    drives = copy_bus.connect("6-8", firmware={8: V101})
+    drives[6].eep[(8, 4)] = 5
+    sent = app.controller.transport.sent
+
+    def writes_to_8(since):
+        return [f for f in sent[since:] if f.can_id == 0x608 and f.data[0] & 0xE0 == 0x20]
+
+    dialog = _copy_dialog(app)
+    _click_heading(dialog.targets)
+    _compare(app, dialog)
+    assert _cells(dialog.table.right, "08-04") == ["0 → 5", "✕ 0"]
+    assert "目標拒絕 1 格" in dialog.status.cget("text")
+    dialog.table.select("08-04")
+    app.update()
+    assert "Node 8：目前 0，目標拒絕，不寫入" in dialog.detail.get("1.0", "end")
+    assert "存取等級 3" in dialog.detail.get("1.0", "end")
+    mark = len(sent)
+    _copy(app, dialog)
+    assert (drives[7].eep[(8, 4)], drives[8].eep[(8, 4)]) == (5, 0) and not writes_to_8(mark)
+    report = dialog.reports[1]
+    assert (report.node, report.written, report.refused, report.idle) == (8, 0, 1, True)
+    app.set_access_level(3)  # node 8 takes the row at level 3
+    _compare(app, dialog)
+    assert _cells(dialog.table.right, "08-04") == ["=", "0 → 5"]
+    app.set_access_level(0)  # after the comparison: the table no longer says what a write would do
+    asked = len(copy_bus.asked)
+    _copy(app, dialog)
+    assert len(copy_bus.asked) == asked and drives[8].eep[(8, 4)] == 0 and not writes_to_8(mark)
+    assert dialog.table.rows() == () and "存取等級" in dialog.status.cget("text")
+    app.set_access_level(3)
+    _compare(app, dialog)
+    _copy(app, dialog)
+    assert drives[8].eep[(8, 4)] == 5 and writes_to_8(mark)
+    assert not copy_bus.boxes
     dialog.destroy()
 
 

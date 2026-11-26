@@ -1,5 +1,5 @@
 """Parameter copy without Tk and without a drive: exclusion menus, the difference table, what is written
-to which target, and the one-line result of a target."""
+to which target, and the one-line result of a target. The last test reads mock drives."""
 
 import pytest
 
@@ -163,3 +163,27 @@ def test_details_name_the_rows_that_still_differ_and_the_backup():
     text = copy_plan.details(rep)
     assert "Node 7" in text and "01-04" in text and "3500" in text and "3000" in text
     assert "/b/eep-node7.json" in text
+
+
+def test_a_row_locked_in_the_targets_own_file_is_refused_for_that_target():
+    """On mock drives, without a window. 08-04 is reserved in OMS2MD1 V0100 and engineer-level in V0101."""
+    from dexmart import Controller, MockDrive
+    from dexmart_hmi.copy_params import read_comparison
+
+    drives = [MockDrive(6), MockDrive(7), MockDrive(8, firmware_version="OMS2MD1V101b 2026070210T11")]
+    drives[0].eep.update({(1, 4): 3500, (2, 1): 20000, (8, 4): 5})  # 02-01: the files allow 1..10000
+    with Controller.mock(*drives, sdo_timeout=0.2) as controller:
+        source, *targets = (controller.add_motor(n, "PJI106") for n in (6, 7, 8))
+        copied = {"01-04", "02-01", "03-05", "08-04"}
+        excluded = set(source.catalog) - copied
+        locked = {7: set(), 8: {"02-01", "03-05", "08-04"}}  # what node 8's own file locks at level 0
+        c = read_comparison(source, targets, excluded, locked)
+        t7, t8 = c.targets
+        assert not t7.refused.keys() & {"08-04", "03-05"} and "存取等級 3" in t8.refused["08-04"]
+        assert "10000" in t8.refused["02-01"]  # the reason is the range: it holds at every level
+        assert c.cell("03-05", t8) == "same"  # a locked row that already equals the source needs no write
+        assert [c.cell("08-04", t) for t in c.targets] == ["change", "refused"]
+        assert copy_plan.plan(c, set()) == {7: {"01-04": 3500, "08-04": 5}, 8: {"01-04": 3500}}
+        assert "08-04" not in copy_plan.expected(c, set(), t8) and copy_plan.counts(c, set()).refused == 3
+        unlocked = read_comparison(source, targets, excluded, {7: set(), 8: set()})
+        assert copy_plan.plan(unlocked, set())[8] == {"01-04": 3500, "08-04": 5}

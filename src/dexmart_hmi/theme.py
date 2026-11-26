@@ -46,19 +46,31 @@ def bitrate(value) -> int:
     return rate
 
 
-ACCENT = "#0969da"
+# company website palette (dexmart.com.tw, 2026-11-26): charcoal header, teal brand line, black on white
+BRAND_TEAL = "#00b4a0"  # lines and marks only: too light for text or under white text
+ACCENT = "#00796b"  # teal dark enough to carry white text
+ACCENT_ACTIVE = "#005f54"
+ON_ACCENT = "#ffffff"
+TEXT = "#1a1a1a"
 OK = "#1a7f37"
 WARN = "#9a6700"
 DANGER = "#cf222e"
-MUTED = "#57606a"
+STOP_BG = "#8c0000"
+MUTED = "#707070"
 BG = "#ffffff"
-PANEL = "#f6f8fa"
-BORDER = "#d0d7de"
-STRIPE = "#f6f8fa"
-SECTION_BG = "#ddf4ff"
-SECTION_FG = "#0550ae"
+PANEL = "#f3f5f5"
+HOVER = "#e3ecea"
+GRID = "#e6ebea"
+BORDER = "#d3d8d7"
+STRIPE = "#f5f7f7"
+SECTION_BG = "#e0f4f1"
+SECTION_FG = "#00594f"
+HEADER_BG = "#2b2b2b"
+HEADER_ACTIVE = "#3a3a3a"
+HEADER_MUTED = "#bdbdbd"
 DIFF_BG = "#fff8c5"
 MATCH_BG = "#ffd8b1"
+PENDING_BG = "#fff3b0"
 
 _FONTS = {  # first installed family wins
     "zh_TW": [
@@ -111,13 +123,13 @@ def apply(root, lang: str) -> dict:
     if "clam" in style.theme_names():
         style.theme_use("clam")
     root.configure(background=BG)
-    style.configure(".", background=BG, foreground="#1f2328")
+    style.configure(".", background=BG, foreground=TEXT)
     style.configure("TFrame", background=BG)
     style.configure("Panel.TFrame", background=PANEL)
     style.configure("TLabel", background=BG)
     style.configure("Panel.TLabel", background=PANEL)
     style.configure("Muted.TLabel", background=BG, foreground=MUTED)
-    style.configure("Desc.TLabel", background=PANEL, foreground="#1f2328", padding=(8, 6))
+    style.configure("Desc.TLabel", background=PANEL, foreground=TEXT, padding=(8, 6))
     style.configure("TLabelframe", background=BG, bordercolor=BORDER)
     style.configure("TLabelframe.Label", background=BG, foreground=SECTION_FG, font=("TkHeadingFont",))
     style.configure("TNotebook", background=BG, borderwidth=0, tabmargins=(4, 4, 0, 0))
@@ -133,20 +145,20 @@ def apply(root, lang: str) -> dict:
         expand=[("selected", (0, 0, 0, 0))],
     )
     style.configure("Treeview", rowheight=26, background=BG, fieldbackground=BG, bordercolor=BORDER)
-    style.map("Treeview", background=[("selected", ACCENT)], foreground=[("selected", "#ffffff")])
+    style.map("Treeview", background=[("selected", ACCENT)], foreground=[("selected", ON_ACCENT)])
     style.configure(
         "Treeview.Heading",
-        background="#eaeef2",
-        foreground="#1f2328",
+        background=HEADER_BG,
+        foreground=ON_ACCENT,
         relief="flat",
         padding=(6, 4),
         bordercolor=BORDER,
     )
-    style.map("Treeview.Heading", background=[("active", "#dde3e9")])
+    style.map("Treeview.Heading", background=[("active", HEADER_ACTIVE)])
     style.configure("TButton", padding=(10, 4), background=PANEL, bordercolor=BORDER)
-    style.map("TButton", background=[("active", "#eaeef2")])
-    style.configure("Accent.TButton", background=ACCENT, foreground="#ffffff", bordercolor=ACCENT)
-    style.map("Accent.TButton", background=[("active", "#0550ae")])
+    style.map("TButton", background=[("active", HOVER)])
+    style.configure("Accent.TButton", background=ACCENT, foreground=ON_ACCENT, bordercolor=ACCENT)
+    style.map("Accent.TButton", background=[("active", ACCENT_ACTIVE)])
     style.configure("TRadiobutton", background=BG)
     style.configure("TCheckbutton", background=BG)
     style.configure("Status.TFrame", background=PANEL)

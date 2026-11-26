@@ -173,6 +173,70 @@ def test_ddi2_pairs_by_header_not_by_name(tmp_path):
     assert scan_files(tmp_path).files[("OMS1", "MD1", 101)].ddi2.name == "other-name.ddi2"
 
 
+def test_external_files_in_series_subfolders_are_found(tmp_path):
+    (tmp_path / "OMS2MD1").mkdir()
+    _copy_bundled(tmp_path, "OMS2MD1_V0100_Note_CH", "OMS2MD1/OMS2MD1_V0100_Note_CH")
+    d = driver_file_for("OMS2MD1V100b", external=tmp_path)
+    assert (d.origin, d.has_ddi2) == ("external", True)
+    assert d.source == str(tmp_path / "OMS2MD1" / "OMS2MD1_V0100_Note_CH.mdi2")
+
+
+def test_top_level_and_subfolder_files_are_both_used(tmp_path):
+    (tmp_path / "OMS2MD1").mkdir()
+    _copy_bundled(tmp_path, "OMS2MD1_V0100_Note_CH", "OMS2MD1/OMS2MD1_V0100_Note_CH")
+    _copy_bundled(tmp_path, "OMS1MD1_V0101_Note_CH", "new firmware")
+    r = scan_files(tmp_path)
+    assert r.problems == []
+    assert r.files[("OMS2", "MD1", 100)].mdi2 == tmp_path / "OMS2MD1" / "OMS2MD1_V0100_Note_CH.mdi2"
+    assert r.files[("OMS1", "MD1", 101)].mdi2 == tmp_path / "new firmware.mdi2"
+    assert r.files[("OMS1", "MD1", 101)].origin == "external"
+
+
+@pytest.mark.parametrize("first, second", [("A/x", "B/x"), ("x", "A/x")])
+def test_same_header_in_two_folders_is_a_duplicate_naming_both(tmp_path, first, second):
+    for stem in (first, second):
+        (tmp_path / stem).parent.mkdir(exist_ok=True)
+        _copy_bundled(tmp_path, "OMS2MD1_V0100_Note_CH", stem)
+    with pytest.raises(ConfigError, match="duplicate") as exc:
+        scan_files(tmp_path)
+    assert f"{first}.mdi2" in str(exc.value) and f"{second}.mdi2" in str(exc.value)
+
+
+def test_ddi2_pairs_by_header_across_folders_same_folder_first(tmp_path):
+    (tmp_path / "A").mkdir()
+    (tmp_path / "B").mkdir()
+    _copy_bundled(tmp_path, "OMS1MD1_V0101_Note_CH", "x", ddi2=False)
+    ddi2 = files("dexmart").joinpath("data", "driverlist", "OMS1MD1_V0101_Note_CH.ddi2")
+    (tmp_path / "A" / "data.ddi2").write_text(ddi2.read_text(encoding="utf-8-sig"), encoding="utf-8")
+    assert scan_files(tmp_path).files[("OMS1", "MD1", 101)].ddi2 == tmp_path / "A" / "data.ddi2"
+    # the same stem in two folders: the .mdi2's own folder wins, though A/ sorts first
+    (tmp_path / "x.mdi2").rename(tmp_path / "B" / "x.mdi2")
+    for folder in ("A", "B"):
+        (tmp_path / folder / "x.ddi2").write_text(ddi2.read_text(encoding="utf-8-sig"), encoding="utf-8")
+    assert scan_files(tmp_path).files[("OMS1", "MD1", 101)].ddi2 == tmp_path / "B" / "x.ddi2"
+
+
+def test_same_file_name_in_two_folders_with_other_headers_is_not_a_mismatch(tmp_path):
+    for folder, stem in (("A", "OMS1MD1_V0100_Note_CH"), ("B", "OMS1MD1_V0101_Note_CH")):
+        (tmp_path / folder).mkdir()
+        _copy_bundled(tmp_path, stem, f"{folder}/same")
+    r = scan_files(tmp_path)
+    assert r.problems == []
+    assert r.files[("OMS1", "MD1", 100)].ddi2 == tmp_path / "A" / "same.ddi2"
+    assert r.files[("OMS1", "MD1", 101)].ddi2 == tmp_path / "B" / "same.ddi2"
+
+
+def test_problems_name_the_path_inside_the_folder(tmp_path):
+    (tmp_path / "OMS2MD1" / "old").mkdir(parents=True)
+    (tmp_path / "OMS2MD1" / "junk.mdi2").write_text("not,a,header\n", encoding="utf-8")
+    _copy_bundled(tmp_path, "OMS2MD1_V0100_Note_CH", "OMS2MD1/old/deep")
+    r = scan_files(tmp_path)
+    assert ("OMS2", "MD1", 100) in r.files and r.files[("OMS2", "MD1", 100)].origin == "bundled"
+    junk, deep = sorted(r.problems)
+    assert junk.startswith("OMS2MD1/junk.mdi2: ")
+    assert deep.startswith("OMS2MD1/old: ")  # two levels down is not read, and says so
+
+
 def test_every_bundled_file_set_has_its_ddi2(tmp_path):
     r = scan_files(tmp_path / "none")
     assert r.problems == [] and all(f.ddi2 is not None for f in r.files.values())

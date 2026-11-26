@@ -1189,7 +1189,7 @@ class App(tk.Tk):
         self.access_level = 0  # A_HMI 存取等級, 0 or 3: never saved, every start is level 0
         self.title("Dexmart HMI")
         self.geometry("1100x700")
-        self.minsize(820, 520)
+        self.minsize(820, 570)  # 520 before the header band (about 50 px) took room from the tool column
         self.controller: Controller | None = None
         self.motor = None
         self.online: set[int] = set()
@@ -1323,15 +1323,14 @@ class App(tk.Tk):
         self.fonts = theme.apply(self, lang())
         self.body = ttk.Frame(self)
         self.body.pack(fill="both", expand=True)
-        header = tk.Frame(self.body, bg=theme.HEADER_BG, height=46)
+        header = tk.Frame(self.body, bg=theme.HEADER_BG)  # height follows the font, so scaling never clips it
         header.pack(side="top", fill="x")
-        header.pack_propagate(False)
         brand = ("TkHeadingFont", 15, "bold")
         tk.Label(header, text="DEXMART", bg=theme.HEADER_BG, fg=theme.ON_ACCENT, font=brand).pack(
-            side="left", padx=(14, 0)
+            side="left", padx=(14, 0), pady=6
         )
         tk.Label(header, text="HMI", bg=theme.HEADER_BG, fg=theme.BRAND_TEAL, font=brand).pack(
-            side="left", padx=(8, 0)
+            side="left", padx=(8, 0), pady=6
         )
         tk.Label(header, text=f"v{__version__}", bg=theme.HEADER_BG, fg=theme.HEADER_MUTED).pack(
             side="right", padx=14

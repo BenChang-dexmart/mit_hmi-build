@@ -1299,7 +1299,7 @@ class ChartWindow(tk.Toplevel):
         self.value.pack(anchor="w", pady=10)
         ttk.Button(side, text=T("清除"), command=self._clear).pack(side="bottom", fill="x", pady=4)
         ttk.Button(side, text=T("存圖"), command=self._save).pack(side="bottom", fill="x", pady=4)
-        self.canvas = tk.Canvas(self, background="white", highlightthickness=0)
+        self.canvas = tk.Canvas(self, background=theme.BG, highlightthickness=0)
         self.canvas.pack(side="left", fill="both", expand=True, padx=(10, 0), pady=10)
         self.canvas.bind("<Configure>", lambda _e: self._draw())
         self.protocol("WM_DELETE_WINDOW", self._close)

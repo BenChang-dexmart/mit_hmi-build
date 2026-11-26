@@ -175,7 +175,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <li><b>gs_usb</b>（InnoMaker USB2CAN、candleLight）：Windows 經 WinUSB，Linux 經 SocketCAN（can0）。</li>
 <li><b>USB 轉 RS-485</b>（接驅動器的 UART 埠，Modbus RTU，同 A_HMI）：Windows 為 COM 埠，Linux 為 <code>/dev/ttyUSB0</code> 等；Linux 的使用者要在 <code>dialout</code> 群組（<code>sudo usermod -aG dialout $USER</code>，重新登入後生效）。UART 能用的功能見 2.5。</li>
 </ul>
-<p>CAN 速率固定 1 Mbps。新的韌體需要參數檔時，把 A_HMI 的 <code>.mdi2</code>／<code>.ddi2</code> 放進執行檔旁的 <code>driverlist/</code> 資料夾，重新連線即可。</p>
+<p>CAN 速率固定 1 Mbps。執行檔旁的 <code>driverlist/</code> 資料夾裡，每個驅動器系列一個子資料夾（檔名 <code>_V</code> 前面的部分，例如 <code>OMS2MD1/</code>）。新的韌體需要參數檔時，把 A_HMI 的 <code>.mdi2</code>／<code>.ddi2</code> 放進該系列的子資料夾，或直接放在 <code>driverlist/</code>，重新連線即可。只讀到子資料夾這一層，再往下的資料夾不讀。同一個韌體版本、同一種語言的檔案只能有一份：兩份（例如新版解壓縮到舊資料夾上，舊版的檔案在 <code>driverlist/</code>、新版的在子資料夾）時，程式不使用任何參數檔（內建的也不用），原因列在 檢視 → 驅動器資料。換版時整個 <code>driverlist/</code> 換掉，自己放進來的檔案再放回去。</p>
 
 <h2 id="s2-2">2.2 連線步驟</h2>
 <p>程式開啟時不會自動連線。第一次使用或要改設定時，依下列步驟；之後開啟程式按工具列的 ✔ 就用上次的設定連線：</p>
@@ -628,7 +628,7 @@ DELAY 500</pre>
 <tr><td>CAN 介面狀態提示、背景執行的偵測</td><td>BUS-OFF 時狀態列顯示的指令、日誌的 <code>can_state</code>、「自動搜尋」（UART 的 RTU 115200 已在實機量過），都只在模擬下測過。</td></tr>
 <tr><td>參數小算盤 Bit 列</td><td>以 bit 定義的參數勾選後寫入、讀回，待實機確認。</td></tr>
 <tr><td>診斷 Table03 列</td><td>Table03 的列對應到哪一段 03-xx／04-xx 參數尚未確認，本版不能從診斷頁修改這些列。</td></tr>
-<tr><td>外部參數檔資料夾</td><td><code>driverlist/</code> 放新檔案的流程只在模擬下測過。</td></tr>
+<tr><td>外部參數檔資料夾</td><td><code>driverlist/</code> 放新檔案的流程（系列子資料夾與最上層）只在模擬下測過。</td></tr>
 </table>
 
 <h2>8.3 尚未在實機測試的情境</h2>

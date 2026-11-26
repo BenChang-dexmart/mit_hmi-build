@@ -3334,7 +3334,7 @@ class MitPage(ToolPage):
             if isinstance(pos, JobCancelled):
                 return  # dropped by the e-stop, which already sent FD and stopped the streamer
             if isinstance(pos, BaseException):
-                streamer.stop()
+                self._stop_stream_for_fd(streamer)
                 self._send_fd(m)
                 log.error(
                     "mit enable failed", node=m.node, error=brief(pos)
@@ -3355,12 +3355,22 @@ class MitPage(ToolPage):
     def disable(self):
         self._enabled_gen = None
         self.app.stop_gen += 1
-        self.stop_stream()
+        self._stop_stream_for_fd()
         if self.app.mit_group.page.holds(self.motor):  # never one axis of a group: FD to all of them
             self.app.mit_group.page.disable()
             return
         if self.motor is not None and self._send_fd(self.motor):  # lock-free, on the Tk thread
             log.info("mit disable", node=self.motor.node)  # after the FD: a slow log write must not delay it
+
+    def _stop_stream_for_fd(self, streamer=None) -> None:
+        """Stop streamer (default: the window's stream) before an FD; a failure is logged, never skips the FD."""
+        try:
+            if streamer is None:
+                self.stop_stream()
+            else:
+                streamer.stop()
+        except Exception as exc:
+            log.error("mit: stream stop failed", detail=f"{type(exc).__name__}: {exc}")
 
     def _send_fd(self, m) -> bool:
         """FD to m. A failed send is the one thing the operator must be told at once, in plain words."""

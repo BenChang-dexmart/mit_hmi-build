@@ -19,6 +19,15 @@ _FIELDS = {f[0]: f for f in MitPage.FIELDS}
 TAU_SLIDER_MAX = 5.0  # Nm: the slider never goes past the field range or the model's peak torque
 
 
+def _stop_streams(group) -> None:
+    """Stop every streamer of group; one that fails is logged and skips neither the others nor the FD after."""
+    for n, (_m, s) in group.items():
+        try:
+            s.stop()
+        except Exception as exc:
+            log.error("mit group: stream stop failed", node=n, detail=f"{type(exc).__name__}: {exc}")
+
+
 class MitGroupPage(ttk.Frame):
     def __init__(self, master, app):
         super().__init__(master, padding=10)
@@ -401,9 +410,8 @@ class MitGroupPage(ttk.Frame):
         """E-stop: the caller already sent FD to every motor."""
         self._gen += 1
         self._enabling = False
-        for _m, s in self.group.values():
-            s.stop()
-        self.group = {}
+        group, self.group = self.group, {}
+        _stop_streams(group)
 
     def disable(self):
         self._stop_group(self.group)
@@ -413,8 +421,7 @@ class MitGroupPage(ttk.Frame):
         self._gen += 1
         if group is self.group:
             self.group = {}
-        for _m, s in group.values():
-            s.stop()
+        _stop_streams(group)
         failed = []
         for n, (m, _s) in group.items():
             try:

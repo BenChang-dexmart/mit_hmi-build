@@ -178,7 +178,9 @@ class Dictionary:
 
 @dataclass
 class ScanResult:
-    files: list[EdsFile]  # sorted by model, version, variant
+    files: list[
+        EdsFile
+    ]  # sorted by model and version; of one firmware the external files first, then by variant
     problems: list[str] = field(default_factory=list)  # files not used, as "path: reason"
 
 
@@ -304,19 +306,22 @@ def _scan_dir(directory: Path | Traversable, origin: str, problems: list[str]) -
 
 def scan(external: Path | None = None) -> ScanResult:
     """The external folder (EXTERNAL_DIR unless given) and the bundled files. An external file replaces the
-    bundled one of the same model, version and variant. A missing external folder is skipped."""
+    bundled one of the same model, version and variant, and comes before a bundled one of another variant.
+    A missing external folder is skipped."""
     external = EXTERNAL_DIR if external is None else external  # read at call time: tests replace EXTERNAL_DIR
     problems: list[str] = []
     outside = _scan_dir(external, "external", problems) if external.is_dir() else {}
     bundled = _scan_dir(files("dexmart").joinpath("data", "eds"), "bundled", problems)
     merged = {**bundled, **outside}
-    return ScanResult([merged[key] for key in sorted(merged)], problems)
+    order = sorted(merged, key=lambda k: (k[0], k[1], merged[k].origin != "external", k[2]))
+    return ScanResult([merged[key] for key in order], problems)
 
 
 def eds_file_for(firmware: str, external: Path | None = None) -> EdsFile | None:
     """The file for this exact 100Ah string, matched as a DRIVERLIST file is (model and version; the revision
-    letter and build stamp are ignored, no nearby version). Of two variants the first by name is taken
-    (CiA 402 before MultiCMD): they differ only in DefaultValue."""
+    letter and build stamp are ignored, no nearby version). Of several files the first of scan() is taken:
+    a file the user put in the external folder, else the first variant by name (CiA 402 before MultiCMD).
+    The variants differ only in DefaultValue."""
     for file in scan(external).files:
         if firmware_matches(firmware, file.model, "", file.version):
             return file

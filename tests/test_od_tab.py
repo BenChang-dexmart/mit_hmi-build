@@ -460,12 +460,11 @@ def test_double_click_while_mit_streams_refuses_in_the_status_bar(app, boxes, mo
     _connect(app)
     _expand(od, "3045")
     monkeypatch.setattr(app, "mit_active", lambda: True)
-    for iid in ("3045:11", "6040"):
+    for iid, said in (("3045:11", "MIT"), ("6040", "6040h")):
         app._note_until = 0.0
         _double_click(app, od, iid)
-        assert not _keypads(app) and not boxes and app.status_label.cget("text") != ""
-    _double_click(app, od, "3045:11")
-    assert "MIT" in app.status_label.cget("text")
+        _pump(app, 0.5)  # a keypad would come after the row's read
+        assert not _keypads(app) and not boxes and said in app.status_label.cget("text")
 
 
 def test_a_locked_parameter_keeps_the_eds_name_and_asks_for_the_level(app, boxes):
@@ -612,6 +611,147 @@ def test_rows_asked_for_after_an_axis_switch_are_read_when_the_old_axis_job_ends
     od.tree.selection_set("3045:02")  # a plain click afterwards opens nothing
     _pump(app, 0.5)
     assert not _keypads(app)
+
+
+def _hold_read(app, monkeypatch, where):
+    """The motor's next read of `where` (index, sub) waits in the worker. Returns (reached, release)."""
+    import threading
+
+    reached, release = threading.Event(), threading.Event()
+    read = app.motor.read_object
+
+    def slow(index, sub):
+        if (index, sub) == where and not reached.is_set():
+            reached.set()
+            release.wait(5)
+        return read(index, sub)
+
+    monkeypatch.setattr(app.motor, "read_object", slow)
+    return reached, release
+
+
+def _uploads_of_3045_after(app, monkeypatch, od, end):
+    """Open 3045h, call `end()` while the job is at sub-index 3, and list what the job still read."""
+    reached, release = _hold_read(app, monkeypatch, (0x3045, 0x03))
+    _expand(od, "3045")
+    _until(app, reached.is_set)
+    start = len(app.controller.transport.sent)
+    end()
+    release.set()
+    _pump(app, 1.0)
+    return [r for r in _sdo(app, start) if r[:2] == ("up", 0x3045)]
+
+
+def test_an_emergency_stop_ends_the_read_that_is_running(app, boxes, monkeypatch):
+    od = _show(app)
+    _connect(app)
+    _settle(app)
+    assert _uploads_of_3045_after(app, monkeypatch, od, app.emergency_stop) == [("up", 0x3045, 3)]
+
+
+def test_hiding_the_tab_ends_the_read_that_is_running(app, boxes, monkeypatch):
+    od = _show(app)
+    _connect(app)
+    _settle(app)
+    view, index = _od_menu(app)
+    assert _uploads_of_3045_after(app, monkeypatch, od, lambda: view.invoke(index)) == [("up", 0x3045, 3)]
+
+
+def test_a_read_from_before_the_tree_was_rebuilt_is_not_shown_in_the_new_tree(multi, monkeypatch):
+    app = multi
+    od = _show(app)
+    _settle(app)
+    first = app.motor
+    reached, release = _hold_read(app, monkeypatch, (0x3045, 0x03))
+    _expand(od, "3045")
+    _until(app, reached.is_set)
+    app.select_axis(7)
+    app.select_axis(6)
+    assert app.motor is first and od.tree.set("3045:01", "value") == ""
+    start = len(app.controller.transport.sent)
+    release.set()
+    _pump(app, 1.0)
+    assert od.tree.set("3045:01", "value") == "" and not od.tree.item("3045", "open")
+    assert [r for r in _sdo(app, start) if r[:2] == ("up", 0x3045)] == [("up", 0x3045, 3)]
+    _expand(od, "3045")  # the page still reads
+    _until(app, lambda: od.tree.set("3045:20", "value") != "")
+
+
+@pytest.mark.parametrize("leave", ["another row", "another tab"])
+def test_no_keypad_opens_after_the_user_went_on_to_something_else(app, boxes, monkeypatch, leave):
+    od = _show(app)
+    _connect(app)
+    _expand(od, "3045")
+    _settle(app)
+    reached, release = _hold_read(app, monkeypatch, (0x3045, 0x11))
+    _double_click(app, od, "3045:11")
+    _until(app, reached.is_set)
+    if leave == "another row":
+        od.tree.selection_set("3045:12")
+    else:
+        app.notebook.select(app.pages["params"])
+    app.update()
+    release.set()
+    _settle(app)
+    assert not _keypads(app)
+    app.notebook.select(od)
+    od.tree.selection_set("3045:11")  # a plain click on the row later opens nothing either
+    _pump(app, 0.5)
+    assert not _keypads(app)
+
+
+def test_a_parameter_is_unsigned_16_bits_whatever_type_an_external_eds_gives_it(
+    app, boxes, monkeypatch, tmp_path
+):
+    from importlib.resources import files
+
+    name = "OMS2MD1_V0100_20260506_R10_CIA402CAN.eds"
+    head, section = files("dexmart").joinpath("data", "eds", name).read_text("utf-8-sig").split("[3045sub11]")
+    assert "DataType=0x0006" in section.split("[")[0]
+    section = section.replace("DataType=0x0006", "DataType=0x0003", 1)  # INTEGER16
+    (tmp_path / name).write_text(f"{head}[3045sub11]{section}", encoding="utf-8")
+    monkeypatch.setattr(eds, "EXTERNAL_DIR", tmp_path)
+    od = _show(app)
+    _connect(app)
+    _drive(app).ram[(9, 17)] = 40000
+    _expand(od, "3045")
+    _settle(app)
+    _double_click(app, od, "3045:11")
+    keypad = _keypad(app)
+    assert keypad.display.get() == "40000" and app.pages["params"].values["ram"]["09-17"] == 40000
+    keypad.destroy()
+
+
+def test_a_parameter_the_drive_s_new_parameter_file_lacks_opens_no_keypad(app, boxes, monkeypatch):
+    od = _show(app)
+    _connect(app)
+    _expand(od, "3045")
+    _settle(app)
+    reached, release = _hold_read(app, monkeypatch, (0x3045, 0x11))
+    _double_click(app, od, "3045:11")
+    _until(app, reached.is_set)
+    app.motor.use_driver_file(("B01", "VDU2", 401))  # as a worker job would, before the pages hear of it
+    assert "09-17" not in app.motor.catalog
+    release.set()
+    _settle(app)
+    assert not _keypads(app) and not boxes
+    od.tree.selection_set("3045:12")  # the page still reads
+    _until(app, lambda: od.tree.set("3045:12", "value") != "")
+
+
+def test_a_real_double_click_on_a_row_reaches_the_tab(app, boxes):
+    od = _show(app)
+    _connect(app)
+    _settle(app)
+    od.tree.see("6040")
+    app.update()
+    x, y, _w, h = od.tree.bbox("6040", "name")
+    app._note_until = 0.0
+    for _press in range(2):  # Tk makes <Double-1> of two presses at one place
+        od.tree.event_generate("<ButtonPress-1>", x=x + 8, y=y + h // 2)
+        od.tree.event_generate("<ButtonRelease-1>", x=x + 8, y=y + h // 2)
+    app.update()
+    assert "6040h" in app.status_label.cget("text") and not _keypads(app) and not boxes
 
 
 def test_a_write_that_lands_after_an_axis_switch_is_not_shown_on_the_new_axis(multi, monkeypatch):

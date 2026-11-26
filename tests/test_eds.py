@@ -47,7 +47,8 @@ def test_the_files_ship_in_the_package_and_the_frozen_build():
     root = Path(__file__).resolve().parents[1]
     data = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
     assert "data/eds/*.eds" in data["dexmart"]
-    assert 'DEXMART_DATA += ["data/eds/*.eds"]' in (root / "packaging" / "dexmart_hmi.spec").read_text()
+    spec = (root / "packaging" / "dexmart_hmi.spec").read_text().splitlines()
+    assert 'DEXMART_DATA += ["data/eds/*.eds"]' in spec  # the whole line: not a comment
 
 
 @pytest.mark.parametrize("name", BUNDLED)
@@ -184,6 +185,19 @@ def test_an_external_folder_adds_files_and_replaces_the_bundled_one(tmp_path):
         "OMS2MD1_V0101_20270101_R10.eds"
     )
     assert eds.scan(tmp_path / "missing").problems == []  # no folder is not a problem
+
+
+def test_an_external_file_is_taken_before_a_bundled_one_of_another_variant(tmp_path):
+    two = tmp_path / "two"
+    _write(two, "OMS2MD1_V0100_20270101_R10_MultiCMD.eds")  # the bundled CIA402CAN sorts before it
+    assert eds.eds_file_for(FW, two).origin == "external"
+    one = tmp_path / "one"
+    _write(one, "M01VDU1_V0300_20270101_R10_CIA402CAN.eds")  # the bundled file has no variant
+    assert eds.eds_file_for("M01VDU1V300 20250711", one).origin == "external"
+    assert [f.origin for f in eds.scan(two).files if (f.model, f.version) == ("OMS2MD1", 100)] == [
+        "external",
+        "bundled",
+    ]
 
 
 def test_an_external_folder_reports_what_it_cannot_use(tmp_path):

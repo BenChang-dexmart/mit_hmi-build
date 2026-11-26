@@ -152,6 +152,7 @@ class OdPage(Page):
         self._data: dict[str, bytes | BaseException] = {}  # what each row's last read gave
         self._wanted: dict[str, eds.OdEntry] = {}  # rows the next read job takes, in the order asked
         self._reading = False  # the page's one read job is queued or running
+        self._tree_gen = 0  # counts refresh(): a job started for an earlier tree ends and shows nothing
         self._edit_row = ""  # a parameter row whose keypad opens once its value has been read again
         self.refresh()
 
@@ -169,6 +170,7 @@ class OdPage(Page):
     def refresh(self):
         """Fill the tree for the connected drive, or for the offline choice. While the tab is off (檢視 → OD
         not ticked, or a UART link) nothing is loaded."""
+        self._tree_gen += 1
         self._wanted.clear()
         self._edit_row = ""
         self._data = {}
@@ -318,6 +320,8 @@ class OdPage(Page):
             self._show_desc()
 
     def _selected(self, _event=None):
+        if self._edit_row not in self.tree.selection():
+            self._edit_row = ""
         self._show_desc()
         self._read(self.tree.selection()[:1])
 
@@ -356,18 +360,20 @@ class OdPage(Page):
     def _start(self):
         """One worker job reads the waiting rows in order. An SDO abort is that row's value and the next row
         is still read. A silent drive ends the job at its first timeout (the status bar says so) and the
-        rows still waiting are dropped. The job stops when the page has moved to another axis.
+        rows still waiting are dropped; an emergency stop does the same. The job also ends when the tree
+        was filled again (another axis, a disconnect, the tab hidden): its values belong to the old tree.
         Motor.read_object takes no operation lock, so MIT frames are not held up."""
         m = self.motor
         if m is None or self._reading or not self._wanted:
             return
         batch, self._wanted = list(self._wanted.items()), {}
         self._reading = True
+        tree, stop = self._tree_gen, self.app.stop_gen
         got: dict[str, bytes | BaseException] = {}
 
         def read():
             for iid, entry in batch:
-                if self.motor is not m:
+                if self._tree_gen != tree or self.app.stop_gen != stop:
                     return
                 try:
                     got[iid] = m.read_object(entry.index, entry.sub)
@@ -379,17 +385,17 @@ class OdPage(Page):
 
         def done(result):
             self._reading = False
-            if self.motor is m:
+            if self._tree_gen == tree:
                 for iid, entry in batch:
                     if iid in got and iid in self._rows:
                         self._data[iid] = got[iid]
                         self._show_value(iid, entry)
-                if isinstance(result, BaseException):  # no answer, or an emergency stop emptied the queue
+                if isinstance(result, BaseException) or self.app.stop_gen != stop:
                     self._wanted.clear()
                     self._edit_row = ""
                 elif self._edit_row in got and self._edit_row not in self._wanted:
                     self._open_keypad(m)  # still waiting: this job read the row before the double-click
-            self._start()  # rows asked for meanwhile, also those of the axis the page has moved to
+            self._start()  # rows asked for meanwhile, also those of the tree that replaced this job's
 
         self.app.worker.submit(read, done, done)
 
@@ -401,6 +407,7 @@ class OdPage(Page):
         row = self._rows.get(iid)
         if row is None or row.entry is None:
             return  # an object with sub-indexes: the double-click opens or closes it
+        self._edit_row = ""  # an earlier double-click whose read has not landed is given up
         m = self.motor
         catalog = (m.catalog or {}) if m is not None else {}
         if m is None:
@@ -412,15 +419,20 @@ class OdPage(Page):
             self._read([row.iid])
 
     def _open_keypad(self, m):
+        """The double-clicked row was read again. No keypad when the read was refused (the abort is in the
+        row), when the user has gone to another row or tab meanwhile, or when the drive's parameter file was
+        changed and no longer has the parameter."""
         row, self._edit_row = self._rows.get(self._edit_row), ""
         data = None if row is None else self._data.get(row.iid)
-        if row is None or row.entry is None or row.param is None or not isinstance(data, bytes):
-            return  # the read was refused: the abort is in the row
-        value = row.entry.decode(data)
+        if row is None or row.param is None or not isinstance(data, bytes):
+            return
+        if not self.shown() or self.tree.selection() != (row.iid,) or row.param[0] not in (m.catalog or {}):
+            return
         self.app.pages["params"].edit(
             row.param[0],
             target=row.param[1],
-            current=value if isinstance(value, int) else None,
+            # a parameter is 16 bits unsigned, whatever type the EDS gives it
+            current=int.from_bytes(data, "little") if len(data) == 2 else None,
             then=lambda pid, target, back: self._written(m, pid, target, back),
         )
 
@@ -430,5 +442,5 @@ class OdPage(Page):
         row = self._rows.get(f"{index:04X}:{sub:02X}")
         if self.motor is not m or row is None or row.entry is None:
             return
-        self._data[row.iid] = back.to_bytes(2, "little")  # a parameter is 16 bits, whatever the EDS says
+        self._data[row.iid] = back.to_bytes(2, "little")
         self._show_value(row.iid, row.entry)

@@ -10,6 +10,16 @@ sys.path.insert(0, "src")
 from PIL import Image
 from dexmart_hmi.app import App, ConnectDialog, AdvancedDialog
 from dexmart_hmi.i18n import set_lang
+from dexmart_hmi import detect
+
+# the connect shot shows a plugged-in adapter whether or not one is on this machine: a fake /sys/class/net
+fake_net = os.path.join(tmp, "net", "can0")
+os.makedirs(fake_net)
+for name, text in (("type", detect.ARPHRD_CAN), ("operstate", "up")):
+    with open(os.path.join(fake_net, name), "w") as f:
+        f.write(text)
+_channels = detect.channels
+detect.channels = lambda backend, **kw: _channels(backend, sys_net=os.path.dirname(fake_net), **kw)
 
 from tkinter import messagebox
 for f in ("showinfo","showwarning","showerror"): setattr(messagebox,f,lambda *a,**k: print("box",a))
@@ -48,7 +58,7 @@ def grab(w, name, wait=0.8):
 
 app.geometry("1200x720+40+40")
 pump(1)
-st=dict(settings, backend="socketcan", channel="can0")
+st=dict(app.settings, backend="socketcan", channel="can0")
 d = ConnectDialog(app, st); d.geometry("+80+80"); grab(d, "connect", 2); d.destroy()
 app.connect(); pump(3)
 from dexmart_hmi.pages import ChartWindow

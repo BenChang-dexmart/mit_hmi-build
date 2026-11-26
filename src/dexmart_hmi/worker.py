@@ -198,9 +198,12 @@ class MitStreamer:
         self._thread.start()
 
     def stop(self) -> None:
+        """A stop path sends its FD after this. A thread that start() has created but not yet started is not
+        joined (join() would raise); it sees _stop when it starts and sends nothing."""
         self._stop.set()
-        if self._thread is not None and self._thread is not threading.current_thread():
-            self._thread.join(timeout=1.0)
+        t = self._thread
+        if t is not None and t is not threading.current_thread() and t.is_alive():
+            t.join(timeout=1.0)
 
     def _run(self) -> None:
         next_t = time.monotonic()

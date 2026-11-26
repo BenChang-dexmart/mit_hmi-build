@@ -12,6 +12,7 @@ import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 from tkinter import messagebox, ttk
+from typing import Any
 
 from dexmart import Controller, __version__
 from dexmart.models import get_model
@@ -756,7 +757,7 @@ class LogWindow(tk.Toplevel):
 
     def _open_export(self) -> None:
         """Guard: refuse while MIT streams (a modal dialog would hide the stop button)."""
-        app = self.master
+        app: Any = self.master
         if hasattr(app, "mit_active") and app.mit_active():
             app.warn(T("匯出日誌…"), T("MIT 控制執行中，請先停止。"))
             return

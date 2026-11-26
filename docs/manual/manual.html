@@ -77,10 +77,10 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
   <ol><li><a href="#s4-1">4.1 介面<span class="dots"></span><span class="pn">16</span></a></li><li><a href="#s4-2">4.2 監視項目<span class="dots"></span><span class="pn">16</span></a></li><li><a href="#s4-3">4.3 圖表<span class="dots"></span><span class="pn">16</span></a></li><li><a href="#s4-4">4.4 數據紀錄器<span class="dots"></span><span class="pn">17</span></a></li><li><a href="#s4-5">4.5 另開視窗<span class="dots"></span><span class="pn">17</span></a></li></ol></li>
 <li><a href="#s5">5. 診斷<span class="dots"></span><span class="pn">18</span></a></li>
 <li><a href="#s6">6. 控制功能<span class="dots"></span><span class="pn">19</span></a>
-  <ol><li><a href="#s6-0">6.0 安全須知<span class="dots"></span><span class="pn">19</span></a></li><li><a href="#s6-1">6.1 MIT 控制<span class="dots"></span><span class="pn">19</span></a></li><li><a href="#s6-2">6.2 CiA 402 控制<span class="dots"></span><span class="pn">20</span></a></li><li><a href="#s6-3">6.3 Net IO<span class="dots"></span><span class="pn">25</span></a></li><li><a href="#s6-4">6.4 多軸總覽<span class="dots"></span><span class="pn">27</span></a></li><li><a href="#s6-5">6.5 Multi-Drive 與 Multi-Drive Lite<span class="dots"></span><span class="pn">27</span></a></li><li><a href="#s6-6">6.6 Mini-Master<span class="dots"></span><span class="pn">28</span></a></li><li><a href="#s6-7">6.7 MIT 多軸控制<span class="dots"></span><span class="pn">30</span></a></li></ol></li>
-<li><a href="#s7">7. 其他功能<span class="dots"></span><span class="pn">32</span></a>
-  <ol><li><a href="#s7-1">7.1 驅動器資料<span class="dots"></span><span class="pn">32</span></a></li><li><a href="#s7-2">7.2 進階設定<span class="dots"></span><span class="pn">32</span></a></li><li><a href="#s7-3">7.3 語言<span class="dots"></span><span class="pn">33</span></a></li><li><a href="#s7-4">7.4 日誌與回報問題<span class="dots"></span><span class="pn">34</span></a></li></ol></li>
-<li><a href="#s8">8. 已知限制與尚未測試的項目<span class="dots"></span><span class="pn">35</span></a></li>
+  <ol><li><a href="#s6-0">6.0 安全須知<span class="dots"></span><span class="pn">19</span></a></li><li><a href="#s6-1">6.1 MIT 控制<span class="dots"></span><span class="pn">19</span></a></li><li><a href="#s6-2">6.2 CiA 402 控制<span class="dots"></span><span class="pn">20</span></a></li><li><a href="#s6-3">6.3 Net IO<span class="dots"></span><span class="pn">25</span></a></li><li><a href="#s6-4">6.4 多軸總覽<span class="dots"></span><span class="pn">26</span></a></li><li><a href="#s6-5">6.5 Multi-Drive 與 Multi-Drive Lite<span class="dots"></span><span class="pn">27</span></a></li><li><a href="#s6-6">6.6 Mini-Master<span class="dots"></span><span class="pn">28</span></a></li><li><a href="#s6-7">6.7 MIT 多軸控制<span class="dots"></span><span class="pn">29</span></a></li></ol></li>
+<li><a href="#s7">7. 其他功能<span class="dots"></span><span class="pn">31</span></a>
+  <ol><li><a href="#s7-1">7.1 驅動器資料<span class="dots"></span><span class="pn">31</span></a></li><li><a href="#s7-2">7.2 進階設定<span class="dots"></span><span class="pn">31</span></a></li><li><a href="#s7-3">7.3 語言<span class="dots"></span><span class="pn">32</span></a></li><li><a href="#s7-4">7.4 日誌與回報問題<span class="dots"></span><span class="pn">33</span></a></li></ol></li>
+<li><a href="#s8">8. 已知限制與尚未測試的項目<span class="dots"></span><span class="pn">34</span></a></li>
 </ol>
 </nav>
 
@@ -325,7 +325,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <li>■／Esc 與 Disable 只是送出停止命令，不是硬體急停。</li>
 <li>目前實機測試只在<b>無負載</b>下做過，請先空載測試，並把速度、力矩上限設低。</li>
 <li>每個控制視窗的標題與確認框的第一行都寫出 Node 與型號：按「是」之前先確認是要動的那一顆。</li>
-<li>力矩模式（CiA 402 的 PT、CST）不保持位置：Enable 後軸可以自由轉動，「歸零」只放掉力矩，不煞車。有負載時負載會落下。</li>
+<li>力矩模式（CiA 402 的 PT）不保持位置：Enable 後軸可以自由轉動，「歸零」只放掉力矩，不煞車。有負載時負載會落下。</li>
 <li>CAN 沒有身分驗證，只能用在獨立、可信任的匯流排上。</li>
 </ul></div>
 
@@ -355,7 +355,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <div class="info">保護：力矩上限為型號的峰值力矩（只限前饋項，Kp／Kd 產生的力矩不受限）；看門狗 0.1 秒，0.1 秒內沒有送出新幀會自動送 FD。位置是輸出軸角度（rad）；到達位置範圍的邊界時驅動器會鎖住（error 6），只能 Reset Drive。參考（PJI106）：位置範圍 ±12.5 rad，速度上限約 1.75 rad/s，回饋力矩有約 +0.3 Nm 偏移。</div>
 
 <h2 id="s6-2">6.2 CiA 402 控制</h2>
-<p>工具 → CiA 402 控制，或工具列 402。需要 RAM 01-11 = 5（CiA 402 模式）。視窗分三欄：左側模式清單（七種）、中間是所選模式的操作與共用的安全設定、右側是驅動器狀態（約 0.2 秒讀取一次）。命令都經 SDO 送出。</p>
+<p>工具 → CiA 402 控制，或工具列 402。需要 RAM 01-11 = 5（CiA 402 模式）。視窗分三欄：左側模式清單（PP、PV、PT、Homing）、中間是所選模式的操作與共用的安全設定、右側是驅動器狀態（約 0.2 秒讀取一次）。命令都經 SDO 送出。</p>
 <figure><img src="img/cia402.png" style="width:80%"><figcaption>圖 6-2　CiA 402 控制視窗（PP）</figcaption></figure>
 
 <h3>上方按鈕</h3>
@@ -378,11 +378,8 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <tr><td>PV 速度（3）</td><td>通過</td><td>速度上限、加減速</td><td>輸入目標速度，按「送出」。馬達一直轉到按「歸零」或任一紅色停止鍵。</td></tr>
 <tr><td>PT 力矩（斜坡，−1）</td><td>通過（50‰）</td><td>力矩上限、力矩模式速度上限</td><td>輸入目標力矩（‰，額定力矩的千分比；PJI106：100 = 1 Nm），按「送出」。程式以 1000‰/s 把力矩加上去；速度接近「力矩模式速度上限」時自動減力矩；力矩一直維持到按「歸零」或任一紅色停止鍵；「歸零」只放掉力矩，不煞車，之後馬達滑行停下。運轉中可以直接送新的目標力矩。標準 PT（6060h = 4）在 PJI106 不出力，本視窗改用 Basic Joint Control（6060h = −1，Kp = Ks = 0）送出。</td></tr>
 <tr><td>Homing 原點復歸（6）</td><td>通過（method 37、33、34；1、2、3 以 Net IO 當開關）</td><td>Homing 速度（vmax 與 vmax ÷ 4）</td><td>輸入 method（預設 37），按「開始 Homing」。method 37 把目前位置設為 0，馬達不轉。method 33／34 只找編碼器 Z 相：33 往負方向、34 往正方向，最多約一圈馬達（輸出軸約 40°），找到後回到 Z 相並把位置歸零；找 Z 相的速度是 vmax ÷ 4（vmax 1000 時一圈要 80 秒，確認框會寫出最長時間，要快就把 vmax 調到 10000）。method 1～30 需要限位或原點開關：1、2、3 以 Net IO 的輸入當開關測過（見下方「沒有實體開關時的 Homing」），4～30 未測。沒有開關訊號時馬達會一直轉，到按停止或超過 Homing 逾時／行程上限為止。驅動器不支援的 method（例如 15、16、35）不會送出。</td></tr>
-<tr><td>CSP 週期位置（8）</td><td>通過</td><td>速度上限</td><td>輸入絕對目標位置，按 Move。驅動器在 CSP 沒有軌跡：程式每 10 ms 送一步（一步最多 vmax × 10 ms）並送 SYNC，直到目標。vmax 要 ≥ 100 inc/s。按任何停止都會中斷。</td></tr>
-<tr><td>CSV 週期速度（9）</td><td>通過</td><td>速度上限</td><td>與 PV 相同的操作。沒有加減速，驅動器直接跟目標速度。</td></tr>
-<tr><td>CST 力矩（直接，−1）</td><td>通過（50‰）</td><td>力矩上限、力矩模式速度上限</td><td>與 PT 相同的操作，但目標力矩直接寫入，不加斜坡。</td></tr>
 </table>
-<div class="note"><b>力矩模式（PT、CST）注意：</b>力矩模式不保持位置，Enable 後軸可以自由轉動，「歸零」只放掉力矩，不煞車，有負載會落下。空載時沒有阻尼：先確認軸可以自由轉動。空載時馬達會加速，最高到「力矩模式速度上限」。限速由本程式執行：程式關閉或 CAN 斷線時，驅動器會保持最後的力矩，必須能隨時切斷電源。所以 PT／CST 的 Enable 要求參數 05-23（CAN 通訊逾時，ms）不是 0：先把 05-23 設成非 0（例如 500）並按 Configure，否則 Enable 會被拒絕（程式只能讀到 05-23 已寫入，讀不到 Configure 是否做過）。建議寫入對象選 Ram（斷電後回到原值）：寫進 EEP 的話，驅動器在其他模式下沒有 CAN 通訊時也可能進警報 21（PJI106 實機：Duty 模式、沒有 Enable、中斷連線後就進警報 21）。設定之後，沒有任何 CAN 通訊超過這個時間，驅動器進入警報 21 並停止出力（PJI106、05-23 = 500 實測約 0.5 秒），解除方法：CiA 402 視窗按 Prepare、再按 Fault reset（之後可以再 Enable）；工具列的 R（Alarm Reset）解除不了；Reset Drive 或斷電也可以。已測試：兩台 PJI106、空載、50‰，正方向與負方向（一台約 90000 inc/s、歸零後滑行約 60000 inc；另一台約 25000 inc/s、歸零後幾乎立即停下：速度依個體的摩擦而不同）；大於 100‰、帶負載與其他型號尚未測試。</div>
+<div class="note"><b>力矩模式（PT）注意：</b>力矩模式不保持位置，Enable 後軸可以自由轉動，「歸零」只放掉力矩，不煞車，有負載會落下。空載時沒有阻尼：先確認軸可以自由轉動。空載時馬達會加速，最高到「力矩模式速度上限」。限速由本程式執行：程式關閉或 CAN 斷線時，驅動器會保持最後的力矩，必須能隨時切斷電源。所以 PT 的 Enable 要求參數 05-23（CAN 通訊逾時，ms）不是 0：先把 05-23 設成非 0（例如 500）並按 Configure，否則 Enable 會被拒絕（程式只能讀到 05-23 已寫入，讀不到 Configure 是否做過）。建議寫入對象選 Ram（斷電後回到原值）：寫進 EEP 的話，驅動器在其他模式下沒有 CAN 通訊時也可能進警報 21（PJI106 實機：Duty 模式、沒有 Enable、中斷連線後就進警報 21）。設定之後，沒有任何 CAN 通訊超過這個時間，驅動器進入警報 21 並停止出力（PJI106、05-23 = 500 實測約 0.5 秒），解除方法：CiA 402 視窗按 Prepare、再按 Fault reset（之後可以再 Enable）；工具列的 R（Alarm Reset）解除不了；Reset Drive 或斷電也可以。已測試：兩台 PJI106、空載、50‰，正方向與負方向（一台約 90000 inc/s、歸零後滑行約 60000 inc；另一台約 25000 inc/s、歸零後幾乎立即停下：速度依個體的摩擦而不同）；大於 100‰、帶負載與其他型號尚未測試。</div>
 <p class="small">模式標題旁顯示「已在 PJI106 測試」；右邊的「模式說明」按鈕開一個可縮放的視窗，列出該模式的測試結果與注意事項。inc 是編碼器計數。</p>
 </div>
 <figure><img src="img/cia402-pv.png" style="width:62%"><figcaption>圖 6-3　CiA 402 控制視窗（PV）</figcaption></figure>
@@ -390,20 +387,20 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <h3>操作欄位</h3>
 <table>
 <tr><th style="width:24%">欄位／按鈕</th><th style="width:22%">範圍（預設）</th><th>功能</th></tr>
-<tr><td>目標位置 (inc)</td><td>絕對位置</td><td>PP、CSP。要移動到的位置（編碼器 inc），不是相對量。下方顯示相對中心的 inc 與估算角度。</td></tr>
+<tr><td>目標位置 (inc)</td><td>絕對位置</td><td>PP。要移動到的位置（編碼器 inc），不是相對量。下方顯示相對中心的 inc 與估算角度。</td></tr>
 <tr><td>Move</td><td>—</td><td>確認後移動到目標位置。目標超出安全窗口、或尚未 Enable 時拒絕，不送出；訊息會寫出可填的範圍。</td></tr>
-<tr><td>目標速度 (inc/s)</td><td>−vmax～vmax</td><td>PV、CSV。</td></tr>
-<tr><td>目標力矩 (‰)</td><td>± 力矩上限</td><td>PT、CST。額定力矩的千分比（PJI106 實測 150 ≈ 1.46 Nm）。</td></tr>
+<tr><td>目標速度 (inc/s)</td><td>−vmax～vmax</td><td>PV。</td></tr>
+<tr><td>目標力矩 (‰)</td><td>± 力矩上限</td><td>PT。額定力矩的千分比（PJI106 實測 150 ≈ 1.46 Nm）。</td></tr>
 <tr><td>送出</td><td>—</td><td>確認後送出目標速度或力矩。目標會一直維持，直到按「歸零」或任一紅色停止鍵。目標或歸零送出失敗時（例如通訊逾時），程式會立即送 Quick stop（力矩歸零失敗時送 Disable Voltage）。按過停止之後要先 Disable Voltage 再 Enable，才能再送力矩。</td></tr>
 <tr><td>歸零</td><td>—</td><td>立即把目標設回 0，不需確認。前一個指令還沒完成時也會送出。</td></tr>
 <tr><td>Homing method</td><td>37</td><td>6098h 的原點復歸方法。37：把目前位置設為 0，馬達不轉；33／34：轉動找 Z 相；1～30：轉動找開關。確認框會寫出所選 method 的動作。只能填驅動器支援的 method（Enable 時從驅動器讀取）。</td></tr>
-<tr><td>安全窗口 ±N (inc)</td><td>1～50000（500）</td><td>PP、CSP 只能移到「中心 ± N」之內。中心在 Enable 時記錄。</td></tr>
-<tr><td>速度上限 vmax (inc/s)</td><td>1～10000（1000）</td><td>PP 移動速度、PV／CSV 目標速度上限、Homing 速度、CSP 每步上限。PT／CST 不使用。</td></tr>
+<tr><td>安全窗口 ±N (inc)</td><td>1～50000（500）</td><td>PP 只能移到「中心 ± N」之內。中心在 Enable 時記錄。</td></tr>
+<tr><td>速度上限 vmax (inc/s)</td><td>1～10000（1000）</td><td>PP 移動速度、PV 目標速度上限、Homing 速度。PT 不使用。</td></tr>
 <tr><td>Homing 逾時 (秒)</td><td>1～3600（120）</td><td>Homing（method 37 除外）。按「開始 Homing」後超過這個時間還沒完成，程式送出 Quick stop 並跳出訊息。</td></tr>
 <tr><td>Homing 行程上限 (inc)</td><td>1～10000000（200000）</td><td>Homing（method 37 除外）。找到原點之前，離開始位置超過這個距離，程式送出 Quick stop 並跳出訊息。PJI106 輸出軸一圈是 180000 inc。這兩項在按「開始 Homing」時讀取，確認框會寫出數值；只在本視窗開著時有作用。同一次 Enable 內做完一次 Homing 後，要先 Disable voltage 再 Enable 才能開始下一次（method 37 除外）：驅動器的完成狀態會留著，程式無法判斷第二次的行程。</td></tr>
 <tr><td>加減速 (inc/s²)</td><td>1～1000000（200000）</td><td>PP、PV 的加速與減速。太小時馬達不會動（實機 2000 不動，200000 正常）。</td></tr>
-<tr><td>力矩上限 (‰)</td><td>1～1000（100）</td><td>PT、CST 目標力矩的上限，另受型號峰值力矩限制。</td></tr>
-<tr><td>力矩模式速度上限 (inc/s)</td><td>1～300000（100000）</td><td>PT、CST。速度到上限的一半開始減力矩，到上限時力矩為 0；超過 1.5 倍時歸零並送 Quick stop。Enable 時 Kp／Ks（參數 07-21、07-22）必須是 0，否則拒絕。</td></tr>
+<tr><td>力矩上限 (‰)</td><td>1～1000（100）</td><td>PT 目標力矩的上限，另受型號峰值力矩限制。</td></tr>
+<tr><td>力矩模式速度上限 (inc/s)</td><td>1～300000（100000）</td><td>PT。速度到上限的一半開始減力矩，到上限時力矩為 0；超過 1.5 倍時歸零並送 Quick stop。Enable 時 Kp／Ks（參數 07-21、07-22）必須是 0，否則拒絕。</td></tr>
 </table>
 <p class="small">數值超出範圍會拒絕，不會自動截斷。只檢查所選模式用得到的欄位。</p>
 
@@ -412,7 +409,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <tr><th style="width:30%">項目</th><th>內容</th></tr>
 <tr><td>狀態</td><td>由 Statusword 解出的 CiA 402 狀態，例如 switch_on_disabled、operation_enabled、fault</td></tr>
 <tr><td>Statusword（6041h）</td><td>狀態字原始值（16 進位）</td></tr>
-<tr><td>Mode display（6061h）</td><td>驅動器目前的運轉模式（1 = PP、3 = PV、6 = Homing、8 = CSP、9 = CSV；PT／CST 面板顯示 −1 = Basic Joint Control）</td></tr>
+<tr><td>Mode display（6061h）</td><td>驅動器目前的運轉模式（1 = PP、3 = PV、6 = Homing；PT 面板顯示 −1 = Basic Joint Control）</td></tr>
 <tr><td>位置（6064h）</td><td>實際位置（inc）</td></tr>
 <tr><td>估算輸出角度</td><td>相對安全窗口中心的角度。依假設的每圈 inc 數與減速比計算，<b>未驗證</b>，只供參考</td></tr>
 <tr><td>目標到達（6041h bit 10）</td><td>是／否</td></tr>
@@ -595,12 +592,12 @@ DELAY 500</pre>
 <!-- ================================================================ 8 -->
 <h1 id="s8">8. 已知限制與尚未測試的項目</h1>
 <p>下表列出本版還沒有的功能，以及尚未在實機測試的項目。第一次使用請空載，並把速度、力矩上限設低。</p>
-<p class="small">實機驗證範圍：PJI106、PJI78 各一顆，無負載；連線、參數讀寫、監視、診斷、單顆 MIT Enable／移動／Disable、CiA 402 PP、PV、CSV、CSP 與 Homing（method 37、33、34，PJI106）、Mini-Master、Multi-Drive／Lite 視窗單軸與兩軸、兩顆轉動中急停、參數複製到第二顆（PJI106）。</p>
+<p class="small">實機驗證範圍：PJI106、PJI78 各一顆，無負載；連線、參數讀寫、監視、診斷、單顆 MIT Enable／移動／Disable、CiA 402 PP、PV 與 Homing（method 37、33、34，PJI106）、Mini-Master、Multi-Drive／Lite 視窗單軸與兩軸、兩顆轉動中急停、參數複製到第二顆（PJI106）。</p>
 
 <h2>8.1 功能限制</h2>
 <table>
 <tr><th style="width:24%">功能</th><th>現況</th></tr>
-<tr><td>CiA 402 PT、CST</td><td>以 Basic Joint Control（6060h = −1）送出力矩，限速由本程式執行（見 6.2）。只測過 PJI106、空載、正方向、50‰。</td></tr>
+<tr><td>CiA 402 PT</td><td>以 Basic Joint Control（6060h = −1）送出力矩，限速由本程式執行（見 6.2）。只測過 PJI106、空載、正方向、50‰。</td></tr>
 <tr><td>CiA 402 Homing</td><td>驗證過 method 37、33、34（PJI106，空載；33／34 以測試腳本、Homing 速度 10000 inc/s 執行；本視窗的按鈕以 vmax 1000 送過 33 與 34，都完成（34 走了約 17700 inc，用了 73 秒））。method 1、2、3 以 Net IO 的輸入當限位與原點開關測過（PJI106，空載，vmax 4000，各一到兩次）；4～30、實體開關、帶負載未測。Homing 的逾時與行程上限由本程式執行（視窗要開著），只在模擬下測過；程式關閉或 CAN 斷線時馬達會繼續找原點。</td></tr>
 <tr><td>UART（RS-485、Modbus）</td><td>一個序列埠只連一台驅動器（Multi-Drive 廣播除外）；MIT、CiA 402 只能用 CAN（見 2.5）。Mini-Master 的指令清單只送讀取與停止，含其他幀的 A_HMI 指令清單不能執行，且只在模擬下測過；不能開啟 .PEL2、.PEL 參數檔；Lite 的 Echo 只能全選或不選。</td></tr>
 <tr><td>Net IO 未測的功能</td><td>實機用過的輸入功能：Speed 模式的 1、2、5、6、7（煞車）、8（ALM-RST，取消輸入時清掉警報 15）、13（煞車）、17（停止）、21（產生警報 15）；01-11 = 5 的 25、26、27（Homing 開關訊號，在 PV 只擋往該方向的運轉）。14（SERVO-ON）轉動中送出沒有變化，作用未知；10、11（D0、D1）未測。改了 09-01～09-15 要按 Configure 才生效。25、26、27 在 01-11 不是 5 時有沒有作用未測。</td></tr>
@@ -635,7 +632,7 @@ DELAY 500</pre>
 <table>
 <tr><th style="width:24%">情境</th><th>說明</th></tr>
 <tr><td>有負載</td><td>所有控制都只在無負載下測過。</td></tr>
-<tr><td>CiA 402 其他型號</td><td>七種模式只在 PJI106 一顆上逐一跑過；PJI78 只測過 PP 與 Homing，PJI57 未測。</td></tr>
+<tr><td>CiA 402 其他型號</td><td>PP、PV、PT、Homing 只在 PJI106 一顆上逐一跑過；PJI78 只測過 PP 與 Homing，PJI57 未測。</td></tr>
 <tr><td>多顆同時 MIT</td><td>多顆馬達同時 MIT 未驗證。兩顆同時運轉時的緊急停止測過三種組合：兩顆都是 Multi-Drive、Multi-Drive 加 Net IO、Multi-Drive 加 MIT（PJI106，空載）。</td></tr>
 <tr><td>參數複製</td><td>實機只驗證過 PJI106 → PJI106（同韌體，一顆目標）。01-23、01-24（位置校正值）與名稱含 Offset 的參數是每顆各自的值，預設不複製。不同型號或韌體之間的複製未驗證。</td></tr>
 <tr><td>Multi-Drive 三顆以上</td><td>Multi-Drive／Lite 視窗只驗證到兩顆；Lite 沒有回傳時每列相隔 0.3 秒送出。</td></tr>

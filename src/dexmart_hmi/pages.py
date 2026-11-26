@@ -15,9 +15,6 @@ from tkinter import font as tkfont
 
 from dexmart.cia402 import (
     BASIC_JOINT,
-    CSP,
-    CST,
-    CSV,
     HOMING,
     MODES,
     PROFILE_POSITION,
@@ -1495,7 +1492,7 @@ ACC_DEFAULT, ACC_MAX = 200000, 1000000
 POS_MIN, POS_MAX = -(1 << 31), (1 << 31) - 1  # 6064h and 607Ah are signed 32-bit
 # 6071h in Basic Joint Control: 0.1 % of the rated torque (PJI106: 100 = 1 Nm); the SDK cap (peak torque) too
 TORQUE_DEFAULT, TORQUE_MAX = 100, 1000
-# PT/CST panels (Basic Joint Control, Kp = Ks = 0: no damping in the drive, a free PJI106 gains about
+# PT panel (Basic Joint Control, Kp = Ks = 0: no damping in the drive, a free PJI106 gains about
 # 1.1e6 inc/s^2 at 150; bench 2026-11-12). The window limits the speed itself: the torque fades to 0 over the
 # top TQ_FADE of the limit, and above TQ_TRIP x the limit the run ends in a quick stop. A set-point stays until
 # 歸零 or a stop (user 2026-11-12: the 3 s auto zero of 2026-11-11 was for testing), so this guard runs on its
@@ -1507,11 +1504,10 @@ HM_TRAVEL_DEFAULT, HM_TRAVEL_MAX = 200000, 10000000  # inc (PJI106: 180000 = one
 TQ_FADE, TQ_TRIP = 0.5, 1.5
 TQ_PERIOD = 0.005  # s between speed samples (6064h differences; 606Ch lags about 0.1 s)
 PT_SLOPE = 1000  # per mille per s: the PT panel ramps 6071h itself (the drive's 6087h reads 1000)
-CSP_PERIOD = 0.01  # s between CSP ramp steps (the bench script's 10 ms SYNC); one step = vmax x 10 ms
 
 # CiA 402 window mode list: (key, 6060h value, title, passed on hardware in this window (None: not run yet;
-# PT/CST passed 2026-11-12 at 50 per mille, no load),
-# record, hint). The window shows the one-line hint; the record is in the 說明 box (user 2026-11-12: too much text). PT and CST go out as Basic Joint Control: modes 4 and 10 give no torque on the PJI106. Every mode is
+# PT passed 2026-11-12 at 50 per mille, no load),
+# record, hint). The window shows the one-line hint; the record is in the 說明 box (user 2026-11-12: too much text). PT goes out as Basic Joint Control: mode 4 gives no torque on the PJI106. Every mode is
 # open (user decision 2026-11-11, #5). Bench: PJI106 node 3, 2026-11-11 (docs/ACCEPTANCE.md, step 23).
 CIA402_MODES = (
     (
@@ -1546,33 +1542,8 @@ CIA402_MODES = (
         "PJI106 實機：method 37 把目前位置設為 0，馬達不轉。method 33／34 只找編碼器 Z 相：33 往負方向、34 往正方向，最多約一圈馬達（20000 inc），找到後回到 Z 相並把位置歸零（Homing 速度 10000 inc/s）。method 1／2／3 以 Net IO 輸入當限位與原點開關測過（09-xx = 26／25／27，01-11 = 5）；4～30 未測。",
         "輸入 method，按「開始 Homing」。37 不轉；33／34 轉動找 Z 相。",
     ),
-    (
-        "csp",
-        CSP,
-        "CSP 週期位置",
-        True,
-        "驅動器在 CSP 沒有軌跡：本視窗每 10 ms 送一步 607Ah 再送 SYNC，一步最多 vmax × 10 ms。PJI106 實機：20000 inc 約 2.6 秒走完。",
-        "輸入絕對位置，按 Move。程式分小步走到目標，目標必須在安全窗口內。",
-    ),
-    (
-        "csv",
-        CSV,
-        "CSV 週期速度",
-        True,
-        "PJI106 實機不送 SYNC 也會跟 60FFh；本視窗只寫一次目標速度。",
-        "輸入速度，按「送出」。沒有加減速，按「歸零」或任一紅色停止鍵才會停。",
-    ),
-    (
-        "cst",
-        BASIC_JOINT,
-        "CST 力矩（直接）",
-        True,
-        "力矩以 Basic Joint Control（6060h = −1）送出，單位 ‰ 是額定力矩的千分之一。力矩直接寫入，不加斜坡；速度接近「力矩模式速度上限」時自動減小。空載時馬達會加速，最高到速度上限；歸零後滑行停下。參考：PJI106、空載、50‰ 約 25000～90000 inc/s（依個體）。",
-        "按「送出」後力矩直接給並維持；「歸零」只放掉力矩，不煞車。100‰ = 額定力矩的 10%。",
-    ),
 )
-SPEED_MODES, TORQUE_MODES = ("pv", "csv"), ("pt", "cst")
-# read with every poll while a torque mode is enabled: torque demand, torque actual, current actual (per mille)
+# read with every poll while the torque mode is enabled: torque demand, torque actual, current actual (per mille)
 # and the torque limitation status.
 TORQUE_READOUT = (0x6074, 0x6077, 0x6078, 0x60CC)
 
@@ -1764,8 +1735,8 @@ class Cia402Page(ToolPage):
         self._backoff = 0
         self._stop_error = None  # (what, exc) from a stop thread; _tick shows it on the Tk thread
         self._pos = None  # last position shown (None: dashes); the offset estimate is computed from it
-        self.torque_cap: int | None = None  # |6071h| allowed in this window, set by a PT/CST Enable
-        self.tq_vmax: int | None = None  # speed limit of a torque run (inc/s), set by a PT/CST Enable
+        self.torque_cap: int | None = None  # |6071h| allowed in this window, set by a PT Enable
+        self.tq_vmax: int | None = None  # speed limit of a torque run (inc/s), set by a PT Enable
         self._info = None  # the 說明 window, one at a time
         self._tq_target = 0  # 6071h asked for (Tk thread writes, the guard thread reads); 0 ends the guard
         self._hm_methods = None  # 60E3h of the enabled drive, read by Enable in Homing (None: not read)
@@ -1860,19 +1831,15 @@ class Cia402Page(ToolPage):
         panel = ttk.Frame(parent)
         rows = {
             "pp": (T("移動（絕對位置，inc）"), T("目標位置 (inc)"), ((T("Move"), self.do_move),)),
-            "csp": (T("斜坡移動（絕對位置，inc）"), T("目標位置 (inc)"), ((T("Move"), self.do_csp_move),)),
             "hm": (T("原點復歸"), T("Homing method（6098h）"), ((T("開始 Homing"), self.do_homing),)),
         }
-        for k in SPEED_MODES:
+        for k, frame_title, label in (
+            ("pv", T("目標速度（60FFh）"), T("目標速度 (inc/s)")),
+            ("pt", T("目標力矩（6071h）"), T("目標力矩 (‰)")),
+        ):
             rows[k] = (
-                T("目標速度（60FFh）"),
-                T("目標速度 (inc/s)"),
-                ((T("送出"), self.do_setpoint), (T("歸零"), lambda: self.do_setpoint(zero=True))),
-            )
-        for k in TORQUE_MODES:
-            rows[k] = (
-                T("目標力矩（6071h）"),
-                T("目標力矩 (‰)"),
+                frame_title,
+                label,
                 ((T("送出"), self.do_setpoint), (T("歸零"), lambda: self.do_setpoint(zero=True))),
             )
         frame_title, label, buttons = rows[key]
@@ -1911,17 +1878,11 @@ class Cia402Page(ToolPage):
         self._limit_rows = []  # (widgets of one row, the modes that use it)
         for r, (label, entry, default, top, modes) in enumerate(
             (
-                (T("安全窗口 ±N (inc)"), self.window_inc, WINDOW_DEFAULT, WINDOW_MAX, ("pp", "csp")),
-                (
-                    T("速度上限 vmax (inc/s)"),
-                    self.vmax_inc,
-                    VMAX_DEFAULT,
-                    VMAX_MAX,
-                    ("pp", "pv", "hm", "csp", "csv"),
-                ),
+                (T("安全窗口 ±N (inc)"), self.window_inc, WINDOW_DEFAULT, WINDOW_MAX, ("pp",)),
+                (T("速度上限 vmax (inc/s)"), self.vmax_inc, VMAX_DEFAULT, VMAX_MAX, ("pp", "pv", "hm")),
                 (T("加減速 (inc/s²)"), self.acc_inc, ACC_DEFAULT, ACC_MAX, ("pp", "pv")),
-                (T("力矩上限 (‰)"), self.torque_pm, TORQUE_DEFAULT, TORQUE_MAX, TORQUE_MODES),
-                (T("力矩模式速度上限 (inc/s)"), self.tq_vmax_inc, TQ_VMAX_DEFAULT, TQ_VMAX_MAX, TORQUE_MODES),
+                (T("力矩上限 (‰)"), self.torque_pm, TORQUE_DEFAULT, TORQUE_MAX, ("pt",)),
+                (T("力矩模式速度上限 (inc/s)"), self.tq_vmax_inc, TQ_VMAX_DEFAULT, TQ_VMAX_MAX, ("pt",)),
                 (T("Homing 逾時 (秒)"), self.hm_timeout_s, HM_TIMEOUT_DEFAULT, HM_TIMEOUT_MAX, ("hm",)),
                 (T("Homing 行程上限 (inc)"), self.hm_travel_inc, HM_TRAVEL_DEFAULT, HM_TRAVEL_MAX, ("hm",)),
             )
@@ -1941,14 +1902,14 @@ class Cia402Page(ToolPage):
         key = self.mode_key
         _key, number, title, _passed, record, _hint = next(m for m in CIA402_MODES if m[0] == key)
         notes = []
-        if key in ("pp", "csp"):
+        if key == "pp":
             notes += [
                 T("只支援絕對位置移動，不支援相對移動。"),
                 T("Enable 時把目前位置記為安全窗口中心，之後只能移到中心 ± N inc 之內。"),
             ]
-        if key in SPEED_MODES + TORQUE_MODES:
+        if key in ("pv", "pt"):
             notes.append(T("目標會一直維持，直到按「歸零」或任一紅色停止鍵。"))
-        if key in TORQUE_MODES:
+        if key == "pt":
             notes += [
                 T(
                     "速度到「力矩模式速度上限」的一半開始減力矩，到上限時力矩為 0；超過 1.5 倍時歸零並送 Quick stop。"
@@ -2052,7 +2013,7 @@ class Cia402Page(ToolPage):
             c = m.cia402()
             sw, mode, pos = c.statusword(), c.mode_display(), c.position()
             torque = None
-            if mode in (PROFILE_TORQUE, CST, BASIC_JOINT) and decode_state(sw) == "operation_enabled":
+            if mode in (PROFILE_TORQUE, BASIC_JOINT) and decode_state(sw) == "operation_enabled":
                 try:
                     torque = tuple(c.read_object(index) for index in TORQUE_READOUT)
                 except (SdoAbortError, SdoProtocolError):
@@ -2224,17 +2185,13 @@ class Cia402Page(ToolPage):
             # only the fields this mode applies are checked: a blank unused field never blocks an Enable
             vmax = (
                 _int_in(self.tq_vmax_inc.get(), 1, TQ_VMAX_MAX, T("力矩模式速度上限 (inc/s)"))
-                if key in TORQUE_MODES
+                if key == "pt"
                 else _int_in(self.vmax_inc.get(), 1, VMAX_MAX, T("速度上限 vmax (inc/s)"))
             )
             acc = (
                 _int_in(self.acc_inc.get(), 1, ACC_MAX, T("加減速 (inc/s²)")) if key in ("pp", "pv") else None
             )
-            torque = (
-                _int_in(self.torque_pm.get(), 1, TORQUE_MAX, T("力矩上限 (‰)"))
-                if key in TORQUE_MODES
-                else None
-            )
+            torque = _int_in(self.torque_pm.get(), 1, TORQUE_MAX, T("力矩上限 (‰)")) if key == "pt" else None
         except ValueError as exc:
             return self._warn(str(exc))
         if not self.app.confirm(
@@ -2265,10 +2222,10 @@ class Cia402Page(ToolPage):
             try:
                 check()
                 cap = None
-                if key in TORQUE_MODES:  # read before anything is written: no cap, no Enable
+                if key == "pt":  # read before anything is written: no cap, no Enable
                     limit = c.torque_limit(BASIC_JOINT)
                     if limit is None:
-                        raise SafetyError(T("型號沒有額定／峰值力矩：沒有力矩上限，不能 Enable PT／CST。"))
+                        raise SafetyError(T("型號沒有額定／峰值力矩：沒有力矩上限，不能 Enable PT。"))
                     cap = min(torque, limit)
                     # the speed limit of these modes lives in this program: without the drive's own CAN
                     # timeout a crash or a pulled cable leaves the last torque on (bench 2026-11-16: with
@@ -2277,10 +2234,10 @@ class Cia402Page(ToolPage):
                     if m.read_raw("05-23", "ram") == 0:
                         raise SafetyError(
                             T(
-                                "05-23（CAN 通訊逾時）是 0：程式關閉或 CAN 斷線時驅動器會保持最後的力矩。請把 05-23 設成非 0（例如 500）並按 Configure，再 Enable PT／CST。"
+                                "05-23（CAN 通訊逾時）是 0：程式關閉或 CAN 斷線時驅動器會保持最後的力矩。請把 05-23 設成非 0（例如 500）並按 Configure，再 Enable PT。"
                             )
                         )
-                else:  # PT/CST have no velocity set-point: their vmax is the window's own speed limit
+                else:  # PT has no velocity set-point: its vmax is the window's own speed limit
                     c.set_velocity_limit(vmax)
                 c.set_mode(number, confirm=True)
                 check()
@@ -2323,7 +2280,7 @@ class Cia402Page(ToolPage):
     @staticmethod
     def _limits_text(key: str, vmax: int, acc: int, torque: int) -> str:
         """Only the limits Enable applies in this mode."""
-        if key in TORQUE_MODES:
+        if key == "pt":
             return (
                 T("力矩上限 {t}‰（1‰ = 額定力矩的 0.1%）；速度上限 {v} inc/s；Kp = Ks = 0", t=torque, v=vmax)
                 + "\n"
@@ -2332,10 +2289,8 @@ class Cia402Page(ToolPage):
         parts = [T("速度上限 {v} inc/s", v=vmax)]
         if key in ("pp", "pv"):
             parts.append(T("加減速 {a} inc/s²", a=acc))
-        elif key == "hm":
+        else:
             parts.append(T("Homing 速度 {s}／{z} inc/s", s=vmax, z=max(1, vmax // 4)))
-        else:  # CSV writes 60FFh once with no ramp; CSP ramps vmax x 10 ms per step
-            parts.append(T("沒有加減速（驅動器直接跟目標）"))
         return "；".join(parts)
 
     def _submit(
@@ -2393,14 +2348,14 @@ class Cia402Page(ToolPage):
         return m
 
     def do_setpoint(self, zero: bool = False):
-        """PV/CSV 60FFh or PT/CST 6071h, within the caps applied at Enable. The set-point stays until 歸零 or a
+        """PV 60FFh or PT 6071h, within the caps applied at Enable. The set-point stays until 歸零 or a
         stop. Zero is sent without asking."""
         key = self.mode_key
         m = self._enabled_motor(zero=zero)
         if m is None:
             return
         c = m.cia402()
-        torque = key in TORQUE_MODES
+        torque = key == "pt"
         name = T("目標力矩 (‰)") if torque else T("目標速度 (inc/s)")
         cap = self.torque_cap if torque else c.max_velocity
         if cap is None:
@@ -2429,7 +2384,7 @@ class Cia402Page(ToolPage):
                 start = bool(value) and not self._tq_running
                 self._tq_running = self._tq_running or start
             if value:
-                vmax, slope = self.tq_vmax, PT_SLOPE if key == "pt" else None
+                vmax, slope = self.tq_vmax, PT_SLOPE
                 _cia402_log("torque", m.node, self.center, detail=f"start {value} vmax={vmax} slope={slope}")
                 log.info("cia402 torque", node=m.node, target=value, vmax=vmax, slope=slope)
                 if start:
@@ -2458,8 +2413,8 @@ class Cia402Page(ToolPage):
             setpoint=True,
         )
 
-    def _torque_guard(self, m, c, vmax: int, slope: int | None, gen: int) -> None:
-        """Daemon thread, alive while a PT/CST torque is on (not the worker: the polls go on beside it).
+    def _torque_guard(self, m, c, vmax: int, slope: int, gen: int) -> None:
+        """Daemon thread, alive while a PT torque is on (not the worker: the polls go on beside it).
         6071h = 0 is written however it ends (Halt keeps operation enabled and does not brake in mode -1:
         bench 2026-11-12). A failure also sends a quick stop, or Disable Voltage when that 0 could not be
         written (a stop may already be in effect then, and the SDK blocks later writes), and _tick shows a box."""
@@ -2501,8 +2456,8 @@ class Cia402Page(ToolPage):
             with self._tq_lock:
                 self._tq_running = False
 
-    def _torque_loop(self, m, c, vmax: int, slope: int | None, stopped) -> None:
-        """Follows self._tq_target until it is 0 or a stop is sent. 6071h goes to the target (PT: at `slope`
+    def _torque_loop(self, m, c, vmax: int, slope: int, stopped) -> None:
+        """Follows self._tq_target until it is 0 or a stop is sent. 6071h goes to the target (at `slope`
         per mille/s) and is scaled down to 0 over the top TQ_FADE of `vmax` as the speed (6064h differences)
         nears it, so what is sent is always between 0 and the target. Above TQ_TRIP x vmax it raises."""
         sent, goal = 0, 0.0
@@ -2528,7 +2483,7 @@ class Cia402Page(ToolPage):
                         m=vmax,
                     )
                 )
-            step = abs(target - goal) if slope is None else slope * dt
+            step = slope * dt
             goal += max(-step, min(step, target - goal))
             sign = 1 if goal > 0 else -1
             fade = (vmax - speed * sign) / (vmax * TQ_FADE)
@@ -2643,70 +2598,6 @@ class Cia402Page(ToolPage):
             T("CiA 402"),
             start,
             T("已送出 {what}", what=T("開始 Homing")),
-        )
-
-    def do_csp_move(self):
-        """CSP ramp to an absolute target inside center +/- N: one 607Ah step of vmax x 10 ms, then SYNC,
-        every 10 ms. A stop ends the ramp (the SDK refuses the next step)."""
-        m = self._enabled_motor()
-        if m is None:
-            return
-        c = m.cia402()
-        try:
-            window = _int_in(self.window_inc.get(), 1, WINDOW_MAX, T("安全窗口 ±N (inc)"))
-            target = _int_in(self.inputs["csp"].get(), POS_MIN, POS_MAX, T("目標位置 (inc)"))
-        except ValueError as exc:
-            return self._warn(str(exc))
-        center = self.center
-        if center is None:
-            return self._warn(T("尚未 Enable：沒有安全窗口中心，未送出。"))
-        if abs(target - center) > window:
-            return self._warn(
-                T(
-                    "目標 {t} inc 超出安全窗口（中心 {c} ± {n} inc），未送出。目標是絕對位置，可填 {lo} ~ {hi}。",
-                    t=target,
-                    c=center,
-                    n=window,
-                    lo=center - window,
-                    hi=center + window,
-                )
-            )
-        step = int((c.max_velocity or 0) * CSP_PERIOD)
-        if step < 1:
-            return self._warn(T("CSP 需要速度上限 vmax ≥ 100 inc/s（每 10 ms 至少 1 inc）。"))
-        if not self.app.confirm(
-            T("CiA 402 Move"),
-            T(
-                "CSP 斜坡移動到 {t} inc？每 10 ms 一步 {s} inc，每步送 SYNC。\n{off}\n請確認軸周圍淨空。",
-                t=target,
-                s=step,
-                off=self._offset_text(target),
-            ),
-        ):
-            return
-        controller = self.app.controller
-
-        def ramp(stopped):
-            if self.center is None or abs(target - self.center) > window:
-                raise SafetyError(T("目標 {t} inc 超出安全窗口，未送出。", t=target))
-            pos = c.csp_target
-            if pos is None:
-                raise SafetyError(T("請先 Enable"))
-            while pos != target:
-                time.sleep(CSP_PERIOD)
-                if stopped():  # after the sleep: a stop during it sends no further step
-                    raise SafetyError(T("已按停止：未送出。"))
-                pos += max(-step, min(step, target - pos))
-                c.set_position(pos, confirm=True)
-                controller.send_sync(confirm=True)
-
-        self._submit(
-            m,
-            "csp_move",
-            f"start target={target} step={step} N={window}",
-            T("CiA 402 Move"),
-            ramp,
-            T("已送出移動到 {t} inc", t=target),
         )
 
     def do_move(self):

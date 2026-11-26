@@ -5404,4 +5404,6 @@ def test_logo_ships_in_the_package_and_the_frozen_build():
     root = Path(__file__).resolve().parents[1]
     data = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
     assert data["dexmart_hmi"] == ["assets/*.png"]
-    assert 'collect_data_files("dexmart_hmi")' in (root / "packaging" / "dexmart_hmi.spec").read_text()
+    spec = (root / "packaging" / "dexmart_hmi.spec").read_text()
+    assert 'HMI_DATA = ["assets/logo-28.png", "assets/logo-56.png"]' in spec
+    assert '"data/driverlist/*.mdi2", "data/driverlist/*.ddi2"]' in spec

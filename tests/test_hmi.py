@@ -2418,6 +2418,27 @@ def test_diagnosis_refusals_while_mit_streams_go_to_the_status_bar(app, monkeypa
         assert not boxes and words in notes[-1]
 
 
+def test_diagnosis_parameter_rows_open_no_keypad_while_mit_streams(app, monkeypatch):
+    from dexmart_hmi.pages import CalcDialog
+
+    boxes = []
+    for kind in ("showwarning", "showinfo", "showerror"):
+        monkeypatch.setattr(f"tkinter.messagebox.{kind}", lambda *a, kind=kind, **k: boxes.append(kind))
+    _connect(app)
+    drive = _drive(app)
+    drive.ram[(1, 11)], drive.ram[(1, 12)], drive.od[(0x3046, 3)] = 0, 1, 2
+    diag = _diag_refresh(app, lambda rows: rows["Diag10"].resolved == "參數 03-03")
+    monkeypatch.setattr(app, "mit_active", lambda: True)
+    monkeypatch.setattr(app, "locked", lambda entry: True)  # an engineer-level parameter: no level box either
+    notes = []
+    monkeypatch.setattr(app, "note", lambda text, *a: notes.append(text))
+    diag.tree.selection_set("Diag10")
+    diag._edit(None)
+    _pump(app, 0.2)
+    assert not boxes and not [w for w in app.winfo_children() if isinstance(w, CalcDialog)]
+    assert "MIT" in notes[-1]
+
+
 def test_copy_params_reports_a_failed_backup_and_writes_nothing(multi, monkeypatch, tmp_path):
     from dexmart_hmi import copy_params
 

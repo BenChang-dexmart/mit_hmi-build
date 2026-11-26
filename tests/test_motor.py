@@ -914,6 +914,32 @@ def test_a_driver_file_chosen_by_hand_gives_its_parameters_and_refuses_control(b
     motor.prepare()
 
 
+def test_a_write_for_a_driver_file_no_longer_in_use_is_refused(bench):
+    motor, drive, *_ = bench
+    shown = motor.driver
+    motor.reload_driver_texts()  # a language change loads the file again: another object
+    before = drive.ram[(3, 3)]
+    with pytest.raises(SafetyError, match="driver file"):
+        motor.write_raw("03-03", 1234, "ram", driver=shown)
+    assert drive.ram[(3, 3)] == before
+    motor.write_raw("03-03", 1234, "ram", driver=motor.driver)
+    assert drive.ram[(3, 3)] == 1234
+
+
+def test_a_language_reload_waits_for_a_write_in_progress(bench):
+    import threading
+
+    motor, *_ = bench
+    shown = motor.driver
+    with motor._op_lock:  # a write between its driver check and its SDO download
+        reload = threading.Thread(target=motor.reload_driver_texts)
+        reload.start()
+        reload.join(0.3)
+        assert motor.driver is shown
+    reload.join(5)
+    assert motor.driver is not shown
+
+
 def test_reset_commands_need_confirm_and_send_the_a_hmi_codes(bench):
     motor, drive, *_ = bench
     motor.prepare()

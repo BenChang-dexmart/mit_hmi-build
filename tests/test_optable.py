@@ -267,6 +267,25 @@ def test_a_table_that_runs_into_data_end_makes_the_positions_untrusted():
     assert text.replace("\r\n", "\n").count(end) == 1
     unclosed = text.replace("\r\n", "\n").replace(end, "DataEnd,")
     assert driverlist.parse_ddi2(unclosed)["optables"].trusted is False
+    assert _resolve_in(unclosed, "Diag12", Diag07=6, Diag08=3, Diag09=1) is None
+
+
+@pytest.mark.parametrize("address", ["00101h", "2h"])
+def test_a_diag_address_a_hmi_reads_otherwise_gives_no_value(address):
+    """A_HMI reads the first four characters as hex: '00101h' is 0010h there, '2h' reads past the text."""
+    text = _oms2_text()
+    row = next(line for line in text.splitlines() if line.startswith("Diag09,"))
+    assert ",4602h," in row
+    broken = text.replace(row, row.replace(",4602h,", f",{address},"))
+    assert _resolve_in(broken, Diag07=0, Diag08=1, Diag09=2) is None
+    assert _resolve_in(text, Diag07=0, Diag08=1, Diag09=2) == "參數 03-03"
+
+
+def test_a_non_ascii_digit_in_a_diag_argument_gives_none(oms2):
+    row = next(d for d in oms2.diagnosis if d.key == "Diag10")
+    raws = _raws(oms2, Diag07=0, Diag08=1, Diag09=2)
+    odd = replace(row, arguments=(*row.arguments[:2], "Diag0\U0001d7d7", row.arguments[3]))  # MATHEMATICAL 9
+    assert resolve_op_source(odd, raws, oms2.optables) is None
 
 
 def test_a_diag_row_we_do_not_keep_makes_the_positions_untrusted():

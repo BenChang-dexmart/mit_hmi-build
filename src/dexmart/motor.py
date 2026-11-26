@@ -406,6 +406,11 @@ class Motor:
     def read_raw(self, pid: str, target: str) -> int:
         return self._sdo.read_u16(*ParamId.parse(pid).address(target))
 
+    def read_object(self, index: int, sub: int) -> bytes:
+        """The bytes of any object: one SDO upload, with the upload retries. An SDO abort raises. Like
+        read_raw() it takes no _op_lock, so a read that waits for a timeout does not hold up send_mit."""
+        return self._sdo.upload(index, sub)
+
     def read_param(self, pid: str, target: str) -> float | int:
         return self.param_info(pid).to_value(self.read_raw(pid, target))
 

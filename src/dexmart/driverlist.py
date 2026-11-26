@@ -131,7 +131,7 @@ class OpTables:
     code: str = ""
     digital: dict[str, tuple[str, ...]] = field(default_factory=dict)
     tables: tuple[DiagTable, ...] = ()
-    trusted: bool = True  # False when a Diag row was not kept as an item: positions would not match A_HMI's
+    trusted: bool = True  # False when the Diag rows A_HMI counts are not our items in order: positions differ
 
 
 @dataclass(frozen=True)
@@ -296,16 +296,14 @@ def _until_empty(cells: list[str]) -> tuple[str, ...]:
     return tuple(itertools.takewhile(lambda cell: cell != "", cells))
 
 
-def _parse_diagnosis(lines: list[str]) -> tuple[list[DiagItem], OpTables]:
-    """The Diag rows, Digital* lists and tables of a Diagnosis section, read as A_HMI's tmReadDiagnosisCode85
-    reads them: line by line with its CSV reader, Digital* lines appended, a table ending at TableEnd or at
-    its first row that is too short. A_HMI counts every row whose first cell starts with 'Diag' as an item
-    and the rule indexes them by position; a row we do not keep as an item would shift that, so the tables
-    are then marked untrusted."""
-    items: list[DiagItem] = []
+def _parse_diagnosis(lines: list[str]) -> tuple[list[tuple[str, str, tuple[str, ...]]], OpTables]:
+    """The rule columns of every Diag row (key, function, arguments), the Digital* lists and the tables of a
+    Diagnosis section, read as A_HMI's tmReadDiagnosisCode85 reads them: line by line with its CSV reader,
+    Digital* lines appended, a table ending at TableEnd or at its first row that is too short. A_HMI counts
+    every row whose first cell starts with 'Diag' as an item, so the first list has one entry per such row."""
+    rules: list[tuple[str, str, tuple[str, ...]]] = []
     digital: dict[str, tuple[str, ...]] = {}
     tables: list[DiagTable] = []
-    trusted = True
     pos = 0
     while pos < len(lines):
         line = lines[pos]
@@ -316,13 +314,8 @@ def _parse_diagnosis(lines: list[str]) -> tuple[list[DiagItem], OpTables]:
             key = _DIGITAL_LISTS[head]
             digital[key] = (*digital.get(key, ()), *_until_empty(fields[1:]))
         elif head.startswith("Diag"):
-            r = next(csv.reader([line]))
-            if re.fullmatch(r"Diag\d+", r[0]):
-                function = fields[7] if len(fields) > 7 else ""
-                arguments = _until_empty(fields[8:]) if function else ()
-                items.append(DiagItem(r[0], r[1], r[2], r[3], _hex(r[4]), r[5], r[6], function, arguments))
-            else:
-                trusted = False
+            function = fields[7] if len(fields) > 7 else ""
+            rules.append((head, function, _until_empty(fields[8:]) if function else ()))
         elif head.startswith("Table"):
             if pos >= len(lines):
                 break
@@ -342,7 +335,7 @@ def _parse_diagnosis(lines: list[str]) -> tuple[list[DiagItem], OpTables]:
                 cells.append(tuple(cur[1 : 1 + len(columns)]))
             name = fields[1] if len(fields) > 1 else ""
             tables.append(DiagTable(name, tuple(labels), columns, tuple(cells)))
-    return items, OpTables("", digital, tuple(tables), trusted)
+    return rules, OpTables("", digital, tuple(tables))
 
 
 def parse_ddi2(text: str) -> dict:
@@ -375,8 +368,18 @@ def parse_ddi2(text: str) -> dict:
             key = {"Alarm": "alarm_history", "COM_Error": "com_error_history"}[sub]
             out[key] = [_item(r[1], r[2], r[3], "Unsigned", _hex(r[0])) for r in data]
         elif kind == "Diagnosis":
-            out["diagnosis"], tables = _parse_diagnosis(_diagnosis_lines(text))
-            out["optables"] = replace(tables, code=code)
+            items = [
+                DiagItem(r[0], r[1], r[2], r[3], _hex(r[4]), r[5], r[6])
+                for r in data
+                if re.fullmatch(r"Diag\d+", r[0])
+            ]
+            rules, tables = _parse_diagnosis(_diagnosis_lines(text))
+            # the rule reads Diag rows by A_HMI's positions: they must be our items in the same order
+            trusted = [key for key, _, _ in rules] == [d.key for d in items]
+            if trusted:
+                items = [replace(d, function=f, arguments=a) for d, (_, f, a) in zip(items, rules)]
+            out["diagnosis"] = items
+            out["optables"] = replace(tables, code=code, trusted=trusted)
     return out
 
 

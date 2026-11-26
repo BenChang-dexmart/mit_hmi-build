@@ -98,6 +98,12 @@ def _gate_mit_start(monkeypatch):
     return entered, proceed
 
 
+def _fd_count(drive):
+    from dexmart.mit import EXIT_MOTOR_MODE
+
+    return sum(f == EXIT_MOTOR_MODE for f in drive.mit_frames)
+
+
 def test_mit_streamer_stop_before_its_thread_starts_sends_nothing(monkeypatch):
     calls = []
     entered, proceed = _gate_mit_start(monkeypatch)
@@ -1991,10 +1997,13 @@ def test_mit_esc_while_the_enable_confirm_is_open_starts_nothing(app, monkeypatc
 
 
 def test_mit_disable_while_the_stream_is_starting_sends_fd_at_once(app, monkeypatch):
+    errors = []
     monkeypatch.setattr(app, "confirm", lambda *a, **k: True)
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda *a, **k: errors.append(a))
     _connect(app)
     page = app.mit.page
     drive = _drive(app)
+    app.motor.set_watchdog(None)  # the FD counted below comes from the Disable, not from a watchdog
     app.open_mit()
     _until(app, lambda: page.ready_text.cget("text").startswith("就緒"))
     entered, proceed = _gate_mit_start(monkeypatch)
@@ -2002,14 +2011,15 @@ def test_mit_disable_while_the_stream_is_starting_sends_fd_at_once(app, monkeypa
         page.enable()
         _until(app, entered.is_set)  # FC sent; the streamer is inside Thread.start()
         streamer = page.streamer
+        before = _fd_count(drive)
         page.disable()
-        assert not drive.enabled  # FD from the Tk thread, not later from the job
+        assert _fd_count(drive) > before and not drive.enabled  # FD from the Tk thread
     finally:
         proceed.set()
     _until(app, lambda: not page._enabling)
     _pump(app, 0.3)
     assert streamer is not None and streamer.sent == 0  # no MIT frame after the FD
-    assert not drive.enabled and not page.active() and not _hmi_mit_threads()
+    assert not drive.enabled and not page.active() and not _hmi_mit_threads() and errors == []
 
 
 def test_mit_window_shows_why_it_is_not_ready(app):
@@ -4834,12 +4844,16 @@ def test_mit_group_disable_while_a_stream_is_starting_sends_fd_at_once(multi, mo
     page, _asked = _group(multi, monkeypatch)
     entered, proceed = _gate_mit_start(monkeypatch)
     drives = multi.controller.transport.drives
+    for m in multi.controller.motors.values():
+        m.set_watchdog(None)  # every FD counted below comes from the Disable, none from a watchdog
     try:
         page.enable()
         _until(multi, entered.is_set)  # node 6 got its FC; its streamer is inside Thread.start()
         streamers = [s for _m, s in page.group.values()]
+        before = {n: _fd_count(d) for n, d in drives.items()}
         page.disable()
-        assert not any(d.enabled for d in drives.values())  # FD from the Tk thread, not later from the job
+        assert all(_fd_count(d) > before[n] for n, d in drives.items())  # FD to both axes, from the Tk thread
+        assert not any(d.enabled for d in drives.values())
     finally:
         proceed.set()
     _until(multi, lambda: not page._job)
@@ -4855,15 +4869,18 @@ def test_mit_group_disable_sends_fd_even_when_a_stream_stop_fails(multi, monkeyp
     _until(multi, lambda: not page._enabling)
     assert drives[6].enabled and drives[7].enabled
     streamers = [s for _m, s in page.group.values()]
+    real_stop = streamers[0].stop
 
     def broken():
         raise RuntimeError("stop failed")
 
     monkeypatch.setattr(streamers[0], "stop", broken)
-    page.disable()
-    assert not drives[6].enabled and not drives[7].enabled
-    assert not streamers[1].running  # the stop that failed does not skip the next axis's stop
-    streamers[0]._stop.set()  # end the thread the broken stop() left running
+    try:
+        page.disable()
+        assert not drives[6].enabled and not drives[7].enabled
+        assert not streamers[1].running  # the stop that failed does not skip the next axis's stop
+    finally:
+        real_stop()  # end the thread the broken stop() left running
 
 
 def test_mit_group_confirm_names_the_model_note_and_decline_starts_nothing(multi, monkeypatch, tmp_path):

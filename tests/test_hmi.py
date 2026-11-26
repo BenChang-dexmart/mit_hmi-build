@@ -5407,3 +5407,104 @@ def test_logo_ships_in_the_package_and_the_frozen_build():
     spec = (root / "packaging" / "dexmart_hmi.spec").read_text()
     assert 'HMI_DATA = ["assets/logo-28.png", "assets/logo-56.png"]' in spec
     assert '"data/driverlist/*.mdi2", "data/driverlist/*.ddi2"]' in spec
+
+
+def _fd_sent(app):
+    """FD frames sent so far, per node (MIT exit motor mode: FF x 7, FD)."""
+    fd = b"\xff" * 7 + b"\xfd"
+    counts: dict[int, int] = {}
+    for frame in app.controller.transport.sent:
+        if frame.data == fd:
+            counts[frame.can_id] = counts.get(frame.can_id, 0) + 1
+    return counts
+
+
+def _keypads(app):
+    from dexmart_hmi.pages import CalcDialog
+
+    return [w for w in app.winfo_children() if isinstance(w, CalcDialog) and w.winfo_exists()]
+
+
+def _double_click_param(app, pid):
+    params = app.pages["params"]
+    params.tree.selection_set(pid)
+    app.update()
+    params._edit()  # what <Double-1> on the row calls
+    app.update()
+
+
+@pytest.mark.parametrize("which", ["single", "group"])
+def test_params_double_click_while_mit_streams_refuses_in_the_status_bar(multi, monkeypatch, which):
+    shown = []
+    for box in ("showwarning", "showinfo", "showerror"):
+        monkeypatch.setattr(f"tkinter.messagebox.{box}", lambda *a, **k: shown.append(a))
+    monkeypatch.setattr(multi, "confirm", lambda *a, **k: True)
+    if which == "single":
+        multi.run(multi.motor.prepare)
+        multi.mit.page.enable()
+        _until(multi, lambda: multi.mit.page.active())
+    else:
+        page = multi.mit_group.page
+        multi.mit_group.show()
+        page.rows[7]["on"].set(True)  # another axis streams: the keypad on node 6 would still hide its stop
+        page.enable()
+        _until(multi, lambda: not page._enabling and multi.mit_group.active())
+        assert multi.control_holder(multi.motor) == ""
+    assert multi.mit_active()
+    for pid in ("09-17", "01-11"):
+        _double_click_param(multi, pid)
+        assert not _keypads(multi) and not shown
+        assert "MIT" in multi.status_label.cget("text")
+    multi.access_level = 0
+    locked = next(p for p, e in multi.motor.catalog.items() if multi.locked(e))
+    _double_click_param(multi, locked)  # the access-level box is modal too
+    assert not _keypads(multi) and not shown
+    multi.emergency_stop()
+
+
+def _open_keypad(app, _tmp_path):
+    _double_click_param(app, "09-17")
+    [keypad] = _keypads(app)
+    return keypad
+
+
+def _modal_dialogs():
+    from dexmart_hmi import app as hmi_app
+    from dexmart_hmi.copy_params import CopyDialog
+
+    return {
+        "keypad": _open_keypad,
+        "connect": lambda app, _t: hmi_app.ConnectDialog(app, app.settings),
+        "advanced": lambda app, _t: hmi_app.AdvancedDialog(app, app),
+        "timing": lambda app, _t: hmi_app.TimingDialog(app, app),
+        "log-export": lambda app, tmp_path: hmi_app.LogExportDialog(app, tmp_path),
+        "copy": lambda app, _t: CopyDialog(app),
+    }
+
+
+@pytest.mark.parametrize("which", ["keypad", "connect", "advanced", "timing", "log-export", "copy"])
+def test_escape_in_a_modal_dialog_runs_the_emergency_stop(multi, tmp_path, which):
+    """Passed on master before the 2026-11-26 fix: a Toplevel <Escape> binding without "break" (even one
+    that destroys the dialog) still lets the app-wide bind_all emergency stop run (Tk 8.6.17)."""
+    params = multi.pages["params"]
+    dialog = None
+    multi.deiconify()
+    try:
+        multi.notebook.select(params)
+        multi.update()
+        dialog = _modal_dialogs()[which](multi, tmp_path)
+        multi.update()
+        dialog.focus_force()
+        multi.update()
+        target = dialog.focus_get() or dialog
+        assert target.winfo_toplevel() is dialog  # the key goes to the dialog, not the main window
+        before, gen = _fd_sent(multi), multi.stop_gen
+        target.event_generate("<Escape>")
+        multi.update()
+        after = _fd_sent(multi)
+    finally:
+        multi.withdraw()
+        if dialog is not None and dialog.winfo_exists():
+            dialog.destroy()  # a dialog left with its grab would break the next tests
+    assert multi.stop_gen == gen + 1
+    assert {n: after.get(n, 0) - before.get(n, 0) for n in multi.controller.motors} == {6: 1, 7: 1, 8: 1}

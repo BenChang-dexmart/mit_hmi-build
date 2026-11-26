@@ -204,6 +204,7 @@ TABLE: dict[str, str] = {
     "（離線）": "(offline)",
     "Node {n} 離線，不能切換。": "Node {n} is offline.",
     "MIT 控制執行中，請先停止再切換軸。": "Stop MIT control before switching axes.",
+    "MIT 控制執行中，請先停止再修改參數。": "Stop MIT control before editing a parameter.",
     "緊急停止 (Esc)": "E-STOP (Esc)",
     # status bar (A_HMI §1.4)
     "連接埠未開啟": "Port not open",

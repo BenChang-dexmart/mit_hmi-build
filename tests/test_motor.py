@@ -940,6 +940,46 @@ def test_a_language_reload_waits_for_a_write_in_progress(bench):
     assert motor.driver is not shown
 
 
+def _change_file_while_reload_loads(motor, monkeypatch, key):
+    """Run use_driver_file(key) on another thread once reload_driver_texts() has started loading a file."""
+    import dexmart.motor as motor_mod
+
+    real = motor_mod.load_driver_file
+    changer = threading.Thread(target=motor.use_driver_file, args=(key,))
+
+    def load(*args):
+        result = real(*args)
+        if changer.ident is None:  # the reload's own load, not the changer's
+            changer.start()
+            changer.join(0.5)  # lands now unless the reload holds the lock that use_driver_file() takes
+        return result
+
+    monkeypatch.setattr(motor_mod, "load_driver_file", load)
+    motor.reload_driver_texts()
+    changer.join(5)
+    assert not changer.is_alive()
+
+
+def test_a_language_reload_never_undoes_a_driver_file_change(bench, monkeypatch):
+    motor, *_ = bench
+    motor.use_driver_file(("OMS2", "MD1", 101))
+    _change_file_while_reload_loads(motor, monkeypatch, ("OMS2", "MD1", 100))
+    assert motor.forced_file == ("OMS2", "MD1", 100)
+    assert motor.driver.version == 100, f"driver is V{motor.driver.version} while forced_file says V0100"
+
+
+def test_a_language_reload_never_brings_back_a_file_auto_left(bench, monkeypatch):
+    from dexmart.transport.mock import MockDrive
+
+    _, _, transport, session = bench
+    transport.drives[7] = MockDrive(7, firmware_version="ZZZ9MD1V100a 2026010100T00")
+    motor = Motor(session, 7, get_model("PJI106"), load_params())
+    motor.use_driver_file(("OMS2", "MD1", 101))
+    _change_file_while_reload_loads(motor, monkeypatch, None)
+    assert motor.forced_file is None
+    assert motor.driver is None and not motor.control_allowed
+
+
 def test_reset_commands_need_confirm_and_send_the_a_hmi_codes(bench):
     motor, drive, *_ = bench
     motor.prepare()

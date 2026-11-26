@@ -15,6 +15,10 @@ n=$(find dist/linux-dir/DexmartHMI/_internal/dexmart/data/driverlist -name '*.?d
 want=$(find src/dexmart/data/driverlist -name '*.?di2' | wc -l)
 echo "driverlist files bundled: $n (source has $want)"
 [ "$n" -eq "$want" ] || { echo "driverlist files missing from the bundle"; exit 1; }
+n=$(find dist/linux-dir/DexmartHMI/_internal/dexmart/data/eds -name '*.eds' | wc -l)
+want=$(find src/dexmart/data/eds -name '*.eds' | wc -l)
+echo "EDS files bundled: $n (source has $want)"
+[ "$n" -eq "$want" ] || { echo "EDS files missing from the bundle"; exit 1; }
 for size in 28 56; do
     [ -f "dist/linux-dir/DexmartHMI/_internal/dexmart_hmi/assets/logo-$size.png" ] || { echo "logo-$size.png missing from the bundle"; exit 1; }
 done

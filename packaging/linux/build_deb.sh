@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Linux package: bash packaging/linux/build_deb.sh <DexmartHMI linux binary> <version> <out dir>
-# Installs the program to /opt/dexmart-hmi (with driverlist/), a menu entry, /usr/bin/dexmart-hmi, and the
+# Installs the program to /opt/dexmart-hmi (with driverlist/ and eds/), a menu entry, /usr/bin/dexmart-hmi, and the
 # gs_usb udev rule (applied at install: no replug, no sudo ip link). Recommends a CJK font.
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.."
@@ -11,12 +11,14 @@ trap 'rm -rf "$root"' EXIT
 install -Dm755 "$bin" "$root/opt/dexmart-hmi/DexmartHMI"
 install -d "$root/opt/dexmart-hmi/driverlist"
 install -m644 src/dexmart/data/driverlist/*.mdi2 src/dexmart/data/driverlist/*.ddi2 "$root/opt/dexmart-hmi/driverlist/"
+install -d "$root/opt/dexmart-hmi/eds"
+install -m644 src/dexmart/data/eds/*.eds "$root/opt/dexmart-hmi/eds/"
 install -Dm644 packaging/README.txt "$root/opt/dexmart-hmi/README.txt"
 install -Dm644 docs/manual/DexmartHMI-Manual.pdf "$root/opt/dexmart-hmi/DexmartHMI-Manual.pdf"
 sed -i "s/@VERSION@/$ver/g" "$root/opt/dexmart-hmi/README.txt"
 install -Dm644 LICENSE "$root/usr/share/doc/dexmart-hmi/copyright"
 install -Dm644 scripts/99-dexmart-gsusb-can.rules "$root/lib/udev/rules.d/99-dexmart-gsusb-can.rules"
-# a wrapper, not a symlink: the program looks for driverlist/ next to its own path
+# a wrapper, not a symlink: the program looks for driverlist/ and eds/ next to its own path
 install -Dm755 /dev/stdin "$root/usr/bin/dexmart-hmi" <<'SH'
 #!/bin/sh
 exec /opt/dexmart-hmi/DexmartHMI "$@"

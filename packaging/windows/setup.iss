@@ -1,6 +1,6 @@
 ﻿; Dexmart HMI Windows installer (Inno Setup 6). Built by .github/workflows/release.yml:
 ;   iscc /DAppVersion=1.2.0 /DCertThumb=<sha1> packaging\windows\setup.iss
-; Expects app\DexmartHMI-<ver>-Windows.exe, app\driverlist\, and packaging\windows\driver\ (inf, signed cat, cer).
+; Expects app\DexmartHMI-<ver>-Windows.exe, app\driverlist\, app\eds\, and packaging\windows\driver\ (inf, signed cat, cer).
 #ifndef AppVersion
   #error AppVersion is required
 #endif
@@ -42,10 +42,13 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"
 ; an upgrade must not keep parameter files that a newer version dropped or renamed: a file left here
 ; overrides the bundled one, and two files with one header make an older build refuse them all
 Type: files; Name: "{app}\driverlist\*"
+; the same for EDS files: one left here would be used instead of the bundled one of that firmware
+Type: files; Name: "{app}\eds\*"
 
 [Files]
 Source: "..\..\app\DexmartHMI-{#AppVersion}-Windows.exe"; DestDir: "{app}"; DestName: "DexmartHMI.exe"; Flags: ignoreversion
 Source: "..\..\app\driverlist\*"; DestDir: "{app}\driverlist"; Flags: ignoreversion
+Source: "..\..\app\eds\*"; DestDir: "{app}\eds"; Flags: ignoreversion
 Source: "..\..\app\README.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\docs\manual\DexmartHMI-Manual.pdf"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion

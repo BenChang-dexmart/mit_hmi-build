@@ -15,6 +15,13 @@ n=$(find dist/linux-dir/DexmartHMI/_internal/dexmart/data/driverlist -name '*.?d
 want=$(find src/dexmart/data/driverlist -name '*.?di2' | wc -l)
 echo "driverlist files bundled: $n (source has $want)"
 [ "$n" -eq "$want" ] || { echo "driverlist files missing from the bundle"; exit 1; }
+for size in 28 56; do
+    [ -f "dist/linux-dir/DexmartHMI/_internal/dexmart_hmi/assets/logo-$size.png" ] || { echo "logo-$size.png missing from the bundle"; exit 1; }
+done
+echo "logo: bundled"
+notes=$(find dist/linux-dir/DexmartHMI -name '*.md')
+[ -z "$notes" ] || { echo "notes bundled: $notes"; exit 1; }
+echo "no .md files bundled"
 set +e
 timeout 8 env XMODIFIERS=@im=none dist/linux/DexmartHMI --backend mock; rc=$?
 echo "mock run exit: $rc (124 = window stayed open until timeout)"

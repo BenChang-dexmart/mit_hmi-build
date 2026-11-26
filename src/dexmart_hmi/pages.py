@@ -210,7 +210,7 @@ class CalcDialog(tk.Toplevel):
             height=2,
             relief="flat",
             bg=theme.PANEL,
-            activebackground="#eaeef2",
+            activebackground=theme.HOVER,
             bd=0,
             highlightthickness=1,
             highlightbackground=theme.BORDER,
@@ -229,9 +229,9 @@ class CalcDialog(tk.Toplevel):
             width=7,
             relief="flat",
             bg=theme.ACCENT,
-            fg="#ffffff",
-            activebackground="#0550ae",
-            activeforeground="#ffffff",
+            fg=theme.ON_ACCENT,
+            activebackground=theme.ACCENT_ACTIVE,
+            activeforeground=theme.ON_ACCENT,
             font=("TkHeadingFont",),
         ).grid(row=3, column=3, rowspan=5, sticky="ns", padx=(6, 2), pady=2)
         self._target_picked()
@@ -1295,7 +1295,7 @@ class ChartWindow(tk.Toplevel):
         self.value.pack(anchor="w", pady=10)
         ttk.Button(side, text=T("清除"), command=self._clear).pack(side="bottom", fill="x", pady=4)
         ttk.Button(side, text=T("存圖"), command=self._save).pack(side="bottom", fill="x", pady=4)
-        self.canvas = tk.Canvas(self, background="white", highlightthickness=0)
+        self.canvas = tk.Canvas(self, background=theme.BG, highlightthickness=0)
         self.canvas.pack(side="left", fill="both", expand=True, padx=(10, 0), pady=10)
         self.canvas.bind("<Configure>", lambda _e: self._draw())
         self.protocol("WM_DELETE_WINDOW", self._close)
@@ -1343,11 +1343,11 @@ class ChartWindow(tk.Toplevel):
         n = max(len(self.data), 2)
         for i in range(6):
             y = top + (h - top - bottom) * i / 5
-            c.create_line(left, y, w - right, y, fill="#eaeef2")
+            c.create_line(left, y, w - right, y, fill=theme.GRID)
             c.create_text(left - 6, y, anchor="e", text=f"{hi - (hi - lo) * i / 5:.6g}", fill=theme.MUTED)
         for i in range(5):
             x = left + (w - left - right) * i / 4
-            c.create_line(x, top, x, h - bottom, fill="#eaeef2")
+            c.create_line(x, top, x, h - bottom, fill=theme.GRID)
             c.create_text(x, h - bottom + 13, text=str(int((n - 1) * i / 4)), fill=theme.MUTED)
         c.create_rectangle(left, top, w - right, h - bottom, outline=theme.BORDER)
         if len(self.data) >= 2:
@@ -1769,10 +1769,10 @@ class Cia402Page(ToolPage):
                 stops,
                 text=text,
                 command=cmd,
-                fg="#ffffff",
-                bg="#8c0000",
-                activebackground="#8c0000",
-                activeforeground="#ffffff",
+                fg=theme.ON_ACCENT,
+                bg=theme.STOP_BG,
+                activebackground=theme.STOP_BG,
+                activeforeground=theme.ON_ACCENT,
                 font=("TkHeadingFont", 11),
                 padx=10,
                 pady=3,
@@ -2960,10 +2960,10 @@ class MitPage(ToolPage):
             top,
             text="■ " + T("緊急停止 (Esc)"),
             command=app.emergency_stop,
-            fg="#ffffff",
-            bg="#8c0000",
-            activebackground="#8c0000",
-            activeforeground="#ffffff",
+            fg=theme.ON_ACCENT,
+            bg=theme.STOP_BG,
+            activebackground=theme.STOP_BG,
+            activeforeground=theme.ON_ACCENT,
             font=("TkHeadingFont", 12),
             padx=12,
             pady=4,
@@ -3497,7 +3497,7 @@ class NetIoPage(ToolPage):
     def _mark(self):
         pending = self.pending_bits() if self._read_node is not None else set()
         for bit, widgets in self._rows.items():
-            bg = "#fff3b0" if bit in pending else theme.BG
+            bg = theme.PENDING_BG if bit in pending else theme.BG
             for widget in widgets:
                 widget.configure(bg=bg)
 

@@ -9,8 +9,8 @@ root=$(mktemp -d)
 chmod 755 "$root"
 trap 'rm -rf "$root"' EXIT
 install -Dm755 "$bin" "$root/opt/dexmart-hmi/DexmartHMI"
-install -d "$root/opt/dexmart-hmi/driverlist"
-install -m644 src/dexmart/data/driverlist/*.mdi2 src/dexmart/data/driverlist/*.ddi2 "$root/opt/dexmart-hmi/driverlist/"
+bash scripts/layout_driverlist.sh "$root/opt/dexmart-hmi/driverlist"
+chmod -R u=rwX,go=rX "$root/opt/dexmart-hmi/driverlist"
 install -Dm644 packaging/README.txt "$root/opt/dexmart-hmi/README.txt"
 install -Dm644 docs/manual/DexmartHMI-Manual.pdf "$root/opt/dexmart-hmi/DexmartHMI-Manual.pdf"
 sed -i "s/@VERSION@/$ver/g" "$root/opt/dexmart-hmi/README.txt"

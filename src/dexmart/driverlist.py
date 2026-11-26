@@ -446,62 +446,99 @@ class ScanResult:
     problems: list[str]  # skipped files as "path: reason", shown in the log and the info window
 
 
+def _entries(directory: Path | Traversable, problems: list[str]) -> list[tuple[str, Path | Traversable]]:
+    """(name inside the folder, file) for the files of a folder and of its subfolders, one level down
+    (driverlist/<series>/<file>), sorted by that name. A folder deeper down is reported, not read."""
+    out: list[tuple[str, Path | Traversable]] = []
+    for entry in directory.iterdir():
+        if not entry.is_dir():
+            out.append((entry.name, entry))
+            continue
+        try:
+            for inner in entry.iterdir():
+                if inner.is_dir():
+                    problems.append(f"{entry.name}/{inner.name}: a folder two levels down is not read")
+                else:
+                    out.append((f"{entry.name}/{inner.name}", inner))
+        except OSError as exc:
+            problems.append(f"{entry.name}: {exc}")
+    return sorted(out, key=lambda e: e[0].split("/"))
+
+
 def _scan_dir(
     directory: Path | Traversable, origin: str, problems: list[str]
 ) -> dict[tuple[str, str, int], FileSet]:
-    """The .mdi2 files of one folder, keyed by header. Unreadable files and files without a header go to
-    problems. Only the first 8 rows are read here; a broken body raises in _load() when the file is used."""
+    """The .mdi2 files of one folder and its subfolders, keyed by header. Unreadable files and files without a
+    header go to problems, named by their path inside the folder. Only the first 8 rows are read here; a broken
+    body raises in _load() when the file is used. The same header twice (in one folder or in two) is an error."""
     found: dict[tuple[str, str, int], FileSet] = {}
     try:
-        entries = sorted(directory.iterdir(), key=lambda p: p.name)
+        entries = _entries(directory, problems)
     except OSError as exc:
         problems.append(f"{directory}: {exc}")
         return found
 
-    def read_header(path):
+    def read_header(name, path):
         try:
             header = _header(list(itertools.islice(csv.reader(io.StringIO(_text(path))), 8)))
         except _BAD_FILE as exc:
-            problems.append(f"{path}: {type(exc).__name__}: {exc}")
+            problems.append(f"{name}: {type(exc).__name__}: {exc}")
             return None
         if header is None:
-            problems.append(f"{path}: no Model, FW or Version row in the first 8 rows")
+            problems.append(f"{name}: no Model, FW or Version row in the first 8 rows")
         return header
 
-    # a .ddi2 pairs with the .mdi2 of the same header (user 2026-10-19: same model, both files); the same stem
-    # is preferred, so _Note_CH.mdi2 takes _Note_CH.ddi2 when two languages are present
-    ddi2s = [(p, read_header(p)) for p in entries if PurePath(p.name).suffix.lower() == ".ddi2"]
-    by_header: dict[tuple[str, str, int], dict[str, Path | Traversable]] = {}
-    for path in entries:
-        if PurePath(path.name).suffix.lower() != ".mdi2":
+    def kind(name):
+        return PurePath(name).suffix.lower()
+
+    def stem(name):  # with the subfolder: A/x.mdi2 and B/x.ddi2 are not the same stem
+        return name.rsplit(".", 1)[0]
+
+    # a .ddi2 pairs with the .mdi2 of the same header (user 2026-10-19: same model, both files), in any
+    # subfolder; the same stem in the same folder is preferred, then the same file name, then the same language,
+    # so _Note_CH.mdi2 takes _Note_CH.ddi2 when two languages are present
+    ddi2s = [(n, p, read_header(n, p)) for n, p in entries if kind(n) == ".ddi2"]
+    by_header: dict[tuple[str, str, int], dict[str, tuple[str, Path | Traversable]]] = {}
+    for name, path in entries:
+        if kind(name) != ".mdi2":
             continue
-        header = read_header(path)
+        header = read_header(name, path)
         if header is None:
             continue
         langs = by_header.setdefault(header, {})
-        lang = file_language(path.name)
+        lang = file_language(name)
         if lang in langs:
             raise ConfigError(
-                f"duplicate driver file for {header[0]}{header[1]} V{header[2]:04d}: {langs[lang]} and {path}"
+                f"duplicate driver file for {header[0]}{header[1]} V{header[2]:04d}: {langs[lang][0]} and {name}"
             )
-        langs[lang] = path
-        stem = PurePath(path.name).stem
-        for p, h in ddi2s:
-            if PurePath(p.name).stem == stem and h is not None and h != header:
-                problems.append(f"{p}: header {h[0]}{h[1]} V{h[2]:04d} does not match {path.name}; not used")
+        langs[lang] = name, path
+        for n, _, h in ddi2s:
+            if stem(n) == stem(name) and h is not None and h != header:
+                problems.append(f"{n}: header {h[0]}{h[1]} V{h[2]:04d} does not match {name}; not used")
 
     def pair(header, mdi2):
-        stem = PurePath(mdi2.name).stem
-        same = [p for p, h in ddi2s if h == header]
-        by_lang = [p for p in same if file_language(p.name) == file_language(mdi2.name)]
-        return next((p for p in same if PurePath(p.name).stem == stem), (by_lang or same or [None])[0])
+        def rank(e):
+            n = e[0]
+            return (
+                stem(n) != stem(mdi2),
+                PurePath(n).stem != PurePath(mdi2).stem,
+                file_language(n) != file_language(mdi2),
+            )
+
+        same = [(n, p) for n, p, h in ddi2s if h == header]
+        return min(same, key=rank)[1] if same else None
 
     for header, langs in by_header.items():
         base = langs.get("CH") or next(iter(langs.values()))
         text = langs.get(_language)
         text = None if text is base else text
         found[header] = FileSet(
-            *header, base, pair(header, base), origin, text, pair(header, text) if text else None
+            *header,
+            base[1],
+            pair(header, base[0]),
+            origin,
+            text[1] if text else None,
+            pair(header, text[0]) if text else None,
         )
     return found
 

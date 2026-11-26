@@ -1,3 +1,6 @@
+# Shell scripts keep LF on a Windows checkout: the release job's Git Bash runs layout_driverlist.sh.
+*.sh                          text eol=lf
+
 # Paths left out of the release zip (git archive). The repo keeps them.
 tests/                        export-ignore
 bench_evidence/               export-ignore

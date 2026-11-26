@@ -17,7 +17,7 @@ Dexmart 關節模組（PJI106、PJI78、PJI57 CAN 版）的控制軟體，公司
 |---|---|---|
 | Linux | `scripts/hmi_linux.sh`（可加 `--channel can1 --nodes 10-12`） | SocketCAN，介面要先 `sudo ip link set can0 type can bitrate 1000000 && sudo ip link set can0 up` |
 | Windows（有 Python） | `scripts\hmi_windows.bat`，第一次先 `py -m pip install --require-hashes -r requirements-windows.txt` | gs_usb（InnoMaker／candleLight），經 python-can；要用 Zadig 把裝置綁成 WinUSB 驅動 |
-| Windows／Linux（不裝 Python） | `app/DexmartHMI-<版本>-Windows.exe`、`app/DexmartHMI-<版本>-Linux`（可雙擊）（`bash scripts/build_app.sh` 建置；`app/README.txt` 是給使用者的說明，`app/driverlist/` 放參數檔） | Windows exe **未在 Windows 上跑過**（Wine 建置）；用 `app/SHA256SUMS.txt` 核對 |
+| Windows／Linux（不裝 Python） | `app/DexmartHMI-<版本>-Windows.exe`、`app/DexmartHMI-<版本>-Linux`（可雙擊）（`bash scripts/build_app.sh` 建置；`app/README.txt` 是給使用者的說明，`app/driverlist/<系列>/` 放參數檔） | Windows exe **未在 Windows 上跑過**（Wine 建置）；用 `app/SHA256SUMS.txt` 核對 |
 | 任何平台 | `python -m dexmart_hmi --backend mock` | 模擬，不需硬體 |
 
 SDK 的用法從下面「快速開始」開始；HMI 操作見「視窗程式」。

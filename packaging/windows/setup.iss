@@ -40,12 +40,13 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"
 
 [InstallDelete]
 ; an upgrade must not keep parameter files that a newer version dropped or renamed: a file left here
-; overrides the bundled one, and two files with one header make an older build refuse them all
-Type: files; Name: "{app}\driverlist\*"
+; overrides the bundled one, and two files with one header refuse them all (the files now sit in
+; series subfolders, so each flat file of an older install would be a second copy)
+Type: filesandordirs; Name: "{app}\driverlist\*"
 
 [Files]
 Source: "..\..\app\DexmartHMI-{#AppVersion}-Windows.exe"; DestDir: "{app}"; DestName: "DexmartHMI.exe"; Flags: ignoreversion
-Source: "..\..\app\driverlist\*"; DestDir: "{app}\driverlist"; Flags: ignoreversion
+Source: "..\..\app\driverlist\*"; DestDir: "{app}\driverlist"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\..\app\README.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\docs\manual\DexmartHMI-Manual.pdf"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion

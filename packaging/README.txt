@@ -17,7 +17,9 @@ Dexmart 關節模組（PJI57／PJI78／PJI106）的參數、監視、診斷與 �
   DexmartHMI-@VERSION@-Windows.exe   Windows 10/11 x64，直接執行，不需安裝 Python。
   DexmartHMI-@VERSION@-Linux         Linux x86-64，雙擊或在終端機執行 ./DexmartHMI-@VERSION@-Linux。
                                      複製到別台後若不能執行：右鍵 → 內容 → 勾選「可執行」，或 chmod +x。
-  driverlist/                        A_HMI 參數檔（.mdi2 參數、.ddi2 監視／診斷）。新韌體：把它的兩個檔放進來，重新連線。
+  driverlist/                        A_HMI 參數檔（.mdi2 參數、.ddi2 監視／診斷），每個驅動器系列一個資料夾（例如 OMS2MD1/）。
+                                     新韌體：把它的兩個檔放進該系列的資料夾，或直接放在 driverlist/，重新連線。
+                                     同一個檔不能放兩份（例如新版解壓縮到舊資料夾上）：程式會拒用全部參數檔。換版時整個 driverlist/ 換掉。
   install-linux.sh                   Linux 第一次使用的設定（裝下面的規則，馬上生效）。
   99-dexmart-gsusb-can.rules         Linux 用 gs_usb 時，插上就自動把 can0 設成 1 Mbps 並啟用。
   DexmartHMI-Manual.pdf              使用說明書（介面、操作步驟、緊急處置、已知限制）。先讀第 6 章開頭的安全注意事項。

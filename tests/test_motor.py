@@ -1,4 +1,5 @@
 import math
+import re
 import threading
 import time
 from dataclasses import replace
@@ -1090,3 +1091,53 @@ def test_stops_clear_the_net_io_inputs_this_session_switched_on(rig):
     drive.ram[(9, 16)] = 0
     controller.close()  # close() runs the stops too, after the gate has shut
     assert drive.od[(0x3014, 0)] == 0
+
+
+def _downloads(transport, since=0):
+    return [f for f in transport.sent[since:] if f.can_id == 0x606 and f.data[0] >> 5 == 1]
+
+
+def test_check_many_names_every_row_write_many_would_refuse_and_sends_no_write(bench):
+    motor, drive, transport, _ = bench
+    drive.max[(6, 27)] = 60  # a reserved row: the drive's own Max/Min decide
+    values = {"01-04": 4000, "02-01": 20000, "06-27": 70, "09-19": 7}
+    sent = len(transport.sent)
+    refused = motor.check_many(values, "eep")
+    assert set(refused) == {"02-01", "06-27", "09-19"}
+    assert "outside 1..10000" in str(refused["02-01"]) and "0..60" in str(refused["06-27"])
+    assert isinstance(refused["09-19"], SafetyError)
+    refused |= motor.check_many({"09-19": 70000}, "eep")  # outside the file's range: that check comes first
+    values["09-19"] = 70000
+    for pid, error in refused.items():  # write_many stops on the same row with the same error, before a frame
+        with pytest.raises(type(error), match=re.escape(str(error))):
+            motor.write_many({pid: values[pid]}, "eep", confirm=True)
+    assert isinstance(refused["09-19"], ConfigError)
+    assert _downloads(transport, sent) == []
+    passing = {"01-04": 4000, "06-27": 60}
+    assert motor.check_many(passing, "eep") == {}
+    assert [r.status for r in motor.write_many(passing, "eep", confirm=True)] == ["written", "written"]
+
+
+def test_check_many_raises_what_refuses_the_whole_batch(bench):
+    motor, drive, _, session = bench
+    with pytest.raises(ConfigError, match="'ram' or 'eep'"):
+        motor.check_many({"01-04": 1}, "default")
+    drive.strings[0x100A] = "ZZZ9MD1V999"
+    unknown = Motor(session, 6, replace(get_model("PJI106"), verified_firmware=()), load_params())
+    with pytest.raises(ConfigError, match="no DRIVERLIST file"):
+        unknown.check_many({"01-04": 1}, "eep")
+
+
+def test_a_row_the_parameter_file_lacks_is_refused_by_name(bench):
+    motor, _, transport, _ = bench
+    small = next(k for k in sorted(scan_files().files) if k[0] == "F01")  # a family with 144 rows
+    motor.use_driver_file(small)
+    every = (f"{g:02d}-{i:02d}" for g in range(1, 10) for i in range(1, 33))
+    missing = next(pid for pid in every if pid not in motor.catalog)
+    with pytest.raises(ConfigError, match="not in the parameter file"):
+        motor.param_info(missing)
+    assert list(motor.check_many({missing: 1}, "eep")) == [missing]
+    sent = len(transport.sent)
+    with pytest.raises(ConfigError, match="not in the parameter file"):
+        motor.write_many({missing: 1}, "eep", confirm=True)
+    assert _downloads(transport, sent) == []

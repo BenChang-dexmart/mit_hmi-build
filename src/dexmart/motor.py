@@ -400,8 +400,13 @@ class Motor:
 
     def param_info(self, pid: str) -> Entry:
         ParamId.parse(pid)
-        self._require_driver()
-        return self._catalog[pid]
+        driver = self._require_driver()
+        entry = (self._catalog or {}).get(pid)
+        if entry is None:
+            raise ConfigError(
+                f"{pid}: not in the parameter file {driver.model}{driver.fw} V{driver.version:04d}"
+            )
+        return entry
 
     def read_raw(self, pid: str, target: str) -> int:
         return self._sdo.read_u16(*ParamId.parse(pid).address(target))
@@ -1144,6 +1149,42 @@ class Motor:
                 errors.append(f"{type(exc).__name__}: {exc}")
         return errors
 
+    def _check_batch_node_id(self, values: dict[str, int]) -> None:
+        node_id = values.get(NODE_ID_PARAM)
+        if node_id is not None and (node_id or 1) != self.node:  # 0 means id 1 (parameter file note)
+            raise SafetyError(
+                f"{NODE_ID_PARAM} (CAN node id) = {node_id} differs from node {self.node}: a batch write would give "
+                "two drives the same id after the power cycle; change the id alone with write_raw()"
+            )
+
+    def _check_row_locked(self, pid: str, raw: int, target: str) -> None:
+        entry = self.param_info(pid)
+        raw = entry.check_raw(raw)
+        index, sub = ParamId.parse(pid).address(target)
+        self._check_mask(pid, entry.writable_mask, index, sub, raw)
+        if entry.check_drive_range:
+            self._check_drive_range(pid, raw)
+
+    def check_many(self, values: dict[str, int], target: str) -> dict[str, DexmartError]:
+        """The rows write_many(values, target) would refuse before its first frame, each with the error it
+        would raise; {} when all pass. Reads only (current value of a masked row, the drive's own Max/Min).
+        Whatever refuses the whole batch (no DRIVERLIST file, an earlier unknown result, a closing session)
+        raises, and so does a failed read."""
+        if target not in WRITE_TARGETS:
+            raise ConfigError(f"writes go to 'ram' or 'eep', not {target!r}")
+        refused: dict[str, DexmartError] = {}
+        with self._op_lock:
+            self._check_writable()
+            for pid, raw in sorted(values.items()):
+                try:
+                    if pid == NODE_ID_PARAM:  # write_many's order: the file's range, then the id rule
+                        self.param_info(pid).check_raw(raw)
+                        self._check_batch_node_id(values)
+                    self._check_row_locked(pid, raw, target)
+                except (ConfigError, SafetyError) as exc:
+                    refused[pid] = exc
+        return refused
+
     def write_many(
         self,
         values: dict[str, int],
@@ -1161,19 +1202,11 @@ class Motor:
         if target == "eep" and not confirm:
             raise SafetyError("EEPROM write needs confirm=True")
         plan = [(pid, self.param_info(pid).check_raw(raw)) for pid, raw in sorted(values.items())]
-        node_id = values.get(NODE_ID_PARAM)
-        if node_id is not None and (node_id or 1) != self.node:  # 0 means id 1 (parameter file note)
-            raise SafetyError(
-                f"{NODE_ID_PARAM} (CAN node id) = {node_id} differs from node {self.node}: a batch write would give "
-                "two drives the same id after the power cycle; change the id alone with write_raw()"
-            )
+        self._check_batch_node_id(values)
         with self._op_lock:  # every gate is checked before the first download
             self._check_writable()
             for pid, raw in plan:
-                index, sub = ParamId.parse(pid).address(target)
-                self._check_mask(pid, self._catalog[pid].writable_mask, index, sub, raw)
-                if self._catalog[pid].check_drive_range:
-                    self._check_drive_range(pid, raw)
+                self._check_row_locked(pid, raw, target)
         results: list[WriteResult] = []
         for n, (pid, raw) in enumerate(plan):
             if stop is not None and stop():

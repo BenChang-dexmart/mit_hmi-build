@@ -31,6 +31,7 @@ class Entry:
     writable_mask: int = 0xFFFF
     note: str = ""
     check_drive_range: bool = False  # range came from params.json: also enforce the drive's own Max/Min
+    unnamed: bool = False  # reserved in the file and named by nothing: the name is "-"
 
     def to_value(self, raw: int) -> float | int:
         if raw == 0 and self.zero_means is not None:
@@ -104,7 +105,7 @@ def build_catalog(driver: DriverFile, overlay: dict[str, ParamSpec]) -> dict[str
     for pid, p in driver.params.items():
         o = overlay.get(pid) if (driver.model, driver.fw) in OVERLAY_FAMILY else None
         name, description, raw_min, raw_max, note = p.name, p.description, p.min, p.max, ""
-        check_drive_range = False
+        check_drive_range = unnamed = False
         enum = o.enum if o else None
         if enum is not None and not mit_file:
             enum = {k: v for k, v in enum.items() if p.min <= k <= p.max}
@@ -116,7 +117,7 @@ def build_catalog(driver: DriverFile, overlay: dict[str, ParamSpec]) -> dict[str
             # 0..0 in the file, yet the drive holds real values (PJI106: 06-27 = 50, 09-25 = 8736)
             raw_min, raw_max = 0, 0xFFFF
             note = f"{driver.model} V{driver.version:04d} file marks {pid} reserved; the drive's own Max/Min apply"
-            check_drive_range = True
+            check_drive_range = unnamed = True
         if mit_file and pid in MIT_NOTES and not (pid == "01-11" and "MIT" in description):
             description += MIT_NOTES[pid][1 if language() == "EN" else 0]
         catalog[pid] = Entry(
@@ -136,5 +137,6 @@ def build_catalog(driver: DriverFile, overlay: dict[str, ParamSpec]) -> dict[str
             writable_mask=o.writable_mask if o else 0xFFFF,
             note=note,
             check_drive_range=check_drive_range,
+            unnamed=unnamed,
         )
     return catalog

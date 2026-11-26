@@ -341,7 +341,9 @@ class CalcDialog(tk.Toplevel):
                 raise SafetyError(changed)
             log.info("parameter write", node=m.node, pid=pid, target=target, value=raw)
             self.app.calc_target = target
-            m.write_raw(pid, raw, target, confirm=target == "eep")
+            m.write_raw(
+                pid, raw, target, confirm=target == "eep", driver=file
+            )  # checked again under the lock
             try:
                 return m.read_raw(pid, target)
             except Exception as exc:  # the write itself went through: say so, not "write failed"
@@ -1521,7 +1523,9 @@ class DiagnosisPage(Page):
         if r is None:
             return
         pid = self._param_id(r)
-        if pid and self.motor is not None and self.motor is not self.app.motor:
+        if pid and self.app.mit_active():  # a keypad or level box is modal: it would hide the stop button
+            self._tell(r.name, T("MIT 控制執行中，請先停止再修改參數。"))
+        elif pid and self.motor is not None and self.motor is not self.app.motor:
             # the keypad writes the current axis: a window of another node must not open it
             self._tell(r.name, T("要修改請先把目前軸切換到 Node {n}。", n=self.motor.node))
         elif pid and self.motor and self.motor.catalog and pid in self.motor.catalog:

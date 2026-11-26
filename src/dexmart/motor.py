@@ -325,8 +325,10 @@ class Motor:
         except ConfigError:
             return  # keep the file already in use
         if driver is not None:
-            self._catalog = build_catalog(driver, self._params)
-            self._driver = driver
+            catalog = build_catalog(driver, self._params)
+            with self._op_lock:  # not between a write's driver check and its download
+                self._catalog = catalog
+                self._driver = driver
 
     def use_driver_file(self, key: tuple[str, str, int] | None) -> None:
         """Use the DRIVERLIST file (model, fw, version) instead of the one the firmware names, as the A_HMI
@@ -410,11 +412,24 @@ class Motor:
         """Write an engineering value within the DRIVERLIST range, then read it back. Returns the raw value."""
         return self._write(pid, self.param_info(pid).to_raw(value), target, confirm=confirm)
 
-    def write_raw(self, pid: str, raw: int, target: str, *, confirm: bool = False) -> int:
-        """Write a raw register value within the DRIVERLIST range, then read it back."""
-        return self._write(pid, self.param_info(pid).check_raw(raw), target, confirm=confirm)
+    def write_raw(
+        self, pid: str, raw: int, target: str, *, confirm: bool = False, driver: DriverFile | None = None
+    ) -> int:
+        """Write a raw register value within the DRIVERLIST range, then read it back. With `driver` (the file
+        whose name and range the caller showed), refused unless that file is still the one in use, checked under
+        the same lock as the write: a file change or language reload cannot land between check and write."""
+        return self._write(pid, self.param_info(pid).check_raw(raw), target, confirm=confirm, driver=driver)
 
-    def _write(self, pid: str, raw: int, target: str, *, confirm: bool, invalidate: bool = True) -> int:
+    def _write(
+        self,
+        pid: str,
+        raw: int,
+        target: str,
+        *,
+        confirm: bool,
+        invalidate: bool = True,
+        driver: DriverFile | None = None,
+    ) -> int:
         if target not in WRITE_TARGETS:
             raise ConfigError(f"writes go to 'ram' or 'eep', not {target!r}")
         if target == "eep" and not confirm:
@@ -424,6 +439,10 @@ class Motor:
         # 09-17 selects the dynamic page: never between read_dynamic()'s select and read
         page_lock = self._dynamic_lock if pid == "09-17" else contextlib.nullcontext()
         with page_lock, self._op_lock:
+            if driver is not None and self._driver is not driver:
+                raise SafetyError(
+                    f"node {self.node}: the driver file changed after {pid} was shown; not written"
+                )
             joint_gain = raw and (index, sub) in _JOINT_GAIN_OBJECTS
             if joint_gain and self._cia402 is not None and self._cia402.enabled:
                 # Basic Joint Control gains act at once: Ks >= 300 oscillated on the PJI106 (bench 2026-11-12),

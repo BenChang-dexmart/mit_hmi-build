@@ -2264,6 +2264,17 @@ def test_a_driver_file_change_closes_the_windows_of_that_axis(multi):
     assert list(multi.axis_windows) == [(7, "diag")]
 
 
+def test_a_driver_file_change_closes_that_axis_windows_after_a_switch_to_another_axis(multi):
+    multi.select_axis(6)
+    node6 = multi.motor
+    multi.open_axis_monitor(6, "diag")
+    multi.open_axis_monitor(7, "diag")
+    multi.select_axis(7)
+    node6.use_driver_file(("B01", "VDU2", 401))
+    multi.driver_file_changed(node6)
+    assert list(multi.axis_windows) == [(7, "diag")]
+
+
 def test_copy_params_reports_a_failed_backup_and_writes_nothing(multi, monkeypatch, tmp_path):
     from dexmart_hmi import copy_params
 

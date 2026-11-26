@@ -1872,11 +1872,11 @@ class App(tk.Tk):
 
     def driver_file_changed(self, m):
         """After Motor.use_driver_file(): every page reads its names, ranges and monitor items again."""
-        if m is not self.motor:
-            return
         for window in list(self.axis_windows.values()):
             if window.node == m.node:  # its rows and links come from the old file; reopened on demand
                 window.close()
+        if m is not self.motor:
+            return
         for page in self._listeners:
             page.on_disconnected()
         self._show_connection()

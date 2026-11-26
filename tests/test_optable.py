@@ -229,6 +229,46 @@ def test_a_quoted_newline_in_a_diag_description_keeps_every_row_and_the_other_ru
     assert _resolve_in(broken, "Diag12", Diag07=2, Diag08=0, Diag09=0) == "參數 04-01"
 
 
+def test_a_diag_row_whose_address_a_hmi_cannot_read_makes_the_positions_untrusted():
+    """A_HMI's line reader stops at the quote: Diag09 gets no address there, so its value is undefined."""
+    text = _oms2_text()
+    row = "Diag09,M1: Digital Num.,"
+    assert row in text
+    broken = text.replace(row, 'Diag09,"M1:\nDigital Num.",')
+    assert "Diag09" in [d.key for d in driverlist.parse_ddi2(broken)["diagnosis"]]
+    assert _resolve_in(broken, Diag07=0, Diag08=1, Diag09=2) is None
+
+
+def test_the_code_is_read_from_the_second_line_as_a_hmi_does():
+    text = _oms2_text()
+    assert text.startswith("Profile,DDI2,") and "\nCode,85," in text and "\nModel,OMS2," in text
+    swapped = text.replace("\nCode,85,", "\n\x00", 1).replace("\nModel,OMS2,", "\nCode,85,", 1)
+    swapped = swapped.replace("\n\x00", "\nModel,OMS2,", 1)
+    assert _resolve_in(swapped, Diag07=0, Diag08=1, Diag09=2) is None
+
+
+def test_an_add_offset_past_the_c_int_range_gives_none(oms2):
+    row = next(d for d in oms2.diagnosis if d.key == "Diag10")
+    raws = _raws(oms2, Diag07=0, Diag08=0, Diag09=2)
+    assert resolve_op_source(row, raws, oms2.optables) == "Analog X"
+    wide = replace(row, arguments=(*row.arguments[:2], "Add2147483647Diag09", row.arguments[3]))
+    assert resolve_op_source(wide, raws, oms2.optables) is None
+    assert (
+        resolve_op_source(
+            replace(wide, arguments=(*row.arguments[:2], "Add4Diag09", "Speed")), raws, oms2.optables
+        )
+        == "Analog X"
+    )
+
+
+def test_a_table_that_runs_into_data_end_makes_the_positions_untrusted():
+    text = _oms2_text()
+    end = "TableEnd,,,,,,,,,,,,,,,,,,,\nDataEnd,"
+    assert text.replace("\r\n", "\n").count(end) == 1
+    unclosed = text.replace("\r\n", "\n").replace(end, "DataEnd,")
+    assert driverlist.parse_ddi2(unclosed)["optables"].trusted is False
+
+
 def test_a_diag_row_we_do_not_keep_makes_the_positions_untrusted():
     text = _oms2_text().replace("\nDiag01,", "\nDiagAux,", 1)
     assert driverlist.parse_ddi2(text)["optables"].trusted is False

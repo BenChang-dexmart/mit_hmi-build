@@ -2278,7 +2278,7 @@ def test_a_driver_file_change_closes_that_axis_windows_after_a_switch_to_another
 _OTHER_FILE = ("B01", "VDU2", 401)  # names 03-03 "No.0 VR調速上限CCW", not "M1: 數位轉速第2段"
 
 
-def _keypad_behind_a_queued_driver_file_change(app, monkeypatch):
+def _keypad_behind_a_queued_driver_file_change(app, monkeypatch, key=_OTHER_FILE):
     """Diag10 names 03-03 (Speed mode, digital setting, number 2); a driver-file change waits in the worker
     queue while the diagnosis row opens the keypad. Returns the keypad and the event that lets the queue run."""
     from dexmart_hmi.app import AdvancedDialog
@@ -2292,7 +2292,7 @@ def _keypad_behind_a_queued_driver_file_change(app, monkeypatch):
     gate = threading.Event()
     app.worker.submit(gate.wait)
     dialog = AdvancedDialog(app, app)
-    dialog._use(_OTHER_FILE)
+    dialog._use(key)
     dialog.destroy()
     diag.tree.selection_set("Diag10")
     diag._edit(None)
@@ -2320,6 +2320,102 @@ def test_a_driver_file_change_closes_an_open_keypad(app, monkeypatch):
     _until(app, lambda: app.motor.forced_file == _OTHER_FILE and not app.worker.busy())
     _pump(app, 0.3)
     assert not keypad.winfo_exists()
+
+
+def test_a_keypad_write_is_refused_when_the_same_named_file_comes_back_changed(app, monkeypatch):
+    """An external file can be replaced on disk: model, firmware and version alone do not say it is the same."""
+    from dataclasses import replace
+
+    from dexmart import motor as motor_mod
+
+    real = motor_mod.load_driver_file
+
+    def renamed(*key):
+        f = real(*key)
+        return replace(f, params={**f.params, "03-03": replace(f.params["03-03"], name="renamed")})
+
+    monkeypatch.setattr(motor_mod, "load_driver_file", renamed)
+    same = ("OMS2", "MD1", 100)
+    keypad, gate = _keypad_behind_a_queued_driver_file_change(app, monkeypatch, same)
+    drive = _drive(app)
+    before = drive.ram.get((3, 3))
+    keypad.target.set("ram")
+    keypad.display.set("1234")
+    keypad._ok()
+    gate.set()
+    _until(app, lambda: app.motor.forced_file == same and not app.worker.busy())
+    _pump(app, 0.3)
+    assert app.motor.catalog["03-03"].name == "renamed"
+    assert drive.ram.get((3, 3)) == before
+
+
+def test_a_keypad_does_not_show_one_file_and_write_under_another(app, monkeypatch):
+    """The file change finishes on the worker while the keypad reads the parameter it shows."""
+    from dexmart_hmi.pages import CalcDialog
+
+    _connect(app)
+    m, drive = app.motor, _drive(app)
+    _until(app, lambda: m.catalog is not None)
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda *a, **k: None)
+    monkeypatch.setattr("tkinter.messagebox.showwarning", lambda *a, **k: None)
+    old = dict(m.catalog)
+
+    class Racing(dict):
+        def __getitem__(self, pid):
+            entry = old[pid]
+            m.use_driver_file(_OTHER_FILE)  # lands between reading the entry and anything after it
+            return entry
+
+    monkeypatch.setattr(m, "_catalog", Racing(old))
+    keypad = CalcDialog(app, "03-03", {"eep": 0, "ram": 0})
+    assert keypad.title() == "03-03: " + old["03-03"].name
+    before = drive.ram.get((3, 3))
+    keypad.target.set("ram")
+    keypad.display.set("1234")
+    keypad._ok()
+    _until(app, lambda: not app.worker.busy())
+    _pump(app, 0.3)
+    assert drive.ram.get((3, 3)) == before
+    if keypad.winfo_exists():
+        keypad.destroy()
+
+
+def test_a_keypad_refusal_while_mit_streams_goes_to_the_status_bar(multi, monkeypatch):
+    from dexmart_hmi.pages import CalcDialog
+
+    boxes = []
+    for kind in ("showwarning", "showinfo", "showerror"):
+        monkeypatch.setattr(f"tkinter.messagebox.{kind}", lambda *a, kind=kind, **k: boxes.append(kind))
+    multi.select_axis(6)
+    node6 = multi.motor
+    keypad = CalcDialog(multi, "03-03", {"eep": 0, "ram": 0})
+    multi.select_axis(7)
+    _pump(multi, 0.3)
+    monkeypatch.setattr(multi, "mit_active", lambda: True)
+    notes = []
+    monkeypatch.setattr(multi, "note", lambda text, *a: notes.append(text))
+    before = _drive_of(multi, 6).ram.get((3, 3))
+    keypad.target.set("ram")
+    keypad.display.set("1234")
+    keypad._ok()
+    _pump(multi, 0.5)
+    assert not boxes and any("Node 6" in n and "03-03" in n for n in notes)
+    assert _drive_of(multi, 6).ram.get((3, 3)) == before and node6 is not multi.motor
+
+
+def test_diagnosis_refusals_while_mit_streams_go_to_the_status_bar(app, monkeypatch):
+    boxes = []
+    for kind in ("showwarning", "showinfo", "showerror"):
+        monkeypatch.setattr(f"tkinter.messagebox.{kind}", lambda *a, kind=kind, **k: boxes.append(kind))
+    _connect(app)
+    diag = _diag_refresh(app, lambda rows: "Diag10" in rows)
+    monkeypatch.setattr(app, "mit_active", lambda: True)
+    notes = []
+    monkeypatch.setattr(app, "note", lambda text, *a: notes.append(text))
+    for key, words in (("Diag10", "03-xx"), ("Diag03", "量測值")):
+        diag.tree.selection_set(key)
+        diag._edit(None)
+        assert not boxes and words in notes[-1]
 
 
 def test_copy_params_reports_a_failed_backup_and_writes_nothing(multi, monkeypatch, tmp_path):

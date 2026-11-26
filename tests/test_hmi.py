@@ -2275,6 +2275,53 @@ def test_a_driver_file_change_closes_that_axis_windows_after_a_switch_to_another
     assert list(multi.axis_windows) == [(7, "diag")]
 
 
+_OTHER_FILE = ("B01", "VDU2", 401)  # names 03-03 "No.0 VR調速上限CCW", not "M1: 數位轉速第2段"
+
+
+def _keypad_behind_a_queued_driver_file_change(app, monkeypatch):
+    """Diag10 names 03-03 (Speed mode, digital setting, number 2); a driver-file change waits in the worker
+    queue while the diagnosis row opens the keypad. Returns the keypad and the event that lets the queue run."""
+    from dexmart_hmi.app import AdvancedDialog
+    from dexmart_hmi.pages import CalcDialog
+
+    _connect(app)
+    drive = _drive(app)
+    drive.ram[(1, 11)], drive.ram[(1, 12)], drive.od[(0x3046, 3)] = 0, 1, 2
+    diag = _diag_refresh(app, lambda rows: rows["Diag10"].resolved == "參數 03-03")
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda *a, **k: None)
+    gate = threading.Event()
+    app.worker.submit(gate.wait)
+    dialog = AdvancedDialog(app, app)
+    dialog._use(_OTHER_FILE)
+    dialog.destroy()
+    diag.tree.selection_set("Diag10")
+    diag._edit(None)
+    keypad = next(w for w in app.winfo_children() if isinstance(w, CalcDialog))
+    assert keypad.title().startswith("03-03") and app.motor.forced_file is None
+    return keypad, gate
+
+
+def test_a_keypad_write_queued_behind_a_driver_file_change_is_refused(app, monkeypatch):
+    keypad, gate = _keypad_behind_a_queued_driver_file_change(app, monkeypatch)
+    drive = _drive(app)
+    before = drive.ram.get((3, 3))
+    keypad.target.set("ram")
+    keypad.display.set("1234")
+    keypad._ok()
+    gate.set()
+    _until(app, lambda: app.motor.forced_file == _OTHER_FILE and not app.worker.busy())
+    _pump(app, 0.3)
+    assert drive.ram.get((3, 3)) == before
+
+
+def test_a_driver_file_change_closes_an_open_keypad(app, monkeypatch):
+    keypad, gate = _keypad_behind_a_queued_driver_file_change(app, monkeypatch)
+    gate.set()
+    _until(app, lambda: app.motor.forced_file == _OTHER_FILE and not app.worker.busy())
+    _pump(app, 0.3)
+    assert not keypad.winfo_exists()
+
+
 def test_copy_params_reports_a_failed_backup_and_writes_nothing(multi, monkeypatch, tmp_path):
     from dexmart_hmi import copy_params
 

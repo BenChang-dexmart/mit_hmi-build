@@ -5,7 +5,16 @@ frames it can cause on a write go through the 參數 page's keypad. Mock only.""
 import time
 
 import pytest
-from test_hmi import _connect, _drive, _pump, _until, app, multi  # noqa: F401  (app and multi are fixtures)
+from test_hmi import (  # noqa: F401  (app and multi are fixtures)
+    _connect,
+    _drive,
+    _net_io,
+    _pump,
+    _quiet,
+    _until,
+    app,
+    multi,
+)
 
 from dexmart import eds
 from dexmart.driverlist import driver_file_for
@@ -657,6 +666,77 @@ def test_hiding_the_tab_ends_the_read_that_is_running(app, boxes, monkeypatch):
     assert _uploads_of_3045_after(app, monkeypatch, od, lambda: view.invoke(index)) == [("up", 0x3045, 3)]
 
 
+def test_a_stop_in_the_worker_queue_goes_out_before_the_rows_still_to_read(multi, monkeypatch):
+    """Net IO 全部取消 (X = 0, the only stop of a run a Net IO input started) is a worker job, as the reads are."""
+    app = multi
+    _quiet(monkeypatch, app)
+    od = _show(app)
+    page, drive = _net_io(app, {(9, 1): 1}, x=1)  # X0 = FWD, on in the drive
+    tables = ("3001", "3002", "3003")
+    for iid in tables:
+        od.tree.item(iid, open=True)
+    _settle(app)
+    reached, release = _hold_read(app, monkeypatch, (0x3001, 0x03))
+    od.reread.invoke()
+    _until(app, reached.is_set)
+    start = len(app.controller.transport.sent)
+    page.all_off()
+    release.set()
+    _until(app, lambda: drive.od[(0x3014, 0)] == 0)
+    _settle(app)
+    requests = _sdo(app, start)
+    # 3045h is closed in the tree: those uploads are the stop job's own check of RAM 09-01..16
+    ahead = [r for r in requests[: requests.index(("down", 0x3014, 0))] if r[1] != 0x3045]
+    assert ahead == [("up", 0x3001, 3)]  # the read that was on its way, and no other
+    rows = [iid for table in tables for iid in od.tree.get_children(table)]
+    read = [f"{index:04X}:{sub:02X}" for _up, index, sub in requests if f"{index:04X}" in tables]
+    assert read == rows[rows.index("3001:03") :]  # the rows left are read afterwards, each once
+    assert all(od.tree.set(iid, "value") for iid in rows)
+
+
+def test_a_worker_queue_that_is_never_empty_does_not_starve_the_tab(app, boxes):
+    import threading
+
+    od = _show(app)
+    _connect(app)
+    _settle(app)
+    over = threading.Event()
+
+    def other():  # jobs that queue as fast as they end
+        time.sleep(0.005)
+        if not over.is_set():
+            app.worker.submit(other)
+
+    app.worker.submit(other)
+    _expand(od, "1018")
+    try:
+        _until(app, lambda: all(od.tree.set(iid, "value") for iid in od.tree.get_children("1018")))
+    finally:
+        over.set()
+
+
+def test_a_double_click_still_opens_the_keypad_when_the_read_made_room_for_another_job(
+    app, boxes, monkeypatch
+):
+    od = _show(app)
+    _connect(app)
+    drive = _drive(app)
+    drive.ram[(9, 17)] = 1
+    _settle(app)
+    reached, release = _hold_read(app, monkeypatch, (0x3045, 0x03))
+    _expand(od, "3045")
+    _until(app, reached.is_set)
+    _double_click(app, od, "3045:11")  # a row the running job has not come to
+    drive.ram[(9, 17)] = 2
+    app.worker.submit(lambda: None)
+    release.set()
+    keypad = _keypad(app)
+    assert keypad.display.get() == "2" and od.tree.set("3045:11", "value") == "2 (0x0002)"
+    _settle(app)
+    assert len(_keypads(app)) == 1 and od.tree.set("3045:20", "value") != ""
+    keypad.destroy()
+
+
 def test_a_read_from_before_the_tree_was_rebuilt_is_not_shown_in_the_new_tree(multi, monkeypatch):
     app = multi
     od = _show(app)
@@ -698,6 +778,24 @@ def test_no_keypad_opens_after_the_user_went_on_to_something_else(app, boxes, mo
     od.tree.selection_set("3045:11")  # a plain click on the row later opens nothing either
     _pump(app, 0.5)
     assert not _keypads(app)
+
+
+def test_no_keypad_opens_after_an_emergency_stop(app, boxes, monkeypatch):
+    od = _show(app)
+    _connect(app)
+    _expand(od, "3045")
+    _settle(app)
+    _drive(app).ram[(9, 17)] = 3
+    reached, release = _hold_read(app, monkeypatch, (0x3045, 0x11))
+    _double_click(app, od, "3045:11")
+    _until(app, reached.is_set)
+    app.emergency_stop()
+    release.set()  # the drive still answers the read that was on its way
+    _settle(app)
+    assert od.tree.selection() == ("3045:11",) and od.tree.set("3045:11", "value") == "3 (0x0003)"
+    assert not _keypads(app)
+    _double_click(app, od, "3045:11")  # a new double-click after the stop works as before
+    _keypad(app).destroy()
 
 
 def test_a_parameter_is_unsigned_16_bits_whatever_type_an_external_eds_gives_it(

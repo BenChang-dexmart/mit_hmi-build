@@ -653,6 +653,10 @@ class ParamsPage(Page):
         self.edit(sel[0])
 
     def edit(self, pid: str):
+        if self.app.mit_active():  # the keypad and the level box are modal: they would hide the stop button
+            log.info("refused while MIT", what="keypad", pid=pid)
+            self.app.warn(T("參數"), T("MIT 控制執行中，請先停止再修改參數。"))
+            return
         if self.app.locked(self.motor.catalog[pid]):  # the diagnosis page's parameter rows come here too
             self.app.require_level(pid)
             return

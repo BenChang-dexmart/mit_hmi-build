@@ -22,7 +22,7 @@ KEYS = ("Speed", "Duty", "ACC", "DEC", "Torque")
 _NOT_AVAILABLE = "NA"
 _UNKNOWN = "?"  # A_HMI's own 'no such cell'
 _CONTROL_MODE_SPEED, _CONTROL_MODE_DUTY = 0, 1
-_INT_MIN, _INT_MAX = -(2**31), 2**31 - 1  # the C++ int that holds an Add sum
+_INT_MIN, _INT_MAX = -(2**31), 2**31 - 1  # A_HMI's C++ int: StrToInt and the Add sum
 _MAX_DEPTH = 300  # each nested table uses an argument; a longer row would reach Python's recursion limit
 
 
@@ -42,7 +42,10 @@ def _kind(text: str) -> str:
 def _integer(text: str) -> int:
     if not re.fullmatch(r"[+-]?[0-9]{1,40}", text):  # ASCII only: A_HMI's UTF-16 text has no other digits
         raise _Unresolved(f"not a number: {text!r}")
-    return int(text)
+    number = int(text)
+    if not _INT_MIN <= number <= _INT_MAX:  # A_HMI's StrToInt fails on it
+        raise _Unresolved(f"not a C int: {text!r}")
+    return number
 
 
 def _raw(raws: Sequence[int | None], diag: str) -> int:

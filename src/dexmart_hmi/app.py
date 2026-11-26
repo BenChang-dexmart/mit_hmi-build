@@ -1890,6 +1890,14 @@ class App(tk.Tk):
 
     def driver_file_changed(self, m):
         """After Motor.use_driver_file(): every page reads its names, ranges and monitor items again."""
+        from .pages import CalcDialog
+
+        for window in list(self.axis_windows.values()):
+            if window.node == m.node:  # its rows and links come from the old file; reopened on demand
+                window.close()
+        for window in self.winfo_children():
+            if isinstance(window, CalcDialog) and window.motor is m:  # names and range of the old file
+                window.destroy()
         if m is not self.motor:
             return
         for page in self._listeners:

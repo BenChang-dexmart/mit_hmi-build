@@ -9,6 +9,7 @@ from dataclasses import dataclass, field, replace
 from importlib.resources import files
 from importlib.resources.abc import Traversable
 from pathlib import Path, PurePath
+from typing import NamedTuple
 
 from .errors import ConfigError
 
@@ -16,6 +17,7 @@ from .errors import ConfigError
 _MAPPED_HIGH = frozenset([0x00, *range(0x01, 0x0A), 0x33, *range(0x3D, 0x4B)])
 _FIRMWARE = re.compile(r"(OM[A-Z]\d)(MD\d)V0*(\d+)")
 _PARAM_ROW = re.compile(r"(\d\d-\d\d):")
+_PARAM_ID = re.compile(r"(?<![0-9A-Za-z-])\d\d-\d\d(?![0-9A-Za-z-])")
 _BAD_FILE = (OSError, ValueError, IndexError, KeyError, csv.Error)  # what a broken .mdi2 or .ddi2 raises
 # File languages by the stem's _CH / _CHS / _EN token. Numbers (Default/Max/Min, registers, signedness) always
 # come from the CH file: some EN files carry other ranges (E02VDU1 V0405, I04VDU1 V0503, J06VDU1 V0204), and the
@@ -104,10 +106,36 @@ class DiagItem:
     modbus: int
     description: str
     source: str
+    function: str = ""  # "Special Function" column; ReadOpTable rows are resolved by optable.py
+    arguments: tuple[str, ...] = ()  # the argument columns up to the first empty cell
 
     @property
     def signed(self) -> bool:
         return self.data_type == "Signed"
+
+
+@dataclass(frozen=True)
+class DiagTable:
+    """One 'TableNN' block of a .ddi2 Diagnosis section, as A_HMI's Struct_Diagnosis_Table holds it."""
+
+    name: str
+    rows: tuple[str, ...]  # first cell of every data row read (A_HMI D1)
+    columns: tuple[str, ...]  # header cells after the first, up to the first empty one (D2)
+    cells: tuple[tuple[str, ...], ...]  # len(columns) cells for each row kept (Dimension_1)
+
+
+@dataclass(frozen=True)
+class OpTables:
+    """What the rule of ReadOpTable rows needs from a .ddi2: its Code, the five Digital* lists
+    ('Speed', 'Duty', 'ACC', 'DEC', 'Torque') and the tables in file order (Table03 is tables[2])."""
+
+    code: str = ""
+    digital: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    tables: tuple[DiagTable, ...] = ()
+    trusted: bool = True  # False when the Diag rows A_HMI counts are not our items in order: positions differ
+    # positions of Diag rows whose register A_HMI reads otherwise than we do (a quoted newline, an address not
+    # four hex digits first): the rule gets no value there
+    unreadable: frozenset[int] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -128,6 +156,7 @@ class DriverFile:
     origin: str = ""  # "external" (EXTERNAL_DIR) or "bundled"
     source: str = ""  # the .mdi2 path, or its file name when bundled
     has_ddi2: bool = True
+    optables: OpTables = field(default_factory=OpTables)
 
 
 def parse_firmware(firmware: str) -> tuple[str, str, int] | None:
@@ -193,8 +222,160 @@ def _item(key: str, name: str, description: str, kind: str, modbus: int) -> Data
     return DataItem(key, name, description, kind == "Signed", modbus)
 
 
+_DIGITAL_LISTS = {
+    "DigitalSpeed": "Speed",
+    "DigitalDuty": "Duty",
+    "DigitalACC": "ACC",
+    "DigitalDEC": "DEC",
+    "DigitalTorque": "Torque",
+}
+
+
+def _ahmi_fields(line: str) -> list[str]:
+    """The fields A_HMI's own CSV reader (tm_ReadCSV) makes of one line, including what it keeps when it
+    gives up on a bad quote. It drops the empty field after the last comma, but a single final comma after
+    a text stays in that text ('Speed,'): C05IDA1 V0300 and F02MDB V0203, V0300 and V0400 have such lines."""
+    out: list[str] = []
+    state, text, last = "start", "", len(line) - 1
+    i = 0
+    while i <= last:
+        c = line[i]
+        if state == "start":
+            if c == '"':
+                state = "quoted"
+            elif c == ",":
+                out.append(text)
+            else:
+                text += c
+                if i == last:
+                    out.append(text)
+                else:
+                    state = "plain"
+        elif state == "quoted":
+            if c != '"':
+                text += c
+            elif i == last:
+                out.append(text)
+                text, state = "", "start"
+            elif line[i + 1] == '"':
+                text += c
+                i += 1
+            elif line[i + 1] == ",":
+                out.append(text)
+                i += 1
+                text, state = "", "start"
+            else:
+                return out
+        elif c == '"':
+            return out
+        elif i == last:
+            out.append(text + c)
+            text, state = "", "start"
+        elif c == ",":
+            out.append(text)
+            text, state = "", "start"
+        else:
+            text += c
+        i += 1
+    return out
+
+
+def _diagnosis_lines(text: str) -> list[str]:
+    """The lines of the Diagnosis section after its header line, up to DataEnd (A_HMI reads it line by line)."""
+    lines = re.split(r"\r\n|\n|\r", text)
+    start = next(
+        (i for i, line in enumerate(lines) if _ahmi_fields(line)[:2] == ["DataType", "Diagnosis"]), None
+    )
+    if start is None:
+        return []
+    out = []
+    for line in lines[start + 2 :]:
+        if _ahmi_fields(line)[:1] == ["DataEnd"]:
+            break
+        out.append(line)
+    return out
+
+
+def _until_empty(cells: list[str]) -> tuple[str, ...]:
+    return tuple(itertools.takewhile(lambda cell: cell != "", cells))
+
+
+class _DiagRule(NamedTuple):
+    """A Diag row as A_HMI's line reader sees it (tmReadDiagItemCode85)."""
+
+    key: str
+    address: str | None  # None when the row has too few fields: A_HMI then leaves the address unset
+    function: str
+    arguments: tuple[str, ...]
+
+
+def _same_register(ahmi: str | None, ours: str) -> bool:
+    """True when A_HMI's address field names the register we read: A_HMI (tmHMIProcess.cpp) takes its first
+    four characters as two hex bytes, we parse the whole CSV field."""
+    if ahmi != ours or ahmi is None or not re.fullmatch(r"[0-9A-Fa-f]{4}", ahmi[:4]):
+        return False
+    try:
+        return int(ahmi[:4], 16) == _hex(ours)
+    except ValueError:
+        return False
+
+
+def _parse_diagnosis(lines: list[str]) -> tuple[list[_DiagRule], OpTables]:
+    """The Diag rows, the Digital* lists and the tables of a Diagnosis section, read as A_HMI's
+    tmReadDiagnosisCode85 reads them: line by line with its CSV reader, Digital* lines appended, a table ending
+    at TableEnd or at its first row that is too short. A_HMI counts every row whose first cell starts with
+    'Diag' as an item, so the first list has one entry per such row. A table that runs to the end of the
+    section is not trusted: A_HMI reads on past DataEnd there."""
+    rules: list[_DiagRule] = []
+    digital: dict[str, tuple[str, ...]] = {}
+    tables: list[DiagTable] = []
+    trusted = True
+    pos = 0
+    while pos < len(lines):
+        line = lines[pos]
+        pos += 1
+        fields = _ahmi_fields(line)
+        head = fields[0] if fields else ""
+        if head in _DIGITAL_LISTS:
+            key = _DIGITAL_LISTS[head]
+            digital[key] = (*digital.get(key, ()), *_until_empty(fields[1:]))
+        elif head.startswith("Diag"):
+            function = fields[7] if len(fields) > 7 else ""
+            address = fields[4] if len(fields) > 6 else None
+            rules.append(_DiagRule(head, address, function, _until_empty(fields[8:]) if function else ()))
+        elif head.startswith("Table"):
+            if pos >= len(lines):
+                trusted = False
+                break
+            columns = _until_empty(_ahmi_fields(lines[pos])[1:])
+            pos += 1
+            labels: list[str] = []
+            cells: list[tuple[str, ...]] = []
+            closed = False
+            while pos < len(lines):
+                cur = _ahmi_fields(lines[pos])
+                pos += 1
+                label = cur[0] if cur else ""
+                if label == "TableEnd":
+                    closed = True
+                    break
+                labels.append(label)
+                if len(cur) < len(columns) + 1:
+                    closed = True
+                    break
+                cells.append(tuple(cur[1 : 1 + len(columns)]))
+            trusted = trusted and closed
+            name = fields[1] if len(fields) > 1 else ""
+            tables.append(DiagTable(name, tuple(labels), columns, tuple(cells)))
+    return rules, OpTables("", digital, tuple(tables), trusted)
+
+
 def parse_ddi2(text: str) -> dict:
     rows = list(csv.reader(io.StringIO(text)))
+    # tmOpenDDI2File: the second line is the Code line, whatever its first cell says
+    second = re.split(r"\r\n|\n|\r", text)[1:2]
+    fields = _ahmi_fields(second[0]) if second else []
+    code = fields[1] if len(fields) > 1 else ""
     out = {
         "dynamic": {},
         "monitor_user": [],
@@ -203,6 +384,7 @@ def parse_ddi2(text: str) -> dict:
         "alarm_history": [],
         "com_error_history": [],
         "diagnosis": [],
+        "optables": OpTables(code),
     }
     for kind, sub, header, data in _sections(rows):
         if kind == "Dynamic":
@@ -221,11 +403,21 @@ def parse_ddi2(text: str) -> dict:
             key = {"Alarm": "alarm_history", "COM_Error": "com_error_history"}[sub]
             out[key] = [_item(r[1], r[2], r[3], "Unsigned", _hex(r[0])) for r in data]
         elif kind == "Diagnosis":
-            out["diagnosis"] = [
-                DiagItem(r[0], r[1], r[2], r[3], _hex(r[4]), r[5], r[6])
-                for r in data
-                if re.fullmatch(r"Diag\d+", r[0])
-            ]
+            kept = [r for r in data if re.fullmatch(r"Diag\d+", r[0])]
+            items = [DiagItem(r[0], r[1], r[2], r[3], _hex(r[4]), r[5], r[6]) for r in kept]
+            rules, tables = _parse_diagnosis(_diagnosis_lines(text))
+            # the rule reads Diag rows by A_HMI's positions: both readers must see the same rows in order
+            trusted = tables.trusted and [u.key for u in rules] == [r[0] for r in kept]
+            unreadable = frozenset(
+                i for i, (u, r) in enumerate(zip(rules, kept)) if not _same_register(u.address, r[4])
+            )
+            if trusted:
+                items = [
+                    replace(d, function=u.function, arguments=u.arguments) if i not in unreadable else d
+                    for i, (d, u) in enumerate(zip(items, rules))
+                ]
+            out["diagnosis"] = items
+            out["optables"] = replace(tables, code=code, trusted=trusted, unreadable=unreadable)
     return out
 
 
@@ -339,10 +531,24 @@ def _texts_from(base: list, other: list) -> list:
         if o is None:
             out.append(item)
         elif isinstance(item, DiagItem):  # its source column is text too ("參數 01-11" / "Parameter 01-11")
-            out.append(replace(item, name=o.name, description=o.description, source=o.source))
+            source = item.source if item.function == "ReadOpTable" else o.source
+            out.append(replace(item, name=o.name, description=o.description, source=source))
         else:
             out.append(replace(item, name=o.name, description=o.description))
     return out
+
+
+def _localize_optables(base: OpTables, other: OpTables) -> OpTables:
+    """The base tables with the other language's texts for the Digital* lists, a list only when it names the
+    same parameters in the same places. Tables and keys stay from the base: they decide which cell is read."""
+    digital = {}
+    for key, cells in base.digital.items():
+        theirs = other.digital.get(key, ())
+        same = len(theirs) == len(cells) and all(
+            _PARAM_ID.findall(a) == _PARAM_ID.findall(b) for a, b in zip(cells, theirs)
+        )
+        digital[key] = theirs if same else cells
+    return replace(base, digital=digital)
 
 
 def misaligned_groups(params: dict, groups: dict, texts: dict, titles: dict) -> set[int]:
@@ -392,6 +598,7 @@ def _localize(params: dict, groups: dict, data: dict, found: FileSet) -> None:
     data["dynamic"] = {
         pg: _texts_from(items, odata["dynamic"].get(pg, [])) for pg, items in data["dynamic"].items()
     }
+    data["optables"] = _localize_optables(data["optables"], odata["optables"])
 
 
 def _load(found: FileSet) -> DriverFile:

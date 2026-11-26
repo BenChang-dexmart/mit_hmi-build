@@ -2108,23 +2108,122 @@ def test_wrap_width_follows_the_font_and_tool_windows_grow_to_their_content(app)
         app.cia402._close()
 
 
+def _diag_refresh(app, until):
+    diag = app.pages["diag"]
+    _until(app, lambda: not diag._pending)
+    diag.refresh()
+    _until(app, lambda: not diag._pending and until(diag.rows), 10.0)
+    return diag
+
+
 def test_diagnosis_rows_without_a_parameter_explain_why_instead_of_opening_the_keypad(app, monkeypatch):
     from dexmart_hmi import pages
     from dexmart_hmi.pages import CalcDialog
 
     _connect(app)
-    diag = app.pages["diag"]
-    diag.refresh()
-    _until(app, lambda: any((r.source or "") == "Table03" for r in diag.rows.values()), 10.0)
+    # the mock drive runs MIT mode (01-11 = 6) and its file (OMS2MD1 V0100) has no table for it: no answer
+    diag = _diag_refresh(app, lambda rows: "Diag10" in rows)
+    assert diag.tree.set("Diag10", "source") == "Table03" and "link" not in diag.tree.item("Diag10", "tags")
     shown = []
     monkeypatch.setattr(pages.messagebox, "showinfo", lambda title, text, **k: shown.append(text))
-    for source, words in (("Table03", "03-xx"), ("NA", "量測值")):
-        key = next(k for k, r in diag.rows.items() if r.source == source)
+    for key, words in (("Diag10", "03-xx"), ("Diag03", "量測值")):
         diag.tree.selection_set(key)
         diag._edit(None)
         assert words in shown[-1]
     _pump(app, 0.2)
     assert not [w for w in app.winfo_children() if isinstance(w, CalcDialog)]
+
+
+def test_diagnosis_op_data_rows_show_their_parameter_and_open_the_one_shown(app, monkeypatch):
+    _connect(app)
+    drive = _drive(app)
+    opened = []
+    monkeypatch.setattr(app.pages["params"], "edit", opened.append)
+    # Speed mode (01-11 = 0), digital setting (01-12 = 1), digital number 2: Speed names 03-03
+    drive.ram[(1, 11)], drive.ram[(1, 12)], drive.od[(0x3046, 3)] = 0, 1, 2
+    diag = _diag_refresh(app, lambda rows: rows["Diag10"].resolved == "參數 03-03")
+    assert diag.tree.set("Diag10", "source") == "參數 03-03" and "link" in diag.tree.item("Diag10", "tags")
+    assert diag.tree.set("Diag11", "source") == "NA" and "link" not in diag.tree.item("Diag11", "tags")
+    # the digital number changes: the row, its link and the id a double-click opens follow
+    diag.tree.selection_set("Diag10")  # selected before the refresh: its hint must follow the new Source
+    drive.od[(0x3046, 3)] = 3
+    _diag_refresh(app, lambda rows: rows["Diag10"].resolved == "參數 03-04")
+    diag._edit(None)
+    assert opened == ["03-04"]  # the id shown now, not the one of the first refresh
+    assert "雙擊可修改" in diag.desc.cget("text")
+    # a non-parameter answer is no link and gives the measured-value hint
+    drive.ram[(1, 12)] = 0  # Table05: Speed is the Analog X column
+    _diag_refresh(app, lambda rows: rows["Diag10"].resolved == "Analog X")
+    assert "link" not in diag.tree.item("Diag10", "tags")
+    assert "量測值" in diag.desc.cget("text")
+
+
+def test_diagnosis_row_resolved_to_a_parameter_the_catalog_lacks_keeps_the_hint(app, monkeypatch):
+    from dexmart_hmi import pages
+
+    _connect(app)
+    monkeypatch.delitem(app.motor.catalog, "03-09")
+    opened, shown = [], []
+    monkeypatch.setattr(app.pages["params"], "edit", opened.append)
+    monkeypatch.setattr(pages.messagebox, "showinfo", lambda title, text, **k: shown.append(text))
+    _drive(app).ram[(1, 11)] = 0
+    diag = _diag_refresh(app, lambda rows: rows["Diag14"].resolved == "參數 03-09")  # Torque, number 0
+    assert "link" not in diag.tree.item("Diag14", "tags")
+    diag.tree.selection_set("Diag14")
+    diag._edit(None)
+    assert not opened and "03-xx" in shown[-1]
+
+
+def test_diagnosis_row_resolved_to_a_reserved_parameter_keeps_the_hint(app, monkeypatch):
+    from dexmart_hmi import pages
+
+    _connect(app)
+    drive = _drive(app)
+    opened, shown = [], []
+    monkeypatch.setattr(app.pages["params"], "edit", opened.append)
+    monkeypatch.setattr(pages.messagebox, "showinfo", lambda title, text, **k: shown.append(text))
+    # OMS2MD1 V0100: digital number 5 names 03-18, which the .mdi2 marks reserved (range 0..0)
+    drive.ram[(1, 11)], drive.ram[(1, 12)], drive.od[(0x3046, 3)] = 0, 1, 5
+    diag = _diag_refresh(app, lambda rows: rows["Diag10"].resolved == "參數 03-18")
+    assert diag.tree.set("Diag10", "source") == "參數 03-18" and "link" not in diag.tree.item(
+        "Diag10", "tags"
+    )
+    diag.tree.selection_set("Diag10")
+    diag._edit(None)
+    assert not opened and "03-xx" in shown[-1]
+
+
+def test_diagnosis_failed_read_drops_the_resolved_link(app, monkeypatch):
+    from dexmart_hmi import pages
+
+    _connect(app)
+    drive = _drive(app)
+    opened, shown = [], []
+    monkeypatch.setattr(app.pages["params"], "edit", opened.append)
+    monkeypatch.setattr(pages.messagebox, "showinfo", lambda title, text, **k: shown.append(text))
+    drive.ram[(1, 11)], drive.ram[(1, 12)], drive.od[(0x3046, 3)] = 0, 1, 2
+    diag = _diag_refresh(app, lambda rows: rows["Diag10"].resolved == "參數 03-03")
+
+    def fail():
+        raise TimeoutError("no answer")
+
+    monkeypatch.setattr(app.motor, "read_diagnosis", fail)
+    diag.refresh()
+    _until(app, lambda: diag.rows["Diag10"].resolved is None, 10.0)
+    assert diag.tree.set("Diag10", "source") == "Table03" and "link" not in diag.tree.item("Diag10", "tags")
+    diag.tree.selection_set("Diag10")
+    diag._edit(None)
+    assert not opened and "03-xx" in shown[-1]
+
+
+def test_diagnosis_resolved_text_follows_the_interface_language(app):
+    from dexmart import driverlist
+
+    driverlist.set_language("EN")
+    _connect(app)
+    _drive(app).ram[(1, 11)] = 0
+    diag = _diag_refresh(app, lambda rows: rows["Diag14"].resolved is not None)
+    assert diag.tree.set("Diag14", "source") == "Parameter 03-09"
 
 
 def test_copy_params_writes_eep_to_the_chosen_targets_with_backup_and_read_back(multi, monkeypatch, tmp_path):
@@ -2202,6 +2301,191 @@ def test_diagnosis_opens_in_its_own_window_and_never_edits_another_axis(multi, m
     assert "離線" in w.title()
     w.close()
     assert (7, "diag") not in multi.axis_windows
+
+
+def test_a_driver_file_change_closes_the_windows_of_that_axis(multi):
+    multi.select_axis(6)
+    multi.open_axis_monitor(6, "diag")
+    multi.open_axis_monitor(6)
+    multi.open_axis_monitor(7, "diag")
+    multi.motor.use_driver_file(("B01", "VDU2", 401))
+    multi.driver_file_changed(multi.motor)
+    assert list(multi.axis_windows) == [(7, "diag")]
+
+
+def test_a_driver_file_change_closes_that_axis_windows_after_a_switch_to_another_axis(multi):
+    multi.select_axis(6)
+    node6 = multi.motor
+    multi.open_axis_monitor(6, "diag")
+    multi.open_axis_monitor(7, "diag")
+    multi.select_axis(7)
+    node6.use_driver_file(("B01", "VDU2", 401))
+    multi.driver_file_changed(node6)
+    assert list(multi.axis_windows) == [(7, "diag")]
+
+
+_OTHER_FILE = ("B01", "VDU2", 401)  # names 03-03 "No.0 VR調速上限CCW", not "M1: 數位轉速第2段"
+
+
+def _keypad_behind_a_queued_driver_file_change(app, monkeypatch, key=_OTHER_FILE):
+    """Diag10 names 03-03 (Speed mode, digital setting, number 2); a driver-file change waits in the worker
+    queue while the diagnosis row opens the keypad. Returns the keypad and the event that lets the queue run."""
+    from dexmart_hmi.app import AdvancedDialog
+    from dexmart_hmi.pages import CalcDialog
+
+    _connect(app)
+    drive = _drive(app)
+    drive.ram[(1, 11)], drive.ram[(1, 12)], drive.od[(0x3046, 3)] = 0, 1, 2
+    diag = _diag_refresh(app, lambda rows: rows["Diag10"].resolved == "參數 03-03")
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda *a, **k: None)
+    gate = threading.Event()
+    app.worker.submit(gate.wait)
+    dialog = AdvancedDialog(app, app)
+    dialog._use(key)
+    dialog.destroy()
+    diag.tree.selection_set("Diag10")
+    diag._edit(None)
+    keypad = next(w for w in app.winfo_children() if isinstance(w, CalcDialog))
+    assert keypad.title().startswith("03-03") and app.motor.forced_file is None
+    return keypad, gate
+
+
+def test_a_keypad_write_queued_behind_a_driver_file_change_is_refused(app, monkeypatch):
+    keypad, gate = _keypad_behind_a_queued_driver_file_change(app, monkeypatch)
+    drive = _drive(app)
+    before = drive.ram.get((3, 3))
+    keypad.target.set("ram")
+    keypad.display.set("1234")
+    keypad._ok()
+    gate.set()
+    _until(app, lambda: app.motor.forced_file == _OTHER_FILE and not app.worker.busy())
+    _pump(app, 0.3)
+    assert drive.ram.get((3, 3)) == before
+
+
+def test_a_driver_file_change_closes_an_open_keypad(app, monkeypatch):
+    keypad, gate = _keypad_behind_a_queued_driver_file_change(app, monkeypatch)
+    gate.set()
+    _until(app, lambda: app.motor.forced_file == _OTHER_FILE and not app.worker.busy())
+    _pump(app, 0.3)
+    assert not keypad.winfo_exists()
+
+
+def test_a_keypad_write_is_refused_when_the_same_named_file_comes_back_changed(app, monkeypatch):
+    """An external file can be replaced on disk: model, firmware and version alone do not say it is the same."""
+    from dataclasses import replace
+
+    from dexmart import motor as motor_mod
+
+    real = motor_mod.load_driver_file
+
+    def renamed(*key):
+        f = real(*key)
+        return replace(f, params={**f.params, "03-03": replace(f.params["03-03"], name="renamed")})
+
+    monkeypatch.setattr(motor_mod, "load_driver_file", renamed)
+    same = ("OMS2", "MD1", 100)
+    keypad, gate = _keypad_behind_a_queued_driver_file_change(app, monkeypatch, same)
+    drive = _drive(app)
+    before = drive.ram.get((3, 3))
+    keypad.target.set("ram")
+    keypad.display.set("1234")
+    keypad._ok()
+    gate.set()
+    _until(app, lambda: app.motor.forced_file == same and not app.worker.busy())
+    _pump(app, 0.3)
+    assert app.motor.catalog["03-03"].name == "renamed"
+    assert drive.ram.get((3, 3)) == before
+
+
+def test_a_keypad_does_not_show_one_file_and_write_under_another(app, monkeypatch):
+    """The file change finishes on the worker while the keypad reads the parameter it shows."""
+    from dexmart_hmi.pages import CalcDialog
+
+    _connect(app)
+    m, drive = app.motor, _drive(app)
+    _until(app, lambda: m.catalog is not None)
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda *a, **k: None)
+    monkeypatch.setattr("tkinter.messagebox.showwarning", lambda *a, **k: None)
+    old = dict(m.catalog)
+
+    class Racing(dict):
+        def __getitem__(self, pid):
+            entry = old[pid]
+            m.use_driver_file(_OTHER_FILE)  # lands between reading the entry and anything after it
+            return entry
+
+    monkeypatch.setattr(m, "_catalog", Racing(old))
+    keypad = CalcDialog(app, "03-03", {"eep": 0, "ram": 0})
+    assert keypad.title() == "03-03: " + old["03-03"].name
+    before = drive.ram.get((3, 3))
+    keypad.target.set("ram")
+    keypad.display.set("1234")
+    keypad._ok()
+    _until(app, lambda: not app.worker.busy())
+    _pump(app, 0.3)
+    assert drive.ram.get((3, 3)) == before
+    if keypad.winfo_exists():
+        keypad.destroy()
+
+
+def test_a_keypad_refusal_while_mit_streams_goes_to_the_status_bar(multi, monkeypatch):
+    from dexmart_hmi.pages import CalcDialog
+
+    boxes = []
+    for kind in ("showwarning", "showinfo", "showerror"):
+        monkeypatch.setattr(f"tkinter.messagebox.{kind}", lambda *a, kind=kind, **k: boxes.append(kind))
+    multi.select_axis(6)
+    node6 = multi.motor
+    keypad = CalcDialog(multi, "03-03", {"eep": 0, "ram": 0})
+    multi.select_axis(7)
+    _pump(multi, 0.3)
+    monkeypatch.setattr(multi, "mit_active", lambda: True)
+    notes = []
+    monkeypatch.setattr(multi, "note", lambda text, *a: notes.append(text))
+    before = _drive_of(multi, 6).ram.get((3, 3))
+    keypad.target.set("ram")
+    keypad.display.set("1234")
+    keypad._ok()
+    _pump(multi, 0.5)
+    assert not boxes and any("Node 6" in n and "03-03" in n for n in notes)
+    assert _drive_of(multi, 6).ram.get((3, 3)) == before and node6 is not multi.motor
+
+
+def test_diagnosis_refusals_while_mit_streams_go_to_the_status_bar(app, monkeypatch):
+    boxes = []
+    for kind in ("showwarning", "showinfo", "showerror"):
+        monkeypatch.setattr(f"tkinter.messagebox.{kind}", lambda *a, kind=kind, **k: boxes.append(kind))
+    _connect(app)
+    diag = _diag_refresh(app, lambda rows: "Diag10" in rows)
+    monkeypatch.setattr(app, "mit_active", lambda: True)
+    notes = []
+    monkeypatch.setattr(app, "note", lambda text, *a: notes.append(text))
+    for key, words in (("Diag10", "03-xx"), ("Diag03", "量測值")):
+        diag.tree.selection_set(key)
+        diag._edit(None)
+        assert not boxes and words in notes[-1]
+
+
+def test_diagnosis_parameter_rows_open_no_keypad_while_mit_streams(app, monkeypatch):
+    from dexmart_hmi.pages import CalcDialog
+
+    boxes = []
+    for kind in ("showwarning", "showinfo", "showerror"):
+        monkeypatch.setattr(f"tkinter.messagebox.{kind}", lambda *a, kind=kind, **k: boxes.append(kind))
+    _connect(app)
+    drive = _drive(app)
+    drive.ram[(1, 11)], drive.ram[(1, 12)], drive.od[(0x3046, 3)] = 0, 1, 2
+    diag = _diag_refresh(app, lambda rows: rows["Diag10"].resolved == "參數 03-03")
+    monkeypatch.setattr(app, "mit_active", lambda: True)
+    monkeypatch.setattr(app, "locked", lambda entry: True)  # an engineer-level parameter: no level box either
+    notes = []
+    monkeypatch.setattr(app, "note", lambda text, *a: notes.append(text))
+    diag.tree.selection_set("Diag10")
+    diag._edit(None)
+    _pump(app, 0.2)
+    assert not boxes and not [w for w in app.winfo_children() if isinstance(w, CalcDialog)]
+    assert "MIT" in notes[-1]
 
 
 def test_copy_params_reports_a_failed_backup_and_writes_nothing(multi, monkeypatch, tmp_path):

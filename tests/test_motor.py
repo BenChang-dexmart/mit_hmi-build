@@ -914,6 +914,113 @@ def test_a_driver_file_chosen_by_hand_gives_its_parameters_and_refuses_control(b
     motor.prepare()
 
 
+def test_a_write_for_a_driver_file_no_longer_in_use_is_refused(bench):
+    motor, drive, *_ = bench
+    shown = motor.driver
+    motor.reload_driver_texts()  # a language change loads the file again: another object
+    before = drive.ram[(3, 3)]
+    with pytest.raises(SafetyError, match="driver file"):
+        motor.write_raw("03-03", 1234, "ram", driver=shown)
+    assert drive.ram[(3, 3)] == before
+    motor.write_raw("03-03", 1234, "ram", driver=motor.driver)
+    assert drive.ram[(3, 3)] == 1234
+
+
+def test_a_language_reload_waits_for_a_write_in_progress(bench):
+    import threading
+
+    motor, *_ = bench
+    shown = motor.driver
+    with motor._op_lock:  # a write between its driver check and its SDO download
+        reload = threading.Thread(target=motor.reload_driver_texts)
+        reload.start()
+        reload.join(0.3)
+        assert motor.driver is shown
+    reload.join(5)
+    assert motor.driver is not shown
+
+
+def test_a_write_is_checked_against_the_file_in_use_when_it_takes_the_lock(bench):
+    motor, drive, *_ = bench
+    motor.use_driver_file(("OMS2", "MD1", 101))  # 02-14 is 0..3 here, 0..1 in V0100
+    before = drive.ram[(2, 14)]
+    errors = []
+
+    def write():
+        try:
+            motor.write_raw("02-14", 3, "ram")
+        except ConfigError as exc:
+            errors.append(exc)
+
+    with motor._op_lock:  # the write waits here; the narrower file lands meanwhile
+        writer = threading.Thread(target=write)
+        writer.start()
+        writer.join(0.3)
+        motor.use_driver_file(("OMS2", "MD1", 100))
+    writer.join(5)
+    assert drive.ram[(2, 14)] == before and motor.catalog["02-14"].raw_max == 1
+    assert errors and "outside 0..1" in str(errors[0])
+
+
+def test_a_write_for_a_changed_file_says_the_file_changed(bench):
+    from dexmart.transport.mock import MockDrive
+
+    motor, _, transport, session = bench
+    motor.use_driver_file(("OMS2", "MD1", 101))
+    shown = motor.driver
+    motor.use_driver_file(("OMS2", "MD1", 100))  # 3 is outside this file's 02-14 range
+    with pytest.raises(SafetyError, match="driver file changed"):
+        motor.write_raw("02-14", 3, "ram", driver=shown)
+    transport.drives[7] = MockDrive(7, firmware_version="ZZZ9MD1V100a 2026010100T00")
+    other = Motor(session, 7, get_model("PJI106"), load_params())
+    other.use_driver_file(("OMS2", "MD1", 101))
+    shown, before = other.driver, transport.drives[7].ram[(2, 14)]
+    other.use_driver_file(None)  # no file and no catalog any more
+    with pytest.raises(SafetyError, match="driver file changed"):
+        other.write_raw("02-14", 1, "ram", driver=shown)
+    assert transport.drives[7].ram[(2, 14)] == before
+
+
+def _change_file_while_reload_loads(motor, monkeypatch, key):
+    """Run use_driver_file(key) on another thread once reload_driver_texts() has started loading a file."""
+    import dexmart.motor as motor_mod
+
+    real = motor_mod.load_driver_file
+    changer = threading.Thread(target=motor.use_driver_file, args=(key,))
+
+    def load(*args):
+        result = real(*args)
+        if changer.ident is None:  # the reload's own load, not the changer's
+            changer.start()
+            changer.join(0.5)  # lands now unless the reload holds the lock that use_driver_file() takes
+        return result
+
+    monkeypatch.setattr(motor_mod, "load_driver_file", load)
+    motor.reload_driver_texts()
+    changer.join(5)
+    assert not changer.is_alive()
+
+
+def test_a_language_reload_never_undoes_a_driver_file_change(bench, monkeypatch):
+    motor, *_ = bench
+    motor.use_driver_file(("OMS2", "MD1", 101))
+    _change_file_while_reload_loads(motor, monkeypatch, ("OMS2", "MD1", 100))
+    assert motor.forced_file == ("OMS2", "MD1", 100)
+    assert motor.driver.version == 100, f"driver is V{motor.driver.version} while forced_file says V0100"
+
+
+def test_a_language_reload_never_brings_back_a_file_auto_left(bench, monkeypatch):
+    from dexmart.transport.mock import MockDrive
+
+    _, _, transport, session = bench
+    transport.drives[7] = MockDrive(7, firmware_version="ZZZ9MD1V100a 2026010100T00")
+    motor = Motor(session, 7, get_model("PJI106"), load_params())
+    motor.use_driver_file(("OMS2", "MD1", 101))
+    _change_file_while_reload_loads(motor, monkeypatch, None)
+    assert motor.forced_file is None
+    assert motor.driver is None and not motor.control_allowed
+
+
 def test_reset_commands_need_confirm_and_send_the_a_hmi_codes(bench):
     motor, drive, *_ = bench
     motor.prepare()

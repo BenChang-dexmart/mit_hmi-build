@@ -419,7 +419,7 @@ class Motor:
         """Write a raw register value within the DRIVERLIST range, then read it back. With `driver` (the file
         whose name and range the caller showed), refused unless that file is still the one in use, checked under
         the same lock as the write: a file change or language reload cannot land between check and write."""
-        return self._write(pid, self.param_info(pid).check_raw(raw), target, confirm=confirm, driver=driver)
+        return self._write(pid, raw, target, confirm=confirm, driver=driver)
 
     def _write(
         self,
@@ -436,7 +436,6 @@ class Motor:
         if target == "eep" and not confirm:
             raise SafetyError("EEPROM write needs confirm=True")
         index, sub = ParamId.parse(pid).address(target)
-        mask = self._catalog[pid].writable_mask
         # 09-17 selects the dynamic page: never between read_dynamic()'s select and read
         page_lock = self._dynamic_lock if pid == "09-17" else contextlib.nullcontext()
         with page_lock, self._op_lock:
@@ -444,13 +443,17 @@ class Motor:
                 raise SafetyError(
                     f"node {self.node}: the driver file changed after {pid} was shown; not written"
                 )
+            entry = self.param_info(
+                pid
+            )  # under the lock: the range of the file in use when the write goes out
+            raw = entry.check_raw(raw)
             joint_gain = raw and (index, sub) in _JOINT_GAIN_OBJECTS
             if joint_gain and self._cia402 is not None and self._cia402.enabled:
                 # Basic Joint Control gains act at once: Ks >= 300 oscillated on the PJI106 (bench 2026-11-12),
                 # and Kp pulls the shaft back to the 607Ah recorded at enable. Under _op_lock, as the check in
                 # enable_operation(): a write waiting for the lock cannot land between that check and enable.
                 raise SafetyError(f"{pid} (Basic Joint Control gain) is not written while CiA 402 is enabled")
-            return self._write_locked(pid, mask, index, sub, raw, target, invalidate)
+            return self._write_locked(pid, entry.writable_mask, index, sub, raw, target, invalidate)
 
     def _check_writable(self) -> None:
         """Gates shared by every gated SDO download: session not closing, no earlier unknown result, and a

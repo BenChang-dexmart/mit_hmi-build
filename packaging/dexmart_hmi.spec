@@ -35,7 +35,9 @@ a = Analysis(
     [os.path.join(SPECPATH, "hmi_entry.py")],
     pathex=[SRC],
     binaries=binaries,
-    datas=collect_data_files("dexmart") + collect_data_files("dexmart_hmi"),  # dexmart data/*; HMI assets/logo-*.png
+    # explicit lists: a bare collect_data_files would also ship untracked files such as notes in the package folders
+    datas=collect_data_files("dexmart", includes=["data/*.json", "data/driverlist/*"])
+    + collect_data_files("dexmart_hmi", includes=["assets/*.png"]),
     hiddenimports=hiddenimports,
     hookspath=[],
     hooksconfig={},

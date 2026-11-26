@@ -4,8 +4,9 @@ on:
   push:
     branches: [master]  # a PR branch push already runs as pull_request
 concurrency:
-  group: check-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}  # a newer push replaces the running PR check
+  # a newer push replaces the running PR check; each master commit gets its own group so none is skipped
+  group: check-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   test:
     runs-on: ubuntu-latest

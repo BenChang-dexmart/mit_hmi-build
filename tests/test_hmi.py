@@ -76,6 +76,44 @@ def test_mit_streamer_stops_on_refusal():
     assert not s.running and isinstance(s.error, ConfigError) and calls[0] == (1.0, 0.0, 5.0, 0.5, 0.0)
 
 
+def _gate_mit_start(monkeypatch):
+    """Hold every MitStreamer thread inside Thread.start() until proceed is set: the window in which the
+    streamer already has its thread object but the thread has not started (a stop from the Tk thread lands
+    there when the worker's Enable job is starting the stream)."""
+    entered, proceed = threading.Event(), threading.Event()
+
+    class Gated(threading.Thread):
+        def start(self):
+            entered.set()
+            proceed.wait(5)
+            super().start()
+
+    class Threading:
+        Thread = Gated
+
+        def __getattr__(self, name):
+            return getattr(threading, name)
+
+    monkeypatch.setattr(worker, "threading", Threading())
+    return entered, proceed
+
+
+def test_mit_streamer_stop_before_its_thread_starts_sends_nothing(monkeypatch):
+    calls = []
+    entered, proceed = _gate_mit_start(monkeypatch)
+    s = worker.MitStreamer(SimpleNamespace(send_mit=lambda *a: calls.append(a)), rate_hz=500)
+    starter = threading.Thread(target=s.start)
+    starter.start()
+    try:
+        assert entered.wait(5)
+        s.stop()
+    finally:
+        proceed.set()
+    starter.join(5)
+    time.sleep(0.05)
+    assert calls == [] and s.sent == 0 and not s.running
+
+
 @pytest.fixture
 def app(tmp_path, monkeypatch):
     tk = pytest.importorskip("tkinter")
@@ -1950,6 +1988,28 @@ def test_mit_esc_while_the_enable_confirm_is_open_starts_nothing(app, monkeypatc
     page.enable()
     _pump(app, 0.5)
     assert not drive.enabled and not page.active()
+
+
+def test_mit_disable_while_the_stream_is_starting_sends_fd_at_once(app, monkeypatch):
+    monkeypatch.setattr(app, "confirm", lambda *a, **k: True)
+    _connect(app)
+    page = app.mit.page
+    drive = _drive(app)
+    app.open_mit()
+    _until(app, lambda: page.ready_text.cget("text").startswith("就緒"))
+    entered, proceed = _gate_mit_start(monkeypatch)
+    try:
+        page.enable()
+        _until(app, entered.is_set)  # FC sent; the streamer is inside Thread.start()
+        streamer = page.streamer
+        page.disable()
+        assert not drive.enabled  # FD from the Tk thread, not later from the job
+    finally:
+        proceed.set()
+    _until(app, lambda: not page._enabling)
+    _pump(app, 0.3)
+    assert streamer is not None and streamer.sent == 0  # no MIT frame after the FD
+    assert not drive.enabled and not page.active() and not _hmi_mit_threads()
 
 
 def test_mit_window_shows_why_it_is_not_ready(app):
@@ -4768,6 +4828,42 @@ def test_mit_group_disable_during_enable_leaves_the_window_usable(multi, monkeyp
     _until(multi, lambda: not page._job)
     _pump(multi, 0.3)
     assert not page.active() and not any(d.enabled for d in drives.values()) and not _hmi_mit_threads()
+
+
+def test_mit_group_disable_while_a_stream_is_starting_sends_fd_at_once(multi, monkeypatch):
+    page, _asked = _group(multi, monkeypatch)
+    entered, proceed = _gate_mit_start(monkeypatch)
+    drives = multi.controller.transport.drives
+    try:
+        page.enable()
+        _until(multi, entered.is_set)  # node 6 got its FC; its streamer is inside Thread.start()
+        streamers = [s for _m, s in page.group.values()]
+        page.disable()
+        assert not any(d.enabled for d in drives.values())  # FD from the Tk thread, not later from the job
+    finally:
+        proceed.set()
+    _until(multi, lambda: not page._job)
+    _pump(multi, 0.3)
+    assert all(s.sent == 0 for s in streamers)  # no MIT frame after the FD
+    assert not page.active() and not any(d.enabled for d in drives.values()) and not _hmi_mit_threads()
+
+
+def test_mit_group_disable_sends_fd_even_when_a_stream_stop_fails(multi, monkeypatch):
+    page, _asked = _group(multi, monkeypatch)
+    drives = multi.controller.transport.drives
+    page.enable()
+    _until(multi, lambda: not page._enabling)
+    assert drives[6].enabled and drives[7].enabled
+    streamers = [s for _m, s in page.group.values()]
+
+    def broken():
+        raise RuntimeError("stop failed")
+
+    monkeypatch.setattr(streamers[0], "stop", broken)
+    page.disable()
+    assert not drives[6].enabled and not drives[7].enabled
+    assert not streamers[1].running  # the stop that failed does not skip the next axis's stop
+    streamers[0]._stop.set()  # end the thread the broken stop() left running
 
 
 def test_mit_group_confirm_names_the_model_note_and_decline_starts_nothing(multi, monkeypatch, tmp_path):

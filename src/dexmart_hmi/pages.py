@@ -24,6 +24,7 @@ from dexmart.cia402 import (
     decode_state,
     homing_status,
 )
+from dexmart.driverlist import FileSet
 from dexmart.errors import (
     ConfigError,
     SafetyError,
@@ -81,7 +82,7 @@ def _group_title(groups: dict[int, str], group: int) -> str:
     return groups.get(group) or f"P{group}"
 
 
-def offline_files() -> tuple[dict[str, object], str]:
+def offline_files() -> tuple[dict[str, FileSet], str]:
     """Parameter files for the offline view: {label: FileSet}, plus a problem text ("" when none).
     Reads the folders only; no interface is opened."""
     from dexmart.driverlist import scan_files
@@ -112,7 +113,7 @@ class CalcDialog(tk.Toplevel):
     the row's writable mask are disabled (Motor refuses to change them). The number starts at the chosen
     target's current value, so a bit can be flipped without retyping the rest."""
 
-    def __init__(self, app, pid: str, values: dict, on_written=None):
+    def __init__(self, app, pid: str, values: dict, on_written=None, target: str | None = None):
         super().__init__(app)
         m = app.motor
         # the file before the entry: a change between the two reads then refuses the write instead of passing it.
@@ -126,7 +127,8 @@ class CalcDialog(tk.Toplevel):
         self.configure(background=theme.BG)
         outer = ttk.Frame(self, padding=12)
         outer.pack()
-        self.target = tk.StringVar(value=app.calc_target)  # bench 2026-11-16: 5 of 7 RAM writes went to EEP
+        # bench 2026-11-16: 5 of 7 RAM writes went to EEP. `target`: the OD tab opens the table it shows
+        self.target = tk.StringVar(value=target or app.calc_target)
         left = ttk.LabelFrame(outer, text=T("寫入對象"), padding=8)
         left.grid(row=0, column=0, sticky="ns", padx=(0, 12))
         for r, (key, label, writable) in enumerate(
@@ -402,7 +404,7 @@ class ParamsPage(Page):
         self.offline_box.bind("<<ComboboxSelected>>", lambda _e: self._offline_picked())
         self.offline_note = ttk.Label(self.offline_bar, text="", style="Muted.TLabel")
         self.offline_note.pack(side="left", padx=(10, 0))
-        self._offline_files: dict[str, object] = {}
+        self._offline_files: dict[str, FileSet] = {}
         self.tree = theme.table(
             self,
             [
@@ -668,7 +670,9 @@ class ParamsPage(Page):
             return
         self.edit(sel[0])
 
-    def edit(self, pid: str):
+    def edit(self, pid: str, target: str | None = None, current: int | None = None, then=None):
+        """Open the keypad. The OD tab passes the table its row is in (`target`), the value it just read
+        there (`current`) and `then(pid, target, back)` to hear the write as this page does."""
         if self.app.mit_active():  # the keypad and the level box are modal: they would hide the stop button
             log.info("refused while MIT", what="keypad", pid=pid)
             self.app.warn(T("參數"), T("MIT 控制執行中，請先停止再修改參數。"))
@@ -676,8 +680,24 @@ class ParamsPage(Page):
         if self.app.locked(self.motor.catalog[pid]):  # the diagnosis page's parameter rows come here too
             self.app.require_level(pid)
             return
+        if current is not None:
+            self._written(pid, target, current)
+
+        def written(*result):
+            self._written(*result)
+            if then is not None:
+                then(*result)
+
         vals = {k: self.values.get(k, {}).get(pid) for k in ("eep", "default", "max", "min", "ram")}
-        CalcDialog(self.app, pid, vals, self._written)
+        CalcDialog(self.app, pid, vals, written, target)
+
+    def offline_file_set(self, model: str, version: int) -> FileSet | None:
+        """The scanned parameter file whose Model + FW and version are these, or None (the OD tab's offline
+        names: the folders are not scanned a second time)."""
+        for fs in self._offline_files.values():
+            if fs.model + fs.fw == model and fs.version == version:
+                return fs
+        return None
 
     def _written(self, pid, target, back):
         self.values.setdefault(target, {})[pid] = back

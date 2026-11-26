@@ -955,11 +955,8 @@ def _spy(calls, name, fn):
 def test_cia402_is_a_tool_window_not_a_tab(cia):
     app = cia.app
     _connect(app)
-    assert [app.notebook.tab(i, "text") for i in range(app.notebook.index("end"))] == [
-        "參數",
-        "監視資料",
-        "診斷",
-    ]
+    shown = [t for t in app.notebook.tabs() if app.notebook.tab(t, "state") != "hidden"]  # OD is off (檢視)
+    assert [app.notebook.tab(t, "text") for t in shown] == ["參數", "監視資料", "診斷"]
     assert _page(app).motor is app.motor and _page(app).center is None and not _page(app).active()
     assert not _page(app).shown()  # hidden: no SDO poll
     app.open_cia402()

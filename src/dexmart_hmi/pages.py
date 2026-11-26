@@ -109,13 +109,6 @@ def _desc_box(parent):
 
 
 # --------------------------------------------------------------------------- 小算盤 (A_HMI §3.2)
-def _file_key(m) -> tuple[str, str, int] | None:
-    """The DRIVERLIST file whose names and ranges a keypad shows. A language reload loads another object of
-    the same file: its numbers come from the same CH file, so it keeps the key."""
-    d = m.driver
-    return None if d is None else (d.model, d.fw, d.version)
-
-
 class CalcDialog(tk.Toplevel):
     """Keypad dialog. 數值 writes EEP, Ram writes RAM; 預設值／最大值／最小值 are shown, not writable.
     Rows without an enum get a bit row (bits 15..0) above the keypad, kept in step with the number; bits outside
@@ -125,9 +118,12 @@ class CalcDialog(tk.Toplevel):
     def __init__(self, app, pid: str, values: dict, on_written=None):
         super().__init__(app)
         m = app.motor
+        # the file before the entry: a change between the two reads then refuses the write instead of passing it.
+        # Identity, not model and version: an external file can be replaced on disk (a language reload, which
+        # loads the same file again, also refuses; the keypad is reopened)
+        self.motor, self.file = m, m.driver
         entry = m.catalog[pid]
         self.app, self.pid, self.entry, self.on_written = app, pid, entry, on_written
-        self.motor, self.file = m, _file_key(m)  # the write goes to this motor while this file is in use
         self.title(f"{pid}: {entry.name}")
         self.resizable(False, False)
         self.configure(background=theme.BG)
@@ -311,8 +307,9 @@ class CalcDialog(tk.Toplevel):
         target, pid, m, entry, file = self.target.get(), self.pid, self.motor, self.entry, self.file
         app, on_written = self.app, self.on_written
         changed = T("Node {n}：驅動器型號已變更，{pid} 未寫入，請重新開啟。", n=m.node, pid=pid)
-        if m is not app.motor or _file_key(m) != file:
-            messagebox.showwarning(self.title(), changed, parent=self)
+        if m is not app.motor or m.driver is not file:
+            moved = T("Node {n}：目前軸已切換，{pid} 未寫入，請重新開啟。", n=m.node, pid=pid)
+            app.warn(self.title(), changed if m is app.motor else moved, parent=self)
             self.destroy()
             return
         # a write clears the MIT ranges (the stream stops, the watchdog sends FD); 01-11 changes the mode
@@ -340,7 +337,7 @@ class CalcDialog(tk.Toplevel):
         self.destroy()
 
         def write():
-            if _file_key(m) != file:  # a driver-file change queued before this write ran first
+            if m.driver is not file:  # a driver-file change queued before this write ran first
                 raise SafetyError(changed)
             log.info("parameter write", node=m.node, pid=pid, target=target, value=raw)
             self.app.calc_target = target
@@ -1526,13 +1523,18 @@ class DiagnosisPage(Page):
         pid = self._param_id(r)
         if pid and self.motor is not None and self.motor is not self.app.motor:
             # the keypad writes the current axis: a window of another node must not open it
-            messagebox.showinfo(
-                r.name, T("要修改請先把目前軸切換到 Node {n}。", n=self.motor.node), parent=self
-            )
+            self._tell(r.name, T("要修改請先把目前軸切換到 Node {n}。", n=self.motor.node))
         elif pid and self.motor and self.motor.catalog and pid in self.motor.catalog:
             self.app.pages["params"].edit(pid)
         elif not pid:
-            messagebox.showinfo(r.name, self._why_not(r), parent=self)
+            self._tell(r.name, self._why_not(r))
+
+    def _tell(self, title: str, text: str) -> None:
+        """An info box, or the status bar while MIT streams (a modal box would hide the stop button)."""
+        if self.app.mit_active():
+            self.app.note(f"{title}：{text}")
+        else:
+            messagebox.showinfo(title, text, parent=self)
 
 
 # --------------------------------------------------------------------------- CiA 402 (§17 over SDO)

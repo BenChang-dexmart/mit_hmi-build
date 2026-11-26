@@ -22,6 +22,7 @@ KEYS = ("Speed", "Duty", "ACC", "DEC", "Torque")
 _NOT_AVAILABLE = "NA"
 _UNKNOWN = "?"  # A_HMI's own 'no such cell'
 _CONTROL_MODE_SPEED, _CONTROL_MODE_DUTY = 0, 1
+_INT_MIN, _INT_MAX = -(2**31), 2**31 - 1  # the C++ int that holds an Add sum
 _MAX_DEPTH = 300  # each nested table uses an argument; a longer row would reach Python's recursion limit
 
 
@@ -77,6 +78,8 @@ def _digit_row(
             raise _Unresolved(f"not an Add argument: {argument!r}")
         base = _raw(raws, argument[at + 4 : at + 6])
         row, number = base, _integer(argument[3:at]) + base
+        if not _INT_MIN <= number <= _INT_MAX:
+            raise _Unresolved("the offset overflows A_HMI's int")
     else:
         row = number = _number(argument, raws)
     if _index(row) >= len(table.cells):
@@ -149,6 +152,7 @@ def resolve_op_source(item: DiagItem, raws: Sequence[int | None], optables: OpTa
         or not optables.trusted
     ):
         return None
+    raws = [None if i in optables.unreadable else v for i, v in enumerate(raws)]  # A_HMI has no address there
     try:
         answer = _lookup(optables, _integer(item.source[5:7]) - 1, item.arguments, 0, raws)
     except _Unresolved:

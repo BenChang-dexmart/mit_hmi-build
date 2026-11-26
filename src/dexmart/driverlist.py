@@ -9,6 +9,7 @@ from dataclasses import dataclass, field, replace
 from importlib.resources import files
 from importlib.resources.abc import Traversable
 from pathlib import Path, PurePath
+from typing import NamedTuple
 
 from .errors import ConfigError
 
@@ -132,6 +133,8 @@ class OpTables:
     digital: dict[str, tuple[str, ...]] = field(default_factory=dict)
     tables: tuple[DiagTable, ...] = ()
     trusted: bool = True  # False when the Diag rows A_HMI counts are not our items in order: positions differ
+    # positions of Diag rows whose address A_HMI reads otherwise than we do (a quoted newline): no value there
+    unreadable: frozenset[int] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -296,14 +299,25 @@ def _until_empty(cells: list[str]) -> tuple[str, ...]:
     return tuple(itertools.takewhile(lambda cell: cell != "", cells))
 
 
-def _parse_diagnosis(lines: list[str]) -> tuple[list[tuple[str, str, tuple[str, ...]]], OpTables]:
-    """The rule columns of every Diag row (key, function, arguments), the Digital* lists and the tables of a
-    Diagnosis section, read as A_HMI's tmReadDiagnosisCode85 reads them: line by line with its CSV reader,
-    Digital* lines appended, a table ending at TableEnd or at its first row that is too short. A_HMI counts
-    every row whose first cell starts with 'Diag' as an item, so the first list has one entry per such row."""
-    rules: list[tuple[str, str, tuple[str, ...]]] = []
+class _DiagRule(NamedTuple):
+    """A Diag row as A_HMI's line reader sees it (tmReadDiagItemCode85)."""
+
+    key: str
+    address: str | None  # None when the row has too few fields: A_HMI then leaves the address unset
+    function: str
+    arguments: tuple[str, ...]
+
+
+def _parse_diagnosis(lines: list[str]) -> tuple[list[_DiagRule], OpTables]:
+    """The Diag rows, the Digital* lists and the tables of a Diagnosis section, read as A_HMI's
+    tmReadDiagnosisCode85 reads them: line by line with its CSV reader, Digital* lines appended, a table ending
+    at TableEnd or at its first row that is too short. A_HMI counts every row whose first cell starts with
+    'Diag' as an item, so the first list has one entry per such row. A table that runs to the end of the
+    section is not trusted: A_HMI reads on past DataEnd there."""
+    rules: list[_DiagRule] = []
     digital: dict[str, tuple[str, ...]] = {}
     tables: list[DiagTable] = []
+    trusted = True
     pos = 0
     while pos < len(lines):
         line = lines[pos]
@@ -315,32 +329,41 @@ def _parse_diagnosis(lines: list[str]) -> tuple[list[tuple[str, str, tuple[str, 
             digital[key] = (*digital.get(key, ()), *_until_empty(fields[1:]))
         elif head.startswith("Diag"):
             function = fields[7] if len(fields) > 7 else ""
-            rules.append((head, function, _until_empty(fields[8:]) if function else ()))
+            address = fields[4] if len(fields) > 6 else None
+            rules.append(_DiagRule(head, address, function, _until_empty(fields[8:]) if function else ()))
         elif head.startswith("Table"):
             if pos >= len(lines):
+                trusted = False
                 break
             columns = _until_empty(_ahmi_fields(lines[pos])[1:])
             pos += 1
             labels: list[str] = []
             cells: list[tuple[str, ...]] = []
+            closed = False
             while pos < len(lines):
                 cur = _ahmi_fields(lines[pos])
                 pos += 1
                 label = cur[0] if cur else ""
                 if label == "TableEnd":
+                    closed = True
                     break
                 labels.append(label)
                 if len(cur) < len(columns) + 1:
+                    closed = True
                     break
                 cells.append(tuple(cur[1 : 1 + len(columns)]))
+            trusted = trusted and closed
             name = fields[1] if len(fields) > 1 else ""
             tables.append(DiagTable(name, tuple(labels), columns, tuple(cells)))
-    return rules, OpTables("", digital, tuple(tables))
+    return rules, OpTables("", digital, tuple(tables), trusted)
 
 
 def parse_ddi2(text: str) -> dict:
     rows = list(csv.reader(io.StringIO(text)))
-    code = next((f[1] for f in map(_ahmi_fields, text.splitlines()[:8]) if len(f) > 1 and f[0] == "Code"), "")
+    # tmOpenDDI2File: the second line is the Code line, whatever its first cell says
+    second = re.split(r"\r\n|\n|\r", text)[1:2]
+    fields = _ahmi_fields(second[0]) if second else []
+    code = fields[1] if len(fields) > 1 else ""
     out = {
         "dynamic": {},
         "monitor_user": [],
@@ -368,18 +391,19 @@ def parse_ddi2(text: str) -> dict:
             key = {"Alarm": "alarm_history", "COM_Error": "com_error_history"}[sub]
             out[key] = [_item(r[1], r[2], r[3], "Unsigned", _hex(r[0])) for r in data]
         elif kind == "Diagnosis":
-            items = [
-                DiagItem(r[0], r[1], r[2], r[3], _hex(r[4]), r[5], r[6])
-                for r in data
-                if re.fullmatch(r"Diag\d+", r[0])
-            ]
+            kept = [r for r in data if re.fullmatch(r"Diag\d+", r[0])]
+            items = [DiagItem(r[0], r[1], r[2], r[3], _hex(r[4]), r[5], r[6]) for r in kept]
             rules, tables = _parse_diagnosis(_diagnosis_lines(text))
-            # the rule reads Diag rows by A_HMI's positions: they must be our items in the same order
-            trusted = [key for key, _, _ in rules] == [d.key for d in items]
+            # the rule reads Diag rows by A_HMI's positions: both readers must see the same rows in order
+            trusted = tables.trusted and [u.key for u in rules] == [r[0] for r in kept]
+            unreadable = frozenset(i for i, (u, r) in enumerate(zip(rules, kept)) if u.address != r[4])
             if trusted:
-                items = [replace(d, function=f, arguments=a) for d, (_, f, a) in zip(items, rules)]
+                items = [
+                    replace(d, function=u.function, arguments=u.arguments) if i not in unreadable else d
+                    for i, (d, u) in enumerate(zip(items, rules))
+                ]
             out["diagnosis"] = items
-            out["optables"] = replace(tables, code=code, trusted=trusted)
+            out["optables"] = replace(tables, code=code, trusted=trusted, unreadable=unreadable)
     return out
 
 

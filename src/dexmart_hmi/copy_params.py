@@ -182,7 +182,7 @@ class CopyDialog(tk.Toplevel):
                 row,
                 text=text + (f"   ⚠ {why}" if why else ""),
                 bg=theme.BG,
-                fg=theme.DANGER if why else "#1f2328",
+                fg=theme.DANGER if why else theme.TEXT,
                 anchor="w",
             ).pack(side="left", fill="x")
         ex = ttk.LabelFrame(outer, text=T("不複製"), padding=8)

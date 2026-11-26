@@ -114,9 +114,9 @@ class MonthCalendar(ttk.Frame):
                 inside = self.pick.contains(day)
                 has_log = day in self.logged
                 bg = theme.ACCENT if chosen else theme.SECTION_BG if inside else theme.BG
-                fg = "#ffffff" if chosen else theme.SECTION_FG if inside else theme.MUTED
+                fg = theme.ON_ACCENT if chosen else theme.SECTION_FG if inside else theme.MUTED
                 if has_log and not chosen:
-                    fg = theme.SECTION_FG if inside else "#1f2328"
+                    fg = theme.SECTION_FG if inside else theme.TEXT
                 b = tk.Button(
                     self,
                     text=str(num),

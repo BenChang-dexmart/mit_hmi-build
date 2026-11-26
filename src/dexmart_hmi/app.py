@@ -1190,7 +1190,7 @@ class App(tk.Tk):
         self.access_level = 0  # A_HMI 存取等級, 0 or 3: never saved, every start is level 0
         self.title("Dexmart HMI")
         self.geometry("1100x700")
-        self.minsize(820, 520)
+        self.minsize(820, 570)  # 520 before the header band (about 50 px) took room from the tool column
         self.controller: Controller | None = None
         self.motor = None
         self.online: set[int] = set()
@@ -1324,6 +1324,19 @@ class App(tk.Tk):
         self.fonts = theme.apply(self, lang())
         self.body = ttk.Frame(self)
         self.body.pack(fill="both", expand=True)
+        header = tk.Frame(self.body, bg=theme.HEADER_BG)  # height follows the font, so scaling never clips it
+        header.pack(side="top", fill="x")
+        brand = ("TkHeadingFont", 15, "bold")
+        tk.Label(header, text="DEXMART", bg=theme.HEADER_BG, fg=theme.ON_ACCENT, font=brand).pack(
+            side="left", padx=(14, 0), pady=6
+        )
+        tk.Label(header, text="HMI", bg=theme.HEADER_BG, fg=theme.BRAND_TEAL, font=brand).pack(
+            side="left", padx=(8, 0), pady=6
+        )
+        tk.Label(header, text=f"v{__version__}", bg=theme.HEADER_BG, fg=theme.HEADER_MUTED).pack(
+            side="right", padx=14
+        )
+        tk.Frame(self.body, bg=theme.BRAND_TEAL, height=3).pack(side="top", fill="x")
         status = ttk.Frame(self.body, style="Status.TFrame", padding=(8, 3))
         status.pack(side="bottom", fill="x")
         self.status_dot = tk.Label(status, text="●", bg=theme.PANEL, font=("TkDefaultFont", 11))
@@ -1361,18 +1374,18 @@ class App(tk.Tk):
         top = [
             self.btn_connect,
             self.btn_disconnect,
-            tool("MIT", self.open_mit, "#ffffff", theme.ACCENT, width=3),
-            tool("402", self.open_cia402, "#ffffff", theme.ACCENT, width=3),
-            tool("IO", self.open_netio, "#ffffff", theme.ACCENT),
+            tool("MIT", self.open_mit, theme.ON_ACCENT, theme.ACCENT, width=3),
+            tool("402", self.open_cia402, theme.ON_ACCENT, theme.ACCENT, width=3),
+            tool("IO", self.open_netio, theme.ON_ACCENT, theme.ACCENT),
             tool("▦", self.open_overview, theme.ACCENT),
             tool("⚙", self.edit_settings, theme.ACCENT),
         ]
         for b in top:
             b.pack(side="top", pady=(6, 0), padx=6, ipadx=4, ipady=4)
         bottom = [
-            tool("■", self.emergency_stop, "#ffffff", "#8c0000"),
-            tool("C", self.configure_drive, "#ffffff", theme.ACCENT),
-            tool("R", self.alarm_reset, "#ffffff", theme.DANGER),
+            tool("■", self.emergency_stop, theme.ON_ACCENT, theme.STOP_BG),
+            tool("C", self.configure_drive, theme.ON_ACCENT, theme.ACCENT),
+            tool("R", self.alarm_reset, theme.ON_ACCENT, theme.DANGER),
         ]
         for b in bottom:
             b.pack(side="bottom", pady=(0, 6), padx=6, ipadx=4, ipady=4)

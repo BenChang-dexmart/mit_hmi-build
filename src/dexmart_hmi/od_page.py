@@ -151,7 +151,7 @@ class OdPage(Page):
         self._rows: dict[str, Row] = {}
         self._data: dict[str, bytes | BaseException] = {}  # what each row's last read gave
         self._wanted: dict[str, eds.OdEntry] = {}  # rows the next read job takes, in the order asked
-        self._batch: frozenset[str] = frozenset()  # rows of the one job queued or running; empty when idle
+        self._reading = False  # the page's one read job is queued or running
         self._edit_row = ""  # a parameter row whose keypad opens once its value has been read again
         self.refresh()
 
@@ -349,7 +349,7 @@ class OdPage(Page):
         rows asked for while it runs wait for the next one, so clicks never pile jobs up in the worker."""
         for iid in iids:
             entry = self._rows[iid].entry if iid in self._rows else None
-            if entry is not None and entry.readable and iid not in self._batch:
+            if entry is not None and entry.readable:
                 self._wanted[iid] = entry
         self._start()
 
@@ -359,10 +359,10 @@ class OdPage(Page):
         rows still waiting are dropped. The job stops when the page has moved to another axis.
         Motor.read_object takes no operation lock, so MIT frames are not held up."""
         m = self.motor
-        if m is None or self._batch or not self._wanted:
+        if m is None or self._reading or not self._wanted:
             return
         batch, self._wanted = list(self._wanted.items()), {}
-        self._batch = frozenset(iid for iid, _entry in batch)
+        self._reading = True
         got: dict[str, bytes | BaseException] = {}
 
         def read():
@@ -378,7 +378,7 @@ class OdPage(Page):
                     raise
 
         def done(result):
-            self._batch = frozenset()
+            self._reading = False
             if self.motor is m:
                 for iid, entry in batch:
                     if iid in got and iid in self._rows:
@@ -387,9 +387,9 @@ class OdPage(Page):
                 if isinstance(result, BaseException):  # no answer, or an emergency stop emptied the queue
                     self._wanted.clear()
                     self._edit_row = ""
-                elif self._edit_row in got:
-                    self._open_keypad(m)
-            self._start()
+                elif self._edit_row in got and self._edit_row not in self._wanted:
+                    self._open_keypad(m)  # still waiting: this job read the row before the double-click
+            self._start()  # rows asked for meanwhile, also those of the axis the page has moved to
 
         self.app.worker.submit(read, done, done)
 

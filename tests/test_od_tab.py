@@ -566,6 +566,54 @@ def test_the_keypad_starts_from_the_value_the_drive_has_now(app, boxes):
     keypad.destroy()
 
 
+def test_a_double_click_during_a_long_read_still_reads_the_row_again(app, boxes, monkeypatch):
+    import threading
+
+    od = _show(app)
+    _connect(app)
+    drive = _drive(app)
+    drive.ram[(9, 17)] = 1
+    _settle(app)
+    past_the_row, clicked = threading.Event(), threading.Event()
+    read = app.motor.read_object
+
+    def slow(index, sub):
+        if (index, sub) == (0x3045, 0x12) and not past_the_row.is_set():
+            drive.ram[(9, 17)] = 2  # changed after this job read 3045h:11
+            past_the_row.set()
+            clicked.wait(5)
+        return read(index, sub)
+
+    monkeypatch.setattr(app.motor, "read_object", slow)
+    _expand(od, "3045")
+    _until(app, past_the_row.is_set)
+    _double_click(app, od, "3045:11")
+    clicked.set()
+    keypad = _keypad(app)
+    assert keypad.display.get() == "2" and app.pages["params"].values["ram"]["09-17"] == 2
+    keypad.destroy()
+
+
+def test_rows_asked_for_after_an_axis_switch_are_read_when_the_old_axis_job_ends(multi, boxes):
+    app = multi
+    od = _show(app)
+    _settle(app)
+    app.controller.transport.drives[6].nmt_state = 0x04  # node 6 stops answering
+    _expand(od, "3045")  # a job that waits for node 6's timeout
+    app.select_axis(7)
+    _until(app, lambda: app.motor.node == 7)
+    _expand(od, "3045")
+    _double_click(app, od, "3045:11")
+    _until(app, lambda: _keypads(app), 20)
+    [keypad] = _keypads(app)
+    assert keypad.motor.node == 7 and keypad.display.get() == "0"
+    assert od.tree.set("3045:01", "value") == "0 (0x0000)" and od.tree.set("3045:11", "value") == "0 (0x0000)"
+    keypad.destroy()
+    od.tree.selection_set("3045:02")  # a plain click afterwards opens nothing
+    _pump(app, 0.5)
+    assert not _keypads(app)
+
+
 def test_a_write_that_lands_after_an_axis_switch_is_not_shown_on_the_new_axis(multi, monkeypatch):
     app = multi
     od = _show(app)

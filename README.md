@@ -16,6 +16,7 @@ Dexmart 關節模組（PJI106／PJI78／PJI57）的設定與控制工具，分�
 | **自動辨識** | 從 1008h device name 判斷型號，再依韌體版號載入對應的 A_HMI 參數檔（`.mdi2`／`.ddi2`）。遇到新韌體，把檔案放進 `driverlist/` 就好，不用重新建置 |
 | **參數** | 全部參數都能讀寫（EEP／RAM）。寫入前依參數檔和驅動器自己的 Max／Min 檢查，寫完讀回確認；參數檔（PELB）可以比對、整批寫入、另存 |
 | **監視與診斷** | Monitor、Dynamic、Alarm／COM Error／Warning 歷史，即時圖表，數據紀錄器 |
+| **物件字典（OD）** | 依公司的 EDS 檔列出驅動器的全部 CANopen 物件並讀值（HMI 的 OD 分頁，CAN）；只有參數物件可以改，其他唯讀。EDS 檔隨發行資料夾的 `eds/` 提供 |
 | **MIT 控制** | 200 Hz 位置／速度／力矩控制；tau 上限是型號的峰值力矩；0.1 s 看門狗 |
 | **CANopen** | CiA 402（PP、PV、PT、CSP、CSV、CST、Homing）、Multi-Drive、PDO、NMT、EMCY、心跳 |
 | **多軸** | 同一條匯流排接多顆，用 `send_mit_many` 一次送出；HMI 有多軸總覽 |

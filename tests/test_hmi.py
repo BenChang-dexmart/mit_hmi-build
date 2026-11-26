@@ -2481,6 +2481,36 @@ def test_copy_refuses_a_row_that_is_engineer_level_in_the_targets_own_file(app, 
     dialog.destroy()
 
 
+@pytest.mark.parametrize("moment", ["after the comparison", "during the confirm"])
+def test_copy_writes_no_row_the_targets_new_parameter_file_locks(app, copy_bus, monkeypatch, moment):
+    """The window is not modal: the target's 驅動器型號 can change under a comparison (進階設定, with the
+    target as the current axis). 08-04 is reserved in OMS2MD1 V0100 and engineer-level in V0101."""
+    from dexmart_hmi import copy_params
+
+    drives = copy_bus.connect("6-7")
+    drives[6].eep[(8, 4)] = 5
+    dialog = _copy_dialog(app)
+    _press(dialog.targets, "7")
+    _compare(app, dialog)
+    assert _cells(dialog.table.right, "08-04") == ["0 → 5"]
+    target = app.controller.motors[7]
+    if moment == "after the comparison":
+        target.use_driver_file(("OMS2", "MD1", 101))
+    else:
+        monkeypatch.setattr(
+            copy_params.messagebox,
+            "askyesno",
+            lambda *a, **k: target.use_driver_file(("OMS2", "MD1", 101)) or True,
+        )
+    _copy(app, dialog)
+    assert not copy_bus.asked and drives[7].eep[(8, 4)] == 0 and not list(copy_bus.backups.glob("*.json"))
+    assert dialog.table.rows() == () and dialog.go_btn.instate(["disabled"])
+    assert dialog.status.cget("text") == "目標的參數檔或存取等級已變更，請重新比較。"
+    _compare(app, dialog)
+    assert _cells(dialog.table.right, "08-04") == ["✕ 0"]
+    dialog.destroy()
+
+
 def test_copy_to_reads_nothing_back_when_the_target_refuses_the_whole_write(multi, monkeypatch, tmp_path):
     from dexmart_hmi import copy_params, copy_plan
 

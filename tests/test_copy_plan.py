@@ -176,7 +176,8 @@ def test_a_row_locked_in_the_targets_own_file_is_refused_for_that_target():
         source, *targets = (controller.add_motor(n, "PJI106") for n in (6, 7, 8))
         copied = {"01-04", "02-01", "03-05", "08-04"}
         excluded = set(source.catalog) - copied
-        locked = {7: set(), 8: {"02-01", "03-05", "08-04"}}  # what node 8's own file locks at level 0
+        # V0101 locks 08-04 at level 0; 02-01 and 03-05 are made up: a row the drive refuses too, an equal row
+        locked = {7: set(), 8: {"02-01", "03-05", "08-04"}}
         c = read_comparison(source, targets, excluded, locked)
         t7, t8 = c.targets
         assert not t7.refused.keys() & {"08-04", "03-05"} and "存取等級 3" in t8.refused["08-04"]

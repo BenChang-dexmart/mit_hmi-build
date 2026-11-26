@@ -66,8 +66,8 @@ def _view(wanted: dict[str, int], target, locked: set[str]) -> TargetView:
         refused = {pid: T("在這顆目標的參數檔是工程級，需要存取等級 3") for pid in differing if pid in locked}
         refused |= {pid: brief(exc) for pid, exc in target.check_many(differing, "eep").items()}
     except Exception as exc:
-        return TargetView(target.node, error=brief(exc))
-    return TargetView(target.node, now, refused)
+        return TargetView(target.node, error=brief(exc), locked=frozenset(locked))
+    return TargetView(target.node, now, refused, locked=frozenset(locked))
 
 
 def read_comparison(
@@ -648,6 +648,16 @@ class CopyDialog(tk.Toplevel):
         self.status.configure(text=T("存取等級已變更，請重新比較。"))
         return True
 
+    def _target_locks_changed(self, c: Comparison) -> bool:
+        """A target's own file no longer locks the rows it did when it was compared (its 驅動器型號 was
+        changed, or the access level): Motor.write_many knows no access level, so the comparison goes."""
+        motors = self.app.controller.motors
+        if all(self.app.locked_ids(motors[t.node].catalog) == t.locked for t in c.targets):
+            return False
+        self._invalidate()
+        self.status.configure(text=T("目標的參數檔或存取等級已變更，請重新比較。"))
+        return True
+
     # ------------------------------------------------------------------ compare
     def compare(self):
         if self.busy or not self._bound():
@@ -805,7 +815,7 @@ class CopyDialog(tk.Toplevel):
             app.warn(title, T("MIT 控制執行中，請先停止再複製參數。"))
             return
         nodes = [t.node for t in c.targets]
-        if self._controlled(nodes) or self._level_changed():
+        if self._controlled(nodes) or self._level_changed() or self._target_locks_changed(c):
             return
         unticked = set(self.unticked)
         plans = copy_plan.plan(c, unticked)
@@ -822,7 +832,9 @@ class CopyDialog(tk.Toplevel):
         if not messagebox.askyesno(title, text, icon="warning", parent=self):
             return
         # the box ran the event loop: a stop, an Enable, a reconnect or a new comparison may have come in
-        if not self.winfo_exists() or self.comparison is not c or not self._bound() or self._level_changed():
+        if not self.winfo_exists() or self.comparison is not c or not self._bound():
+            return
+        if self._level_changed() or self._target_locks_changed(c):
             return
         if app.stop_gen != gen or app.mit_active() or self._controlled(nodes):
             self.status.configure(text=T("未寫入"))

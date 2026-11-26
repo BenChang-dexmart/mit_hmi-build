@@ -31,13 +31,15 @@ if importlib.util.find_spec("libusb"):
         if os.path.exists(dll):
             binaries.append((dll, "."))
 
+# exact lists: a glob such as "data/driverlist/*" would also ship untracked notes left in those folders
+DEXMART_DATA = ["data/models.json", "data/params.json", "data/driverlist/*.mdi2", "data/driverlist/*.ddi2"]
+HMI_DATA = ["assets/logo-28.png", "assets/logo-56.png"]
+
 a = Analysis(
     [os.path.join(SPECPATH, "hmi_entry.py")],
     pathex=[SRC],
     binaries=binaries,
-    # explicit lists: a bare collect_data_files would also ship untracked files such as notes in the package folders
-    datas=collect_data_files("dexmart", includes=["data/*.json", "data/driverlist/*"])
-    + collect_data_files("dexmart_hmi", includes=["assets/*.png"]),
+    datas=collect_data_files("dexmart", includes=DEXMART_DATA) + collect_data_files("dexmart_hmi", includes=HMI_DATA),
     hiddenimports=hiddenimports,
     hookspath=[],
     hooksconfig={},

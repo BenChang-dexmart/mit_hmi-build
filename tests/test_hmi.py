@@ -5359,6 +5359,7 @@ def test_escape_in_a_modal_dialog_runs_the_emergency_stop(multi, tmp_path, which
     """Passed on master before the 2026-11-26 fix: a Toplevel <Escape> binding without "break" (even one
     that destroys the dialog) still lets the app-wide bind_all emergency stop run (Tk 8.6.17)."""
     params = multi.pages["params"]
+    dialog = None
     multi.deiconify()
     try:
         multi.notebook.select(params)
@@ -5375,7 +5376,7 @@ def test_escape_in_a_modal_dialog_runs_the_emergency_stop(multi, tmp_path, which
         after = _fd_sent(multi)
     finally:
         multi.withdraw()
+        if dialog is not None and dialog.winfo_exists():
+            dialog.destroy()  # a dialog left with its grab would break the next tests
     assert multi.stop_gen == gen + 1
     assert {n: after.get(n, 0) - before.get(n, 0) for n in multi.controller.motors} == {6: 1, 7: 1, 8: 1}
-    if dialog.winfo_exists():
-        dialog.destroy()

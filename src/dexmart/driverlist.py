@@ -133,7 +133,8 @@ class OpTables:
     digital: dict[str, tuple[str, ...]] = field(default_factory=dict)
     tables: tuple[DiagTable, ...] = ()
     trusted: bool = True  # False when the Diag rows A_HMI counts are not our items in order: positions differ
-    # positions of Diag rows whose address A_HMI reads otherwise than we do (a quoted newline): no value there
+    # positions of Diag rows whose register A_HMI reads otherwise than we do (a quoted newline, an address not
+    # four hex digits first): the rule gets no value there
     unreadable: frozenset[int] = frozenset()
 
 
@@ -308,6 +309,17 @@ class _DiagRule(NamedTuple):
     arguments: tuple[str, ...]
 
 
+def _same_register(ahmi: str | None, ours: str) -> bool:
+    """True when A_HMI's address field names the register we read: A_HMI (tmHMIProcess.cpp) takes its first
+    four characters as two hex bytes, we parse the whole CSV field."""
+    if ahmi != ours or ahmi is None or not re.fullmatch(r"[0-9A-Fa-f]{4}", ahmi[:4]):
+        return False
+    try:
+        return int(ahmi[:4], 16) == _hex(ours)
+    except ValueError:
+        return False
+
+
 def _parse_diagnosis(lines: list[str]) -> tuple[list[_DiagRule], OpTables]:
     """The Diag rows, the Digital* lists and the tables of a Diagnosis section, read as A_HMI's
     tmReadDiagnosisCode85 reads them: line by line with its CSV reader, Digital* lines appended, a table ending
@@ -396,7 +408,9 @@ def parse_ddi2(text: str) -> dict:
             rules, tables = _parse_diagnosis(_diagnosis_lines(text))
             # the rule reads Diag rows by A_HMI's positions: both readers must see the same rows in order
             trusted = tables.trusted and [u.key for u in rules] == [r[0] for r in kept]
-            unreadable = frozenset(i for i, (u, r) in enumerate(zip(rules, kept)) if u.address != r[4])
+            unreadable = frozenset(
+                i for i, (u, r) in enumerate(zip(rules, kept)) if not _same_register(u.address, r[4])
+            )
             if trusted:
                 items = [
                     replace(d, function=u.function, arguments=u.arguments) if i not in unreadable else d

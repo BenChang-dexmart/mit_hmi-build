@@ -40,7 +40,7 @@ def _kind(text: str) -> str:
 
 
 def _integer(text: str) -> int:
-    if not re.fullmatch(r"[+-]?\d{1,40}", text):
+    if not re.fullmatch(r"[+-]?[0-9]{1,40}", text):  # ASCII only: A_HMI's UTF-16 text has no other digits
         raise _Unresolved(f"not a number: {text!r}")
     return int(text)
 

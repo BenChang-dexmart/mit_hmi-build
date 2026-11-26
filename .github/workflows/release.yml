@@ -128,6 +128,8 @@ jobs:
           $drivers = pnputil /enum-drivers | Out-String
           if ($drivers -notmatch 'dexmart_winusb[.]inf') { Write-Output $drivers; throw "WinUSB driver not in the driver store" }
           $dir = Join-Path $env:ProgramFiles "Dexmart HMI"
+          if (-not (Test-Path (Join-Path $dir 'driverlist\OMS2MD1\OMS2MD1_V0100_Note_CH.mdi2'))) { throw "driverlist series folders not installed" }
+          if (Get-ChildItem (Join-Path $dir 'driverlist') -File) { throw "files left at the top of driverlist" }
           $q = Start-Process (Join-Path $dir "DexmartHMI.exe") -ArgumentList '--backend','mock' -PassThru
           Start-Sleep -Seconds 10
           if ($q.HasExited) { throw "installed exe exited early: $($q.ExitCode)" }

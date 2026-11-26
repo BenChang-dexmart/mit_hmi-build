@@ -102,8 +102,8 @@ def copy_to(
     try:
         results = target.write_many(values, "eep", confirm=True, stop=stop)
     except Exception as exc:  # refused before the first frame (range, mask, gate), or the link broke
-        report.error = T("未寫入：{e}", e=brief(exc))
-        results = []
+        report.error, report.not_run = T("未寫入：{e}", e=brief(exc)), len(values)
+        return report
     for r in results:
         if r.status == "failed":
             report.failed_at, report.error = r.id, r.error
@@ -677,6 +677,8 @@ class CopyDialog(tk.Toplevel):
             if isinstance(result, BaseException):
                 self.status.configure(text=T("讀取來源失敗，未寫入：{e}", e=brief(result)))
                 return
+            if self._level_changed():  # while it read: the table would name rows the level now hides
+                return
             self.comparison = result
             self._fill_table(result)
 
@@ -814,7 +816,7 @@ class CopyDialog(tk.Toplevel):
         if not messagebox.askyesno(title, text, icon="warning", parent=self):
             return
         # the box ran the event loop: a stop, an Enable, a reconnect or a new comparison may have come in
-        if not self.winfo_exists() or self.comparison is not c or not self._bound():
+        if not self.winfo_exists() or self.comparison is not c or not self._bound() or self._level_changed():
             return
         if app.stop_gen != gen or app.mit_active() or self._controlled(nodes):
             self.status.configure(text=T("未寫入"))
@@ -841,10 +843,11 @@ class CopyDialog(tk.Toplevel):
             reports = []
             for view in c.targets:
                 node = view.node
+                refused = sum(pid not in unticked for pid in view.refused)
                 if view.error:
                     reports.append(Report(node, error=T("未比較，未寫入：{e}", e=view.error)))
                 elif node not in plans:
-                    reports.append(Report(node, idle=True))
+                    reports.append(Report(node, idle=True, refused=refused))
                 elif stopped():  # e-stop: no further target is written
                     reports.append(Report(node, stopped=True))
                 else:  # an e-stop during a target leaves its remaining rows not_run
@@ -855,7 +858,7 @@ class CopyDialog(tk.Toplevel):
                             stamp,
                             stop=stopped,
                             expected=copy_plan.expected(c, unticked, view),
-                            refused=sum(pid not in unticked for pid in view.refused),
+                            refused=refused,
                         )
                     )
             return reports

@@ -2403,7 +2403,8 @@ def test_copy_writes_nothing_when_the_source_changed_after_the_comparison(app, c
     dialog.destroy()
 
 
-def test_copy_writes_nothing_when_the_access_level_dropped_after_the_comparison(app, copy_bus):
+@pytest.mark.parametrize("moment", ["while comparing", "after the comparison", "during the confirm"])
+def test_copy_writes_no_engineer_row_once_the_access_level_dropped(app, copy_bus, monkeypatch, moment):
     from dexmart_hmi import copy_params
 
     drives = copy_bus.connect("6-7")
@@ -2420,15 +2421,37 @@ def test_copy_writes_nothing_when_the_access_level_dropped_after_the_comparison(
     assert drives[7].eep[row] != drives[6].eep[row]
     dialog = _copy_dialog(app)
     _press(dialog.targets, "7")
-    _compare(app, dialog)
-    assert pid in dialog.table.rows() and dialog.go_btn.instate(["!disabled"])
-    app.set_access_level(0)  # the engineer-level row may no longer be written
-    dialog.go_btn.invoke()
-    app.update()
-    assert not copy_bus.asked and not dialog.busy
+    if moment == "while comparing":
+        dialog.compare_btn.invoke()
+        app.set_access_level(0)  # before the read comes back: the table would name the row
+        _until(app, lambda: not dialog.busy, 60.0)
+    else:
+        _compare(app, dialog)
+        assert pid in dialog.table.rows() and dialog.go_btn.instate(["!disabled"])
+        if moment == "after the comparison":
+            app.set_access_level(0)
+        else:
+            monkeypatch.setattr(
+                copy_params.messagebox, "askyesno", lambda *a, **k: app.set_access_level(0) or True
+            )
+        _copy(app, dialog)
+        assert not copy_bus.asked
     assert drives[7].eep[row] != drives[6].eep[row] and not list(copy_bus.backups.glob("*.json"))
     assert dialog.table.rows() == () and pid in dialog.excluded and dialog.go_btn.instate(["disabled"])
     dialog.destroy()
+
+
+def test_copy_to_reads_nothing_back_when_the_target_refuses_the_whole_write(multi, monkeypatch, tmp_path):
+    from dexmart_hmi import copy_params, copy_plan
+
+    monkeypatch.setattr(copy_params, "backup_dir", lambda: tmp_path)
+    sent = len(multi.controller.transport.sent)
+    rep = copy_params.copy_to({"01-04": 3500, "02-01": 20000}, multi.controller.motors[7], "t")
+    assert rep.error.startswith("未寫入") and (rep.written, rep.not_run) == (0, 2)  # 02-01 allows 1..10000
+    assert rep.backup and not rep.read_back and copy_plan.outcome(rep) == rep.error
+    assert _drive_of(multi, 7).eep[(1, 4)] != 3500
+    reads = [f for f in multi.controller.transport.sent[sent:] if f.can_id == 0x607]
+    assert len(reads) < 2 * 288  # the backup, and no second read of the whole EEP
 
 
 def test_copy_write_waits_for_a_comparison_of_the_current_choices(app, copy_bus):

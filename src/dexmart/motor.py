@@ -1175,6 +1175,7 @@ class Motor:
         refused: dict[str, DexmartError] = {}
         with self._op_lock:
             self._check_writable()
+            self._require_driver()
             for pid, raw in sorted(values.items()):
                 try:
                     if pid == NODE_ID_PARAM:  # write_many's order: the file's range, then the id rule

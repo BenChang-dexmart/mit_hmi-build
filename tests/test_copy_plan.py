@@ -144,6 +144,9 @@ def test_outcome_is_one_line_per_target():
     assert not copy_plan.succeeded(cut) and not copy_plan.succeeded(failed) and copy_plan.succeeded(ok)
     idle = Report(7, idle=True)
     assert copy_plan.outcome(idle) == "沒有要寫入的列" and copy_plan.succeeded(idle)
+    only_refused = Report(7, idle=True, refused=1)
+    assert copy_plan.outcome(only_refused) == "沒有要寫入的列；目標拒絕 1 列"
+    assert "目標拒絕 1 列" in copy_plan.details(only_refused)
     assert not copy_plan.succeeded(Report(7, stopped=True))
 
 

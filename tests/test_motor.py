@@ -1126,6 +1126,13 @@ def test_check_many_raises_what_refuses_the_whole_batch(bench):
     unknown = Motor(session, 6, replace(get_model("PJI106"), verified_firmware=()), load_params())
     with pytest.raises(ConfigError, match="no DRIVERLIST file"):
         unknown.check_many({"01-04": 1}, "eep")
+    verified = Motor(
+        session, 6, replace(get_model("PJI106"), verified_firmware=("ZZZ9MD1V999",)), load_params()
+    )
+    assert verified.driver is None  # a verified firmware allows control; it brings no parameter file
+    for refuses in (verified.check_many, lambda v, t: verified.write_many(v, t, confirm=True)):
+        with pytest.raises(ConfigError, match="no DRIVERLIST file"):
+            refuses({"01-04": 1}, "eep")
 
 
 def test_a_row_the_parameter_file_lacks_is_refused_by_name(bench):

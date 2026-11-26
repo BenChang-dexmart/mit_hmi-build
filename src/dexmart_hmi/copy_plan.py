@@ -171,10 +171,10 @@ def outcome(rep: Report) -> str:
     """One line for the result table."""
     if rep.stopped:
         return T("已按緊急停止，未寫入")
-    if rep.idle:
-        return T("沒有要寫入的列")
     parts = []
-    if rep.failed_at:
+    if rep.idle:
+        parts.append(T("沒有要寫入的列"))
+    elif rep.failed_at:
         parts.append(T("停在 {pid}：{e}", pid=rep.failed_at, e=rep.error))
     elif rep.error:
         parts.append(rep.error)

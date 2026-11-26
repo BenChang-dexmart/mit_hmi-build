@@ -315,18 +315,21 @@ class Motor:
     def reload_driver_texts(self) -> None:
         """Load the DRIVERLIST file again after driverlist.set_language(). Only names and descriptions change:
         the numbers always come from the CH file. Does nothing before the file was first loaded."""
-        if self._driver is _UNSET or self._driver is None:
-            return
-        try:
-            if self.forced_file is not None:
-                driver = load_driver_file(*self.forced_file)
-            else:
-                driver = driver_file_for(self.identity.firmware_version)
-        except ConfigError:
-            return  # keep the file already in use
-        if driver is not None:
-            self._catalog = build_catalog(driver, self._params)
-            self._driver = driver
+        # read, load and replace under one lock, as use_driver_file(): a file change cannot land in between,
+        # and a write cannot land between its driver check and its download
+        with self._op_lock:
+            if self._driver is _UNSET or self._driver is None:
+                return
+            try:
+                if self.forced_file is not None:
+                    driver = load_driver_file(*self.forced_file)
+                else:
+                    driver = driver_file_for(self.identity.firmware_version)
+            except ConfigError:
+                return  # keep the file already in use
+            if driver is not None:
+                self._catalog = build_catalog(driver, self._params)
+                self._driver = driver
 
     def use_driver_file(self, key: tuple[str, str, int] | None) -> None:
         """Use the DRIVERLIST file (model, fw, version) instead of the one the firmware names, as the A_HMI
@@ -410,27 +413,47 @@ class Motor:
         """Write an engineering value within the DRIVERLIST range, then read it back. Returns the raw value."""
         return self._write(pid, self.param_info(pid).to_raw(value), target, confirm=confirm)
 
-    def write_raw(self, pid: str, raw: int, target: str, *, confirm: bool = False) -> int:
-        """Write a raw register value within the DRIVERLIST range, then read it back."""
-        return self._write(pid, self.param_info(pid).check_raw(raw), target, confirm=confirm)
+    def write_raw(
+        self, pid: str, raw: int, target: str, *, confirm: bool = False, driver: DriverFile | None = None
+    ) -> int:
+        """Write a raw register value within the DRIVERLIST range, then read it back. With `driver` (the file
+        whose name and range the caller showed), refused unless that file is still the one in use, checked under
+        the same lock as the write: a file change or language reload cannot land between check and write."""
+        return self._write(pid, raw, target, confirm=confirm, driver=driver)
 
-    def _write(self, pid: str, raw: int, target: str, *, confirm: bool, invalidate: bool = True) -> int:
+    def _write(
+        self,
+        pid: str,
+        raw: int,
+        target: str,
+        *,
+        confirm: bool,
+        invalidate: bool = True,
+        driver: DriverFile | None = None,
+    ) -> int:
         if target not in WRITE_TARGETS:
             raise ConfigError(f"writes go to 'ram' or 'eep', not {target!r}")
         if target == "eep" and not confirm:
             raise SafetyError("EEPROM write needs confirm=True")
         index, sub = ParamId.parse(pid).address(target)
-        mask = self._catalog[pid].writable_mask
         # 09-17 selects the dynamic page: never between read_dynamic()'s select and read
         page_lock = self._dynamic_lock if pid == "09-17" else contextlib.nullcontext()
         with page_lock, self._op_lock:
+            if driver is not None and self._driver is not driver:
+                raise SafetyError(
+                    f"node {self.node}: the driver file changed after {pid} was shown; not written"
+                )
+            entry = self.param_info(
+                pid
+            )  # under the lock: the range of the file in use when the write goes out
+            raw = entry.check_raw(raw)
             joint_gain = raw and (index, sub) in _JOINT_GAIN_OBJECTS
             if joint_gain and self._cia402 is not None and self._cia402.enabled:
                 # Basic Joint Control gains act at once: Ks >= 300 oscillated on the PJI106 (bench 2026-11-12),
                 # and Kp pulls the shaft back to the 607Ah recorded at enable. Under _op_lock, as the check in
                 # enable_operation(): a write waiting for the lock cannot land between that check and enable.
                 raise SafetyError(f"{pid} (Basic Joint Control gain) is not written while CiA 402 is enabled")
-            return self._write_locked(pid, mask, index, sub, raw, target, invalidate)
+            return self._write_locked(pid, entry.writable_mask, index, sub, raw, target, invalidate)
 
     def _check_writable(self) -> None:
         """Gates shared by every gated SDO download: session not closing, no earlier unknown result, and a
@@ -692,7 +715,8 @@ class Motor:
         return [self._sdo.read_u16(0x3047, sub) for sub in range(1, 33)]
 
     def read_diagnosis(self) -> list["_monitor.DiagReading"]:
-        return _monitor.read_diagnosis(self._sdo, self._require_data_file().diagnosis)
+        data = self._require_data_file()
+        return _monitor.read_diagnosis(self._sdo, data.diagnosis, data.optables)
 
     def read_dynamic(self, page: int) -> dict[str, "_monitor.Reading"]:
         """Select a dynamic page with RAM 09-17, then read 3000h. Does not clear prepare()."""

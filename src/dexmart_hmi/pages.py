@@ -8,6 +8,7 @@ import sys
 import threading
 import time
 import tkinter as tk
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
@@ -39,6 +40,7 @@ from .param_search import param_matches
 from .worker import JobCancelled, MitStreamer, brief, describe
 
 _PID = re.compile(r"\d\d-\d\d")
+_PID_TOKEN = re.compile(r"(?<![0-9A-Za-z-])\d\d-\d\d(?![0-9A-Za-z-])")
 
 
 def _stripe(tree):
@@ -113,6 +115,10 @@ class CalcDialog(tk.Toplevel):
     def __init__(self, app, pid: str, values: dict, on_written=None):
         super().__init__(app)
         m = app.motor
+        # the file before the entry: a change between the two reads then refuses the write instead of passing it.
+        # Identity, not model and version: an external file can be replaced on disk (a language reload, which
+        # loads the same file again, also refuses; the keypad is reopened)
+        self.motor, self.file = m, m.driver
         entry = m.catalog[pid]
         self.app, self.pid, self.entry, self.on_written = app, pid, entry, on_written
         self.title(f"{pid}: {entry.name}")
@@ -295,8 +301,14 @@ class CalcDialog(tk.Toplevel):
         except Exception as exc:
             messagebox.showerror(self.title(), str(exc), parent=self)
             return
-        target, pid, m, entry = self.target.get(), self.pid, self.app.motor, self.entry
+        target, pid, m, entry, file = self.target.get(), self.pid, self.motor, self.entry, self.file
         app, on_written = self.app, self.on_written
+        changed = T("Node {n}：驅動器型號已變更，{pid} 未寫入，請重新開啟。", n=m.node, pid=pid)
+        if m is not app.motor or m.driver is not file:
+            moved = T("Node {n}：目前軸已切換，{pid} 未寫入，請重新開啟。", n=m.node, pid=pid)
+            app.warn(self.title(), changed if m is app.motor else moved, parent=self)
+            self.destroy()
+            return
         # a write clears the MIT ranges (the stream stops, the watchdog sends FD); 01-11 changes the mode
         if app.refuse_while_controlled(self.title(), m, mit_only=pid != "01-11"):
             return
@@ -322,9 +334,13 @@ class CalcDialog(tk.Toplevel):
         self.destroy()
 
         def write():
+            if m.driver is not file:  # a driver-file change queued before this write ran first
+                raise SafetyError(changed)
             log.info("parameter write", node=m.node, pid=pid, target=target, value=raw)
             self.app.calc_target = target
-            m.write_raw(pid, raw, target, confirm=target == "eep")
+            m.write_raw(
+                pid, raw, target, confirm=target == "eep", driver=file
+            )  # checked again under the lock
             try:
                 return m.read_raw(pid, target)
             except Exception as exc:  # the write itself went through: say so, not "write failed"
@@ -1416,7 +1432,10 @@ class DiagnosisPage(Page):
 
         def done(rows):
             self._pending = False
-            if isinstance(rows, BaseException) or self.motor is not m:
+            if self.motor is not m:
+                return
+            if isinstance(rows, BaseException):
+                self._drop_resolved()
                 return
             new = False
             group = None
@@ -1428,7 +1447,7 @@ class DiagnosisPage(Page):
                             "", "end", iid=f"g:{group}", values=(group, "", "", ""), tags=("section",)
                         )
                 value = "NA" if r.value is None else self._value_text(r)
-                row = (r.name, r.source, value, r.description)
+                row = (r.name, r.shown_source, value, r.description)
                 if self.tree.exists(r.key):
                     self.tree.item(r.key, values=row)
                 else:
@@ -1437,11 +1456,43 @@ class DiagnosisPage(Page):
                 self.rows[r.key] = r
             if new:
                 _stripe(self.tree)
-                for key, r in self.rows.items():
-                    if _PID.search(r.source or ""):
-                        self.tree.item(key, tags=(*self.tree.item(key, "tags"), "link"))
+            self._mark_links()
+            self._show_desc()  # the selected row's hint follows its new Source
 
         self.app.worker.submit(m.read_diagnosis, done, done)
+
+    def _param_id(self, r) -> str | None:
+        """The parameter a row's shown Source names. A resolved OP Data row names one only when this drive's
+        catalog has it and its .mdi2 row is not reserved: A_HMI opens its modifier for any id, but an id we
+        cannot edit, or one the parameter file calls reserved, keeps the row's hint."""
+        match = _PID.search(r.shown_source or "")
+        if r.resolved is None:
+            return match[0] if match else None
+        whole = _PID_TOKEN.search(r.resolved)  # the whole id: '103-05' names none
+        if whole is None or whole[0] not in ((self.motor and self.motor.catalog) or {}):
+            return None
+        driver = self.motor.driver if self.motor else None
+        row = driver.params.get(whole[0]) if driver else None
+        return None if row is None or row.reserved else whole[0]
+
+    def _drop_resolved(self) -> None:
+        """A failed read: the drive's mode or digital number may have changed, so a resolved Source no longer
+        holds. Those rows show the file's Source and its hint until a read succeeds."""
+        for key, r in self.rows.items():
+            if r.resolved is not None:
+                self.rows[key] = replace(r, resolved=None)
+                self.tree.set(key, "source", r.source)
+        self._mark_links()
+        self._show_desc()
+
+    def _mark_links(self) -> None:
+        """Blue link style for the rows that name a parameter, by what each shows now (a resolved row changes)."""
+        for key, r in self.rows.items():
+            tags = [t for t in self.tree.item(key, "tags") if t != "link"]
+            if self._param_id(r) is not None:
+                tags.append("link")
+            if tags != list(self.tree.item(key, "tags")):
+                self.tree.item(key, tags=tags)
 
     @staticmethod
     def _value_text(r):
@@ -1455,14 +1506,14 @@ class DiagnosisPage(Page):
         sel = self.tree.selection()
         r = self.rows.get(sel[0]) if sel else None
         if r is not None:
-            hint = "　" + (T("（雙擊可修改此參數）") if _PID.search(r.source or "") else self._why_not(r))
+            hint = "　" + (T("（雙擊可修改此參數）") if self._param_id(r) else self._why_not(r))
             self.desc.configure(text=f"{r.name}\n{r.description}{hint}")
 
     @staticmethod
     def _why_not(r) -> str:
-        """Why a row without a parameter number cannot be edited here. Table03 rows come from a 03-xx/04-xx
-        segment picked by the drive; the rule (ReadOpTable, Diag07..09) is not parsed, so no row is guessed."""
-        if (r.source or "").startswith("Table03"):
+        """Why a row without a parameter number cannot be edited here. A Table03 row that gave no parameter
+        (the drive's values name none, or the file's rule has no answer) points to the 03/04 groups."""
+        if (r.source or "").startswith("Table03") and (r.resolved is None or _PID.search(r.resolved)):
             return T("此列由 03／04 組參數決定，請到參數分頁修改 03-xx／04-xx。")
         return T("此項為量測值，無法修改。")
 
@@ -1471,16 +1522,23 @@ class DiagnosisPage(Page):
         r = self.rows.get(sel[0]) if sel else None
         if r is None:
             return
-        match = _PID.search(r.source or "")
-        if match and self.motor is not None and self.motor is not self.app.motor:
+        pid = self._param_id(r)
+        if pid and self.app.mit_active():  # a keypad or level box is modal: it would hide the stop button
+            self._tell(r.name, T("MIT 控制執行中，請先停止再修改參數。"))
+        elif pid and self.motor is not None and self.motor is not self.app.motor:
             # the keypad writes the current axis: a window of another node must not open it
-            messagebox.showinfo(
-                r.name, T("要修改請先把目前軸切換到 Node {n}。", n=self.motor.node), parent=self
-            )
-        elif match and self.motor and self.motor.catalog and match[0] in self.motor.catalog:
-            self.app.pages["params"].edit(match[0])
-        elif not match:
-            messagebox.showinfo(r.name, self._why_not(r), parent=self)
+            self._tell(r.name, T("要修改請先把目前軸切換到 Node {n}。", n=self.motor.node))
+        elif pid and self.motor and self.motor.catalog and pid in self.motor.catalog:
+            self.app.pages["params"].edit(pid)
+        elif not pid:
+            self._tell(r.name, self._why_not(r))
+
+    def _tell(self, title: str, text: str) -> None:
+        """An info box, or the status bar while MIT streams (a modal box would hide the stop button)."""
+        if self.app.mit_active():
+            self.app.note(f"{title}：{text}")
+        else:
+            messagebox.showinfo(title, text, parent=self)
 
 
 # --------------------------------------------------------------------------- CiA 402 (§17 over SDO)

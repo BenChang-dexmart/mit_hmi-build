@@ -17,6 +17,11 @@ Data01 follows the effective 01-11: 0 -> 0 (Stop), 2 -> 7 (Moving), anything els
 when the mode changes (bench: mode 0 and 2 after Configure; mode 5 showed 6, other modes UNKNOWN). The
 Multi-Drive TPDO echo carries the state from before the command is processed (bench round 3).
 
+Diagnosis page: Diag07 and Diag08 (3D0Ah, 3D0Bh) read RAM 01-11 and 01-12, so a test sets the control mode and the
+speed setting method there. Diag09 (4602h, the digital number "M1 x 2 + M0") is Data03: the mock keeps 0 until a
+test writes `od[(0x3046, 3)]`; how a real drive forms it from its inputs is UNKNOWN. The OP Data rows (4603h,
+4608h, 460Ah..460Ch) stay 0: whether they hold the value of the parameter the rule names is UNKNOWN.
+
 CAN timeout (05-23 > 0 and applied, MIT enabled): `tick()` latches it once 05-23 ms pass without a frame
 addressed to this node (MIT, SDO, NMT, RPDO): EMCY 8100h with M1 alarm 21, Data01 5 (Fault), Data02 21, MIT
 error 0xD. Alarm Reset (300Ah or ALM-RST) does not clear it; NMT reset node and power_cycle() do.

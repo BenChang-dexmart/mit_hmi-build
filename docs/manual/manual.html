@@ -77,10 +77,10 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
   <ol><li><a href="#s4-1">4.1 介面<span class="dots"></span><span class="pn">16</span></a></li><li><a href="#s4-2">4.2 監視項目<span class="dots"></span><span class="pn">16</span></a></li><li><a href="#s4-3">4.3 圖表<span class="dots"></span><span class="pn">16</span></a></li><li><a href="#s4-4">4.4 數據紀錄器<span class="dots"></span><span class="pn">17</span></a></li><li><a href="#s4-5">4.5 另開視窗<span class="dots"></span><span class="pn">17</span></a></li></ol></li>
 <li><a href="#s5">5. 診斷<span class="dots"></span><span class="pn">18</span></a></li>
 <li><a href="#s6">6. 控制功能<span class="dots"></span><span class="pn">19</span></a>
-  <ol><li><a href="#s6-0">6.0 安全須知<span class="dots"></span><span class="pn">19</span></a></li><li><a href="#s6-1">6.1 MIT 控制<span class="dots"></span><span class="pn">19</span></a></li><li><a href="#s6-2">6.2 CiA 402 控制<span class="dots"></span><span class="pn">20</span></a></li><li><a href="#s6-3">6.3 Net IO<span class="dots"></span><span class="pn">25</span></a></li><li><a href="#s6-4">6.4 多軸總覽<span class="dots"></span><span class="pn">26</span></a></li><li><a href="#s6-5">6.5 Multi-Drive 與 Multi-Drive Lite<span class="dots"></span><span class="pn">27</span></a></li><li><a href="#s6-6">6.6 Mini-Master<span class="dots"></span><span class="pn">28</span></a></li><li><a href="#s6-7">6.7 MIT 多軸控制<span class="dots"></span><span class="pn">29</span></a></li></ol></li>
-<li><a href="#s7">7. 其他功能<span class="dots"></span><span class="pn">31</span></a>
-  <ol><li><a href="#s7-1">7.1 驅動器資料<span class="dots"></span><span class="pn">31</span></a></li><li><a href="#s7-2">7.2 進階設定<span class="dots"></span><span class="pn">31</span></a></li><li><a href="#s7-3">7.3 語言<span class="dots"></span><span class="pn">32</span></a></li><li><a href="#s7-4">7.4 日誌與回報問題<span class="dots"></span><span class="pn">33</span></a></li></ol></li>
-<li><a href="#s8">8. 已知限制與尚未測試的項目<span class="dots"></span><span class="pn">34</span></a></li>
+  <ol><li><a href="#s6-0">6.0 安全須知<span class="dots"></span><span class="pn">19</span></a></li><li><a href="#s6-1">6.1 MIT 控制<span class="dots"></span><span class="pn">19</span></a></li><li><a href="#s6-2">6.2 CiA 402 控制<span class="dots"></span><span class="pn">20</span></a></li><li><a href="#s6-3">6.3 Net IO<span class="dots"></span><span class="pn">25</span></a></li><li><a href="#s6-4">6.4 多軸總覽<span class="dots"></span><span class="pn">27</span></a></li><li><a href="#s6-5">6.5 Multi-Drive 與 Multi-Drive Lite<span class="dots"></span><span class="pn">27</span></a></li><li><a href="#s6-6">6.6 Mini-Master<span class="dots"></span><span class="pn">28</span></a></li><li><a href="#s6-7">6.7 MIT 多軸控制<span class="dots"></span><span class="pn">30</span></a></li></ol></li>
+<li><a href="#s7">7. 其他功能<span class="dots"></span><span class="pn">32</span></a>
+  <ol><li><a href="#s7-1">7.1 驅動器資料<span class="dots"></span><span class="pn">32</span></a></li><li><a href="#s7-2">7.2 進階設定<span class="dots"></span><span class="pn">32</span></a></li><li><a href="#s7-3">7.3 語言<span class="dots"></span><span class="pn">34</span></a></li><li><a href="#s7-4">7.4 日誌與回報問題<span class="dots"></span><span class="pn">34</span></a></li></ol></li>
+<li><a href="#s8">8. 已知限制與尚未測試的項目<span class="dots"></span><span class="pn">35</span></a></li>
 </ol>
 </nav>
 
@@ -312,7 +312,9 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <ul>
 <li>青綠色的「參數 xx-xx」列：雙擊直接開小算盤修改該參數。</li>
 <li>量測值列：雙擊時提示「此項為量測值，無法修改」。</li>
-<li>Table03 的列（目標速度、Duty 輸出、加減速時間、轉矩限制）：提示到參數分頁修改 03-xx／04-xx。</li>
+<li>OP Data 的目標速度、Duty 輸出、加減速時間、轉矩限制（參數檔的來源是 Table03，跟 A_HMI 一樣）：來源欄依驅動器目前的控制模式、轉速（Duty）設定方法與 Digital Num. 顯示參數檔指出的參數（跟 A_HMI 顯示的相同），例如「參數 03-05」，用藍色標示，雙擊開小算盤修改。這幾個數字變了，來源欄與雙擊開啟的參數也跟著變，雙擊開的永遠是畫面上目前顯示的那一個。MIT 控制執行中雙擊不開小算盤，狀態列會提示先停止 MIT。</li>
+<li>來源欄顯示「Analog X」「XH」「Cia402」「MIT_Mode」等名稱時，目前這個值不是由參數決定；顯示「NA」是 A_HMI 的規則對來源欄查表的結果，只表示參數檔沒有為目前的設定指出來源，不代表數值欄沒有值。這些列雙擊提示量測值。</li>
+<li>來源欄仍是「Table03」：參數檔對目前的模式或設定沒有定義（例如 OMS2MD1 V0100 的表沒有 MIT 模式）；讀取失敗時也回到「Table03」，直到下一次讀到為止。來源欄顯示參數但不是藍色：所指的參數不在這顆驅動器的參數表裡，或參數檔把它標為「保留」（例如 OMS2MD1 V0100 的 03-17～03-20）。這些情況雙擊都提示到參數分頁修改 03-xx／04-xx。其他系列的檔案（來源為 Table01、Table02、Table06 等）在這些情況下顯示檔案原本的來源或參數檔指出的參數（不是藍色），雙擊提示為量測值；這些系列的參數是否同樣由 03／04 組決定，尚未確認。C05IDA1 V0300 與 F02MDB V0203、V0300、V0400 的參數檔寫法與 A_HMI 的讀法對不上，這幾個檔案一律如此。</li>
 </ul>
 <figure><img src="img/diag.png" style="width:85%"><figcaption>圖 5-1　診斷分頁</figcaption></figure>
 
@@ -547,6 +549,7 @@ DELAY 500</pre>
 <li>選其他型號：強制用該型號的參數說明檔顯示目前軸的參數、監視與診斷資料。選擇時會提醒「強制使用不同的說明顯示檔有風險，請謹慎使用」，並先套用該型號的第一個版本，再從右邊選版本。</li>
 <li>強制使用時右下角標示「指定參數檔」。程式把所選的檔案當成這台驅動器的參數說明檔：參數的名稱、範圍與位址都來自該檔，控制功能（MIT、CiA 402、Multi-Drive、Net IO）也照常可用。<b>檔案選錯時，寫入的參數與顯示的資料都可能是錯的</b>，請確認後再使用。</li>
 <li>選擇只對目前軸有效，不會儲存；重新連線後回到 Auto。</li>
+<li>換了檔案之後，這一軸已開著的小算盤、另開的監視與診斷視窗都會關閉（名稱與範圍來自舊的檔案），請重新開啟。換檔完成前已按下確定、還在排隊的寫入不會送出，會提示「驅動器型號已變更」。</li>
 <li>未連線時，選擇的型號與版本會顯示在參數分頁的離線檢視（見 3.5）。</li>
 <li>MIT、CiA 402 或 Multi-Drive 控制中，或 Net IO 仍開著會讓馬達運轉的輸入時，不能更改。</li>
 </ul>
@@ -624,7 +627,7 @@ DELAY 500</pre>
 <tr><td>本版新增的保護</td><td>EEP 寫入確認、寫入參數檔前的備份與差異確認、MIT 目標範圍檢查、控制中禁止 Configure／寫參數、斷電時的錯誤訊息已在實機測過（PJI106，單軸）；MIT 控制中禁止切換軸、兩顆時切換軸後視窗標題與確認框跟著換，也在實機測過（PJI106 兩顆）。存取等級的切換與清除異常紀錄也在實機測過。停止沒有確認時的警告、Net IO 的關窗與切換軸提醒只在模擬下測過。</td></tr>
 <tr><td>CAN 介面狀態提示、背景執行的偵測</td><td>BUS-OFF 時狀態列顯示的指令、日誌的 <code>can_state</code>、「自動搜尋」（UART 的 RTU 115200 已在實機量過），都只在模擬下測過。</td></tr>
 <tr><td>參數小算盤 Bit 列</td><td>以 bit 定義的參數勾選後寫入、讀回，待實機確認。</td></tr>
-<tr><td>診斷 Table03 列</td><td>Table03 的列對應到哪一段 03-xx／04-xx 參數尚未確認，本版不能從診斷頁修改這些列。</td></tr>
+<tr><td>診斷 Table03 列</td><td>依 A_HMI 的規則解讀（來源欄顯示參數檔指出的參數），只在模擬下測過。這些列的數值是否等於所指參數的值，沒有在實機驗證。</td></tr>
 <tr><td>外部參數檔資料夾</td><td><code>driverlist/</code> 放新檔案的流程只在模擬下測過。</td></tr>
 </table>
 

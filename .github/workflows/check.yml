@@ -1,14 +1,20 @@
 name: check
 on:
-  push:
   pull_request:
+  push:
+    branches: [master]  # a PR branch push already runs as pull_request
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}  # a newer push replaces the running PR check
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.11", "3.13"]
+        # PRs test the release interpreter only; master also tests the oldest supported one
+        python: ${{ github.event_name == 'push' && fromJSON('["3.11", "3.13"]') || fromJSON('["3.13"]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

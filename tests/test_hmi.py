@@ -4504,8 +4504,7 @@ def test_a_reserved_row_is_written_from_the_keypad_and_the_file_window_at_access
     multi, monkeypatch
 ):
     """06-27 is reserved and unnamed in OMS2MD1 V0100 (the PJI106 holds 50, Max 99). Level 0 refuses it as an
-    engineer row. Level 3 writes it from the keypad and a double click on its row; 寫入驅動器 still leaves it
-    out, since that button has no per-row choice (user 2026-11-27)."""
+    engineer row."""
     from dexmart.snapshot import Snapshot
     from dexmart_hmi.pages import FileWindow
 

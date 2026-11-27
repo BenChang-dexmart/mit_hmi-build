@@ -40,12 +40,10 @@ def test_menus_follow_the_parameter_file_and_start_from_the_defaults(oms2):
 
 
 def test_at_access_level_3_engineer_rows_are_copied_and_reserved_rows_only_by_hand(oms2):
-    """Only the node id stays locked. A reserved row starts left out and 清除 keeps it out: only unticking
-    it by hand copies it (user 2026-11-27)."""
     menus = _menus(oms2, level=3)
     by_id = {c.id: c for group in menus.values() for c in group}
     assert {c.id for c in by_id.values() if c.kind == "locked"} == {"09-19"}
-    assert (by_id["06-27"].name, by_id["06-27"].excluded, by_id["06-27"].kind) == ("-", True, "manual")
+    assert (by_id["06-27"].name, by_id["06-27"].excluded, by_id["06-27"].kind) == ("-", True, "reserved")
     assert (by_id["01-23"].excluded, by_id["01-23"].kind) == (False, "free")
     assert (by_id["01-07"].excluded, by_id["01-07"].kind) == (True, "free")  # an offset row: can be unticked
     start = copy_plan.default_excluded(menus)

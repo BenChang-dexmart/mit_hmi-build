@@ -138,7 +138,7 @@ class OdPage(Page):
         font = tkfont.nametofont("TkDefaultFont")
         self.tree.column("#0", width=font.measure("3001h:0B") + 56, minwidth=60, stretch=False)
         self.tree.column("type", width=font.measure("VISIBLE_STRING") + 20)
-        self._name_width = 0  # the longest name
+        self._name_width = 0
         self._value_min = font.measure("4294967295 (0xFFFFFFFF)") + 20
         frame.pack(side="top", fill="both", expand=True)
         self.tree.bind("<<TreeviewOpen>>", self._opened)

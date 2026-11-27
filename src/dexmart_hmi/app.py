@@ -10,6 +10,7 @@ import time
 import tkinter as tk
 import zipfile
 from dataclasses import dataclass
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from tkinter import messagebox, ttk
 from typing import Any
@@ -18,7 +19,7 @@ from dexmart import Controller, __version__
 from dexmart.models import get_model
 
 from . import detect, log, search, theme
-from .daterange import MonthCalendar, RangePick, logged_days
+from .daterange import LOG_NAME, MonthCalendar, RangePick, logged_days
 from .i18n import LANGS, T, lang, set_lang
 from .worker import (
     CANCELLED,
@@ -455,7 +456,6 @@ class ConnectDialog(tk.Toplevel):
             self.vars["stopbits"].set("1")
 
     def _rs_radio_frame(self, parent) -> ttk.Frame:
-        """Two side-by-side radio buttons for RS-232 / RS-485, sharing self.rs485."""
         frame = ttk.Frame(parent)
         ttk.Radiobutton(
             frame, text="RS-232", variable=self.rs485, value=False, command=self._rs485_changed
@@ -758,7 +758,7 @@ class LogWindow(tk.Toplevel):
     def _open_export(self) -> None:
         """Guard: refuse while MIT streams (a modal dialog would hide the stop button)."""
         app: Any = self.master
-        if hasattr(app, "mit_active") and app.mit_active():
+        if app.mit_active():
             app.warn(T("匯出日誌…"), T("MIT 控制執行中，請先停止。"))
             return
         LogExportDialog(self, self.directory)
@@ -774,8 +774,6 @@ class LogExportDialog(tk.Toplevel):
     """匯出日誌…: export lines from the current session or from a day range clicked on a month calendar."""
 
     def __init__(self, master, directory: Path):
-        from datetime import date, timedelta
-
         super().__init__(master)
         self.directory = directory
         self.title(T("匯出日誌…"))
@@ -831,8 +829,6 @@ class LogExportDialog(tk.Toplevel):
         self.range_text.configure(text=self.pick.text())
 
     def _fill_preset(self, days: int) -> None:
-        from datetime import date, timedelta
-
         today = date.today()
         self.pick.set(today - timedelta(days=days - 1), today)
         self.calendar.show_month(today)
@@ -855,10 +851,8 @@ class LogExportDialog(tk.Toplevel):
         if not dest:
             return
 
-        import re
-
         dest_path = Path(dest).resolve()
-        if dest_path.parent == self.directory.resolve() and re.match(r"hmi-\d{8}\.log$", dest_path.name):
+        if dest_path.parent == self.directory.resolve() and LOG_NAME.match(dest_path.name):
             messagebox.showerror(T("匯出日誌…"), T("不能覆寫來源日誌檔案"), parent=self)
             return
 
@@ -884,20 +878,13 @@ class LogExportDialog(tk.Toplevel):
     def _collect_lines(self) -> list[str]:
         if self.mode.get() == "session":
             return self._session_lines()
-
         return self._range_lines(self.pick.start, self.pick.end)
 
     def _session_lines(self) -> list[str]:
-        from datetime import datetime
-
         if log.session_start is None or log.path is None:
             return []
         cutoff = datetime.fromtimestamp(log.session_start)
-        try:
-            raw = log.path.read_text(encoding="utf-8", errors="replace").splitlines()
-        except OSError as exc:
-            raise OSError(str(exc)) from exc
-
+        raw = log.path.read_text(encoding="utf-8", errors="replace").splitlines()
         result: list[str] = []
         include = False
         for line in raw:
@@ -912,21 +899,14 @@ class LogExportDialog(tk.Toplevel):
         return result
 
     def _range_lines(self, from_date, to_date) -> list[str]:
-        import re
-
         from_name = from_date.strftime("hmi-%Y%m%d.log")
         to_name = to_date.strftime("hmi-%Y%m%d.log")
         files = sorted(
-            f
-            for f in self.directory.iterdir()
-            if re.match(r"hmi-\d{8}\.log$", f.name) and from_name <= f.name <= to_name
+            f for f in self.directory.iterdir() if LOG_NAME.match(f.name) and from_name <= f.name <= to_name
         )
         result: list[str] = []
         for f in files:
-            try:
-                result.extend(f.read_text(encoding="utf-8", errors="replace").splitlines())
-            except OSError as exc:
-                raise OSError(str(exc)) from exc
+            result.extend(f.read_text(encoding="utf-8", errors="replace").splitlines())
         return result
 
 
@@ -1190,7 +1170,7 @@ class App(tk.Tk):
         self.access_level = 0  # A_HMI 存取等級, 0 or 3: never saved, every start is level 0
         self.title("Dexmart HMI")
         self.geometry("1100x700")
-        self.minsize(820, 570)  # 520 before the header band (about 50 px) took room from the tool column
+        self.minsize(820, 570)
         self.controller: Controller | None = None
         self.motor = None
         self.online: set[int] = set()
@@ -1827,9 +1807,8 @@ class App(tk.Tk):
                     log.info("connect", error=f"{type(result).__name__}: {result}")
                     messagebox.showerror(T("連線"), describe(result))
                 return
-            log.session_start = (
-                int(time.time() * 1000) / 1000.0
-            )  # truncate to ms so connect record is included
+            # truncated to ms like the log's timestamps, so the connect record is included
+            log.session_start = int(time.time() * 1000) / 1000.0
             log.info("connect", backend=s["backend"], channel=s["channel"], online=list(result[1]))
             self.controller, online, current, self.model_source = result
             self.online = set(online)

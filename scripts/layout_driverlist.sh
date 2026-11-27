@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Copy the bundled A_HMI files into <dest>/<series>/<file>, the series being the file name before "_V"
 # (OMS2MD1_V0100_Note_CH.mdi2 -> OMS2MD1/). The program reads one level of subfolders (driverlist._entries).
-# Used by assemble_app.sh, packaging/linux/build_deb.sh and .github/workflows/release.yml.
 #   bash scripts/layout_driverlist.sh <dest>
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."

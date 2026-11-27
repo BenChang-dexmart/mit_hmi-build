@@ -448,9 +448,8 @@ class Motor:
                 raise SafetyError(
                     f"node {self.node}: the driver file changed after {pid} was shown; not written"
                 )
-            entry = self.param_info(
-                pid
-            )  # under the lock: the range of the file in use when the write goes out
+            # under the lock: the range of the file in use when the write goes out
+            entry = self.param_info(pid)
             raw = entry.check_raw(raw)
             joint_gain = raw and (index, sub) in _JOINT_GAIN_OBJECTS
             if joint_gain and self._cia402 is not None and self._cia402.enabled:

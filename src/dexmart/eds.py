@@ -178,9 +178,8 @@ class Dictionary:
 
 @dataclass
 class ScanResult:
-    files: list[
-        EdsFile
-    ]  # sorted by model and version; of one firmware the external files first, then by variant
+    # sorted by model and version; of one firmware the external files first, then by variant
+    files: list[EdsFile]
     problems: list[str] = field(default_factory=list)  # files not used, as "path: reason"
 
 

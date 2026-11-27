@@ -13,17 +13,7 @@ main() {
         run "$@"
         return
     fi
-    # The whole suite took 10 min 40 s in one process (2026-11-16). Two processes: the HMI window tests, and the
-    # rest (the bench-script rehearsals are most of it). Only one of them opens Tk windows.
-    out=$(mktemp)
-    run tests/test_hmi.py >"$out" 2>&1 &
-    hmi=$!
-    rc=0
-    run --ignore=tests/test_hmi.py || rc=$?
-    wait "$hmi" || rc=$?
-    cat "$out"
-    rm -f "$out"
-    return "$rc"
+    env -u PYTHONPATH PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 .venv/bin/python scripts/check_shards.py
 }
 echo "check.sh log: $log" | tee "$log"
 set +o pipefail # with pipefail, set -e would exit on main's failure before the closing log line

@@ -1983,7 +1983,7 @@ def test_mit_disable_while_the_stream_is_starting_sends_fd_at_once(app, monkeypa
         proceed.set()
     _until(app, lambda: not page._enabling)
     _pump(app, 0.3)
-    assert streamer is not None and streamer.sent == 0  # no MIT frame after the FD
+    assert streamer is not None and streamer.sent == 0
     assert not drive.enabled and not page.active() and not _hmi_mit_threads() and errors == []
 
 
@@ -2141,14 +2141,12 @@ def test_diagnosis_op_data_rows_show_their_parameter_and_open_the_one_shown(app,
     diag = _diag_refresh(app, lambda rows: rows["Diag10"].resolved == "參數 03-03")
     assert diag.tree.set("Diag10", "source") == "參數 03-03" and "link" in diag.tree.item("Diag10", "tags")
     assert diag.tree.set("Diag11", "source") == "NA" and "link" not in diag.tree.item("Diag11", "tags")
-    # the digital number changes: the row, its link and the id a double-click opens follow
     diag.tree.selection_set("Diag10")  # selected before the refresh: its hint must follow the new Source
     drive.od[(0x3046, 3)] = 3
     _diag_refresh(app, lambda rows: rows["Diag10"].resolved == "參數 03-04")
     diag._edit(None)
     assert opened == ["03-04"]  # the id shown now, not the one of the first refresh
     assert "雙擊可修改" in diag.desc.cget("text")
-    # a non-parameter answer is no link and gives the measured-value hint
     drive.ram[(1, 12)] = 0  # Table05: Speed is the Analog X column
     _diag_refresh(app, lambda rows: rows["Diag10"].resolved == "Analog X")
     assert "link" not in diag.tree.item("Diag10", "tags")
@@ -2960,7 +2958,7 @@ def test_cia402_enable_ignores_blank_fields_the_mode_does_not_use(cia):
     page.do_enable()
     assert "力矩上限" in cia.warnings[-1]
     _set(page.torque_pm, "100")
-    _set(page.vmax_inc, "")  # bench 2026-11-11: a blank vmax blocked a torque-mode Enable (CST then, PT now)
+    _set(page.vmax_inc, "")  # bench 2026-11-11: a blank vmax blocked a torque-mode Enable
     _set(page.acc_inc, "")
     n = len(cia.warnings)
     _enable(cia)
@@ -5131,7 +5129,7 @@ def test_mit_group_disable_while_a_stream_is_starting_sends_fd_at_once(multi, mo
         proceed.set()
     _until(multi, lambda: not page._job)
     _pump(multi, 0.3)
-    assert all(s.sent == 0 for s in streamers)  # no MIT frame after the FD
+    assert all(s.sent == 0 for s in streamers)
     assert not page.active() and not any(d.enabled for d in drives.values()) and not _hmi_mit_threads()
 
 
@@ -5765,8 +5763,8 @@ def _modal_dialogs():
 
 @pytest.mark.parametrize("which", ["keypad", "connect", "advanced", "timing", "log-export", "copy"])
 def test_escape_in_a_modal_dialog_runs_the_emergency_stop(multi, tmp_path, which):
-    """Passed on master before the 2026-11-26 fix: a Toplevel <Escape> binding without "break" (even one
-    that destroys the dialog) still lets the app-wide bind_all emergency stop run (Tk 8.6.17)."""
+    """A Toplevel <Escape> binding without "break" (even one that destroys the dialog) still lets the app-wide
+    bind_all emergency stop run (Tk 8.6.17)."""
     params = multi.pages["params"]
     dialog = None
     multi.deiconify()
@@ -5778,7 +5776,7 @@ def test_escape_in_a_modal_dialog_runs_the_emergency_stop(multi, tmp_path, which
         dialog.focus_force()
         multi.update()
         target = dialog.focus_get() or dialog
-        assert target.winfo_toplevel() is dialog  # the key goes to the dialog, not the main window
+        assert target.winfo_toplevel() is dialog
         before, gen = _fd_sent(multi), multi.stop_gen
         target.event_generate("<Escape>")
         multi.update()

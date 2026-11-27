@@ -975,7 +975,7 @@ def test_a_write_for_a_changed_file_says_the_file_changed(bench):
     other = Motor(session, 7, get_model("PJI106"), load_params())
     other.use_driver_file(("OMS2", "MD1", 101))
     shown, before = other.driver, transport.drives[7].ram[(2, 14)]
-    other.use_driver_file(None)  # no file and no catalog any more
+    other.use_driver_file(None)
     with pytest.raises(SafetyError, match="driver file changed"):
         other.write_raw("02-14", 1, "ram", driver=shown)
     assert transport.drives[7].ram[(2, 14)] == before

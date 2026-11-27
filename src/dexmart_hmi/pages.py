@@ -684,7 +684,6 @@ class ParamsPage(Page):
     def edit(self, pid: str, target: str | None = None, current: int | None = None, then=None):
         """Open the keypad. The OD tab passes the table its row is in (`target`), the value it read there
         just before this call (`current`) and `then(pid, target, back)` to hear the write as this page does."""
-        # the diagnosis page's parameter rows come here too
         if not self.may_edit(pid, self.motor.catalog[pid]):
             return
         if current is not None:

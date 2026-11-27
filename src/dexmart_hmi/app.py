@@ -456,7 +456,6 @@ class ConnectDialog(tk.Toplevel):
             self.vars["stopbits"].set("1")
 
     def _rs_radio_frame(self, parent) -> ttk.Frame:
-        """Two side-by-side radio buttons for RS-232 / RS-485, sharing self.rs485."""
         frame = ttk.Frame(parent)
         ttk.Radiobutton(
             frame, text="RS-232", variable=self.rs485, value=False, command=self._rs485_changed
@@ -1171,7 +1170,7 @@ class App(tk.Tk):
         self.access_level = 0  # A_HMI 存取等級, 0 or 3: never saved, every start is level 0
         self.title("Dexmart HMI")
         self.geometry("1100x700")
-        self.minsize(820, 570)  # 520 before the header band (about 50 px) took room from the tool column
+        self.minsize(820, 570)
         self.controller: Controller | None = None
         self.motor = None
         self.online: set[int] = set()

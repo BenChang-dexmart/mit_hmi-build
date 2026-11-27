@@ -331,7 +331,7 @@ def test_a_silent_drive_costs_one_timeout_not_one_per_sub_index(app):
     assert _sdo(app, start) == [("up", 0x3001, 0)] * 3  # one read with its two retries
     assert od.tree.set("3001:01", "value") == ""
     _drive(app).nmt_state = 0x7F
-    od.reread.invoke()  # the failed read left nothing stuck
+    od.reread.invoke()
     _until(app, lambda: od.tree.set("3001:01", "value") != "")
 
 
@@ -371,7 +371,7 @@ def test_double_click_on_a_ram_parameter_opens_the_keypad_on_ram_and_writes_thro
     assert drive.eep[(9, 17)] == 0 and not boxes
     downloads = [r for r in _sdo(app, start) if r[0] == "down"]
     assert downloads == [("down", 0x3045, 0x11)]
-    assert app.pages["params"].values["ram"]["09-17"] == 2  # the 參數 page saw the same write
+    assert app.pages["params"].values["ram"]["09-17"] == 2
 
 
 def test_double_click_on_an_eep_parameter_asks_before_writing(app, boxes, monkeypatch):
@@ -439,7 +439,7 @@ def test_double_click_on_anything_but_a_parameter_sends_nothing(app, boxes, iid)
     _pump(app, 0.5)
     assert _sdo(app, start) == [] and len(app.controller.transport.sent) == start
     assert not _keypads(app) and not boxes
-    assert od.tree.item(iid, "text") in app.status_label.cget("text")  # the status bar says why
+    assert od.tree.item(iid, "text") in app.status_label.cget("text")
     assert _drive(app).controlwords == [] and _drive(app).maintenance == []
 
 
@@ -497,7 +497,7 @@ def test_a_uart_link_has_no_od(app, boxes):
     _connect(app)
     assert not app.controller.can_frames
     assert app.notebook.tab(od, "state") == "hidden" and str(view.entrycget(index, "state")) == "disabled"
-    assert app.od_var.get()  # the choice itself is kept
+    assert app.od_var.get()
     app.disconnect()
     _until(app, lambda: app.controller is None)
     assert app.notebook.tab(od, "state") == "normal" and str(view.entrycget(index, "state")) == "normal"
@@ -645,7 +645,7 @@ def test_rows_asked_for_after_an_axis_switch_are_read_when_the_old_axis_job_ends
     assert keypad.motor.node == 7 and keypad.display.get() == "0"
     assert od.tree.set("3045:01", "value") == "0 (0x0000)" and od.tree.set("3045:11", "value") == "0 (0x0000)"
     keypad.destroy()
-    od.tree.selection_set("3045:02")  # a plain click afterwards opens nothing
+    od.tree.selection_set("3045:02")
     _pump(app, 0.5)
     assert not _keypads(app)
 
@@ -781,7 +781,7 @@ def test_a_read_from_before_the_tree_was_rebuilt_is_not_shown_in_the_new_tree(mu
     _pump(app, 1.0)
     assert od.tree.set("3045:01", "value") == "" and not od.tree.item("3045", "open")
     assert [r for r in _sdo(app, start) if r[:2] == ("up", 0x3045)] == [("up", 0x3045, 3)]
-    _expand(od, "3045")  # the page still reads
+    _expand(od, "3045")
     _until(app, lambda: od.tree.set("3045:20", "value") != "")
 
 
@@ -803,7 +803,7 @@ def test_no_keypad_opens_after_the_user_went_on_to_something_else(app, boxes, mo
     _settle(app)
     assert not _keypads(app)
     app.notebook.select(od)
-    od.tree.selection_set("3045:11")  # a plain click on the row later opens nothing either
+    od.tree.selection_set("3045:11")
     _pump(app, 0.5)
     assert not _keypads(app)
 
@@ -822,7 +822,7 @@ def test_no_keypad_opens_after_an_emergency_stop(app, boxes, monkeypatch):
     _settle(app)
     assert od.tree.selection() == ("3045:11",) and od.tree.set("3045:11", "value") == "3 (0x0003)"
     assert not _keypads(app)
-    _double_click(app, od, "3045:11")  # a new double-click after the stop works as before
+    _double_click(app, od, "3045:11")
     _keypad(app).destroy()
 
 
@@ -861,7 +861,7 @@ def test_a_parameter_the_drive_s_new_parameter_file_lacks_opens_no_keypad(app, b
     release.set()
     _settle(app)
     assert not _keypads(app) and not boxes
-    od.tree.selection_set("3045:12")  # the page still reads
+    od.tree.selection_set("3045:12")
     _until(app, lambda: od.tree.set("3045:12", "value") != "")
 
 
@@ -894,7 +894,7 @@ def test_a_write_that_lands_after_an_axis_switch_is_not_shown_on_the_new_axis(mu
     _expand(od, "3045")
     _until(app, lambda: od.tree.set("3045:11", "value") == "0 (0x0000)")
     heard["then"](heard["pid"], "ram", 2)  # node 6's keypad wrote 2 and read it back
-    assert od.tree.set("3045:11", "value") == "0 (0x0000)"  # node 7 still has 0
+    assert od.tree.set("3045:11", "value") == "0 (0x0000)"
 
 
 def test_many_clicks_on_a_silent_drive_cost_one_timeout(app):

@@ -45,8 +45,8 @@ esac
 
 ledger="$(dirname -- "$(git rev-parse --path-format=absolute --git-common-dir)")/.audit/verdicts.tsv"
 mkdir -p -- "$(dirname -- "$ledger")"
-if [ -f "$ledger" ] && cut -f1,2,5 -- "$ledger" | grep -qxF -- "$sha"$'\t'"$kind"$'\t'"$line"; then
-    echo "already in $ledger: ${sha:0:7} $kind $result"
+if [ -f "$ledger" ] && tail -n 1 -- "$ledger" | cut -f1,2,5 | grep -qxF -- "$sha"$'\t'"$kind"$'\t'"$line"; then
+    echo "already the last line of $ledger: ${sha:0:7} $kind $result"
     exit 0
 fi
 printf '%s\t%s\t%s\t%s\t%s\n' "$sha" "$kind" "$result" "$date" "$line" >>"$ledger"

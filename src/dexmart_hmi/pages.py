@@ -911,9 +911,12 @@ class FileWindow(tk.Toplevel):
             return
         if self.app.refuse_while_controlled(T("寫入 {pid}", pid=pid), m, mit_only=pid != "01-11"):
             return
+        gen = self.app.stop_gen
         if not messagebox.askyesno(
             T("寫入 {pid}: 數值", pid=pid), T("Node {n}：確定要寫入 {v} ?", n=m.node, v=raw), parent=self
         ):
+            return
+        if self.app.stop_gen != gen:  # an emergency stop while the box was open calls the write off
             return
         self.app.run(
             lambda: m.write_raw(pid, raw, "eep", confirm=True, driver=driver),
@@ -943,7 +946,10 @@ class FileWindow(tk.Toplevel):
                 diff |= {pid for pid, _a, _b in snap.diff(self.columns[target]) if 1 <= int(pid[:2]) <= 9}
             self._fill(diff)
             self.status.configure(text=T("完成"))
-            messagebox.showinfo(T("完成"), T("總共有 {n} 處不一樣", n=len(diff)), parent=self)
+            if self.app.mit_active():  # MIT started during the read: no box over the stop button
+                self.app.note(T("總共有 {n} 處不一樣", n=len(diff)))
+            else:
+                messagebox.showinfo(T("完成"), T("總共有 {n} 處不一樣", n=len(diff)), parent=self)
 
         self.app.run(read, done, T("跟驅動器參數比較"))
 

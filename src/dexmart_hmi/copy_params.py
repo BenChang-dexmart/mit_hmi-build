@@ -711,6 +711,8 @@ class CopyDialog(tk.Toplevel):
             if isinstance(result, BaseException):
                 self.status.configure(text=T("讀取來源失敗，未寫入：{e}", e=brief(result)))
                 return
+            if not self._bound():  # the source's file changed while it read: its catalog may be gone
+                return
             if self._level_changed():  # while it read: the table would name rows the level now hides
                 return
             self.comparison = result

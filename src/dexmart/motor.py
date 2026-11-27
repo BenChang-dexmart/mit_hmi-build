@@ -443,12 +443,23 @@ class Motor:
         return self._write(pid, self.param_info(pid).to_raw(value), target, confirm=confirm)
 
     def write_raw(
-        self, pid: str, raw: int, target: str, *, confirm: bool = False, driver: DriverFile | None = None
+        self,
+        pid: str,
+        raw: int,
+        target: str,
+        *,
+        confirm: bool = False,
+        driver: DriverFile | None = None,
+        stop=None,
     ) -> int:
         """Write a raw register value within the DRIVERLIST range, then read it back. With `driver` (the file
         whose name and range the caller showed), refused unless that file is still the one in use, checked under
-        the same lock as the write: a file change or language reload cannot land between check and write."""
-        return self._write(pid, raw, target, confirm=confirm, driver=driver)
+        the same lock as the write: a file change or language reload cannot land between check and write.
+        stop: optional callable checked right before the download; True refuses the write (SafetyError)."""
+        try:
+            return self._write(pid, raw, target, confirm=confirm, driver=driver, stop=stop)
+        except _Stopped:
+            raise SafetyError(f"node {self.node}: stopped before {pid} was sent; not written") from None
 
     def _write(
         self,
@@ -470,10 +481,7 @@ class Motor:
         # 09-17 selects the dynamic page: never between read_dynamic()'s select and read
         page_lock = self._dynamic_lock if pid == "09-17" else contextlib.nullcontext()
         with page_lock, self._op_lock:
-            if driver is not None and self._driver is not driver:
-                raise SafetyError(
-                    f"node {self.node}: the driver file changed after {pid} was shown; not written"
-                )
+            self._check_pinned_locked(driver, pid)
             # under the lock: the file and the level in force when the write goes out
             entry = self.param_info(pid)
             if not page_select:
@@ -485,7 +493,14 @@ class Motor:
                 # and Kp pulls the shaft back to the 607Ah recorded at enable. Under _op_lock, as the check in
                 # enable_operation(): a write waiting for the lock cannot land between that check and enable.
                 raise SafetyError(f"{pid} (Basic Joint Control gain) is not written while CiA 402 is enabled")
-            return self._write_locked(pid, entry.writable_mask, index, sub, raw, target, invalidate, stop)
+            recheck_rule = None if page_select else entry
+            return self._write_locked(pid, entry, index, sub, raw, target, invalidate, stop, recheck_rule)
+
+    def _check_pinned_locked(self, driver: DriverFile | None, what: str) -> None:
+        if driver is not None and self._driver is not driver:
+            raise SafetyError(
+                f"node {self.node}: the driver file changed after {what} was shown; not written"
+            )
 
     def _check_writable(self) -> None:
         """Gates shared by every gated SDO download: session not closing, no earlier unknown result, and a
@@ -539,14 +554,27 @@ class Motor:
             raise ConfigError(f"node {self.node} {pid}: the drive's own range is {lo}..{hi}; {raw} not sent")
 
     def _write_locked(
-        self, pid: str, mask: int, index: int, sub: int, raw: int, target: str, invalidate: bool, stop=None
+        self,
+        pid: str,
+        entry: Entry,
+        index: int,
+        sub: int,
+        raw: int,
+        target: str,
+        invalidate: bool,
+        stop,
+        recheck_rule: Entry | None,
     ) -> int:
+        """The last checks before the download, after the round-trip reads: a stop or a lower access level
+        may have landed during them. The driver file cannot change: use_driver_file() waits for _op_lock."""
         self._check_writable()
-        self._check_mask(pid, mask, index, sub, raw)
-        if self._catalog[pid].check_drive_range:
+        self._check_mask(pid, entry.writable_mask, index, sub, raw)
+        if entry.check_drive_range:
             self._check_drive_range(pid, raw)
-        if stop is not None and stop():  # the reads above are round trips: a stop may have landed in them
+        if stop is not None and stop():
             raise _Stopped
+        if recheck_rule is not None:
+            self._check_rule(recheck_rule)
         # RAM or EEP: an EEP write also changed RAM 01-11 at once while the drive kept its power-on mode
         # (bench 2026-11-19, OMS2MD1 V100b and V101b)
         mode_write = pid == "01-11"
@@ -1230,10 +1258,11 @@ class Motor:
         confirm: bool = False,
         skip_unchanged: bool = True,
         stop=None,
+        driver: DriverFile | None = None,
     ) -> list[WriteResult]:
         """Write raw values in id order. Everything is validated before the first frame; stops at the first failure.
         stop: optional callable checked before each row; when it returns True the remaining rows are not_run
-        (the HMI passes its emergency-stop check)."""
+        (the HMI passes its emergency-stop check). driver: as write_raw(), checked for every row."""
         if target not in WRITE_TARGETS:
             raise ConfigError(f"writes go to 'ram' or 'eep', not {target!r}")
         if target == "eep" and not confirm:
@@ -1241,6 +1270,7 @@ class Motor:
         plan = [(pid, self.param_info(pid).check_raw(raw)) for pid, raw in sorted(values.items())]
         self._check_batch_node_id(values)
         with self._op_lock:  # every gate is checked before the first download
+            self._check_pinned_locked(driver, "the batch")
             self._check_writable()
             for pid, raw in plan:
                 self._check_row_writable(pid, raw, target)
@@ -1253,7 +1283,7 @@ class Motor:
                 if skip_unchanged and self.read_raw(pid, target) == raw:
                     results.append(WriteResult(pid, "unchanged", raw))
                     continue
-                self._write(pid, raw, target, confirm=confirm, stop=stop)
+                self._write(pid, raw, target, confirm=confirm, stop=stop, driver=driver)
                 results.append(WriteResult(pid, "written", raw))
             except _Stopped:
                 results.extend(WriteResult(p, "not_run", r) for p, r in plan[n:])

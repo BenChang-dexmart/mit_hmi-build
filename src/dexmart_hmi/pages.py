@@ -868,6 +868,7 @@ class FileWindow(tk.Toplevel):
         diff = diff or set()
         self.tree.delete(*self.tree.get_children())
         m = self.app.motor
+        self.shown_driver = m.driver if m else None
         params = self.app.pages["params"]
         catalog = (m.catalog if m else params.offline_catalog) or {}
         groups = (m.driver.groups if m.driver else {}) if m else params.offline_groups
@@ -905,7 +906,11 @@ class FileWindow(tk.Toplevel):
         raw = self.columns["eep"].values.get(pid)
         if raw is None or not 1 <= int(pid[:2]) <= 9:
             return
-        driver = m.driver  # before the catalog: a file change in between refuses the write, never the reverse
+        driver = self.shown_driver
+        if m.driver is not driver:
+            self._fill()
+            self.app.note(T("驅動器型號已變更，未寫入。"), theme.DANGER)
+            return
         if self.app.locked((m.catalog or {}).get(pid)):  # the same rule as the parameter page
             self.app.require_level(T("寫入 {pid}", pid=pid))
             return
@@ -919,7 +924,9 @@ class FileWindow(tk.Toplevel):
         if self.app.stop_gen != gen:  # an emergency stop while the box was open calls the write off
             return
         self.app.run(
-            lambda: m.write_raw(pid, raw, "eep", confirm=True, driver=driver),
+            lambda: m.write_raw(
+                pid, raw, "eep", confirm=True, driver=driver, stop=lambda: self.app.stop_gen != gen
+            ),
             lambda _r: (
                 self.winfo_exists() and self.status.configure(text=T("{pid} 已寫入 {v}", pid=pid, v=raw))
             ),
@@ -1018,7 +1025,9 @@ class FileWindow(tk.Toplevel):
         def write():
             if m.driver is not driver:
                 raise SafetyError(T("驅動器型號已變更，未寫入。"))
-            return m.write_many(values, "eep", confirm=True, stop=lambda: self.app.stop_gen != gen)
+            return m.write_many(
+                values, "eep", confirm=True, stop=lambda: self.app.stop_gen != gen, driver=driver
+            )
 
         def read():  # nothing is written without a backup of what the drive holds now
             before = m.read_all("eep")

@@ -304,7 +304,7 @@ class CalcDialog(tk.Toplevel):
             messagebox.showerror(self.title(), str(exc), parent=self)
             return
         target, pid, m, entry, file = self.target.get(), self.pid, self.motor, self.entry, self.file
-        app, on_written = self.app, self.on_written
+        app, on_written, gen = self.app, self.on_written, self.app.stop_gen
         changed = T("Node {n}：驅動器型號已變更，{pid} 未寫入，請重新開啟。", n=m.node, pid=pid)
         if m is not app.motor or m.driver is not file:
             moved = T("Node {n}：目前軸已切換，{pid} 未寫入，請重新開啟。", n=m.node, pid=pid)
@@ -341,7 +341,9 @@ class CalcDialog(tk.Toplevel):
             log.info("parameter write", node=m.node, pid=pid, target=target, value=raw)
             self.app.calc_target = target
             # the driver file is checked again under the lock
-            m.write_raw(pid, raw, target, confirm=target == "eep", driver=file)
+            m.write_raw(
+                pid, raw, target, confirm=target == "eep", driver=file, stop=lambda: app.stop_gen != gen
+            )
             try:
                 return m.read_raw(pid, target)
             except Exception as exc:  # the write itself went through: say so, not "write failed"
@@ -894,6 +896,13 @@ class FileWindow(tk.Toplevel):
             if self.tree.exists(pid):
                 self.tree.item(pid, tags=("diff",))
 
+    def _refill_if_driver_changed(self, m) -> bool:
+        if m.driver is self.shown_driver:
+            return False
+        self._fill()
+        self.app.note(T("驅動器型號已變更，未寫入。"), theme.DANGER)
+        return True
+
     def _write_one(self, _event):
         if self.app.mit_active():  # the confirm is a box: it would hide the stop button
             self.app.warn(T("寫入驅動器"), T("MIT 控制執行中，請先停止再寫入參數。"))
@@ -906,11 +915,9 @@ class FileWindow(tk.Toplevel):
         raw = self.columns["eep"].values.get(pid)
         if raw is None or not 1 <= int(pid[:2]) <= 9:
             return
-        driver = self.shown_driver
-        if m.driver is not driver:
-            self._fill()
-            self.app.note(T("驅動器型號已變更，未寫入。"), theme.DANGER)
+        if self._refill_if_driver_changed(m):
             return
+        driver = self.shown_driver
         if self.app.locked((m.catalog or {}).get(pid)):  # the same rule as the parameter page
             self.app.require_level(T("寫入 {pid}", pid=pid))
             return
@@ -966,7 +973,7 @@ class FileWindow(tk.Toplevel):
             self.app.warn(title, T("MIT 控制執行中，請先停止再寫入參數。"))
             return
         m = self._bound_motor()
-        if m is None or "eep" not in self.columns:
+        if m is None or "eep" not in self.columns or self._refill_if_driver_changed(m):
             return
         from .copy_params import backup_dir, motor_offset_ids
 
@@ -981,7 +988,7 @@ class FileWindow(tk.Toplevel):
             notes.append(
                 T("參數檔的 09-19（Node ID）是 {v}，與 Node {n} 不同，不會寫入。", v=file_id, n=m.node)
             )
-        driver = m.driver
+        driver = self.shown_driver
         catalog = m.catalog or {}
         # at level 3 too: this button has no per-row choice, and a reserved row is never chosen by default
         reserved = {pid for pid in values if pid in catalog and catalog[pid].unnamed}

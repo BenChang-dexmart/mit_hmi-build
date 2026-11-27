@@ -109,10 +109,12 @@ def copy_to(
     *,
     expected=None,
     refused: int = 0,
+    driver=None,
 ) -> Report:
     """One target: backup, write, read back. Every failure goes into the report; nothing raises.
     expected: the rows that must equal the source afterwards (default: the rows written). The target's
-    parameter file and the access level in force when each row goes out decide what it refuses (Motor)."""
+    parameter file and the access level in force when each row goes out decide what it refuses (Motor).
+    driver: the target's file at compare; Motor refuses every row once another file is in use."""
     report = Report(target.node, refused=refused)
     try:
         before = target.read_all("eep")
@@ -125,7 +127,7 @@ def copy_to(
         return report
     report.backup = str(path)
     try:
-        results = target.write_many(values, "eep", confirm=True, stop=stop)
+        results = target.write_many(values, "eep", confirm=True, stop=stop, driver=driver)
     except Exception as exc:  # refused before the first frame (range, mask, gate), or the link broke
         report.error, report.not_run = T("未寫入：{e}", e=brief(exc)), len(values)
         return report
@@ -904,6 +906,7 @@ class CopyDialog(tk.Toplevel):
                             stop=stopped,
                             expected=copy_plan.expected(c, unticked, view),
                             refused=refused,
+                            driver=view.driver,
                         )
                     )
             return reports

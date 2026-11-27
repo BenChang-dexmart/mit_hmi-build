@@ -2699,8 +2699,7 @@ def test_file_write_keeps_the_access_level_while_the_drive_answers_a_row_late(mu
 
 def test_file_write_sends_no_row_a_driver_file_change_queued_ahead_of_it_locks(multi, monkeypatch):
     """進階設定 hands the file change to the worker: behind a long job it runs after the confirm and before
-    the write. At access level 0: 06-27 is named in OMS2MD1 V0101 and reserved in V0100, so Motor refuses the
-    batch."""
+    the write. 06-27 is named in OMS2MD1 V0101 and reserved in V0100."""
     from dexmart.snapshot import Snapshot
     from dexmart_hmi.app import AdvancedDialog
     from dexmart_hmi.pages import FileWindow
@@ -2727,7 +2726,7 @@ def test_file_write_sends_no_row_a_driver_file_change_queued_ahead_of_it_locks(m
         release.set()
     _until(multi, lambda: boxes, 30.0)
     assert m.forced_file == ("OMS2", "MD1", 100) and drive.eep[(6, 27)] == old
-    assert "06-27 is reserved" in boxes[0] and window.status.cget("text") == "未寫入"
+    assert "驅動器型號已變更，未寫入。" in boxes[0] and window.status.cget("text") == "未寫入"
     window.destroy()
 
 

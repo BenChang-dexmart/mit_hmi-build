@@ -138,6 +138,13 @@ def test_record_verdict_refuses_a_line_that_is_not_a_verdict_on_that_sha(repo):
     )
     no_result = repo.script("record_verdict.sh", sha, "codex", f"Codex 回應 head {sha[:7]} 的 FAIL：不採納")
     assert wrong_head.returncode == 1 and no_result.returncode == 1
+    for line in (
+        f"reviewer (head {sha[:7]}): FAIL, cannot grant: PASS",
+        f"reviewer (head {sha[:7]}xyz): PASS",
+        f"reviewer (head {sha[:7]}): FAIL\rreviewer (head {sha[:7]}): PASS",
+    ):
+        done = repo.script("record_verdict.sh", sha, "reviewer", line)
+        assert done.returncode == 1, repr(line)
     assert not (repo.path / ".audit" / "verdicts.tsv").exists()
 
 
@@ -241,6 +248,16 @@ def test_an_octopus_merge_that_changes_code_needs_a_review(repo):
     repo.git("merge", "-q", "--no-ff", "-m", "merge one and two", "one", "two")
     done = repo.check()
     assert done.returncode == 1 and "merge one and two" in done.stderr
+
+
+def test_an_octopus_merge_that_drops_every_side_needs_a_review(repo):
+    for name in ("one", "two"):
+        repo.git("switch", "-q", "-c", name, "origin/master")
+        repo.verdict(repo.commit(f"src/{name}.py", f"feat: {name}"), "reviewer", "PASS")
+    repo.git("switch", "-q", "main")
+    repo.git("merge", "-q", "-s", "ours", "--no-ff", "-m", "merge one and two, keep neither", "one", "two")
+    done = repo.check()
+    assert done.returncode == 1 and "keep neither" in done.stderr
 
 
 def test_requirements_files_need_a_review(repo):

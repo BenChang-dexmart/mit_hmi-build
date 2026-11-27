@@ -24,7 +24,7 @@ reviewer | codex | gemini | deslop) ;;
 *) die "kind must be reviewer, codex, gemini or deslop: $kind" ;;
 esac
 case $line in
-*$'\t'* | *$'\n'*) die "the first line must not hold a tab or a newline" ;;
+*$'\t'* | *$'\n'* | *$'\r'*) die "the first line must not hold a tab, a newline or a carriage return" ;;
 esac
 shopt -s nocasematch
 [[ $line == *"$kind"* ]] || die "the first line does not name $kind: $line"
@@ -37,7 +37,10 @@ case $result in
 PASS | PASS+NOTES | FAIL) ;;
 *) die "the first line must end in PASS, PASS+NOTES or FAIL: $line" ;;
 esac
-[[ $line =~ head\ ([0-9a-f]{7,40}) ]] || die "the first line names no 'head <sha7>': $line"
+case ${line%[:：]*} in
+*PASS* | *FAIL*) die "PASS or FAIL before the last colon makes the result ambiguous: $line" ;;
+esac
+[[ $line =~ head\ ([0-9a-f]{7,40})([^0-9A-Za-z]|$) ]] || die "the first line names no 'head <sha7>': $line"
 [[ $sha == "${BASH_REMATCH[1]}"* ]] || die "the first line names head ${BASH_REMATCH[1]}, not $ref ($sha)"
 
 ledger="$(dirname -- "$(git rev-parse --path-format=absolute --git-common-dir)")/.audit/verdicts.tsv"

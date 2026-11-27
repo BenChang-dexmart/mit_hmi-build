@@ -40,11 +40,16 @@ mapfile -t code < <(git rev-list --no-merges --full-history "$base..HEAD" -- "${
 # A two-parent merge is code when it differs from the merge git would make on its own (remerge-diff):
 # a conflict resolved by hand or by taking one side, a side's change dropped, a file added in the merge.
 # --cc hides a file the merge took whole from one parent. remerge-diff handles only two-parent merges
-# (git-log(1)), so an octopus that changes these paths against its first parent counts as code.
+# (git-log(1)), so an octopus that differs under these paths from any of its parents counts as code.
 for m in $(git rev-list --merges "$base..HEAD"); do
-    parents=$(git rev-list --parents -n 1 "$m" | wc -w)
-    if [ "$parents" -gt 3 ]; then
-        git diff --quiet "$m^1" "$m" -- "${paths[@]}" || code+=("$m")
+    read -r -a parents <<<"$(git show -s --format=%P "$m")"
+    if [ ${#parents[@]} -gt 2 ]; then
+        for p in "${parents[@]}"; do
+            git diff --quiet "$p" "$m" -- "${paths[@]}" || {
+                code+=("$m")
+                break
+            }
+        done
     elif [ -n "$(git -c log.showSignature=false show --no-ext-diff --no-color --no-notes --remerge-diff \
         --format= "$m" -- "${paths[@]}")" ]; then
         code+=("$m")

@@ -2437,11 +2437,13 @@ def test_copy_writes_no_engineer_row_once_the_access_level_dropped(app, copy_bus
     dialog.destroy()
 
 
-def test_copy_refuses_a_row_the_targets_own_file_keeps_back(app, copy_bus):
-    """At access level 0: 06-27 is named (Lv 0) in OMS2MD1 V0101 (the source and node 7) and reserved in
-    V0100 (node 8)."""
+@pytest.mark.parametrize("level", [0, 3])
+def test_copy_refuses_a_row_the_targets_own_file_keeps_back(app, copy_bus, level):
+    """06-27 is named (Lv 0) in OMS2MD1 V0101 (the source and node 7) and reserved in V0100 (node 8). Motor
+    refuses it at level 0; at level 3 a row reserved in the target is never chosen by default either."""
     drives = copy_bus.connect("6-8", firmware={6: V101, 7: V101})
     drives[6].eep[(6, 27)] = 50
+    app.set_access_level(level)
     sent = app.controller.transport.sent
 
     def writes_to_8(since):

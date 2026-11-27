@@ -27,7 +27,7 @@ class SourceChanged(Exception):
 
 
 class TargetChanged(Exception):
-    """A target's parameter file is no longer the one its refused rows were decided from: nothing is written."""
+    pass
 
 
 def target_changed(c: Comparison, motors) -> bool:
@@ -71,7 +71,7 @@ def _view(wanted: dict[str, int], target, by_hand: set[str]) -> TargetView:
     """A target that gives no answer, has no parameter file or holds a write of unknown result gets `error`:
     nothing goes to it. A row the target's file marks reserved is refused unless the user chose it by hand
     as a reserved row of the source."""
-    driver = target.driver  # before the catalog: a file change in between voids the view, never the reverse
+    driver = target.driver
     try:
         now = target.read_all("eep").values
         differing = {pid: v for pid, v in wanted.items() if now.get(pid) != v}
@@ -668,7 +668,6 @@ class CopyDialog(tk.Toplevel):
         return True
 
     def _void_if_target_changed(self, c: Comparison) -> bool:
-        """At level 3 Motor writes a reserved row: only the comparison knows the user did not choose it."""
         if not target_changed(c, self.app.controller.motors):
             return False
         self._void_for_target()

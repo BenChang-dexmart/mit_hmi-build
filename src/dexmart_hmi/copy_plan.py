@@ -74,8 +74,7 @@ def left_out(values: dict[str, int], catalog, excluded: set[str]) -> dict[str, i
 @dataclass(frozen=True)
 class TargetView:
     """One target when it was compared: its EEP, and the differing rows it would refuse (row -> why).
-    With `error` nothing was read or the drive takes no write at all: nothing is written to it. `driver` is
-    the parameter file `refused` was decided from: another file voids the comparison."""
+    With `error` nothing was read or the drive takes no write at all: nothing is written to it."""
 
     node: int
     values: dict[str, int] = field(default_factory=dict)

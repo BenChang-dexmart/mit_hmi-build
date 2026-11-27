@@ -2472,9 +2472,7 @@ def test_copy_refuses_a_row_the_targets_own_file_keeps_back(app, copy_bus, level
 @pytest.mark.parametrize("level", [0, 3])
 @pytest.mark.parametrize("moment", ["after the comparison", "during the confirm"])
 def test_copy_writes_no_row_the_targets_new_parameter_file_locks(app, copy_bus, monkeypatch, moment, level):
-    """The window is not modal: the target's 驅動器型號 can change under a comparison (進階設定, with the
-    target as the current axis). 06-27 is named in OMS2MD1 V0101 and reserved in V0100: level 0 refuses it,
-    level 3 takes it, so only a void comparison keeps it out there."""
+    """06-27 is named in OMS2MD1 V0101 and reserved in V0100."""
     from dexmart_hmi import copy_params
 
     drives = copy_bus.connect("6-7", firmware={6: V101, 7: V101})
@@ -2513,8 +2511,7 @@ def _downloads(app, node, since):
 
 @pytest.mark.parametrize("level", [0, 3])
 def test_copy_writes_no_row_locked_by_a_file_change_still_waiting_in_the_worker(app, copy_bus, level):
-    """進階設定 hands the file change to the worker. Behind a long job it is still waiting when 開始複製 is
-    confirmed, and the copy runs after it. 06-27 is named in OMS2MD1 V0101, reserved in V0100."""
+    """06-27 is named in OMS2MD1 V0101, reserved in V0100."""
     import threading
 
     from dexmart_hmi.app import AdvancedDialog
@@ -4561,9 +4558,7 @@ def test_a_reserved_row_is_written_from_the_keypad_and_the_file_window_at_access
 
 @pytest.mark.parametrize("moment", ["during the confirm", "waiting in the worker"])
 def test_file_window_writes_no_row_the_drives_new_parameter_file_reserves(app, copy_bus, monkeypatch, moment):
-    """進階設定 can change this axis's 驅動器型號 while 全部寫入 reads the backup and asks. At level 3 a
-    reserved row is writable, so rows chosen from the old file must not go out. 06-27 is named in OMS2MD1
-    V0101 and reserved in V0100."""
+    """06-27 is named in OMS2MD1 V0101 and reserved in V0100."""
     import threading
 
     from dexmart.snapshot import Snapshot
@@ -4579,7 +4574,7 @@ def test_file_window_writes_no_row_the_drives_new_parameter_file_reserves(app, c
     def confirm(_title, _text, **_k):
         if moment == "during the confirm":
             m.use_driver_file(("OMS2", "MD1", 100))
-        else:  # queued behind a long job: it runs after the confirm, ahead of the write
+        else:
             app.worker.submit(release.wait)
             app.run(lambda: m.use_driver_file(("OMS2", "MD1", 100)))
             app.after(200, release.set)

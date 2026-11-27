@@ -1056,13 +1056,14 @@ class FileWindow(tk.Toplevel):
                 not_sent.append(
                     T("驅動器或參數檔不接受的參數 {k} 個不會寫入：", k=len(skipped))
                     + "".join(f"\n{pid}：{brief(refused[pid])}" for pid in skipped[:8])
-                    + ("\n…" if len(skipped) > 8 else "")
+                    + ("\n" + "、".join(skipped[8:]) if len(skipped) > 8 else "")  # every id stays named
                 )
             changed = sorted(pid for pid, v in values.items() if before.values.get(pid) != v)
             if not changed:
                 self.status.configure(text=T("完成"))
-                same = T("沒有要寫入的參數。") if skipped else T("參數檔與驅動器相同，沒有要寫入的參數。")
-                messagebox.showinfo(title, "\n\n".join([same, *not_sent]), parent=self)
+                kept_back = notes + not_sent
+                same = T("沒有要寫入的參數。") if kept_back else T("參數檔與驅動器相同，沒有要寫入的參數。")
+                messagebox.showinfo(title, "\n\n".join([same, *kept_back]), parent=self)
                 return
             lines = [
                 T(

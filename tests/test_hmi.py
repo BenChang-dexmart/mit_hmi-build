@@ -2794,7 +2794,7 @@ def copy_bus(app, monkeypatch, tmp_path):
     bus = SimpleNamespace(asked=[], answer=[True], boxes=[], backups=tmp_path / "backups")
     monkeypatch.setattr(copy_params, "backup_dir", lambda: bus.backups)
     monkeypatch.setattr(
-        copy_params.messagebox, "askyesno", lambda _t, text, **_k: bus.asked.append(text) or bus.answer[0]
+        "tkinter.messagebox.askyesno", lambda _t, text, **_k: bus.asked.append(text) or bus.answer[0]
     )
     for kind in ("showwarning", "showinfo", "showerror"):
         monkeypatch.setattr(f"tkinter.messagebox.{kind}", lambda _t, text, **_k: bus.boxes.append(text))
@@ -2989,7 +2989,7 @@ def test_copy_writes_no_engineer_row_once_the_access_level_dropped(app, copy_bus
             app.set_access_level(0)
         else:
             monkeypatch.setattr(
-                copy_params.messagebox, "askyesno", lambda *a, **k: app.set_access_level(0) or True
+                "tkinter.messagebox.askyesno", lambda *a, **k: app.set_access_level(0) or True
             )
         _copy(app, dialog)
         assert not copy_bus.asked
@@ -3035,8 +3035,6 @@ def test_copy_refuses_a_row_the_targets_own_file_keeps_back(app, copy_bus, level
 @pytest.mark.parametrize("moment", ["after the comparison", "during the confirm"])
 def test_copy_writes_no_row_the_targets_new_parameter_file_locks(app, copy_bus, monkeypatch, moment, level):
     """06-27 is named in OMS2MD1 V0101 and reserved in V0100."""
-    from dexmart_hmi import copy_params
-
     drives = copy_bus.connect("6-7", firmware={6: V101, 7: V101})
     drives[6].eep[(6, 27)] = 50
     app.set_access_level(level)
@@ -3049,8 +3047,7 @@ def test_copy_writes_no_row_the_targets_new_parameter_file_locks(app, copy_bus, 
         target.use_driver_file(("OMS2", "MD1", 100))
     else:
         monkeypatch.setattr(
-            copy_params.messagebox,
-            "askyesno",
+            "tkinter.messagebox.askyesno",
             lambda *a, **k: target.use_driver_file(("OMS2", "MD1", 100)) or True,
         )
     mark = len(app.controller.transport.sent)
@@ -3655,14 +3652,12 @@ def test_copy_opens_no_box_while_mit_streams(app, copy_bus, monkeypatch, which):
 
 
 def test_copy_writes_nothing_after_a_stop_during_the_confirm(app, copy_bus, monkeypatch):
-    from dexmart_hmi import copy_params
-
     drives = copy_bus.connect("6-7")
     drives[6].eep[(1, 4)] = 3500
     dialog = _copy_dialog(app)
     _press(dialog.targets, "7")
     _compare(app, dialog)
-    monkeypatch.setattr(copy_params.messagebox, "askyesno", lambda *a, **k: app.emergency_stop() or True)
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda *a, **k: app.emergency_stop() or True)
     _copy(app, dialog)
     _pump(app, 0.3)
     assert drives[7].eep[(1, 4)] == 0 and not list(copy_bus.backups.glob("*.json"))

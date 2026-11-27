@@ -1994,12 +1994,28 @@ class App(tk.Tk):
     def mit_active(self) -> bool:
         return self.mit.active() or self.mit_group.active()
 
-    def warn(self, title: str, text: str, parent=None) -> None:
-        """A warning box, or the status bar while MIT streams (a modal box would hide the stop button)."""
+    def _box(self, show, title: str, text: str, parent, colour: str = theme.WARN) -> None:
+        """The messagebox `show`, or the status bar while MIT streams (a modal box would hide the stop button)."""
         if self.mit_active():
-            self.note(f"{title}：{text}".replace("\n", " "), theme.DANGER)
+            self.note(f"{title}：{text}".replace("\n", " "), colour)
         else:
-            messagebox.showwarning(title, text, parent=parent or self)
+            show(title, text, parent=parent or self)
+
+    def warn(self, title: str, text: str, parent=None) -> None:
+        self._box(messagebox.showwarning, title, text, parent, theme.DANGER)
+
+    def error(self, title: str, text: str, parent=None) -> None:
+        self._box(messagebox.showerror, title, text, parent, theme.DANGER)
+
+    def info(self, title: str, text: str, parent=None) -> None:
+        self._box(messagebox.showinfo, title, text, parent)
+
+    def ask(self, title: str, text: str, parent=None, icon: str = "question") -> bool:
+        """Yes/no; while MIT streams no box opens and the answer is no."""
+        if self.mit_active():
+            self.note(f"{title}：{T('MIT 控制執行中，請先停止。')}", theme.DANGER)
+            return False
+        return messagebox.askyesno(title, text, icon=icon, parent=parent or self)
 
     def open_cia402(self):
         if not self.can_only(T("CiA 402 控制")):

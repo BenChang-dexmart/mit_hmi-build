@@ -302,7 +302,7 @@ class CalcDialog(tk.Toplevel):
         try:
             raw = self.entry.check_raw(int(self.display.get()))
         except Exception as exc:
-            messagebox.showerror(self.title(), str(exc), parent=self)
+            self.app.error(self.title(), str(exc), parent=self)
             return
         target, pid, m, entry, file = self.target.get(), self.pid, self.motor, self.entry, self.file
         app, on_written, gen = self.app, self.on_written, self.app.stop_gen
@@ -332,7 +332,7 @@ class CalcDialog(tk.Toplevel):
                 text += "\n\n" + T("這是通訊速率：重新上電後，轉接器與連線設定要改成相同的速率才連得上。")
             elif pid == "01-11":
                 text += "\n\n" + T("這是控制模式：重新上電後驅動器以新的模式啟動。")
-            if not messagebox.askyesno(self.title(), text, icon="warning", parent=self):
+            if not app.ask(self.title(), text, parent=self, icon="warning"):
                 return
         self.destroy()
 
@@ -778,9 +778,7 @@ class ParamsPage(Page):
             return path
 
         self.app.note(T("讀取參數中，請稍候…"), theme.MUTED)
-        self.app.run(
-            save, lambda p: messagebox.showinfo(T("參數另存為"), T("完成\n{p}", p=p)), T("參數另存為")
-        )
+        self.app.run(save, lambda p: self.app.info(T("參數另存為"), T("完成\n{p}", p=p)), T("參數另存為"))
 
     def open_file(self):
         path = filedialog.askopenfilename(
@@ -796,7 +794,7 @@ class ParamsPage(Page):
         try:
             columns = {"eep": Snapshot.load_json(path)} if path.lower().endswith(".json") else load_pelb(path)
         except Exception as exc:
-            messagebox.showerror(T("開啟檔案"), str(exc))
+            self.app.error(T("開啟檔案"), str(exc))
             return
         FileWindow(self.app, path, columns)
 
@@ -936,7 +934,7 @@ class FileWindow(tk.Toplevel):
         if self.app.refuse_while_controlled(T("寫入 {pid}", pid=pid), m, mit_only=pid != "01-11"):
             return
         gen = self.app.stop_gen
-        if not messagebox.askyesno(
+        if not self.app.ask(
             T("寫入 {pid}: 數值", pid=pid), T("Node {n}：確定要寫入 {v} ?", n=m.node, v=raw), parent=self
         ):
             return
@@ -972,10 +970,7 @@ class FileWindow(tk.Toplevel):
                 diff |= {pid for pid, _a, _b in snap.diff(self.columns[target]) if 1 <= int(pid[:2]) <= 9}
             self._fill(diff)
             self.status.configure(text=T("完成"))
-            if self.app.mit_active():  # MIT started during the read: no box over the stop button
-                self.app.note(T("總共有 {n} 處不一樣", n=len(diff)))
-            else:
-                messagebox.showinfo(T("完成"), T("總共有 {n} 處不一樣", n=len(diff)), parent=self)
+            self.app.info(T("完成"), T("總共有 {n} 處不一樣", n=len(diff)), parent=self)
 
         self.app.run(read, done, T("跟驅動器參數比較"))
 
@@ -1076,7 +1071,7 @@ class FileWindow(tk.Toplevel):
                 self.status.configure(text=T("完成"))
                 kept_back = notes + not_sent
                 same = T("沒有要寫入的參數。") if kept_back else T("參數檔與驅動器相同，沒有要寫入的參數。")
-                messagebox.showinfo(title, "\n\n".join([same, *kept_back]), parent=self)
+                self.app.info(title, "\n\n".join([same, *kept_back]), parent=self)
                 return
             lines = [
                 T(
@@ -1106,7 +1101,7 @@ class FileWindow(tk.Toplevel):
                     )
                 )
             lines += notes + not_sent
-            if not messagebox.askyesno(title, "\n\n".join(lines), icon="warning", parent=self):
+            if not self.app.ask(title, "\n\n".join(lines), parent=self, icon="warning"):
                 self.status.configure(text=T("未寫入"))
                 return
             if called_off():  # the box runs the event loop: an Enable or a stop may have come in
@@ -1133,12 +1128,10 @@ class FileWindow(tk.Toplevel):
                 n=count["not_run"],
             )
             self.status.configure(text=(T("寫入失敗") if failed else T("完成")) + "　" + summary)
-            if self.app.mit_active():  # MIT started meanwhile: no box over the stop button
-                self.app.note(T("寫入驅動器") + "：" + " ".join([*failed, summary]), theme.DANGER)
-            elif failed:
-                messagebox.showerror(T("寫入驅動器"), "\n".join(failed) + "\n\n" + summary, parent=self)
+            if failed:
+                self.app.error(T("寫入驅動器"), "\n".join(failed) + "\n\n" + summary, parent=self)
             elif count["not_run"]:  # stopped part-way: the EEP now holds a mix of old and new values
-                messagebox.showwarning(
+                self.app.warn(
                     T("寫入驅動器"),
                     T("只寫入了一部分參數：驅動器的 EEP 現在是新舊混合。請再寫入一次，或開啟備份檔寫回。")
                     + "\n\n"
@@ -1146,7 +1139,7 @@ class FileWindow(tk.Toplevel):
                     parent=self,
                 )
             else:
-                messagebox.showinfo(T("提示資訊"), T("完成!\n驅動器需要重新上電才會生效"), parent=self)
+                self.app.info(T("提示資訊"), T("完成!\n驅動器需要重新上電才會生效"), parent=self)
 
         self.app.run(read, ready, T("寫入驅動器"), on_error=failed)
 
@@ -1711,21 +1704,14 @@ class DiagnosisPage(Page):
             return
         pid = self._param_id(r)
         if pid and self.app.mit_active():  # a keypad or level box is modal: it would hide the stop button
-            self._tell(r.name, T("MIT 控制執行中，請先停止再修改參數。"))
+            self.app.info(r.name, T("MIT 控制執行中，請先停止再修改參數。"), parent=self)
         elif pid and self.motor is not None and self.motor is not self.app.motor:
             # the keypad writes the current axis: a window of another node must not open it
-            self._tell(r.name, T("要修改請先把目前軸切換到 Node {n}。", n=self.motor.node))
+            self.app.info(r.name, T("要修改請先把目前軸切換到 Node {n}。", n=self.motor.node), parent=self)
         elif pid and self.motor and self.motor.catalog and pid in self.motor.catalog:
             self.app.pages["params"].edit(pid)
         elif not pid:
-            self._tell(r.name, self._why_not(r))
-
-    def _tell(self, title: str, text: str) -> None:
-        """An info box, or the status bar while MIT streams (a modal box would hide the stop button)."""
-        if self.app.mit_active():
-            self.app.note(f"{title}：{text}")
-        else:
-            messagebox.showinfo(title, text, parent=self)
+            self.app.info(r.name, self._why_not(r), parent=self)
 
 
 # --------------------------------------------------------------------------- CiA 402 (§17 over SDO)

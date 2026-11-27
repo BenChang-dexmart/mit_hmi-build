@@ -1189,12 +1189,12 @@ class App(tk.Tk):
             **settings,
         }  # __main__ merged the saved connection and the command line
         set_lang(theme.load_settings().get("lang", "zh_TW"))
+        self.controller: Controller | None = None
         self.access_level = 0  # A_HMI 存取等級, 0 or 3: never saved, every start is level 0
         self.param_writes = 0  # batch parameter writes queued or running (submit_write)
         self.title("Dexmart HMI")
         self.geometry("1100x700")
         self.minsize(820, 570)  # 520 before the header band (about 50 px) took room from the tool column
-        self.controller: Controller | None = None
         self.motor = None
         self.online: set[int] = set()
         self.model_source: dict[int, str] = {}  # node -> "device_name" (1008h matched) or "dialog"
@@ -1239,6 +1239,16 @@ class App(tk.Tk):
         theme.save_settings({"lang": lang(), "connection": connection})
 
     # ------------------------------------------------------------------ access level (A_HMI 存取等級)
+    @property
+    def access_level(self) -> int:
+        return self._access_level
+
+    @access_level.setter
+    def access_level(self, level: int) -> None:
+        self._access_level = level
+        if self.controller is not None:
+            self.controller.access_level = level
+
     def locked(self, entry) -> bool:
         """An engineer-level parameter (.mdi2 Lv = 1) at access level 0: not named and not written."""
         return self.access_level < 3 and getattr(entry, "lv", "") == "1"
@@ -1839,7 +1849,9 @@ class App(tk.Tk):
                 int(time.time() * 1000) / 1000.0
             )  # truncate to ms so connect record is included
             log.info("connect", backend=s["backend"], channel=s["channel"], online=list(result[1]))
-            self.controller, online, current, self.model_source = result
+            controller, online, current, self.model_source = result
+            controller.access_level = self.access_level
+            self.controller = controller
             self.online = set(online)
             self._last_retry, self._tried = 0.0, {}
             self.motor = self.controller.motors[current]

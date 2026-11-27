@@ -10,7 +10,7 @@ from .i18n import T
 
 COMM_GROUP = 9
 
-Kind = Literal["free", "locked", "reserved"]
+Kind = Literal["free", "locked"]
 Cell = Literal["same", "change", "refused", "none"]
 
 
@@ -18,9 +18,8 @@ Cell = Literal["same", "change", "refused", "none"]
 class Choice:
     """One row of a group's exclusion menu.
 
-    kind "free": ticked and unticked on its own. "locked": never copied (the node id, an engineer-level row
-    at access level 0). "reserved": the file gives it no name, so it only follows the group's select-all
-    and clear."""
+    kind "free": ticked and unticked on its own. "locked": never copied (the node id, a row the file marks
+    reserved and gives no name, an engineer-level row at access level 0; Motor refuses the last two)."""
 
     id: str
     name: str
@@ -37,8 +36,8 @@ def menus(catalog, *, locked: set[str], offsets) -> dict[int, list[Choice]]:
         group = int(pid[:2])
         if not 1 <= group <= 9:
             continue
-        never = pid == NODE_ID_PARAM or pid in locked
-        kind: Kind = "locked" if never else "reserved" if entry.unnamed else "free"
+        never = pid == NODE_ID_PARAM or pid in locked or entry.unnamed
+        kind: Kind = "locked" if never else "free"
         name = "-" if pid in locked else entry.name
         excluded = never or group == COMM_GROUP or pid in offsets
         out.setdefault(group, []).append(Choice(pid, name, excluded, kind))

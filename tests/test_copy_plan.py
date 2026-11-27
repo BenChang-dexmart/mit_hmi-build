@@ -35,7 +35,7 @@ def test_menus_follow_the_parameter_file_and_start_from_the_defaults(oms2):
     assert all(c.excluded for c in menus[9])  # communication group
     assert (by_id["09-19"].excluded, by_id["09-19"].kind) == (True, "locked")  # node id: never copied
     assert (by_id["01-23"].name, by_id["01-23"].excluded, by_id["01-23"].kind) == ("-", True, "locked")
-    assert (by_id["06-27"].excluded, by_id["06-27"].kind) == (False, "reserved")
+    assert (by_id["06-27"].excluded, by_id["06-27"].kind) == (True, "locked")  # reserved, no name: never
     assert copy_plan.default_excluded(menus) == {c.id for c in by_id.values() if c.excluded}
 
 
@@ -50,12 +50,12 @@ def test_select_all_and_clear_move_the_whole_group_except_locked_rows(oms2):
     menus = _menus(oms2, locked={"01-23"})
     start = copy_plan.default_excluded(menus)
     everything = copy_plan.set_group(start, menus[1], True)
-    assert {pid for pid in everything if pid.startswith("01-")} == {
-        c.id for c in menus[1]
-    }  # reserved rows too
+    assert {pid for pid in everything if pid.startswith("01-")} == {c.id for c in menus[1]}
     nothing = copy_plan.set_group(everything, menus[1], False)
-    assert {pid for pid in nothing if pid.startswith("01-")} == {"01-23"}  # the locked row stays out
-    assert copy_plan.set_group(start, menus[9], False) & {c.id for c in menus[9]} == {"09-19"}
+    reserved = {pid for pid, e in oms2.items() if pid.startswith("01-") and e.unnamed}
+    assert reserved and {pid for pid in nothing if pid.startswith("01-")} == {"01-23"} | reserved
+    locked_9 = {c.id for c in menus[9] if c.kind == "locked"}
+    assert copy_plan.set_group(start, menus[9], False) & {c.id for c in menus[9]} == locked_9 >= {"09-19"}
     assert {pid for pid in nothing if not pid.startswith("01-")} == {pid for pid in start if pid[:2] != "01"}
 
 
@@ -166,7 +166,8 @@ def test_details_name_the_rows_that_still_differ_and_the_backup():
 
 
 def test_a_row_locked_in_the_targets_own_file_is_refused_for_that_target():
-    """On mock drives, without a window. 08-04 is reserved in OMS2MD1 V0100 and engineer-level in V0101."""
+    """On mock drives, without a window. 08-04 is reserved in OMS2MD1 V0100 and engineer-level in V0101:
+    each target's own file and the access level decide (Motor.check_many)."""
     from dexmart import Controller, MockDrive
     from dexmart_hmi.copy_params import read_comparison
 
@@ -174,17 +175,15 @@ def test_a_row_locked_in_the_targets_own_file_is_refused_for_that_target():
     drives[0].eep.update({(1, 4): 3500, (2, 1): 20000, (8, 4): 5})  # 02-01: the files allow 1..10000
     with Controller.mock(*drives, sdo_timeout=0.2) as controller:
         source, *targets = (controller.add_motor(n, "PJI106") for n in (6, 7, 8))
-        copied = {"01-04", "02-01", "03-05", "08-04"}
+        copied = {"01-04", "02-01", "08-04"}
         excluded = set(source.catalog) - copied
-        # V0101 locks 08-04 at level 0; 02-01 and 03-05 are made up: a row the drive refuses too, an equal row
-        locked = {7: set(), 8: {"02-01", "03-05", "08-04"}}
-        c = read_comparison(source, targets, excluded, locked)
+        c = read_comparison(source, targets, excluded)
         t7, t8 = c.targets
-        assert not t7.refused.keys() & {"08-04", "03-05"} and "存取等級 3" in t8.refused["08-04"]
+        assert "reserved" in t7.refused["08-04"] and "access level 3" in t8.refused["08-04"]
         assert "10000" in t8.refused["02-01"]  # the reason is the range: it holds at every level
-        assert c.cell("03-05", t8) == "same"  # a locked row that already equals the source needs no write
-        assert [c.cell("08-04", t) for t in c.targets] == ["change", "refused"]
-        assert copy_plan.plan(c, set()) == {7: {"01-04": 3500, "08-04": 5}, 8: {"01-04": 3500}}
-        assert "08-04" not in copy_plan.expected(c, set(), t8) and copy_plan.counts(c, set()).refused == 3
-        unlocked = read_comparison(source, targets, excluded, {7: set(), 8: set()})
-        assert copy_plan.plan(unlocked, set())[8] == {"01-04": 3500, "08-04": 5}
+        assert [c.cell("08-04", t) for t in c.targets] == ["refused", "refused"]
+        assert copy_plan.plan(c, set()) == {7: {"01-04": 3500}, 8: {"01-04": 3500}}
+        assert "08-04" not in copy_plan.expected(c, set(), t8) and copy_plan.counts(c, set()).refused == 4
+        controller.access_level = 3
+        unlocked = read_comparison(source, targets, excluded)
+        assert copy_plan.plan(unlocked, set()) == {7: {"01-04": 3500}, 8: {"01-04": 3500, "08-04": 5}}

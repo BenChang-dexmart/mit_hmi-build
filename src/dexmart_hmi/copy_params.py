@@ -57,25 +57,22 @@ def motor_offset_ids(motor) -> list[str]:
     return sorted({*offset_ids(motor.catalog), *offset_ids(motor.firmware_catalog)})
 
 
-def _view(wanted: dict[str, int], target, locked: set[str]) -> TargetView:
+def _view(wanted: dict[str, int], target) -> TargetView:
     """A target that gives no answer, has no parameter file or holds a write of unknown result gets `error`:
-    nothing goes to it. A differing row in `locked` is refused like one the drive's checks refuse."""
+    nothing goes to it."""
     try:
         now = target.read_all("eep").values
         differing = {pid: v for pid, v in wanted.items() if now.get(pid) != v}
-        refused = {pid: T("在這顆目標的參數檔是工程級，需要存取等級 3") for pid in differing if pid in locked}
-        refused |= {pid: brief(exc) for pid, exc in target.check_many(differing, "eep").items()}
+        refused = {pid: brief(exc) for pid, exc in target.check_many(differing, "eep").items()}
     except Exception as exc:
         return TargetView(target.node, error=brief(exc))
     return TargetView(target.node, now, refused)
 
 
-def read_comparison(
-    source, targets, excluded: set[str], locked: dict[int, set[str]], stopped=lambda: False
-) -> Comparison:
-    """Reads only: the source's EEP, then each target's EEP and which of the differing rows it would refuse.
-    locked: per target node, the rows its own parameter file keeps from the current access level.
-    A failed source read raises; a target that cannot be read gets its error in its TargetView."""
+def read_comparison(source, targets, excluded: set[str], stopped=lambda: False) -> Comparison:
+    """Reads only: the source's EEP, then each target's EEP and which of the differing rows it would refuse
+    (its own parameter file and the access level decide, Motor.check_many). A failed source read raises; a
+    target that cannot be read gets its error in its TargetView."""
     values = source.read_all("eep").values
     catalog = source.catalog or {}
     wanted = copy_plan.copy_values(values, catalog, excluded)
@@ -83,7 +80,7 @@ def read_comparison(
     for target in targets:
         if stopped():
             raise JobCancelled("compare stopped")
-        views.append(_view(wanted, target, locked[target.node]))
+        views.append(_view(wanted, target))
     return Comparison(wanted, copy_plan.left_out(values, catalog, excluded), tuple(views))
 
 
@@ -93,38 +90,13 @@ def copy_to(
     stamp: str,
     stop=None,
     *,
-    locked=lambda: (),
     expected=None,
     refused: int = 0,
 ) -> Report:
     """One target: backup, write, read back. Every failure goes into the report; nothing raises.
-    expected: the rows that must equal the source afterwards (default: the rows written).
-    locked(): the rows the access level keeps from this target as its parameter file and the level are at
-    that moment. Motor.write_many knows no access level, and a check made before this job was queued does
-    not see a file change queued ahead of it, so it is asked here, on the thread that writes: before the
-    backup and before every row. Once it names a row of `values`, nothing more is sent to this target."""
+    expected: the rows that must equal the source afterwards (default: the rows written). The target's
+    parameter file and the access level in force when each row goes out decide what it refuses (Motor)."""
     report = Report(target.node, refused=refused)
-    late = False
-
-    def barred() -> bool:
-        return not values.keys().isdisjoint(locked())
-
-    def halt() -> bool:
-        nonlocal late
-        if stop is not None and stop():
-            return True
-        late = barred()
-        return late
-
-    def note_locked() -> None:
-        report.error = T(
-            "這顆目標的參數檔或存取等級在比較之後變了，{x} 列未寫入，請重新比較。", x=report.not_run
-        )
-
-    if barred():
-        report.not_run = len(values)
-        note_locked()
-        return report
     try:
         before = target.read_all("eep")
         folder = backup_dir()
@@ -136,7 +108,7 @@ def copy_to(
         return report
     report.backup = str(path)
     try:
-        results = target.write_many(values, "eep", confirm=True, stop=halt)
+        results = target.write_many(values, "eep", confirm=True, stop=stop)
     except Exception as exc:  # refused before the first frame (range, mask, gate), or the link broke
         report.error, report.not_run = T("未寫入：{e}", e=brief(exc)), len(values)
         return report
@@ -149,8 +121,6 @@ def copy_to(
             report.unchanged += 1
         else:
             report.not_run += 1
-    if late:
-        note_locked()
     try:
         after = target.read_all("eep")
     except Exception as exc:
@@ -367,7 +337,6 @@ class GroupMenu:
         tree.column("id", width=64, stretch=False)
         tree.column("name", width=name_width)
         tree.tag_configure("locked", foreground=theme.MUTED)
-        tree.tag_configure("reserved", foreground=theme.MUTED)
         for c in self.choices:
             tick = ON if c.id in dialog.excluded else OFF
             tree.insert("", "end", iid=c.id, values=(tick, c.id, c.name), tags=(c.kind,))
@@ -696,13 +665,12 @@ class CopyDialog(tk.Toplevel):
         excluded = set(self.excluded)
         app, source = self.app, self.source
         targets = [app.controller.motors[n] for n in chosen]
-        locked = {t.node: app.locked_ids(t.catalog) for t in targets}  # each target's own file decides
         gen = app.stop_gen
         self._show_stage(results=False)
         self._set_busy(True, T("進行中，請耐心等待…"))
 
         def job():
-            return read_comparison(source, targets, excluded, locked, stopped=lambda: app.stop_gen != gen)
+            return read_comparison(source, targets, excluded, stopped=lambda: app.stop_gen != gen)
 
         def done(result):
             if isinstance(result, BaseException):
@@ -877,7 +845,12 @@ class CopyDialog(tk.Toplevel):
         def stopped():
             return app.stop_gen != gen
 
+        driver = source.driver
+
         def job():
+            # a file change queued ahead of this job: the rows were chosen from the old file
+            if source.driver is not driver:
+                raise SourceChanged
             now = source.read_all("eep").values
             if any(now.get(pid) != value for pid, value in c.wanted.items()):
                 raise SourceChanged
@@ -898,7 +871,6 @@ class CopyDialog(tk.Toplevel):
                             motors[node],
                             stamp,
                             stop=stopped,
-                            locked=lambda m=motors[node]: app.locked_ids(m.catalog),
                             expected=copy_plan.expected(c, unticked, view),
                             refused=refused,
                         )

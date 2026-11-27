@@ -398,7 +398,7 @@ def test_prepare_cannot_interleave_with_write(bench, monkeypatch):
 
 def test_reserved_row_takes_the_drive_range(bench):
     motor, drive, transport, _ = bench
-    pid = next(p for p, e in motor.catalog.items() if e.description == "保留" and e.check_drive_range)
+    pid = next(p for p, e in motor.catalog.items() if e.check_drive_range and not e.unnamed)
     key = tuple(int(x) for x in pid.split("-"))
     drive.max[key] = 0
     with pytest.raises(ConfigError, match="drive's own range"):
@@ -1099,12 +1099,12 @@ def _downloads(transport, since=0):
 
 def test_check_many_names_every_row_write_many_would_refuse_and_sends_no_write(bench):
     motor, drive, transport, _ = bench
-    drive.max[(6, 27)] = 60  # a reserved row: the drive's own Max/Min decide
-    values = {"01-04": 4000, "02-01": 20000, "06-27": 70, "09-19": 7}
+    drive.max[(7, 24)] = 60  # reserved in the file, named by params.json: the drive's own Max/Min decide
+    values = {"01-04": 4000, "02-01": 20000, "07-24": 70, "09-19": 7}
     sent = len(transport.sent)
     refused = motor.check_many(values, "eep")
-    assert set(refused) == {"02-01", "06-27", "09-19"}
-    assert "outside 1..10000" in str(refused["02-01"]) and "0..60" in str(refused["06-27"])
+    assert set(refused) == {"02-01", "07-24", "09-19"}
+    assert "outside 1..10000" in str(refused["02-01"]) and "0..60" in str(refused["07-24"])
     assert isinstance(refused["09-19"], SafetyError)
     refused |= motor.check_many({"09-19": 70000}, "eep")  # outside the file's range: that check comes first
     values["09-19"] = 70000
@@ -1113,7 +1113,7 @@ def test_check_many_names_every_row_write_many_would_refuse_and_sends_no_write(b
             motor.write_many({pid: values[pid]}, "eep", confirm=True)
     assert isinstance(refused["09-19"], ConfigError)
     assert _downloads(transport, sent) == []
-    passing = {"01-04": 4000, "06-27": 60}
+    passing = {"01-04": 4000, "07-24": 60}
     assert motor.check_many(passing, "eep") == {}
     assert [r.status for r in motor.write_many(passing, "eep", confirm=True)] == ["written", "written"]
 
@@ -1166,6 +1166,7 @@ def test_a_reserved_row_is_never_written_and_named_mit_rows_still_are(bench):
     assert isinstance(motor.check_many({"06-27": 50, "01-04": 4000}, "eep")["06-27"], SafetyError)
     assert set(motor.check_many({"06-27": 50, "01-04": 4000}, "eep")) == {"06-27"}
     assert _downloads(transport, sent) == []
+    drive.max[(7, 23)] = 100
     assert motor.write_raw("07-23", 33, "ram") == 33
 
 

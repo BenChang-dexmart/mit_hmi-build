@@ -146,15 +146,18 @@ class Worker:
         try:
             while True:
                 callback, result, exc = self._results.get_nowait()
-                try:  # one failing callback (e.g. a page destroyed by a language switch) must not stop the pump
-                    if not getattr(
-                        callback, "quiet", False
-                    ):  # App.probe of an axis that is not the current one
+                # one failing call (e.g. a page destroyed by a language switch) must not stop the pump, and a
+                # failing status bar must not skip the callback (App.submit_write counts the write down there)
+                if not getattr(callback, "quiet", False):  # App.probe of an axis that is not the current one
+                    try:
                         self._on_status(classify(exc), exc)
-                    if callback is not None:
+                    except Exception:
+                        self._root.report_callback_exception(*sys.exc_info())
+                if callback is not None:
+                    try:
                         callback(exc if exc is not None else result)
-                except Exception:
-                    self._root.report_callback_exception(*sys.exc_info())
+                    except Exception:
+                        self._root.report_callback_exception(*sys.exc_info())
         except queue.Empty:
             pass
         finally:

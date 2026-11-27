@@ -1303,6 +1303,27 @@ def test_a_stop_during_a_single_rows_range_read_sends_no_download(bench, monkeyp
     assert stopped and _downloads(transport, sent) == [] and drive.eep[(6, 27)] != 51
 
 
+def test_a_stop_during_the_dynamic_pages_select_read_sends_no_page_write(bench, monkeypatch):
+    """read_dynamic reads RAM 09-17 (with retries) before it writes the page: a stop in that read wins."""
+    motor, drive, transport, _ = bench
+    motor.use_driver_file(("K04", "MDS2", 100))
+    page = sorted(motor.driver.dynamic)[-1]
+    drive.max[(9, 17)] = page
+    stopped = []
+    read_raw = motor.read_raw
+
+    def read(pid, target):
+        if pid == "09-17":
+            stopped.append(True)
+        return read_raw(pid, target)
+
+    monkeypatch.setattr(motor, "read_raw", read)
+    sent = len(transport.sent)
+    with pytest.raises(SafetyError, match="stop"):
+        motor.read_dynamic(page, stop=lambda: bool(stopped))
+    assert _downloads(transport, sent) == [] and drive.ram[(9, 17)] != page
+
+
 def test_the_dynamic_page_select_is_written_where_the_file_marks_09_17_reserved(bench):
     motor, drive, *_ = bench
     motor.use_driver_file(("K04", "MDS2", 100))

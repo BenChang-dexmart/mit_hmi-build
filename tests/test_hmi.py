@@ -7110,3 +7110,59 @@ def test_file_write_all_refuses_when_the_driver_file_changed_after_the_window_wa
     assert drive.eep[(6, 27)] != 51 and not _downloads(multi, 6, mark)
     assert "驅動器型號已變更" in multi.status_label.cget("text")
     window.destroy()
+
+
+def test_access_level_sends_to_no_further_node_after_an_emergency_stop(multi, monkeypatch):
+    drives = multi.controller.transport.drives
+    node6 = multi.controller.motors[6]
+    write = node6.write_access_level
+
+    def write_then_estop(level):
+        write(level)
+        multi.stop_gen += 1
+
+    monkeypatch.setattr(node6, "write_access_level", write_then_estop)
+    multi.set_access_level(3)
+    multi.send_access_level()
+    _until(multi, lambda: drives[6].access_level == 3)
+    _pump(multi, 1.0)
+    assert drives[7].access_level != 3
+
+
+def test_monitor_dynamic_reader_passes_the_emergency_stop_check(app):
+    _connect(app)
+    monitor = app.pages["monitor"]
+    monitor._dynamic_ok = True
+    monitor.kind.set("dynamic")
+    seen = []
+    app.motor.read_dynamic = lambda page, stop=None: seen.append(stop) or {}
+    reader = monitor._reader()
+    app.stop_gen += 1
+    reader()
+    assert seen and seen[0] is not None and seen[0]()
+
+
+def test_dynamic_select_opens_no_box_while_mit_streams(app, monkeypatch):
+    _connect(app)
+    monitor = app.pages["monitor"]
+    asked = []
+    monkeypatch.setattr(app, "confirm", lambda *a, **k: asked.append(a) or True)
+    monkeypatch.setattr(app, "mit_active", lambda: True)
+    monitor.kind.set("dynamic")
+    monitor._source_changed()
+    assert not asked and monitor.kind.get() == "monitor" and not monitor._dynamic_ok
+    assert "MIT" in app.status_label.cget("text")
+
+
+def test_language_and_axis_refusals_open_no_box_while_mit_streams(multi, monkeypatch):
+    from dexmart_hmi.i18n import lang
+
+    boxes = []
+    for kind in ("showwarning", "showinfo", "showerror"):
+        monkeypatch.setattr(f"tkinter.messagebox.{kind}", lambda *a, **k: boxes.append(a))
+    monkeypatch.setattr(multi, "mit_active", lambda: True)
+    before = lang()
+    multi.set_language("en")
+    assert lang() == before and not boxes and "MIT" in multi.status_label.cget("text")
+    multi.select_axis(7)
+    assert multi.motor.node == 6 and not boxes

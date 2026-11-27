@@ -26,7 +26,7 @@ Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 UninstallDisplayIcon={app}\DexmartHMI.exe
-LicenseFile=..\..\LICENSE
+LicenseFile=..\LICENSE-customer.txt
 
 [Languages]
 #if FileExists(AddBackslash(CompilerPath) + "Languages\ChineseTraditional.isl")
@@ -52,7 +52,7 @@ Source: "..\..\app\driverlist\*"; DestDir: "{app}\driverlist"; Flags: ignorevers
 Source: "..\..\app\eds\*"; DestDir: "{app}\eds"; Flags: ignoreversion
 Source: "..\..\app\README.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\docs\manual\DexmartHMI-Manual.pdf"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\LICENSE-customer.txt"; DestDir: "{app}"; DestName: "LICENSE"; Flags: ignoreversion
 Source: "driver\*"; DestDir: "{app}\driver"; Flags: ignoreversion
 
 [Icons]

@@ -16,7 +16,7 @@ install -m644 src/dexmart/data/eds/*.eds "$root/opt/dexmart-hmi/eds/"
 install -Dm644 packaging/README.txt "$root/opt/dexmart-hmi/README.txt"
 install -Dm644 docs/manual/DexmartHMI-Manual.pdf "$root/opt/dexmart-hmi/DexmartHMI-Manual.pdf"
 sed -i "s/@VERSION@/$ver/g" "$root/opt/dexmart-hmi/README.txt"
-install -Dm644 LICENSE "$root/usr/share/doc/dexmart-hmi/copyright"
+install -Dm644 packaging/LICENSE-customer.txt "$root/usr/share/doc/dexmart-hmi/copyright"
 install -Dm644 scripts/99-dexmart-gsusb-can.rules "$root/lib/udev/rules.d/99-dexmart-gsusb-can.rules"
 # a wrapper, not a symlink: the program looks for driverlist/ and eds/ next to its own path
 install -Dm755 /dev/stdin "$root/usr/bin/dexmart-hmi" <<'SH'

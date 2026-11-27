@@ -697,7 +697,7 @@ class Motor:
             raise SafetyError("clear_warning_history needs confirm=True")
         self._maintenance(CLEAR_WARNING_HISTORY)
 
-    def write_access_level(self, level: int) -> None:
+    def write_access_level(self, level: int, *, stop=None) -> None:
         """Tell the drive the master's access level (0..3), as A_HMI does on its password Ok: 3064h sub 7Bh
         (see ACCESS_LEVEL_INDEX). The object is write only, so nothing is read back. Whether the drive takes
         a 16-bit download there and what the level changes inside the drive are UNKNOWN."""
@@ -705,6 +705,8 @@ class Motor:
             raise ConfigError(f"access level {level!r} outside 0..3")
         with self._op_lock:
             self._check_writable()
+            if stop is not None and stop():  # the stop may land while this waited for the lock
+                raise _Stopped(f"node {self.node}: stopped before the access level was sent; not written")
             self._download(ACCESS_LEVEL_INDEX, ACCESS_LEVEL_SUB, level, f"access level {level}")
 
     def read_net_io(self) -> tuple[int, int]:

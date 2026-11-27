@@ -1287,7 +1287,7 @@ class App(tk.Tk):
                     if m.driver is None and not m.verified:
                         refused[m.node] = "no parameter file"
                         continue
-                    m.write_access_level(level)
+                    m.write_access_level(level, stop=lambda: self.stop_gen != gen)
                     sent.append(m.node)
                 except SdoAbortError as exc:
                     refused[m.node] = str(exc)

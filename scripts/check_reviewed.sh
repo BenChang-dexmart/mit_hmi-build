@@ -4,10 +4,11 @@
 #   bash scripts/check_reviewed.sh [--allow-unreviewed]
 # Every code commit in origin/master..HEAD needs a reviewer PASS or PASS+NOTES on itself or on a later
 # commit of the same branch (its first-parent line) that is still in the range. A code commit is a
-# non-merge commit that changes src/, scripts/, packaging/ or requirements*.txt, or a merge whose combined
-# diff (git diff-tree --cc) under those paths is not empty. A FAIL from any reviewer on HEAD, on the newest
-# code commit of a branch, or on a later commit of that branch, blocks too, unless the `reviewer` passed a
-# later commit of the failed commit's own first-parent line. Uncommitted changes to those paths block.
+# non-merge commit that changes src/, scripts/, packaging/ or requirements*.txt, or a merge that under
+# those paths differs from the merge git makes on its own. A FAIL from any reviewer on HEAD, on the newest
+# code commit of a branch, or on a later commit of that branch, blocks too, unless a `reviewer` PASS
+# recorded after it names a later commit of the failed commit's own first-parent line. Uncommitted changes
+# to those paths block.
 # Exit 1 lists each one; --allow-unreviewed prints the list and goes on.
 set -euo pipefail
 allow=0
@@ -34,10 +35,18 @@ declare -A in_range=() covered=() cleared=() is_head=()
 for c in $(git rev-list "$base..HEAD"); do in_range[$c]=1; done
 # --full-history: without it a side branch whose merge leaves these paths as they were is skipped.
 mapfile -t code < <(git rev-list --no-merges --full-history "$base..HEAD" -- "${paths[@]}")
-# A merge is code when its combined diff is not empty: a conflict resolved to new content or a file
-# added in the merge itself. A merge that only takes each side's lines has an empty combined diff.
+# A two-parent merge is code when it differs from the merge git would make on its own (remerge-diff):
+# a conflict resolved by hand or by taking one side, a side's change dropped, a file added in the merge.
+# --cc misses the ones that keep a parent's whole file. git skips remerge-diff for an octopus merge, so
+# one that changes these paths against its first parent counts as code.
 for m in $(git rev-list --merges "$base..HEAD"); do
-    [ -z "$(git diff-tree --cc --no-commit-id "$m" -- "${paths[@]}")" ] || code+=("$m")
+    parents=$(git rev-list --parents -n 1 "$m" | wc -w)
+    if [ "$parents" -gt 3 ]; then
+        git diff --quiet "$m^1" "$m" -- "${paths[@]}" || code+=("$m")
+    elif [ -n "$(git -c log.showSignature=false show --no-ext-diff --no-color --no-notes --remerge-diff \
+        --format= "$m" -- "${paths[@]}")" ]; then
+        code+=("$m")
+    fi
 done
 for c in "${code[@]}"; do is_head[$c]=1; done
 line_of() { git rev-list --first-parent "$base..$1"; }
@@ -62,18 +71,19 @@ if [ -f "$ledger" ]; then
             first_pass=1
             for a in $(line_of "$sha"); do
                 covered[$a]=1
-                # The rest of the line lies before this PASS, so their FAILs are answered.
-                [ -n "$first_pass" ] || cleared[$a]=1
+                # The rest of the line lies before this PASS: it answers their FAILs recorded before it
+                # (the ledger only grows, so the line number orders verdicts).
+                [ -n "$first_pass" ] || cleared[$a]=$n
                 first_pass=
             done
             ;;
-        */FAIL) failed+=("$sha"$'\t'"$first") ;;
+        */FAIL) failed+=("$n $sha"$'\t'"$first") ;;
         esac
     done <"$ledger"
 fi
 for entry in ${failed[@]+"${failed[@]}"}; do
-    sha=${entry%%$'\t'*}
-    [ -z "${cleared[$sha]:-}" ] || continue
+    at=${entry%% *} sha=${entry#* } sha=${sha%%$'\t'*}
+    [ "${cleared[$sha]:-0}" -le "$at" ] || continue
     for a in $(line_of "$sha"); do
         if [ -n "${is_head[$a]:-}" ]; then
             fails+=("${entry#*$'\t'}")

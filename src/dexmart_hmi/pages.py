@@ -961,6 +961,7 @@ class FileWindow(tk.Toplevel):
             notes.append(
                 T("參數檔的 09-19（Node ID）是 {v}，與 Node {n} 不同，不會寫入。", v=file_id, n=m.node)
             )
+        driver = m.driver  # before the catalog: a file change in between refuses the write, never the reverse
         catalog = m.catalog or {}
         # at level 3 too: this button has no per-row choice, and a reserved row is never chosen by default
         reserved = {pid for pid in values if pid in catalog and catalog[pid].unnamed}
@@ -996,7 +997,15 @@ class FileWindow(tk.Toplevel):
             if self.app.locked_ids(m.catalog) & values.keys():  # the level dropped since the rows were chosen
                 self.status.configure(text=T("存取等級已變更，未寫入。"))
                 return True
+            if m.driver is not driver:  # the reserved rows were left out by the old file; level 3 takes them
+                self.status.configure(text=T("驅動器型號已變更，未寫入。"))
+                return True
             return False
+
+        def write():
+            if m.driver is not driver:  # a file change queued in the worker ahead of this job
+                raise SafetyError(T("驅動器型號已變更，未寫入。"))
+            return m.write_many(values, "eep", confirm=True, stop=lambda: self.app.stop_gen != gen)
 
         def read():  # nothing is written without a backup of what the drive holds now
             before = m.read_all("eep")
@@ -1051,7 +1060,7 @@ class FileWindow(tk.Toplevel):
             self.status.configure(text=T("進行中，請耐心等待…"))
 
             self.app.run(
-                lambda: m.write_many(values, "eep", confirm=True, stop=lambda: self.app.stop_gen != gen),
+                write,
                 done,
                 T("寫入驅動器"),
                 on_error=failed,

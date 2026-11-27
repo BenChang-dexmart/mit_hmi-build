@@ -451,6 +451,8 @@ TABLE: dict[str, str] = {
     "Node {n}：{k} 列": "Node {n}: {k} rows",
     "未寫入：{e}": "Not written: {e}",
     "來源的參數在比較之後改變了，未寫入，請重新比較。": "The source changed after the comparison; nothing was written. Compare again.",
+    "目標的驅動器型號在比較之後改變了，未寫入，請重新比較。": "A target's driver model changed after the comparison; nothing was written. Compare again.",
+    "驅動器型號已變更，未寫入。": "The driver model changed; nothing was written.",
     "存取等級已變更，請重新比較。": "The access level changed. Compare again.",
     "MIT 控制執行中，請先停止再寫入參數。": "MIT control is running; stop it before writing parameters.",
     "參數檔標為保留的參數 {k} 個不會寫入。": "{k} parameters the parameter file marks reserved are not written.",

@@ -26,6 +26,16 @@ class SourceChanged(Exception):
     """The source no longer holds what the comparison read: the table is out of date and nothing is written."""
 
 
+class TargetChanged(Exception):
+    """A target's parameter file is no longer the one its refused rows were decided from: nothing is written."""
+
+
+def target_changed(c: Comparison, motors) -> bool:
+    return any(
+        not v.error and (v.node not in motors or motors[v.node].driver is not v.driver) for v in c.targets
+    )
+
+
 def backup_dir():
     return hlog.log_dir().parent / "backups"
 
@@ -61,6 +71,7 @@ def _view(wanted: dict[str, int], target, by_hand: set[str]) -> TargetView:
     """A target that gives no answer, has no parameter file or holds a write of unknown result gets `error`:
     nothing goes to it. A row the target's file marks reserved is refused unless the user chose it by hand
     as a reserved row of the source."""
+    driver = target.driver  # before the catalog: a file change in between voids the view, never the reverse
     try:
         now = target.read_all("eep").values
         differing = {pid: v for pid, v in wanted.items() if now.get(pid) != v}
@@ -71,7 +82,7 @@ def _view(wanted: dict[str, int], target, by_hand: set[str]) -> TargetView:
     for pid in differing.keys() - by_hand - refused.keys():
         if pid in own and own[pid].unnamed:
             refused[pid] = f"{pid} is reserved in the parameter file of node {target.node}; not copied"
-    return TargetView(target.node, now, refused)
+    return TargetView(target.node, now, refused, driver=driver)
 
 
 def read_comparison(source, targets, excluded: set[str], stopped=lambda: False) -> Comparison:
@@ -656,6 +667,17 @@ class CopyDialog(tk.Toplevel):
         self.status.configure(text=T("存取等級已變更，請重新比較。"))
         return True
 
+    def _void_if_target_changed(self, c: Comparison) -> bool:
+        """At level 3 Motor writes a reserved row: only the comparison knows the user did not choose it."""
+        if not target_changed(c, self.app.controller.motors):
+            return False
+        self._void_for_target()
+        return True
+
+    def _void_for_target(self):
+        self._invalidate()
+        self.status.configure(text=T("目標的驅動器型號在比較之後改變了，未寫入，請重新比較。"))
+
     # ------------------------------------------------------------------ compare
     def compare(self):
         if self.busy or not self._bound():
@@ -812,7 +834,7 @@ class CopyDialog(tk.Toplevel):
             app.warn(title, T("MIT 控制執行中，請先停止再複製參數。"))
             return
         nodes = [t.node for t in c.targets]
-        if self._controlled(nodes) or self._level_changed():
+        if self._controlled(nodes) or self._level_changed() or self._void_if_target_changed(c):
             return
         unticked = set(self.unticked)
         plans = copy_plan.plan(c, unticked)
@@ -831,7 +853,7 @@ class CopyDialog(tk.Toplevel):
         # the box ran the event loop: a stop, an Enable, a reconnect or a new comparison may have come in
         if not self.winfo_exists() or self.comparison is not c or not self._bound():
             return
-        if self._level_changed():
+        if self._level_changed() or self._void_if_target_changed(c):
             return
         if app.stop_gen != gen or app.mit_active() or self._controlled(nodes):
             self.status.configure(text=T("未寫入"))
@@ -860,6 +882,8 @@ class CopyDialog(tk.Toplevel):
             now = source.read_all("eep").values
             if any(now.get(pid) != value for pid, value in c.wanted.items()):
                 raise SourceChanged
+            if target_changed(c, motors):
+                raise TargetChanged
             reports = []
             for view in c.targets:
                 node = view.node
@@ -899,6 +923,9 @@ class CopyDialog(tk.Toplevel):
             if isinstance(reports, SourceChanged):
                 self._invalidate()
                 self.status.configure(text=T("來源的參數在比較之後改變了，未寫入，請重新比較。"))
+                return
+            if isinstance(reports, TargetChanged):
+                self._void_for_target()
                 return
             if isinstance(reports, BaseException):  # the source was not read: no target was touched
                 self.status.configure(text=T("未寫入：{e}", e=brief(reports)))

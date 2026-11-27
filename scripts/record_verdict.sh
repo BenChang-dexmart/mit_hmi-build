@@ -49,7 +49,8 @@ mkdir -p -- "$(dirname -- "$ledger")"
 # A FAIL repeated after a PASS still blocks, so only a repeat of the last line is skipped.
 if [ -f "$ledger" ]; then
     if [ "$result" = FAIL ]; then seen=$(tail -n 1 -- "$ledger"); else seen=$(<"$ledger"); fi
-    if cut -f1,2,5 <<<"$seen" | grep -qxF -- "$sha"$'\t'"$kind"$'\t'"$line"; then
+    # Not grep -q in a pipe: it quits at the first match, and cut's SIGPIPE fails the test under pipefail.
+    if grep -qxF -- "$sha"$'\t'"$kind"$'\t'"$line" < <(cut -f1,2,5 <<<"$seen"); then
         echo "already in $ledger: ${sha:0:7} $kind $result"
         exit 0
     fi

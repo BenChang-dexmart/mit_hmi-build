@@ -14,7 +14,7 @@ from importlib.resources import files
 from importlib.resources.abc import Traversable
 from pathlib import Path, PurePath
 
-from .driverlist import DriverFile, firmware_matches
+from .driverlist import DriverFile
 from .params import WRITE_TARGETS, parameter_at
 
 DATA_TYPES = {  # CiA 301 §7.4.7
@@ -318,14 +318,22 @@ def scan(external: Path | None = None) -> ScanResult:
 
 
 def eds_file_for(firmware: str, external: Path | None = None) -> EdsFile | None:
-    """The file for this exact 100Ah string, matched as a DRIVERLIST file is (model and version; the revision
-    letter and build stamp are ignored, no nearby version). Of several files the first of scan() is taken:
-    a file the user put in the external folder, else the first variant by name (CiA 402 before MultiCMD).
-    The variants differ only in DefaultValue."""
+    """The file for this 100Ah string: of its model (DRIVERLIST Model + FW) the file of its version, else
+    the highest version below it, else the lowest above it (user 2026-11-27: the model decides, not the
+    version). The revision letter and build stamp are ignored. Of several files of the chosen version the
+    first of scan() is taken: a file the user put in the external folder, else the first variant by name
+    (CiA 402 before MultiCMD). The variants differ only in DefaultValue. Which rows can be written never
+    depends on this choice: writable_parameter() asks the drive's own DRIVERLIST file."""
+    best: tuple[tuple[bool, bool, int], EdsFile] | None = None
     for file in scan(external).files:
-        if firmware_matches(firmware, file.model, "", file.version):
-            return file
-    return None
+        m = re.match(rf"{re.escape(file.model)}V(\d+)", firmware)  # as driverlist.firmware_matches() reads it
+        if m is None:
+            continue
+        version = int(m[1])
+        rank = (file.version != version, file.version > version, abs(file.version - version))
+        if best is None or rank < best[0]:  # strict: the first file of a version keeps its place
+            best = (rank, file)
+    return None if best is None else best[1]
 
 
 def load(file: EdsFile) -> Dictionary:

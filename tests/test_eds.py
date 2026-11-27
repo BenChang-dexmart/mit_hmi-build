@@ -140,8 +140,7 @@ def test_file_for_a_firmware_and_the_variant_it_picks():
     f = eds.eds_file_for(FW)
     assert f.name == "OMS2MD1_V0100_20260506_R10_CIA402CAN.eds"  # of two variants: CiA 402 first, by name
     assert eds.eds_file_for("M01VDU1V300 20250711").name == "M01VDU1_V0300_20250711_R10.eds"
-    assert eds.eds_file_for("OMS2MD1V101b 2026111110T11") is None  # no fallback to a nearby version
-    assert eds.eds_file_for("OMS2MD1V1000") is None  # V1000 is not V100
+    assert eds.eds_file_for("OMS2MD1V1000").version == 100  # no V1000 file: the nearest, see below
     assert eds.eds_file_for("UNKNOWN") is None and eds.dictionary_for("") is None
 
 
@@ -164,7 +163,69 @@ def test_a_revision_letter_in_the_file_name_matches_like_the_firmware_string():
     assert eds.parse_name("notes.eds") is None and eds.parse_name("OMS2MD1_V0100.eds") is None
     f = eds.eds_file_for("J06VDU1V204b 2025112510T11")
     assert f.name == "J06VDU1_V0204b_20251125_R10_Cia402_CAN.eds" and f.revision == "b"
-    assert eds.eds_file_for("J06VDU1V2040") is None
+    assert eds.eds_file_for("J06VDU1V2040").name == f.name  # no V2040 file: the nearest older one
+
+
+V101 = "OMS2MD1V101b 2026112010T2"  # the bench PJI106 of 2026-11-27; no V0101 EDS is bundled
+
+
+def test_a_version_without_a_file_takes_the_same_model_s_nearest_older_file():
+    f = eds.eds_file_for(V101)
+    assert f.name == "OMS2MD1_V0100_20260506_R10_CIA402CAN.eds" and f.origin == "bundled"
+    assert eds.dictionary_for(V101).file == f
+    assert eds.eds_file_for("J06VDU1V203 2025010110T1").name == "J06VDU1_V0202_20230518_R10.eds"
+    assert eds.eds_file_for("I04VDU1V502").version == 501 and eds.eds_file_for("I04VDU1V9999").version == 503
+
+
+def test_a_drive_older_than_every_file_takes_the_lowest_newer_one():
+    assert eds.eds_file_for("OMS2MD1V99 2026010110T1").name == "OMS2MD1_V0100_20260506_R10_CIA402CAN.eds"
+    assert eds.eds_file_for("J06VDU1V100").name == "J06VDU1_V0202_20230518_R10.eds"
+
+
+def test_the_nearest_file_is_one_of_the_same_model_only():
+    assert eds.eds_file_for("OMS3MD1V100 2026010110T1") is None
+    assert (
+        eds.eds_file_for("OMS1MD1V100").model == "OMS1MD1"
+        and eds.eds_file_for("OMS2MD1V101").model == "OMS2MD1"
+    )
+    assert eds.eds_file_for("OMS2MD1 V101") is None and eds.eds_file_for("XOMS2MD1V101") is None
+
+
+def test_an_older_file_wins_over_a_closer_newer_one(tmp_path):
+    folder = tmp_path / "eds"
+    _write(folder, "OMS2MD1_V0103_20270101_R10.eds")
+    assert eds.eds_file_for("OMS2MD1V102", folder).version == 100  # V0100 is 2 below, V0103 only 1 above
+    assert eds.eds_file_for("OMS2MD1V104", folder).version == 103
+
+
+def test_the_nearest_version_keeps_the_external_and_variant_order(tmp_path):
+    folder = tmp_path / "eds"
+    _write(folder, "OMS2MD1_V0100_20270101_R10_MultiCMD.eds")  # sorts after the bundled CIA402CAN by name
+    _write(folder, "OMS2MD1_V0099_20270101_R10.eds")
+    assert eds.eds_file_for(V101, folder).source.endswith("OMS2MD1_V0100_20270101_R10_MultiCMD.eds")
+    assert eds.eds_file_for(V101, folder).origin == "external"
+    _write(folder, "OMS2MD1_V0101_20270101_R10.eds")
+    assert eds.eds_file_for("OMS2MD1V1000", folder).version == 101  # V1000 is read as 1000, not as V100
+    assert eds.eds_file_for("OMS2MD1V100b", folder).version == 100  # an exact file still wins
+
+
+def test_an_older_eds_on_a_newer_drive_writes_only_what_the_drive_s_own_file_defines():
+    """A V0100 EDS on a V0101 drive: the V0101 DRIVERLIST file alone decides which rows are parameters."""
+    dictionary, driver = eds.dictionary_for(V101), driver_file_for(V101)
+    assert dictionary.file.version == 100 and driver is not None
+    writable = {eds.writable_parameter(e, driver) for e in _entries(dictionary)} - {None}
+    assert writable and all(p in driver.params and not driver.params[p].reserved for p, _ in writable)
+    assert {p for p, _ in writable} == {p for p, row in driver.params.items() if not row.reserved}
+    reserved = [
+        e
+        for e in _entries(dictionary)
+        if (at := parameter_at(e.index, e.sub)) and at[0] in driver.params and driver.params[at[0]].reserved
+    ]
+    assert len(reserved) > 100 and {e.access for e in reserved} & {"rw", "rww"}
+    assert all(eds.writable_parameter(e, driver) is None for e in reserved)  # the EDS says rww: not enough
+    assert all(eds.writable_parameter(e, None) is None for e in _entries(dictionary))
+    for index in (0x6040, 0x300A, 0x3051, 0x1017):
+        assert all(eds.writable_parameter(e, driver) is None for e in dictionary.objects[index].entries)
 
 
 def _write(folder, name, text="[1000]\nParameterName=Device Type\nDataType=0x0007\nAccessType=ro\n"):

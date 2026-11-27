@@ -503,11 +503,39 @@ def test_a_uart_link_has_no_od(app, boxes):
     assert app.notebook.tab(od, "state") == "normal" and str(view.entrycget(index, "state")) == "normal"
 
 
+def test_a_drive_version_without_an_eds_shows_the_same_model_s_nearest_file(app, boxes, monkeypatch):
+    """The bench PJI106 of 2026-11-27 reports V0101; only V0100 EDS files exist. Writes still need the
+    drive's own V0101 parameter file."""
+    from dexmart import MockDrive
+    from dexmart_hmi import app as app_mod
+
+    v101 = "OMS2MD1V101b 2026112010T2"
+    monkeypatch.setattr(app_mod, "_mock_drives", lambda nodes: [MockDrive(6, firmware_version=v101)])
+    od = _show(app)
+    _connect(app)
+    assert app.motor.identity.firmware_version == v101 and (
+        app.motor.driver.model,
+        app.motor.driver.fw,
+        app.motor.driver.version,
+    ) == ("OMS2", "MD1", 101)
+    assert od.eds_box.get() == "OMS2MD1 V0100" and len(od.tree.get_children()) == 156
+    assert od.file_text.cget("text") == "OMS2MD1_V0100_20260506_R10_CIA402CAN.eds（內建）"
+    _expand(od, "3001")
+    assert od.tree.set("3001:1D", "name").startswith("01-29  ")  # a V0101 parameter, named by its file
+    assert od.tree.set("3001:12", "name") == "Reserved"  # 01-18: reserved in V0101, rww in the EDS
+    assert "link" not in od.tree.item("3001:12", "tags") and "link" in od.tree.item("3001:1D", "tags")
+    start = _settle(app)
+    _double_click(app, od, "6040")
+    _pump(app, 0.5)
+    assert not _keypads(app) and not boxes and "6040h" in app.status_label.cget("text")
+    assert {r[0] for r in _sdo(app, start)} <= {"up"} and _drive(app).controlwords == []
+
+
 def test_a_firmware_without_an_eds_says_only_that(app, monkeypatch):
     from dexmart import MockDrive
     from dexmart_hmi import app as app_mod
 
-    other = "OMS2MD1V101b 2026111110T11"
+    other = "OMS3MD1V100 2026111110T11"  # no EDS of this model at all
     monkeypatch.setattr(app_mod, "_mock_drives", lambda nodes: [MockDrive(6, firmware_version=other)])
     od = _show(app)
     _connect(app)

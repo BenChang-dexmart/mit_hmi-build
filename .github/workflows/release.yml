@@ -63,6 +63,7 @@ jobs:
           sudo apt-get install -y -q ./dist/deb/dexmart-hmi_${ver}_amd64.deb
           test -f /lib/udev/rules.d/99-dexmart-gsusb-can.rules
           test -f /opt/dexmart-hmi/driverlist/OMS2MD1/OMS2MD1_V0100_Note_CH.mdi2
+          test -f /opt/dexmart-hmi/eds/OMS2MD1_V0100_20260506_R10_CIA402CAN.eds
           dexmart-hmi --help >/dev/null
           rm -rf ~/.config/dexmart_hmi
           rc=0
@@ -109,9 +110,10 @@ jobs:
         shell: bash
         run: |
           ver=$(grep -m1 '^__version__' src/dexmart/__init__.py | cut -d'"' -f2)
-          mkdir -p app release
+          mkdir -p app/eds release
           cp dist/DexmartHMI.exe "app/DexmartHMI-$ver-Windows.exe"
           bash scripts/layout_driverlist.sh app/driverlist
+          cp src/dexmart/data/eds/*.eds app/eds/
           sed "s/@VERSION@/$ver/g" packaging/README.txt > app/README.txt
           choco install innosetup -y --no-progress >/dev/null
           "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" -Q "-DAppVersion=$ver" "-DCertThumb=${{ steps.sign.outputs.thumb }}" packaging/windows/setup.iss

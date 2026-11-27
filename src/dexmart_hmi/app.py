@@ -1254,6 +1254,7 @@ class App(tk.Tk):
         log.info("access level", level=level)
         self._retitle()
         self.pages["params"]._fill()  # engineer-level names appear or go
+        self.pages["od"].rename()
         for window in self.winfo_children():
             if type(window).__name__ == "FileWindow":
                 window._fill()
@@ -1405,6 +1406,7 @@ class App(tk.Tk):
         self.notebook = ttk.Notebook(self.body)
         self.notebook.pack(side="left", fill="both", expand=True, padx=(6, 4), pady=(4, 2))
 
+        from .od_page import OdPage
         from .pages import Cia402Window, DiagnosisPage, MitWindow, MonitorPage, NetIoWindow, ParamsPage
 
         self.pages = {}
@@ -1412,10 +1414,12 @@ class App(tk.Tk):
             ("params", T("參數"), ParamsPage),
             ("monitor", T("監視資料"), MonitorPage),
             ("diag", T("診斷"), DiagnosisPage),
+            ("od", "OD", OdPage),
         ):
             page = cls(self.notebook, self)
             self.notebook.add(page, text=title)
             self.pages[key] = page
+        self.show_od()
         self.mit = MitWindow(self)  # tool windows exist all the time, hidden until opened
         from .mit_group_window import MitGroupWindow
 
@@ -1470,7 +1474,7 @@ class App(tk.Tk):
                 ("離開", self._quit),
             ],
         )
-        cascade(
+        view = cascade(
             "檢視",
             [
                 ("驅動器資料", self.show_info),
@@ -1478,8 +1482,13 @@ class App(tk.Tk):
                 None,
                 ("監視資料（另開視窗）", lambda: self.detach("monitor")),
                 ("診斷（另開視窗）", lambda: self.detach("diag")),
+                None,
             ],
         )
+        self.od_var = tk.BooleanVar(value=self.settings.get("od") is True)
+        view.add_checkbutton(label=T("OD（物件字典）"), variable=self.od_var, command=self._od_toggled)
+        self._view_menu = view  # show_od() switches its last entry, this one
+        self._menu_labels.append((view, view.index("end"), "OD（物件字典）"))
         cascade(
             "工具",
             [
@@ -1521,6 +1530,21 @@ class App(tk.Tk):
             ],
         )
         self.configure(menu=menu)
+
+    def _od_toggled(self):
+        self.settings["od"] = self.od_var.get()
+        self.save()
+        self.show_od()
+        self.pages["od"].refresh()
+        if self.od_var.get():
+            self.notebook.select(self.pages["od"])
+
+    def show_od(self, uart: bool = False):
+        """The OD tab, right after 診斷, follows 檢視 → OD. A UART link has no object dictionary: the tab and
+        the menu entry are off while it is connected."""
+        self._view_menu.entryconfigure("end", state="disabled" if uart else "normal")
+        on = self.od_var.get() and not uart
+        self.notebook.tab(self.pages["od"], state="normal" if on else "hidden")
 
     def _label_menu(self):
         for sub, index, text in self._menu_labels:

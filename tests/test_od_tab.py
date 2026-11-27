@@ -1,0 +1,920 @@
+"""The OD tab (dexmart_hmi.od_page) on the mock drive: what it shows, what it reads, and that the only
+frames it can cause on a write go through the 參數 page's keypad. Mock only."""
+# ruff: noqa: F811  (the `app` fixture is imported from test_hmi and named again as each test's argument)
+
+import time
+
+import pytest
+from test_hmi import (  # noqa: F401  (app and multi are fixtures)
+    _connect,
+    _drive,
+    _net_io,
+    _pump,
+    _quiet,
+    _until,
+    app,
+    multi,
+)
+
+from dexmart import eds
+from dexmart.driverlist import driver_file_for
+from dexmart.errors import SdoAbortError
+from dexmart_hmi import od_page
+
+FW = "OMS2MD1V100b 2026070210T11"
+OD_LABEL = "OD（物件字典）"
+
+
+def _dictionary():
+    return eds.dictionary_for(FW)
+
+
+def _rows(**kw):
+    from dexmart.catalog import build_catalog
+    from dexmart.models import load_params
+
+    driver = driver_file_for(FW)
+    args = {"driver": driver, "catalog": build_catalog(driver, load_params()), "locked": frozenset()}
+    return od_page.build_rows(_dictionary(), **{**args, **kw})
+
+
+def test_rows_name_parameters_from_the_parameter_file_and_mark_the_writable_ones():
+    rows = {r.iid: r for r in _rows()}
+    assert len([r for r in rows.values() if r.parent == ""]) == 156 and len(rows) == 156 + 1802
+    obj = rows["3001"]
+    assert (obj.label, obj.name, obj.type, obj.access, obj.entry) == (
+        "3001h",
+        "Dexmart - P1 Parameter Value",
+        "ARRAY",
+        "",
+        None,
+    )
+    mode = rows["3001:0B"]
+    assert (mode.label, mode.parent, mode.type, mode.access) == ("3001h:0B", "3001", "UNSIGNED16", "rww")
+    assert mode.name == "01-11  M1: 控制模式" and mode.param == ("01-11", "eep")
+    assert rows["303D:0B"].param == ("01-11", "ram") and rows["303D:0B"].name == mode.name
+    assert (
+        rows["300B:0B"].name == mode.name and rows["300B:0B"].param is None
+    )  # default table: named, read-only
+    assert rows["3008:02"].name == "Reserved" and rows["3008:02"].param is None  # the file has no name for it
+    word = rows["6040"]
+    assert (word.label, word.name, word.type, word.access) == ("6040h", "Controlword", "UNSIGNED16", "rww")
+    assert word.entry is not None and word.param is None
+    writable = {r.iid[:4] for r in rows.values() if r.param}
+    assert writable == {f"{i:04X}" for i in (*range(0x3001, 0x300A), *range(0x303D, 0x3046))}
+
+
+def test_rows_without_a_parameter_file_or_for_a_locked_parameter_keep_the_eds_name():
+    bare = {r.iid: r for r in _rows(driver=None, catalog=None)}
+    assert bare["3001:0B"].name == "M1: Control Mode" and bare["3001:0B"].param is None
+    assert not [r for r in bare.values() if r.param]
+    locked = {r.iid: r for r in _rows(locked=frozenset({"01-01"}))}
+    assert (
+        locked["3001:01"].name == "M1: Motor-Sensor Type"
+    )  # the EDS is the customer's file; no DRIVERLIST name
+    assert locked["3001:01"].param == ("01-01", "eep")  # the keypad path asks for the access level
+
+
+def test_search_shows_objects_by_index_or_name():
+    rows = _rows()
+
+    def shown(text):
+        return od_page.visible_rows(rows, text)
+
+    assert shown("") is None and shown("   ") is None  # no filter
+    assert shown("6040") == {"6040"} and shown("6040h") == {"6040"} and shown("0x6040") == {"6040"}
+    beat = shown("heartbeat")  # 1017h by its EDS name, 09-29 by its parameter-file name in the five tables
+    assert (
+        {"1017", "3009", "3009:1D", "3045", "3045:1D"} <= beat and len(beat) == 11 and "3009:1C" not in beat
+    )
+    whole = shown("3001")
+    assert "3001" in whole and "3001:0B" in whole and len(whole) == 34
+    assert shown("3001:0b") == {"3001", "3001:0B"} and shown("3001h:0B") == {"3001", "3001:0B"}
+    by_name = shown("控制模式")
+    assert {"3001", "3001:0B", "303D", "303D:0B"} <= by_name and "3001:0C" not in by_name
+    assert shown("01-11") >= {"3001:0B", "303D:0B"}
+    assert shown("60") >= {"6040", "6041", "60FF"} and "1600" not in shown("60")
+    assert shown("no such thing") == set()
+
+
+def test_value_text_shows_decimal_and_hex():
+    def entry(data_type):
+        return eds.OdEntry(0x2000, 0, "x", data_type, "ro")
+
+    assert od_page.value_text(entry(0x0006), b"\xe8\x03") == "1000 (0x03E8)"
+    assert od_page.value_text(entry(0x0003), b"\xfb\xff") == "-5 (0xFFFB)"
+    assert od_page.value_text(entry(0x0007), b"\x92\x01\x02\x00") == "131474 (0x00020192)"
+    assert od_page.value_text(entry(0x0005), b"\x07") == "7 (0x07)"
+    assert od_page.value_text(entry(0x0009), b"01-OMS2C-N015RE") == "01-OMS2C-N015RE"
+    assert od_page.value_text(entry(0x0005), b"\x07\x01") == "07 01"
+    abort = SdoAbortError(6, 0x3001, 0, 0x06020000, "Object does not exist in the object dictionary.")
+    assert (
+        od_page.value_text(entry(0x0005), abort)
+        == "06020000h Object does not exist in the object dictionary."
+    )
+
+
+# --------------------------------------------------------------------------- the window
+def _od_menu(app):
+    bar = app.nametowidget(app["menu"])
+    view = app.nametowidget(bar.entrycget(1, "menu"))
+    index = next(i for i in range(view.index("end") + 1) if view.type(i) == "checkbutton")
+    return view, index
+
+
+def _show(app):
+    """Tick 檢視 → OD and bring the tab to the front (the 參數 and 診斷 pages poll only while shown)."""
+    view, index = _od_menu(app)
+    if not app.od_var.get():
+        view.invoke(index)
+    od = app.pages["od"]
+    app.notebook.select(od)
+    app.update()
+    return od
+
+
+def _settle(app) -> int:
+    """Wait until the other pages finished what they queued at connect; returns the number of frames sent.
+    The 監視資料 page reads 3046h twice a second on any tab: its own Hold box stops that."""
+    app.pages["monitor"].hold.set(True)
+    sent = app.controller.transport.sent
+    count, since, end = len(sent), time.monotonic(), time.monotonic() + 20
+    while time.monotonic() < end:
+        app.update()
+        time.sleep(0.01)
+        if len(sent) != count:
+            count, since = len(sent), time.monotonic()
+        elif time.monotonic() - since > 0.6 and not app.worker.busy():
+            return count
+    raise AssertionError("the bus never went quiet")
+
+
+def _sdo(app, start: int = 0) -> list[tuple[str, int, int]]:
+    """("up" | "down", index, sub) of every SDO initiate request the mock received since frame `start`."""
+    out = []
+    for f in app.controller.transport.sent[start:]:
+        if f.can_id == 0x600 + app.motor.node and f.data[0] >> 5 in (1, 2):
+            out.append(("down" if f.data[0] >> 5 == 1 else "up", f.data[1] | f.data[2] << 8, f.data[3]))
+    return out
+
+
+def _expand(od, iid):
+    od.tree.item(iid, open=True)
+    od.tree.focus(iid)
+    od.tree.event_generate("<<TreeviewOpen>>")
+    od.update()
+
+
+def _double_click(app, od, iid):
+    if od.tree.selection() != (iid,):  # the first click of the pair selects the row
+        od.tree.selection_set(iid)
+    od.tree.focus(iid)
+    app.update()
+    od._edit()  # what <Double-1> on the row calls
+    app.update()
+
+
+def _keypad(app):
+    """The keypad a double-click on a parameter opens once the row's value has been read again."""
+    _until(app, lambda: _keypads(app))
+    [keypad] = _keypads(app)
+    return keypad
+
+
+def _keypads(app):
+    from dexmart_hmi.pages import CalcDialog
+
+    return [w for w in app.winfo_children() if isinstance(w, CalcDialog) and w.winfo_exists()]
+
+
+@pytest.fixture
+def boxes(monkeypatch):
+    shown = []
+    for box in ("showwarning", "showinfo", "showerror"):
+        monkeypatch.setattr(f"tkinter.messagebox.{box}", lambda *a, _b=box, **k: shown.append((_b, *a)))
+    return shown
+
+
+def test_the_tab_is_off_until_the_view_menu_shows_it_after_diagnosis(app):
+    from dexmart_hmi import theme
+
+    od = app.pages["od"]
+    view, index = _od_menu(app)
+    assert view.entrycget(index, "label") == OD_LABEL
+    assert app.notebook.tab(od, "state") == "hidden" and not app.od_var.get()
+    view.invoke(index)
+    assert app.notebook.tab(od, "state") == "normal" and app.notebook.tab(od, "text") == "OD"
+    assert app.notebook.index(od) == app.notebook.index(app.pages["diag"]) + 1
+    assert theme.load_settings()["connection"]["od"] is True
+    view.invoke(index)
+    assert app.notebook.tab(od, "state") == "hidden"
+    assert theme.load_settings()["connection"]["od"] is False
+
+
+def test_the_saved_choice_comes_back_at_the_next_start():
+    from dexmart_hmi.__main__ import merge_settings
+
+    defaults = {"backend": "mock", "channel": "can0", "nodes": "6"}
+    assert merge_settings(defaults, {"connection": {"od": True}}, {})["od"] is True
+    assert merge_settings(defaults, {"connection": {"od": False}}, {})["od"] is False
+    for junk in ("yes", 1, None, [True]):
+        assert "od" not in merge_settings(defaults, {"connection": {"od": junk}}, {})
+    saved = {"connection": {"offline_eds": "OMS2MD1 V0100"}}
+    assert merge_settings(defaults, saved, {})["offline_eds"] == "OMS2MD1 V0100"
+
+
+@pytest.fixture
+def od_saved(monkeypatch):
+    """Listed before `app`: the App starts with the saved setting on."""
+    from dexmart_hmi import app as app_mod
+
+    monkeypatch.setattr(app_mod, "UART_DEFAULTS", {**app_mod.UART_DEFAULTS, "od": True})
+
+
+def test_a_start_with_the_setting_on_shows_the_tab(od_saved, app):
+    assert app.od_var.get() and app.notebook.tab(app.pages["od"], "state") == "normal"
+    assert app.notebook.index(app.pages["od"]) == 3
+
+
+def test_offline_the_tree_shows_the_picked_dictionary_without_values(app):
+    od = _show(app)
+    labels = list(od.eds_box.cget("values"))
+    assert "OMS2MD1 V0100" in labels and len(labels) == 8  # one per firmware, the two variants as one
+    assert str(od.eds_box.cget("state")) == "readonly"
+    od.eds_box.set("OMS2MD1 V0100")
+    od.eds_box.event_generate("<<ComboboxSelected>>")
+    app.update()
+    tops = od.tree.get_children()
+    assert len(tops) == 156 and tops[0] == "1000" and list(tops) == sorted(tops)
+    assert len(od.tree.get_children("3001")) == 33 and not od.tree.item("3001", "open")
+    assert od.tree.item("3001", "text") == "3001h" and od.tree.item("3001:0B", "text") == "3001h:0B"
+    assert od.tree.set("3001:0B", "name") == "01-11  M1: 控制模式"
+    assert od.tree.set("3001:0B", "type") == "UNSIGNED16" and od.tree.set("3001:0B", "access") == "rww"
+    assert od.tree.set("6040", "name") == "Controlword" and od.tree.set("6040", "value") == ""
+    _expand(od, "3001")  # nothing to read from
+    od.reread.invoke()
+    _pump(app, 0.3)
+    assert od.tree.set("3001:0B", "value") == ""
+    od.eds_box.set("M01VDU1 V0300")
+    od.eds_box.event_generate("<<ComboboxSelected>>")
+    app.update()
+    assert len(od.tree.get_children()) == 85
+    assert app.settings["offline_eds"] == "M01VDU1 V0300"
+
+
+def test_connected_the_tree_is_the_drives_dictionary_and_expanding_reads_only_that_object(app):
+    od = _show(app)
+    _connect(app)
+    assert od.eds_box.get() == "OMS2MD1 V0100" and str(od.eds_box.cget("state")) == "disabled"
+    assert len(od.tree.get_children()) == 156
+    drive = _drive(app)
+    drive.eep[(1, 11)] = 6
+    drive.eep[(1, 2)] = 1000
+    start = _settle(app)
+    assert od.tree.set("3001:0B", "value") == ""  # nothing is read before the row is opened
+    _expand(od, "3001")
+    _until(app, lambda: od.tree.set("3001:20", "value") != "")
+    assert (
+        od.tree.set("3001:0B", "value") == "6 (0x0006)" and od.tree.set("3001:02", "value") == "1000 (0x03E8)"
+    )
+    requests = _sdo(app, start)
+    assert requests == [("up", 0x3001, sub) for sub in range(33)]
+    # the mock has no sub-index 0 there: its abort is the cell's text, not a box
+    assert od.tree.set("3001:00", "value").startswith("06020000h Object does not exist")
+    assert od.tree.set("3002:01", "value") == ""
+
+
+def test_reread_reads_the_open_objects_and_the_single_values_again(app):
+    od = _show(app)
+    _connect(app)
+    drive = _drive(app)
+    _expand(od, "303D")
+    _until(app, lambda: od.tree.set("303D:20", "value") != "")
+    drive.ram[(1, 2)] = 77
+    drive.od[(0x6041, 0)] = 0x0250
+    start = _settle(app)
+    od.reread.invoke()
+    _until(app, lambda: od.tree.set("303D:02", "value") == "77 (0x004D)")
+    _until(app, lambda: od.tree.set("6041", "value") == "592 (0x0250)")
+    _settle(app)
+    requests = _sdo(app, start)
+    d = _dictionary()
+    single = {i for i, o in d.objects.items() if o.is_var and o.entries[0].readable}
+    assert {r[0] for r in requests} == {"up"}
+    assert {index for _kind, index, _sub in requests} == single | {0x303D}
+    assert 0x300A not in single  # write only: never read
+
+
+def test_a_selected_single_value_is_read_and_a_write_only_object_never_is(app):
+    od = _show(app)
+    _connect(app)
+    _drive(app).od[(0x6041, 0)] = 0x0640
+    start = _settle(app)
+    od.tree.selection_set("6041")
+    _until(app, lambda: od.tree.set("6041", "value") == "1600 (0x0640)")
+    od.tree.selection_set("300A")
+    _expand(od, "3051")  # Multi-Drive: sub-index 0 is read, the three command sub-indexes are write only
+    _until(app, lambda: od.tree.set("3051:00", "value") != "")
+    _settle(app)
+    assert _sdo(app, start) == [("up", 0x6041, 0), ("up", 0x3051, 0)]
+    assert od.tree.set("300A", "value") == "" and od.tree.set("3051:01", "value") == ""
+
+
+def test_a_silent_drive_costs_one_timeout_not_one_per_sub_index(app):
+    od = _show(app)
+    _connect(app)
+    start = _settle(app)
+    _drive(app).nmt_state = 0x04  # stopped: no SDO answer
+    _expand(od, "3001")
+    _until(app, lambda: app.status_label.cget("text").startswith("連線逾時"), 15)
+    _settle(app)
+    assert _sdo(app, start) == [("up", 0x3001, 0)] * 3  # one read with its two retries
+    assert od.tree.set("3001:01", "value") == ""
+    _drive(app).nmt_state = 0x7F
+    od.reread.invoke()  # the failed read left nothing stuck
+    _until(app, lambda: od.tree.set("3001:01", "value") != "")
+
+
+def test_search_box_filters_the_tree_and_keeps_what_was_read(app):
+    od = _show(app)
+    _connect(app)
+    _expand(od, "3001")
+    _until(app, lambda: od.tree.set("3001:20", "value") != "")
+    before = od.tree.set("3001:0B", "value")
+    od.search.set("6040")
+    app.update()
+    assert od.tree.get_children() == ("6040",)
+    od.search.set("3001:0b")
+    app.update()
+    assert od.tree.get_children() == ("3001",) and od.tree.get_children("3001") == ("3001:0B",)
+    od.search.set("")
+    app.update()
+    assert len(od.tree.get_children()) == 156 and len(od.tree.get_children("3001")) == 33
+    assert od.tree.get_children("3001")[0x0B] == "3001:0B" and od.tree.set("3001:0B", "value") == before
+
+
+def test_double_click_on_a_ram_parameter_opens_the_keypad_on_ram_and_writes_through_it(app, boxes):
+    od = _show(app)
+    _connect(app)
+    drive = _drive(app)
+    drive.ram[(9, 17)] = 1
+    _expand(od, "3045")
+    _until(app, lambda: od.tree.set("3045:11", "value") == "1 (0x0001)")
+    start = _settle(app)
+    _double_click(app, od, "3045:11")
+    keypad = _keypad(app)
+    assert keypad.pid == "09-17" and keypad.target.get() == "ram" and keypad.display.get() == "1"
+    keypad._key("2")
+    keypad._ok()
+    _until(app, lambda: drive.ram[(9, 17)] == 2, 30)
+    _until(app, lambda: od.tree.set("3045:11", "value") == "2 (0x0002)")
+    assert drive.eep[(9, 17)] == 0 and not boxes
+    downloads = [r for r in _sdo(app, start) if r[0] == "down"]
+    assert downloads == [("down", 0x3045, 0x11)]
+    assert app.pages["params"].values["ram"]["09-17"] == 2  # the 參數 page saw the same write
+
+
+def test_double_click_on_an_eep_parameter_asks_before_writing(app, boxes, monkeypatch):
+    asked = []
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda *a, **k: asked.append(a) or False)
+    od = _show(app)
+    _connect(app)
+    _expand(od, "3009")
+    _until(app, lambda: od.tree.set("3009:11", "value") != "")
+    start = _settle(app)
+    _double_click(app, od, "3009:11")
+    keypad = _keypad(app)
+    assert keypad.target.get() == "eep"
+    keypad._key("3")
+    keypad._ok()  # answered no
+    _pump(app, 0.5)
+    assert len(asked) == 1 and "EEP" in asked[0][1] and "Node 6" in asked[0][1]
+    assert [r for r in _sdo(app, start) if r[0] == "down"] == [] and _drive(app).eep[(9, 17)] == 0
+    keypad.destroy()
+
+
+def test_a_value_outside_the_file_range_is_refused_and_nothing_is_sent(app, boxes):
+    od = _show(app)
+    _connect(app)
+    start = _settle(app)
+    _expand(od, "3045")
+    _until(app, lambda: od.tree.set("3045:11", "value") != "")
+    _double_click(app, od, "3045:11")
+    keypad = _keypad(app)
+    high = app.motor.catalog["09-17"].raw_max + 1
+    keypad.display.set(str(high))
+    keypad._ok()
+    _pump(app, 0.5)
+    assert [b[0] for b in boxes] == ["showerror"] and "09-17" in boxes[0][2]
+    assert [r for r in _sdo(app, start) if r[0] == "down"] == []
+    keypad.destroy()
+
+
+@pytest.mark.parametrize(
+    "iid",
+    [
+        "6040",
+        "6060",
+        "60FF",
+        "607A",
+        "6071",
+        "300A",
+        "3014",
+        "1017",
+        "1600:01",
+        "3051:01",
+        "300B:01",
+        "3001:00",
+    ],
+)
+def test_double_click_on_anything_but_a_parameter_sends_nothing(app, boxes, iid):
+    od = _show(app)
+    _connect(app)
+    if ":" in iid:
+        _expand(od, iid[:4])
+    od.tree.selection_set(iid)
+    start = _settle(app)
+    app._note_until = 0.0
+    _double_click(app, od, iid)
+    _pump(app, 0.5)
+    assert _sdo(app, start) == [] and len(app.controller.transport.sent) == start
+    assert not _keypads(app) and not boxes
+    assert od.tree.item(iid, "text") in app.status_label.cget("text")  # the status bar says why
+    assert _drive(app).controlwords == [] and _drive(app).maintenance == []
+
+
+def test_the_whole_tab_never_sends_a_download_by_itself(app, boxes, monkeypatch):
+    """Open every object, read everything again, double-click rows of every kind: uploads only."""
+    od = _show(app)
+    _connect(app)
+    start = _settle(app)
+    monkeypatch.setattr(
+        app, "mit_active", lambda: True
+    )  # the keypad refuses: only the tab's own frames remain
+    for iid in od.tree.get_children():
+        if od.tree.get_children(iid):
+            _expand(od, iid)
+    od.reread.invoke()
+    for iid in ("6040", "3001:0B", "300A", "1017", "3051:01"):
+        _double_click(app, od, iid)
+    _until(app, lambda: od.tree.set("60FF", "value") != "", 60)
+    _settle(app)
+    requests = _sdo(app, start)
+    assert len(requests) > 1800 and {r[0] for r in requests} == {"up"}
+    assert not _keypads(app) and not boxes
+
+
+def test_double_click_while_mit_streams_refuses_in_the_status_bar(app, boxes, monkeypatch):
+    od = _show(app)
+    _connect(app)
+    _expand(od, "3045")
+    monkeypatch.setattr(app, "mit_active", lambda: True)
+    for iid, said in (("3045:11", "MIT"), ("6040", "6040h")):
+        app._note_until = 0.0
+        _double_click(app, od, iid)
+        _pump(app, 0.5)  # a keypad would come after the row's read
+        assert not _keypads(app) and not boxes and said in app.status_label.cget("text")
+
+
+def test_a_locked_parameter_keeps_the_eds_name_and_asks_for_the_level(app, boxes):
+    od = _show(app)
+    _connect(app)
+    assert app.access_level == 0 and app.locked(app.motor.catalog["01-01"])
+    assert od.tree.set("3001:01", "name") == "M1: Motor-Sensor Type"
+    _expand(od, "3001")
+    _double_click(app, od, "3001:01")
+    assert not _keypads(app) and [b[0] for b in boxes] == ["showwarning"]
+    app.set_access_level(3)
+    app.update()
+    assert od.tree.set("3001:01", "name").startswith("01-01  ")
+    assert od.tree.set("3001:01", "name") != "01-01  M1: Motor-Sensor Type"
+
+
+def test_a_uart_link_has_no_od(app, boxes):
+    od = _show(app)
+    view, index = _od_menu(app)
+    app.settings.update(backend="mock-uart", channel="mock", nodes="9", rs485=False, slave=200)
+    _connect(app)
+    assert not app.controller.can_frames
+    assert app.notebook.tab(od, "state") == "hidden" and str(view.entrycget(index, "state")) == "disabled"
+    assert app.od_var.get()  # the choice itself is kept
+    app.disconnect()
+    _until(app, lambda: app.controller is None)
+    assert app.notebook.tab(od, "state") == "normal" and str(view.entrycget(index, "state")) == "normal"
+
+
+def test_a_firmware_without_an_eds_says_only_that(app, monkeypatch):
+    from dexmart import MockDrive
+    from dexmart_hmi import app as app_mod
+
+    other = "OMS2MD1V101b 2026111110T11"
+    monkeypatch.setattr(app_mod, "_mock_drives", lambda nodes: [MockDrive(6, firmware_version=other)])
+    od = _show(app)
+    _connect(app)
+    assert od.eds_box.get() == "" and od.tree.get_children() == ("no-eds",)
+    assert od.tree.set("no-eds", "name") == "此型號沒有 EDS 檔"
+    start = _settle(app)
+    od.reread.invoke()
+    _double_click(app, od, "no-eds")
+    _pump(app, 0.3)
+    assert _sdo(app, start) == []
+
+
+def test_language_switch_keeps_the_tab_and_translates_names(app):
+    od = _show(app)
+    _connect(app)
+    app.set_language("en")
+    _pump(app, 2.0)
+    od = app.pages["od"]
+    assert app.notebook.tab(od, "state") == "normal" and app.notebook.tab(od, "text") == "OD"
+    view, index = _od_menu(app)
+    assert view.entrycget(index, "label") == "OD (Object Dictionary)"
+    assert od.tree.heading("name", "text") == "Name" and od.reread.cget("text") == "Read again"
+    name = od.tree.set("3001:0B", "name")
+    assert name.startswith("01-11  ") and name.isascii() and "Control Mode" in name
+    app.set_language("zh_TW")
+    _pump(app, 2.0)
+    assert app.pages["od"].tree.set("3001:0B", "name") == "01-11  M1: 控制模式"
+
+
+def test_an_external_eds_that_cannot_be_read_says_so_and_breaks_no_other_window(app, monkeypatch, tmp_path):
+    from importlib.resources import files
+
+    name = "OMS2MD1_V0100_20260506_R10_CIA402CAN.eds"
+    text = files("dexmart").joinpath("data", "eds", name).read_text(encoding="utf-8-sig")
+    (tmp_path / name).write_text(text, encoding="utf-16")  # saved as "Unicode" in a text editor
+    monkeypatch.setattr(eds, "EXTERNAL_DIR", tmp_path)
+    od = _show(app)
+    od.eds_box.set("OMS2MD1 V0100")
+    od.eds_box.event_generate("<<ComboboxSelected>>")
+    app.update()
+    assert od.tree.get_children() == ("no-eds",) and od.tree.set("no-eds", "name") == "EDS 檔無法讀取"
+    _connect(app)
+    assert od.tree.get_children() == ("no-eds",) and od.tree.set("no-eds", "name") == "EDS 檔無法讀取"
+    assert app.cia402.page.motor is app.motor and app.netio.page.motor is app.motor  # listeners after the tab
+    od.reread.invoke()
+    app.disconnect()
+    _until(app, lambda: app.controller is None)
+    assert od.tree.get_children() == ("no-eds",)
+
+
+def test_the_keypad_starts_from_the_value_the_drive_has_now(app, boxes):
+    od = _show(app)
+    _connect(app)
+    drive = _drive(app)
+    drive.ram[(9, 17)] = 1
+    _expand(od, "3045")
+    _until(app, lambda: od.tree.set("3045:11", "value") == "1 (0x0001)")
+    drive.ram[(9, 17)] = 2  # changed since the tab read it (another window, another master)
+    _settle(app)
+    _double_click(app, od, "3045:11")
+    keypad = _keypad(app)
+    assert keypad.display.get() == "2" and od.tree.set("3045:11", "value") == "2 (0x0002)"
+    assert app.pages["params"].values["ram"]["09-17"] == 2
+    keypad.destroy()
+
+
+def test_a_double_click_during_a_long_read_still_reads_the_row_again(app, boxes, monkeypatch):
+    import threading
+
+    od = _show(app)
+    _connect(app)
+    drive = _drive(app)
+    drive.ram[(9, 17)] = 1
+    _settle(app)
+    past_the_row, clicked = threading.Event(), threading.Event()
+    read = app.motor.read_object
+
+    def slow(index, sub):
+        if (index, sub) == (0x3045, 0x12) and not past_the_row.is_set():
+            drive.ram[(9, 17)] = 2  # changed after this job read 3045h:11
+            past_the_row.set()
+            clicked.wait(5)
+        return read(index, sub)
+
+    monkeypatch.setattr(app.motor, "read_object", slow)
+    _expand(od, "3045")
+    _until(app, past_the_row.is_set)
+    _double_click(app, od, "3045:11")
+    clicked.set()
+    keypad = _keypad(app)
+    assert keypad.display.get() == "2" and app.pages["params"].values["ram"]["09-17"] == 2
+    keypad.destroy()
+
+
+def test_rows_asked_for_after_an_axis_switch_are_read_when_the_old_axis_job_ends(multi, boxes):
+    app = multi
+    od = _show(app)
+    _settle(app)
+    app.controller.transport.drives[6].nmt_state = 0x04  # node 6 stops answering
+    _expand(od, "3045")  # a job that waits for node 6's timeout
+    app.select_axis(7)
+    _until(app, lambda: app.motor.node == 7)
+    _expand(od, "3045")
+    _double_click(app, od, "3045:11")
+    _until(app, lambda: _keypads(app), 20)
+    [keypad] = _keypads(app)
+    assert keypad.motor.node == 7 and keypad.display.get() == "0"
+    assert od.tree.set("3045:01", "value") == "0 (0x0000)" and od.tree.set("3045:11", "value") == "0 (0x0000)"
+    keypad.destroy()
+    od.tree.selection_set("3045:02")  # a plain click afterwards opens nothing
+    _pump(app, 0.5)
+    assert not _keypads(app)
+
+
+def _hold_read(app, monkeypatch, where):
+    """The motor's next read of `where` (index, sub) waits in the worker. Returns (reached, release)."""
+    import threading
+
+    reached, release = threading.Event(), threading.Event()
+    read = app.motor.read_object
+
+    def slow(index, sub):
+        if (index, sub) == where and not reached.is_set():
+            reached.set()
+            release.wait(5)
+        return read(index, sub)
+
+    monkeypatch.setattr(app.motor, "read_object", slow)
+    return reached, release
+
+
+def _uploads_of_3045_after(app, monkeypatch, od, end):
+    """Open 3045h, call `end()` while the job is at sub-index 3, and list what the job still read."""
+    reached, release = _hold_read(app, monkeypatch, (0x3045, 0x03))
+    _expand(od, "3045")
+    _until(app, reached.is_set)
+    start = len(app.controller.transport.sent)
+    end()
+    release.set()
+    _pump(app, 1.0)
+    return [r for r in _sdo(app, start) if r[:2] == ("up", 0x3045)]
+
+
+def test_an_emergency_stop_ends_the_read_that_is_running(app, boxes, monkeypatch):
+    od = _show(app)
+    _connect(app)
+    _settle(app)
+    assert _uploads_of_3045_after(app, monkeypatch, od, app.emergency_stop) == [("up", 0x3045, 3)]
+
+
+def test_hiding_the_tab_ends_the_read_that_is_running(app, boxes, monkeypatch):
+    od = _show(app)
+    _connect(app)
+    _settle(app)
+    view, index = _od_menu(app)
+    assert _uploads_of_3045_after(app, monkeypatch, od, lambda: view.invoke(index)) == [("up", 0x3045, 3)]
+
+
+def test_a_stop_in_the_worker_queue_goes_out_before_the_rows_still_to_read(multi, monkeypatch):
+    """Net IO 全部取消 (X = 0, the only stop of a run a Net IO input started) is a worker job, as the reads are."""
+    app = multi
+    _quiet(monkeypatch, app)
+    od = _show(app)
+    page, drive = _net_io(app, {(9, 1): 1}, x=1)  # X0 = FWD, on in the drive
+    tables = ("3001", "3002", "3003")
+    for iid in tables:
+        od.tree.item(iid, open=True)
+    _settle(app)
+    reached, release = _hold_read(app, monkeypatch, (0x3001, 0x03))
+    od.reread.invoke()
+    _until(app, reached.is_set)
+    start = len(app.controller.transport.sent)
+    page.all_off()
+    release.set()
+    _until(app, lambda: drive.od[(0x3014, 0)] == 0)
+    _settle(app)
+    requests = _sdo(app, start)
+    # 3045h is closed in the tree: those uploads are the stop job's own check of RAM 09-01..16
+    ahead = [r for r in requests[: requests.index(("down", 0x3014, 0))] if r[1] != 0x3045]
+    assert ahead == [("up", 0x3001, 3)]  # the read that was on its way, and no other
+    rows = [iid for table in tables for iid in od.tree.get_children(table)]
+    read = [f"{index:04X}:{sub:02X}" for _up, index, sub in requests if f"{index:04X}" in tables]
+    assert read == rows[rows.index("3001:03") :]  # the rows left are read afterwards, each once
+    assert all(od.tree.set(iid, "value") for iid in rows)
+
+
+def test_a_worker_queue_that_is_never_empty_does_not_starve_the_tab(app, boxes):
+    import threading
+
+    od = _show(app)
+    _connect(app)
+    _settle(app)
+    over = threading.Event()
+
+    def other():  # jobs that queue as fast as they end
+        time.sleep(0.005)
+        if not over.is_set():
+            app.worker.submit(other)
+
+    app.worker.submit(other)
+    _expand(od, "1018")
+    try:
+        _until(app, lambda: all(od.tree.set(iid, "value") for iid in od.tree.get_children("1018")))
+    finally:
+        over.set()
+
+
+def test_a_double_click_still_opens_the_keypad_when_the_read_made_room_for_another_job(
+    app, boxes, monkeypatch
+):
+    od = _show(app)
+    _connect(app)
+    drive = _drive(app)
+    drive.ram[(9, 17)] = 1
+    _settle(app)
+    reached, release = _hold_read(app, monkeypatch, (0x3045, 0x03))
+    _expand(od, "3045")
+    _until(app, reached.is_set)
+    _double_click(app, od, "3045:11")  # a row the running job has not come to
+    drive.ram[(9, 17)] = 2
+    app.worker.submit(lambda: None)
+    release.set()
+    keypad = _keypad(app)
+    assert keypad.display.get() == "2" and od.tree.set("3045:11", "value") == "2 (0x0002)"
+    _settle(app)
+    assert len(_keypads(app)) == 1 and od.tree.set("3045:20", "value") != ""
+    keypad.destroy()
+
+
+def test_a_read_from_before_the_tree_was_rebuilt_is_not_shown_in_the_new_tree(multi, monkeypatch):
+    app = multi
+    od = _show(app)
+    _settle(app)
+    first = app.motor
+    reached, release = _hold_read(app, monkeypatch, (0x3045, 0x03))
+    _expand(od, "3045")
+    _until(app, reached.is_set)
+    app.select_axis(7)
+    app.select_axis(6)
+    assert app.motor is first and od.tree.set("3045:01", "value") == ""
+    start = len(app.controller.transport.sent)
+    release.set()
+    _pump(app, 1.0)
+    assert od.tree.set("3045:01", "value") == "" and not od.tree.item("3045", "open")
+    assert [r for r in _sdo(app, start) if r[:2] == ("up", 0x3045)] == [("up", 0x3045, 3)]
+    _expand(od, "3045")  # the page still reads
+    _until(app, lambda: od.tree.set("3045:20", "value") != "")
+
+
+@pytest.mark.parametrize("leave", ["another row", "another tab"])
+def test_no_keypad_opens_after_the_user_went_on_to_something_else(app, boxes, monkeypatch, leave):
+    od = _show(app)
+    _connect(app)
+    _expand(od, "3045")
+    _settle(app)
+    reached, release = _hold_read(app, monkeypatch, (0x3045, 0x11))
+    _double_click(app, od, "3045:11")
+    _until(app, reached.is_set)
+    if leave == "another row":
+        od.tree.selection_set("3045:12")
+    else:
+        app.notebook.select(app.pages["params"])
+    app.update()
+    release.set()
+    _settle(app)
+    assert not _keypads(app)
+    app.notebook.select(od)
+    od.tree.selection_set("3045:11")  # a plain click on the row later opens nothing either
+    _pump(app, 0.5)
+    assert not _keypads(app)
+
+
+def test_no_keypad_opens_after_an_emergency_stop(app, boxes, monkeypatch):
+    od = _show(app)
+    _connect(app)
+    _expand(od, "3045")
+    _settle(app)
+    _drive(app).ram[(9, 17)] = 3
+    reached, release = _hold_read(app, monkeypatch, (0x3045, 0x11))
+    _double_click(app, od, "3045:11")
+    _until(app, reached.is_set)
+    app.emergency_stop()
+    release.set()  # the drive still answers the read that was on its way
+    _settle(app)
+    assert od.tree.selection() == ("3045:11",) and od.tree.set("3045:11", "value") == "3 (0x0003)"
+    assert not _keypads(app)
+    _double_click(app, od, "3045:11")  # a new double-click after the stop works as before
+    _keypad(app).destroy()
+
+
+def test_a_parameter_is_unsigned_16_bits_whatever_type_an_external_eds_gives_it(
+    app, boxes, monkeypatch, tmp_path
+):
+    from importlib.resources import files
+
+    name = "OMS2MD1_V0100_20260506_R10_CIA402CAN.eds"
+    head, section = files("dexmart").joinpath("data", "eds", name).read_text("utf-8-sig").split("[3045sub11]")
+    assert "DataType=0x0006" in section.split("[")[0]
+    section = section.replace("DataType=0x0006", "DataType=0x0003", 1)  # INTEGER16
+    (tmp_path / name).write_text(f"{head}[3045sub11]{section}", encoding="utf-8")
+    monkeypatch.setattr(eds, "EXTERNAL_DIR", tmp_path)
+    od = _show(app)
+    _connect(app)
+    _drive(app).ram[(9, 17)] = 40000
+    _expand(od, "3045")
+    _settle(app)
+    _double_click(app, od, "3045:11")
+    keypad = _keypad(app)
+    assert keypad.display.get() == "40000" and app.pages["params"].values["ram"]["09-17"] == 40000
+    keypad.destroy()
+
+
+def test_a_parameter_the_drive_s_new_parameter_file_lacks_opens_no_keypad(app, boxes, monkeypatch):
+    od = _show(app)
+    _connect(app)
+    _expand(od, "3045")
+    _settle(app)
+    reached, release = _hold_read(app, monkeypatch, (0x3045, 0x11))
+    _double_click(app, od, "3045:11")
+    _until(app, reached.is_set)
+    app.motor.use_driver_file(("B01", "VDU2", 401))  # as a worker job would, before the pages hear of it
+    assert "09-17" not in app.motor.catalog
+    release.set()
+    _settle(app)
+    assert not _keypads(app) and not boxes
+    od.tree.selection_set("3045:12")  # the page still reads
+    _until(app, lambda: od.tree.set("3045:12", "value") != "")
+
+
+def test_a_real_double_click_on_a_row_reaches_the_tab(app, boxes):
+    od = _show(app)
+    _connect(app)
+    _settle(app)
+    od.tree.see("6040")
+    app.update()
+    x, y, _w, h = od.tree.bbox("6040", "name")
+    app._note_until = 0.0
+    for _press in range(2):  # Tk makes <Double-1> of two presses at one place
+        od.tree.event_generate("<ButtonPress-1>", x=x + 8, y=y + h // 2)
+        od.tree.event_generate("<ButtonRelease-1>", x=x + 8, y=y + h // 2)
+    app.update()
+    assert "6040h" in app.status_label.cget("text") and not _keypads(app) and not boxes
+
+
+def test_a_write_that_lands_after_an_axis_switch_is_not_shown_on_the_new_axis(multi, monkeypatch):
+    app = multi
+    od = _show(app)
+    heard = {}
+    monkeypatch.setattr(app.pages["params"], "edit", lambda pid, **kw: heard.update(kw, pid=pid))
+    _expand(od, "3045")
+    _until(app, lambda: od.tree.set("3045:11", "value") != "")
+    _double_click(app, od, "3045:11")
+    _until(app, lambda: "then" in heard)
+    app.select_axis(7)
+    _until(app, lambda: app.motor.node == 7)
+    _expand(od, "3045")
+    _until(app, lambda: od.tree.set("3045:11", "value") == "0 (0x0000)")
+    heard["then"](heard["pid"], "ram", 2)  # node 6's keypad wrote 2 and read it back
+    assert od.tree.set("3045:11", "value") == "0 (0x0000)"  # node 7 still has 0
+
+
+def test_many_clicks_on_a_silent_drive_cost_one_timeout(app):
+    od = _show(app)
+    _connect(app)
+    start = _settle(app)
+    _drive(app).nmt_state = 0x04  # stopped: no SDO answer
+    singles = [i for i in od.tree.get_children() if not od.tree.get_children(i)][:8]
+    for iid in singles:
+        od.tree.selection_set(iid)
+        app.update()
+    _until(app, lambda: app.status_label.cget("text").startswith("連線逾時"), 15)
+    _settle(app)
+    assert _sdo(app, start) == [("up", int(singles[0], 16), 0)] * 3  # the first row and its two retries
+    _drive(app).nmt_state = 0x7F
+    od.tree.selection_set(singles[1])
+    _until(app, lambda: od.tree.set(singles[1], "value") != "")
+
+
+def test_no_download_from_start_to_disconnect_with_the_tab_on(od_saved, multi):
+    """Connect, access level, axis switch and language rebuild with the tab shown: uploads only."""
+    app = multi
+    sent = app.controller.transport.sent
+    od = app.pages["od"]
+    app.notebook.select(od)
+    _expand(od, "3001")
+    _until(app, lambda: od.tree.set("3001:20", "value") != "")
+    app.set_access_level(3)
+    app.select_axis(7)
+    _until(app, lambda: app.motor.node == 7)
+    _expand(od, "303D")
+    _until(app, lambda: od.tree.set("303D:20", "value") != "")
+    app.set_language("en")
+    _pump(app, 2.0)
+    app.pages["od"].reread.invoke()
+    _settle(app)
+    app.disconnect()
+    _until(app, lambda: app.controller is None)
+    downloads = [f for f in sent if 0x600 < f.can_id < 0x680 and f.data[0] >> 5 == 1]
+    assert downloads == [] and len(sent) > 100
+
+
+def test_disconnect_clears_the_values_and_keeps_the_dictionary(app):
+    od = _show(app)
+    _connect(app)
+    _expand(od, "3001")
+    _until(app, lambda: od.tree.set("3001:20", "value") != "")
+    app.disconnect()
+    _until(app, lambda: app.controller is None)
+    assert len(od.tree.get_children()) == 156 and od.tree.set("3001:20", "value") == ""
+    assert str(od.eds_box.cget("state")) == "readonly" and od.eds_box.get() == "OMS2MD1 V0100"

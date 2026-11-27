@@ -20,6 +20,7 @@ Dexmart 關節模組（PJI57／PJI78／PJI106）的參數、監視、診斷與 �
   driverlist/                        A_HMI 參數檔（.mdi2 參數、.ddi2 監視／診斷），每個驅動器系列一個資料夾（例如 OMS2MD1/）。
                                      新韌體：把它的兩個檔放進該系列的資料夾，或直接放在 driverlist/，重新連線。
                                      同一個檔不能放兩份（例如新版解壓縮到舊資料夾上）：程式會拒用全部參數檔。換版時整個 driverlist/ 換掉。
+  eds/                               CANopen EDS 檔（物件字典），OD 分頁使用，也可匯入自己的 CANopen 工具。新韌體：把它的 .eds 放進來，重新連線。
   install-linux.sh                   Linux 第一次使用的設定（裝下面的規則，馬上生效）。
   99-dexmart-gsusb-can.rules         Linux 用 gs_usb 時，插上就自動把 can0 設成 1 Mbps 並啟用。
   DexmartHMI-Manual.pdf              使用說明書（介面、操作步驟、緊急處置、已知限制）。先讀第 6 章開頭的安全注意事項。

@@ -37,7 +37,7 @@ class SdoAbortError(DexmartError):
     """The drive answered with an SDO abort."""
 
     def __init__(self, node: int, index: int, sub: int, code: int, text: str):
-        self.node, self.index, self.sub, self.code = node, index, sub, code
+        self.node, self.index, self.sub, self.code, self.text = node, index, sub, code, text
         super().__init__(f"node {node} {index:04X}h:{sub:02X}h SDO abort 0x{code:08X}: {text}")
 
 

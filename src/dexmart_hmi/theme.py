@@ -255,9 +255,7 @@ def _fit_text_columns(tree: ttk.Treeview, keys: list[str], titles: dict[str, str
     tree.bind("<Configure>", fit, add="+")
 
 
-def table(parent, columns: list[tuple[str, str, int, bool]], height: int = 20) -> ttk.Treeview:
-    """Treeview with vertical and horizontal scrollbars. columns: (key, title, width, text): a text column is
-    sized to its longest text (_fit_text_columns), the others keep width."""
+def _table(parent, columns: list[tuple[str, str, int, bool]], height: int) -> tuple[ttk.Frame, ttk.Treeview]:
     frame = ttk.Frame(parent)
     tree = ttk.Treeview(frame, columns=[c[0] for c in columns], show="headings", height=height)
     for key, title, width, _text in columns:
@@ -277,11 +275,57 @@ def table(parent, columns: list[tuple[str, str, int, bool]], height: int = 20) -
     tree.tag_configure("odd", background=STRIPE)
     tree.tag_configure("diff", background=DIFF_BG)
     tree.tag_configure("link", foreground=ACCENT)
-    tree.frame = frame
     text = [c[0] for c in columns if c[3]]
     if text:
         _fit_text_columns(tree, text, {c[0]: c[1] for c in columns})
+    return frame, tree
+
+
+def table(parent, columns: list[tuple[str, str, int, bool]], height: int = 20) -> ttk.Treeview:
+    """Treeview with vertical and horizontal scrollbars. columns: (key, title, width, text): a text column is
+    sized to its longest text (_fit_text_columns), the others keep width."""
+    frame, tree = _table(parent, columns, height)
+    tree.frame = frame
     return tree
+
+
+def tree_table(
+    parent, title: str, columns: list[tuple[str, str, int, bool]], height: int = 20
+) -> tuple[ttk.Frame, ttk.Treeview]:
+    """table() with the tree column (#0, headed `title`) in front: rows can hold rows, and one that does has a
+    boxed + or − (clam draws a small triangle there). Returns the frame to place and the tree."""
+    frame, tree = _table(parent, columns, height)
+    style = ttk.Style(tree)
+    if "Plus.indicator" not in style.element_names():
+        size = max(11, tkfont.nametofont("TkDefaultFont").metrics("linespace") // 2) | 1
+        mid = size // 2
+        left = 3  # clear pixels left and right of the box keep it off the cell edge and the text
+        # images made by name belong to the interpreter: no Python object has to be kept alive for them
+        for name in ("Plus.plus", "Plus.minus", "Plus.none"):
+            tree.tk.call("image", "create", "photo", name, "-width", size + 10, "-height", size)
+        for name in ("Plus.plus", "Plus.minus"):
+            tree.tk.call(name, "put", MUTED, "-to", left, 0, left + size, size)
+            tree.tk.call(name, "put", BG, "-to", left + 1, 1, left + size - 1, size - 1)
+            tree.tk.call(name, "put", TEXT, "-to", left + 2, mid, left + size - 2, mid + 1)
+        tree.tk.call("Plus.plus", "put", TEXT, "-to", left + mid, 2, left + mid + 1, size - 2)
+        # ttk item states: user1 = open, user2 = no rows under it
+        style.element_create(
+            "Plus.indicator", "image", "Plus.plus", ("user2", "Plus.none"), ("user1", "Plus.minus"), sticky=""
+        )
+
+    def swap(layout):
+        return [
+            (
+                "Plus.indicator" if name == "Treeitem.indicator" else name,
+                {**options, "children": swap(options["children"])} if "children" in options else options,
+            )
+            for name, options in layout
+        ]
+
+    style.layout("Plus.Treeview.Item", swap(style.layout("Treeview.Item")))
+    tree.configure(style="Plus.Treeview", show="tree headings")
+    tree.heading("#0", text=title, anchor="w")
+    return frame, tree
 
 
 # settings file: language, last connection

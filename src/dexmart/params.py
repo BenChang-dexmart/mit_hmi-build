@@ -45,6 +45,17 @@ class ParamId:
         return _BASES[target] + self.group, self.item
 
 
+def parameter_at(index: int, sub: int) -> tuple[str, str] | None:
+    """('07-23', 'ram') for the object and sub-index that hold a parameter in one of the five tables (the
+    inverse of ParamId.address), else None."""
+    if not 1 <= sub <= 32:
+        return None
+    for target, base in _BASES.items():
+        if 1 <= index - base <= 9:
+            return f"{index - base:02d}-{sub:02d}", target
+    return None
+
+
 @dataclass(frozen=True)
 class ParamSpec:
     """MIT overlay row from params.json: conversion data plus the range used when the file says reserved."""

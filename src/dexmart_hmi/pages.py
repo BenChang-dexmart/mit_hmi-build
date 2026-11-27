@@ -856,7 +856,7 @@ class FileWindow(tk.Toplevel):
             self.motor = m
             self.title(f"{self.title()}   Node {m.node}")
         if m is not self.motor:
-            messagebox.showwarning(
+            self.app.warn(
                 T("開啟檔案"),
                 T("這個參數檔視窗綁定 Node {n}；目前軸已切換，請切回或重新開啟檔案。", n=self.motor.node),
                 parent=self,
@@ -902,6 +902,7 @@ class FileWindow(tk.Toplevel):
         raw = self.columns["eep"].values.get(pid)
         if raw is None or not 1 <= int(pid[:2]) <= 9:
             return
+        driver = m.driver  # before the catalog: a file change in between refuses the write, never the reverse
         if self.app.locked((m.catalog or {}).get(pid)):  # the same rule as the parameter page
             self.app.require_level(T("寫入 {pid}", pid=pid))
             return
@@ -912,7 +913,7 @@ class FileWindow(tk.Toplevel):
         ):
             return
         self.app.run(
-            lambda: m.write_raw(pid, raw, "eep", confirm=True),
+            lambda: m.write_raw(pid, raw, "eep", confirm=True, driver=driver),
             lambda _r: (
                 self.winfo_exists() and self.status.configure(text=T("{pid} 已寫入 {v}", pid=pid, v=raw))
             ),
@@ -941,15 +942,15 @@ class FileWindow(tk.Toplevel):
         self.app.run(read, done, T("跟驅動器參數比較"))
 
     def write_all(self):
+        title = T("將參數檔寫入驅動器")
+        if self.app.mit_active():  # the confirm and the result are boxes: they would hide the stop button
+            self.app.warn(title, T("MIT 控制執行中，請先停止再寫入參數。"))
+            return
         m = self._bound_motor()
         if m is None or "eep" not in self.columns:
             return
         from .copy_params import backup_dir, motor_offset_ids
 
-        title = T("將參數檔寫入驅動器")
-        if self.app.mit_active():  # the confirm and the result are boxes: they would hide the stop button
-            self.app.warn(title, T("MIT 控制執行中，請先停止再寫入參數。"))
-            return
         if self.app.refuse_while_controlled(title, m):
             return
         snapshot = self.columns["eep"]

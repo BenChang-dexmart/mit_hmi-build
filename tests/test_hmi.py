@@ -7757,3 +7757,21 @@ def test_language_and_axis_refusals_open_no_box_while_mit_streams(multi, monkeyp
     assert lang() == before and not boxes and "MIT" in multi.status_label.cget("text")
     multi.select_axis(7)
     assert multi.motor.node == 6 and not boxes
+
+
+def test_save_file_shows_no_box_when_mit_starts_during_the_read(multi, tmp_path, monkeypatch):
+    """參數另存為 was chosen with MIT idle; MIT enabled while the parameters were read: the result goes to the
+    status bar."""
+    from tkinter import filedialog
+
+    boxes = []
+    for kind in ("askyesno", "showwarning", "showinfo", "showerror"):
+        monkeypatch.setattr(f"tkinter.messagebox.{kind}", lambda title, text, **k: boxes.append(text) or True)
+    dest = tmp_path / "saved.json"
+    monkeypatch.setattr(filedialog, "asksaveasfilename", lambda **kw: str(dest))
+    streaming = [False]
+    monkeypatch.setattr(multi, "mit_active", lambda: streaming[0])
+    multi.pages["params"].save_file()
+    streaming[0] = True
+    _until(multi, lambda: boxes or str(dest) in multi.status_label.cget("text"), 30.0)
+    assert not boxes and dest.exists()

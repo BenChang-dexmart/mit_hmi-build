@@ -2730,6 +2730,67 @@ def test_file_write_sends_no_row_a_driver_file_change_queued_ahead_of_it_locks(m
     window.destroy()
 
 
+def test_file_row_write_sends_nothing_after_a_driver_file_change_queued_ahead_of_it(multi, monkeypatch):
+    """Double-click on 06-27 under OMS2MD1 V0101, where it is named; 進階設定 queues V0100, where it is
+    reserved, ahead of the write. At access level 3 Motor writes reserved rows, so the row the operator
+    confirmed under the old file is not written."""
+    from dexmart.snapshot import Snapshot
+    from dexmart_hmi.app import AdvancedDialog
+    from dexmart_hmi.pages import FileWindow
+
+    boxes = []
+    for kind in ("showwarning", "showinfo", "showerror"):
+        monkeypatch.setattr(f"tkinter.messagebox.{kind}", lambda title, text, **k: boxes.append(text))
+    m = multi.motor
+    m.use_driver_file(("OMS2", "MD1", 101))
+    multi.set_access_level(3)
+    drive = multi.controller.transport.drives[6]
+    drive.max[(6, 27)], drive.eep[(6, 27)], drive.ram[(6, 27)] = 99, 0, 0
+    window = FileWindow(multi, "other.json", {"eep": Snapshot("eep", {"06-27": 5})})
+    release = threading.Event()
+
+    def confirm_then_change_the_file(*_a, **_k):
+        multi.worker.submit(release.wait)
+        advanced = AdvancedDialog(multi, multi)
+        advanced._use(("OMS2", "MD1", 100))
+        advanced.destroy()
+        return True
+
+    monkeypatch.setattr("tkinter.messagebox.askyesno", confirm_then_change_the_file)
+    try:
+        window.tree.selection_set("06-27")
+        window._write_one(None)
+    finally:
+        release.set()
+    _until(multi, lambda: boxes or drive.eep[(6, 27)] == 5, 30.0)
+    assert m.forced_file == ("OMS2", "MD1", 100) and drive.eep[(6, 27)] == 0
+    assert "driver file changed" in boxes[0]
+    window.destroy()
+
+
+def test_file_window_write_while_mit_streams_on_another_axis_opens_no_box(multi, monkeypatch):
+    """The window is bound to node 6, node 7 is selected and MIT streams: a box would hide the stop button."""
+    from dexmart.snapshot import Snapshot
+    from dexmart_hmi.pages import FileWindow
+
+    boxes = []
+    for kind in ("showwarning", "showinfo", "showerror", "askyesno"):
+        monkeypatch.setattr(f"tkinter.messagebox.{kind}", lambda *a, kind=kind, **k: boxes.append(kind))
+    window = FileWindow(multi, "other.json", {"eep": Snapshot("eep", {"01-04": 4000})})
+    assert "Node 6" in window.title()
+    multi.select_axis(7)
+    monkeypatch.setattr(multi, "mit_active", lambda: True)
+    notes = []
+    monkeypatch.setattr(multi, "note", lambda text, *a: notes.append(text))
+    window.write_all()
+    window.tree.selection_set("01-04")
+    window._write_one(None)
+    window.compare()
+    _pump(multi, 0.5)
+    assert not boxes and len(notes) == 3
+    window.destroy()
+
+
 def test_file_write_sends_nothing_when_the_level_dropped_while_it_read_the_drive(multi, monkeypatch):
     """The rows are chosen when 寫入驅動器 is pressed; the backup read takes seconds before the confirm."""
     from dexmart.snapshot import Snapshot

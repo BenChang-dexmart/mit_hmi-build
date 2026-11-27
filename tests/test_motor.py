@@ -1211,6 +1211,24 @@ def test_a_level_drop_during_a_batch_stops_at_the_next_engineer_row(bench):
     assert drive.eep[(1, 23)] != 7
 
 
+def test_a_stop_during_a_batch_rows_unchanged_read_sends_no_write(bench, monkeypatch):
+    """Esc pressed while the drive answers the read that decides whether the row is unchanged."""
+    motor, drive, transport, _ = bench
+    assert drive.eep[(1, 4)] != 4000
+    stopped = []
+    read = motor.read_raw
+
+    def read_then_stop(pid, target):
+        value = read(pid, target)
+        stopped.append(pid)
+        return value
+
+    monkeypatch.setattr(motor, "read_raw", read_then_stop)
+    sent = len(transport.sent)
+    results = motor.write_many({"01-04": 4000}, "eep", confirm=True, stop=lambda: bool(stopped))
+    assert [r.status for r in results] == ["not_run"] and _downloads(transport, sent) == []
+
+
 def test_the_rule_reads_the_file_in_force_when_the_write_takes_the_lock(bench):
     """A file change between the caller's check and the write: 06-27 is named (Lv 0) in OMS2MD1 V0101 and
     reserved in V0100, so at level 0 it is written under V0101 only."""

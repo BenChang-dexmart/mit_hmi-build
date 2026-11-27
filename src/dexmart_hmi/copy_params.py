@@ -386,7 +386,7 @@ class GroupMenu:
 
     def _toggle(self, pid: str) -> None:
         choice = next(c for c in self.choices if c.id == pid)
-        if choice.kind == "free" and not self.dialog.busy:
+        if choice.kind != "locked" and not self.dialog.busy:
             self.dialog.set_excluded(self.dialog.excluded ^ {pid})
 
     def _all(self, on: bool) -> None:

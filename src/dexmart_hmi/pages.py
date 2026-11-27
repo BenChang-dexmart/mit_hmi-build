@@ -961,12 +961,14 @@ class FileWindow(tk.Toplevel):
             notes.append(
                 T("參數檔的 09-19（Node ID）是 {v}，與 Node {n} 不同，不會寫入。", v=file_id, n=m.node)
             )
-        locked = self.app.locked_ids(m.catalog) & values.keys()
-        for pid in locked:
+        catalog = m.catalog or {}
+        # at level 3 too: this button has no per-row choice, and a reserved row is never chosen by default
+        reserved = {pid for pid in values if pid in catalog and catalog[pid].unnamed}
+        engineer = (self.app.locked_ids(catalog) & values.keys()) - reserved
+        for pid in engineer | reserved:
             del values[pid]
-        reserved = {pid for pid in locked if m.catalog[pid].unnamed}
-        if locked - reserved:
-            notes.append(T("工程級參數 {k} 個不會寫入（需要存取等級 3）。", k=len(locked - reserved)))
+        if engineer:
+            notes.append(T("工程級參數 {k} 個不會寫入（需要存取等級 3）。", k=len(engineer)))
         if reserved:
             notes.append(T("參數檔標為保留的參數 {k} 個不會寫入。", k=len(reserved)))
         self.status.configure(text=T("讀取驅動器並備份中…"))

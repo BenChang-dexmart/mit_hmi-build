@@ -10,7 +10,7 @@ from .i18n import T
 
 COMM_GROUP = 9
 
-Kind = Literal["free", "locked"]
+Kind = Literal["free", "manual", "locked"]
 Cell = Literal["same", "change", "refused", "none"]
 
 
@@ -18,8 +18,9 @@ Cell = Literal["same", "change", "refused", "none"]
 class Choice:
     """One row of a group's exclusion menu.
 
-    kind "free": ticked and unticked on its own. "locked": never copied (the node id, and the rows Motor
-    refuses at this access level)."""
+    kind "free": ticked and unticked on its own. "manual": a reserved row Motor writes at this level; it
+    starts ticked, and only the user unticks it (user 2026-11-27). "locked": never copied (the node id,
+    and the rows Motor refuses at this access level)."""
 
     id: str
     name: str
@@ -36,10 +37,11 @@ def menus(catalog, *, locked: set[str], offsets) -> dict[int, list[Choice]]:
         group = int(pid[:2])
         if not 1 <= group <= 9:
             continue
-        never = pid == NODE_ID_PARAM or pid in locked
-        kind: Kind = "locked" if never else "free"
+        kind: Kind = (
+            "locked" if pid == NODE_ID_PARAM or pid in locked else "manual" if entry.unnamed else "free"
+        )
         name = "-" if pid in locked else entry.name
-        excluded = never or group == COMM_GROUP or pid in offsets
+        excluded = kind != "free" or group == COMM_GROUP or pid in offsets
         out.setdefault(group, []).append(Choice(pid, name, excluded, kind))
     return out
 
@@ -49,9 +51,11 @@ def default_excluded(menus: dict[int, list[Choice]]) -> set[str]:
 
 
 def set_group(excluded: set[str], menu: list[Choice], on: bool) -> set[str]:
-    """Select-all (on) or clear of one group; a locked row stays left out either way."""
-    ids = {c.id for c in menu if c.kind != "locked"}
-    return excluded | ids if on else excluded - ids
+    """Select-all (on) or clear of one group. A locked row stays left out either way; clear leaves a manual
+    row as it is."""
+    if on:
+        return excluded | {c.id for c in menu if c.kind != "locked"}
+    return excluded - {c.id for c in menu if c.kind == "free"}
 
 
 def _copyable(values: dict[str, int], catalog) -> dict[str, int]:

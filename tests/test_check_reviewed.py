@@ -156,6 +156,10 @@ def test_a_fail_on_a_merge_at_head_blocks(repo):
     assert repo.check().returncode == 0, "a merge that adds nothing of its own needs no review"
     repo.verdict(repo.git("rev-parse", "HEAD"), "codex", "FAIL")
     assert repo.check().returncode == 1
+    later = repo.commit("docs/NOTES.md", "docs: after the failed merge")
+    assert repo.check().returncode == 1, "a later commit without a reviewer PASS does not answer the FAIL"
+    repo.verdict(later, "reviewer", "PASS")
+    assert repo.check().returncode == 0
 
 
 def two_reviewed_branches(repo: Repo, side_text: str, main_text: str) -> None:

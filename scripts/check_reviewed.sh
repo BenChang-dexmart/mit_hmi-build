@@ -5,11 +5,11 @@
 # Every code commit in origin/master..HEAD needs a reviewer PASS or PASS+NOTES on itself or on a later
 # commit of the same branch (its first-parent line) that is still in the range. A code commit is a
 # non-merge commit that changes src/, scripts/, packaging/ or requirements*.txt, or a merge that under
-# those paths differs from the merge git makes on its own. A FAIL from any reviewer on HEAD, on the newest
-# code commit of a branch, or on a later commit of that branch, blocks too, unless a `reviewer` PASS
-# recorded after it names a later commit of the failed commit's own first-parent line. Uncommitted changes
-# to those paths block. A code commit made after the slop rule (user 2026-11-27 15:00 +0800, committer
-# date) also needs a `deslop` PASS or PASS+NOTES (/deslop and /no-comments ran) on itself or a later commit of its line.
+# those paths differs from the merge git makes on its own. A FAIL from any reviewer on any commit in the
+# range blocks too, unless a `reviewer` PASS recorded after it names a later commit of the failed commit's
+# own first-parent line. Uncommitted changes to those paths block. A code commit made after the slop rule
+# (user 2026-11-27 15:00 +0800, committer date) also needs a `deslop` PASS or PASS+NOTES (/deslop and
+# /no-comments ran) on itself or a later commit of its line.
 # Exit 1 lists each one; --allow-unreviewed prints the list and goes on.
 set -euo pipefail
 allow=0
@@ -32,7 +32,7 @@ git rev-parse --verify --quiet "$base^{commit}" >/dev/null || {
 
 # requirements*.txt go into the Windows exe (build_windows_exe_wine.sh); the glob is a pathspec for git.
 paths=(src scripts packaging 'requirements*.txt')
-declare -A in_range=() covered=() slop_done=() cleared=() is_head=()
+declare -A in_range=() covered=() slop_done=() cleared=()
 slop_rule=$(date -d '2026-11-27T15:00:00+08:00' +%s)
 for c in $(git rev-list "$base..HEAD"); do in_range[$c]=1; done
 # --full-history: without it a side branch whose merge leaves these paths as they were is skipped.
@@ -50,13 +50,7 @@ for m in $(git rev-list --merges "$base..HEAD"); do
         code+=("$m")
     fi
 done
-for c in "${code[@]}"; do is_head[$c]=1; done
 line_of() { git rev-list --first-parent "$base..$1"; }
-for c in "${code[@]}"; do
-    for a in $(line_of "$c" | tail -n +2); do unset "is_head[$a]"; done
-done
-# HEAD itself is the build, even when it is a merge (the candidate's merges resolve conflicts too).
-is_head[$(git rev-parse HEAD)]=1
 
 failed=() fails=()
 if [ -f "$ledger" ]; then
@@ -82,13 +76,7 @@ if [ -f "$ledger" ]; then
 fi
 for entry in ${failed[@]+"${failed[@]}"}; do
     at=${entry%% *} sha=${entry#* } sha=${sha%%$'\t'*}
-    [ "${cleared[$sha]:-0}" -le "$at" ] || continue
-    for a in $(line_of "$sha"); do
-        if [ -n "${is_head[$a]:-}" ]; then
-            fails+=("${entry#*$'\t'}")
-            break
-        fi
-    done
+    [ "${cleared[$sha]:-0}" -gt "$at" ] || fails+=("${entry#*$'\t'}")
 done
 
 uncovered=() unslopped=()
@@ -111,7 +99,7 @@ fi
         for c in "${unslopped[@]}"; do git log -1 --format='  %h %s' "$c"; done
     fi
     if [ ${#fails[@]} -gt 0 ]; then
-        echo "check_reviewed: a FAIL names HEAD or the newest code commit of a branch:"
+        echo "check_reviewed: a FAIL that no later reviewer PASS answers:"
         printf '  %s\n' "${fails[@]}"
     fi
     if [ -n "$dirty" ]; then

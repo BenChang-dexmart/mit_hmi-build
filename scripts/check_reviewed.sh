@@ -9,7 +9,7 @@
 # code commit of a branch, or on a later commit of that branch, blocks too, unless a `reviewer` PASS
 # recorded after it names a later commit of the failed commit's own first-parent line. Uncommitted changes
 # to those paths block. A code commit made after the slop rule (user 2026-11-27 15:00 +0800, committer
-# date) also needs a `deslop` PASS (/deslop and /no-comments ran) on itself or a later commit of its line.
+# date) also needs a `deslop` PASS or PASS+NOTES (/deslop and /no-comments ran) on itself or a later commit of its line.
 # Exit 1 lists each one; --allow-unreviewed prints the list and goes on.
 set -euo pipefail
 allow=0

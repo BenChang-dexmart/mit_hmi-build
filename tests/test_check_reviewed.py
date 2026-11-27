@@ -313,6 +313,14 @@ def test_a_code_commit_after_the_slop_rule_needs_a_deslop_pass(repo):
     assert repo.check().returncode == 0
 
 
+def test_a_deslop_pass_with_notes_covers_like_a_pass(repo):
+    repo.env["GIT_COMMITTER_DATE"] = AFTER_SLOP_RULE
+    head = repo.commit("src/a.py", "feat: deslopped with notes")
+    repo.verdict(head, "reviewer", "PASS")
+    repo.verdict(head, "deslop", "PASS+NOTES")
+    assert repo.check().returncode == 0
+
+
 def test_a_deslop_pass_on_a_later_commit_covers_the_branch_line(repo):
     repo.env["GIT_COMMITTER_DATE"] = AFTER_SLOP_RULE
     repo.commit("src/a.py", "feat: one")

@@ -57,15 +57,20 @@ def motor_offset_ids(motor) -> list[str]:
     return sorted({*offset_ids(motor.catalog), *offset_ids(motor.firmware_catalog)})
 
 
-def _view(wanted: dict[str, int], target) -> TargetView:
+def _view(wanted: dict[str, int], target, by_hand: set[str]) -> TargetView:
     """A target that gives no answer, has no parameter file or holds a write of unknown result gets `error`:
-    nothing goes to it."""
+    nothing goes to it. A row the target's file marks reserved is refused unless the user chose it by hand
+    as a reserved row of the source."""
     try:
         now = target.read_all("eep").values
         differing = {pid: v for pid, v in wanted.items() if now.get(pid) != v}
         refused = {pid: brief(exc) for pid, exc in target.check_many(differing, "eep").items()}
     except Exception as exc:
         return TargetView(target.node, error=brief(exc))
+    own = target.catalog or {}
+    for pid in differing.keys() - by_hand - refused.keys():
+        if pid in own and own[pid].unnamed:
+            refused[pid] = f"{pid} is reserved in the parameter file of node {target.node}; not copied"
     return TargetView(target.node, now, refused)
 
 
@@ -76,11 +81,12 @@ def read_comparison(source, targets, excluded: set[str], stopped=lambda: False) 
     values = source.read_all("eep").values
     catalog = source.catalog or {}
     wanted = copy_plan.copy_values(values, catalog, excluded)
+    by_hand = {pid for pid in wanted if catalog[pid].unnamed}
     views = []
     for target in targets:
         if stopped():
             raise JobCancelled("compare stopped")
-        views.append(_view(wanted, target))
+        views.append(_view(wanted, target, by_hand))
     return Comparison(wanted, copy_plan.left_out(values, catalog, excluded), tuple(views))
 
 

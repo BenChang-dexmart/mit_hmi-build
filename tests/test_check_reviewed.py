@@ -40,6 +40,21 @@ class Repo:
         self.git("commit", "-q", "-m", subject)
         return self.git("rev-parse", "HEAD")
 
+    def write(self, name: str, text: str) -> None:
+        file = self.path / name
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(text, encoding="utf-8")
+        self.git("add", name)
+
+    def merge_by_hand(self, branch: str) -> None:
+        """Start a merge that may stop on a conflict; the caller writes the result and commits."""
+        subprocess.run(
+            ["git", "merge", "-q", "--no-commit", "--no-ff", branch],
+            cwd=self.path,
+            env=self.env,
+            capture_output=True,
+        )
+
     def script(self, name: str, *args: str) -> subprocess.CompletedProcess:
         return subprocess.run(
             ["bash", str(SCRIPTS / name), *args], cwd=self.path, env=self.env, capture_output=True, text=True
@@ -133,9 +148,83 @@ def test_a_fail_on_a_merge_at_head_blocks(repo):
     repo.verdict(side, "reviewer", "PASS")
     repo.git("switch", "-q", "main")
     repo.git("merge", "-q", "--no-ff", "-m", "merge side", "side")
-    assert repo.check().returncode == 0
+    assert repo.check().returncode == 0, "a merge that adds nothing of its own needs no review"
     repo.verdict(repo.git("rev-parse", "HEAD"), "codex", "FAIL")
     assert repo.check().returncode == 1
+
+
+def two_reviewed_branches(repo: Repo, side_text: str, main_text: str) -> None:
+    repo.git("switch", "-q", "-c", "side", "origin/master")
+    repo.write("src/a.py", side_text)
+    repo.git("commit", "-q", "-m", "feat: side")
+    repo.verdict(repo.git("rev-parse", "HEAD"), "reviewer", "PASS")
+    repo.git("switch", "-q", "main")
+    repo.write("src/a.py", main_text)
+    repo.git("commit", "-q", "-m", "feat: main")
+    repo.verdict(repo.git("rev-parse", "HEAD"), "reviewer", "PASS")
+
+
+def test_a_merge_that_resolves_a_conflict_to_new_code_needs_a_review(repo):
+    two_reviewed_branches(repo, "side\n", "main\n")
+    repo.merge_by_hand("side")
+    repo.write("src/a.py", "neither side\n")
+    repo.git("commit", "-q", "-m", "merge side by hand")
+    done = repo.check()
+    assert done.returncode == 1 and "merge side by hand" in done.stderr
+    repo.verdict(repo.git("rev-parse", "HEAD"), "reviewer", "PASS")
+    assert repo.check().returncode == 0
+
+
+def test_a_merge_that_adds_a_file_needs_a_review(repo):
+    two_reviewed_branches(repo, "side\n", "main\n")
+    repo.merge_by_hand("side")
+    repo.write("src/a.py", "side\n")
+    repo.write("src/extra.py", "slipped in\n")
+    repo.git("commit", "-q", "-m", "merge side plus a file")
+    done = repo.check()
+    assert done.returncode == 1 and "merge side plus a file" in done.stderr
+    later = repo.commit("docs/NOTES.md", "docs: after the merge")
+    repo.verdict(later, "reviewer", "PASS")
+    assert repo.check().returncode == 0, "a review of a later commit on the line covers the merge"
+
+
+def test_a_clean_merge_of_reviewed_branches_needs_nothing(repo):
+    lines = [f"{n}\n" for n in range(20)]
+    repo.write("src/a.py", "".join(lines))
+    repo.git("commit", "-q", "-m", "feat: a")
+    repo.git("update-ref", "refs/remotes/origin/master", "HEAD")
+    two_reviewed_branches(repo, "".join(["side\n", *lines[1:]]), "".join([*lines[:-1], "main\n"]))
+    repo.git("merge", "-q", "--no-ff", "-m", "merge side", "side")
+    assert "side\n" in (repo.path / "src" / "a.py").read_text(encoding="utf-8")
+    assert repo.check().returncode == 0
+
+
+def test_requirements_files_need_a_review(repo):
+    repo.commit("requirements-windows.txt", "build: pin a package")
+    done = repo.check()
+    assert done.returncode == 1 and "build: pin a package" in done.stderr
+
+
+def test_a_reviewer_pass_on_a_later_commit_clears_a_fail(repo):
+    failed = repo.commit("src/a.py", "feat: x")
+    repo.verdict(failed, "reviewer", "FAIL")
+    fix = repo.commit("tests/test_a.py", "test: cover x")
+    assert repo.check().returncode == 1
+    repo.verdict(fix, "reviewer", "PASS")
+    assert repo.check().returncode == 0
+
+
+def test_a_pass_off_the_failed_branch_line_does_not_clear_the_fail(repo):
+    repo.git("switch", "-q", "-c", "side", "origin/master")
+    side = repo.commit("src/b.py", "feat: side")
+    repo.verdict(side, "reviewer", "PASS")
+    repo.verdict(side, "codex", "FAIL")
+    repo.git("switch", "-q", "main")
+    repo.git("merge", "-q", "--no-ff", "-m", "merge side", "side")
+    later = repo.commit("tests/test_b.py", "test: after the merge")
+    repo.verdict(later, "reviewer", "PASS")
+    done = repo.check()
+    assert done.returncode == 1 and f"head {side[:7]}): FAIL" in done.stderr
 
 
 def test_a_side_branch_whose_merge_changes_nothing_is_still_checked(repo):

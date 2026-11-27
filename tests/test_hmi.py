@@ -6681,8 +6681,14 @@ def test_file_write_shows_no_box_while_mit_streams(multi, monkeypatch):
     drive = multi.controller.transport.drives[6]
     old = drive.eep[(1, 4)]
     window = FileWindow(multi, "other.json", {"eep": Snapshot("eep", {"01-04": old + 1})})
-    monkeypatch.setattr(multi, "mit_active", lambda: True)
+    streaming = [True]
+    monkeypatch.setattr(multi, "mit_active", lambda: streaming[0])
     window.write_all()
     _pump(multi, 0.5)
     assert not boxes and drive.eep[(1, 4)] == old and "MIT" in multi.status_label.cget("text")
+    streaming[0] = False
+    window.write_all()
+    streaming[0] = True  # MIT starts on another axis while the backup is read
+    _until(multi, lambda: window.status.cget("text") == "未寫入", 30.0)
+    assert not boxes and drive.eep[(1, 4)] == old
     window.destroy()

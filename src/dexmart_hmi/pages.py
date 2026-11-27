@@ -962,6 +962,10 @@ class FileWindow(tk.Toplevel):
             if gone or self.app.stop_gen != gen or self.app.refuse_while_controlled(title, m):
                 self.status.configure(text=T("未寫入"))
                 return True
+            if self.app.mit_active():  # MIT started on another axis: the next box would hide its stop button
+                self.app.warn(title, T("MIT 控制執行中，請先停止再寫入參數。"))
+                self.status.configure(text=T("未寫入"))
+                return True
             if self.app.locked_ids(m.catalog) & values.keys():  # the level dropped since the rows were chosen
                 self.status.configure(text=T("存取等級已變更，未寫入。"))
                 return True

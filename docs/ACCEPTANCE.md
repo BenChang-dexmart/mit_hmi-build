@@ -191,7 +191,7 @@ SDK 的 MIT 看門狗預設 0.1 秒（2026-10-05 加入）：手動逐行執行 
 - `cia402-cyclic`（`113510`）：CSV 不送 SYNC 也會跟 60FFh（20000 inc/s → 59 rpm）；CSP 每步 600 inc 跟上，無 following error；CST 30‰ 不足以轉動。
 - `cia402-pt`：30‰ 0.3 s（`113504`）、100‰ 0.2 s（`120036`）、100‰ 0.6 s（`124854`）都只動了 30～90 inc 就停住，0 rpm。6072h／60E0h／60E1h = 3000、6087h = 1000‰/s、6080h = 620000。同一顆馬達 MIT 1 Nm 就會轉，所以 **PT 的 6071h 實際換算或 PT 是否真的出力：UNKNOWN**，不要依賴 PT。
 - `pdo-write`（`113521`）：TPDO2 改成 3046h:05h、type 1 後，5 次 SYNC 收到 5 筆（幀長 8 byte，值 0，與 mapping 長度 2 不符）；Configure 後 mapping 仍在；**reset node 後 mapping 消失**（不保存）。
-- `maintenance`（`113524`）：alarm／通訊錯誤／1003h 歷史清除成功（清除前的內容在 log）；`write_many` 寫回相同值後不變。
+- `maintenance`（`113524`）：alarm／通訊錯誤／1003h 歷史清除成功（清除前的內容在 log）；`write_many` 寫回相同值後不變（當時含保留列 06-27、09-25；2026-11-27 起保留列一律不寫，腳本已拿掉這兩列）。
 - 這輪中 can0 曾斷線一次（USB 轉接器重新列舉，介面 DOWN），Claude 重設 1 Mbit/s 後恢復。`mit-turn` 第一次跑時 Python 端 50 ms 沒收到回饋（candump 顯示回覆都在 0.6 ms 內，當時背景在跑測試）：bench 腳本已改成等 0.2 s。
 
 ### 待查（2026-10-05 SDK 修改後）

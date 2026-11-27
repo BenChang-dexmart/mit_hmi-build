@@ -617,6 +617,7 @@ def test_basic_joint_control_sends_torque_only_with_zero_gains(cia):
 def test_basic_joint_gains_are_refused_while_enabled_and_zero_torque_passes_a_stop(cia):
     """Reviewer 2026-11-12: the Kp = Ks = 0 check ran only at enable; a stop left 6071h where it was."""
     controller, motor, drive, c = cia
+    controller.access_level = 3  # 07-21 / 07-22 are engineer-level
     motor.model = dataclasses.replace(motor.model, rated_torque_nm=4.0)
     for key in ((7, 21), (7, 22)):
         drive.max[key] = 1000

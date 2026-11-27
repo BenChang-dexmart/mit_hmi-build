@@ -2502,10 +2502,12 @@ def test_copy_writes_no_row_the_targets_new_parameter_file_locks(app, copy_bus, 
             "askyesno",
             lambda *a, **k: target.use_driver_file(("OMS2", "MD1", 101)) or True,
         )
+    mark = len(app.controller.transport.sent)
     _copy(app, dialog)
-    assert not copy_bus.asked and drives[7].eep[(8, 4)] == 0 and not list(copy_bus.backups.glob("*.json"))
+    assert not _downloads(app, 7, mark) and drives[7].eep[(8, 4)] == 0
+    assert not list(copy_bus.backups.glob("*.json"))
     assert dialog.table.rows() == () and dialog.go_btn.instate(["disabled"])
-    assert dialog.status.cget("text") == "目標的參數檔或存取等級已變更，請重新比較。"
+    assert "重新比較" in _cells(dialog.result, "7")[2] and "0／1" in dialog.status.cget("text")
     _compare(app, dialog)
     assert _cells(dialog.table.right, "08-04") == ["✕ 0"]
     dialog.destroy()
@@ -2591,6 +2593,27 @@ def test_copy_writes_no_engineer_row_when_the_level_drops_while_the_copy_waits_i
     assert not _downloads(app, 7, mark) and drives[7].eep[row] != drives[6].eep[row]
     assert "重新比較" in dialog.reports[0].error
     dialog.destroy()
+
+
+def test_copy_to_sends_no_row_once_one_of_its_rows_is_locked(multi, monkeypatch, tmp_path):
+    """locked() is asked before the backup and again before every row."""
+    from dexmart_hmi import copy_params, copy_plan
+
+    monkeypatch.setattr(copy_params, "backup_dir", lambda: tmp_path)
+    target, drive = multi.controller.motors[7], _drive_of(multi, 7)
+    values = {"01-04": 3500, "02-01": 800}
+    rep = copy_params.copy_to(values, target, "t", locked=lambda: {"02-01", "03-05"})
+    assert (rep.written, rep.not_run, rep.backup) == (0, 2, "") and "重新比較" in rep.error
+    assert drive.eep[(1, 4)] != 3500 and not list(tmp_path.glob("*.json"))
+    during = copy_params.copy_to(
+        values, target, "t", locked=lambda: {"02-01"} if drive.eep[(1, 4)] == 3500 else set()
+    )
+    assert (during.written, during.not_run) == (1, 1) and drive.eep[(2, 1)] != 800
+    assert "重新比較" in during.error and copy_plan.outcome(during).startswith(during.error)
+    assert during.read_back and [d[0] for d in during.diff] == ["02-01"]
+    assert not copy_plan.succeeded(during)
+    other = copy_params.copy_to(values, target, "t", locked=lambda: {"03-05"})  # not a row of this write
+    assert (other.written, other.unchanged, other.error) == (1, 1, "") and drive.eep[(2, 1)] == 800
 
 
 def test_copy_to_reads_nothing_back_when_the_target_refuses_the_whole_write(multi, monkeypatch, tmp_path):

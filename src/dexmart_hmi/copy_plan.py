@@ -72,15 +72,12 @@ def left_out(values: dict[str, int], catalog, excluded: set[str]) -> dict[str, i
 @dataclass(frozen=True)
 class TargetView:
     """One target when it was compared: its EEP, and the differing rows it would refuse (row -> why).
-    With `error` nothing was read or the drive takes no write at all: nothing is written to it.
-    `locked`: the rows its own parameter file kept from the access level then; the comparison holds only
-    while that set stays the same."""
+    With `error` nothing was read or the drive takes no write at all: nothing is written to it."""
 
     node: int
     values: dict[str, int] = field(default_factory=dict)
     refused: dict[str, str] = field(default_factory=dict)
     error: str = ""
-    locked: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)

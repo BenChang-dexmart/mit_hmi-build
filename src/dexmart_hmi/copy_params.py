@@ -66,8 +66,8 @@ def _view(wanted: dict[str, int], target, locked: set[str]) -> TargetView:
         refused = {pid: T("在這顆目標的參數檔是工程級，需要存取等級 3") for pid in differing if pid in locked}
         refused |= {pid: brief(exc) for pid, exc in target.check_many(differing, "eep").items()}
     except Exception as exc:
-        return TargetView(target.node, error=brief(exc), locked=frozenset(locked))
-    return TargetView(target.node, now, refused, locked=frozenset(locked))
+        return TargetView(target.node, error=brief(exc))
+    return TargetView(target.node, now, refused)
 
 
 def read_comparison(
@@ -88,11 +88,43 @@ def read_comparison(
 
 
 def copy_to(
-    values: dict[str, int], target, stamp: str, stop=None, *, expected=None, refused: int = 0
+    values: dict[str, int],
+    target,
+    stamp: str,
+    stop=None,
+    *,
+    locked=lambda: (),
+    expected=None,
+    refused: int = 0,
 ) -> Report:
     """One target: backup, write, read back. Every failure goes into the report; nothing raises.
-    expected: the rows that must equal the source afterwards (default: the rows written)."""
+    expected: the rows that must equal the source afterwards (default: the rows written).
+    locked(): the rows the access level keeps from this target as its parameter file and the level are at
+    that moment. Motor.write_many knows no access level, and a check made before this job was queued does
+    not see a file change queued ahead of it, so it is asked here, on the thread that writes: before the
+    backup and before every row. Once it names a row of `values`, nothing more is sent to this target."""
     report = Report(target.node, refused=refused)
+    late = False
+
+    def barred() -> bool:
+        return not values.keys().isdisjoint(locked())
+
+    def halt() -> bool:
+        nonlocal late
+        if stop is not None and stop():
+            return True
+        late = barred()
+        return late
+
+    def note_locked() -> None:
+        report.error = T(
+            "這顆目標的參數檔或存取等級在比較之後變了，{x} 列未寫入，請重新比較。", x=report.not_run
+        )
+
+    if barred():
+        report.not_run = len(values)
+        note_locked()
+        return report
     try:
         before = target.read_all("eep")
         folder = backup_dir()
@@ -104,7 +136,7 @@ def copy_to(
         return report
     report.backup = str(path)
     try:
-        results = target.write_many(values, "eep", confirm=True, stop=stop)
+        results = target.write_many(values, "eep", confirm=True, stop=halt)
     except Exception as exc:  # refused before the first frame (range, mask, gate), or the link broke
         report.error, report.not_run = T("未寫入：{e}", e=brief(exc)), len(values)
         return report
@@ -117,6 +149,8 @@ def copy_to(
             report.unchanged += 1
         else:
             report.not_run += 1
+    if late:
+        note_locked()
     try:
         after = target.read_all("eep")
     except Exception as exc:
@@ -648,16 +682,6 @@ class CopyDialog(tk.Toplevel):
         self.status.configure(text=T("存取等級已變更，請重新比較。"))
         return True
 
-    def _target_locks_changed(self, c: Comparison) -> bool:
-        """A target's own file no longer locks the rows it did when it was compared (its 驅動器型號 was
-        changed, or the access level): Motor.write_many knows no access level, so the comparison goes."""
-        motors = self.app.controller.motors
-        if all(self.app.locked_ids(motors[t.node].catalog) == t.locked for t in c.targets):
-            return False
-        self._invalidate()
-        self.status.configure(text=T("目標的參數檔或存取等級已變更，請重新比較。"))
-        return True
-
     # ------------------------------------------------------------------ compare
     def compare(self):
         if self.busy or not self._bound():
@@ -815,7 +839,7 @@ class CopyDialog(tk.Toplevel):
             app.warn(title, T("MIT 控制執行中，請先停止再複製參數。"))
             return
         nodes = [t.node for t in c.targets]
-        if self._controlled(nodes) or self._level_changed() or self._target_locks_changed(c):
+        if self._controlled(nodes) or self._level_changed():
             return
         unticked = set(self.unticked)
         plans = copy_plan.plan(c, unticked)
@@ -834,7 +858,7 @@ class CopyDialog(tk.Toplevel):
         # the box ran the event loop: a stop, an Enable, a reconnect or a new comparison may have come in
         if not self.winfo_exists() or self.comparison is not c or not self._bound():
             return
-        if self._level_changed() or self._target_locks_changed(c):
+        if self._level_changed():
             return
         if app.stop_gen != gen or app.mit_active() or self._controlled(nodes):
             self.status.configure(text=T("未寫入"))
@@ -875,6 +899,7 @@ class CopyDialog(tk.Toplevel):
                             motors[node],
                             stamp,
                             stop=stopped,
+                            locked=lambda m=motors[node]: app.locked_ids(m.catalog),
                             expected=copy_plan.expected(c, unticked, view),
                             refused=refused,
                         )

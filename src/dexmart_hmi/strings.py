@@ -452,7 +452,7 @@ TABLE: dict[str, str] = {
     "未寫入：{e}": "Not written: {e}",
     "來源的參數在比較之後改變了，未寫入，請重新比較。": "The source changed after the comparison; nothing was written. Compare again.",
     "存取等級已變更，請重新比較。": "The access level changed. Compare again.",
-    "目標的參數檔或存取等級已變更，請重新比較。": "A target's parameter file or the access level changed. Compare again.",
+    "這顆目標的參數檔或存取等級在比較之後變了，{x} 列未寫入，請重新比較。": "This target's parameter file or the access level changed after the comparison; {x} rows not written. Compare again.",
     "在這顆目標的參數檔是工程級，需要存取等級 3": "engineer-level in this target's parameter file; access level 3 is needed",
     "未比較，未寫入：{e}": "Not compared, not written: {e}",
     "{a}／{n} 顆完成，驅動器重新上電後才生效": "{a} of {n} done; takes effect after a power cycle",

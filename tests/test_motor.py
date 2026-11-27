@@ -1148,3 +1148,78 @@ def test_a_row_the_parameter_file_lacks_is_refused_by_name(bench):
     with pytest.raises(ConfigError, match="not in the parameter file"):
         motor.write_many({missing: 1}, "eep", confirm=True)
     assert _downloads(transport, sent) == []
+
+
+def test_a_reserved_row_is_never_written_and_named_mit_rows_still_are(bench):
+    """06-27 is reserved and unnamed in OMS2MD1 V0100 (the PJI106 holds 50, Max 99): every write path refuses it
+    before a frame. 07-23..25 are reserved in the same file but carry the MIT names of params.json."""
+    motor, drive, transport, _ = bench
+    motor.access_level = 3
+    drive.max[(6, 27)] = 99
+    sent = len(transport.sent)
+    for write in (
+        lambda: motor.write_raw("06-27", 50, "eep", confirm=True),
+        lambda: motor.write_many({"06-27": 50}, "eep", confirm=True),
+    ):
+        with pytest.raises(SafetyError, match="reserved"):
+            write()
+    assert isinstance(motor.check_many({"06-27": 50, "01-04": 4000}, "eep")["06-27"], SafetyError)
+    assert set(motor.check_many({"06-27": 50, "01-04": 4000}, "eep")) == {"06-27"}
+    assert _downloads(transport, sent) == []
+    assert motor.write_raw("07-23", 33, "ram") == 33
+
+
+def test_an_engineer_row_needs_access_level_3_at_the_moment_of_the_write(rig):
+    """01-23 is engineer-level (Lv 1) in OMS2MD1 V0100. The level lives on the Controller and reaches every
+    motor, also one added later; the SDK starts at 0."""
+    controller, motor, drive = rig
+    assert controller.access_level == 0 and motor.access_level == 0
+    with pytest.raises(SafetyError, match="access level 3"):
+        motor.write_raw("01-23", 7, "ram")
+    assert "01-23" in motor.check_many({"01-23": 7}, "eep")
+    with pytest.raises(SafetyError, match="access level 3"):
+        motor.write_many({"01-23": 7, "01-04": 4000}, "eep", confirm=True)
+    controller.access_level = 3
+    assert motor.write_raw("01-23", 7, "ram") == 7
+    controller.access_level = 0
+    with pytest.raises(SafetyError, match="access level 3"):
+        motor.write_param("01-23", 8, "ram")
+    with pytest.raises(ConfigError, match="0, 1, 2 or 3"):
+        controller.access_level = 4
+
+
+def test_a_level_drop_during_a_batch_stops_at_the_next_engineer_row(bench):
+    motor, drive, transport, _ = bench
+    motor.access_level = 3
+
+    def drop():
+        motor.access_level = 0
+        return False
+
+    results = motor.write_many({"01-04": 4000, "01-23": 7}, "eep", confirm=True, stop=drop)
+    assert [r.status for r in results] == ["written", "failed"] and "access level 3" in results[1].error
+    assert drive.eep[(1, 23)] != 7
+
+
+def test_the_rule_reads_the_file_in_force_when_the_write_takes_the_lock(bench):
+    """A file change between the caller's check and the write: 08-04 is reserved in V0100 and engineer-level
+    in V0101, so at level 0 neither file lets it through."""
+    motor, drive, transport, _ = bench
+    motor.access_level = 3
+    motor.use_driver_file(("OMS2", "MD1", 101))
+    assert motor.catalog["08-04"].lv == "1"
+    motor.access_level = 0
+    sent = len(transport.sent)
+    with pytest.raises(SafetyError, match="access level 3"):
+        motor.write_raw("08-04", 1, "eep", confirm=True)
+    assert _downloads(transport, sent) == []
+
+
+def test_the_dynamic_page_select_is_written_where_the_file_marks_09_17_reserved(bench):
+    motor, drive, *_ = bench
+    motor.use_driver_file(("K04", "MDS2", 100))
+    assert motor.catalog["09-17"].unnamed
+    page = sorted(motor.driver.dynamic)[-1]
+    drive.max[(9, 17)] = page
+    motor.read_dynamic(page)
+    assert drive.ram[(9, 17)] == page

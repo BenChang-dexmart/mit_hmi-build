@@ -6565,3 +6565,130 @@ def test_escape_in_the_copy_exclusion_list_runs_the_emergency_stop(multi):
             dialog.destroy()
     assert multi.stop_gen == gen + 1
     assert {n: after.get(n, 0) - before.get(n, 0) for n in multi.controller.motors} == {6: 1, 7: 1, 8: 1}
+
+
+def test_a_file_window_row_write_queued_before_a_level_drop_is_not_sent(multi, monkeypatch):
+    """A double click on 01-23 at level 3 queues write_raw behind a long job; the level drops to 0 before it
+    runs. The rule is asked when the write takes the motor's lock."""
+    from dexmart.snapshot import Snapshot
+    from dexmart_hmi.pages import FileWindow
+
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda *a, **k: True)
+    boxes = []
+    for kind in ("showwarning", "showinfo", "showerror"):
+        monkeypatch.setattr(f"tkinter.messagebox.{kind}", lambda title, text, **k: boxes.append(text))
+    drive = multi.controller.transport.drives[6]
+    old = drive.eep[(1, 23)]
+    multi.set_access_level(3)
+    window = FileWindow(multi, "other.json", {"eep": Snapshot("eep", {"01-23": old + 5})})
+    release = threading.Event()
+    try:
+        multi.worker.submit(release.wait)
+        window.tree.selection_set("01-23")
+        window._write_one(None)
+        assert multi.set_access_level(0) and multi.access_level == 0
+    finally:
+        release.set()
+    _until(multi, lambda: not multi.worker.busy() and boxes, 30.0)
+    assert drive.eep[(1, 23)] == old and "access level 3" in boxes[-1]
+    window.destroy()
+
+
+def test_a_keypad_write_queued_before_a_level_drop_is_not_sent(app, monkeypatch):
+    from dexmart_hmi.pages import CalcDialog
+
+    boxes = []
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda title, text, **k: boxes.append(text))
+    _connect(app)
+    drive = _drive(app)
+    before = drive.ram.get((1, 23))
+    app.set_access_level(3)
+    keypad = CalcDialog(app, "01-23", {"eep": 0, "ram": 0})
+    release = threading.Event()
+    try:
+        app.worker.submit(release.wait)
+        keypad.target.set("ram")
+        keypad.display.set("7")
+        keypad._ok()
+        assert app.set_access_level(0)
+    finally:
+        release.set()
+    _until(app, lambda: not app.worker.busy() and boxes, 30.0)
+    assert drive.ram.get((1, 23)) == before and "access level 3" in boxes[-1]
+
+
+def test_a_failing_status_bar_does_not_keep_the_access_level_locked(multi, monkeypatch):
+    """The worker reports the job to the status bar, then calls the job's callback. A Tk error in the status
+    bar must not skip the callback: submit_write counts the write down there."""
+    import tkinter
+
+    def broken(*_a):
+        raise tkinter.TclError("status bar gone")
+
+    monkeypatch.setattr(multi, "report_callback_exception", lambda *a: None)
+    monkeypatch.setattr(multi.worker, "_on_status", broken)
+    ran = []
+    multi.submit_write(lambda: 1, ran.append, ran.append)
+    assert multi.param_writes == 1
+    _until(multi, lambda: ran, 10.0)
+    assert ran == [1] and multi.param_writes == 0 and multi.set_access_level(3)
+
+
+def test_copy_never_writes_a_reserved_row(app, copy_bus):
+    """06-27 is reserved and unnamed in OMS2MD1 V0100; the PJI106 holds 50 there, Max 99."""
+    drives = copy_bus.connect("6-7")
+    drives[6].eep[(6, 27)], drives[6].eep[(1, 4)] = 50, 3500
+    drives[7].eep[(6, 27)], drives[7].max[(6, 27)] = 0, 99
+    dialog = _copy_dialog(app)
+    assert "06-27" in dialog.excluded
+    _press(dialog.targets, "7")
+    _compare(app, dialog)
+    _copy(app, dialog)
+    assert drives[7].eep[(1, 4)] == 3500 and drives[7].eep[(6, 27)] == 0
+    dialog.destroy()
+
+
+def test_copy_writes_nothing_when_the_sources_file_changed_after_the_confirm(app, copy_bus):
+    """The rows were chosen from the source's file; a file change queued ahead of the copy runs after the
+    confirm: the copy then writes nothing and asks for a new comparison."""
+    from dexmart_hmi.app import AdvancedDialog
+
+    drives = copy_bus.connect("6-7")
+    drives[6].eep[(1, 4)] = 3500
+    dialog = _copy_dialog(app)
+    _press(dialog.targets, "7")
+    _compare(app, dialog)
+    source = app.motor
+    release = threading.Event()
+    try:
+        app.worker.submit(release.wait)
+        advanced = AdvancedDialog(app, app)
+        advanced._use(("OMS2", "MD1", 101))
+        advanced.destroy()
+        app.update()
+        dialog.go_btn.invoke()
+        assert dialog.busy and source.forced_file is None
+    finally:
+        release.set()
+    _until(app, lambda: not dialog.busy, 60.0)
+    assert source.forced_file == ("OMS2", "MD1", 101)
+    assert drives[7].eep[(1, 4)] == 0 and "重新比較" in dialog.status.cget("text")
+    dialog.destroy()
+
+
+def test_file_write_shows_no_box_while_mit_streams(multi, monkeypatch):
+    """A confirm or a result box would hide the MIT stop button: refused to the status bar, as the copy."""
+    from dexmart.snapshot import Snapshot
+    from dexmart_hmi.pages import FileWindow
+
+    boxes = []
+    for kind in ("askyesno", "showwarning", "showinfo", "showerror"):
+        monkeypatch.setattr(f"tkinter.messagebox.{kind}", lambda title, text, **k: boxes.append(text) or True)
+    drive = multi.controller.transport.drives[6]
+    old = drive.eep[(1, 4)]
+    window = FileWindow(multi, "other.json", {"eep": Snapshot("eep", {"01-04": old + 1})})
+    monkeypatch.setattr(multi, "mit_active", lambda: True)
+    window.write_all()
+    _pump(multi, 0.5)
+    assert not boxes and drive.eep[(1, 4)] == old and "MIT" in multi.status_label.cget("text")
+    window.destroy()

@@ -403,6 +403,18 @@ def test_a_pass_recorded_again_in_a_long_ledger_does_not_clear_a_fail(repo):
     assert repo.check().returncode == 1
 
 
+def test_a_repeated_pass_line_in_the_ledger_does_not_clear_a_fail(repo):
+    code = repo.commit("src/a.py", "feat: x")
+    later = repo.commit("docs/NOTES.md", "docs: x")
+    repo.verdict(later, "reviewer", "PASS")
+    repo.verdict(code, "codex", "FAIL")
+    ledger = repo.path / ".audit" / "verdicts.tsv"
+    first = ledger.read_text(encoding="utf-8").splitlines(keepends=True)[0]
+    with ledger.open("a", encoding="utf-8") as f:
+        f.write(first)
+    assert repo.check().returncode == 1, "a PASS written twice (a race or a hand edit) is not a new review"
+
+
 def test_untracked_code_blocks_when_status_hides_untracked_files(repo):
     repo.verdict(repo.commit("src/a.py", "feat: x"), "reviewer", "PASS")
     repo.git("config", "status.showUntrackedFiles", "no")

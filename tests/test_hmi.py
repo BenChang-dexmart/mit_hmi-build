@@ -2958,7 +2958,7 @@ def test_cia402_enable_ignores_blank_fields_the_mode_does_not_use(cia):
     page.do_enable()
     assert "力矩上限" in cia.warnings[-1]
     _set(page.torque_pm, "100")
-    _set(page.vmax_inc, "")  # bench 2026-11-11 (CST mode): a blank vmax blocked a torque-mode Enable
+    _set(page.vmax_inc, "")  # bench 2026-11-11 in CST (here PT): a blank vmax blocked Enable
     _set(page.acc_inc, "")
     n = len(cia.warnings)
     _enable(cia)

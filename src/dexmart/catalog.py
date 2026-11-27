@@ -31,6 +31,7 @@ class Entry:
     writable_mask: int = 0xFFFF
     note: str = ""
     check_drive_range: bool = False  # range came from params.json: also enforce the drive's own Max/Min
+    unnamed: bool = False  # reserved in the file and given no name by params.json: the name is "-"
 
     def to_value(self, raw: int) -> float | int:
         if raw == 0 and self.zero_means is not None:
@@ -136,5 +137,6 @@ def build_catalog(driver: DriverFile, overlay: dict[str, ParamSpec]) -> dict[str
             writable_mask=o.writable_mask if o else 0xFFFF,
             note=note,
             check_drive_range=check_drive_range,
+            unnamed=p.reserved and name == p.name,
         )
     return catalog

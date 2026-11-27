@@ -1,4 +1,5 @@
 import math
+import re
 import threading
 import time
 from dataclasses import replace
@@ -397,7 +398,7 @@ def test_prepare_cannot_interleave_with_write(bench, monkeypatch):
 
 def test_reserved_row_takes_the_drive_range(bench):
     motor, drive, transport, _ = bench
-    pid = next(p for p, e in motor.catalog.items() if e.description == "保留" and e.check_drive_range)
+    pid = next(p for p, e in motor.catalog.items() if e.check_drive_range and not e.unnamed)
     key = tuple(int(x) for x in pid.split("-"))
     drive.max[key] = 0
     with pytest.raises(ConfigError, match="drive's own range"):
@@ -1090,3 +1091,136 @@ def test_stops_clear_the_net_io_inputs_this_session_switched_on(rig):
     drive.ram[(9, 16)] = 0
     controller.close()  # close() runs the stops too, after the gate has shut
     assert drive.od[(0x3014, 0)] == 0
+
+
+def _downloads(transport, since=0):
+    return [f for f in transport.sent[since:] if f.can_id == 0x606 and f.data[0] >> 5 == 1]
+
+
+def test_check_many_names_every_row_write_many_would_refuse_and_sends_no_write(bench):
+    motor, drive, transport, _ = bench
+    drive.max[(7, 24)] = 60  # reserved in the file, named by params.json: the drive's own Max/Min decide
+    values = {"01-04": 4000, "02-01": 20000, "07-24": 70, "09-19": 7}
+    sent = len(transport.sent)
+    refused = motor.check_many(values, "eep")
+    assert set(refused) == {"02-01", "07-24", "09-19"}
+    assert "outside 1..10000" in str(refused["02-01"]) and "0..60" in str(refused["07-24"])
+    assert isinstance(refused["09-19"], SafetyError)
+    refused |= motor.check_many({"09-19": 70000}, "eep")  # outside the file's range: that check comes first
+    values["09-19"] = 70000
+    for pid, error in refused.items():  # write_many stops on the same row with the same error, before a frame
+        with pytest.raises(type(error), match=re.escape(str(error))):
+            motor.write_many({pid: values[pid]}, "eep", confirm=True)
+    assert isinstance(refused["09-19"], ConfigError)
+    assert _downloads(transport, sent) == []
+    passing = {"01-04": 4000, "07-24": 60}
+    assert motor.check_many(passing, "eep") == {}
+    assert [r.status for r in motor.write_many(passing, "eep", confirm=True)] == ["written", "written"]
+
+
+def test_check_many_raises_what_refuses_the_whole_batch(bench):
+    motor, drive, _, session = bench
+    with pytest.raises(ConfigError, match="'ram' or 'eep'"):
+        motor.check_many({"01-04": 1}, "default")
+    drive.strings[0x100A] = "ZZZ9MD1V999"
+    unknown = Motor(session, 6, replace(get_model("PJI106"), verified_firmware=()), load_params())
+    with pytest.raises(ConfigError, match="no DRIVERLIST file"):
+        unknown.check_many({"01-04": 1}, "eep")
+    verified = Motor(
+        session, 6, replace(get_model("PJI106"), verified_firmware=("ZZZ9MD1V999",)), load_params()
+    )
+    assert verified.driver is None  # a verified firmware allows control; it brings no parameter file
+    for refuses in (verified.check_many, lambda v, t: verified.write_many(v, t, confirm=True)):
+        with pytest.raises(ConfigError, match="no DRIVERLIST file"):
+            refuses({"01-04": 1}, "eep")
+
+
+def test_a_row_the_parameter_file_lacks_is_refused_by_name(bench):
+    motor, _, transport, _ = bench
+    small = next(k for k in sorted(scan_files().files) if k[0] == "F01")  # a family with 144 rows
+    motor.use_driver_file(small)
+    every = (f"{g:02d}-{i:02d}" for g in range(1, 10) for i in range(1, 33))
+    missing = next(pid for pid in every if pid not in motor.catalog)
+    with pytest.raises(ConfigError, match="not in the parameter file"):
+        motor.param_info(missing)
+    assert list(motor.check_many({missing: 1}, "eep")) == [missing]
+    sent = len(transport.sent)
+    with pytest.raises(ConfigError, match="not in the parameter file"):
+        motor.write_many({missing: 1}, "eep", confirm=True)
+    assert _downloads(transport, sent) == []
+
+
+def test_a_reserved_row_is_never_written_and_named_mit_rows_still_are(bench):
+    """06-27 is reserved and unnamed in OMS2MD1 V0100 (the PJI106 holds 50, Max 99): every write path refuses it
+    before a frame. 07-23..25 are reserved in the same file but carry the MIT names of params.json."""
+    motor, drive, transport, _ = bench
+    motor.access_level = 3
+    drive.max[(6, 27)] = 99
+    sent = len(transport.sent)
+    for write in (
+        lambda: motor.write_raw("06-27", 50, "eep", confirm=True),
+        lambda: motor.write_many({"06-27": 50}, "eep", confirm=True),
+    ):
+        with pytest.raises(SafetyError, match="reserved"):
+            write()
+    assert isinstance(motor.check_many({"06-27": 50, "01-04": 4000}, "eep")["06-27"], SafetyError)
+    assert set(motor.check_many({"06-27": 50, "01-04": 4000}, "eep")) == {"06-27"}
+    assert _downloads(transport, sent) == []
+    drive.max[(7, 23)] = 100
+    assert motor.write_raw("07-23", 33, "ram") == 33
+
+
+def test_an_engineer_row_needs_access_level_3_at_the_moment_of_the_write(rig):
+    """01-23 is engineer-level (Lv 1) in OMS2MD1 V0100. The level lives on the Controller and reaches every
+    motor, also one added later; the SDK starts at 0."""
+    controller, motor, drive = rig
+    assert controller.access_level == 0 and motor.access_level == 0
+    with pytest.raises(SafetyError, match="access level 3"):
+        motor.write_raw("01-23", 7, "ram")
+    assert "01-23" in motor.check_many({"01-23": 7}, "eep")
+    with pytest.raises(SafetyError, match="access level 3"):
+        motor.write_many({"01-23": 7, "01-04": 4000}, "eep", confirm=True)
+    controller.access_level = 3
+    assert motor.write_raw("01-23", 7, "ram") == 7
+    controller.access_level = 0
+    with pytest.raises(SafetyError, match="access level 3"):
+        motor.write_param("01-23", 8, "ram")
+    with pytest.raises(ConfigError, match="0, 1, 2 or 3"):
+        controller.access_level = 4
+
+
+def test_a_level_drop_during_a_batch_stops_at_the_next_engineer_row(bench):
+    motor, drive, transport, _ = bench
+    motor.access_level = 3
+
+    def drop():
+        motor.access_level = 0
+        return False
+
+    results = motor.write_many({"01-04": 4000, "01-23": 7}, "eep", confirm=True, stop=drop)
+    assert [r.status for r in results] == ["written", "failed"] and "access level 3" in results[1].error
+    assert drive.eep[(1, 23)] != 7
+
+
+def test_the_rule_reads_the_file_in_force_when_the_write_takes_the_lock(bench):
+    """A file change between the caller's check and the write: 08-04 is reserved in V0100 and engineer-level
+    in V0101, so at level 0 neither file lets it through."""
+    motor, drive, transport, _ = bench
+    motor.access_level = 3
+    motor.use_driver_file(("OMS2", "MD1", 101))
+    assert motor.catalog["08-04"].lv == "1"
+    motor.access_level = 0
+    sent = len(transport.sent)
+    with pytest.raises(SafetyError, match="access level 3"):
+        motor.write_raw("08-04", 1, "eep", confirm=True)
+    assert _downloads(transport, sent) == []
+
+
+def test_the_dynamic_page_select_is_written_where_the_file_marks_09_17_reserved(bench):
+    motor, drive, *_ = bench
+    motor.use_driver_file(("K04", "MDS2", 100))
+    assert motor.catalog["09-17"].unnamed
+    page = sorted(motor.driver.dynamic)[-1]
+    drive.max[(9, 17)] = page
+    motor.read_dynamic(page)
+    assert drive.ram[(9, 17)] == page

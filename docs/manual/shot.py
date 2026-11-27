@@ -73,7 +73,5 @@ for key, win in (("mit", app.mit), ("cia402", app.cia402), ("netio", app.netio))
     if hasattr(win, "_close"): win._close()
     else: win.withdraw()
 app.open_overview(); pump(3); grab(app.overview, "overview")
-from dexmart_hmi.copy_params import CopyDialog
-d = CopyDialog(app); grab(d, "copy"); d.destroy()
-app._quit()
+app._quit()  # the copy window: shot6.py
 print("ok")

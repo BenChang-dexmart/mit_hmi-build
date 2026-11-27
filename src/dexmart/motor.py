@@ -52,9 +52,21 @@ PARAMETER_RESET, IO_FUNCTION_RESET, CLEAR_WARNING_HISTORY = 0x0020, 0x0021, 0x00
 # sub 00h and 7Ch answer 06020000 (no such object).
 ACCESS_LEVEL_INDEX, ACCESS_LEVEL_SUB = 0x3064, 0x7B
 NET_IO_X, NET_IO_Y = 0x3014, 0x301E  # VAR objects, sub 00h
+ENGINEER_LEVEL = 3  # A_HMI: .mdi2 Lv 1 rows need master level 3 (password)
 # controlword, mode, targets, offsets (§17)
 _CIA402_COMMANDS = frozenset({0x6040, 0x6060, 0x60FF, 0x6071, 0x607A, 0x60B0, 0x60B1, 0x60B2})
 _UNSET = object()
+
+
+def write_refusal(entry: Entry, access_level: int) -> str | None:
+    """Why a parameter row is never written at this access level, or None. A row the file marks reserved and
+    gives no name is never written (its meaning is UNKNOWN); an engineer-level row (.mdi2 Lv 1) needs
+    access level 3, as in A_HMI."""
+    if entry.unnamed:
+        return f"{entry.id} is reserved in the parameter file; not written"
+    if entry.lv == "1" and access_level < ENGINEER_LEVEL:
+        return f"{entry.id} is an engineer-level parameter; it needs access level {ENGINEER_LEVEL}"
+    return None
 
 
 def _monitor_signed(driver: DriverFile):
@@ -170,6 +182,9 @@ class Motor:
         self._catalog: dict[str, Entry] | None = None
         self._limits: mit.MitLimits | None = None
         self._write_blocked = False
+        # A_HMI master level 0..3 that write_refusal() is asked with; Controller.access_level sets it. A plain
+        # int read once under _op_lock by each write: a caller on the Tk thread never waits behind an SDO.
+        self.access_level = 0
         self._state: MotorState | None = None
         self._seq = 0
         self._cond = threading.Condition()
@@ -400,8 +415,13 @@ class Motor:
 
     def param_info(self, pid: str) -> Entry:
         ParamId.parse(pid)
-        self._require_driver()
-        return self._catalog[pid]
+        driver = self._require_driver()
+        entry = (self._catalog or {}).get(pid)
+        if entry is None:
+            raise ConfigError(
+                f"{pid}: not in the parameter file {driver.model}{driver.fw} V{driver.version:04d}"
+            )
+        return entry
 
     def read_raw(self, pid: str, target: str) -> int:
         return self._sdo.read_u16(*ParamId.parse(pid).address(target))
@@ -435,6 +455,7 @@ class Motor:
         confirm: bool,
         invalidate: bool = True,
         driver: DriverFile | None = None,
+        page_select: bool = False,
     ) -> int:
         if target not in WRITE_TARGETS:
             raise ConfigError(f"writes go to 'ram' or 'eep', not {target!r}")
@@ -448,8 +469,10 @@ class Motor:
                 raise SafetyError(
                     f"node {self.node}: the driver file changed after {pid} was shown; not written"
                 )
-            # under the lock: the range of the file in use when the write goes out
+            # under the lock: the file and the level in force when the write goes out
             entry = self.param_info(pid)
+            if not page_select:
+                self._check_rule(entry)
             raw = entry.check_raw(raw)
             joint_gain = raw and (index, sub) in _JOINT_GAIN_OBJECTS
             if joint_gain and self._cia402 is not None and self._cia402.enabled:
@@ -730,7 +753,8 @@ class Motor:
         self._catalog["09-17"].check_raw(page)  # the file limits 09-17 to 0..3
         with self._dynamic_lock:  # another thread must not switch pages between select and read
             if self.read_raw("09-17", "ram") != page:
-                self._write("09-17", page, "ram", confirm=False, invalidate=False)
+                # past write_refusal: K04MDS2 and F02MDA2 files mark 09-17 reserved yet list dynamic pages
+                self._write("09-17", page, "ram", confirm=False, invalidate=False, page_select=True)
             return _monitor.read_items(self._sdo, driver.dynamic[page])
 
     # EMCY, heartbeat, error history (CANopen v8 §6, §7, §14.1)
@@ -1148,6 +1172,49 @@ class Motor:
                 errors.append(f"{type(exc).__name__}: {exc}")
         return errors
 
+    def _check_batch_node_id(self, values: dict[str, int]) -> None:
+        node_id = values.get(NODE_ID_PARAM)
+        if node_id is not None and (node_id or 1) != self.node:  # 0 means id 1 (parameter file note)
+            raise SafetyError(
+                f"{NODE_ID_PARAM} (CAN node id) = {node_id} differs from node {self.node}: a batch write would give "
+                "two drives the same id after the power cycle; change the id alone with write_raw()"
+            )
+
+    def _check_rule(self, entry: Entry) -> None:
+        reason = write_refusal(entry, self.access_level)
+        if reason:
+            raise SafetyError(f"node {self.node}: {reason}")
+
+    def _check_row_writable(self, pid: str, raw: int, target: str) -> None:
+        entry = self.param_info(pid)
+        self._check_rule(entry)
+        raw = entry.check_raw(raw)
+        index, sub = ParamId.parse(pid).address(target)
+        self._check_mask(pid, entry.writable_mask, index, sub, raw)
+        if entry.check_drive_range:
+            self._check_drive_range(pid, raw)
+
+    def check_many(self, values: dict[str, int], target: str) -> dict[str, DexmartError]:
+        """The rows write_many(values, target) would refuse before its first frame, each with the error it
+        would raise; {} when all pass. Reads only (current value of a masked row, the drive's own Max/Min).
+        Whatever refuses the whole batch (no DRIVERLIST file, an earlier unknown result, a closing session)
+        raises, and so does a failed read."""
+        if target not in WRITE_TARGETS:
+            raise ConfigError(f"writes go to 'ram' or 'eep', not {target!r}")
+        refused: dict[str, DexmartError] = {}
+        with self._op_lock:
+            self._check_writable()
+            self._require_driver()
+            for pid, raw in sorted(values.items()):
+                try:
+                    if pid == NODE_ID_PARAM:  # write_many's order: the file's range, then the id rule
+                        self.param_info(pid).check_raw(raw)
+                        self._check_batch_node_id(values)
+                    self._check_row_writable(pid, raw, target)
+                except (ConfigError, SafetyError) as exc:
+                    refused[pid] = exc
+        return refused
+
     def write_many(
         self,
         values: dict[str, int],
@@ -1165,19 +1232,11 @@ class Motor:
         if target == "eep" and not confirm:
             raise SafetyError("EEPROM write needs confirm=True")
         plan = [(pid, self.param_info(pid).check_raw(raw)) for pid, raw in sorted(values.items())]
-        node_id = values.get(NODE_ID_PARAM)
-        if node_id is not None and (node_id or 1) != self.node:  # 0 means id 1 (parameter file note)
-            raise SafetyError(
-                f"{NODE_ID_PARAM} (CAN node id) = {node_id} differs from node {self.node}: a batch write would give "
-                "two drives the same id after the power cycle; change the id alone with write_raw()"
-            )
+        self._check_batch_node_id(values)
         with self._op_lock:  # every gate is checked before the first download
             self._check_writable()
             for pid, raw in plan:
-                index, sub = ParamId.parse(pid).address(target)
-                self._check_mask(pid, self._catalog[pid].writable_mask, index, sub, raw)
-                if self._catalog[pid].check_drive_range:
-                    self._check_drive_range(pid, raw)
+                self._check_row_writable(pid, raw, target)
         results: list[WriteResult] = []
         for n, (pid, raw) in enumerate(plan):
             if stop is not None and stop():

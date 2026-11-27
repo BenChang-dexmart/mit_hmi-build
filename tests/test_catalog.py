@@ -94,3 +94,11 @@ def test_other_drive_families_get_no_overlay():
         65535,
         True,
     )  # reserved: the drive's range
+
+
+def test_unnamed_marks_only_reserved_rows_that_nothing_names(oms2):
+    assert oms2["06-27"].unnamed and oms2["06-27"].name == "-"
+    assert not oms2["07-23"].unnamed  # reserved in the file, named by the MIT overlay
+    assert not oms2["01-04"].unnamed
+    pre_mit = build_catalog(load_driver_file("OMS1", "MD1", 100), load_params())
+    assert pre_mit["07-23"].name == "-" and pre_mit["07-23"].unnamed  # the overlay gives a range, no name

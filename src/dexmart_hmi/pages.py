@@ -947,6 +947,9 @@ class FileWindow(tk.Toplevel):
         from .copy_params import backup_dir, motor_offset_ids
 
         title = T("將參數檔寫入驅動器")
+        if self.app.mit_active():  # the confirm and the result are boxes: they would hide the stop button
+            self.app.warn(title, T("MIT 控制執行中，請先停止再寫入參數。"))
+            return
         if self.app.refuse_while_controlled(title, m):
             return
         snapshot = self.columns["eep"]
@@ -963,6 +966,11 @@ class FileWindow(tk.Toplevel):
             del values[pid]
         if locked:
             notes.append(T("工程級參數 {k} 個不會寫入（需要存取等級 3）。", k=len(locked)))
+        reserved = {pid for pid in values if getattr((m.catalog or {}).get(pid), "unnamed", False)}
+        for pid in reserved:
+            del values[pid]
+        if reserved:
+            notes.append(T("參數檔標為保留的參數 {k} 個不會寫入。", k=len(reserved)))
         self.status.configure(text=T("讀取驅動器並備份中…"))
         stamp = time.strftime("%Y%m%d-%H%M%S")
         gen = self.app.stop_gen
@@ -980,6 +988,13 @@ class FileWindow(tk.Toplevel):
             gone = controller is None or controller.motors.get(m.node) is not m
             if gone or self.app.stop_gen != gen or self.app.refuse_while_controlled(title, m):
                 self.status.configure(text=T("未寫入"))
+                return True
+            if self.app.mit_active():  # MIT started on another axis: the next box would hide its stop button
+                self.app.warn(title, T("MIT 控制執行中，請先停止再寫入參數。"))
+                self.status.configure(text=T("未寫入"))
+                return True
+            if self.app.locked_ids(m.catalog) & values.keys():  # the level dropped since the rows were chosen
+                self.status.configure(text=T("存取等級已變更，未寫入。"))
                 return True
             return False
 
@@ -1034,11 +1049,13 @@ class FileWindow(tk.Toplevel):
             if called_off():  # the box runs the event loop: an Enable or a stop may have come in
                 return
             self.status.configure(text=T("進行中，請耐心等待…"))
+
             self.app.run(
                 lambda: m.write_many(values, "eep", confirm=True, stop=lambda: self.app.stop_gen != gen),
                 done,
                 T("寫入驅動器"),
                 on_error=failed,
+                writes_params=True,
             )
 
         def done(results):
@@ -1053,7 +1070,9 @@ class FileWindow(tk.Toplevel):
                 n=count["not_run"],
             )
             self.status.configure(text=(T("寫入失敗") if failed else T("完成")) + "　" + summary)
-            if failed:
+            if self.app.mit_active():  # MIT started meanwhile: no box over the stop button
+                self.app.note(T("寫入驅動器") + "：" + " ".join([*failed, summary]), theme.DANGER)
+            elif failed:
                 messagebox.showerror(T("寫入驅動器"), "\n".join(failed) + "\n\n" + summary, parent=self)
             elif count["not_run"]:  # stopped part-way: the EEP now holds a mix of old and new values
                 messagebox.showwarning(

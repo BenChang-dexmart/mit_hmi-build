@@ -42,6 +42,7 @@ class Controller:
             transport.close()
             raise
         self._motors: dict[int, Motor] = {}
+        self._access_level = 0
         self._closed = False
         self.last_mit_errors: dict[int, Exception] = {}
         self._mit_calls: collections.deque = collections.deque()
@@ -129,6 +130,21 @@ class Controller:
     def motors(self) -> dict[int, Motor]:
         return dict(self._motors)
 
+    @property
+    def access_level(self) -> int:
+        """A_HMI master level (0..3) every motor's parameter writes are checked with (motor.write_refusal):
+        below 3 an engineer-level row is refused when its write takes the motor's lock. Starts at 0. Only
+        this side knows it; Motor.write_access_level() tells the drive."""
+        return self._access_level
+
+    @access_level.setter
+    def access_level(self, level: int) -> None:
+        if isinstance(level, bool) or level not in (0, 1, 2, 3):
+            raise ConfigError(f"access level {level!r} is not 0, 1, 2 or 3")
+        self._access_level = level
+        for motor in list(self._motors.values()):
+            motor.access_level = level
+
     def add_motor(
         self, node: int, model: str | ModelSpec, *, watchdog: float | None = WATCHDOG_DEFAULT
     ) -> Motor:
@@ -139,6 +155,7 @@ class Controller:
             raise ConfigError(f"node {node} already added")
         spec = model if isinstance(model, ModelSpec) else get_model(model)
         motor = Motor(self._session, node, spec, self._params, watchdog=watchdog)
+        motor.access_level = self._access_level
         self._motors[node] = motor
         return motor
 

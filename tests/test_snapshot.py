@@ -196,18 +196,17 @@ def test_write_many_timeout_on_second_item(bench):
         motor.write_raw("07-25", 50, "ram")
 
 
-def test_real_snapshot_reserved_rows_write_back_within_the_drive_range(bench):
+def test_real_snapshot_reserved_rows_are_never_written_back(bench):
+    """06-27 = 50 and 9-25 = 8736 on the bench drive (106.PELB), within its own Max; the file marks both
+    reserved without a name, so their meaning is UNKNOWN and nothing is sent (2026-11-27)."""
     motor, drive, *_ = bench
     snap = load_pelb(REAL_PELB)["ram"]
-    values = {pid: snap.values[pid] for pid in ("06-27", "09-25")}  # 50 and 8736; file marks both reserved
-    drive.max[(6, 27)], drive.max[(9, 25)] = 99, 65535  # the bench drive's own Max (106.PELB)
-    results = motor.write_many(values, "ram")
-    assert [r.status for r in results] == ["written", "written"]
-    assert (drive.ram[(6, 27)], drive.ram[(9, 25)]) == (50, 8736)
-    drive.max[(6, 27)] = 49
-    with pytest.raises(ConfigError, match="drive's own range is 0..49"):
-        motor.write_many({"06-27": 60, "09-25": 1}, "ram")
-    assert (drive.ram[(6, 27)], drive.ram[(9, 25)]) == (50, 8736)  # refused before the first frame
+    values = {pid: snap.values[pid] for pid in ("06-27", "09-25")}
+    drive.max[(6, 27)], drive.max[(9, 25)] = 99, 65535
+    before = (drive.ram.get((6, 27)), drive.ram.get((9, 25)))
+    with pytest.raises(SafetyError, match="reserved"):
+        motor.write_many(values, "ram")
+    assert (drive.ram.get((6, 27)), drive.ram.get((9, 25))) == before
 
 
 @pytest.mark.parametrize(

@@ -2823,7 +2823,7 @@ def test_copy_exclusion_menus_stay_open_and_work_from_the_keyboard(app, copy_bus
     assert dialog.menus[9].button.cget("text") == "09 (32)"  # communication: all left out
     assert {"01-07", "09-19"} <= dialog.excluded and "01-04" not in dialog.excluded
     menu = dialog.menus[3]
-    assert menu.button.cget("text") == "03 (0)"  # 03-16..03-32 are reserved: copied at level 3
+    assert menu.button.cget("text") == "03 (17)"  # 03-16..03-32 are reserved: left out until unticked
     menu.button.focus_force()
     app.update()
     menu.button.event_generate("<space>")
@@ -2836,7 +2836,7 @@ def test_copy_exclusion_menus_stay_open_and_work_from_the_keyboard(app, copy_bus
     menu.tree.event_generate("<space>")
     app.update()
     assert {"03-01", "03-02"} <= dialog.excluded and menu.popup is not None  # still open after two ticks
-    assert menu.button.cget("text") == "03 (2)" and _cells(menu.tree, "03-02")[0] == "☑"
+    assert menu.button.cget("text") == "03 (19)" and _cells(menu.tree, "03-02")[0] == "☑"
     menu.tree.event_generate("<Return>")
     app.update()
     assert menu.popup is None and app.focus_get() is menu.button
@@ -2846,8 +2846,8 @@ def test_copy_exclusion_menus_stay_open_and_work_from_the_keyboard(app, copy_bus
     _press(comm.tree, "09-19")
     assert "09-19" in dialog.excluded  # the node id is never copied
     _labelled(comm.popup, "清除").invoke()
-    assert {pid for pid in dialog.excluded if pid.startswith("09-")} == {"09-19"}
-    assert comm.button.cget("text") == "09 (1)" and comm.popup is not None
+    assert {pid for pid in dialog.excluded if pid.startswith("09-")} == {"09-19", "09-23", "09-24", "09-25"}
+    assert comm.button.cget("text") == "09 (4)" and comm.popup is not None
     _labelled(comm.popup, "全選").invoke()
     assert comm.button.cget("text") == "09 (32)"
     dialog.event_generate("<ButtonPress-1>", x=5, y=5)  # a click elsewhere in the window closes the list
@@ -2857,10 +2857,9 @@ def test_copy_exclusion_menus_stay_open_and_work_from_the_keyboard(app, copy_bus
     io = dialog.menus[6]
     io.button.event_generate("<ButtonPress-1>")
     app.update()
-    assert reserved not in dialog.excluded
-    _press(io.tree, reserved)
-    assert reserved in dialog.excluded
     _labelled(io.popup, "清除").invoke()
+    assert reserved in dialog.excluded
+    _press(io.tree, reserved)
     assert reserved not in dialog.excluded
     _labelled(io.popup, "全選").invoke()
     assert reserved in dialog.excluded
@@ -4505,7 +4504,8 @@ def test_a_reserved_row_is_written_from_the_keypad_and_the_file_window_at_access
     multi, monkeypatch
 ):
     """06-27 is reserved and unnamed in OMS2MD1 V0100 (the PJI106 holds 50, Max 99). Level 0 refuses it as an
-    engineer row; level 3 writes it."""
+    engineer row. Level 3 writes it from the keypad and a double click on its row; 寫入驅動器 still leaves it
+    out, since that button has no per-row choice (user 2026-11-27)."""
     from dexmart.snapshot import Snapshot
     from dexmart_hmi.pages import FileWindow
 
@@ -4542,8 +4542,13 @@ def test_a_reserved_row_is_written_from_the_keypad_and_the_file_window_at_access
     _until(multi, lambda: drive.ram[(6, 27)] == 50)
     drive.eep[(1, 4)] = old
     window.write_all()
-    _until(multi, lambda: drive.eep[(6, 27)] == 50 and drive.eep[(1, 4)] == old + 1)
-    assert "保留" not in asked[-1] and len(warned) == 2 and not errors
+    _until(multi, lambda: drive.eep[(1, 4)] == old + 1)
+    _pump(multi, 0.5)
+    assert "參數檔標為保留的參數 1 個不會寫入" in asked[-1] and drive.eep[(6, 27)] == 0
+    window.tree.selection_set("06-27")
+    window._write_one(None)
+    _until(multi, lambda: drive.eep[(6, 27)] == 50)
+    assert len(warned) == 2 and not errors
     window.destroy()
 
 
@@ -6694,19 +6699,29 @@ def test_a_failing_status_bar_does_not_keep_the_access_level_locked(multi, monke
     assert ran == [1] and multi.param_writes == 0 and multi.set_access_level(3)
 
 
-@pytest.mark.parametrize("level", [0, 3])
-def test_copy_writes_a_reserved_row_at_access_level_3_only(app, copy_bus, level):
+@pytest.mark.parametrize(
+    ("level", "by_hand", "copied"), [(0, True, False), (3, False, False), (3, True, True)]
+)
+def test_copy_writes_a_reserved_row_only_at_access_level_3_and_only_when_unticked_by_hand(
+    app, copy_bus, level, by_hand, copied
+):
     """06-27 is reserved and unnamed in OMS2MD1 V0100; the PJI106 holds 50 there, Max 99."""
     drives = copy_bus.connect("6-7")
     drives[6].eep[(6, 27)], drives[6].eep[(1, 4)] = 50, 3500
     drives[7].eep[(6, 27)], drives[7].max[(6, 27)] = 0, 99
     app.set_access_level(level)
     dialog = _copy_dialog(app)
-    assert ("06-27" in dialog.excluded) == (level == 0)
+    assert "06-27" in dialog.excluded
+    if by_hand:
+        io = dialog.menus[6]
+        io.button.event_generate("<ButtonPress-1>")
+        app.update()
+        _press(io.tree, "06-27")
+        dialog.close_menus()
     _press(dialog.targets, "7")
     _compare(app, dialog)
     _copy(app, dialog)
-    assert drives[7].eep[(1, 4)] == 3500 and drives[7].eep[(6, 27)] == (50 if level == 3 else 0)
+    assert drives[7].eep[(1, 4)] == 3500 and drives[7].eep[(6, 27)] == (50 if copied else 0)
     dialog.destroy()
 
 

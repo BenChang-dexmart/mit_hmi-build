@@ -18,8 +18,8 @@ Cell = Literal["same", "change", "refused", "none"]
 class Choice:
     """One row of a group's exclusion menu.
 
-    kind "free": ticked and unticked on its own. "locked": never copied (the node id, a row the file marks
-    reserved and gives no name, an engineer-level row at access level 0; Motor refuses the last two)."""
+    kind "free": ticked and unticked on its own. "locked": never copied (the node id, and the rows Motor
+    refuses at this access level)."""
 
     id: str
     name: str
@@ -36,7 +36,7 @@ def menus(catalog, *, locked: set[str], offsets) -> dict[int, list[Choice]]:
         group = int(pid[:2])
         if not 1 <= group <= 9:
             continue
-        never = pid == NODE_ID_PARAM or pid in locked or entry.unnamed
+        never = pid == NODE_ID_PARAM or pid in locked
         kind: Kind = "locked" if never else "free"
         name = "-" if pid in locked else entry.name
         excluded = never or group == COMM_GROUP or pid in offsets

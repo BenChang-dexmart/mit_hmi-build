@@ -17,6 +17,7 @@ from typing import Any
 
 from dexmart import Controller, __version__
 from dexmart.models import get_model
+from dexmart.motor import write_refusal
 
 from . import detect, log, search, theme
 from .daterange import LOG_NAME, MonthCalendar, RangePick, logged_days
@@ -1230,8 +1231,9 @@ class App(tk.Tk):
             self.controller.access_level = level
 
     def locked(self, entry) -> bool:
-        """An engineer-level parameter (.mdi2 Lv = 1) at access level 0: not named and not written."""
-        return self.access_level < 3 and getattr(entry, "lv", "") == "1"
+        """A row Motor refuses at this access level (engineer-level or reserved without a name, below level 3):
+        not named and not written."""
+        return entry is not None and write_refusal(entry, self.access_level) is not None
 
     def locked_ids(self, catalog) -> set[str]:
         return {pid for pid, e in (catalog or {}).items() if self.locked(e)}

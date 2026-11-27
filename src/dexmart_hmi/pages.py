@@ -964,11 +964,9 @@ class FileWindow(tk.Toplevel):
         locked = self.app.locked_ids(m.catalog) & values.keys()
         for pid in locked:
             del values[pid]
-        if locked:
-            notes.append(T("工程級參數 {k} 個不會寫入（需要存取等級 3）。", k=len(locked)))
-        reserved = {pid for pid in values if getattr((m.catalog or {}).get(pid), "unnamed", False)}
-        for pid in reserved:
-            del values[pid]
+        reserved = {pid for pid in locked if m.catalog[pid].unnamed}
+        if locked - reserved:
+            notes.append(T("工程級參數 {k} 個不會寫入（需要存取等級 3）。", k=len(locked - reserved)))
         if reserved:
             notes.append(T("參數檔標為保留的參數 {k} 個不會寫入。", k=len(reserved)))
         self.status.configure(text=T("讀取驅動器並備份中…"))

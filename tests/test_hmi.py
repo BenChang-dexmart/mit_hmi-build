@@ -7040,3 +7040,49 @@ def test_copy_compare_result_after_the_source_went_back_to_auto_does_not_crash(a
     assert not dialog.winfo_exists() or dialog.comparison is None
     if dialog.winfo_exists():
         dialog.destroy()
+
+
+def test_keypad_write_is_not_sent_after_an_emergency_stop_during_its_range_read(app, monkeypatch):
+    """06-27 at level 3: the write reads the drive's own Min/Max before its download."""
+    from dexmart.params import ParamId
+
+    _connect(app)
+    for kind in ("showwarning", "showinfo", "showerror"):
+        monkeypatch.setattr(f"tkinter.messagebox.{kind}", lambda *a, **k: None)
+    m, drive = app.motor, _drive(app)
+    drive.max[(6, 27)] = 99
+    app.set_access_level(3)
+    app.pages["params"].edit("06-27")
+    _pump(app, 0.5)
+    (keypad,) = _keypads(app)
+    at = ParamId.parse("06-27").address("max")
+    read_u16 = m._sdo.read_u16
+
+    def read(index, sub):
+        if (index, sub) == at:
+            app.stop_gen += 1
+        return read_u16(index, sub)
+
+    monkeypatch.setattr(m._sdo, "read_u16", read)
+    keypad.target.set("ram")
+    keypad.display.set("51")
+    keypad._ok()
+    _pump(app, 1.5)
+    assert drive.ram[(6, 27)] != 51
+
+
+def test_file_write_all_refuses_when_the_driver_file_changed_after_the_window_was_filled(
+    multi, monkeypatch, tmp_path
+):
+    """Filled under V0100, where 06-27 is reserved and never written by 寫入驅動器; V0101 names it."""
+    from dexmart_hmi import copy_params
+
+    monkeypatch.setattr(copy_params, "backup_dir", lambda: tmp_path)
+    drive, window = _file_row_write(multi, monkeypatch)
+    multi.motor.use_driver_file(("OMS2", "MD1", 101))
+    mark = len(multi.controller.transport.sent)
+    window.write_all()
+    _pump(multi, 1.5)
+    assert drive.eep[(6, 27)] != 51 and not _downloads(multi, 6, mark)
+    assert "驅動器型號已變更" in multi.status_label.cget("text")
+    window.destroy()

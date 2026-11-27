@@ -1264,6 +1264,45 @@ def test_the_rule_reads_the_file_in_force_when_the_write_takes_the_lock(bench):
     assert _downloads(transport, sent) == []
 
 
+def _on_range_read(motor, monkeypatch, pid, action):
+    """Run action() when the write reads the drive's own Max of pid, before its download."""
+    from dexmart.params import ParamId
+
+    at = ParamId.parse(pid).address("max")
+    read_u16 = motor._sdo.read_u16
+
+    def read(index, sub):
+        if (index, sub) == at:
+            action()
+        return read_u16(index, sub)
+
+    monkeypatch.setattr(motor._sdo, "read_u16", read)
+
+
+def test_a_level_drop_during_a_rows_range_read_sends_no_download(bench, monkeypatch):
+    """06-27 is reserved in OMS2MD1 V0100: written at level 3, refused once the level drops to 0."""
+    motor, drive, transport, _ = bench
+    drive.max[(6, 27)] = 99
+    motor.access_level = 3
+    _on_range_read(motor, monkeypatch, "06-27", lambda: setattr(motor, "access_level", 0))
+    sent = len(transport.sent)
+    with pytest.raises(SafetyError, match="reserved"):
+        motor.write_raw("06-27", 51, "eep", confirm=True)
+    assert _downloads(transport, sent) == [] and drive.eep[(6, 27)] != 51
+
+
+def test_a_stop_during_a_single_rows_range_read_sends_no_download(bench, monkeypatch):
+    motor, drive, transport, _ = bench
+    drive.max[(6, 27)] = 99
+    motor.access_level = 3
+    stopped = []
+    _on_range_read(motor, monkeypatch, "06-27", lambda: stopped.append(True))
+    sent = len(transport.sent)
+    with pytest.raises(SafetyError, match="stop"):
+        motor.write_raw("06-27", 51, "eep", confirm=True, stop=lambda: bool(stopped))
+    assert stopped and _downloads(transport, sent) == [] and drive.eep[(6, 27)] != 51
+
+
 def test_the_dynamic_page_select_is_written_where_the_file_marks_09_17_reserved(bench):
     motor, drive, *_ = bench
     motor.use_driver_file(("K04", "MDS2", 100))

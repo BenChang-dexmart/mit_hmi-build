@@ -6945,3 +6945,98 @@ def test_file_row_write_is_not_sent_after_an_emergency_stop_during_its_confirm(m
     _pump(multi, 1.0)
     assert drive.eep[(3, 5)] == old
     window.destroy()
+
+
+def _file_row_write(multi, monkeypatch, during_range_read=None):
+    """A level-3 double-click on reserved 06-27 in a file window; during_range_read() runs when the write
+    reads the drive's own Max of 06-27, after the confirm and before the download. Returns (drive, window)."""
+    from dexmart.params import ParamId
+    from dexmart.snapshot import Snapshot
+    from dexmart_hmi.pages import FileWindow
+
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda *a, **k: True)
+    for kind in ("showwarning", "showinfo", "showerror"):
+        monkeypatch.setattr(f"tkinter.messagebox.{kind}", lambda *a, **k: None)
+    m = multi.motor
+    drive = multi.controller.transport.drives[6]
+    drive.max[(6, 27)] = 99
+    multi.set_access_level(3)
+    window = FileWindow(multi, "other.json", {"eep": Snapshot("eep", {"06-27": 51})})
+    _pump(multi, 0.3)
+    if during_range_read is not None:
+        at = ParamId.parse("06-27").address("max")
+        read_u16 = m._sdo.read_u16
+
+        def read(index, sub):
+            if (index, sub) == at:
+                during_range_read()
+            return read_u16(index, sub)
+
+        monkeypatch.setattr(m._sdo, "read_u16", read)
+    return drive, window
+
+
+def _click_row(multi, window, pid):
+    window.tree.selection_set(pid)
+    window._write_one(None)
+    _pump(multi, 1.0)
+
+
+def test_file_row_write_is_not_sent_when_the_level_drops_during_its_range_read(multi, monkeypatch):
+    drive, window = _file_row_write(multi, monkeypatch, lambda: setattr(multi, "access_level", 0))
+    _click_row(multi, window, "06-27")
+    assert drive.eep[(6, 27)] != 51
+    window.destroy()
+
+
+def test_file_row_write_is_not_sent_after_an_emergency_stop_during_its_range_read(multi, monkeypatch):
+    def estop():
+        multi.stop_gen += 1
+
+    drive, window = _file_row_write(multi, monkeypatch, estop)
+    _click_row(multi, window, "06-27")
+    assert drive.eep[(6, 27)] != 51
+    window.destroy()
+
+
+def test_file_row_write_refuses_when_the_driver_file_changed_after_the_window_was_filled(multi, monkeypatch):
+    """Filled under V0101, where 06-27 is named; switched to V0100, where it is reserved, before the click."""
+    multi.motor.use_driver_file(("OMS2", "MD1", 101))
+    drive, window = _file_row_write(multi, monkeypatch)
+    assert window.tree.item("06-27", "values")[2] not in ("", "-")
+    multi.motor.use_driver_file(("OMS2", "MD1", 100))
+    mark = len(multi.controller.transport.sent)
+    _click_row(multi, window, "06-27")
+    assert drive.eep[(6, 27)] != 51 and not _downloads(multi, 6, mark)
+    assert "驅動器型號已變更" in multi.status_label.cget("text")
+    window.destroy()
+
+
+def test_copy_compare_result_after_the_source_went_back_to_auto_does_not_crash(app, copy_bus, monkeypatch):
+    """The source runs a hand-chosen file at level 0; Auto finds no file for its firmware, and the switch
+    lands after the compare read and before Tk handles the result."""
+    from dexmart_hmi import copy_params
+
+    copy_bus.connect("6-7", firmware={6: "ZZZZMD1V999 x"})
+    source = app.motor
+    source.use_driver_file(("OMS2", "MD1", 100))
+    app.driver_file_changed(source)
+    _pump(app, 0.3)
+    errors = []
+    app.report_callback_exception = lambda *exc: errors.append(exc)
+    dialog = _copy_dialog(app)
+    _press(dialog.targets, "7")
+    read = copy_params.read_comparison
+
+    def read_then_auto(*a, **k):
+        result = read(*a, **k)
+        source.use_driver_file(None)
+        return result
+
+    monkeypatch.setattr(copy_params, "read_comparison", read_then_auto)
+    _compare(app, dialog)
+    _pump(app, 0.3)
+    assert not errors
+    assert not dialog.winfo_exists() or dialog.comparison is None
+    if dialog.winfo_exists():
+        dialog.destroy()

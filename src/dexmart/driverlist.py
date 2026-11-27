@@ -314,10 +314,7 @@ def _same_register(ahmi: str | None, ours: str) -> bool:
     four characters as two hex bytes, we parse the whole CSV field."""
     if ahmi != ours or ahmi is None or not re.fullmatch(r"[0-9A-Fa-f]{4}", ahmi[:4]):
         return False
-    try:
-        return int(ahmi[:4], 16) == _hex(ours)
-    except ValueError:
-        return False
+    return int(ahmi[:4], 16) == _hex(ours)
 
 
 def _parse_diagnosis(lines: list[str]) -> tuple[list[_DiagRule], OpTables]:

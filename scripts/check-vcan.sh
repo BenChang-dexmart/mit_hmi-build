@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
-# Each run keeps its whole output in its own file, so parallel runs never share a log.
 log="${TMPDIR:-/tmp}/mit_hmi-check-vcan-$(date -u +%Y%m%dT%H%M%SZ)-$$.log"
 main() {
     set -o pipefail
@@ -20,7 +19,7 @@ main() {
     return 2
 }
 echo "check-vcan.sh log: $log" | tee "$log"
-set +o pipefail # so the exit code is main's (PIPESTATUS), not tee's; main still stops at its first error
+set +o pipefail # with pipefail, set -e would exit on main's failure before the closing log line
 main "$@" 2>&1 | tee -a "$log"
 rc=${PIPESTATUS[0]}
 echo "check-vcan.sh log: $log (exit $rc)" | tee -a "$log"

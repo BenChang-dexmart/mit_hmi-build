@@ -39,8 +39,8 @@ for c in $(git rev-list "$base..HEAD"); do in_range[$c]=1; done
 mapfile -t code < <(git rev-list --no-merges --full-history "$base..HEAD" -- "${paths[@]}")
 # A two-parent merge is code when it differs from the merge git would make on its own (remerge-diff):
 # a conflict resolved by hand or by taking one side, a side's change dropped, a file added in the merge.
-# --cc misses the ones that keep a parent's whole file. git skips remerge-diff for an octopus merge, so
-# one that changes these paths against its first parent counts as code.
+# --cc hides a file the merge took whole from one parent. remerge-diff handles only two-parent merges
+# (git-log(1)), so an octopus that changes these paths against its first parent counts as code.
 for m in $(git rev-list --merges "$base..HEAD"); do
     parents=$(git rev-list --parents -n 1 "$m" | wc -w)
     if [ "$parents" -gt 3 ]; then
@@ -70,14 +70,10 @@ if [ -f "$ledger" ]; then
         [ -n "${in_range[$sha]:-}" ] || continue
         case $kind/$result in
         reviewer/PASS | reviewer/PASS+NOTES)
-            first_pass=1
-            for a in $(line_of "$sha"); do
-                covered[$a]=1
-                # The rest of the line lies before this PASS: it answers their FAILs recorded before it
-                # (the ledger only grows, so the line number orders verdicts).
-                [ -n "$first_pass" ] || cleared[$a]=$n
-                first_pass=
-            done
+            for a in $(line_of "$sha"); do covered[$a]=1; done
+            # The rest of the line lies before this PASS: it answers their FAILs recorded before it
+            # (the ledger only grows, so the line number orders verdicts).
+            for a in $(line_of "$sha" | tail -n +2); do cleared[$a]=$n; done
             ;;
         deslop/PASS | deslop/PASS+NOTES) for a in $(line_of "$sha"); do slop_done[$a]=1; done ;;
         */FAIL) failed+=("$n $sha"$'\t'"$first") ;;
@@ -100,7 +96,6 @@ for c in "${code[@]}"; do
     [ -n "${covered[$c]:-}" ] || uncovered+=("$c")
     [ -n "${slop_done[$c]:-}" ] || [ "$(git log -1 --format=%ct "$c")" -lt "$slop_rule" ] || unslopped+=("$c")
 done
-# A build takes the working tree, so changes not yet committed are unreviewed too.
 dirty=$(git status --porcelain -- "${paths[@]}")
 if [ ${#uncovered[@]} -eq 0 ] && [ ${#unslopped[@]} -eq 0 ] && [ ${#fails[@]} -eq 0 ] && [ -z "$dirty" ]; then
     echo "check_reviewed: all ${#code[@]} code commits in $base..HEAD are reviewed"

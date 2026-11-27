@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+BEFORE_SLOP_RULE = "2026-11-01T12:00:00+08:00"
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 GIT_ENV = {
     "GIT_CONFIG_GLOBAL": os.devnull,
@@ -14,7 +15,7 @@ GIT_ENV = {
     "GIT_AUTHOR_EMAIL": "t@example.invalid",
     "GIT_COMMITTER_NAME": "t",
     "GIT_COMMITTER_EMAIL": "t@example.invalid",
-    "GIT_COMMITTER_DATE": "2026-11-01T12:00:00+08:00",  # before the slop rule; the deslop tests move it
+    "GIT_COMMITTER_DATE": BEFORE_SLOP_RULE,
 }
 AFTER_SLOP_RULE = "2026-11-27T16:00:00+08:00"
 

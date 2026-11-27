@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Append one review verdict to the local ledger .audit/verdicts.tsv in the main checkout, which
 # scripts/check_reviewed.sh reads before a build. Run it in the repository (any worktree) after each review:
-#   bash scripts/record_verdict.sh <sha> <reviewer|codex|gemini> '<first line of the verdict>'
+#   bash scripts/record_verdict.sh <sha> <reviewer|codex|gemini|deslop> '<first line of the verdict>'
 #   bash scripts/record_verdict.sh --date 2026-11-26 <sha> <kind> '<first line>'   # a verdict given earlier
 # A deslop line reads 'deslop+no-comments (head <sha7>): PASS', after both ran on that head.
-# The first line ends in PASS, PASS+NOTES or FAIL and names `head <sha7>`, as the PR comments do.
+# The first line names the kind and `head <sha7>` and ends in ': PASS', ': PASS+NOTES' or ': FAIL', as the PR comments do.
 set -euo pipefail
 die() {
     echo "record_verdict: $*" >&2

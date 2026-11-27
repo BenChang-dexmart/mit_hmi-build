@@ -413,7 +413,7 @@ class GroupMenu:
         if top is not None and top.winfo_exists():
             top.destroy()
         if focus and self.button.winfo_exists():
-            self.button.focus_force()  # the list held the keyboard: hand it back to the window
+            self.button.focus_force()
 
     def _toggle(self, pid: str) -> None:
         choice = next(c for c in self.choices if c.id == pid)
@@ -498,7 +498,6 @@ class CopyDialog(tk.Toplevel):
         )
         self.table.left.heading("tick", command=self._toggle_all_rows)
         for tree in (self.table.left, self.table.right):
-            # the right half shows the targets' values: only the left half has the tick column
             bind_ticks(tree, self._toggle_row, click="tick" if tree is self.table.left else "none")
             tree.bind("<<TreeviewSelect>>", self._row_selected, add="+")
         self.result = theme.table(
@@ -890,7 +889,7 @@ class CopyDialog(tk.Toplevel):
                     reports.append(Report(node, error=T("未比較，未寫入：{e}", e=view.error)))
                 elif node not in plans:
                     reports.append(Report(node, idle=True, refused=refused))
-                elif stopped():  # e-stop: no further target is written
+                elif stopped():
                     reports.append(Report(node, stopped=True))
                 else:  # an e-stop during a target leaves its remaining rows not_run
                     reports.append(

@@ -90,7 +90,7 @@ class Comparison:
     targets: tuple[TargetView, ...]
 
     def cell(self, pid: str, target: TargetView) -> Cell:
-        """ "change": written when the row is ticked. "none": the target was not read."""
+        """ "change": written when the row is ticked. "none": the target has an error."""
         if target.error:
             return "none"
         if target.values.get(pid) == self.wanted[pid]:

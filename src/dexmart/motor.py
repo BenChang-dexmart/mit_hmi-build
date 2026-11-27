@@ -1157,7 +1157,7 @@ class Motor:
                 "two drives the same id after the power cycle; change the id alone with write_raw()"
             )
 
-    def _check_row_locked(self, pid: str, raw: int, target: str) -> None:
+    def _check_row_writable(self, pid: str, raw: int, target: str) -> None:
         entry = self.param_info(pid)
         raw = entry.check_raw(raw)
         index, sub = ParamId.parse(pid).address(target)
@@ -1181,7 +1181,7 @@ class Motor:
                     if pid == NODE_ID_PARAM:  # write_many's order: the file's range, then the id rule
                         self.param_info(pid).check_raw(raw)
                         self._check_batch_node_id(values)
-                    self._check_row_locked(pid, raw, target)
+                    self._check_row_writable(pid, raw, target)
                 except (ConfigError, SafetyError) as exc:
                     refused[pid] = exc
         return refused
@@ -1207,7 +1207,7 @@ class Motor:
         with self._op_lock:  # every gate is checked before the first download
             self._check_writable()
             for pid, raw in plan:
-                self._check_row_locked(pid, raw, target)
+                self._check_row_writable(pid, raw, target)
         results: list[WriteResult] = []
         for n, (pid, raw) in enumerate(plan):
             if stop is not None and stop():

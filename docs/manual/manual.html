@@ -30,6 +30,7 @@ th { background: #e3ecf8; }
 tr { break-inside: avoid; }
 .step { font-weight: bold; color: #0d47a1; }
 .note { border-left: 4px solid #e65100; background: #fff3e0; padding: 5px 9px; margin: 8px 0; break-inside: avoid; }
+.warn { border-left: 4px solid #c62828; background: #fdecea; padding: 5px 9px; margin: 8px 0; break-inside: avoid; }
 .info { border-left: 4px solid #1565c0; background: #e8f0fb; padding: 5px 9px; margin: 8px 0; break-inside: avoid; }
 .key { border: 1px solid #888; border-radius: 3px; padding: 0 4px; background: #f3f3f3; font-size: 9.5pt; }
 .cover { height: 240mm; display: flex; flex-direction: column; justify-content: space-between; }
@@ -401,7 +402,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <tr><td>PP 位置（1）</td><td>通過</td><td>速度上限、加減速</td><td>輸入絕對目標位置，按 Move。目標必須在安全窗口（中心 ± N）之內。</td></tr>
 <tr><td>PV 速度（3）</td><td>通過</td><td>速度上限、加減速</td><td>輸入目標速度，按「送出」。馬達一直轉到按「歸零」或任一紅色停止鍵。</td></tr>
 <tr><td>PT 力矩（斜坡，−1）</td><td>通過（50‰）</td><td>力矩上限、力矩模式速度上限</td><td>輸入目標力矩（‰，額定力矩的千分比；PJI106：100 = 1 Nm），按「送出」。程式以 1000‰/s 把力矩加上去；速度接近「力矩模式速度上限」時自動減力矩；力矩一直維持到按「歸零」或任一紅色停止鍵；「歸零」只放掉力矩，不煞車，之後馬達滑行停下。運轉中可以直接送新的目標力矩。標準 PT（6060h = 4）在 PJI106 不出力，本視窗改用 Basic Joint Control（6060h = −1，Kp = Ks = 0）送出。</td></tr>
-<tr><td>Homing 原點復歸（6）</td><td>通過（method 37、33、34；1、2、3 以 Net IO 當開關）</td><td>Homing 速度（vmax 與 vmax ÷ 4）</td><td>輸入 method（預設 37），按「開始 Homing」。method 37 把目前位置設為 0，馬達不轉。method 33／34 只找編碼器 Z 相：33 往負方向、34 往正方向，最多約一圈馬達（輸出軸約 40°），找到後回到 Z 相並把位置歸零；找 Z 相的速度是 vmax ÷ 4（vmax 1000 時一圈要 80 秒，確認框會寫出最長時間，要快就把 vmax 調到 10000）。method 1～30 需要限位或原點開關：1、2、3 以 Net IO 的輸入當開關測過（見下方「沒有實體開關時的 Homing」），4～30 未測。沒有開關訊號時馬達會一直轉，到按停止或超過 Homing 逾時／行程上限為止。驅動器不支援的 method（例如 15、16、35）不會送出。</td></tr>
+<tr><td>Homing 原點復歸（6）</td><td>通過（method 37、33、34；1、2、3 以 Net IO 當開關）</td><td>Homing 速度（vmax 與 vmax ÷ 4）</td><td>輸入 method（預設 37），按「開始 Homing」。method 37 把目前位置設為 0，馬達不轉。method 33／34 只找編碼器 Z 相：33 往負方向、34 往正方向，最多約一圈馬達（輸出軸約 40°），找到後回到 Z 相並把位置歸零；找 Z 相的速度是 vmax ÷ 4（vmax 1000 時一圈要 80 秒，確認框會寫出最長時間，要快就把 vmax 調到 10000）。method 1～30 需要限位或原點開關：1、2、3 以 Net IO 的輸入當開關測過（見下方「沒有實體開關時的 Homing」），4、5、17 也測過並完成，18、19、7 沒有完成或結果不明，其餘 4～30 未測。<span class="unv" data-mark="M32" data-step="39(d)；8.1 CiA 402 Homing">尚未經實機驗證</span>沒有開關訊號時馬達會一直轉，到按停止或超過 Homing 逾時／行程上限為止。驅動器不支援的 method（例如 15、16、35）不會送出。</td></tr>
 </table>
 <div class="note"><b>力矩模式（PT）注意：</b>力矩模式不保持位置，Enable 後軸可以自由轉動，「歸零」只放掉力矩，不煞車，有負載會落下。空載時沒有阻尼：先確認軸可以自由轉動。空載時馬達會加速，最高到「力矩模式速度上限」。限速由本程式執行：程式關閉或 CAN 斷線時，驅動器會保持最後的力矩，必須能隨時切斷電源。所以 PT 的 Enable 要求參數 05-23（CAN 通訊逾時，ms）不是 0：先把 05-23 設成非 0（例如 500）並按 Configure，否則 Enable 會被拒絕（程式只能讀到 05-23 已寫入，讀不到 Configure 是否做過）。建議寫入對象選 Ram（斷電後回到原值）：寫進 EEP 的話，驅動器在其他模式下沒有 CAN 通訊時也可能進警報 21（PJI106 實機：Duty 模式、沒有 Enable、中斷連線後就進警報 21）。設定之後，沒有任何 CAN 通訊超過這個時間，驅動器進入警報 21 並停止出力（PJI106、05-23 = 500 實測約 0.5 秒），解除方法：CiA 402 視窗按 Prepare、再按 Fault reset（之後可以再 Enable）；工具列的 R（Alarm Reset）解除不了；Reset Drive 或斷電也可以。已測試：兩台 PJI106、空載、50‰，正方向與負方向（一台約 90000 inc/s、歸零後滑行約 60000 inc；另一台約 25000 inc/s、歸零後幾乎立即停下：速度依個體的摩擦而不同）；大於 100‰、帶負載與其他型號尚未測試。</div>
 <p class="small">模式標題旁顯示「已在 PJI106 測試」；右邊的「模式說明」按鈕開一個可縮放的視窗，列出該模式的測試結果與注意事項。inc 是編碼器計數。</p>
@@ -484,7 +485,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <tr><td>26</td><td>CCW-LIMIT</td><td>一般</td><td>負限位開關訊號。01-11 = 5 的 Homing 使用（6.2）</td></tr>
 <tr><td>27</td><td>HOME</td><td>紅字</td><td>原點開關訊號。01-11 = 5 的 Homing 使用（6.2）</td></tr>
 </table>
-<p class="small">表中是在 PJI106 實機用過的代碼；其他代碼（7～21）未測。S/S、CCW/CW、FREE 的說明是依功能名稱的簡述；SC、CC 推測為不同控制模式下的作用，未確認。</p>
+<p class="small">表中是在 PJI106 實機用過的代碼；另外 7（只驗證 EBRAKE 的部分，沒有警報可測 ALM-RST）、13、17、21 也在實機用過（步驟 40，2026-11-17），14（SERVO-ON）轉動中送出沒有變化、作用未知，其餘代碼未測。<span class="unv" data-mark="M33" data-step="40；8.3 Net IO">尚未經實機驗證</span>S/S、CCW/CW、FREE 的說明是依功能名稱的簡述；SC、CC 推測為不同控制模式下的作用，未確認。</p>
 <div class="note"><b>注意：</b>停止幀（FD）本身停不住 Net IO 啟動的運轉，要把輸入設為 OFF 才停（PJI106 實機）。所以緊急停止（■／Esc）、中斷連線與關閉程式會在送出 FD 之後，把本程式這次連線送過 Net IO 的驅動器全部輸入設為 OFF，視窗隨後重讀。兩種情況不會清除：09-16 設成反向邏輯（會跳出警告）；輸入不是本程式這次連線開啟的（例如程式重開之前開啟的）。這時請按「全部取消」，不行就切斷電源。已測試：PJI106、CAN、Speed 模式的 FWD 與反轉、FREE、全部取消、Esc 與中斷連線；UART 連線只測過寫入再全部取消。<span class="unv" data-mark="M18" data-step="35；8.3 Net IO">尚未經實機驗證</span>還有會讓馬達運轉的輸入開著時，切換目前軸會被拒絕，關閉 Net IO 視窗會先詢問：關閉視窗不會停止馬達。</div>
 
 <h2 id="s6-4">6.4 多軸總覽</h2>
@@ -644,13 +645,13 @@ DELAY 500</pre>
 <!-- ================================================================ 8 -->
 <h1 id="s8">8. 已知限制與尚未測試的項目</h1>
 <p>下表列出本版還沒有的功能，以及尚未在實機測試的項目。內文標「尚未經實機驗證」的項目，驗證狀況以 docs/ACCEPTANCE.md 的步驟為準。第一次使用請空載，並把速度、力矩上限設低。</p>
-<p class="small">實機驗證範圍：PJI106、PJI78 各一顆，無負載；連線、參數讀寫、監視、診斷、單顆 MIT Enable／移動／Disable、CiA 402 PP、PV 與 Homing（method 37、33、34，PJI106）、Mini-Master、Multi-Drive／Lite 視窗單軸與兩軸、兩顆轉動中急停、參數複製到第二顆（PJI106）。</p>
+<p class="small">實機驗證範圍：PJI106、PJI78 各一顆，無負載；連線、參數讀寫、監視、診斷、單顆 MIT Enable／移動／Disable、CiA 402 PP、PV 與 Homing（method 37、33、34，PJI106；PJI78 的 PV 未通過）、Mini-Master、Multi-Drive／Lite 視窗單軸與兩軸、兩顆轉動中急停、參數複製到第二顆（PJI106）。</p>
 
 <h2>8.1 功能限制</h2>
 <table>
 <tr><th style="width:24%">功能</th><th>現況</th></tr>
 <tr><td>CiA 402 PT</td><td>以 Basic Joint Control（6060h = −1）送出力矩，限速由本程式執行（見 6.2）。只測過 PJI106、空載、正方向、50‰。</td></tr>
-<tr><td>CiA 402 Homing</td><td>驗證過 method 37、33、34（PJI106，空載；33／34 以測試腳本、Homing 速度 10000 inc/s 執行；本視窗的按鈕以 vmax 1000 送過 33 與 34，都完成（34 走了約 17700 inc，用了 73 秒））。method 1、2、3 以 Net IO 的輸入當限位與原點開關測過（PJI106，空載，vmax 4000，各一到兩次）；4～30、實體開關、帶負載未測。Homing 的逾時與行程上限由本程式執行（視窗要開著），只在模擬下測過；程式關閉或 CAN 斷線時馬達會繼續找原點。</td></tr>
+<tr><td>CiA 402 Homing</td><td>驗證過 method 37、33、34（PJI106，空載；33／34 以測試腳本、Homing 速度 10000 inc/s 執行；本視窗的按鈕以 vmax 1000 送過 33 與 34，都完成（34 走了約 17700 inc，用了 73 秒））。method 1、2、3 以 Net IO 的輸入當限位與原點開關測過（PJI106，空載，vmax 4000，各一到兩次）；method 4、5、17 以 Net IO 的輸入當開關測過並完成；18、19、7 沒有完成或結果不明（18 與 7 曾在開關 ON 後停住不動，原因 UNKNOWN）；其餘 method 4～30、實體開關、帶負載未測。<span class="unv" data-mark="M32" data-step="39(d)；8.1 CiA 402 Homing">尚未經實機驗證</span>Homing 的逾時與行程上限由本程式執行（視窗要開著），已在實機驗證（步驟 38，2026-11-17，PJI106，空載，vmax 4000）：行程上限（200000 inc，沒有測 20000）與逾時 10 秒都送出 Quick stop 並跳出警告，正常完成的 method 34 與 method 1 不受影響，同一次 Enable 內第二次 Homing 被拒絕（要先 Disable Voltage 再 Enable）；method 37 確認框的文字沒有記錄。程式關閉或 CAN 斷線時馬達會繼續找原點。</td></tr>
 <tr><td>UART（RS-485、Modbus）</td><td>一個序列埠只連一台驅動器（Multi-Drive 廣播除外）；MIT、CiA 402 只能用 CAN（見 2.5）。Mini-Master 的指令清單只送讀取與停止，含其他幀的 A_HMI 指令清單不能執行，且只在模擬下測過；不能開啟 .PEL2、.PEL 參數檔；Lite 的 Echo 只能全選或不選。</td></tr>
 <tr><td>Net IO 未測的功能</td><td>實機用過的輸入功能：Speed 模式的 1、2、5、6、7（煞車）、8（ALM-RST，取消輸入時清掉警報 15）、13（煞車）、17（停止）、21（產生警報 15）；01-11 = 5 的 25、26、27（Homing 開關訊號，在 PV 只擋往該方向的運轉）。14（SERVO-ON）轉動中送出沒有變化，作用未知；10、11（D0、D1）未測。改了 09-01～09-15 要按 Configure 才生效。25、26、27 在 01-11 不是 5 時有沒有作用未測。</td></tr>
 <tr><td>存取等級</td><td>只有等級 0 與 3（同 A_HMI），控制功能不分等級。按 Ok 時等級也會寫入驅動器（見「存取等級寫入驅動器」）。</td></tr>
@@ -666,11 +667,11 @@ DELAY 500</pre>
 <h2>8.2 只在模擬下測過</h2>
 <table>
 <tr><th style="width:24%">項目</th><th>說明</th></tr>
-<tr><td>MIT 多軸控制</td><td>本版新增（6.7），尚未在實機測試。兩軸以上同時連續送出時的掉幀、回授延遲與匯流排負載未在實機確認。</td></tr>
+<tr><td>MIT 多軸控制</td><td>本版新增（6.7）。兩顆 PJI106（空載）已在實機驗證（步驟 42，2026-11-19）：兩軸 Enable、同時改目標、Disable、Esc、確認框開著時按 Esc、單顆拉桿、超出範圍的 Kp 被拒絕、Enable 中 Multi-Drive 與 Configure 被拒絕、Enable 中切斷一顆的電源時兩顆都收到 FD；200 Hz 與 20 Hz 沒有誤跳脫；1 Mbps 下兩軸 500 Hz 可以 Enable，每顆約 113,400 筆命令中有 35～40 筆沒有對應的回授（約 0.03%，原因 UNKNOWN），介面全程 ERROR-PASSIVE（原因 UNKNOWN）。尚未在實機驗證：匯流排負載超過 50% 的拒絕、Set Zero 與更換驅動器型號的拒絕、三顆以上、帶負載。</td></tr>
 <tr><td>device name 對不到型號的馬達</td><td>確認框顯示型號與峰值力矩、Enable、移動、Disable 都只在模擬下測過。</td></tr>
 <tr><td>新版參數檔的驅動板</td><td>本版新增的參數檔（OMS1 V0102、OMS2 V0101、OMJ1 V0101、OM11、OM21、RMS1 與其他系列）都沒有在實機連線過；Monitor 的新分區（Motor1、「HIMI, GW」等）也未在實機確認。</td></tr>
 <tr><td>進階工具的三個命令</td><td>三個命令碼取自 A_HMI，CANopen 說明文件沒有記載。PJI106 實機：三個命令驅動器都接受。「參數回復預設」立刻把 RAM 與 EEP 寫回預設值（當時改掉的是 01-11、01-24、09-19，其他參數本來就是預設值）；Node ID 改了之後要 Reset Drive 才以新的 Node 回應。「清除警告紀錄」「IO功能回復預設」執行時紀錄與 IO 設定本來就是空的／預設值，效果沒有看到。其他型號未測。</td></tr>
-<tr><td>驅動器型號（強制使用其他參數說明檔）</td><td>只在模擬下測過。</td></tr>
+<tr><td>驅動器型號（強制使用其他參數說明檔）</td><td>選 OMS2MD1 V0101 再選回 Auto，已由操作員在 PJI106（V0100b）實機做過（步驟 34 (a)(b)，2026-11-16，操作員回報沒有異常）。沒有在實機驗證：換檔後關閉小算盤與監視／診斷視窗、丟棄排隊中的寫入、在 V0101 韌體上選擇、中斷再連線後是否回到 Auto（見 7.2 的記號）。</td></tr>
 <tr><td>UART 連線</td><td>實機測過的範圍：PJI106、Linux、USB 轉 RS-485（2026-11-16）：RTU 與 ASCII 連線、全部參數與監視資料讀取、參數寫入、Configure、Net IO、存取等級、Mini-Master、Multi-Drive／Lite（空載）。還沒有在實機測過：Windows 上的 UART、RS232（不勾 RS485，站號 17）、其他型號、一條 RS-485 線接多台驅動器。Reset Drive 在只有 A／B 兩線的轉接器上沒有作用。一筆請求沒有收到完整回覆後，等線路安靜再送下一筆的處理只在模擬下驗證。</td></tr>
 <tr><td>存取等級寫入驅動器</td><td>CAN 與 UART 上都在實機寫過等級 0 與 3，驅動器接受（PJI106）。驅動器拿到等級後做什麼未知。</td></tr>
 <tr><td>本版新增的保護</td><td>EEP 寫入確認、寫入參數檔前的備份與差異確認、MIT 目標範圍檢查、控制中禁止 Configure／寫參數、斷電時的錯誤訊息已在實機測過（PJI106，單軸）；MIT 控制中禁止切換軸、兩顆時切換軸後視窗標題與確認框跟著換，也在實機測過（PJI106 兩顆）。存取等級的切換與清除異常紀錄也在實機測過。停止沒有確認時的警告、Net IO 的關窗與切換軸提醒只在模擬下測過。</td></tr>
@@ -678,15 +679,15 @@ DELAY 500</pre>
 <tr><td>參數小算盤 Bit 列</td><td>以 bit 定義的參數勾選後寫入、讀回，待實機確認。</td></tr>
 <tr><td>診斷 Table03 列</td><td>依 A_HMI 的規則解讀（來源欄顯示參數檔指出的參數），只在模擬下測過。這些列的數值是否等於所指參數的值，沒有在實機驗證。</td></tr>
 <tr><td>外部參數檔資料夾</td><td><code>driverlist/</code> 放新檔案的流程（系列子資料夾與最上層）只在模擬下測過。</td></tr>
-<tr><td>OD 分頁</td><td>本版新增（7.5），尚未在實機測試。EDS 檔列出的物件，驅動器是否每一個都能讀取未確認：讀不到的物件在數值欄顯示驅動器回覆的錯誤。EDS 檔的內容與驅動器實際的物件不一致時（例如 EDS 把 60E3h 列為單一數值），以驅動器為準。</td></tr>
+<tr><td>OD 分頁</td><td>本版新增（7.5）。唯讀部分已在實機驗證（步驟 48 (a)～(f)，2026-11-27，PJI106 韌體 V0101，用原始碼執行，不是發布執行檔）：OD 分頁顯示、EDS 選用最接近的 V0100（156 個物件）、全部展開重讀 1872 列有值，沒有 SDO abort 也沒有逾時（6 列只能寫的物件不讀）、參數物件的值與參數頁相同、雙擊唯讀物件只提示、沒有送出任何寫入。60E3h 在 EDS 是單一數值，驅動器回 1 byte（個數 31），以驅動器為準。尚未在實機驗證：雙擊參數物件的寫入、MIT 連續送出時讀 OD、UART 連線時停用（見 7.5 的記號）。</td></tr>
 </table>
 
 <h2>8.3 尚未在實機測試的情境</h2>
 <table>
 <tr><th style="width:24%">情境</th><th>說明</th></tr>
 <tr><td>有負載</td><td>所有控制都只在無負載下測過。</td></tr>
-<tr><td>CiA 402 其他型號</td><td>PP、PV、PT、Homing 只在 PJI106 一顆上逐一跑過；PJI78 只測過 PP 與 Homing，PJI57 未測。</td></tr>
-<tr><td>多顆同時 MIT</td><td>多顆馬達同時 MIT 未驗證。兩顆同時運轉時的緊急停止測過三種組合：兩顆都是 Multi-Drive、Multi-Drive 加 Net IO、Multi-Drive 加 MIT（PJI106，空載）。</td></tr>
+<tr><td>CiA 402 其他型號</td><td>PP、PV、PT、Homing 只在 PJI106 一顆上逐一跑過。PJI78：2026-10-19 以 SDK 腳本跑過 PP 與 Homing method 37（不是本視窗）；本視窗的 PV 在 2026-11-11 沒有通過（Enable 與指令都被接受，但位置幾乎不動，原因 UNKNOWN，懷疑加減速設定）；PT、Homing 的其他 method 沒有測。PJI57 未測。<span class="unv" data-mark="M34" data-step="23（PJI78 PV 未通過）；1.5.0 實機驗收">尚未經實機驗證</span></td></tr>
+<tr><td>多顆同時 MIT</td><td>兩顆 PJI106 同時 MIT 已在實機驗證（見 8.2 MIT 多軸控制）；三顆以上與帶負載未驗證。兩顆同時運轉時的緊急停止測過三種組合：兩顆都是 Multi-Drive、Multi-Drive 加 Net IO、Multi-Drive 加 MIT（PJI106，空載）。</td></tr>
 <tr><td>參數複製</td><td>1.8.0 之前的視窗實機只驗證過 PJI106 → PJI106（同韌體，一顆目標）；本版重做的視窗（3.6）<span class="unv" data-mark="M31" data-step="49；1.5.0 實機驗收">尚未經實機驗證</span>。01-23、01-24（位置校正值）與名稱含 Offset 的參數是每顆各自的值，預設不複製。不同型號或韌體之間的複製未驗證。</td></tr>
 <tr><td>Multi-Drive 三顆以上</td><td>Multi-Drive／Lite 視窗只驗證到兩顆；Lite 沒有回傳時每列相隔 0.3 秒送出。</td></tr>
 <tr><td>Net IO</td><td>已在實機測過（PJI106、CAN、Speed 模式）：FWD、反轉、FREE、全部取消；FD 停不住 Net IO 的運轉，緊急停止與中斷連線會把輸入設為 OFF 來停。未測：SERVO-ON 的作用、D0／D1、Duty／Position 模式、反向邏輯（09-16）、UART 連線上的緊急停止。</td></tr>

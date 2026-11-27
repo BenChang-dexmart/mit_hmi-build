@@ -14,7 +14,9 @@ GIT_ENV = {
     "GIT_AUTHOR_EMAIL": "t@example.invalid",
     "GIT_COMMITTER_NAME": "t",
     "GIT_COMMITTER_EMAIL": "t@example.invalid",
+    "GIT_COMMITTER_DATE": "2026-11-01T12:00:00+08:00",  # before the slop rule; the deslop tests move it
 }
+AFTER_SLOP_RULE = "2026-11-27T16:00:00+08:00"
 
 
 class Repo:
@@ -61,9 +63,11 @@ class Repo:
         )
 
     def verdict(self, sha: str, kind: str, result: str) -> None:
-        label = {"reviewer": "獨立審查（reviewer，head {}）：{}", "codex": "Codex verdict (x, head {}): {}"}[
-            kind
-        ]
+        label = {
+            "reviewer": "獨立審查（reviewer，head {}）：{}",
+            "codex": "Codex verdict (x, head {}): {}",
+            "deslop": "deslop+no-comments (head {}): {}",
+        }[kind]
         done = self.script("record_verdict.sh", sha, kind, label.format(sha[:7], result))
         assert done.returncode == 0, done.stderr
 
@@ -297,3 +301,30 @@ def test_uncommitted_code_blocks_and_a_subdirectory_checks_the_whole_repo(repo):
         text=True,
     )
     assert done.returncode == 1 and "src/a.py" in done.stderr
+
+
+def test_a_code_commit_after_the_slop_rule_needs_a_deslop_pass(repo):
+    repo.env["GIT_COMMITTER_DATE"] = AFTER_SLOP_RULE
+    head = repo.commit("src/a.py", "feat: after the rule")
+    repo.verdict(head, "reviewer", "PASS")
+    blocked = repo.check()
+    assert blocked.returncode == 1 and "no deslop PASS" in blocked.stderr
+    repo.verdict(head, "deslop", "PASS")
+    assert repo.check().returncode == 0
+
+
+def test_a_deslop_pass_on_a_later_commit_covers_the_branch_line(repo):
+    repo.env["GIT_COMMITTER_DATE"] = AFTER_SLOP_RULE
+    repo.commit("src/a.py", "feat: one")
+    head = repo.commit("src/b.py", "feat: two")
+    repo.verdict(head, "reviewer", "PASS")
+    repo.verdict(head, "deslop", "PASS")
+    assert repo.check().returncode == 0
+
+
+def test_a_deslop_pass_does_not_stand_in_for_a_review(repo):
+    repo.env["GIT_COMMITTER_DATE"] = AFTER_SLOP_RULE
+    head = repo.commit("src/a.py", "feat: only deslopped")
+    repo.verdict(head, "deslop", "PASS")
+    blocked = repo.check()
+    assert blocked.returncode == 1 and "no reviewer PASS" in blocked.stderr

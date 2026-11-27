@@ -3,6 +3,7 @@
 # scripts/check_reviewed.sh reads before a build. Run it in the repository (any worktree) after each review:
 #   bash scripts/record_verdict.sh <sha> <reviewer|codex|gemini> '<first line of the verdict>'
 #   bash scripts/record_verdict.sh --date 2026-11-26 <sha> <kind> '<first line>'   # a verdict given earlier
+# A deslop line reads 'deslop+no-comments (head <sha7>): PASS', after both ran on that head.
 # The first line ends in PASS, PASS+NOTES or FAIL and names `head <sha7>`, as the PR comments do.
 set -euo pipefail
 die() {
@@ -15,12 +16,12 @@ if [ "${1:-}" = --date ]; then
     shift 2
     [[ $date =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || die "date must be YYYY-MM-DD: $date"
 fi
-[ $# -eq 3 ] || die "usage: record_verdict.sh [--date YYYY-MM-DD] <sha> <reviewer|codex|gemini> <first line>"
+[ $# -eq 3 ] || die "usage: record_verdict.sh [--date YYYY-MM-DD] <sha> <reviewer|codex|gemini|deslop> <first line>"
 ref=$1 kind=$2 line=$3
 sha=$(git rev-parse --verify --quiet "$ref^{commit}") || die "not a commit: $ref"
 case $kind in
-reviewer | codex | gemini) ;;
-*) die "kind must be reviewer, codex or gemini: $kind" ;;
+reviewer | codex | gemini | deslop) ;;
+*) die "kind must be reviewer, codex, gemini or deslop: $kind" ;;
 esac
 case $line in
 *$'\t'* | *$'\n'*) die "the first line must not hold a tab or a newline" ;;

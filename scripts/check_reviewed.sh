@@ -8,7 +8,8 @@
 # those paths differs from the merge git makes on its own. A FAIL from any reviewer on HEAD, on the newest
 # code commit of a branch, or on a later commit of that branch, blocks too, unless a `reviewer` PASS
 # recorded after it names a later commit of the failed commit's own first-parent line. Uncommitted changes
-# to those paths block.
+# to those paths block. A code commit made after the slop rule (user 2026-11-27 15:00 +0800, committer
+# date) also needs a `deslop` PASS (/deslop and /no-comments ran) on itself or a later commit of its line.
 # Exit 1 lists each one; --allow-unreviewed prints the list and goes on.
 set -euo pipefail
 allow=0
@@ -31,7 +32,8 @@ git rev-parse --verify --quiet "$base^{commit}" >/dev/null || {
 
 # requirements*.txt go into the Windows exe (build_windows_exe_wine.sh); the glob is a pathspec for git.
 paths=(src scripts packaging 'requirements*.txt')
-declare -A in_range=() covered=() cleared=() is_head=()
+declare -A in_range=() covered=() slop_done=() cleared=() is_head=()
+slop_rule=$(date -d '2026-11-27T15:00:00+08:00' +%s)
 for c in $(git rev-list "$base..HEAD"); do in_range[$c]=1; done
 # --full-history: without it a side branch whose merge leaves these paths as they were is skipped.
 mapfile -t code < <(git rev-list --no-merges --full-history "$base..HEAD" -- "${paths[@]}")
@@ -77,6 +79,7 @@ if [ -f "$ledger" ]; then
                 first_pass=
             done
             ;;
+        deslop/PASS) for a in $(line_of "$sha"); do slop_done[$a]=1; done ;;
         */FAIL) failed+=("$n $sha"$'\t'"$first") ;;
         esac
     done <"$ledger"
@@ -92,11 +95,14 @@ for entry in ${failed[@]+"${failed[@]}"}; do
     done
 done
 
-uncovered=()
-for c in "${code[@]}"; do [ -n "${covered[$c]:-}" ] || uncovered+=("$c"); done
+uncovered=() unslopped=()
+for c in "${code[@]}"; do
+    [ -n "${covered[$c]:-}" ] || uncovered+=("$c")
+    [ -n "${slop_done[$c]:-}" ] || [ "$(git log -1 --format=%ct "$c")" -lt "$slop_rule" ] || unslopped+=("$c")
+done
 # A build takes the working tree, so changes not yet committed are unreviewed too.
 dirty=$(git status --porcelain -- "${paths[@]}")
-if [ ${#uncovered[@]} -eq 0 ] && [ ${#fails[@]} -eq 0 ] && [ -z "$dirty" ]; then
+if [ ${#uncovered[@]} -eq 0 ] && [ ${#unslopped[@]} -eq 0 ] && [ ${#fails[@]} -eq 0 ] && [ -z "$dirty" ]; then
     echo "check_reviewed: all ${#code[@]} code commits in $base..HEAD are reviewed"
     exit 0
 fi
@@ -104,6 +110,10 @@ fi
     if [ ${#uncovered[@]} -gt 0 ]; then
         echo "check_reviewed: ${#uncovered[@]} of ${#code[@]} code commits in $base..HEAD have no reviewer PASS:"
         for c in "${uncovered[@]}"; do git log -1 --format='  %h %s' "$c"; done
+    fi
+    if [ ${#unslopped[@]} -gt 0 ]; then
+        echo "check_reviewed: ${#unslopped[@]} code commits have no deslop PASS (run /deslop and /no-comments):"
+        for c in "${unslopped[@]}"; do git log -1 --format='  %h %s' "$c"; done
     fi
     if [ ${#fails[@]} -gt 0 ]; then
         echo "check_reviewed: a FAIL names HEAD or the newest code commit of a branch:"

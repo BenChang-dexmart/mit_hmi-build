@@ -7117,8 +7117,8 @@ def test_access_level_sends_to_no_further_node_after_an_emergency_stop(multi, mo
     node6 = multi.controller.motors[6]
     write = node6.write_access_level
 
-    def write_then_estop(level):
-        write(level)
+    def write_then_estop(level, stop=None):
+        write(level, stop=stop)
         multi.stop_gen += 1
 
     monkeypatch.setattr(node6, "write_access_level", write_then_estop)
@@ -7127,6 +7127,17 @@ def test_access_level_sends_to_no_further_node_after_an_emergency_stop(multi, mo
     _until(multi, lambda: drives[6].access_level == 3)
     _pump(multi, 1.0)
     assert drives[7].access_level != 3
+
+
+def test_access_level_loop_passes_the_emergency_stop_check_to_the_motor(multi, monkeypatch):
+    seen = []
+    for m in multi.controller.motors.values():
+        monkeypatch.setattr(m, "write_access_level", lambda level, stop=None: seen.append(stop))
+    multi.set_access_level(3)
+    multi.send_access_level()
+    _until(multi, lambda: len(seen) >= 2)
+    multi.stop_gen += 1
+    assert all(s is not None and s() for s in seen)
 
 
 def test_monitor_dynamic_reader_passes_the_emergency_stop_check(app):

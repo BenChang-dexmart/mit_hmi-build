@@ -1070,6 +1070,17 @@ def test_access_level_goes_to_the_write_only_object_of_a_hmi(bench):
         motor._sdo.read_u16(0x3064, 0x7C)
 
 
+def test_access_level_checks_the_stop_after_waiting_for_the_motor(bench):
+    """An emergency stop while the write waited for another operation on this motor sends nothing."""
+    motor, drive, *_ = bench
+    stopped = []
+    with motor._op_lock:
+        stopped.append(True)  # the stop lands while the writer would wait here
+    with pytest.raises(SafetyError):
+        motor.write_access_level(3, stop=lambda: bool(stopped))
+    assert drive.access_level is None
+
+
 def test_stops_clear_the_net_io_inputs_this_session_switched_on(rig):
     # bench 2026-11-16 (PJI106): FD did not stop a run that Net IO FWD started; X = 0 did
     controller, motor, drive = rig

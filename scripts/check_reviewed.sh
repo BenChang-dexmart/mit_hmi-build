@@ -59,7 +59,7 @@ for m in $merges; do
     if [ ${#parents[@]} -gt 2 ]; then
         for p in "${parents[@]}"; do
             rc=0
-            git diff --quiet "$p" "$m" -- "${paths[@]}" || rc=$?
+            git diff --quiet --no-ext-diff --no-textconv "$p" "$m" -- "${paths[@]}" || rc=$?
             [ $rc -le 1 ] || {
                 echo "check_reviewed: git diff failed (exit $rc)" >&2
                 exit 2
@@ -71,7 +71,7 @@ for m in $merges; do
         done
         continue
     fi
-    remerge=$(g -c log.showSignature=false show --no-ext-diff --no-color --no-notes --remerge-diff \
+    remerge=$(g -c log.showSignature=false show --no-ext-diff --no-textconv --no-color --no-notes --remerge-diff \
         --format= "$m" -- "${paths[@]}")
     [ -z "$remerge" ] || code+=("$m")
 done
@@ -114,7 +114,7 @@ for c in "${code[@]}"; do
     committed=$(g log -1 --format=%ct "$c")
     [ -n "${slop_done[$c]:-}" ] || [ "$committed" -lt "$slop_rule" ] || unslopped+=("$c")
 done
-dirty=$(g status --porcelain -- "${paths[@]}")
+dirty=$(g status --porcelain --untracked-files=all -- "${paths[@]}")
 if [ ${#uncovered[@]} -eq 0 ] && [ ${#unslopped[@]} -eq 0 ] && [ ${#fails[@]} -eq 0 ] && [ -z "$dirty" ]; then
     echo "check_reviewed: all ${#code[@]} code commits in $base..HEAD are reviewed"
     exit 0

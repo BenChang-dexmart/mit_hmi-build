@@ -45,9 +45,14 @@ esac
 
 ledger="$(dirname -- "$(git rev-parse --path-format=absolute --git-common-dir)")/.audit/verdicts.tsv"
 mkdir -p -- "$(dirname -- "$ledger")"
-if [ -f "$ledger" ] && tail -n 1 -- "$ledger" | cut -f1,2,5 | grep -qxF -- "$sha"$'\t'"$kind"$'\t'"$line"; then
-    echo "already the last line of $ledger: ${sha:0:7} $kind $result"
-    exit 0
+# A PASS already in the ledger is a retry, not a new review, so it must not clear a FAIL recorded since.
+# A FAIL repeated after a PASS still blocks, so only a repeat of the last line is skipped.
+if [ -f "$ledger" ]; then
+    if [ "$result" = FAIL ]; then seen=$(tail -n 1 -- "$ledger"); else seen=$(<"$ledger"); fi
+    if cut -f1,2,5 <<<"$seen" | grep -qxF -- "$sha"$'\t'"$kind"$'\t'"$line"; then
+        echo "already in $ledger: ${sha:0:7} $kind $result"
+        exit 0
+    fi
 fi
 printf '%s\t%s\t%s\t%s\t%s\n' "$sha" "$kind" "$result" "$date" "$line" >>"$ledger"
 echo "recorded in $ledger: ${sha:0:7} $kind $result"

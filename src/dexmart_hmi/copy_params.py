@@ -928,7 +928,7 @@ class CopyDialog(tk.Toplevel):
                 return
             self._show_results(reports)
 
-        app.worker.submit(job, done, done)
+        app.submit_write(job, done, done)
 
     def _show_results(self, reports: list[Report]):
         self._invalidate()  # the targets changed: a new comparison says what still differs

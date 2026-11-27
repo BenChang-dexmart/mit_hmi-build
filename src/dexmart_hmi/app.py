@@ -1090,7 +1090,9 @@ class AdvancedDialog(tk.Toplevel):
         typed = self.password.get()
         self.password.set("")
         level = 3 if typed == PASSWORD else 0
-        self.app.set_access_level(level)
+        if not self.app.set_access_level(level):
+            self._show()
+            return
         self.app.send_access_level()
         self._show()
         if messagebox.askyesno(
@@ -1188,6 +1190,7 @@ class App(tk.Tk):
         }  # __main__ merged the saved connection and the command line
         set_lang(theme.load_settings().get("lang", "zh_TW"))
         self.access_level = 0  # A_HMI 存取等級, 0 or 3: never saved, every start is level 0
+        self.param_writes = 0  # batch parameter writes queued or running (submit_write)
         self.title("Dexmart HMI")
         self.geometry("1100x700")
         self.minsize(820, 570)  # 520 before the header band (about 50 px) took room from the tool column
@@ -1249,7 +1252,15 @@ class App(tk.Tk):
         messagebox.showwarning(title, T("需要存取等級 3：到 進階 → 進階設定 輸入密碼。"))
         return False
 
-    def set_access_level(self, level: int):
+    def set_access_level(self, level: int) -> bool:
+        """False, with a status-bar note, while a batch parameter write is queued or running (submit_write):
+        its rows were chosen for the level it started with, and Motor.write_many knows no access level."""
+        if level != self.access_level and self.param_writes:
+            log.info("access level refused", level=level, kept=self.access_level, writes=self.param_writes)
+            self.note(
+                T("參數寫入進行中，存取等級維持 {n}，寫入結束後再變更。", n=self.access_level), theme.DANGER
+            )
+            return False
         self.access_level = level
         log.info("access level", level=level)
         self._retitle()
@@ -1258,6 +1269,7 @@ class App(tk.Tk):
             if type(window).__name__ == "FileWindow":
                 window._fill()
         self.note(T("存取等級 {n}", n=level), theme.OK if level else theme.MUTED)
+        return True
 
     def send_access_level(self):
         """Write the level to the connected drives, as A_HMI does on Ok (Motor.write_access_level). Left out:
@@ -1652,9 +1664,26 @@ class App(tk.Tk):
             return None
         return self.motor
 
-    def run(self, fn, done=None, what: str = "", *, keep: bool = False, on_error=None):
+    def submit_write(self, fn, done, error) -> None:
+        """Queue a job that writes a batch of parameters. set_access_level refuses from here until the job's
+        done or error callback has run (a job the emergency stop drops gets its error callback too)."""
+        self.param_writes += 1
+
+        def ended(callback):
+            def call(result):
+                self.param_writes -= 1
+                callback(result)
+
+            return call
+
+        self.worker.submit(fn, ended(done), ended(error))
+
+    def run(
+        self, fn, done=None, what: str = "", *, keep: bool = False, on_error=None, writes_params: bool = False
+    ):
         """Run fn() on the worker; errors pop up with `what` as title (status bar only while MIT runs).
-        on_error(exc), if given, runs first on any failure, a cancelled job included (to reset a status line)."""
+        on_error(exc), if given, runs first on any failure, a cancelled job included (to reset a status line).
+        writes_params: fn writes a batch of parameters (submit_write)."""
 
         def error(exc):
             if on_error is not None:
@@ -1677,7 +1706,10 @@ class App(tk.Tk):
             if done is not None:
                 done(result)
 
-        self.worker.submit(fn, ok, error, keep=keep)
+        if writes_params:
+            self.submit_write(fn, ok, error)
+        else:
+            self.worker.submit(fn, ok, error, keep=keep)
 
     def open_copy(self):
         if self.require_motor() is None:

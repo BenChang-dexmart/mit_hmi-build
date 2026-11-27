@@ -954,6 +954,9 @@ class FileWindow(tk.Toplevel):
             if gone or self.app.stop_gen != gen or self.app.refuse_while_controlled(title, m):
                 self.status.configure(text=T("未寫入"))
                 return True
+            if self.app.locked_ids(m.catalog) & values.keys():  # the level dropped since the rows were chosen
+                self.status.configure(text=T("存取等級已變更，未寫入。"))
+                return True
             return False
 
         def read():  # nothing is written without a backup of what the drive holds now
@@ -1012,6 +1015,7 @@ class FileWindow(tk.Toplevel):
                 done,
                 T("寫入驅動器"),
                 on_error=failed,
+                writes_params=True,
             )
 
         def done(results):

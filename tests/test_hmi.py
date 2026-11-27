@@ -2560,13 +2560,11 @@ def test_copy_writes_no_row_locked_by_a_file_change_still_waiting_in_the_worker(
     dialog.destroy()
 
 
-def test_copy_writes_no_engineer_row_when_the_level_drops_while_the_copy_waits_in_the_worker(app, copy_bus):
-    import threading
-
+def _engineer_row(app):
+    """An engineer-level row of the current axis's file that the copy takes by default, set to its maximum
+    on the source drive: a copy at level 3 writes it."""
     from dexmart_hmi import copy_params
 
-    drives = copy_bus.connect("6-7")
-    app.access_level = 3
     catalog = app.motor.catalog
     kept_back = set(copy_params.motor_offset_ids(app.motor))
     pid = next(
@@ -2574,25 +2572,163 @@ def test_copy_writes_no_engineer_row_when_the_level_drops_while_the_copy_waits_i
         for p, e in sorted(catalog.items())
         if e.lv == "1" and e.raw_max > 0 and not e.check_drive_range and p not in kept_back and p[:2] != "09"
     )
-    row = (int(pid[:2]), int(pid[3:]))
-    drives[6].eep[row] = catalog[pid].raw_max
+    return pid, (int(pid[:2]), int(pid[3:]))
+
+
+def _held_read(app, node, pid, armed):
+    """Wrap a mock drive so that, once armed() is true, the next SDO read of pid's EEP address waits for
+    `go` (set `reached` first). `levels` gets the access level at every download of that address."""
+    from dexmart.params import ParamId
+
+    drive = app.controller.transport.drives[node]
+    index, sub = ParamId.parse(pid).address("eep")
+    held = SimpleNamespace(reached=threading.Event(), go=threading.Event(), levels=[])
+    handle = drive.handle
+
+    def hooked(frame, now=None):
+        ours = frame.can_id == 0x600 + node and frame.data[1] | frame.data[2] << 8 == index
+        if ours and frame.data[3] == sub:
+            if frame.data[0] & 0xE0 == 0x20:
+                held.levels.append(app.access_level)
+            elif frame.data[0] == 0x40 and armed() and not held.reached.is_set():
+                held.reached.set()
+                held.go.wait(30.0)
+        return handle(frame, now)
+
+    drive.handle = hooked
+    return held
+
+
+REFUSED_LEVEL = "參數寫入進行中，存取等級維持 3，寫入結束後再變更。"
+
+
+def test_copy_keeps_the_access_level_while_a_target_answers_a_row_late(app, copy_bus):
+    """write_many reads a row before it writes it: a level drop while that read waits would send a row the
+    new level locks. 進階設定 refuses the change until the copy has ended."""
+    from dexmart_hmi.app import AdvancedDialog
+
+    drives = copy_bus.connect("6-7")
+    app.access_level = 3
+    pid, row = _engineer_row(app)
+    drives[6].eep[row] = app.motor.catalog[pid].raw_max
     dialog = _copy_dialog(app)
     _press(dialog.targets, "7")
     _compare(app, dialog)
     assert pid in dialog.table.rows()
+    held = _held_read(app, 7, pid, lambda: any(copy_bus.backups.glob("*.json")))
+    try:
+        dialog.go_btn.invoke()
+        _until(app, held.reached.is_set, 60.0)
+        advanced = AdvancedDialog(app, app)
+        advanced._unlock()  # an empty password asks for level 0
+        assert app.access_level == 3 and advanced.level_text.cget("text") == "3"
+        assert app.status_label.cget("text") == REFUSED_LEVEL
+        assert len(copy_bus.asked) == 1  # the copy's confirm only: no 存取等級已設為 box
+    finally:
+        held.go.set()
+    _until(app, lambda: not dialog.busy, 60.0)
+    assert held.levels == [3] and drives[7].eep[row] == drives[6].eep[row]
+    assert dialog.reports[0].error == "" and not copy_bus.boxes
+    copy_bus.answer[0] = False
+    advanced._unlock()  # the copy has ended: the change goes through
+    assert app.access_level == 0 and advanced.level_text.cget("text") == "0"
+    advanced.destroy()
+    dialog.destroy()
+
+
+def test_copy_keeps_the_access_level_after_its_window_closed_until_the_write_ends(app, copy_bus):
+    """The job outlives the window: closing it mid-copy does not let the level drop under the write."""
+    drives = copy_bus.connect("6-7")
+    app.access_level = 3
+    pid, row = _engineer_row(app)
+    drives[6].eep[row] = app.motor.catalog[pid].raw_max
+    dialog = _copy_dialog(app)
+    _press(dialog.targets, "7")
+    _compare(app, dialog)
     release = threading.Event()
     try:
         app.worker.submit(release.wait)
-        mark = len(app.controller.transport.sent)
         dialog.go_btn.invoke()
         assert len(copy_bus.asked) == 1 and dialog.busy
-        app.set_access_level(0)
+        dialog.destroy()
+        assert not app.set_access_level(0) and app.access_level == 3
+        assert app.status_label.cget("text") == REFUSED_LEVEL
+    finally:
+        release.set()
+    _until(app, lambda: drives[7].eep[row] == drives[6].eep[row], 60.0)
+    _until(app, lambda: app.set_access_level(0), 60.0)
+    assert app.access_level == 0
+
+
+def test_copy_keeps_the_access_level_while_a_stop_drops_the_waiting_copy(app, copy_bus):
+    drives = copy_bus.connect("6-7")
+    app.access_level = 3
+    pid, row = _engineer_row(app)
+    drives[6].eep[row] = app.motor.catalog[pid].raw_max
+    dialog = _copy_dialog(app)
+    _press(dialog.targets, "7")
+    _compare(app, dialog)
+    release = threading.Event()
+    try:
+        app.worker.submit(release.wait)
+        dialog.go_btn.invoke()
+        assert not app.set_access_level(0)
+        app.worker.clear()  # what the emergency stop does to queued jobs
     finally:
         release.set()
     _until(app, lambda: not dialog.busy, 60.0)
-    assert not _downloads(app, 7, mark) and drives[7].eep[row] != drives[6].eep[row]
-    assert "重新比較" in dialog.reports[0].error
+    assert app.set_access_level(0) and drives[7].eep[row] != drives[6].eep[row]
     dialog.destroy()
+
+
+def test_file_write_keeps_the_access_level_while_the_drive_answers_a_row_late(multi, monkeypatch):
+    from dexmart.snapshot import Snapshot
+    from dexmart_hmi.pages import FileWindow
+
+    asked, boxes = [], []
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda title, text, **k: asked.append(text) or True)
+    for kind in ("showwarning", "showinfo", "showerror"):
+        monkeypatch.setattr(f"tkinter.messagebox.{kind}", lambda title, text, **k: boxes.append(text))
+    drive = multi.controller.transport.drives[6]
+    new = drive.eep[(1, 23)] + 5
+    multi.access_level = 3  # 01-23 is engineer-level
+    window = FileWindow(multi, "other.json", {"eep": Snapshot("eep", {"01-23": new})})
+    held = _held_read(multi, 6, "01-23", lambda: bool(asked))
+    try:
+        window.write_all()
+        _until(multi, held.reached.is_set, 30.0)
+        assert not multi.set_access_level(0) and multi.access_level == 3
+        assert multi.status_label.cget("text") == REFUSED_LEVEL
+    finally:
+        held.go.set()
+    _until(multi, lambda: drive.eep[(1, 23)] == new or boxes, 30.0)
+    assert not boxes and held.levels == [3]
+    _until(multi, lambda: multi.set_access_level(0), 30.0)
+    window.destroy()
+
+
+def test_file_write_sends_nothing_when_the_level_dropped_while_it_read_the_drive(multi, monkeypatch):
+    """The rows are chosen when 寫入驅動器 is pressed; the backup read takes seconds before the confirm."""
+    from dexmart.snapshot import Snapshot
+    from dexmart_hmi.pages import FileWindow
+
+    asked = []
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda title, text, **k: asked.append(text) or True)
+    drive = multi.controller.transport.drives[6]
+    old = drive.eep[(1, 23)]
+    multi.access_level = 3
+    window = FileWindow(multi, "other.json", {"eep": Snapshot("eep", {"01-23": old + 5})})
+    release = threading.Event()
+    try:
+        multi.worker.submit(release.wait)
+        window.write_all()
+        assert multi.set_access_level(0)  # nothing is written yet: the change goes through
+    finally:
+        release.set()
+    _until(multi, lambda: window.status.cget("text") == "存取等級已變更，未寫入。", 30.0)
+    _pump(multi, 0.3)
+    assert not asked and drive.eep[(1, 23)] == old
+    window.destroy()
 
 
 def test_copy_to_sends_no_row_once_one_of_its_rows_is_locked(multi, monkeypatch, tmp_path):

@@ -1224,6 +1224,32 @@ def test_a_stop_during_a_batch_rows_unchanged_read_sends_no_write(bench, monkeyp
     assert [r.status for r in results] == ["not_run"] and _downloads(transport, sent) == []
 
 
+def test_a_stop_during_the_masked_rows_read_inside_the_write_sends_no_download(bench, monkeypatch):
+    """05-30 is masked: the write reads the current word before its download, after the unchanged read."""
+    motor, drive, transport, _ = bench
+    drive.ram[(5, 30)] = 0b101
+    phase, stopped = [], []
+    read_raw, read_u16 = motor.read_raw, motor._sdo.read_u16
+
+    def unchanged_read(pid, target):
+        value = read_raw(pid, target)
+        phase.append(pid)
+        return value
+
+    def word_read(index, sub):
+        value = read_u16(index, sub)
+        if phase:
+            stopped.append((index, sub))
+        return value
+
+    monkeypatch.setattr(motor, "read_raw", unchanged_read)
+    monkeypatch.setattr(motor._sdo, "read_u16", word_read)
+    sent = len(transport.sent)
+    results = motor.write_many({"05-30": 0b100}, "ram", stop=lambda: bool(stopped))
+    assert stopped and [r.status for r in results] == ["not_run"] and _downloads(transport, sent) == []
+    assert drive.ram[(5, 30)] == 0b101
+
+
 def test_the_rule_reads_the_file_in_force_when_the_write_takes_the_lock(bench):
     """A file change between the caller's check and the write: 06-27 is named (Lv 0) in OMS2MD1 V0101 and
     reserved in V0100, so at level 0 it is written under V0101 only."""

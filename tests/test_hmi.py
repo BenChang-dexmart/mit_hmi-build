@@ -2791,6 +2791,32 @@ def test_file_window_write_while_mit_streams_on_another_axis_opens_no_box(multi,
     window.destroy()
 
 
+def test_file_window_on_its_own_axis_opens_no_box_while_mit_streams_on_another(multi, monkeypatch):
+    """MIT streams on node 7 while the window's node 6 is selected: the row confirm and the compare result
+    are boxes that would hide the stop button."""
+    from dexmart.snapshot import Snapshot
+    from dexmart_hmi.pages import FileWindow
+
+    boxes = []
+    for kind in ("showwarning", "showinfo", "showerror", "askyesno"):
+        monkeypatch.setattr(
+            f"tkinter.messagebox.{kind}", lambda *a, kind=kind, **k: boxes.append(kind) or True
+        )
+    drive = multi.controller.transport.drives[6]
+    old = drive.eep[(1, 4)]
+    window = FileWindow(multi, "other.json", {"eep": Snapshot("eep", {"01-04": old + 1})})
+    assert "Node 6" in window.title() and multi.motor.node == 6
+    monkeypatch.setattr(multi, "mit_active", lambda: True)
+    notes = []
+    monkeypatch.setattr(multi, "note", lambda text, *a: notes.append(text))
+    window.tree.selection_set("01-04")
+    window._write_one(None)
+    window.compare()
+    _pump(multi, 1.0)
+    assert not boxes and len(notes) == 2 and drive.eep[(1, 4)] == old
+    window.destroy()
+
+
 def test_file_write_sends_nothing_when_the_level_dropped_while_it_read_the_drive(multi, monkeypatch):
     """The rows are chosen when 寫入驅動器 is pressed; the backup read takes seconds before the confirm."""
     from dexmart.snapshot import Snapshot

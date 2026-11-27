@@ -7042,6 +7042,30 @@ def test_copy_compare_result_after_the_source_went_back_to_auto_does_not_crash(a
         dialog.destroy()
 
 
+def test_copy_writes_no_row_when_the_targets_file_changes_during_its_backup_read(app, copy_bus, monkeypatch):
+    """Level 3: 06-27 is named in OMS2MD1 V0101 and reserved in V0100. The switch lands after the window's
+    target check, while copy_to reads the backup, before the first row goes out."""
+    drives = copy_bus.connect("6-7", firmware={6: V101, 7: V101})
+    drives[6].eep[(6, 27)] = 50
+    drives[7].max[(6, 27)] = 99
+    app.set_access_level(3)
+    dialog = _copy_dialog(app)
+    _press(dialog.targets, "7")
+    _compare(app, dialog)
+    assert _cells(dialog.table.right, "06-27") == ["0 → 50"]
+    target = app.controller.motors[7]
+    read_all = target.read_all
+
+    def switch_then_read(where):
+        target.use_driver_file(("OMS2", "MD1", 100))
+        return read_all(where)
+
+    monkeypatch.setattr(target, "read_all", switch_then_read)
+    _copy(app, dialog)
+    assert drives[7].eep[(6, 27)] == 0
+    dialog.destroy()
+
+
 def test_keypad_write_is_not_sent_after_an_emergency_stop_during_its_range_read(app, monkeypatch):
     """06-27 at level 3: the write reads the drive's own Min/Max before its download."""
     from dexmart.params import ParamId

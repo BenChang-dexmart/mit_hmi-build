@@ -2469,14 +2469,17 @@ def test_copy_refuses_a_row_the_targets_own_file_keeps_back(app, copy_bus, level
     dialog.destroy()
 
 
+@pytest.mark.parametrize("level", [0, 3])
 @pytest.mark.parametrize("moment", ["after the comparison", "during the confirm"])
-def test_copy_writes_no_row_the_targets_new_parameter_file_locks(app, copy_bus, monkeypatch, moment):
+def test_copy_writes_no_row_the_targets_new_parameter_file_locks(app, copy_bus, monkeypatch, moment, level):
     """The window is not modal: the target's 驅動器型號 can change under a comparison (進階設定, with the
-    target as the current axis). At access level 0: 06-27 is named in OMS2MD1 V0101 and reserved in V0100."""
+    target as the current axis). 06-27 is named in OMS2MD1 V0101 and reserved in V0100: level 0 refuses it,
+    level 3 takes it, so only a void comparison keeps it out there."""
     from dexmart_hmi import copy_params
 
     drives = copy_bus.connect("6-7", firmware={6: V101, 7: V101})
     drives[6].eep[(6, 27)] = 50
+    app.set_access_level(level)
     dialog = _copy_dialog(app)
     _press(dialog.targets, "7")
     _compare(app, dialog)
@@ -2493,10 +2496,12 @@ def test_copy_writes_no_row_the_targets_new_parameter_file_locks(app, copy_bus, 
     mark = len(app.controller.transport.sent)
     _copy(app, dialog)
     assert not _downloads(app, 7, mark) and drives[7].eep[(6, 27)] == 0
+    assert not list(copy_bus.backups.glob("*.json")) and not dialog.reports
     assert dialog.table.rows() == () and dialog.go_btn.instate(["disabled"])
-    assert "reserved" in _cells(dialog.result, "7")[2] and "0／1" in dialog.status.cget("text")
+    assert dialog.status.cget("text") == "目標的驅動器型號在比較之後改變了，未寫入，請重新比較。"
     _compare(app, dialog)
     assert _cells(dialog.table.right, "06-27") == ["✕ 0"]
+    assert not copy_bus.boxes
     dialog.destroy()
 
 
@@ -2506,16 +2511,17 @@ def _downloads(app, node, since):
     return [f for f in sent[since:] if f.can_id == 0x600 + node and f.data[0] & 0xE0 == 0x20]
 
 
-def test_copy_writes_no_row_locked_by_a_file_change_still_waiting_in_the_worker(app, copy_bus):
+@pytest.mark.parametrize("level", [0, 3])
+def test_copy_writes_no_row_locked_by_a_file_change_still_waiting_in_the_worker(app, copy_bus, level):
     """進階設定 hands the file change to the worker. Behind a long job it is still waiting when 開始複製 is
-    confirmed, and the copy runs after it. At access level 0: 06-27 is named in OMS2MD1 V0101, reserved in
-    V0100."""
+    confirmed, and the copy runs after it. 06-27 is named in OMS2MD1 V0101, reserved in V0100."""
     import threading
 
     from dexmart_hmi.app import AdvancedDialog
 
     drives = copy_bus.connect("6-7", firmware={6: V101, 7: V101})
     drives[6].eep[(1, 4)], drives[6].eep[(6, 27)] = 3500, 50
+    app.set_access_level(level)
     dialog = _copy_dialog(app)
     _press(dialog.targets, "7")
     _compare(app, dialog)
@@ -2538,9 +2544,9 @@ def test_copy_writes_no_row_locked_by_a_file_change_still_waiting_in_the_worker(
     _until(app, lambda: not dialog.busy, 60.0)
     assert target.forced_file == ("OMS2", "MD1", 100)
     assert not _downloads(app, 7, mark) and (drives[7].eep[(1, 4)], drives[7].eep[(6, 27)]) == (0, 0)
-    (report,) = dialog.reports
-    assert (report.written, report.not_run) == (0, 2) and "06-27 is reserved" in report.error
-    assert "0／1" in dialog.status.cget("text")
+    assert not list(copy_bus.backups.glob("*.json")) and not dialog.reports
+    assert dialog.table.rows() == () and dialog.go_btn.instate(["disabled"])
+    assert dialog.status.cget("text") == "目標的驅動器型號在比較之後改變了，未寫入，請重新比較。"
     _compare(app, dialog)
     assert _cells(dialog.table.right, "06-27") == ["✕ 0"]
     assert _cells(dialog.table.right, "01-04") == ["0 → 3500"]
@@ -4550,6 +4556,47 @@ def test_a_reserved_row_is_written_from_the_keypad_and_the_file_window_at_access
     window._write_one(None)
     _until(multi, lambda: drive.eep[(6, 27)] == 50)
     assert len(warned) == 2 and not errors
+    window.destroy()
+
+
+@pytest.mark.parametrize("moment", ["during the confirm", "waiting in the worker"])
+def test_file_window_writes_no_row_the_drives_new_parameter_file_reserves(app, copy_bus, monkeypatch, moment):
+    """進階設定 can change this axis's 驅動器型號 while 全部寫入 reads the backup and asks. At level 3 a
+    reserved row is writable, so rows chosen from the old file must not go out. 06-27 is named in OMS2MD1
+    V0101 and reserved in V0100."""
+    import threading
+
+    from dexmart.snapshot import Snapshot
+    from dexmart_hmi.pages import FileWindow
+
+    drive = copy_bus.connect("6", firmware={6: V101})[6]
+    drive.max[(6, 27)] = 99
+    app.set_access_level(3)
+    m = app.motor
+    old = drive.eep[(1, 4)]
+    release = threading.Event()
+
+    def confirm(_title, _text, **_k):
+        if moment == "during the confirm":
+            m.use_driver_file(("OMS2", "MD1", 100))
+        else:  # queued behind a long job: it runs after the confirm, ahead of the write
+            app.worker.submit(release.wait)
+            app.run(lambda: m.use_driver_file(("OMS2", "MD1", 100)))
+            app.after(200, release.set)
+        return True
+
+    monkeypatch.setattr("tkinter.messagebox.askyesno", confirm)
+    window = FileWindow(app, "other.json", {"eep": Snapshot("eep", {"01-04": old + 1, "06-27": 50})})
+    mark = len(app.controller.transport.sent)
+    try:
+        window.write_all()
+        busy = ("讀取驅動器並備份中…", "進行中，請耐心等待…")
+        _until(app, lambda: m.forced_file is not None and window.status.cget("text") not in busy, 30.0)
+        _pump(app, 0.5)
+    finally:
+        release.set()
+    assert not _downloads(app, 6, mark) and (drive.eep[(1, 4)], drive.eep[(6, 27)]) == (old, 0)
+    assert "未寫入" in window.status.cget("text")
     window.destroy()
 
 

@@ -1150,15 +1150,17 @@ def test_a_row_the_parameter_file_lacks_is_refused_by_name(bench):
     assert _downloads(transport, sent) == []
 
 
-def test_a_reserved_row_is_never_written_and_named_mit_rows_still_are(bench):
-    """06-27 is reserved and unnamed in OMS2MD1 V0100 (the PJI106 holds 50, Max 99): every write path refuses it
-    before a frame. 07-23..25 are reserved in the same file but carry the MIT names of params.json."""
+def test_a_reserved_row_is_written_only_at_access_level_3(bench):
+    """06-27 is reserved and unnamed in OMS2MD1 V0100 (the PJI106 holds 50, Max 99). Below level 3 every write
+    path refuses it before a frame; at level 3 it is written like any row, as A_HMI writes every PA when the
+    master level is not 0 (user 2026-11-27). 07-23..25 are reserved in the same file but carry the MIT names
+    of params.json: written at every level."""
     motor, drive, transport, _ = bench
-    motor.access_level = 3
     drive.max[(6, 27)] = 99
     sent = len(transport.sent)
     for write in (
         lambda: motor.write_raw("06-27", 50, "eep", confirm=True),
+        lambda: motor.write_param("06-27", 50, "ram"),
         lambda: motor.write_many({"06-27": 50}, "eep", confirm=True),
     ):
         with pytest.raises(SafetyError, match="reserved"):
@@ -1168,6 +1170,13 @@ def test_a_reserved_row_is_never_written_and_named_mit_rows_still_are(bench):
     assert _downloads(transport, sent) == []
     drive.max[(7, 23)] = 100
     assert motor.write_raw("07-23", 33, "ram") == 33
+    motor.access_level = 3
+    assert motor.check_many({"06-27": 50, "01-04": 4000}, "eep") == {}
+    assert motor.write_raw("06-27", 50, "ram") == 50 and drive.ram[(6, 27)] == 50
+    results = motor.write_many({"06-27": 49}, "eep", confirm=True)
+    assert [r.status for r in results] == ["written"] and drive.eep[(6, 27)] == 49
+    with pytest.raises(ConfigError, match="own range"):
+        motor.write_raw("06-27", 100, "ram")  # the drive's own Max still holds at level 3
 
 
 def test_an_engineer_row_needs_access_level_3_at_the_moment_of_the_write(rig):
@@ -1203,16 +1212,16 @@ def test_a_level_drop_during_a_batch_stops_at_the_next_engineer_row(bench):
 
 
 def test_the_rule_reads_the_file_in_force_when_the_write_takes_the_lock(bench):
-    """A file change between the caller's check and the write: 08-04 is reserved in V0100 and engineer-level
-    in V0101, so at level 0 neither file lets it through."""
+    """A file change between the caller's check and the write: 06-27 is named (Lv 0) in OMS2MD1 V0101 and
+    reserved in V0100, so at level 0 it is written under V0101 only."""
     motor, drive, transport, _ = bench
-    motor.access_level = 3
+    drive.max[(6, 27)] = 99
     motor.use_driver_file(("OMS2", "MD1", 101))
-    assert motor.catalog["08-04"].lv == "1"
-    motor.access_level = 0
+    assert motor.write_raw("06-27", 50, "ram") == 50
+    motor.use_driver_file(("OMS2", "MD1", 100))
     sent = len(transport.sent)
-    with pytest.raises(SafetyError, match="access level 3"):
-        motor.write_raw("08-04", 1, "eep", confirm=True)
+    with pytest.raises(SafetyError, match="reserved"):
+        motor.write_raw("06-27", 51, "ram")
     assert _downloads(transport, sent) == []
 
 

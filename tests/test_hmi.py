@@ -2438,10 +2438,10 @@ def test_copy_writes_no_engineer_row_once_the_access_level_dropped(app, copy_bus
 
 
 def test_copy_refuses_a_row_the_targets_own_file_keeps_back(app, copy_bus):
-    """08-04 is engineer-level in OMS2MD1 V0101 (the source and node 7) and reserved in V0100 (node 8)."""
+    """At access level 0: 06-27 is named (Lv 0) in OMS2MD1 V0101 (the source and node 7) and reserved in
+    V0100 (node 8)."""
     drives = copy_bus.connect("6-8", firmware={6: V101, 7: V101})
-    drives[6].eep[(8, 4)] = 5
-    app.set_access_level(3)
+    drives[6].eep[(6, 27)] = 50
     sent = app.controller.transport.sent
 
     def writes_to_8(since):
@@ -2450,19 +2450,19 @@ def test_copy_refuses_a_row_the_targets_own_file_keeps_back(app, copy_bus):
     dialog = _copy_dialog(app)
     _click_heading(dialog.targets)
     _compare(app, dialog)
-    assert _cells(dialog.table.right, "08-04") == ["0 → 5", "✕ 0"]
+    assert _cells(dialog.table.right, "06-27") == ["0 → 50", "✕ 0"]
     assert "目標拒絕 1 格" in dialog.status.cget("text")
-    dialog.table.select("08-04")
+    dialog.table.select("06-27")
     app.update()
     assert "Node 8：目前 0，目標拒絕，不寫入" in dialog.detail.get("1.0", "end")
     assert "reserved" in dialog.detail.get("1.0", "end")
     mark = len(sent)
     _copy(app, dialog)
-    assert (drives[7].eep[(8, 4)], drives[8].eep[(8, 4)]) == (5, 0) and not writes_to_8(mark)
+    assert (drives[7].eep[(6, 27)], drives[8].eep[(6, 27)]) == (50, 0) and not writes_to_8(mark)
     report = dialog.reports[1]
     assert (report.node, report.written, report.refused, report.idle) == (8, 0, 1, True)
     _compare(app, dialog)
-    assert _cells(dialog.table.right, "08-04") == ["=", "✕ 0"]
+    assert _cells(dialog.table.right, "06-27") == ["=", "✕ 0"]
     assert not copy_bus.boxes
     dialog.destroy()
 
@@ -2470,16 +2470,15 @@ def test_copy_refuses_a_row_the_targets_own_file_keeps_back(app, copy_bus):
 @pytest.mark.parametrize("moment", ["after the comparison", "during the confirm"])
 def test_copy_writes_no_row_the_targets_new_parameter_file_locks(app, copy_bus, monkeypatch, moment):
     """The window is not modal: the target's 驅動器型號 can change under a comparison (進階設定, with the
-    target as the current axis). 08-04 is engineer-level in OMS2MD1 V0101 and reserved in V0100."""
+    target as the current axis). At access level 0: 06-27 is named in OMS2MD1 V0101 and reserved in V0100."""
     from dexmart_hmi import copy_params
 
     drives = copy_bus.connect("6-7", firmware={6: V101, 7: V101})
-    drives[6].eep[(8, 4)] = 5
-    app.set_access_level(3)
+    drives[6].eep[(6, 27)] = 50
     dialog = _copy_dialog(app)
     _press(dialog.targets, "7")
     _compare(app, dialog)
-    assert _cells(dialog.table.right, "08-04") == ["0 → 5"]
+    assert _cells(dialog.table.right, "06-27") == ["0 → 50"]
     target = app.controller.motors[7]
     if moment == "after the comparison":
         target.use_driver_file(("OMS2", "MD1", 100))
@@ -2491,11 +2490,11 @@ def test_copy_writes_no_row_the_targets_new_parameter_file_locks(app, copy_bus, 
         )
     mark = len(app.controller.transport.sent)
     _copy(app, dialog)
-    assert not _downloads(app, 7, mark) and drives[7].eep[(8, 4)] == 0
+    assert not _downloads(app, 7, mark) and drives[7].eep[(6, 27)] == 0
     assert dialog.table.rows() == () and dialog.go_btn.instate(["disabled"])
     assert "reserved" in _cells(dialog.result, "7")[2] and "0／1" in dialog.status.cget("text")
     _compare(app, dialog)
-    assert _cells(dialog.table.right, "08-04") == ["✕ 0"]
+    assert _cells(dialog.table.right, "06-27") == ["✕ 0"]
     dialog.destroy()
 
 
@@ -2507,18 +2506,18 @@ def _downloads(app, node, since):
 
 def test_copy_writes_no_row_locked_by_a_file_change_still_waiting_in_the_worker(app, copy_bus):
     """進階設定 hands the file change to the worker. Behind a long job it is still waiting when 開始複製 is
-    confirmed, and the copy runs after it. 08-04 is engineer-level in OMS2MD1 V0101, reserved in V0100."""
+    confirmed, and the copy runs after it. At access level 0: 06-27 is named in OMS2MD1 V0101, reserved in
+    V0100."""
     import threading
 
     from dexmart_hmi.app import AdvancedDialog
 
     drives = copy_bus.connect("6-7", firmware={6: V101, 7: V101})
-    drives[6].eep[(1, 4)], drives[6].eep[(8, 4)] = 3500, 5
-    app.set_access_level(3)
+    drives[6].eep[(1, 4)], drives[6].eep[(6, 27)] = 3500, 50
     dialog = _copy_dialog(app)
     _press(dialog.targets, "7")
     _compare(app, dialog)
-    assert _cells(dialog.table.right, "08-04") == ["0 → 5"]
+    assert _cells(dialog.table.right, "06-27") == ["0 → 50"]
     app.select_axis(7)  # 驅動器型號 goes to the current axis
     target = app.motor
     release = threading.Event()
@@ -2536,12 +2535,12 @@ def test_copy_writes_no_row_locked_by_a_file_change_still_waiting_in_the_worker(
         release.set()
     _until(app, lambda: not dialog.busy, 60.0)
     assert target.forced_file == ("OMS2", "MD1", 100)
-    assert not _downloads(app, 7, mark) and (drives[7].eep[(1, 4)], drives[7].eep[(8, 4)]) == (0, 0)
+    assert not _downloads(app, 7, mark) and (drives[7].eep[(1, 4)], drives[7].eep[(6, 27)]) == (0, 0)
     (report,) = dialog.reports
-    assert (report.written, report.not_run) == (0, 2) and "08-04 is reserved" in report.error
+    assert (report.written, report.not_run) == (0, 2) and "06-27 is reserved" in report.error
     assert "0／1" in dialog.status.cget("text")
     _compare(app, dialog)
-    assert _cells(dialog.table.right, "08-04") == ["✕ 0"]
+    assert _cells(dialog.table.right, "06-27") == ["✕ 0"]
     assert _cells(dialog.table.right, "01-04") == ["0 → 3500"]
     dialog.destroy()
 
@@ -2695,7 +2694,8 @@ def test_file_write_keeps_the_access_level_while_the_drive_answers_a_row_late(mu
 
 def test_file_write_sends_no_row_a_driver_file_change_queued_ahead_of_it_locks(multi, monkeypatch):
     """進階設定 hands the file change to the worker: behind a long job it runs after the confirm and before
-    the write. 08-04 is engineer-level in OMS2MD1 V0101 and reserved in V0100: Motor refuses the batch."""
+    the write. At access level 0: 06-27 is named in OMS2MD1 V0101 and reserved in V0100, so Motor refuses the
+    batch."""
     from dexmart.snapshot import Snapshot
     from dexmart_hmi.app import AdvancedDialog
     from dexmart_hmi.pages import FileWindow
@@ -2706,10 +2706,9 @@ def test_file_write_sends_no_row_a_driver_file_change_queued_ahead_of_it_locks(m
         monkeypatch.setattr(f"tkinter.messagebox.{kind}", lambda title, text, **k: boxes.append(text))
     m = multi.motor
     m.use_driver_file(("OMS2", "MD1", 101))
-    multi.set_access_level(3)
     drive = multi.controller.transport.drives[6]
-    old = drive.eep[(8, 4)]
-    window = FileWindow(multi, "other.json", {"eep": Snapshot("eep", {"08-04": old + 5})})
+    old = drive.eep[(6, 27)]
+    window = FileWindow(multi, "other.json", {"eep": Snapshot("eep", {"06-27": old + 5})})
     release = threading.Event()
     try:
         window.write_all()
@@ -2722,8 +2721,8 @@ def test_file_write_sends_no_row_a_driver_file_change_queued_ahead_of_it_locks(m
     finally:
         release.set()
     _until(multi, lambda: boxes, 30.0)
-    assert m.forced_file == ("OMS2", "MD1", 100) and drive.eep[(8, 4)] == old
-    assert "08-04 is reserved" in boxes[0] and window.status.cget("text") == "未寫入"
+    assert m.forced_file == ("OMS2", "MD1", 100) and drive.eep[(6, 27)] == old
+    assert "06-27 is reserved" in boxes[0] and window.status.cget("text") == "未寫入"
     window.destroy()
 
 
@@ -2824,7 +2823,7 @@ def test_copy_exclusion_menus_stay_open_and_work_from_the_keyboard(app, copy_bus
     assert dialog.menus[9].button.cget("text") == "09 (32)"  # communication: all left out
     assert {"01-07", "09-19"} <= dialog.excluded and "01-04" not in dialog.excluded
     menu = dialog.menus[3]
-    assert menu.button.cget("text") == "03 (17)"  # 03-16..03-32: reserved, no name
+    assert menu.button.cget("text") == "03 (0)"  # 03-16..03-32 are reserved: copied at level 3
     menu.button.focus_force()
     app.update()
     menu.button.event_generate("<space>")
@@ -2837,7 +2836,7 @@ def test_copy_exclusion_menus_stay_open_and_work_from_the_keyboard(app, copy_bus
     menu.tree.event_generate("<space>")
     app.update()
     assert {"03-01", "03-02"} <= dialog.excluded and menu.popup is not None  # still open after two ticks
-    assert menu.button.cget("text") == "03 (19)" and _cells(menu.tree, "03-02")[0] == "☑"
+    assert menu.button.cget("text") == "03 (2)" and _cells(menu.tree, "03-02")[0] == "☑"
     menu.tree.event_generate("<Return>")
     app.update()
     assert menu.popup is None and app.focus_get() is menu.button
@@ -2847,8 +2846,8 @@ def test_copy_exclusion_menus_stay_open_and_work_from_the_keyboard(app, copy_bus
     _press(comm.tree, "09-19")
     assert "09-19" in dialog.excluded  # the node id is never copied
     _labelled(comm.popup, "清除").invoke()
-    assert {pid for pid in dialog.excluded if pid.startswith("09-")} == {"09-19", "09-23", "09-24", "09-25"}
-    assert comm.button.cget("text") == "09 (4)" and comm.popup is not None
+    assert {pid for pid in dialog.excluded if pid.startswith("09-")} == {"09-19"}
+    assert comm.button.cget("text") == "09 (1)" and comm.popup is not None
     _labelled(comm.popup, "全選").invoke()
     assert comm.button.cget("text") == "09 (32)"
     dialog.event_generate("<ButtonPress-1>", x=5, y=5)  # a click elsewhere in the window closes the list
@@ -2858,10 +2857,35 @@ def test_copy_exclusion_menus_stay_open_and_work_from_the_keyboard(app, copy_bus
     io = dialog.menus[6]
     io.button.event_generate("<ButtonPress-1>")
     app.update()
+    assert reserved not in dialog.excluded
     _press(io.tree, reserved)
-    assert reserved in dialog.excluded  # reserved without a name: never copied
+    assert reserved in dialog.excluded  # level 3: a reserved row is ticked like any other
+    _labelled(io.popup, "清除").invoke()
+    assert reserved not in dialog.excluded
+    _labelled(io.popup, "全選").invoke()
+    assert reserved in dialog.excluded
+    dialog.destroy()
+
+
+def test_copy_exclusion_menus_lock_reserved_rows_at_access_level_0(app, copy_bus):
+    copy_bus.connect("6-7")
+    dialog = _copy_dialog(app)
+    reserved = next(pid for pid, e in app.motor.catalog.items() if e.unnamed and pid.startswith("06-"))
+    assert [dialog.menus[g].button.cget("text") for g in (3, 9)] == ["03 (17)", "09 (32)"]
+    io = dialog.menus[6]
+    io.button.event_generate("<ButtonPress-1>")
+    app.update()
+    _press(io.tree, reserved)
+    assert reserved in dialog.excluded
     _labelled(io.popup, "清除").invoke()
     assert reserved in dialog.excluded
+    comm = dialog.menus[9]
+    comm.button.event_generate("<ButtonPress-1>")
+    app.update()
+    _labelled(comm.popup, "清除").invoke()
+    assert {pid for pid in dialog.excluded if pid.startswith("09-")} == {"09-19"} | {
+        f"09-{n}" for n in range(23, 32)
+    }
     dialog.destroy()
 
 
@@ -4474,6 +4498,52 @@ def test_access_level_0_leaves_engineer_parameters_out_of_a_file_write(multi, mo
     multi.set_access_level(3)
     assert not multi.locked_ids(multi.motor.catalog)
     assert window.tree.set("01-23", "name") == multi.motor.catalog["01-23"].name  # the open window follows
+    window.destroy()
+
+
+def test_a_reserved_row_is_written_from_the_keypad_and_the_file_window_at_access_level_3_only(
+    multi, monkeypatch
+):
+    """06-27 is reserved and unnamed in OMS2MD1 V0100 (the PJI106 holds 50, Max 99). Level 0 refuses it as an
+    engineer row; level 3 writes it (user 2026-11-27)."""
+    from dexmart.snapshot import Snapshot
+    from dexmart_hmi.pages import FileWindow
+
+    asked, warned, errors = [], [], []
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda title, text, **k: asked.append(text) or True)
+    monkeypatch.setattr("tkinter.messagebox.showwarning", lambda title, text, **k: warned.append(text))
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda title, text, **k: errors.append(text))
+    monkeypatch.setattr("tkinter.messagebox.showinfo", lambda *a, **k: None)
+    drive = multi.controller.transport.drives[6]
+    drive.max[(6, 27)], drive.eep[(6, 27)], drive.ram[(6, 27)] = 99, 0, 0
+    old = drive.eep[(1, 4)]
+
+    def keypads():
+        return [w for w in multi.winfo_children() if type(w).__name__ == "CalcDialog"]
+
+    params = multi.pages["params"]
+    params.edit("06-27")
+    assert "存取等級 3" in warned[-1] and not keypads()
+    window = FileWindow(multi, "other.json", {"eep": Snapshot("eep", {"01-04": old + 1, "06-27": 50})})
+    window.tree.selection_set("06-27")
+    window._write_one(None)
+    _pump(multi, 0.5)
+    assert len(warned) == 2 and "存取等級 3" in warned[-1] and not asked
+    window.write_all()
+    _until(multi, lambda: drive.eep[(1, 4)] == old + 1)
+    _pump(multi, 0.5)
+    assert "參數檔標為保留的參數 1 個不會寫入" in asked[0] and drive.eep[(6, 27)] == 0
+    multi.set_access_level(3)
+    params.edit("06-27")
+    (keypad,) = keypads()
+    keypad.target.set("ram")
+    keypad.display.set("50")
+    keypad._ok()
+    _until(multi, lambda: drive.ram[(6, 27)] == 50)
+    drive.eep[(1, 4)] = old
+    window.write_all()
+    _until(multi, lambda: drive.eep[(6, 27)] == 50 and drive.eep[(1, 4)] == old + 1)
+    assert "保留" not in asked[-1] and len(warned) == 2 and not errors
     window.destroy()
 
 
@@ -6624,17 +6694,19 @@ def test_a_failing_status_bar_does_not_keep_the_access_level_locked(multi, monke
     assert ran == [1] and multi.param_writes == 0 and multi.set_access_level(3)
 
 
-def test_copy_never_writes_a_reserved_row(app, copy_bus):
+@pytest.mark.parametrize("level", [0, 3])
+def test_copy_writes_a_reserved_row_at_access_level_3_only(app, copy_bus, level):
     """06-27 is reserved and unnamed in OMS2MD1 V0100; the PJI106 holds 50 there, Max 99."""
     drives = copy_bus.connect("6-7")
     drives[6].eep[(6, 27)], drives[6].eep[(1, 4)] = 50, 3500
     drives[7].eep[(6, 27)], drives[7].max[(6, 27)] = 0, 99
+    app.set_access_level(level)
     dialog = _copy_dialog(app)
-    assert "06-27" in dialog.excluded
+    assert ("06-27" in dialog.excluded) == (level == 0)
     _press(dialog.targets, "7")
     _compare(app, dialog)
     _copy(app, dialog)
-    assert drives[7].eep[(1, 4)] == 3500 and drives[7].eep[(6, 27)] == 0
+    assert drives[7].eep[(1, 4)] == 3500 and drives[7].eep[(6, 27)] == (50 if level == 3 else 0)
     dialog.destroy()
 
 

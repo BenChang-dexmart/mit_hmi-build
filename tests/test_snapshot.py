@@ -196,9 +196,10 @@ def test_write_many_timeout_on_second_item(bench):
         motor.write_raw("07-25", 50, "ram")
 
 
-def test_real_snapshot_reserved_rows_are_never_written_back(bench):
+def test_real_snapshot_reserved_rows_are_written_back_at_access_level_3_only(bench):
     """06-27 = 50 and 9-25 = 8736 on the bench drive (106.PELB), within its own Max; the file marks both
-    reserved without a name, so their meaning is UNKNOWN and nothing is sent (2026-11-27)."""
+    reserved without a name, so their meaning is UNKNOWN: below level 3 nothing is sent, at level 3 both are
+    (user 2026-11-27)."""
     motor, drive, *_ = bench
     snap = load_pelb(REAL_PELB)["ram"]
     values = {pid: snap.values[pid] for pid in ("06-27", "09-25")}
@@ -207,6 +208,9 @@ def test_real_snapshot_reserved_rows_are_never_written_back(bench):
     with pytest.raises(SafetyError, match="reserved"):
         motor.write_many(values, "ram")
     assert (drive.ram.get((6, 27)), drive.ram.get((9, 25))) == before
+    motor.access_level = 3
+    motor.write_many(values, "ram")
+    assert (drive.ram[(6, 27)], drive.ram[(9, 25)]) == (values["06-27"], values["09-25"]) == (50, 8736)
 
 
 @pytest.mark.parametrize(

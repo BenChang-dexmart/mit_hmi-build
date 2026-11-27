@@ -6,6 +6,7 @@ import pytest
 from dexmart.catalog import build_catalog
 from dexmart.driverlist import load_driver_file
 from dexmart.models import load_params
+from dexmart.motor import write_refusal
 from dexmart_hmi import copy_plan
 from dexmart_hmi.copy_plan import Comparison, Report, TargetView
 
@@ -15,12 +16,14 @@ def oms2():
     return build_catalog(load_driver_file("OMS2", "MD1", 100), load_params())
 
 
-def _menus(catalog, locked=frozenset(), offsets=("01-07",)):
-    return copy_plan.menus(catalog, locked=set(locked), offsets=offsets)
+def _menus(catalog, level=0, offsets=("01-07",)):
+    """The menus as the copy window builds them: locked are the rows Motor refuses at this access level."""
+    locked = {pid for pid, e in catalog.items() if write_refusal(e, level)}
+    return copy_plan.menus(catalog, locked=locked, offsets=offsets)
 
 
 def test_menus_follow_the_parameter_file_and_start_from_the_defaults(oms2):
-    menus = _menus(oms2, locked={"01-23"})
+    menus = _menus(oms2)
     assert list(menus) == [1, 2, 3, 4, 5, 6, 7, 8, 9] and [len(m) for m in menus.values()] == [32] * 9
     by_id = {c.id: c for group in menus.values() for c in group}
     assert (by_id["01-04"].name, by_id["01-04"].excluded, by_id["01-04"].kind) == (
@@ -28,15 +31,24 @@ def test_menus_follow_the_parameter_file_and_start_from_the_defaults(oms2):
         False,
         "free",
     )
-    assert (by_id["01-07"].excluded, by_id["01-07"].kind) == (
-        True,
-        "free",
-    )  # an offset row: ticked, can be unticked
+    assert (by_id["01-07"].excluded, by_id["01-07"].kind) == (True, "locked")  # engineer-level at level 0
     assert all(c.excluded for c in menus[9])  # communication group
     assert (by_id["09-19"].excluded, by_id["09-19"].kind) == (True, "locked")  # node id: never copied
     assert (by_id["01-23"].name, by_id["01-23"].excluded, by_id["01-23"].kind) == ("-", True, "locked")
-    assert (by_id["06-27"].excluded, by_id["06-27"].kind) == (True, "locked")  # reserved, no name: never
+    assert (by_id["06-27"].excluded, by_id["06-27"].kind) == (True, "locked")  # reserved, no name
     assert copy_plan.default_excluded(menus) == {c.id for c in by_id.values() if c.excluded}
+
+
+def test_at_access_level_3_reserved_and_engineer_rows_are_copied_by_default(oms2):
+    """As A_HMI at a master level above 0 (user 2026-11-27): only the node id stays locked."""
+    menus = _menus(oms2, level=3)
+    by_id = {c.id: c for group in menus.values() for c in group}
+    assert {c.id for c in by_id.values() if c.kind == "locked"} == {"09-19"}
+    assert (by_id["06-27"].name, by_id["06-27"].excluded, by_id["06-27"].kind) == ("-", False, "free")
+    assert (by_id["01-23"].excluded, by_id["01-23"].kind) == (False, "free")
+    assert (by_id["01-07"].excluded, by_id["01-07"].kind) == (True, "free")  # an offset row: can be unticked
+    everything = copy_plan.set_group(set(), menus[6], True)
+    assert "06-27" in everything and "06-27" not in copy_plan.set_group(everything, menus[6], False)
 
 
 def test_menus_list_only_the_rows_of_a_smaller_file():
@@ -47,13 +59,14 @@ def test_menus_list_only_the_rows_of_a_smaller_file():
 
 
 def test_select_all_and_clear_move_the_whole_group_except_locked_rows(oms2):
-    menus = _menus(oms2, locked={"01-23"})
+    menus = _menus(oms2)
     start = copy_plan.default_excluded(menus)
     everything = copy_plan.set_group(start, menus[1], True)
     assert {pid for pid in everything if pid.startswith("01-")} == {c.id for c in menus[1]}
     nothing = copy_plan.set_group(everything, menus[1], False)
     reserved = {pid for pid, e in oms2.items() if pid.startswith("01-") and e.unnamed}
-    assert reserved and {pid for pid in nothing if pid.startswith("01-")} == {"01-23"} | reserved
+    locked_1 = {c.id for c in menus[1] if c.kind == "locked"}
+    assert {pid for pid in nothing if pid.startswith("01-")} == locked_1 >= {"01-23"} | reserved
     locked_9 = {c.id for c in menus[9] if c.kind == "locked"}
     assert copy_plan.set_group(start, menus[9], False) & {c.id for c in menus[9]} == locked_9 >= {"09-19"}
     assert {pid for pid in nothing if not pid.startswith("01-")} == {pid for pid in start if pid[:2] != "01"}
@@ -186,4 +199,5 @@ def test_a_row_locked_in_the_targets_own_file_is_refused_for_that_target():
         assert "08-04" not in copy_plan.expected(c, set(), t8) and copy_plan.counts(c, set()).refused == 4
         controller.access_level = 3
         unlocked = read_comparison(source, targets, excluded)
-        assert copy_plan.plan(unlocked, set()) == {7: {"01-04": 3500}, 8: {"01-04": 3500, "08-04": 5}}
+        wanted = {"01-04": 3500, "08-04": 5}
+        assert copy_plan.plan(unlocked, set()) == {7: wanted, 8: wanted}

@@ -607,6 +607,43 @@ def test_file_window_write_all_with_only_a_refused_difference_writes_nothing(mul
     window.destroy()
 
 
+def test_file_window_write_all_names_every_refused_row(multi, monkeypatch):
+    """More refused rows than the box gives reasons for: each id is still named before the operator confirms."""
+    from dexmart.errors import ConfigError
+    from dexmart.snapshot import Snapshot
+    from dexmart_hmi.pages import FileWindow
+
+    asked = []
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda title, text, **k: asked.append(text) or False)
+    drive, motor = multi.controller.transport.drives[6], multi.controller.motors[6]
+    refused = [f"02-{n:02d}" for n in range(1, 12)]
+    file = {pid: drive.eep[(2, int(pid[3:]))] + 1 for pid in refused} | {"01-04": drive.eep[(1, 4)] + 1}
+    monkeypatch.setattr(
+        motor, "check_many", lambda values, target: {pid: ConfigError("no") for pid in refused}
+    )
+    window = FileWindow(multi, "other.json", {"eep": Snapshot("eep", file)})
+    window.write_all()
+    _until(multi, lambda: asked)
+    assert all(pid in asked[0] for pid in refused)
+    window.destroy()
+
+
+def test_file_window_write_all_with_nothing_left_still_says_the_node_id_is_kept(multi, monkeypatch):
+    from dexmart.snapshot import Snapshot
+    from dexmart_hmi.pages import FileWindow
+
+    infos = []
+    monkeypatch.setattr("tkinter.messagebox.showinfo", lambda title, text, **k: infos.append(text))
+    drive = multi.controller.transport.drives[6]
+    window = FileWindow(
+        multi, "other.json", {"eep": Snapshot("eep", {"01-04": drive.eep[(1, 4)], "07-23": 32, "09-19": 3})}
+    )
+    window.write_all()
+    _until(multi, lambda: infos)
+    assert "07-23" in infos[0] and "09-19" in infos[0]
+    window.destroy()
+
+
 def test_emergency_stop_unblocks_overview_polling(multi):
     multi.open_overview()
     ov = multi.overview

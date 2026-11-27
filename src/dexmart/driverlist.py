@@ -495,6 +495,13 @@ def _scan_dir(
     # subfolder; the same stem in the same folder is preferred, then the same file name, then the same language,
     # so _Note_CH.mdi2 takes _Note_CH.ddi2 when two languages are present
     ddi2s = [(n, p, read_header(n, p)) for n, p in entries if kind(n) == ".ddi2"]
+    # indexes keep the ddi2s order, so problems and min() ties come out as a scan of ddi2s would give them
+    ddi2_by_stem: dict[str, list[tuple[str, tuple[str, str, int]]]] = {}
+    ddi2_by_header: dict[tuple[str, str, int], list[tuple[str, Path | Traversable]]] = {}
+    for n, p, h in ddi2s:
+        if h is not None:
+            ddi2_by_stem.setdefault(stem(n), []).append((n, h))
+            ddi2_by_header.setdefault(h, []).append((n, p))
     by_header: dict[tuple[str, str, int], dict[str, tuple[str, Path | Traversable]]] = {}
     for name, path in entries:
         if kind(name) != ".mdi2":
@@ -509,8 +516,8 @@ def _scan_dir(
                 f"duplicate driver file for {header[0]}{header[1]} V{header[2]:04d}: {langs[lang][0]} and {name}"
             )
         langs[lang] = name, path
-        for n, _, h in ddi2s:
-            if stem(n) == stem(name) and h is not None and h != header:
+        for n, h in ddi2_by_stem.get(stem(name), ()):
+            if h != header:
                 problems.append(f"{n}: header {h[0]}{h[1]} V{h[2]:04d} does not match {name}; not used")
 
     def pair(header, mdi2):
@@ -522,7 +529,7 @@ def _scan_dir(
                 file_language(n) != file_language(mdi2),
             )
 
-        same = [(n, p) for n, p, h in ddi2s if h == header]
+        same = ddi2_by_header.get(header)
         return min(same, key=rank)[1] if same else None
 
     for header, langs in by_header.items():

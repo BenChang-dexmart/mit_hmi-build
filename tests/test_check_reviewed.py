@@ -358,3 +358,24 @@ def test_a_deslop_pass_does_not_stand_in_for_a_review(repo):
     repo.verdict(head, "deslop", "PASS")
     blocked = repo.check()
     assert blocked.returncode == 1 and "no reviewer PASS" in blocked.stderr
+
+
+def test_a_git_failure_stops_the_check_instead_of_passing(repo):
+    two_reviewed_branches(repo, "side\n", "main\n")
+    repo.merge_by_hand("side")
+    repo.write("src/a.py", "neither side\n")
+    repo.git("commit", "-q", "-m", "merge side by hand")
+    repo.git("config", "diff.orderFile", str(repo.path / "no-such-order-file"))
+    done = repo.check()
+    assert done.returncode == 2 and "check_reviewed: git" in done.stderr
+
+
+def test_a_fail_repeated_after_a_clearing_pass_still_blocks(repo):
+    code = repo.commit("src/a.py", "feat: x")
+    repo.verdict(code, "codex", "FAIL")
+    later = repo.commit("docs/NOTES.md", "docs: x")
+    repo.verdict(later, "reviewer", "PASS")
+    assert repo.check().returncode == 0
+    repo.verdict(code, "codex", "FAIL")
+    done = repo.check()
+    assert done.returncode == 1 and f"head {code[:7]}): FAIL" in done.stderr

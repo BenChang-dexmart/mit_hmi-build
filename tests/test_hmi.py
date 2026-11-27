@@ -2701,9 +2701,41 @@ def test_file_write_keeps_the_access_level_while_the_drive_answers_a_row_late(mu
         assert multi.status_label.cget("text") == REFUSED_LEVEL
     finally:
         held.go.set()
-    _until(multi, lambda: drive.eep[(1, 23)] == new or boxes, 30.0)
-    assert not boxes and held.levels == [3]
-    _until(multi, lambda: multi.set_access_level(0), 30.0)
+    _until(multi, lambda: boxes, 30.0)
+    assert boxes == ["完成!\n驅動器需要重新上電才會生效"] and drive.eep[(1, 23)] == new
+    assert held.levels == [3] and multi.set_access_level(0)
+    window.destroy()
+
+
+def test_file_write_sends_no_row_a_driver_file_change_queued_ahead_of_it_locks(multi, monkeypatch):
+    """進階設定 hands the file change to the worker: behind a long job it runs after the confirm and before
+    the write. 08-04 is reserved in OMS2MD1 V0100 and engineer-level in V0101."""
+    from dexmart.snapshot import Snapshot
+    from dexmart_hmi.app import AdvancedDialog
+    from dexmart_hmi.pages import FileWindow
+
+    asked, boxes = [], []
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda title, text, **k: asked.append(text) or True)
+    for kind in ("showwarning", "showinfo", "showerror"):
+        monkeypatch.setattr(f"tkinter.messagebox.{kind}", lambda title, text, **k: boxes.append(text))
+    m = multi.motor
+    drive = multi.controller.transport.drives[6]
+    old = drive.eep[(8, 4)]
+    window = FileWindow(multi, "other.json", {"eep": Snapshot("eep", {"08-04": old + 5})})
+    release = threading.Event()
+    try:
+        window.write_all()
+        multi.worker.submit(release.wait)
+        advanced = AdvancedDialog(multi, multi)
+        advanced._use(("OMS2", "MD1", 101))
+        advanced.destroy()
+        _until(multi, lambda: asked, 30.0)
+        assert m.forced_file is None
+    finally:
+        release.set()
+    _until(multi, lambda: boxes, 30.0)
+    assert m.forced_file == ("OMS2", "MD1", 101) and drive.eep[(8, 4)] == old
+    assert "參數檔或存取等級在確認之後變了" in boxes[0] and "未執行 1 列" in window.status.cget("text")
     window.destroy()
 
 

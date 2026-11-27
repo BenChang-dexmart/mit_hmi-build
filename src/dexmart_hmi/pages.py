@@ -1010,8 +1010,14 @@ class FileWindow(tk.Toplevel):
             if called_off():  # the box runs the event loop: an Enable or a stop may have come in
                 return
             self.status.configure(text=T("進行中，請耐心等待…"))
+
+            def halt() -> bool:
+                """Asked on the worker before each row: a file change queued ahead of this job may lock a row
+                that was free when it was chosen (write_many knows no access level)."""
+                return self.app.stop_gen != gen or bool(self.app.locked_ids(m.catalog) & values.keys())
+
             self.app.run(
-                lambda: m.write_many(values, "eep", confirm=True, stop=lambda: self.app.stop_gen != gen),
+                lambda: m.write_many(values, "eep", confirm=True, stop=halt),
                 done,
                 T("寫入驅動器"),
                 on_error=failed,
@@ -1029,6 +1035,8 @@ class FileWindow(tk.Toplevel):
                 u=count["unchanged"],
                 n=count["not_run"],
             )
+            if count["not_run"] and self.app.locked_ids(m.catalog) & values.keys():
+                summary = T("參數檔或存取等級在確認之後變了，其餘的列未寫入。") + "\n" + summary
             self.status.configure(text=(T("寫入失敗") if failed else T("完成")) + "　" + summary)
             if failed:
                 messagebox.showerror(T("寫入驅動器"), "\n".join(failed) + "\n\n" + summary, parent=self)

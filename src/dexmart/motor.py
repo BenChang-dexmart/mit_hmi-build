@@ -60,8 +60,8 @@ _UNSET = object()
 
 def write_refusal(entry: Entry, access_level: int) -> str | None:
     """Why a parameter row is not written at this access level, or None. A row the file marks reserved and
-    gives no name (its meaning is UNKNOWN) and an engineer-level row (.mdi2 Lv 1) both need access level 3:
-    A_HMI writes every PA at a master level above 0 (user 2026-11-27)."""
+    gives no name (its meaning is UNKNOWN) and an engineer-level row (.mdi2 Lv 1) both need access level 3,
+    as A_HMI writes every PA at a master level above 0."""
     if entry.unnamed and access_level < ENGINEER_LEVEL:
         return f"{entry.id} is reserved in the parameter file; it needs access level {ENGINEER_LEVEL}"
     if entry.lv == "1" and access_level < ENGINEER_LEVEL:

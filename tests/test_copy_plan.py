@@ -35,12 +35,12 @@ def test_menus_follow_the_parameter_file_and_start_from_the_defaults(oms2):
     assert all(c.excluded for c in menus[9])  # communication group
     assert (by_id["09-19"].excluded, by_id["09-19"].kind) == (True, "locked")  # node id: never copied
     assert (by_id["01-23"].name, by_id["01-23"].excluded, by_id["01-23"].kind) == ("-", True, "locked")
-    assert (by_id["06-27"].excluded, by_id["06-27"].kind) == (True, "locked")  # reserved, no name
+    assert (by_id["06-27"].excluded, by_id["06-27"].kind) == (True, "locked")
     assert copy_plan.default_excluded(menus) == {c.id for c in by_id.values() if c.excluded}
 
 
 def test_at_access_level_3_reserved_and_engineer_rows_are_copied_by_default(oms2):
-    """As A_HMI at a master level above 0 (user 2026-11-27): only the node id stays locked."""
+    """As A_HMI at a master level above 0: only the node id stays locked."""
     menus = _menus(oms2, level=3)
     by_id = {c.id: c for group in menus.values() for c in group}
     assert {c.id for c in by_id.values() if c.kind == "locked"} == {"09-19"}

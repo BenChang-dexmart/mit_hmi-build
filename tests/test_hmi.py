@@ -2859,7 +2859,7 @@ def test_copy_exclusion_menus_stay_open_and_work_from_the_keyboard(app, copy_bus
     app.update()
     assert reserved not in dialog.excluded
     _press(io.tree, reserved)
-    assert reserved in dialog.excluded  # level 3: a reserved row is ticked like any other
+    assert reserved in dialog.excluded
     _labelled(io.popup, "清除").invoke()
     assert reserved not in dialog.excluded
     _labelled(io.popup, "全選").invoke()
@@ -4505,7 +4505,7 @@ def test_a_reserved_row_is_written_from_the_keypad_and_the_file_window_at_access
     multi, monkeypatch
 ):
     """06-27 is reserved and unnamed in OMS2MD1 V0100 (the PJI106 holds 50, Max 99). Level 0 refuses it as an
-    engineer row; level 3 writes it (user 2026-11-27)."""
+    engineer row; level 3 writes it."""
     from dexmart.snapshot import Snapshot
     from dexmart_hmi.pages import FileWindow
 

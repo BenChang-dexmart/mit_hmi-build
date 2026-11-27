@@ -26,6 +26,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from dexmart import Controller, cia402  # noqa: E402
+from dexmart.motor import ENGINEER_LEVEL  # noqa: E402
 
 STEPS = {}
 
@@ -1601,7 +1602,7 @@ def s_maintenance(m, log, args):
         "error_history": m.read_error_history(),
     }
     snapshot = m.read_all("ram").values
-    wanted = ("03-01", "03-02", "03-03", "03-04", "03-05", "05-01", "05-02", "05-03")
+    wanted = ("03-01", "03-02", "03-03", "03-04", "03-05", "05-01", "05-02", "05-03", "06-27", "09-25")
     same = {pid: snapshot[pid] for pid in wanted if pid in snapshot}
     log["write_many"] = same
     m.write_many(same, "ram")
@@ -2647,9 +2648,7 @@ def main(argv=None) -> int:
             controller = Controller.socketcan(args.channel)
             model = args.model
         with controller:  # close() sends FD before the error is recorded
-            controller.access_level = (
-                3  # the steps write engineer-level rows (07-21, 07-22), as A_HMI at level 3
-            )
+            controller.access_level = ENGINEER_LEVEL
             m = controller.add_motor(args.node, model, watchdog=args.watchdog)
             args.controller = controller
             args.motor_model = model

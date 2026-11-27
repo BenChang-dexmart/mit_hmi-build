@@ -1231,8 +1231,7 @@ class App(tk.Tk):
             self.controller.access_level = level
 
     def locked(self, entry) -> bool:
-        """A row Motor refuses at this access level (engineer-level or reserved without a name, below level 3):
-        not named and not written."""
+        """A row Motor refuses at this access level: not named and not written."""
         return entry is not None and write_refusal(entry, self.access_level) is not None
 
     def locked_ids(self, catalog) -> set[str]:

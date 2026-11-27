@@ -1153,7 +1153,7 @@ def test_a_row_the_parameter_file_lacks_is_refused_by_name(bench):
 def test_a_reserved_row_is_written_only_at_access_level_3(bench):
     """06-27 is reserved and unnamed in OMS2MD1 V0100 (the PJI106 holds 50, Max 99). Below level 3 every write
     path refuses it before a frame; at level 3 it is written like any row, as A_HMI writes every PA when the
-    master level is not 0 (user 2026-11-27). 07-23..25 are reserved in the same file but carry the MIT names
+    master level is not 0. 07-23..25 are reserved in the same file but carry the MIT names
     of params.json: written at every level."""
     motor, drive, transport, _ = bench
     drive.max[(6, 27)] = 99

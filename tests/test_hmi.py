@@ -2511,6 +2511,88 @@ def test_copy_writes_no_row_the_targets_new_parameter_file_locks(app, copy_bus, 
     dialog.destroy()
 
 
+def _downloads(app, node, since):
+    """The SDO downloads sent to a node after frame number `since`."""
+    sent = app.controller.transport.sent
+    return [f for f in sent[since:] if f.can_id == 0x600 + node and f.data[0] & 0xE0 == 0x20]
+
+
+def test_copy_writes_no_row_locked_by_a_file_change_still_waiting_in_the_worker(app, copy_bus):
+    """進階設定 hands the file change to the worker. Behind a long job it is still waiting when 開始複製 is
+    confirmed, and the copy runs after it. 08-04 is reserved in OMS2MD1 V0100, engineer-level in V0101."""
+    import threading
+
+    from dexmart_hmi.app import AdvancedDialog
+
+    drives = copy_bus.connect("6-7")
+    drives[6].eep[(1, 4)], drives[6].eep[(8, 4)] = 3500, 5
+    dialog = _copy_dialog(app)
+    _press(dialog.targets, "7")
+    _compare(app, dialog)
+    assert _cells(dialog.table.right, "08-04") == ["0 → 5"]
+    app.select_axis(7)  # 驅動器型號 goes to the current axis
+    target = app.motor
+    release = threading.Event()
+    try:
+        app.worker.submit(release.wait)
+        advanced = AdvancedDialog(app, app)
+        advanced._use(("OMS2", "MD1", 101))
+        advanced.destroy()
+        app.update()
+        assert target.forced_file is None
+        mark = len(app.controller.transport.sent)
+        dialog.go_btn.invoke()
+        assert len(copy_bus.asked) == 1 and dialog.busy and target.forced_file is None
+    finally:
+        release.set()
+    _until(app, lambda: not dialog.busy, 60.0)
+    assert target.forced_file == ("OMS2", "MD1", 101)
+    assert not _downloads(app, 7, mark) and (drives[7].eep[(1, 4)], drives[7].eep[(8, 4)]) == (0, 0)
+    assert not list(copy_bus.backups.glob("*.json"))
+    (report,) = dialog.reports
+    assert (report.written, report.not_run) == (0, 2) and "重新比較" in report.error
+    assert "重新比較" in _cells(dialog.result, "7")[2] and "0／1" in dialog.status.cget("text")
+    _compare(app, dialog)
+    assert _cells(dialog.table.right, "08-04") == ["✕ 0"]
+    assert _cells(dialog.table.right, "01-04") == ["0 → 3500"]
+    dialog.destroy()
+
+
+def test_copy_writes_no_engineer_row_when_the_level_drops_while_the_copy_waits_in_the_worker(app, copy_bus):
+    import threading
+
+    from dexmart_hmi import copy_params
+
+    drives = copy_bus.connect("6-7")
+    app.access_level = 3
+    catalog = app.motor.catalog
+    kept_back = set(copy_params.motor_offset_ids(app.motor))
+    pid = next(
+        p
+        for p, e in sorted(catalog.items())
+        if e.lv == "1" and e.raw_max > 0 and not e.check_drive_range and p not in kept_back and p[:2] != "09"
+    )
+    row = (int(pid[:2]), int(pid[3:]))
+    drives[6].eep[row] = catalog[pid].raw_max
+    dialog = _copy_dialog(app)
+    _press(dialog.targets, "7")
+    _compare(app, dialog)
+    assert pid in dialog.table.rows()
+    release = threading.Event()
+    try:
+        app.worker.submit(release.wait)
+        mark = len(app.controller.transport.sent)
+        dialog.go_btn.invoke()
+        assert len(copy_bus.asked) == 1 and dialog.busy
+        app.set_access_level(0)
+    finally:
+        release.set()
+    _until(app, lambda: not dialog.busy, 60.0)
+    assert not _downloads(app, 7, mark) and drives[7].eep[row] != drives[6].eep[row]
+    assert "重新比較" in dialog.reports[0].error
+    dialog.destroy()
+
+
 def test_copy_to_reads_nothing_back_when_the_target_refuses_the_whole_write(multi, monkeypatch, tmp_path):
     from dexmart_hmi import copy_params, copy_plan
 

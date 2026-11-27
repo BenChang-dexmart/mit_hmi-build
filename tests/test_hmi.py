@@ -2958,7 +2958,7 @@ def test_cia402_enable_ignores_blank_fields_the_mode_does_not_use(cia):
     page.do_enable()
     assert "力矩上限" in cia.warnings[-1]
     _set(page.torque_pm, "100")
-    _set(page.vmax_inc, "")  # bench 2026-11-11: a blank vmax blocked a torque-mode Enable
+    _set(page.vmax_inc, "")  # bench 2026-11-11 (CST mode): a blank vmax blocked a torque-mode Enable
     _set(page.acc_inc, "")
     n = len(cia.warnings)
     _enable(cia)
@@ -5764,7 +5764,8 @@ def _modal_dialogs():
 @pytest.mark.parametrize("which", ["keypad", "connect", "advanced", "timing", "log-export", "copy"])
 def test_escape_in_a_modal_dialog_runs_the_emergency_stop(multi, tmp_path, which):
     """A Toplevel <Escape> binding without "break" (even one that destroys the dialog) still lets the app-wide
-    bind_all emergency stop run (Tk 8.6.17)."""
+    bind_all emergency stop run (Tk 8.6.17). A guard, not a regression test: the code before the 2026-11-26 fix
+    passes it too."""
     params = multi.pages["params"]
     dialog = None
     multi.deiconify()

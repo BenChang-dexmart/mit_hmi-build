@@ -546,7 +546,6 @@ def test_file_window_write_all_keeps_the_node_id(multi, monkeypatch):
 
 
 def test_file_window_write_all_skips_rows_outside_the_drive_range(multi, monkeypatch):
-    """An A_HMI file (106.PELB) holds 07-23 = 32 where OMS2 V0100 allows 0..0: the other rows are written."""
     from dexmart.snapshot import Snapshot
     from dexmart_hmi.pages import FileWindow
 
@@ -562,6 +561,28 @@ def test_file_window_write_all_skips_rows_outside_the_drive_range(multi, monkeyp
     assert not errors and len(asked) == 1
     assert "07-23" in asked[0] and "0..0" in asked[0]
     assert drive.eep[(1, 4)] == 4000 and drive.eep[(7, 23)] == 0
+    assert "失敗" not in window.status.cget("text")
+    window.destroy()
+
+
+def test_file_window_writes_the_a_hmi_106_pelb_without_its_mit_ranges(multi, monkeypatch):
+    from pathlib import Path
+
+    from dexmart.snapshot import load_pelb
+    from dexmart_hmi.pages import FileWindow
+
+    asked, errors, infos = [], [], []
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda title, text, **k: asked.append(text) or True)
+    monkeypatch.setattr("tkinter.messagebox.showinfo", lambda title, text, **k: infos.append(text))
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda title, text, **k: errors.append(text))
+    drive = multi.controller.transport.drives[6]
+    path = Path(__file__).parent / "data" / "106.PELB"
+    window = FileWindow(multi, str(path), load_pelb(path))
+    window.write_all()
+    _until(multi, lambda: infos or errors, timeout=10)
+    assert not errors and len(asked) == 1
+    assert "07-23" in asked[0] and "07-25" in asked[0]
+    assert (drive.eep[(7, 23)], drive.eep[(7, 25)]) == (0, 0)
     assert "失敗" not in window.status.cget("text")
     window.destroy()
 

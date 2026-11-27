@@ -1042,16 +1042,27 @@ class FileWindow(tk.Toplevel):
             folder.mkdir(parents=True, exist_ok=True)
             path = folder / f"eep-node{m.node}-{stamp}.json"
             before.save_json(path)
-            return before, path
+            return before, path, m.check_many(values, "eep")
 
         def ready(result):
-            before, path = result
+            before, path, refused = result
             if called_off():
                 return
+            skipped = [pid for pid in sorted(refused) if before.values.get(pid) != values[pid]]
+            for pid in refused:
+                del values[pid]
+            not_sent = []
+            if skipped:
+                not_sent.append(
+                    T("驅動器或參數檔不接受的參數 {k} 個不會寫入：", k=len(skipped))
+                    + "".join(f"\n{pid}：{brief(refused[pid])}" for pid in skipped[:8])
+                    + ("\n…" if len(skipped) > 8 else "")
+                )
             changed = sorted(pid for pid, v in values.items() if before.values.get(pid) != v)
             if not changed:
                 self.status.configure(text=T("完成"))
-                messagebox.showinfo(title, T("參數檔與驅動器相同，沒有要寫入的參數。"), parent=self)
+                same = T("沒有要寫入的參數。") if skipped else T("參數檔與驅動器相同，沒有要寫入的參數。")
+                messagebox.showinfo(title, "\n\n".join([same, *not_sent]), parent=self)
                 return
             lines = [
                 T(
@@ -1080,7 +1091,7 @@ class FileWindow(tk.Toplevel):
                         l=", ".join(own[:8]) + ("…" if len(own) > 8 else ""),
                     )
                 )
-            lines += notes
+            lines += notes + not_sent
             if not messagebox.askyesno(title, "\n\n".join(lines), icon="warning", parent=self):
                 self.status.configure(text=T("未寫入"))
                 return

@@ -529,6 +529,8 @@ TABLE: dict[str, str] = {
     "讀取驅動器並備份中…": "Reading the drive and saving a backup…",
     "未寫入": "Not written",
     "參數檔與驅動器相同，沒有要寫入的參數。": "The file matches the drive: nothing to write.",
+    "沒有要寫入的參數。": "Nothing to write.",
+    "驅動器或參數檔不接受的參數 {k} 個不會寫入：": "{k} parameters the drive or the parameter file does not accept are not written:",
     "Node {n}（{m}）：將把 {k} 個與驅動器不同的參數寫入 EEP。\n寫入前的參數已備份到：\n{p}": "Node {n} ({m}): {k} parameters that differ from the drive will be written to EEP.\nThe drive's present values were saved to:\n{p}",
     "參數檔的韌體是 {a}，驅動器是 {b}：不同韌體的參數可能不相容。": "The file is from firmware {a}, the drive runs {b}: parameters of another firmware may not fit.",
     "包含這顆馬達自己的校正值（{l}）：參數檔如果來自別顆馬達，請按「否」。": "This includes calibration values of this motor ({l}): press No if the file comes from another motor.",

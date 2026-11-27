@@ -9,6 +9,7 @@ passed and together they ran every collected id.
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -167,5 +168,11 @@ def main():
         shutil.rmtree(work, ignore_errors=True)
 
 
+def _exit_on(signum, _frame):
+    raise SystemExit(128 + signum)  # so main's finally stops the shards and their Xvfb
+
+
 if __name__ == "__main__":
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, _exit_on)
     sys.exit(main())

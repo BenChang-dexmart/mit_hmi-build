@@ -1073,12 +1073,21 @@ def test_access_level_goes_to_the_write_only_object_of_a_hmi(bench):
 def test_access_level_checks_the_stop_after_waiting_for_the_motor(bench):
     """An emergency stop while the write waited for another operation on this motor sends nothing."""
     motor, drive, *_ = bench
-    stopped = []
+    stopped, errors = [], []
+
+    def writer():
+        try:
+            motor.write_access_level(3, stop=lambda: bool(stopped))
+        except SafetyError as exc:
+            errors.append(exc)
+
     with motor._op_lock:
-        stopped.append(True)  # the stop lands while the writer would wait here
-    with pytest.raises(SafetyError):
-        motor.write_access_level(3, stop=lambda: bool(stopped))
-    assert drive.access_level is None
+        thread = threading.Thread(target=writer)
+        thread.start()
+        time.sleep(0.2)  # the writer now waits for the lock
+        stopped.append(True)
+    thread.join(5)
+    assert errors and drive.access_level is None
 
 
 def test_stops_clear_the_net_io_inputs_this_session_switched_on(rig):

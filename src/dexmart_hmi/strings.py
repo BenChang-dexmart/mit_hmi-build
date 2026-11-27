@@ -256,6 +256,7 @@ TABLE: dict[str, str] = {
     "程式錯誤": "Program error",
     "幫助": "Help",
     "MIT 控制執行中，請先停止再切換語言。": "MIT control is running: stop it before switching the language.",
+    "MIT 控制執行中，請先停止再切換到 Dynamic。": "MIT control is running: stop it before switching to Dynamic.",
     "未連線": "Not connected",
     "請先連線": "Connect first",
     "{what} 失敗": "{what} failed",

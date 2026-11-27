@@ -1226,7 +1226,10 @@ class MonitorPage(Page):
     def _source_changed(self):
         self._stop_logger()  # columns would shift
         if self.kind.get() == "dynamic" and not self._dynamic_ok:
-            if self.app.confirm("Dynamic", T("讀 Dynamic 頁會寫 RAM 09-17（選頁）。繼續？")):
+            if self.app.mit_active():
+                self.app.warn("Dynamic", T("MIT 控制執行中，請先停止再切換到 Dynamic。"))
+                self.kind.set("monitor")
+            elif self.app.confirm("Dynamic", T("讀 Dynamic 頁會寫 RAM 09-17（選頁）。繼續？")):
                 self._dynamic_ok = True
             else:
                 self.kind.set("monitor")
@@ -1251,8 +1254,8 @@ class MonitorPage(Page):
             group = self.user_box.get()
             return lambda: m.read_monitor(group=group)
         if kind == "dynamic":
-            page = int(self.page.get()[4:] or 0)
-            return lambda: m.read_dynamic(page)
+            page, app, gen = int(self.page.get()[4:] or 0), self.app, self.app.stop_gen
+            return lambda: m.read_dynamic(page, stop=lambda: app.stop_gen != gen)
         hist = self.history.get()
         if hist == "Alarm":
             return m.read_alarm_history

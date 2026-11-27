@@ -1270,7 +1270,7 @@ class App(tk.Tk):
         abort (no such object in that firmware) is logged only, any other failure also shows in the status bar."""
         if self.controller is None:
             return
-        level, motors, skipped = self.access_level, [], []
+        level, motors, skipped, gen = self.access_level, [], [], self.stop_gen
         for node in sorted(self.online):
             m = self.controller.motors[node]
             (skipped if self.control_holder(m) else motors).append(m)
@@ -1280,6 +1280,9 @@ class App(tk.Tk):
 
             sent, refused, failed = [], {}, {}
             for m in motors:
+                if self.stop_gen != gen:
+                    refused[m.node] = "emergency stop"
+                    continue
                 try:
                     if m.driver is None and not m.verified:
                         refused[m.node] = "no parameter file"
@@ -1559,7 +1562,7 @@ class App(tk.Tk):
         if code == lang():
             return
         if self.mit_active():
-            messagebox.showwarning(T("語言"), T("MIT 控制執行中，請先停止再切換語言。"))
+            self.warn(T("語言"), T("MIT 控制執行中，請先停止再切換語言。"))
             self.lang_var.set(lang())
             return
         if self.cia402.active():  # the rebuild would drop the window while the drive stays enabled
@@ -1915,7 +1918,7 @@ class App(tk.Tk):
             messagebox.showwarning(T("目前軸"), T("Node {n} 離線，不能切換。", n=node))
             return
         if self.mit_active():
-            messagebox.showwarning(T("目前軸"), T("MIT 控制執行中，請先停止再切換軸。"))
+            self.warn(T("目前軸"), T("MIT 控制執行中，請先停止再切換軸。"))
             return
         if self.cia402.active():  # same as MIT: the drive stays enabled and its window would be gone
             messagebox.showwarning(

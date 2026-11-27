@@ -58,8 +58,8 @@ _CIA402_COMMANDS = frozenset({0x6040, 0x6060, 0x60FF, 0x6071, 0x607A, 0x60B0, 0x
 _UNSET = object()
 
 
-class _Stopped(Exception):
-    """write_many's stop() fired after a row's checks, before its download: nothing was sent."""
+class _Stopped(SafetyError):
+    pass
 
 
 def write_refusal(entry: Entry, access_level: int) -> str | None:
@@ -456,10 +456,7 @@ class Motor:
         whose name and range the caller showed), refused unless that file is still the one in use, checked under
         the same lock as the write: a file change or language reload cannot land between check and write.
         stop: optional callable checked right before the download; True refuses the write (SafetyError)."""
-        try:
-            return self._write(pid, raw, target, confirm=confirm, driver=driver, stop=stop)
-        except _Stopped:
-            raise SafetyError(f"node {self.node}: stopped before {pid} was sent; not written") from None
+        return self._write(pid, raw, target, confirm=confirm, driver=driver, stop=stop)
 
     def _write(
         self,
@@ -572,7 +569,7 @@ class Motor:
         if entry.check_drive_range:
             self._check_drive_range(pid, raw)
         if stop is not None and stop():
-            raise _Stopped
+            raise _Stopped(f"node {self.node}: stopped before {pid} was sent; not written")
         if recheck_rule is not None:
             self._check_rule(recheck_rule)
         # RAM or EEP: an EEP write also changed RAM 01-11 at once while the drive kept its power-on mode
@@ -780,8 +777,9 @@ class Motor:
         data = self._require_data_file()
         return _monitor.read_diagnosis(self._sdo, data.diagnosis, data.optables)
 
-    def read_dynamic(self, page: int) -> dict[str, "_monitor.Reading"]:
-        """Select a dynamic page with RAM 09-17, then read 3000h. Does not clear prepare()."""
+    def read_dynamic(self, page: int, stop=None) -> dict[str, "_monitor.Reading"]:
+        """Select a dynamic page with RAM 09-17, then read 3000h. Does not clear prepare().
+        stop: optional callable checked right before the page write; True refuses it (SafetyError)."""
         driver = self._require_data_file()
         if page not in driver.dynamic:
             raise ConfigError(f"page {page} not in {sorted(driver.dynamic)}")
@@ -789,7 +787,9 @@ class Motor:
         with self._dynamic_lock:  # another thread must not switch pages between select and read
             if self.read_raw("09-17", "ram") != page:
                 # past write_refusal: K04MDS2 and F02MDA2 files mark 09-17 reserved yet list dynamic pages
-                self._write("09-17", page, "ram", confirm=False, invalidate=False, page_select=True)
+                self._write(
+                    "09-17", page, "ram", confirm=False, invalidate=False, page_select=True, stop=stop
+                )
             return _monitor.read_items(self._sdo, driver.dynamic[page])
 
     # EMCY, heartbeat, error history (CANopen v8 §6, §7, §14.1)

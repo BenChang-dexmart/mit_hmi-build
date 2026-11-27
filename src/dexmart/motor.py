@@ -58,6 +58,10 @@ _CIA402_COMMANDS = frozenset({0x6040, 0x6060, 0x60FF, 0x6071, 0x607A, 0x60B0, 0x
 _UNSET = object()
 
 
+class _Stopped(Exception):
+    """write_many's stop() fired after a row's checks, before its download: nothing was sent."""
+
+
 def write_refusal(entry: Entry, access_level: int) -> str | None:
     """Why a parameter row is not written at this access level, or None. A row the file marks reserved and
     gives no name (its meaning is UNKNOWN) and an engineer-level row (.mdi2 Lv 1) both need access level 3,
@@ -456,6 +460,7 @@ class Motor:
         invalidate: bool = True,
         driver: DriverFile | None = None,
         page_select: bool = False,
+        stop=None,
     ) -> int:
         if target not in WRITE_TARGETS:
             raise ConfigError(f"writes go to 'ram' or 'eep', not {target!r}")
@@ -480,7 +485,7 @@ class Motor:
                 # and Kp pulls the shaft back to the 607Ah recorded at enable. Under _op_lock, as the check in
                 # enable_operation(): a write waiting for the lock cannot land between that check and enable.
                 raise SafetyError(f"{pid} (Basic Joint Control gain) is not written while CiA 402 is enabled")
-            return self._write_locked(pid, entry.writable_mask, index, sub, raw, target, invalidate)
+            return self._write_locked(pid, entry.writable_mask, index, sub, raw, target, invalidate, stop)
 
     def _check_writable(self) -> None:
         """Gates shared by every gated SDO download: session not closing, no earlier unknown result, and a
@@ -534,12 +539,14 @@ class Motor:
             raise ConfigError(f"node {self.node} {pid}: the drive's own range is {lo}..{hi}; {raw} not sent")
 
     def _write_locked(
-        self, pid: str, mask: int, index: int, sub: int, raw: int, target: str, invalidate: bool
+        self, pid: str, mask: int, index: int, sub: int, raw: int, target: str, invalidate: bool, stop=None
     ) -> int:
         self._check_writable()
         self._check_mask(pid, mask, index, sub, raw)
         if self._catalog[pid].check_drive_range:
             self._check_drive_range(pid, raw)
+        if stop is not None and stop():  # the reads above are round trips: a stop may have landed in them
+            raise _Stopped
         # RAM or EEP: an EEP write also changed RAM 01-11 at once while the drive kept its power-on mode
         # (bench 2026-11-19, OMS2MD1 V100b and V101b)
         mode_write = pid == "01-11"
@@ -1246,11 +1253,11 @@ class Motor:
                 if skip_unchanged and self.read_raw(pid, target) == raw:
                     results.append(WriteResult(pid, "unchanged", raw))
                     continue
-                if stop is not None and stop():  # the read took a round trip: a stop may have landed in it
-                    results.extend(WriteResult(p, "not_run", r) for p, r in plan[n:])
-                    break
-                self._write(pid, raw, target, confirm=confirm)
+                self._write(pid, raw, target, confirm=confirm, stop=stop)
                 results.append(WriteResult(pid, "written", raw))
+            except _Stopped:
+                results.extend(WriteResult(p, "not_run", r) for p, r in plan[n:])
+                break
             except DexmartError as exc:
                 results.append(WriteResult(pid, "failed", raw, str(exc)))
                 results.extend(WriteResult(p, "not_run", r) for p, r in plan[n + 1 :])

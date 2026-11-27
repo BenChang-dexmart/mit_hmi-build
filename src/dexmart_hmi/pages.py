@@ -894,6 +894,9 @@ class FileWindow(tk.Toplevel):
                 self.tree.item(pid, tags=("diff",))
 
     def _write_one(self, _event):
+        if self.app.mit_active():  # the confirm is a box: it would hide the stop button
+            self.app.warn(T("寫入驅動器"), T("MIT 控制執行中，請先停止再寫入參數。"))
+            return
         sel = self.tree.selection()
         m = self._bound_motor()
         if not sel or m is None or not _PID.fullmatch(sel[0]) or "eep" not in self.columns:
@@ -921,6 +924,9 @@ class FileWindow(tk.Toplevel):
         )
 
     def compare(self):
+        if self.app.mit_active():  # the result is a box: it would hide the stop button
+            self.app.warn(T("跟驅動器參數比較"), T("MIT 控制執行中，請先停止再比較參數。"))
+            return
         m = self._bound_motor()
         if m is None:
             return

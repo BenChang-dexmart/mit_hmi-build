@@ -455,6 +455,7 @@ TABLE: dict[str, str] = {
     "驅動器型號已變更，未寫入。": "The driver model changed; nothing was written.",
     "存取等級已變更，請重新比較。": "The access level changed. Compare again.",
     "MIT 控制執行中，請先停止再寫入參數。": "MIT control is running; stop it before writing parameters.",
+    "MIT 控制執行中，請先停止再比較參數。": "MIT control is running; stop it before comparing parameters.",
     "參數檔標為保留的參數 {k} 個不會寫入。": "{k} parameters the parameter file marks reserved are not written.",
     "存取等級已變更，未寫入。": "The access level changed. Nothing was written.",
     "參數寫入進行中，存取等級維持 {n}，寫入結束後再變更。": "A parameter write is running, so the access level stays {n}. Change it after the write ends.",

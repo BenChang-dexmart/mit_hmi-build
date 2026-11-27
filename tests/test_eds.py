@@ -191,6 +191,13 @@ def test_the_nearest_file_is_one_of_the_same_model_only():
     assert eds.eds_file_for("OMS2MD1 V101") is None and eds.eds_file_for("XOMS2MD1V101") is None
 
 
+def test_an_older_file_wins_over_a_closer_newer_one(tmp_path):
+    folder = tmp_path / "eds"
+    _write(folder, "OMS2MD1_V0103_20270101_R10.eds")
+    assert eds.eds_file_for("OMS2MD1V102", folder).version == 100  # V0100 is 2 below, V0103 only 1 above
+    assert eds.eds_file_for("OMS2MD1V104", folder).version == 103
+
+
 def test_the_nearest_version_keeps_the_external_and_variant_order(tmp_path):
     folder = tmp_path / "eds"
     _write(folder, "OMS2MD1_V0100_20270101_R10_MultiCMD.eds")  # sorts after the bundled CIA402CAN by name

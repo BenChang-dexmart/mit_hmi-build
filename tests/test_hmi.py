@@ -6904,3 +6904,44 @@ def test_file_write_shows_no_box_while_mit_streams(multi, monkeypatch):
     _until(multi, lambda: window.status.cget("text") == "未寫入", 30.0)
     assert not boxes and drive.eep[(1, 4)] == old
     window.destroy()
+
+
+def test_file_compare_shows_no_box_when_mit_starts_during_the_read(multi, monkeypatch):
+    """Compare was pressed with MIT idle; MIT enabled while the read ran: the result goes to the status bar."""
+    from dexmart.snapshot import Snapshot
+    from dexmart_hmi.pages import FileWindow
+
+    boxes = []
+    for kind in ("askyesno", "showwarning", "showinfo", "showerror"):
+        monkeypatch.setattr(f"tkinter.messagebox.{kind}", lambda title, text, **k: boxes.append(text) or True)
+    old = multi.controller.transport.drives[6].eep[(1, 4)]
+    window = FileWindow(multi, "other.json", {"eep": Snapshot("eep", {"01-04": old + 1})})
+    streaming = [False]
+    monkeypatch.setattr(multi, "mit_active", lambda: streaming[0])
+    window.compare()
+    streaming[0] = True
+    _until(multi, lambda: window.status.cget("text") == "完成", 30.0)
+    assert not boxes and "處不一樣" in multi.status_label.cget("text")
+    window.destroy()
+
+
+def test_file_row_write_is_not_sent_after_an_emergency_stop_during_its_confirm(multi, monkeypatch):
+    """Esc while the row's confirm box is open stops everything; answering yes afterwards must not write."""
+    from dexmart.snapshot import Snapshot
+    from dexmart_hmi.pages import FileWindow
+
+    drive = multi.controller.transport.drives[6]
+    old = drive.eep[(3, 5)]
+    window = FileWindow(multi, "other.json", {"eep": Snapshot("eep", {"03-05": old + 1})})
+    _pump(multi, 0.3)
+
+    def confirm_after_estop(*_a, **_k):
+        multi.stop_gen += 1
+        return True
+
+    monkeypatch.setattr("tkinter.messagebox.askyesno", confirm_after_estop)
+    window.tree.selection_set("03-05")
+    window._write_one(None)
+    _pump(multi, 1.0)
+    assert drive.eep[(3, 5)] == old
+    window.destroy()

@@ -41,13 +41,13 @@ git rev-parse --verify --quiet "$base^{commit}" >/dev/null || {
 
 # requirements*.txt go into the Windows exe (build_windows_exe_wine.sh); the glob is a pathspec for git.
 paths=(src scripts packaging 'requirements*.txt')
-declare -A in_range=() covered=() slop_done=() cleared=()
+declare -A in_range=() covered=() slop_done=() cleared=() passed=()
 slop_rule=$(date -d '2026-11-27T15:00:00+08:00' +%s)
 range=$(g rev-list "$base..HEAD")
 for c in $range; do in_range[$c]=1; done
 # --full-history: without it a side branch whose merge leaves these paths as they were is skipped.
 listed=$(g rev-list --no-merges --full-history "$base..HEAD" -- "${paths[@]}")
-read -r -d '' -a code <<<"$listed" || true
+code=($listed)
 # A two-parent merge is code when it differs from the merge git would make on its own (remerge-diff):
 # a conflict resolved by hand or by taking one side, a side's change dropped, a file added in the merge.
 # --cc hides a file the merge took whole from one parent. remerge-diff handles only two-parent merges
@@ -89,6 +89,9 @@ if [ -f "$ledger" ]; then
         [ -n "${in_range[$sha]:-}" ] || continue
         case $kind/$result in
         reviewer/PASS | reviewer/PASS+NOTES)
+            # The same PASS written again (a retry, a race, a hand edit) is not a new review.
+            [ -z "${passed[$sha$'\t'$first]:-}" ] || continue
+            passed[$sha$'\t'$first]=1
             line=$(line_of "$sha")
             for a in $line; do covered[$a]=1; done
             # The rest of the line lies before this PASS: it answers their FAILs recorded before it

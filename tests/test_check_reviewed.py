@@ -391,6 +391,18 @@ def test_a_pass_recorded_again_after_a_fail_does_not_clear_it(repo):
     assert repo.check().returncode == 1, "a retried record of the old PASS is not a new review"
 
 
+def test_a_pass_recorded_again_in_a_long_ledger_does_not_clear_a_fail(repo):
+    code = repo.commit("src/a.py", "feat: x")
+    later = repo.commit("docs/NOTES.md", "docs: x")
+    repo.verdict(later, "reviewer", "PASS")
+    filler = f"{'0' * 40}\tcodex\tPASS\t2026-11-01\tCodex verdict (x, head 0000000): PASS\n"
+    with (repo.path / ".audit" / "verdicts.tsv").open("a", encoding="utf-8") as f:
+        f.write(filler * 3000)
+    repo.verdict(code, "codex", "FAIL")
+    repo.verdict(later, "reviewer", "PASS")
+    assert repo.check().returncode == 1
+
+
 def test_untracked_code_blocks_when_status_hides_untracked_files(repo):
     repo.verdict(repo.commit("src/a.py", "feat: x"), "reviewer", "PASS")
     repo.git("config", "status.showUntrackedFiles", "no")

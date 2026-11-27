@@ -1053,6 +1053,7 @@ class FileWindow(tk.Toplevel):
                 del values[pid]
             not_sent = []
             if skipped:
+                log.info("file write: rows not sent", node=m.node, rows={p: str(refused[p]) for p in skipped})
                 not_sent.append(
                     T("驅動器或參數檔不接受的參數 {k} 個不會寫入：", k=len(skipped))
                     + "".join(f"\n{pid}：{brief(refused[pid])}" for pid in skipped[:8])

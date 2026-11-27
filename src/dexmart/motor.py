@@ -1246,6 +1246,9 @@ class Motor:
                 if skip_unchanged and self.read_raw(pid, target) == raw:
                     results.append(WriteResult(pid, "unchanged", raw))
                     continue
+                if stop is not None and stop():  # the read took a round trip: a stop may have landed in it
+                    results.extend(WriteResult(p, "not_run", r) for p, r in plan[n:])
+                    break
                 self._write(pid, raw, target, confirm=confirm)
                 results.append(WriteResult(pid, "written", raw))
             except DexmartError as exc:

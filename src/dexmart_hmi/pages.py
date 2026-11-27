@@ -340,9 +340,8 @@ class CalcDialog(tk.Toplevel):
                 raise SafetyError(changed)
             log.info("parameter write", node=m.node, pid=pid, target=target, value=raw)
             self.app.calc_target = target
-            m.write_raw(
-                pid, raw, target, confirm=target == "eep", driver=file
-            )  # checked again under the lock
+            # the driver file is checked again under the lock
+            m.write_raw(pid, raw, target, confirm=target == "eep", driver=file)
             try:
                 return m.read_raw(pid, target)
             except Exception as exc:  # the write itself went through: say so, not "write failed"
@@ -685,9 +684,8 @@ class ParamsPage(Page):
     def edit(self, pid: str, target: str | None = None, current: int | None = None, then=None):
         """Open the keypad. The OD tab passes the table its row is in (`target`), the value it read there
         just before this call (`current`) and `then(pid, target, back)` to hear the write as this page does."""
-        if not self.may_edit(
-            pid, self.motor.catalog[pid]
-        ):  # the diagnosis page's parameter rows come here too
+        # the diagnosis page's parameter rows come here too
+        if not self.may_edit(pid, self.motor.catalog[pid]):
             return
         if current is not None:
             self._written(pid, target, current)

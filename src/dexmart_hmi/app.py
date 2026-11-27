@@ -1827,9 +1827,8 @@ class App(tk.Tk):
                     log.info("connect", error=f"{type(result).__name__}: {result}")
                     messagebox.showerror(T("連線"), describe(result))
                 return
-            log.session_start = (
-                int(time.time() * 1000) / 1000.0
-            )  # truncate to ms so connect record is included
+            # truncated to ms like the log's timestamps, so the connect record is included
+            log.session_start = int(time.time() * 1000) / 1000.0
             log.info("connect", backend=s["backend"], channel=s["channel"], online=list(result[1]))
             self.controller, online, current, self.model_source = result
             self.online = set(online)

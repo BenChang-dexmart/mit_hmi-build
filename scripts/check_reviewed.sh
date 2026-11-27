@@ -2,11 +2,13 @@
 # Refuse a build whose code commits have no review verdict in the local ledger .audit/verdicts.tsv (main
 # checkout; scripts/record_verdict.sh writes it). Checks the repository the caller is in, at HEAD:
 #   bash scripts/check_reviewed.sh [--allow-unreviewed]
-# Every non-merge commit in origin/master..HEAD that changes src/, scripts/ or packaging/ needs a reviewer
-# PASS or PASS+NOTES on itself or on a later commit of the same branch (its first-parent line) that is still
-# in the range. A FAIL from any reviewer on HEAD, on the newest code commit of a branch, or on a later commit
-# of that branch, blocks too, and so do uncommitted changes to those paths. Exit 1 lists each one;
-# --allow-unreviewed prints the list and goes on.
+# Every code commit in origin/master..HEAD needs a reviewer PASS or PASS+NOTES on itself or on a later
+# commit of the same branch (its first-parent line) that is still in the range. A code commit is a
+# non-merge commit that changes src/, scripts/, packaging/ or requirements*.txt, or a merge whose combined
+# diff (git diff-tree --cc) under those paths is not empty. A FAIL from any reviewer on HEAD, on the newest
+# code commit of a branch, or on a later commit of that branch, blocks too, unless the `reviewer` passed a
+# later commit of the failed commit's own first-parent line. Uncommitted changes to those paths block.
+# Exit 1 lists each one; --allow-unreviewed prints the list and goes on.
 set -euo pipefail
 allow=0
 for arg; do
@@ -26,10 +28,17 @@ git rev-parse --verify --quiet "$base^{commit}" >/dev/null || {
     exit 2
 }
 
-declare -A in_range=() covered=() is_head=()
+# requirements*.txt go into the Windows exe (build_windows_exe_wine.sh); the glob is a pathspec for git.
+paths=(src scripts packaging 'requirements*.txt')
+declare -A in_range=() covered=() cleared=() is_head=()
 for c in $(git rev-list "$base..HEAD"); do in_range[$c]=1; done
 # --full-history: without it a side branch whose merge leaves these paths as they were is skipped.
-mapfile -t code < <(git rev-list --no-merges --full-history "$base..HEAD" -- src scripts packaging)
+mapfile -t code < <(git rev-list --no-merges --full-history "$base..HEAD" -- "${paths[@]}")
+# A merge is code when its combined diff is not empty: a conflict resolved to new content or a file
+# added in the merge itself. A merge that only takes each side's lines has an empty combined diff.
+for m in $(git rev-list --merges "$base..HEAD"); do
+    [ -z "$(git diff-tree --cc --no-commit-id "$m" -- "${paths[@]}")" ] || code+=("$m")
+done
 for c in "${code[@]}"; do is_head[$c]=1; done
 line_of() { git rev-list --first-parent "$base..$1"; }
 for c in "${code[@]}"; do
@@ -38,7 +47,7 @@ done
 # HEAD itself is the build, even when it is a merge (the candidate's merges resolve conflicts too).
 is_head[$(git rev-parse HEAD)]=1
 
-fails=()
+failed=() fails=()
 if [ -f "$ledger" ]; then
     n=0
     while IFS=$'\t' read -r sha kind result _date first || [ -n "$sha" ]; do
@@ -50,24 +59,33 @@ if [ -f "$ledger" ]; then
         [ -n "${in_range[$sha]:-}" ] || continue
         case $kind/$result in
         reviewer/PASS | reviewer/PASS+NOTES)
-            for a in $(line_of "$sha"); do covered[$a]=1; done
-            ;;
-        */FAIL)
+            first_pass=1
             for a in $(line_of "$sha"); do
-                if [ -n "${is_head[$a]:-}" ]; then
-                    fails+=("$first")
-                    break
-                fi
+                covered[$a]=1
+                # The rest of the line lies before this PASS, so their FAILs are answered.
+                [ -n "$first_pass" ] || cleared[$a]=1
+                first_pass=
             done
             ;;
+        */FAIL) failed+=("$sha"$'\t'"$first") ;;
         esac
     done <"$ledger"
 fi
+for entry in ${failed[@]+"${failed[@]}"}; do
+    sha=${entry%%$'\t'*}
+    [ -z "${cleared[$sha]:-}" ] || continue
+    for a in $(line_of "$sha"); do
+        if [ -n "${is_head[$a]:-}" ]; then
+            fails+=("${entry#*$'\t'}")
+            break
+        fi
+    done
+done
 
 uncovered=()
 for c in "${code[@]}"; do [ -n "${covered[$c]:-}" ] || uncovered+=("$c"); done
 # A build takes the working tree, so changes not yet committed are unreviewed too.
-dirty=$(git status --porcelain -- src scripts packaging)
+dirty=$(git status --porcelain -- "${paths[@]}")
 if [ ${#uncovered[@]} -eq 0 ] && [ ${#fails[@]} -eq 0 ] && [ -z "$dirty" ]; then
     echo "check_reviewed: all ${#code[@]} code commits in $base..HEAD are reviewed"
     exit 0
@@ -82,7 +100,7 @@ fi
         printf '  %s\n' "${fails[@]}"
     fi
     if [ -n "$dirty" ]; then
-        echo "check_reviewed: uncommitted changes under src/, scripts/ or packaging/:"
+        echo "check_reviewed: uncommitted changes under src/, scripts/, packaging/ or requirements*.txt:"
         printf '%s\n' "$dirty" | sed 's/^/  /'
     fi
     echo "ledger: $ledger (add verdicts with scripts/record_verdict.sh)"

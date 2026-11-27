@@ -48,6 +48,7 @@ tr { break-inside: avoid; }
 code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; background: #f2f2f2; padding: 0 3px; }
 .sev { white-space: nowrap; font-weight: bold; }
 .small { font-size: 9pt; color: #444; }
+.unv { display: inline-block; white-space: nowrap; font-size: 8.5pt; font-weight: bold; color: #b71c1c; border: 1px solid #b71c1c; border-radius: 3px; padding: 0 4px; margin: 0 3px; line-height: 1.3; }
 </style>
 </head>
 <body>
@@ -82,6 +83,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
   <ol><li><a href="#s7-1">7.1 驅動器資料<span class="dots"></span><span class="pn">31</span></a></li><li><a href="#s7-2">7.2 進階設定<span class="dots"></span><span class="pn">31</span></a></li><li><a href="#s7-3">7.3 語言<span class="dots"></span><span class="pn">33</span></a></li><li><a href="#s7-4">7.4 日誌與回報問題<span class="dots"></span><span class="pn">33</span></a></li><li><a href="#s7-5">7.5 OD（物件字典）<span class="dots"></span><span class="pn">33</span></a></li></ol></li>
 <li><a href="#s8">8. 已知限制與尚未測試的項目<span class="dots"></span><span class="pn">36</span></a></li>
 </ol>
+<div class="info"><b><span class="unv">尚未經實機驗證</span></b>：標有這個記號的功能或項目，還沒有在真實驅動器上驗證過。這些功能在模擬（mock）下運作正常，照現狀提供，使用前請空載、把速度與力矩上限設低。沒有記號不代表所有型號與情境都測過，測試範圍見第 8 章。</div>
 </nav>
 
 <!-- ================================================================ 1 -->
@@ -167,8 +169,8 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <h2 id="s2-1">2.1 安裝</h2>
 <table>
 <tr><th style="width:18%">平台</th><th>安裝方式</th></tr>
-<tr><td>Windows</td><td>執行 <code>DexmartHMI-&lt;版本&gt;-Windows-Setup.exe</code>。安裝程式會一起安裝 gs_usb 轉接器（InnoMaker／candleLight）的 WinUSB 驅動，不需要 Zadig。安裝檔沒有程式碼簽章，Windows 會出現 SmartScreen 警告：按「其他資訊」→「仍要執行」。</td></tr>
-<tr><td>Linux（Ubuntu 22.04／24.04）</td><td>安裝 <code>dexmart-hmi_&lt;版本&gt;_amd64.deb</code>，從應用程式選單開啟。安裝時會加入 udev 規則，gs_usb 轉接器插上後自動啟用 can0。</td></tr>
+<tr><td>Windows</td><td>執行 <code>DexmartHMI-&lt;版本&gt;-Windows-Setup.exe</code>。安裝程式會一起安裝 gs_usb 轉接器（InnoMaker／candleLight）的 WinUSB 驅動，不需要 Zadig。安裝檔沒有程式碼簽章，Windows 會出現 SmartScreen 警告：按「其他資訊」→「仍要執行」。<span class="unv" data-mark="M01" data-step="47(e)；8.3 Windows">尚未經實機驗證</span></td></tr>
+<tr><td>Linux（Ubuntu 22.04／24.04）</td><td>安裝 <code>dexmart-hmi_&lt;版本&gt;_amd64.deb</code>，從應用程式選單開啟。安裝時會加入 udev 規則，gs_usb 轉接器插上後自動啟用 can0。<span class="unv" data-mark="M02" data-step="47(e)；8.3 Linux .deb">尚未經實機驗證</span></td></tr>
 <tr><td>免安裝版</td><td>解壓 <code>DexmartHMI-&lt;版本&gt;.zip</code>，雙擊 Windows exe 或 Linux 執行檔。zip 內的 <code>README.txt</code> 有轉接器設定說明。</td></tr>
 </table>
 <p>支援的轉接器：</p>
@@ -176,7 +178,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <li><b>gs_usb</b>（InnoMaker USB2CAN、candleLight）：Windows 經 WinUSB，Linux 經 SocketCAN（can0）。</li>
 <li><b>USB 轉 RS-485</b>（接驅動器的 UART 埠，Modbus RTU，同 A_HMI）：Windows 為 COM 埠，Linux 為 <code>/dev/ttyUSB0</code> 等；Linux 的使用者要在 <code>dialout</code> 群組（<code>sudo usermod -aG dialout $USER</code>，重新登入後生效）。UART 能用的功能見 2.5。</li>
 </ul>
-<p>CAN 速率固定 1 Mbps。執行檔旁的 <code>driverlist/</code> 資料夾裡，每個驅動器系列一個子資料夾（檔名 <code>_V</code> 前面的部分，例如 <code>OMS2MD1/</code>）。新的韌體需要參數檔時，把 A_HMI 的 <code>.mdi2</code>／<code>.ddi2</code> 放進該系列的子資料夾，或直接放在 <code>driverlist/</code>，重新連線即可。只讀到子資料夾這一層，再往下的資料夾不讀。同一個韌體版本、同一種語言的檔案只能有一份：兩份（例如新版解壓縮到舊資料夾上，舊版的檔案在 <code>driverlist/</code>、新版的在子資料夾）時，程式不使用任何參數檔（內建的也不用），原因列在 檢視 → 驅動器資料。換版時整個 <code>driverlist/</code> 換掉，自己放進來的檔案再放回去。</p>
+<p>CAN 速率固定 1 Mbps。執行檔旁的 <code>driverlist/</code> 資料夾裡，每個驅動器系列一個子資料夾（檔名 <code>_V</code> 前面的部分，例如 <code>OMS2MD1/</code>）。新的韌體需要參數檔時，把 A_HMI 的 <code>.mdi2</code>／<code>.ddi2</code> 放進該系列的子資料夾，或直接放在 <code>driverlist/</code>，重新連線即可。只讀到子資料夾這一層，再往下的資料夾不讀。同一個韌體版本、同一種語言的檔案只能有一份：兩份（例如新版解壓縮到舊資料夾上，舊版的檔案在 <code>driverlist/</code>、新版的在子資料夾）時，程式不使用任何參數檔（內建的也不用），原因列在 檢視 → 驅動器資料。換版時整個 <code>driverlist/</code> 換掉，自己放進來的檔案再放回去。<span class="unv" data-mark="M03" data-step="47(b)(c)(d)(e)">尚未經實機驗證</span></p>
 
 <h2 id="s2-2">2.2 連線步驟</h2>
 <p>程式開啟時不會自動連線。第一次使用或要改設定時，依下列步驟；之後開啟程式按工具列的 ✔ 就用上次的設定連線：</p>
@@ -187,7 +189,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <li>通道：下拉選單會列出插著的通道。Linux 介面未啟用時，會顯示要執行的 <code>ip link</code> 指令。</li>
 <li>傳輸速率：驅動器固定 1 Mbps。Linux 的速率由 <code>ip link</code> 設定（安裝時的 udev 規則已設為 1 Mbps），這個欄位只對 Windows 的 gs_usb 有作用。</li>
 <li>Node IDs：可填 <code>6</code> 或 <code>1-4,6</code>。MIT 只能用 Node 1～15。</li>
-<li>不知道馬達的通訊設定時，按「自動搜尋」：程式依序試每個介面（CAN、UART）的每個通道。CAN 在 Windows 試 1M、500K、250K、125K、100K 的位元率（Node 1～127）；Linux 的 SocketCAN 位元率由系統設定、本程式無法更改，只用介面目前的位元率試一次。UART 分四個階段，前一階段沒找到才進下一階段：先用站號 255、17、1 試 RTU 與 ASCII 的各種鮑率（8N1）；再試站號 1～32；最後把這些站號配上其他同位檢查、停止位元與資料位元再試一遍。四個階段約需 4 分鐘；都沒有回應時會問是否繼續搜尋站號 33～254（約二十多分鐘）。找到後會列出結果，確認後按 OK 或 Enter 才連線，按「取消」不連線；有裝置回應但無法確定是驅動器時也會列出，請確認接線後再選；都沒有時列出每個通道試過什麼。搜尋時按「停止」可在下一次嘗試前中止，已找到的結果仍會列出，選好後按 OK 會填入表單，再按連線設定的 OK 連線；搜尋期間連線設定視窗不能關閉。每個 CAN 速率不到 1 秒，UART 每個站號約 0.1 秒。全部都沒有回應時，先檢查馬達電源、接線（RS-485 的 A／B、CAN_H／CAN_L）與終端電阻，這些不是搜尋能解決的。</li>
+<li>不知道馬達的通訊設定時，按「自動搜尋」：程式依序試每個介面（CAN、UART）的每個通道。CAN 在 Windows 試 1M、500K、250K、125K、100K 的位元率（Node 1～127）；Linux 的 SocketCAN 位元率由系統設定、本程式無法更改，只用介面目前的位元率試一次。UART 分四個階段，前一階段沒找到才進下一階段：先用站號 255、17、1 試 RTU 與 ASCII 的各種鮑率（8N1）；再試站號 1～32；最後把這些站號配上其他同位檢查、停止位元與資料位元再試一遍。四個階段約需 4 分鐘；都沒有回應時會問是否繼續搜尋站號 33～254（約二十多分鐘）。找到後會列出結果，確認後按 OK 或 Enter 才連線，按「取消」不連線；有裝置回應但無法確定是驅動器時也會列出，請確認接線後再選；都沒有時列出每個通道試過什麼。搜尋時按「停止」可在下一次嘗試前中止，已找到的結果仍會列出，選好後按 OK 會填入表單，再按連線設定的 OK 連線；搜尋期間連線設定視窗不能關閉。每個 CAN 速率不到 1 秒，UART 每個站號約 0.1 秒。全部都沒有回應時，先檢查馬達電源、接線（RS-485 的 A／B、CAN_H／CAN_L）與終端電阻，這些不是搜尋能解決的。<span class="unv" data-mark="M04" data-step="43(a)(b)(c)(g)(h)(j)(k)(m)(n)">尚未經實機驗證</span></li>
 </ul>
 <p><span class="step">Step 3</span>　按 OK，再點擊 ✔（連線）。</p>
 <figure><img src="img/connect.png" style="width:48%"><figcaption>圖 2-1　連線設定</figcaption></figure>
@@ -201,7 +203,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <tr><td>只有 .mdi2</td><td>讀寫參數</td></tr>
 <tr><td>同一型號的 .mdi2 與 .ddi2 都有（或韌體已驗證）</td><td>讀寫參數，以及控制（MIT、CiA 402、Multi-Drive、Net IO）</td></tr>
 </table>
-<p>馬達型號（PJI106、PJI78…）由驅動器的 device name 判斷，並決定力矩上限。device name 對不到型號時只能讀寫參數，不能控制，右下角標示「馬達型號未辨識：不可控制」。要控制這種驅動器，啟動程式時在命令列加上 <code>--model 型號</code>（例如 <code>--model PJI57</code>）：此時力矩上限改用指定的型號，右下角標示「型號由 --model 指定」，控制的確認框第一段會寫出型號與峰值力矩。<b>型號選錯，力矩上限就會錯</b>，請確認後再按「是」。device name 列在另一個型號時（例如 PJI106 的馬達被指定成 PJI78），程式拒絕控制。</p>
+<p>馬達型號（PJI106、PJI78…）由驅動器的 device name 判斷，並決定力矩上限。device name 對不到型號時只能讀寫參數，不能控制，右下角標示「馬達型號未辨識：不可控制」。要控制這種驅動器，啟動程式時在命令列加上 <code>--model 型號</code>（例如 <code>--model PJI57</code>）：此時力矩上限改用指定的型號，右下角標示「型號由 --model 指定」，控制的確認框第一段會寫出型號與峰值力矩。<b>型號選錯，力矩上限就會錯</b>，請確認後再按「是」。device name 列在另一個型號時（例如 PJI106 的馬達被指定成 PJI78），程式拒絕控制。<span class="unv" data-mark="M05" data-step="21；8.1 PJI57；8.2">尚未經實機驗證</span></p>
 
 <!-- ================================================================ 3 -->
 <h2 id="s2-4">2.4 連不上時</h2>
@@ -211,17 +213,17 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <li><b>轉接器被占用</b>：轉接器同時只能給一個程式用。關掉其他 HMI、A_HMI 或 CAN 工具，或拔插 USB。</li>
 <li><b>轉接器正常，但掃不到 Node</b>：馬達有沒有上電；通道對不對（接了兩支轉接器時用「自動搜尋」）；CAN_H／CAN_L 有沒有接反、有沒有接牢；匯流排兩端各要一個 120 Ω 終端；驅動器的 CAN 速率要和介面一致（不確定時用「自動搜尋」；Linux 需先把介面設成該速率）。</li>
 <li><b>以上都對還是沒回應</b>：先拔插轉接器的 USB，再把馬達斷電重開，然後重新掃描。</li>
-<li><b>Linux 的介面狀態</b>：<code>ip -details link show can0</code> 要是 UP、ERROR-ACTIVE。介面是 BUS-OFF 時不會自己恢復，連線中斷時狀態列會直接顯示要執行的指令：<code>sudo ip link set can0 down &amp;&amp; sudo ip link set can0 up</code>。ERROR-PASSIVE 常見於馬達沒上電或線沒接好（沒有裝置回應），接好後通訊正常就會回到 ERROR-ACTIVE；沒有恢復時也執行同一個指令。每次連線狀態改變，日誌的 <code>link</code> 行會記下當時的介面狀態（<code>can_state</code>）。</li>
+<li><b>Linux 的介面狀態</b>：<code>ip -details link show can0</code> 要是 UP、ERROR-ACTIVE。介面是 BUS-OFF 時不會自己恢復，連線中斷時狀態列會直接顯示要執行的指令：<code>sudo ip link set can0 down &amp;&amp; sudo ip link set can0 up</code>。<span class="unv" data-mark="M06" data-step="已知限制（HMI 不能自己重新啟動 CAN 介面）；8.2">尚未經實機驗證</span>ERROR-PASSIVE 常見於馬達沒上電或線沒接好（沒有裝置回應），接好後通訊正常就會回到 ERROR-ACTIVE；沒有恢復時也執行同一個指令。每次連線狀態改變，日誌的 <code>link</code> 行會記下當時的介面狀態（<code>can_state</code>）。</li>
 <li><b>還是不行</b>：用 幫助 → 匯出診斷包…，把 zip 連同操作步驟交給 Dexmart 的聯絡窗口（見 7.4）。</li>
 </ol>
 
 <h2 id="s2-5">2.5 UART 連線</h2>
 <p>連線設定的「介面」選 <b>UART</b>，欄位改為：</p>
 <ul>
-<li>通道：序列埠（Windows <code>COM3</code>，Linux <code>/dev/ttyUSB0</code>）。</li>
+<li>通道：序列埠（Windows <code>COM3</code>，Linux <code>/dev/ttyUSB0</code>）。<span class="unv" data-mark="M07" data-step="35（只有 Linux）；8.2 UART 連線">尚未經實機驗證</span></li>
 <li>鮑率、資料位元、同位檢查、停止位元：預設 115200、8、N、1（同 A_HMI）。</li>
 <li>通訊協議：Modbus RTU 或 Modbus ASCII，要與驅動器的設定相同（參數 09-18 Bit0：0 = RTU、1 = ASCII，寫 EEP 後要斷電重開才生效）。PJI 驅動器的 ASCII 也是 8 個資料位元、無同位、1 個停止位元（8N1），選 Modbus ASCII 時資料位元、同位、停止位元會自動改成 8、N、1。</li>
-<li>RS-232 / RS-485 與站號（Slave ID）：選 RS-485 時用站號欄的值（預設 255）；選 RS-232 時固定用 17，與 A_HMI 相同，站號欄停用。</li>
+<li>RS-232 / RS-485 與站號（Slave ID）：選 RS-485 時用站號欄的值（預設 255）；選 RS-232 時固定用 17，與 A_HMI 相同，站號欄停用。<span class="unv" data-mark="M08" data-step="35「未做：RS232」">尚未經實機驗證</span></li>
 </ul>
 <p>一個序列埠只連一台驅動器，Node 取自驅動器的 09-19。程式開啟時不掃描，直接用設定的序列埠與站號連線。</p>
 <table>
@@ -242,12 +244,12 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <h2 id="s3-1">3.1 參數讀取</h2>
 <p>連線後自動讀取全部參數，依群組分段（Motor、General…）。欄位為：位址、ID、參數、數值（EEP）、預設值、最大值、最小值、Ram。顯示這一頁時，每 2 秒重讀一次（間隔可在進階設定修改）。用滑鼠滾輪或拖曳捲軸瀏覽；點一列，下方「說明」會顯示該參數的說明。</p>
 <figure><img src="img/params.png" style="width:80%"><figcaption>圖 3-1　參數分頁</figcaption></figure>
-<p>搜尋：表格上方的搜尋欄輸入關鍵字（不分大小寫），符合的參數整列標成橘色，並自動選到第一筆，下方「說明」顯示它的說明。可以搜尋 ID（<code>01-29</code>、<code>1-29</code>、<code>0129</code> 都找得到 01-29）、位址（<code>011C</code>）、參數名稱與說明，名稱與說明依介面語言，例如「減速比」、<code>gear</code>、<code>KT</code>。搜尋欄右側顯示目前是第幾筆／共幾筆，沒有符合時顯示 0。按 Enter 或 ▼ 跳到下一筆（最後一筆再按回到第一筆），按 Shift+Enter 或 ▲ 回上一筆；清除搜尋文字就取消標色。離線檢視與連線時都能搜尋。存取等級 0 時，需要等級 3 的參數只能用 ID 與位址找到。在搜尋欄按 Esc 仍是緊急停止，搜尋文字也會一併清除。</p>
+<p>搜尋：表格上方的搜尋欄輸入關鍵字（不分大小寫），符合的參數整列標成橘色，並自動選到第一筆，下方「說明」顯示它的說明。可以搜尋 ID（<code>01-29</code>、<code>1-29</code>、<code>0129</code> 都找得到 01-29）、位址（<code>011C</code>）、參數名稱與說明，名稱與說明依介面語言，例如「減速比」、<code>gear</code>、<code>KT</code>。搜尋欄右側顯示目前是第幾筆／共幾筆，沒有符合時顯示 0。按 Enter 或 ▼ 跳到下一筆（最後一筆再按回到第一筆），按 Shift+Enter 或 ▲ 回上一筆；清除搜尋文字就取消標色。離線檢視與連線時都能搜尋。存取等級 0 時，需要等級 3 的參數只能用 ID 與位址找到。在搜尋欄按 Esc 仍是緊急停止，搜尋文字也會一併清除。<span class="unv" data-mark="M10" data-step="44">尚未經實機驗證</span></p>
 
 <h2 id="s3-2">3.2 參數寫入</h2>
 <p><span class="step">Step 1</span>　滑鼠雙擊要修改的參數，出現小算盤。</p>
 <p><span class="step">Step 2</span>　選擇寫入對象：「數值」寫 EEP，「Ram」寫 RAM。程式啟動後第一次是「數值」，之後沿用上一次寫入時選的對象，寫入前請看一眼。小算盤會先填入目前的值，第一個按鍵會取代它。</p>
-<p><span class="step">Step 3</span>　輸入數值（點擊數字或用鍵盤）。以 bit 定義的參數可以直接點 Bit 列的 0／1 切換；灰色的 bit 是不能寫的位元。上方顯示允許的範圍與 16 進位值。</p>
+<p><span class="step">Step 3</span>　輸入數值（點擊數字或用鍵盤）。以 bit 定義的參數可以直接點 Bit 列的 0／1 切換；灰色的 bit 是不能寫的位元。上方顯示允許的範圍與 16 進位值。<span class="unv" data-mark="M11" data-step="無對應步驟（8.2「參數小算盤 Bit 列」）">尚未經實機驗證</span></p>
 <p><span class="step">Step 4</span>　點擊 OK。寫 EEP 時會先出現確認框，寫出 Node、舊值與新值；按「是」才寫入。寫入後程式會讀回確認。</p>
 <p><span class="step">Step 5</span>　生效方式為 C 的參數，寫完要按工具列的 C（Configure）。</p>
 <figure><img src="img/calc.png" style="width:40%"><figcaption>圖 3-2　小算盤</figcaption></figure>
@@ -256,7 +258,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 
 <h2 id="s3-3">3.3 驅動器參數存檔</h2>
 <p><span class="step">Step 1</span>　點擊 檔案 → 參數另存為。</p>
-<p><span class="step">Step 2</span>　選擇位置與檔名（A_HMI 相容的 .PELB，或 JSON 快照）。</p>
+<p><span class="step">Step 2</span>　選擇位置與檔名（A_HMI 相容的 .PELB，或 JSON 快照）。<span class="unv" data-mark="M09" data-step="A 部分步驟 7「未做」；已知文件疑點「A_HMI 能否開啟 SDK 產生的 PELB：未試」">尚未經實機驗證</span></p>
 <p><span class="step">Step 3</span>　等待數秒（讀取全部參數），出現「完成」即存檔完成。</p>
 
 <h2 id="s3-4">3.4 開啟儲存的參數檔</h2>
@@ -273,14 +275,14 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <p><span class="step">Step 3</span>　捲動檢視差異，不一樣的列以黃色標記。</p>
 <figure><img src="img/file-compare.png" style="width:75%"><figcaption>圖 3-4　比較結果（黃色為不同）</figcaption></figure>
 <h3>3.4.3 寫入驅動器</h3>
-<p>點擊「寫入驅動器」。程式先讀取驅動器目前的 EEP 並存成備份檔，再出現確認框，寫出：有幾個參數與驅動器不同、備份檔的位置；參數檔的韌體與驅動器不同時、或包含這顆馬達自己的校正值（名稱含 Offset 或校正的參數）時，會另外標出，<b>參數檔如果來自別顆馬達，請按「否」</b>。按「是」才寫入 EEP；寫入中按 ■／Esc 會停止，剩下的列不寫。完成後狀態列顯示寫入、略過（相同）、未執行的列數；驅動器需要重新上電才會生效。參數檔的 09-19（Node ID）與目前 Node 不同時不會寫入（確認框會註明），要改 Node ID 請雙擊 09-19 單筆寫入。按下「寫入驅動器」之後、確認之前降了存取等級時不會寫入（視窗顯示「存取等級已變更，未寫入。」），請再按一次；寫入中不能改存取等級。存取等級 0 時，工程級參數與參數檔標為保留的參數不寫入；存取等級 3 時工程級參數會寫入，保留參數仍不寫入（確認框寫出各幾個）。存取等級 3 時要寫入保留參數，請在參數檔視窗雙擊該列單筆寫入（風險見 7.2）。確認之後才生效的「驅動器型號」變更（見 7.2）使要寫入的某一列在存取等級 0 時變成工程級或保留時，其餘的列不寫，結果會說明原因。備份檔在設定資料夾的 <code>backups/</code>，可以用「開啟檔案」開回來再寫入。</p>
+<p>點擊「寫入驅動器」。程式先讀取驅動器目前的 EEP 並存成備份檔，再出現確認框，寫出：有幾個參數與驅動器不同、備份檔的位置；參數檔的韌體與驅動器不同時、或包含這顆馬達自己的校正值（名稱含 Offset 或校正的參數）時，會另外標出，<b>參數檔如果來自別顆馬達，請按「否」</b>。按「是」才寫入 EEP；寫入中按 ■／Esc 會停止，剩下的列不寫。完成後狀態列顯示寫入、略過（相同）、未執行的列數；驅動器需要重新上電才會生效。參數檔的 09-19（Node ID）與目前 Node 不同時不會寫入（確認框會註明），要改 Node ID 請雙擊 09-19 單筆寫入。按下「寫入驅動器」之後、確認之前降了存取等級時不會寫入（視窗顯示「存取等級已變更，未寫入。」），請再按一次；寫入中不能改存取等級。存取等級 0 時，工程級參數與參數檔標為保留的參數不寫入；存取等級 3 時工程級參數會寫入，保留參數仍不寫入（確認框寫出各幾個）。<span class="unv" data-mark="M12" data-step="49(m)">尚未經實機驗證</span>存取等級 3 時要寫入保留參數，請在參數檔視窗雙擊該列單筆寫入（風險見 7.2）。確認之後才生效的「驅動器型號」變更（見 7.2）使要寫入的某一列在存取等級 0 時變成工程級或保留時，其餘的列不寫，結果會說明原因。備份檔在設定資料夾的 <code>backups/</code>，可以用「開啟檔案」開回來再寫入。</p>
 
 <h2 id="s3-5">3.5 離線檢視參數檔</h2>
 <p>未連線時，參數分頁上方可選參數檔（內建或外部資料夾），列出全部參數、名稱與說明；數值、預設、最大、最小值與 Ram 都顯示「？」（未連線，沒有驅動器的值）。程式會記住上次選的檔。連線後這個選單隱藏。未連線時開啟的參數檔視窗，「寫入驅動器」與「跟驅動器參數比較」停用。</p>
 <figure><img src="img/offline.png" style="width:72%"><figcaption>圖 3-5　離線檢視</figcaption></figure>
 
 <h2 id="s3-6">3.6 參數複製到多顆馬達</h2>
-<p>把目前軸的 EEP 參數寫到其他在線馬達（工具 → 參數複製到多顆馬達…）。流程是先比較、看過差異表，再寫入。比較只讀取，不寫任何參數。</p>
+<p>把目前軸的 EEP 參數寫到其他在線馬達（工具 → 參數複製到多顆馬達…）。流程是先比較、看過差異表，再寫入。比較只讀取，不寫任何參數。<span class="unv" data-mark="M13" data-step="49(a)～(m)">尚未經實機驗證</span></p>
 <p><span class="step">Step 1</span>　確認上方的來源馬達（Node、型號、device name、韌體）。來源是開啟視窗時的目前軸。</p>
 <p><span class="step">Step 2</span>　在「目標馬達」勾選要寫入的馬達：點該列，或用 ↑↓ 選到後按空白鍵；點表頭的方框是全選或全部取消。型號或韌體與來源不同的馬達以紅字標示，開始複製前的確認框會再列一次。</p>
 <p><span class="step">Step 3</span>　確認「不複製」。每個參數群組（01～09，依來源的參數檔）各有一個下拉清單，按鈕上括號裡的數字是該群組不複製的參數個數。打開清單，打勾的參數不複製。清單在勾選時不會關閉，可以連續勾選；上方的「全選」「清除」一次設定整個群組；按 Enter 或點清單以外的地方關閉。鍵盤操作：Tab 移到按鈕，空白鍵或 ↓ 打開，↑↓ 移動，空白鍵勾選。</p>
@@ -314,7 +316,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <h2 id="s4-2">4.2 監視項目</h2>
 <ul>
 <li><b>Dynamic</b>（Page0～3）：讀取 Dynamic Data。切換頁面會寫 RAM 09-17（選頁），第一次會先詢問。</li>
-<li><b>Monitor</b>：讀取 Monitor Data（Data01～）。分區照參數檔列出：舊驅動板是 User（與 Engineer），新驅動板的檔案另有 Motor1、Motor2、「HIMI, GW」等分區。</li>
+<li><b>Monitor</b>：讀取 Monitor Data（Data01～）。分區照參數檔列出：舊驅動板是 User（與 Engineer），新驅動板的檔案另有 Motor1、Motor2、「HIMI, GW」等分區。<span class="unv" data-mark="M14" data-step="27；8.2「新版參數檔的驅動板」">尚未經實機驗證</span></li>
 <li><b>歷史紀錄</b>（Alarm、COM_Error、Warning）：讀取歷史紀錄。清除請用 工具 → 清除歷史紀錄。</li>
 <li>勾選「暫停更新」可暫停讀取。</li>
 </ul>
@@ -332,7 +334,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <ul>
 <li>青綠色的「參數 xx-xx」列：雙擊直接開小算盤修改該參數。</li>
 <li>量測值列：雙擊時提示「此項為量測值，無法修改」。</li>
-<li>OP Data 的目標速度、Duty 輸出、加減速時間、轉矩限制（參數檔的來源是 Table03，跟 A_HMI 一樣）：來源欄依驅動器目前的控制模式、轉速（Duty）設定方法與 Digital Num. 顯示參數檔指出的參數（跟 A_HMI 顯示的相同），例如「參數 03-05」，用藍色標示，雙擊開小算盤修改。這幾個數字變了，來源欄與雙擊開啟的參數也跟著變，雙擊開的永遠是畫面上目前顯示的那一個。MIT 控制執行中雙擊不開小算盤，狀態列會提示先停止 MIT。</li>
+<li>OP Data 的目標速度、Duty 輸出、加減速時間、轉矩限制（參數檔的來源是 Table03，跟 A_HMI 一樣）：來源欄依驅動器目前的控制模式、轉速（Duty）設定方法與 Digital Num. 顯示參數檔指出的參數（跟 A_HMI 顯示的相同），例如「參數 03-05」，用藍色標示，雙擊開小算盤修改。這幾個數字變了，來源欄與雙擊開啟的參數也跟著變，雙擊開的永遠是畫面上目前顯示的那一個。<span class="unv" data-mark="M15" data-step="46">尚未經實機驗證</span>MIT 控制執行中雙擊不開小算盤，狀態列會提示先停止 MIT。<span class="unv" data-mark="M16" data-step="45；48(h)">尚未經實機驗證</span></li>
 <li>來源欄顯示「Analog X」「XH」「Cia402」「MIT_Mode」等名稱時，目前這個值不是由參數決定；顯示「NA」是 A_HMI 的規則對來源欄查表的結果，只表示參數檔沒有為目前的設定指出來源，不代表數值欄沒有值。這些列雙擊提示量測值。</li>
 <li>來源欄仍是「Table03」：參數檔對目前的模式或設定沒有定義（例如 OMS2MD1 V0100 的表沒有 MIT 模式）；讀取失敗時也回到「Table03」，直到下一次讀到為止。來源欄顯示參數但不是藍色：所指的參數不在這顆驅動器的參數表裡，或參數檔把它標為「保留」（例如 OMS2MD1 V0100 的 03-17～03-20）。這些情況雙擊都提示到參數分頁修改 03-xx／04-xx。其他系列的檔案（來源為 Table01、Table02、Table06 等）在這些情況下顯示檔案原本的來源或參數檔指出的參數（不是藍色），雙擊提示為量測值；這些系列的參數是否同樣由 03／04 組決定，尚未確認。C05IDA1 V0300 與 F02MDB V0203、V0300、V0400 的參數檔寫法與 A_HMI 的讀法對不上，這幾個檔案一律如此。</li>
 </ul>
@@ -433,7 +435,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <tr><td>Statusword（6041h）</td><td>狀態字原始值（16 進位）</td></tr>
 <tr><td>Mode display（6061h）</td><td>驅動器目前的運轉模式（1 = PP、3 = PV、6 = Homing；PT 面板顯示 −1 = Basic Joint Control）</td></tr>
 <tr><td>位置（6064h）</td><td>實際位置（inc）</td></tr>
-<tr><td>估算輸出角度</td><td>相對安全窗口中心的角度。依假設的每圈 inc 數與減速比計算，<b>未驗證</b>，只供參考</td></tr>
+<tr><td>估算輸出角度</td><td>相對安全窗口中心的角度。依假設的每圈 inc 數與減速比計算，<span class="unv" data-mark="M17" data-step="無對應步驟">尚未經實機驗證</span>，只供參考</td></tr>
 <tr><td>目標到達（6041h bit 10）</td><td>是／否</td></tr>
 <tr><td>Homing 狀態</td><td>Homing 模式下顯示 in_progress（進行中）、attained_target_not_reached（找到原點、還在回到定位；沒有先 Disable Voltage 就做第二次 Homing 時，搜尋途中也顯示這個）、attained（完成）、error_moving／error_stopped（錯誤）等；其他模式顯示「—」</td></tr>
 <tr><td>最後 EMCY</td><td>最後收到的 EMCY 錯誤碼，沒有時顯示「無」</td></tr>
@@ -483,7 +485,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <tr><td>27</td><td>HOME</td><td>紅字</td><td>原點開關訊號。01-11 = 5 的 Homing 使用（6.2）</td></tr>
 </table>
 <p class="small">表中是在 PJI106 實機用過的代碼；其他代碼（7～21）未測。S/S、CCW/CW、FREE 的說明是依功能名稱的簡述；SC、CC 推測為不同控制模式下的作用，未確認。</p>
-<div class="note"><b>注意：</b>停止幀（FD）本身停不住 Net IO 啟動的運轉，要把輸入設為 OFF 才停（PJI106 實機）。所以緊急停止（■／Esc）、中斷連線與關閉程式會在送出 FD 之後，把本程式這次連線送過 Net IO 的驅動器全部輸入設為 OFF，視窗隨後重讀。兩種情況不會清除：09-16 設成反向邏輯（會跳出警告）；輸入不是本程式這次連線開啟的（例如程式重開之前開啟的）。這時請按「全部取消」，不行就切斷電源。已測試：PJI106、CAN、Speed 模式的 FWD 與反轉、FREE、全部取消、Esc 與中斷連線；UART 連線只測過寫入再全部取消。還有會讓馬達運轉的輸入開著時，切換目前軸會被拒絕，關閉 Net IO 視窗會先詢問：關閉視窗不會停止馬達。</div>
+<div class="note"><b>注意：</b>停止幀（FD）本身停不住 Net IO 啟動的運轉，要把輸入設為 OFF 才停（PJI106 實機）。所以緊急停止（■／Esc）、中斷連線與關閉程式會在送出 FD 之後，把本程式這次連線送過 Net IO 的驅動器全部輸入設為 OFF，視窗隨後重讀。兩種情況不會清除：09-16 設成反向邏輯（會跳出警告）；輸入不是本程式這次連線開啟的（例如程式重開之前開啟的）。這時請按「全部取消」，不行就切斷電源。已測試：PJI106、CAN、Speed 模式的 FWD 與反轉、FREE、全部取消、Esc 與中斷連線；UART 連線只測過寫入再全部取消。<span class="unv" data-mark="M18" data-step="35；8.3 Net IO">尚未經實機驗證</span>還有會讓馬達運轉的輸入開著時，切換目前軸會被拒絕，關閉 Net IO 視窗會先詢問：關閉視窗不會停止馬達。</div>
 
 <h2 id="s6-4">6.4 多軸總覽</h2>
 <p>檢視 → 多軸總覽，或工具列 ▦。每顆馬達一列（型號、韌體、連線、馬達狀態、報警、電壓、EMCY、心跳），只讀，每 0.5 秒輪流讀一顆。雙擊一列開該顆的單軸監視視窗。開越多視窗，每個視窗更新越慢。</p>
@@ -492,7 +494,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <h2 id="s6-5">6.5 Multi-Drive 與 Multi-Drive Lite</h2>
 <p>工具 → Multi-Drive 或 Multi-Drive Lite（對應 A_HMI 的同名視窗）。一次對最多 8 顆驅動器各送一個指令；CAN 上每顆驅動器收到自己的 RPDO。需要 01-11 = 0、1 或 2，而且驅動器的 RPDO 是 Multi-Drive 的對應。</p>
 <div class="info">驅動器的 PDO 對應在<b>上電時</b>依 EEP 01-11 決定。EEP 01-11 是 0、1 或 2 的驅動器，把 RAM 01-11 寫成要用的模式再按 C 就可以。EEP 01-11 = 5（CiA 402）的驅動器只改 RAM 再 Configure 不夠：要把 <b>EEP</b> 01-11 寫成 2，再按 工具 → Reset Drive。用完要改回 5 並再 Reset Drive，CiA 402 視窗才能用。</div>
-<div class="note"><b>注意：</b>已在實機測試單軸與兩軸（PJI106，空載；位置指令 CS、CMR、CMA 單軸與兩軸、IMR 單軸，都只測過正的位置）；三顆以上、帶負載未測。Lite 視窗在 09-27 的預設值下沒有回傳（Lite 用的 TPDO4 要等 SYNC；「接收」顯示無回應），指令仍會執行。<b>FD 停不住 Multi-Drive 下令的運轉</b>：要停請用 ISTOP／FREE，或切斷電源。</div>
+<div class="note"><b>注意：</b>已在實機測試單軸與兩軸（PJI106，空載；位置指令 CS、CMR、CMA 單軸與兩軸、IMR 單軸，都只測過正的位置）；三顆以上、帶負載未測。<span class="unv" data-mark="M19" data-step="24；8.3 Multi-Drive">尚未經實機驗證</span>Lite 視窗在 09-27 的預設值下沒有回傳（Lite 用的 TPDO4 要等 SYNC；「接收」顯示無回應），指令仍會執行。<b>FD 停不住 Multi-Drive 下令的運轉</b>：要停請用 ISTOP／FREE，或切斷電源。</div>
 <figure><img src="img/md.png" style="width:72%"><figcaption>圖 6-6　Multi-Drive 視窗</figcaption></figure>
 <table>
 <tr><th style="width:24%">欄位／按鈕</th><th>功能</th></tr>
@@ -535,7 +537,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <tr><td><code>CMD 幀</code></td><td>送出一幀，寫法和輸入列相同。CAN：<code>CMD 606#4041600000000000</code>；UART：<code>CMD 11 03 80 00 00 05</code>（ASCII 也可以不加空白）。送出後等到回覆才執行下一行。</td></tr>
 <tr><td><code>DELAY 毫秒</code></td><td>等待後再執行下一行，1～600000。</td></tr>
 </table>
-<p>空白行會略過；<code>CMD</code>、<code>DELAY</code> 要大寫。執行前先檢查整個檔案：有一行不是這兩種指令，或有一幀不在上面可送出的範圍內，整個檔案都不送，並指出是第幾行。執行中有一幀沒有回覆或失敗，清單停在那一行。UART 的檢查碼依視窗上的「加檢查碼」。</p>
+<p>空白行會略過；<code>CMD</code>、<code>DELAY</code> 要大寫。執行前先檢查整個檔案：有一行不是這兩種指令，或有一幀不在上面可送出的範圍內，整個檔案都不送，並指出是第幾行。執行中有一幀沒有回覆或失敗，清單停在那一行。UART 的檢查碼依視窗上的「加檢查碼」。<span class="unv" data-mark="M20" data-step="41（UART 未測）；8.1">尚未經實機驗證</span></p>
 <p>範例（每 0.5 秒讀一次 Node 6 的 6041h，勾選「循環」）：</p>
 <pre>CMD 606#4041600000000000
 DELAY 500</pre>
@@ -550,8 +552,8 @@ DELAY 500</pre>
 <div class="info">保護：
 <ul>
 <li>任一軸送出失敗、看門狗觸發，或回授超過 0.1 秒沒有更新（送出頻率低於 30 Hz 時為 3 個送出週期），全部軸 Disable，視窗內寫出是哪一軸。</li>
-<li>多軸與 MIT 控制視窗合計的送出頻率，估計會讓 CAN 匯流排負載超過 50% 時，Enable 會被拒絕。估計方式：每次送出算 2 幀（命令與回授）、每幀約 125 bit。CAN 的 bitrate 依目前的連線；Linux 讀不到介面的 bitrate 時以驅動器最慢的 100 kbps 計算。</li>
-<li>正在多軸控制的軸，MIT 控制視窗、Multi-Drive、Set Zero、Configure、切換目前軸、更換驅動器型號都會拒絕。在 MIT 控制視窗對它按 Disable，會停下整組。</li>
+<li>多軸與 MIT 控制視窗合計的送出頻率，估計會讓 CAN 匯流排負載超過 50% 時，Enable 會被拒絕。估計方式：每次送出算 2 幀（命令與回授）、每幀約 125 bit。CAN 的 bitrate 依目前的連線；Linux 讀不到介面的 bitrate 時以驅動器最慢的 100 kbps 計算。<span class="unv" data-mark="M21" data-step="42(h)(n)">尚未經實機驗證</span></li>
+<li>正在多軸控制的軸，MIT 控制視窗、Multi-Drive、Set Zero、Configure、切換目前軸、更換驅動器型號都會拒絕。<span class="unv" data-mark="M22" data-step="42(e)(k)">尚未經實機驗證</span>在 MIT 控制視窗對它按 Disable，會停下整組。</li>
 <li>確認框開著時按 Esc 也算緊急停止，之後再按「是」不會 Enable。</li>
 </ul></div>
 
@@ -569,7 +571,7 @@ DELAY 500</pre>
 <li>選其他型號：強制用該型號的參數說明檔顯示目前軸的參數、監視與診斷資料。選擇時會提醒「強制使用不同的說明顯示檔有風險，請謹慎使用」，並先套用該型號的第一個版本，再從右邊選版本。</li>
 <li>強制使用時右下角標示「指定參數檔」。程式把所選的檔案當成這台驅動器的參數說明檔：參數的名稱、範圍與位址都來自該檔，控制功能（MIT、CiA 402、Multi-Drive、Net IO）也照常可用。<b>檔案選錯時，寫入的參數與顯示的資料都可能是錯的</b>，請確認後再使用。</li>
 <li>選擇只對目前軸有效，不會儲存；重新連線後回到 Auto。</li>
-<li>換了檔案之後，這一軸已開著的小算盤、另開的監視與診斷視窗都會關閉（名稱與範圍來自舊的檔案），請重新開啟。換檔完成前已按下確定、還在排隊的寫入不會送出，會提示「驅動器型號已變更」。</li>
+<li>換了檔案之後，這一軸已開著的小算盤、另開的監視與診斷視窗都會關閉（名稱與範圍來自舊的檔案），請重新開啟。換檔完成前已按下確定、還在排隊的寫入不會送出，會提示「驅動器型號已變更」。<span class="unv" data-mark="M23" data-step="34(a)(b)">尚未經實機驗證</span></li>
 <li>未連線時，選擇的型號與版本會顯示在參數分頁的離線檢視（見 3.5）。</li>
 <li>MIT、CiA 402 或 Multi-Drive 控制中，或 Net IO 仍開著會讓馬達運轉的輸入時，不能更改。</li>
 </ul>
@@ -578,8 +580,8 @@ DELAY 500</pre>
 <table>
 <tr><th style="width:34%">項目</th><th>存取等級 0</th><th>存取等級 3</th></tr>
 <tr><td>使用者級參數（參數檔 Lv = 0）</td><td>可讀寫</td><td>可讀寫</td></tr>
-<tr><td>工程級參數（參數檔 Lv = 1，例如馬達／Sensor 類型、Encoder Offset、保護點、位置校正值）</td><td>參數欄顯示「-」，看得到數值，不能修改；參數檔「寫入驅動器」與「參數複製」會略過這些參數</td><td>顯示名稱與說明，可修改、可寫入（有風險，見下方）</td></tr>
-<tr><td>保留參數（參數檔標為保留、沒有名稱，參數欄顯示「-」，例如 OMS2MD1 V0100 的 06-27、09-25）</td><td>看得到數值，不能修改；參數檔「寫入驅動器」與「參數複製」會略過這些參數</td><td>可從小算盤或參數檔視窗雙擊單筆寫入，名稱仍是「-」；參數檔「寫入驅動器」不寫，「參數複製」預設不複製、要自己取消勾選（有風險，見下方）</td></tr>
+<tr><td>工程級參數（參數檔 Lv = 1，例如馬達／Sensor 類型、Encoder Offset、保護點、位置校正值）<span class="unv" data-mark="M24" data-step="49(m)">尚未經實機驗證</span></td><td>參數欄顯示「-」，看得到數值，不能修改；參數檔「寫入驅動器」與「參數複製」會略過這些參數</td><td>顯示名稱與說明，可修改、可寫入（有風險，見下方）</td></tr>
+<tr><td>保留參數（參數檔標為保留、沒有名稱，參數欄顯示「-」，例如 OMS2MD1 V0100 的 06-27、09-25）<span class="unv" data-mark="M25" data-step="49(m)">尚未經實機驗證</span></td><td>看得到數值，不能修改；參數檔「寫入驅動器」與「參數複製」會略過這些參數</td><td>可從小算盤或參數檔視窗雙擊單筆寫入，名稱仍是「-」；參數檔「寫入驅動器」不寫，「參數複製」預設不複製、要自己取消勾選（有風險，見下方）</td></tr>
 <tr><td>進階工具（五個按鈕；工具 → 清除歷史紀錄）、驅動器型號</td><td>可用</td><td>可用</td></tr>
 <tr><td>控制功能（MIT、CiA 402、Multi-Drive、Net IO）、監視、診斷</td><td>可用</td><td>可用</td></tr>
 </table>
@@ -592,9 +594,9 @@ DELAY 500</pre>
 <table>
 <tr><th style="width:26%">按鈕</th><th>作用</th></tr>
 <tr><td>參數回復預設</td><td>把驅動器的參數回復成預設值。這顆馬達自己的校正值與 Node ID 也可能被改回預設：請先用 檔案 → 參數另存為 備份。</td></tr>
-<tr><td>IO功能回復預設</td><td>把驅動器的 IO 功能設定回復成預設值。</td></tr>
+<tr><td>IO功能回復預設</td><td>把驅動器的 IO 功能設定回復成預設值。<span class="unv" data-mark="M26" data-step="34(d)">尚未經實機驗證</span></td></tr>
 <tr><td>清除異常紀錄</td><td>清除 Alarm 歷史與 1003h 錯誤歷史。</td></tr>
-<tr><td>清除警告紀錄</td><td>清除警告紀錄。</td></tr>
+<tr><td>清除警告紀錄</td><td>清除警告紀錄。<span class="unv" data-mark="M27" data-step="34(c)">尚未經實機驗證</span></td></tr>
 <tr><td>清除通訊異常紀錄</td><td>清除 COM_Error 歷史。</td></tr>
 </table>
 <div class="warn">三個命令在 PJI106 上驅動器都接受（見 8.2）。「參數回復預設」立刻生效，會把控制模式（01-11）、位置校正值（01-24）與 Node ID（09-19）也改回預設值：先備份，做完把這幾個值寫回，再 Reset Drive。驅動器不接受命令時，程式會顯示錯誤，驅動器不受影響。</div>
@@ -617,12 +619,12 @@ DELAY 500</pre>
 <p><b>回報問題時</b>：點擊 幫助 → 匯出診斷包…，另存 zip（內含日誌、設定、版本、每個 Node 的識別資訊與 CiA 402 視窗的操作紀錄），連同操作步驟與發生時間一起交給 Dexmart 的聯絡窗口。</p>
 <h2 id="s7-5">7.5 OD（物件字典）</h2>
 <p>物件字典（Object Dictionary）是 CANopen 驅動器對外提供的全部物件，每個物件以索引（例如 3001h）與子索引定址。OD 分頁依驅動器的 EDS 檔列出這些物件，並讀取驅動器目前的值。</p>
-<p><b>顯示分頁</b>：檢視 → OD（物件字典）。勾選後 OD 分頁出現在診斷分頁旁，再點一次取消；程式會記住這個選項。UART 連線沒有物件字典：連線期間這個項目停用，分頁不顯示。</p>
+<p><b>顯示分頁</b>：檢視 → OD（物件字典）。勾選後 OD 分頁出現在診斷分頁旁，再點一次取消；程式會記住這個選項。UART 連線沒有物件字典：連線期間這個項目停用，分頁不顯示。<span class="unv" data-mark="M30" data-step="48(i)">尚未經實機驗證</span></p>
 <figure><img src="img/od.png" style="width:88%"><figcaption>圖 7-2　OD 分頁（展開 3001h，選取 01-11）</figcaption></figure>
 <ul>
 <li>每個物件一列。有子索引的物件前面有「+」：點「+」展開，點「−」收合。</li>
 <li>欄位：索引（子索引寫成 <code>3001h:0B</code>）、名稱、資料型別、存取（ro 唯讀、rw／rww 可讀寫、wo 只能寫、const 常數）、數值（整數同時顯示 10 進位與 16 進位）。</li>
-<li>數值在需要時才讀取：展開一個物件時讀它的子索引，點選沒有子索引的物件時讀那一個。「重新讀取」重讀已展開的物件與所有沒有子索引的物件（有搜尋文字時，只讀畫面上列出的）。存取為 wo 的物件不讀取。驅動器沒有回應時，這一次讀取到逾時為止，狀態列顯示連線逾時。按 ■（緊急停止）、切換軸或關閉這個分頁，也會結束正在進行的讀取。</li>
+<li>數值在需要時才讀取：展開一個物件時讀它的子索引，點選沒有子索引的物件時讀那一個。「重新讀取」重讀已展開的物件與所有沒有子索引的物件（有搜尋文字時，只讀畫面上列出的）。存取為 wo 的物件不讀取。驅動器沒有回應時，這一次讀取到逾時為止，狀態列顯示連線逾時。按 ■（緊急停止）、切換軸或關閉這個分頁，也會結束正在進行的讀取。<span class="unv" data-mark="M29" data-step="48(h)(j)">尚未經實機驗證</span></li>
 <li>驅動器拒絕讀取時，數值欄顯示驅動器回覆的錯誤碼與說明（SDO abort），其他列照常讀取。</li>
 <li>點選一列，表格下方顯示該列完整的名稱、數值與說明。</li>
 <li>搜尋：輸入索引（例如 <code>6041</code>、<code>3001:0B</code>）或名稱的一部分。</li>
@@ -630,7 +632,7 @@ DELAY 500</pre>
 <li>未連線時可在上方的 EDS 選單選檔案，檢視物件清單；數值欄是空的。</li>
 </ul>
 <h3>可以修改的項目</h3>
-<p>只有<b>參數物件</b>可以在這個分頁修改：EEP（3001h～3009h）與 RAM（303Dh～3045h）兩組裡、參數檔有定義的參數，以青綠色顯示。雙擊時程式先重讀這個參數，再開啟小算盤（從驅動器目前的值開始；值讀回來之前改選其他列或切到其他分頁，小算盤就不會開啟），步驟與限制跟參數分頁相同（見 3.2）：超出範圍不寫入、寫 EEP 前確認、控制中不能修改、工程級參數需要存取等級 3。參數檔標為保留的參數（包括有 MIT 名稱的 07-23～07-25）在這個分頁不能修改，存取等級 3 時請到參數分頁修改。</p>
+<p>只有<b>參數物件</b>可以在這個分頁修改：EEP（3001h～3009h）與 RAM（303Dh～3045h）兩組裡、參數檔有定義的參數，以青綠色顯示。雙擊時程式先重讀這個參數，再開啟小算盤（從驅動器目前的值開始；值讀回來之前改選其他列或切到其他分頁，小算盤就不會開啟），步驟與限制跟參數分頁相同（見 3.2）：超出範圍不寫入、寫 EEP 前確認、控制中不能修改、工程級參數需要存取等級 3。參數檔標為保留的參數（包括有 MIT 名稱的 07-23～07-25）在這個分頁不能修改，存取等級 3 時請到參數分頁修改。<span class="unv" data-mark="M28" data-step="48(g)">尚未經實機驗證</span></p>
 <p>其他物件在這個分頁都是唯讀，包含通訊物件（1xxxh）、CiA 402 物件（6xxxh，例如 6040h Controlword）、3xxxh 的命令與監視物件，以及參數的預設值、最大值、最小值。雙擊這些列時狀態列提示唯讀，不會送出任何寫入。</p>
 <h3>EDS 檔</h3>
 <p>EDS（Electronic Data Sheet）是描述物件字典的文字檔，一個韌體版本一份。程式依驅動器的韌體型號與版本自動選用，不需要自己選。沒有這個版本的檔案時，改用同一型號版本最接近的檔案（優先選比驅動器舊的版本），上方的檔名會顯示用了哪一個；可修改的參數仍只依驅動器自己的參數檔。這個型號完全沒有 EDS 檔時，分頁只顯示「此型號沒有 EDS 檔」；檔案內容讀不出來時（例如被另存成其他編碼）顯示「EDS 檔無法讀取」，請換回原始檔案。</p>
@@ -641,7 +643,7 @@ DELAY 500</pre>
 
 <!-- ================================================================ 8 -->
 <h1 id="s8">8. 已知限制與尚未測試的項目</h1>
-<p>下表列出本版還沒有的功能，以及尚未在實機測試的項目。第一次使用請空載，並把速度、力矩上限設低。</p>
+<p>下表列出本版還沒有的功能，以及尚未在實機測試的項目。內文標「尚未經實機驗證」的項目，驗證狀況以 docs/ACCEPTANCE.md 的步驟為準。第一次使用請空載，並把速度、力矩上限設低。</p>
 <p class="small">實機驗證範圍：PJI106、PJI78 各一顆，無負載；連線、參數讀寫、監視、診斷、單顆 MIT Enable／移動／Disable、CiA 402 PP、PV 與 Homing（method 37、33、34，PJI106）、Mini-Master、Multi-Drive／Lite 視窗單軸與兩軸、兩顆轉動中急停、參數複製到第二顆（PJI106）。</p>
 
 <h2>8.1 功能限制</h2>
@@ -685,7 +687,7 @@ DELAY 500</pre>
 <tr><td>有負載</td><td>所有控制都只在無負載下測過。</td></tr>
 <tr><td>CiA 402 其他型號</td><td>PP、PV、PT、Homing 只在 PJI106 一顆上逐一跑過；PJI78 只測過 PP 與 Homing，PJI57 未測。</td></tr>
 <tr><td>多顆同時 MIT</td><td>多顆馬達同時 MIT 未驗證。兩顆同時運轉時的緊急停止測過三種組合：兩顆都是 Multi-Drive、Multi-Drive 加 Net IO、Multi-Drive 加 MIT（PJI106，空載）。</td></tr>
-<tr><td>參數複製</td><td>實機只驗證過 PJI106 → PJI106（同韌體，一顆目標）。01-23、01-24（位置校正值）與名稱含 Offset 的參數是每顆各自的值，預設不複製。不同型號或韌體之間的複製未驗證。</td></tr>
+<tr><td>參數複製</td><td>1.8.0 之前的視窗實機只驗證過 PJI106 → PJI106（同韌體，一顆目標）；本版重做的視窗（3.6）<span class="unv" data-mark="M31" data-step="49；1.5.0 實機驗收">尚未經實機驗證</span>。01-23、01-24（位置校正值）與名稱含 Offset 的參數是每顆各自的值，預設不複製。不同型號或韌體之間的複製未驗證。</td></tr>
 <tr><td>Multi-Drive 三顆以上</td><td>Multi-Drive／Lite 視窗只驗證到兩顆；Lite 沒有回傳時每列相隔 0.3 秒送出。</td></tr>
 <tr><td>Net IO</td><td>已在實機測過（PJI106、CAN、Speed 模式）：FWD、反轉、FREE、全部取消；FD 停不住 Net IO 的運轉，緊急停止與中斷連線會把輸入設為 OFF 來停。未測：SERVO-ON 的作用、D0／D1、Duty／Position 模式、反向邏輯（09-16）、UART 連線上的緊急停止。</td></tr>
 <tr><td>Windows</td><td>Setup.exe 的 WinUSB 驅動在實際電腦上自動綁定未驗證；Windows 100%／125%／150% 縮放的版面未檢查。</td></tr>

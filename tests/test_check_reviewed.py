@@ -379,3 +379,32 @@ def test_a_fail_repeated_after_a_clearing_pass_still_blocks(repo):
     repo.verdict(code, "codex", "FAIL")
     done = repo.check()
     assert done.returncode == 1 and f"head {code[:7]}): FAIL" in done.stderr
+
+
+def test_a_pass_recorded_again_after_a_fail_does_not_clear_it(repo):
+    code = repo.commit("src/a.py", "feat: x")
+    later = repo.commit("docs/NOTES.md", "docs: x")
+    repo.verdict(later, "reviewer", "PASS")
+    repo.verdict(code, "codex", "FAIL")
+    assert repo.check().returncode == 1
+    repo.verdict(later, "reviewer", "PASS")
+    assert repo.check().returncode == 1, "a retried record of the old PASS is not a new review"
+
+
+def test_untracked_code_blocks_when_status_hides_untracked_files(repo):
+    repo.verdict(repo.commit("src/a.py", "feat: x"), "reviewer", "PASS")
+    repo.git("config", "status.showUntrackedFiles", "no")
+    (repo.path / "src" / "u.py").write_text("not committed\n", encoding="utf-8")
+    done = repo.check()
+    assert done.returncode == 1 and "src/u.py" in done.stderr
+
+
+def test_a_textconv_does_not_hide_a_merge_changed_by_hand(repo):
+    two_branches_with_separate_hunks(repo)
+    repo.merge_by_hand("side")
+    repo.write("src/a.py", "".join([*LINES[:-1], "main\n"]))
+    repo.git("commit", "-q", "-m", "merge side by hand")
+    (repo.path / ".git" / "info" / "attributes").write_text("src/a.py diff=t\n", encoding="utf-8")
+    repo.git("config", "diff.t.textconv", "sh -c true")
+    done = repo.check()
+    assert done.returncode == 1 and "merge side by hand" in done.stderr

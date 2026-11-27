@@ -545,6 +545,47 @@ def test_file_window_write_all_keeps_the_node_id(multi, monkeypatch):
     window.destroy()
 
 
+def test_file_window_write_all_skips_rows_outside_the_drive_range(multi, monkeypatch):
+    """An A_HMI file (106.PELB) holds 07-23 = 32 where OMS2 V0100 allows 0..0: the other rows are written."""
+    from dexmart.snapshot import Snapshot
+    from dexmart_hmi.pages import FileWindow
+
+    asked, errors, infos = [], [], []
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda title, text, **k: asked.append(text) or True)
+    monkeypatch.setattr("tkinter.messagebox.showinfo", lambda title, text, **k: infos.append(text))
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda title, text, **k: errors.append(text))
+    drive = multi.controller.transport.drives[6]
+    assert drive.max[(7, 23)] == 0 and drive.eep[(7, 23)] == 0
+    window = FileWindow(multi, "106.PELB", {"eep": Snapshot("eep", {"01-04": 4000, "07-23": 32, "07-24": 0})})
+    window.write_all()
+    _until(multi, lambda: infos or errors)
+    assert not errors and len(asked) == 1
+    assert "07-23" in asked[0] and "0..0" in asked[0]
+    assert drive.eep[(1, 4)] == 4000 and drive.eep[(7, 23)] == 0
+    assert "失敗" not in window.status.cget("text")
+    window.destroy()
+
+
+def test_file_window_write_all_with_only_a_refused_difference_writes_nothing(multi, monkeypatch):
+    from dexmart.snapshot import Snapshot
+    from dexmart_hmi.pages import FileWindow
+
+    asked, errors, infos = [], [], []
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda title, text, **k: asked.append(text) or True)
+    monkeypatch.setattr("tkinter.messagebox.showinfo", lambda title, text, **k: infos.append(text))
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda title, text, **k: errors.append(text))
+    drive = multi.controller.transport.drives[6]
+    before = dict(drive.eep)
+    window = FileWindow(
+        multi, "106.PELB", {"eep": Snapshot("eep", {"01-04": drive.eep[(1, 4)], "07-23": 32})}
+    )
+    window.write_all()
+    _until(multi, lambda: infos or errors)
+    assert not errors and not asked and drive.eep == before
+    assert "07-23" in infos[0] and "0..0" in infos[0]
+    window.destroy()
+
+
 def test_emergency_stop_unblocks_overview_polling(multi):
     multi.open_overview()
     ov = multi.overview

@@ -79,7 +79,7 @@ if [ -f "$ledger" ]; then
                 first_pass=
             done
             ;;
-        deslop/PASS) for a in $(line_of "$sha"); do slop_done[$a]=1; done ;;
+        deslop/PASS | deslop/PASS+NOTES) for a in $(line_of "$sha"); do slop_done[$a]=1; done ;;
         */FAIL) failed+=("$n $sha"$'\t'"$first") ;;
         esac
     done <"$ledger"

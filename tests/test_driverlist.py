@@ -237,6 +237,56 @@ def test_problems_name_the_path_inside_the_folder(tmp_path):
     assert deep.startswith("OMS2MD1/old: ")  # two levels down is not read, and says so
 
 
+def test_scan_of_a_mixed_folder_pairs_and_reports_in_order(tmp_path):
+    """Subfolders, two languages, a .ddi2 with another header and a junk file: the scan's result and its
+    problems, in order. Frozen from the scan before it indexed the .ddi2 files (2026-11-27)."""
+    from dexmart import driverlist
+
+    for folder in ("A", "B", "C"):
+        (tmp_path / folder).mkdir()
+    _copy_bundled(tmp_path, "OMS1MD1_V0101_Note_CH", "OMS1MD1_V0101_Note_CH")
+    _copy_bundled(tmp_path, "OMS1MD1_V0101_Note_EN", "C/OMS1MD1_V0101_Note_EN")
+    _copy_bundled(tmp_path, "OMS2MD1_V0100_Note_CH", "A/x", ddi2=False)
+    src = files("dexmart").joinpath("data", "driverlist")
+    for name, data in (
+        ("A/x", "OMS1MD1_V0100_Note_CH"),
+        ("B/x", "OMS2MD1_V0100_Note_CH"),
+        ("B/y", "OMS2MD1_V0100_Note_CH"),
+    ):
+        (tmp_path / f"{name}.ddi2").write_text(
+            src.joinpath(f"{data}.ddi2").read_text(encoding="utf-8-sig"), encoding="utf-8"
+        )
+    _copy_bundled(tmp_path, "OMS1MD1_V0100_Note_EN", "C/z", ddi2=False)
+    (tmp_path / "C" / "z.ddi2").write_text("not,a,header\n", encoding="utf-8")
+    (tmp_path / "junk.mdi2").write_text("not,a,header\n", encoding="utf-8")
+
+    def rel(p):
+        return None if p is None else p.relative_to(tmp_path).as_posix()
+
+    driverlist.set_language("EN")
+    r = scan_files(tmp_path)
+    external = {h: f for h, f in r.files.items() if f.origin == "external"}
+    assert {h: tuple(map(rel, (f.mdi2, f.ddi2, f.text_mdi2, f.text_ddi2))) for h, f in external.items()} == {
+        ("OMS1", "MD1", 100): ("C/z.mdi2", "A/x.ddi2", None, None),
+        ("OMS1", "MD1", 101): (
+            "OMS1MD1_V0101_Note_CH.mdi2",
+            "OMS1MD1_V0101_Note_CH.ddi2",
+            "C/OMS1MD1_V0101_Note_EN.mdi2",
+            "C/OMS1MD1_V0101_Note_EN.ddi2",
+        ),
+        ("OMS2", "MD1", 100): ("A/x.mdi2", "B/x.ddi2", None, None),
+    }
+    assert r.problems == [
+        "C/z.ddi2: no Model, FW or Version row in the first 8 rows",
+        "A/x.ddi2: header OMS1MD1 V0100 does not match A/x.mdi2; not used",
+        "junk.mdi2: no Model, FW or Version row in the first 8 rows",
+    ]
+    _copy_bundled(tmp_path, "OMS2MD1_V0100_Note_CH", "B/x", ddi2=False)
+    with pytest.raises(ConfigError) as exc:
+        scan_files(tmp_path)
+    assert str(exc.value) == "duplicate driver file for OMS2MD1 V0100: A/x.mdi2 and B/x.mdi2"
+
+
 def test_every_bundled_file_set_has_its_ddi2(tmp_path):
     r = scan_files(tmp_path / "none")
     assert r.problems == [] and all(f.ddi2 is not None for f in r.files.values())

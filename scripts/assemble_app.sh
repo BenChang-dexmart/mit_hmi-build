@@ -15,7 +15,8 @@ cp "$lin_src" "app/DexmartHMI-$ver-Linux"  # an ELF: GNOME Files runs it on doub
 chmod 755 "app/DexmartHMI-$ver-Linux"
 bash scripts/layout_driverlist.sh app/driverlist
 cp src/dexmart/data/eds/*.eds app/eds/
-cp scripts/99-dexmart-gsusb-can.rules scripts/install-linux.sh LICENSE packaging/README.txt docs/manual/DexmartHMI-Manual.pdf app/
+cp scripts/99-dexmart-gsusb-can.rules scripts/install-linux.sh packaging/README.txt docs/manual/DexmartHMI-Manual.pdf app/
+cp packaging/LICENSE-customer.txt app/LICENSE  # customers get the customer terms; the repo LICENSE covers the source
 sed -i "s/@VERSION@/$ver/g" app/README.txt
 ( cd app && sha256sum DexmartHMI-* $(find driverlist -type f | sort) eds/* 99-dexmart-*.rules > SHA256SUMS.txt && cat SHA256SUMS.txt )
 echo "app/ ready ($ver)"

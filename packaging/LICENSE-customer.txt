@@ -1,0 +1,59 @@
+﻿Dexmart HMI Software License
+Copyright (c) 2026 Dexmart Co., Ltd. All rights reserved.
+
+1. Grant. Dexmart Co., Ltd. ("Dexmart") grants customers who purchased Dexmart
+   motor drives or joint modules, and their employees, a non-exclusive,
+   non-transferable, free-of-charge license to install and use this software
+   (the "Dexmart HMI" application, its data files and documentation) on any
+   number of computers, only to configure, monitor, test and operate Dexmart
+   products.
+
+2. Restrictions. You may not sell, rent, sublicense or redistribute the
+   software, alone or as part of another product, except as an unmodified copy
+   given together with Dexmart products to your own customers. You may not
+   modify, decompile or reverse engineer it, except where the law allows this
+   despite this restriction.
+
+3. Ownership. Dexmart keeps all rights, title and intellectual property in the
+   software. This license does not transfer ownership.
+
+4. Safety. The software controls motors that can move and hold torque. The
+   user is responsible for the safety of the machine and of people near it,
+   for an emergency stop that does not depend on this software, and for every
+   parameter written to a drive. Parameters marked reserved in the parameter
+   file have no documented meaning; writing them is at the user's own risk.
+
+5. No warranty. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
+   KIND. TO THE EXTENT THE LAW ALLOWS, DEXMART IS NOT LIABLE FOR ANY DAMAGE
+   ARISING FROM ITS USE.
+
+6. Termination. This license ends automatically if you break its terms; you
+   must then delete all copies.
+
+7. Law. This license is governed by the laws of Taiwan (R.O.C.).
+
+------------------------------------------------------------------------------
+
+Dexmart HMI 軟體授權條款
+Copyright (c) 2026 創盟（Dexmart Co., Ltd.）版權所有。
+
+一、授權。創盟授權購買創盟馬達驅動器或關節模組的客戶及其員工，以非專屬、不可轉讓、
+    免費的方式，在任意台數的電腦上安裝並使用本軟體（「Dexmart HMI」應用程式、其資料
+    檔與說明文件），僅限用於設定、監看、測試與操作創盟產品。
+
+二、限制。不得出售、出租、再授權或散布本軟體，不論單獨或包含在其他產品中；唯一例外是
+    與創盟產品一併交付給您自己的客戶的未修改副本。除法律另有允許外，不得修改、反編譯
+    或還原工程。
+
+三、所有權。本軟體的一切權利與智慧財產權歸創盟所有，本授權不移轉所有權。
+
+四、安全。本軟體控制的馬達會運轉並產生力矩。使用者須自行負責機台與周遭人員的安全、
+    設置不依賴本軟體的緊急停止，並對寫入驅動器的每一個參數負責。參數檔中標示為保留的
+    參數沒有公開的用途說明，寫入風險由使用者自負。
+
+五、不擔保。本軟體依「現狀」提供，不附任何擔保。在法律允許的範圍內，創盟對使用本軟體
+    所生的任何損害不負責任。
+
+六、終止。違反本條款時，授權自動終止，您須刪除所有副本。
+
+七、準據法。本條款以中華民國（台灣）法律為準據法。

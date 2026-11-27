@@ -1,9 +1,6 @@
-"""Run the whole pytest suite as several pytest processes, one per idle core, for scripts/check.sh.
+"""Whole-suite runner for scripts/check.sh: one pytest per idle core.
 
-There is no pytest-xdist here and nothing may be installed, so the suite is split before it starts: collect
-every test id, spread the ids over the shards by their expected time (longest first, each to the shard with
-the least time so far), and run one pytest per shard with its own Xvfb display. Exit 0 only when every shard
-passed and together they ran every collected id.
+pytest-xdist is not in the venv and nothing may be installed, so the suite is split by hand.
 """
 
 import os
@@ -19,9 +16,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PYTEST = [sys.executable, "-m", "pytest"]
 
-# Seconds per test measured on 2026-11-27 (12 cores, 12 shards). A file not listed costs DEFAULT_COST per
-# test; a test listed in SLOW_TESTS costs its own time. Stale numbers only make the shards less even.
-FILE_COST = {
+SECONDS_PER_TEST_BY_FILE = {
     "tests/test_hmi.py": 1.6,
     "tests/test_bench_scripts.py": 1.4,
     "tests/test_driverlist.py": 0.3,
@@ -32,7 +27,7 @@ FILE_COST = {
     "tests/test_catalog.py": 0.3,
     "tests/test_check_reviewed.py": 0.2,
 }
-SLOW_TESTS = {
+SECONDS_BY_SLOW_TEST = {
     "tests/test_driverlist.py::test_bundled_translations_sit_on_their_own_rows[EN]": 53,
     "tests/test_bench_scripts.py::test_torque_probe_tries_every_variant_restores_the_limits_and_stops_when_torque_appears": 23,
     "tests/test_bench_scripts.py::test_full_coverage_steps_rehearse[_cia402_mode-cia402-torque-probe]": 23,
@@ -45,11 +40,10 @@ SLOW_TESTS = {
     "tests/test_hmi.py::test_offline_retry_does_a_real_read_not_the_cached_identity": 10,
     "tests/test_bench_scripts.py::test_full_coverage_steps_rehearse[_position_mode-md-position]": 10,
 }
-DEFAULT_COST = 0.1
+DEFAULT_SECONDS_PER_TEST = 0.1
 
 
 def jobs():
-    """CHECK_JOBS, or the idle cores: nproc minus the 1-minute load average, at least 2, at most nproc."""
     cores = os.cpu_count() or 2
     if os.environ.get("CHECK_JOBS"):
         n = int(os.environ["CHECK_JOBS"])
@@ -68,13 +62,12 @@ def collect():
 
 
 def cost(test_id):
-    if test_id in SLOW_TESTS:
-        return SLOW_TESTS[test_id]
-    return FILE_COST.get(test_id.split("::", 1)[0], DEFAULT_COST)
+    if test_id in SECONDS_BY_SLOW_TEST:
+        return SECONDS_BY_SLOW_TEST[test_id]
+    return SECONDS_PER_TEST_BY_FILE.get(test_id.split("::", 1)[0], DEFAULT_SECONDS_PER_TEST)
 
 
 def split(ids, n):
-    """n lists of ids with about equal expected time, each in collection order."""
     loads = [0.0] * n
     shards = [[] for _ in range(n)]
     order = {test_id: i for i, test_id in enumerate(ids)}
@@ -86,7 +79,7 @@ def split(ids, n):
 
 
 def start_display():
-    """A private Xvfb; -displayfd lets the server pick a free display, so parallel runs never collide."""
+    """-displayfd lets the server pick a free display, so parallel runs never collide."""
     if shutil.which("Xvfb") is None:
         return None, None
     read, write = os.pipe()
@@ -105,8 +98,7 @@ def start_display():
     return server, f":{number}"
 
 
-def summary(text):
-    """pytest -q's last line, e.g. '301 passed in 40.12s'."""
+def last_line(text):
     lines = [line for line in text.splitlines() if line.strip()]
     return lines[-1] if lines else "(no output)"
 
@@ -145,9 +137,11 @@ def main():
         for i, proc in enumerate(running):
             code = proc.wait()
             text = (work / f"{i}.out").read_text(encoding="utf-8", errors="replace")
-            counts = re.findall(r"(\d+) (passed|failed|skipped|xfailed|xpassed|error|errors)", summary(text))
+            counts = re.findall(
+                r"(\d+) (passed|failed|skipped|xfailed|xpassed|error|errors)", last_line(text)
+            )
             ran += sum(int(n) for n, _ in counts)
-            line = f"shard {i + 1}/{len(shards)}: {len(shards[i])} ids, exit {code}, {summary(text)}"
+            line = f"shard {i + 1}/{len(shards)}: {len(shards[i])} ids, exit {code}, {last_line(text)}"
             if code != 0:
                 rc = 1
                 print(f"===== {line} =====\n{text}", flush=True)

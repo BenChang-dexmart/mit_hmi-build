@@ -14,7 +14,6 @@ main() {
         run "$@"
         return
     fi
-    # The whole suite: one pytest per idle core (CHECK_JOBS=n to choose), each with its own Xvfb.
     env -u PYTHONPATH PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 .venv/bin/python scripts/check_shards.py
 }
 echo "check.sh log: $log" | tee "$log"

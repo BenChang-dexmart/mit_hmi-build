@@ -119,3 +119,47 @@ def test_record_verdict_refuses_a_line_that_is_not_a_verdict_on_that_sha(repo):
     no_result = repo.script("record_verdict.sh", sha, "codex", f"Codex 回應 head {sha[:7]} 的 FAIL：不採納")
     assert wrong_head.returncode == 1 and no_result.returncode == 1
     assert not (repo.path / ".audit" / "verdicts.tsv").exists()
+
+
+def test_only_a_reviewer_pass_covers_a_commit(repo):
+    sha = repo.commit("src/a.py", "feat: x")
+    repo.verdict(sha, "codex", "PASS")
+    assert repo.check().returncode == 1
+
+
+def test_a_fail_on_a_merge_at_head_blocks(repo):
+    repo.git("switch", "-q", "-c", "side", "origin/master")
+    side = repo.commit("src/b.py", "feat: side work")
+    repo.verdict(side, "reviewer", "PASS")
+    repo.git("switch", "-q", "main")
+    repo.git("merge", "-q", "--no-ff", "-m", "merge side", "side")
+    assert repo.check().returncode == 0
+    repo.verdict(repo.git("rev-parse", "HEAD"), "codex", "FAIL")
+    assert repo.check().returncode == 1
+
+
+def test_a_side_branch_whose_merge_changes_nothing_is_still_checked(repo):
+    repo.git("switch", "-q", "-c", "side", "origin/master")
+    side = repo.commit("src/a.py", "feat: same change")
+    repo.git("switch", "-q", "main")
+    repo.git("cherry-pick", side)
+    repo.git("commit", "-q", "--amend", "-m", "feat: same change on main")
+    main = repo.git("rev-parse", "HEAD")
+    repo.git("merge", "-q", "--no-ff", "-m", "merge side", "side")
+    repo.verdict(main, "reviewer", "PASS")
+    done = repo.check()
+    assert done.returncode == 1 and side[:7] in done.stderr
+
+
+def test_uncommitted_code_blocks_and_a_subdirectory_checks_the_whole_repo(repo):
+    sha = repo.commit("src/a.py", "feat: x")
+    repo.verdict(sha, "reviewer", "PASS")
+    (repo.path / "src" / "a.py").write_text("changed after the review\n", encoding="utf-8")
+    done = subprocess.run(
+        ["bash", str(SCRIPTS / "check_reviewed.sh")],
+        cwd=repo.path / "src",
+        env=repo.env,
+        capture_output=True,
+        text=True,
+    )
+    assert done.returncode == 1 and "src/a.py" in done.stderr

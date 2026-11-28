@@ -2488,6 +2488,73 @@ def test_first_read_failing_after_connect_shows_the_rows_with_question_marks(app
     assert "？" not in _values(diag, "value").values() and list(_values(diag, "value")) == keys
 
 
+def test_warning_history_first_failed_read_shows_w01_to_w32_with_question_marks(app, monkeypatch):
+    _connect(app)
+    monitor = app.pages["monitor"]
+    _until(app, lambda: not monitor._pending)
+    monitor.hold.set(True)
+    real = app.motor.read_warning_history_raw
+    _fail_reads(app, monkeypatch, "read_warning_history_raw")
+    monitor.kind.set("history")
+    monitor.history.set("Warning")
+    monitor._source_changed()
+    monitor.refresh()
+    keys = [f"W{i:02d}" for i in range(1, 33)]
+    _until(app, lambda: not monitor._pending and list(_values(monitor, "value")) == keys)
+    assert set(_values(monitor, "value").values()) == {"？"}
+    monkeypatch.setattr(app.motor, "read_warning_history_raw", real)
+    monitor._backoff = 0
+    monitor.refresh()
+    _until(app, lambda: not monitor._pending and "？" not in _values(monitor, "value").values())
+    assert list(_values(monitor, "value")) == keys
+
+
+def _block_diagnosis(monkeypatch):
+    from dexmart.motor import Motor
+
+    gate = threading.Event()
+    real = Motor.read_diagnosis
+
+    def slow(self):
+        gate.wait(5)
+        return real(self)
+
+    monkeypatch.setattr(Motor, "read_diagnosis", slow)
+    return gate
+
+
+def test_diagnosis_disconnect_before_the_first_read_shows_the_rows_with_question_marks(app, monkeypatch):
+    gate = _block_diagnosis(monkeypatch)
+    try:
+        _connect(app)
+        diag = app.pages["diag"]
+        _until(app, lambda: diag._pending)
+        keys = [d.key for d in app.motor.driver.diagnosis]
+        assert keys and not diag.tree.get_children()
+        app.disconnect()
+        _pump(app, 0.2)
+    finally:
+        gate.set()
+    assert list(_values(diag, "value")) == keys
+    assert set(_values(diag, "value").values()) == {"？"}
+
+
+def test_diagnosis_marked_offline_before_the_first_read_shows_question_marks(multi, monkeypatch):
+    diag = multi.pages["diag"]
+    _until(multi, lambda: not diag._pending)
+    gate = _block_diagnosis(monkeypatch)
+    try:
+        multi.select_axis(7)
+        _until(multi, lambda: diag._pending)
+        keys = [d.key for d in multi.motor.driver.diagnosis]
+        assert keys and not diag.tree.get_children()
+        multi.mark_offline(7)
+        assert list(_values(diag, "value")) == keys
+        assert set(_values(diag, "value").values()) == {"？"}
+    finally:
+        gate.set()
+
+
 def _blocked_first_call(monkeypatch, motor, name, stale):
     real = getattr(motor, name)
     gate, calls = threading.Event(), []

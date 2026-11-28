@@ -362,6 +362,19 @@ def test_every_interface_string_has_simplified_and_english():
     assert all(isinstance(row, str) and row for row in TABLE.values())
 
 
+def test_about_box_points_to_the_third_party_notices_in_both_languages(app, monkeypatch):
+    infos = []
+    monkeypatch.setattr("tkinter.messagebox.showinfo", lambda title, text, **k: infos.append(text))
+    app.show_about()
+    app.set_language("en")
+    _pump(app, 1.0)
+    app.show_about()
+    app.set_language("zh_TW")
+    _pump(app, 1.0)
+    assert len(infos) == 2 and all("THIRD-PARTY-NOTICES.txt" in text for text in infos)
+    assert "第三方開放原始碼元件" in infos[0] and "third-party open-source components" in infos[1]
+
+
 def test_language_switch_rebuilds_and_keeps_the_connection(app):
     _connect(app)
     app.set_language("en")
@@ -2456,6 +2469,37 @@ def test_diagnosis_rows_go_with_the_tree_when_the_data_file_is_gone(app, monkeyp
     assert app.pages["od"].motor is None
 
 
+def test_a_no_data_file_row_gives_way_to_the_offline_files_rows_on_disconnect(app, monkeypatch):
+    from dataclasses import replace
+
+    _connect(app)
+    monitor = app.pages["monitor"]
+    diag = _diag_refresh(app, lambda rows: len(rows) > 2)
+    _until(app, lambda: not monitor._pending)
+    monkeypatch.setattr(app.motor, "_driver", replace(app.motor.driver, has_ddi2=False))
+    diag.refresh()
+    monitor.refresh()
+    assert monitor.tree.get_children() == diag.tree.get_children() == ("no-ddi2",)
+    app.disconnect()
+    for page in (monitor, diag):
+        values = _values(page, "value")
+        assert values and set(values.values()) == {"？"}
+        assert not page.tree.exists("no-ddi2")
+
+
+def test_the_diagnosis_description_empties_for_an_offline_row(app):
+    _connect(app)
+    diag = _diag_refresh(app, lambda rows: len(rows) > 2)
+    diag.tree.selection_set(next(iter(diag.rows)))
+    diag._show_desc()
+    assert diag.desc.cget("text")
+    app.disconnect()
+    _pick_offline_file(app, "OMS1MD1 V0100")
+    diag.tree.selection_set(next(iter(_values(diag, "value"))))
+    diag._show_desc()
+    assert diag.desc.cget("text") == ""
+
+
 def test_first_read_failing_after_connect_shows_the_rows_with_question_marks(app, monkeypatch):
     from dexmart.motor import Motor
 
@@ -2553,6 +2597,109 @@ def test_diagnosis_marked_offline_before_the_first_read_shows_question_marks(mul
         assert set(_values(diag, "value").values()) == {"？"}
     finally:
         gate.set()
+
+
+def _pick_offline_file(app, prefix):
+    from dexmart.driverlist import _load
+
+    params = app.pages["params"]
+    label = next(x for x in params.offline_box.cget("values") if x.startswith(prefix))
+    params.offline_box.set(label)
+    params._offline_picked()
+    return _load(params._offline_files[label])
+
+
+def test_before_the_first_connect_monitor_and_diagnosis_list_the_offline_files_rows_with_question_marks(app):
+    from dexmart.driverlist import _load
+
+    params, monitor, diag = app.pages["params"], app.pages["monitor"], app.pages["diag"]
+    shown = _load(params._offline_files[params.offline_box.get()])
+    assert list(_values(diag, "value")) == [d.key for d in shown.diagnosis]
+    driver = _pick_offline_file(app, "OMS2MD1 V0101")
+    items = driver.monitor["User"]
+    assert list(_values(monitor, "value")) == [i.key for i in items]
+    assert set(_values(monitor, "value").values()) == {"？"}
+    assert monitor.tree.set(items[0].key, "name") == items[0].name
+    assert list(_values(diag, "value")) == [d.key for d in driver.diagnosis]
+    assert set(_values(diag, "value").values()) == {"？"}
+    assert app.controller is None
+
+
+def test_monitor_source_change_while_not_connected_lists_that_sources_rows_with_question_marks(
+    app, monkeypatch
+):
+    monkeypatch.setattr(app, "confirm", lambda *a, **k: pytest.fail("no box while not connected"))
+    driver = _pick_offline_file(app, "OMS2MD1 V0101")
+    monitor = app.pages["monitor"]
+    dynamic, _, history = monitor.source_buttons
+    monitor.history.set("Alarm")
+    history.invoke()
+    assert list(_values(monitor, "value")) == [i.key for i in driver.alarm_history]
+    assert set(_values(monitor, "value").values()) == {"？"}
+    monitor.history.set("Warning")
+    history.invoke()
+    assert list(_values(monitor, "value")) == [f"W{i:02d}" for i in range(1, 33)]
+    assert set(_values(monitor, "value").values()) == {"？"}
+    assert monitor.page_box.cget("values") == tuple(f"Page{p}" for p in sorted(driver.dynamic) if p <= 3)
+    monitor.page.set("Page1")
+    dynamic.invoke()
+    assert list(_values(monitor, "value")) == [i.key for i in driver.dynamic[1]]
+    assert set(_values(monitor, "value").values()) == {"？"}
+
+
+def test_a_dynamic_page_the_new_file_lacks_falls_back_to_its_first_page(app):
+    monitor = app.pages["monitor"]
+    dynamic = monitor.source_buttons[0]
+    _pick_offline_file(app, "OMS2MD1 V0101")
+    monitor.page.set("Page3")
+    dynamic.invoke()
+    driver = _pick_offline_file(app, "H06MDS1 V0100")
+    assert "Page3" not in monitor.page_box.cget("values")
+    dynamic.invoke()
+    assert monitor.page.get() == "Page0"
+    assert list(_values(monitor, "value")) == [i.key for i in driver.dynamic[0]]
+
+
+def test_a_row_opens_no_chart_while_not_connected(app):
+    _pick_offline_file(app, "OMS2MD1 V0101")
+    monitor = app.pages["monitor"]
+    monitor.tree.selection_set(monitor.tree.get_children()[0])
+    monitor._open_chart(None)
+    assert not monitor.charts
+
+
+def test_changing_the_offline_file_changes_the_monitor_and_diagnosis_lists(app):
+    monitor, diag = app.pages["monitor"], app.pages["diag"]
+    _pick_offline_file(app, "OMS2MD1 V0101")
+    driver = _pick_offline_file(app, "I04VDU1 V0503")
+    assert monitor.user_box.cget("values") == ("Motor1", "Motor2")
+    assert list(_values(monitor, "value")) == [i.key for i in driver.monitor["Motor1"]]
+    assert list(_values(diag, "value")) == [d.key for d in driver.diagnosis]
+    assert set(_values(monitor, "value").values()) == set(_values(diag, "value").values()) == {"？"}
+
+
+def test_offline_file_without_ddi2_keeps_the_no_data_row(app, monkeypatch):
+    from dataclasses import replace
+
+    from dexmart import driverlist
+
+    real = driverlist._load
+    monkeypatch.setattr(driverlist, "_load", lambda fs: replace(real(fs), has_ddi2=False))
+    app.pages["params"]._offline_picked()
+    assert app.pages["monitor"].tree.get_children() == ("no-ddi2",)
+    assert app.pages["diag"].tree.get_children() == ("no-ddi2",)
+
+
+def test_connecting_after_the_offline_rows_shows_only_the_drives_rows_with_real_values(app):
+    _pick_offline_file(app, "I04VDU1 V0503")
+    _connect(app)
+    monitor = app.pages["monitor"]
+    _until(app, lambda: not monitor._pending and monitor.tree.exists("Data01"))
+    _until(app, lambda: not monitor._pending and "？" not in _values(monitor, "value").values())
+    assert list(_values(monitor, "value")) == list(monitor.readings)
+    keys = [d.key for d in app.motor.driver.diagnosis]
+    diag = _diag_refresh(app, lambda rows: len(rows) == len(keys))
+    assert list(_values(diag, "value")) == keys and "？" not in _values(diag, "value").values()
 
 
 def _blocked_first_call(monkeypatch, motor, name, stale):
@@ -7578,6 +7725,24 @@ def test_dynamic_select_opens_no_box_while_mit_streams(app, monkeypatch):
     monitor._source_changed()
     assert not asked and monitor.kind.get() == "monitor" and not monitor._dynamic_ok
     assert "MIT" in app.status_label.cget("text")
+
+
+def test_dynamic_is_not_read_while_its_confirm_box_is_open(app, monkeypatch):
+    _connect(app)
+    monitor = app.pages["monitor"]
+    _until(app, lambda: not monitor._pending)
+    read = []
+    monkeypatch.setattr(app.motor, "read_dynamic", lambda page, stop=None: read.append(page) or {})
+
+    def poll_while_the_box_is_open(*_a, **_k):
+        monitor.refresh()
+        _until(app, lambda: not monitor._pending)
+        return False
+
+    monkeypatch.setattr(app, "confirm", poll_while_the_box_is_open)
+    monitor.kind.set("dynamic")
+    monitor._source_changed()
+    assert not read and monitor.kind.get() == "monitor"
 
 
 def test_language_and_axis_refusals_open_no_box_while_mit_streams(multi, monkeypatch):

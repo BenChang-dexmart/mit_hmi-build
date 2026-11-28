@@ -2156,7 +2156,12 @@ class App(tk.Tk):
     def show_about(self):
         messagebox.showinfo(
             T("關於"),
-            T("{v}\n© 2026 創盟電子工業股份有限公司\n部分型號的參數名稱與說明只有繁體中文。", v=APP_VERSION),
+            T(
+                "{v}\n© 2026 創盟電子工業股份有限公司\n"
+                "本軟體包含第三方開放原始碼元件，授權條款見安裝資料夾的 THIRD-PARTY-NOTICES.txt。\n"
+                "部分型號的參數名稱與說明只有繁體中文。",
+                v=APP_VERSION,
+            ),
         )
 
     def open_manual(self):

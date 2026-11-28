@@ -380,9 +380,12 @@ def pick_model(motor, ident) -> str:
 _UNKNOWN = "？"
 
 
-def _no_data_file(tree, motor, columns) -> bool:
-    """True (and one message row in the given columns) when the drive has no .ddi2 file: nothing is read."""
-    driver = motor.driver
+def _shown_driver(page):
+    return page.motor.driver if page.motor else page.app.pages["params"].offline_driver
+
+
+def _no_data_file(tree, driver, columns) -> bool:
+    """True (and one message row in the given columns) when the driver file has no .ddi2: nothing is read."""
     if driver is not None and driver.has_ddi2:
         return False
     if not tree.exists("no-ddi2"):
@@ -402,6 +405,7 @@ class ParamsPage(Page):
         super().__init__(master, app)
         self.offline_catalog = None  # {pid: Entry} built from the picked file while not connected
         self.offline_groups: dict[int, str] = {}
+        self.offline_driver = None
         self.offline_bar = ttk.Frame(self, padding=(0, 0, 0, 4))
         ttk.Label(self.offline_bar, text=T("離線檢視（未連線）：參數檔")).pack(side="left")
         self.offline_box = ttk.Combobox(self.offline_bar, state="readonly", width=34)
@@ -478,15 +482,19 @@ class ParamsPage(Page):
         try:
             driver = _load(self._offline_files[label])
         except Exception as exc:
-            self.offline_catalog, self.offline_groups = None, {}
+            self.offline_catalog, self.offline_groups, self.offline_driver = None, {}, None
             self.offline_note.configure(text=brief(exc))
         else:
             self.offline_catalog = build_catalog(driver, load_params())
             self.offline_groups = driver.groups
+            self.offline_driver = driver
             self.offline_note.configure(text="")  # the manual (3.5) explains the ？ cells
             self.app.settings["offline_file"] = label
         if self.motor is None:
             self._fill()
+            for key in ("monitor", "diag"):
+                if key in self.app.pages:
+                    self.app.pages[key].show_offline()
 
     def show_offline_file(self, key: tuple[str, str, int]):
         """Offline view: show the file (model, fw, version), as picked in 進階設定 → 驅動器型號."""
@@ -1217,17 +1225,28 @@ class MonitorPage(Page):
         self._read_gen = 0
         self._backoff = 0
         self._dynamic_ok = False
+        self.show_offline()
 
-    def on_connected(self, motor):
-        super().on_connected(motor)
-        self._dynamic_ok = False  # Dynamic writes RAM 09-17: ask again for every axis
-        pages = sorted(p for p in (motor.driver.dynamic if motor.driver else {}) if p <= 3)
-        self.page_box.configure(values=[f"Page{p}" for p in pages])
-        groups = list(motor.driver.monitor) if motor.driver else []
+    def _use_driver(self, driver):
+        pages = sorted(p for p in (driver.dynamic if driver else {}) if p <= 3)
+        names = [f"Page{p}" for p in pages]
+        self.page_box.configure(values=names)
+        if names and self.page.get() not in names:
+            self.page.set(names[0])
+        groups = list(driver.monitor) if driver else []
         self.user_box.configure(values=groups or ["User"])
         self.user_box.set("User" if "User" in groups or not groups else groups[0])
         self.kind.set("monitor")
         self._source_changed()
+
+    def show_offline(self):
+        if self.motor is None:
+            self._use_driver(_shown_driver(self))
+
+    def on_connected(self, motor):
+        super().on_connected(motor)
+        self._dynamic_ok = False  # Dynamic writes RAM 09-17: ask again for every axis
+        self._use_driver(motor.driver)
         self._backoff = 0
         if self._job is None:
             self._tick()
@@ -1242,10 +1261,12 @@ class MonitorPage(Page):
         self._read_gen += 1
         self.show_unknown()
         super().on_disconnected()
+        if self.tree.exists("no-ddi2"):
+            self.show_offline()
 
     def _source_changed(self):
         self._stop_logger()  # columns would shift
-        if self.kind.get() == "dynamic" and not self._dynamic_ok:
+        if self.kind.get() == "dynamic" and not self._dynamic_ok and self.motor is not None:
             if self.app.mit_active():
                 self.app.warn("Dynamic", T("MIT 控制執行中，請先停止再切換到 Dynamic。"))
                 self.kind.set("monitor")
@@ -1255,7 +1276,7 @@ class MonitorPage(Page):
                 self.kind.set("monitor")
         self._read_gen += 1
         self.tree.delete(*self.tree.get_children())
-        driver = self.motor.driver if self.motor else None
+        driver = _shown_driver(self)
         items, keys = [], ()
         if driver is not None:
             kind = self.kind.get()
@@ -1270,6 +1291,8 @@ class MonitorPage(Page):
             else:
                 keys = _WARNING_KEYS
         self.items = {i.key: i for i in items} | dict.fromkeys(keys)
+        if self.motor is None and driver is not None and not _no_data_file(self.tree, driver, (2,)):
+            self.show_unknown()
 
     def _reader(self):
         m, kind = self.motor, self.kind.get()
@@ -1287,8 +1310,10 @@ class MonitorPage(Page):
         return lambda: dict(zip(_WARNING_KEYS, m.read_warning_history_raw(), strict=True))
 
     def refresh(self):
-        if self.motor is None or self._pending or _no_data_file(self.tree, self.motor, (2,)):
+        if self.motor is None or self._pending or _no_data_file(self.tree, self.motor.driver, (2,)):
             return
+        if self.kind.get() == "dynamic" and not self._dynamic_ok:
+            return  # the RAM 09-17 confirm box is still open; its event loop runs this poll
         reader = self._reader()
         self._pending = True
         gen = self._read_gen
@@ -1387,7 +1412,7 @@ class MonitorPage(Page):
 
     def _open_chart(self, _event):
         sel = self.tree.selection()
-        if not sel:
+        if not sel or self.motor is None:
             return
         key = sel[0]
         if key in self.charts:
@@ -1531,6 +1556,16 @@ class DiagnosisPage(Page):
         self._job = None
         self._pending = False
         self._read_gen = 0
+        self.show_offline()
+
+    def show_offline(self):
+        if self.motor is not None:
+            return
+        self.tree.delete(*self.tree.get_children())
+        self.rows = {}
+        driver = _shown_driver(self)
+        if driver is not None and not _no_data_file(self.tree, driver, (0,)):
+            self._show_placeholders(driver.diagnosis)
 
     def on_connected(self, motor):
         super().on_connected(motor)
@@ -1548,6 +1583,8 @@ class DiagnosisPage(Page):
         self._read_gen += 1
         self.show_unknown()
         super().on_disconnected()
+        if self.tree.exists("no-ddi2"):
+            self.show_offline()
 
     def show_unknown(self):
         driver = self.motor.driver if self.motor else None
@@ -1583,7 +1620,7 @@ class DiagnosisPage(Page):
         m = self.motor
         if m is None or self._pending:
             return
-        if _no_data_file(self.tree, m, (0,)):
+        if _no_data_file(self.tree, m.driver, (0,)):
             self.rows = {}
             return
         self._pending = True
@@ -1653,9 +1690,11 @@ class DiagnosisPage(Page):
     def _show_desc(self, _event=None):
         sel = self.tree.selection()
         r = self.rows.get(sel[0]) if sel else None
-        if r is not None:
-            hint = "　" + (T("（雙擊可修改此參數）") if self._param_id(r) else self._why_not(r))
-            self.desc.configure(text=f"{r.name}\n{r.description}{hint}")
+        if r is None:
+            self.desc.configure(text="")
+            return
+        hint = "　" + (T("（雙擊可修改此參數）") if self._param_id(r) else self._why_not(r))
+        self.desc.configure(text=f"{r.name}\n{r.description}{hint}")
 
     @staticmethod
     def _why_not(r) -> str:

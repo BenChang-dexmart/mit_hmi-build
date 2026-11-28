@@ -2143,6 +2143,9 @@ class App(tk.Tk):
         for window in list(self.axis_windows.values()):
             if window.node == node:
                 window.show_online(False)
+        if self.motor is not None and self.motor.node == node:
+            self.pages["monitor"].show_unknown()
+            self.pages["diag"].show_unknown()
 
     def _close_axis_windows(self):
         for window in list(self.axis_windows.values()):

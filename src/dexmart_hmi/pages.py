@@ -1307,6 +1307,8 @@ class MonitorPage(Page):
     def refresh(self):
         if self.motor is None or self._pending or _no_data_file(self.tree, self.motor.driver, (2,)):
             return
+        if self.kind.get() == "dynamic" and not self._dynamic_ok:
+            return  # the RAM 09-17 confirm box is still open; its event loop runs this poll
         reader = self._reader()
         self._pending = True
         gen = self._read_gen
@@ -1405,7 +1407,7 @@ class MonitorPage(Page):
 
     def _open_chart(self, _event):
         sel = self.tree.selection()
-        if not sel:
+        if not sel or self.motor is None:
             return
         key = sel[0]
         if key in self.charts:

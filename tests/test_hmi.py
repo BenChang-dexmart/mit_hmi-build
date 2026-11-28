@@ -2469,6 +2469,37 @@ def test_diagnosis_rows_go_with_the_tree_when_the_data_file_is_gone(app, monkeyp
     assert app.pages["od"].motor is None
 
 
+def test_a_no_data_file_row_gives_way_to_the_offline_files_rows_on_disconnect(app, monkeypatch):
+    from dataclasses import replace
+
+    _connect(app)
+    monitor = app.pages["monitor"]
+    diag = _diag_refresh(app, lambda rows: len(rows) > 2)
+    _until(app, lambda: not monitor._pending)
+    monkeypatch.setattr(app.motor, "_driver", replace(app.motor.driver, has_ddi2=False))
+    diag.refresh()
+    monitor.refresh()
+    assert monitor.tree.get_children() == diag.tree.get_children() == ("no-ddi2",)
+    app.disconnect()
+    for page in (monitor, diag):
+        values = _values(page, "value")
+        assert values and set(values.values()) == {"？"}
+        assert not page.tree.exists("no-ddi2")
+
+
+def test_the_diagnosis_description_empties_for_an_offline_row(app):
+    _connect(app)
+    diag = _diag_refresh(app, lambda rows: len(rows) > 2)
+    diag.tree.selection_set(next(iter(diag.rows)))
+    diag._show_desc()
+    assert diag.desc.cget("text")
+    app.disconnect()
+    _pick_offline_file(app, "OMS1MD1 V0100")
+    diag.tree.selection_set(next(iter(_values(diag, "value"))))
+    diag._show_desc()
+    assert diag.desc.cget("text") == ""
+
+
 def test_first_read_failing_after_connect_shows_the_rows_with_question_marks(app, monkeypatch):
     from dexmart.motor import Motor
 

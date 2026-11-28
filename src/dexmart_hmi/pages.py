@@ -376,7 +376,7 @@ def pick_model(motor, ident) -> str:
     return "device_name"
 
 
-_UNKNOWN = "?"
+_UNKNOWN = "？"
 
 
 def _no_data_file(tree, motor, columns) -> bool:
@@ -1213,6 +1213,7 @@ class MonitorPage(Page):
         self._log_rows = 0
         self._job = None
         self._pending = False
+        self._gen = 0  # bumped on a source change, connect and disconnect: a read from before is dropped
         self._backoff = 0
         self._dynamic_ok = False
 
@@ -1237,7 +1238,8 @@ class MonitorPage(Page):
         self._stop_logger()
         for chart in list(self.charts.values()):
             chart._close()
-        self._show_unknown()
+        self._gen += 1
+        self.show_unknown()
         super().on_disconnected()
 
     def _source_changed(self):
@@ -1250,6 +1252,7 @@ class MonitorPage(Page):
                 self._dynamic_ok = True
             else:
                 self.kind.set("monitor")
+        self._gen += 1
         self.tree.delete(*self.tree.get_children())
         driver = self.motor.driver if self.motor else None
         items = []
@@ -1285,15 +1288,15 @@ class MonitorPage(Page):
             return
         reader = self._reader()
         self._pending = True
-        m = self.motor
+        gen = self._gen
 
         def done(result):
             self._pending = False
-            if self.motor is not m:
-                return  # disconnected or rebuilt meanwhile
+            if self._gen != gen:
+                return
             if isinstance(result, BaseException):
                 self._backoff = min(self._backoff + 1, 5)  # keep trying, slower, until the link answers
-                self._show_unknown()
+                self.show_unknown()
                 return
             self._backoff = 0
             self.readings = result
@@ -1301,10 +1304,18 @@ class MonitorPage(Page):
 
         self.app.worker.submit(reader, done, done)
 
-    def _show_unknown(self):
+    def show_unknown(self):
+        """Every value cell shows ？, with a row for each item of the source that no read has filled yet."""
+        if self.tree.exists("no-ddi2"):
+            return
+        missing = [i for i in self.items.values() if not self.tree.exists(i.key)]
+        for i in missing:
+            values = (f"{i.modbus:04X}h", i.key, i.name, _UNKNOWN, i.description)
+            self.tree.insert("", "end", iid=i.key, values=values)
+        if missing:
+            _stripe(self.tree)
         for iid in self.tree.get_children():
-            if iid != "no-ddi2":
-                self.tree.set(iid, "value", _UNKNOWN)
+            self.tree.set(iid, "value", _UNKNOWN)
 
     def _show(self, readings):
         new = False
@@ -1511,9 +1522,11 @@ class DiagnosisPage(Page):
         self.rows: dict = {}
         self._job = None
         self._pending = False
+        self._gen = 0  # bumped on connect and disconnect: a read from before A -> B -> A is dropped
 
     def on_connected(self, motor):
         super().on_connected(motor)
+        self._gen += 1
         self.tree.delete(*self.tree.get_children())
         self.rows = {}
         self.refresh()
@@ -1524,12 +1537,24 @@ class DiagnosisPage(Page):
         if self._job is not None:
             self.after_cancel(self._job)
             self._job = None
-        self._show_unknown()
+        self._gen += 1
+        self.show_unknown()
         super().on_disconnected()
 
-    def _show_unknown(self):
-        for key in self.rows:
-            self.tree.set(key, "value", _UNKNOWN)
+    def show_unknown(self):
+        for iid in self.tree.get_children():
+            if iid != "no-ddi2" and not iid.startswith("g:"):
+                self.tree.set(iid, "value", _UNKNOWN)
+
+    def _put(self, key, group, row) -> bool:
+        """Writes one row under its group's section row; True when the row is new."""
+        if not self.tree.exists(f"g:{group}"):
+            self.tree.insert("", "end", iid=f"g:{group}", values=(group, "", "", ""), tags=("section",))
+        if self.tree.exists(key):
+            self.tree.item(key, values=row)
+            return False
+        self.tree.insert("", "end", iid=key, values=row)
+        return True
 
     def _tick(self):
         if self.motor is None:
@@ -1541,34 +1566,30 @@ class DiagnosisPage(Page):
 
     def refresh(self):
         m = self.motor
-        if m is None or self._pending or _no_data_file(self.tree, m, (0,)):
+        if m is None or self._pending:
+            return
+        if _no_data_file(self.tree, m, (0,)):
+            self.rows = {}  # their tree rows are gone
             return
         self._pending = True
+        gen = self._gen
 
         def done(rows):
             self._pending = False
-            if self.motor is not m:
+            if self._gen != gen:
                 return
             if isinstance(rows, BaseException):
                 self._drop_resolved()
-                self._show_unknown()
+                if not self.tree.get_children():  # kept out of self.rows: a placeholder opens nothing
+                    for d in m.driver.diagnosis:
+                        self._put(d.key, d.group, (d.name, d.source, _UNKNOWN, d.description))
+                    _stripe(self.tree)
+                self.show_unknown()
                 return
             new = False
-            group = None
             for r in rows:
-                if r.group != group:
-                    group = r.group
-                    if not self.tree.exists(f"g:{group}"):
-                        self.tree.insert(
-                            "", "end", iid=f"g:{group}", values=(group, "", "", ""), tags=("section",)
-                        )
                 value = "NA" if r.value is None else self._value_text(r)
-                row = (r.name, r.shown_source, value, r.description)
-                if self.tree.exists(r.key):
-                    self.tree.item(r.key, values=row)
-                else:
-                    self.tree.insert("", "end", iid=r.key, values=row)
-                    new = True
+                new |= self._put(r.key, r.group, (r.name, r.shown_source, value, r.description))
                 self.rows[r.key] = r
             if new:
                 _stripe(self.tree)
@@ -2990,6 +3011,8 @@ class AxisMonitorWindow(tk.Toplevel):
 
     def show_online(self, online: bool):
         self.title(self._title() + ("" if online else "  " + T("（離線）")))
+        if not online:
+            self.page.show_unknown()
 
     def close(self):
         self.page.on_disconnected()

@@ -2310,6 +2310,114 @@ def test_diagnosis_failed_read_drops_the_resolved_link(app, monkeypatch):
     assert not opened and "03-xx" in shown[-1]
 
 
+def _values(page, column):
+    return {
+        iid: page.tree.set(iid, column)
+        for iid in page.tree.get_children()
+        if iid != "no-ddi2" and not iid.startswith("g:")
+    }
+
+
+def _fail_reads(app, monkeypatch, name):
+    def fail(*a, **k):
+        raise TimeoutError("no answer")
+
+    monkeypatch.setattr(app.motor, name, fail)
+
+
+def test_monitor_values_show_a_question_mark_after_a_failed_read_until_one_succeeds(app, monkeypatch):
+    _connect(app)
+    monitor = app.pages["monitor"]
+    _until(app, lambda: monitor.tree.exists("Data01") and not monitor._pending)
+    before = _values(monitor, "value")
+    assert before and "?" not in before.values()
+    names = {iid: monitor.tree.set(iid, "name") for iid in before}
+    real = app.motor.read_monitor
+    _fail_reads(app, monkeypatch, "read_monitor")
+    monitor.refresh()
+    _until(app, lambda: not monitor._pending and set(_values(monitor, "value").values()) == {"?"})
+    assert {iid: monitor.tree.set(iid, "name") for iid in before} == names
+    monkeypatch.setattr(app.motor, "read_monitor", real)
+    monitor._backoff = 0
+    monitor.refresh()
+    _until(app, lambda: not monitor._pending and "?" not in _values(monitor, "value").values())
+
+
+def test_monitor_values_show_a_question_mark_after_disconnect_and_axis_window_too(multi):
+    multi.open_axis_monitor(7)
+    _pump(multi, 1.0)
+    window = multi.axis_windows[7]
+    page = window.page
+    _until(multi, lambda: page.tree.exists("Data01"))
+    keys = list(_values(page, "value"))
+    names = {iid: page.tree.set(iid, "name") for iid in keys}
+    window.show_online(True)
+    page.on_disconnected()
+    assert set(_values(page, "value").values()) == {"?"}
+    assert {iid: page.tree.set(iid, "name") for iid in keys} == names
+    monitor = multi.pages["monitor"]
+    _until(multi, lambda: monitor.tree.exists("Data01") and not monitor._pending)
+    rows = list(_values(monitor, "value"))
+    multi.disconnect()
+    _pump(multi, 0.5)
+    assert rows and set(_values(monitor, "value").values()) == {"?"}
+
+
+def test_monitor_chart_and_logger_never_get_a_question_mark(app, monkeypatch, tmp_path):
+    _connect(app)
+    monitor = app.pages["monitor"]
+    _until(app, lambda: monitor.tree.exists("Data01") and not monitor._pending)
+    monitor.tree.selection_set("Data01")
+    monitor._open_chart(None)
+    log = tmp_path / "log.txt"
+    monkeypatch.setattr("tkinter.filedialog.asksaveasfilename", lambda **k: str(log))
+    monitor.toggle_logger()
+    _until(app, lambda: monitor._log_rows >= 1)
+    _fail_reads(app, monkeypatch, "read_monitor")
+    _until(app, lambda: not monitor._pending)
+    rows, points = monitor._log_rows, list(monitor.charts["Data01"].data)
+    monitor.refresh()
+    _until(app, lambda: not monitor._pending and monitor.tree.set("Data01", "value") == "?")
+    assert monitor._log_rows == rows and list(monitor.charts["Data01"].data) == points
+    monitor._stop_logger()
+    assert "?" not in log.read_text()
+
+
+def test_diagnosis_values_show_a_question_mark_after_a_failed_read_and_after_disconnect(app, monkeypatch):
+    _connect(app)
+    diag = _diag_refresh(app, lambda rows: len(rows) > 2)
+    assert "?" not in _values(diag, "value").values()
+    shown = {iid: diag.tree.set(iid, "source") for iid in _values(diag, "value")}
+    real = app.motor.read_diagnosis
+    _fail_reads(app, monkeypatch, "read_diagnosis")
+    diag.refresh()
+    _until(app, lambda: not diag._pending and set(_values(diag, "value").values()) == {"?"})
+    assert set(shown) == set(_values(diag, "value"))
+    monkeypatch.setattr(app.motor, "read_diagnosis", real)
+    diag.refresh()
+    _until(app, lambda: not diag._pending and "?" not in _values(diag, "value").values())
+    app.disconnect()
+    _pump(app, 0.5)
+    assert set(_values(diag, "value").values()) == {"?"}
+
+
+def test_diagnosis_na_rows_stay_na_while_connected(app, monkeypatch):
+    from dataclasses import replace
+
+    _connect(app)
+    diag = _diag_refresh(app, lambda rows: len(rows) > 2)
+    real = app.motor.read_diagnosis
+    key = next(iter(diag.rows))
+    monkeypatch.setattr(
+        app.motor,
+        "read_diagnosis",
+        lambda: [replace(r, value=None) if r.key == key else r for r in real()],
+    )
+    diag.refresh()
+    _until(app, lambda: not diag._pending and diag.tree.set(key, "value") == "NA")
+    assert "?" not in _values(diag, "value").values()
+
+
 def test_diagnosis_resolved_text_follows_the_interface_language(app):
     from dexmart import driverlist
 

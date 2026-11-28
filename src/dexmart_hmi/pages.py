@@ -1329,7 +1329,9 @@ class MonitorPage(Page):
             else:
                 self.tree.insert("", "end", iid=key, values=row)
                 new = True
-        if new:
+        unread = [iid for iid in self.tree.get_children() if iid not in readings]
+        self.tree.delete(*unread)
+        if new or unread:
             _stripe(self.tree)
         for key, chart in list(self.charts.items()):
             r = readings.get(key)

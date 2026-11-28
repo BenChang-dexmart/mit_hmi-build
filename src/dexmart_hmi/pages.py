@@ -1261,6 +1261,8 @@ class MonitorPage(Page):
         self._read_gen += 1
         self.show_unknown()
         super().on_disconnected()
+        if self.tree.exists("no-ddi2"):
+            self.show_offline()
 
     def _source_changed(self):
         self._stop_logger()  # columns would shift
@@ -1581,6 +1583,8 @@ class DiagnosisPage(Page):
         self._read_gen += 1
         self.show_unknown()
         super().on_disconnected()
+        if self.tree.exists("no-ddi2"):
+            self.show_offline()
 
     def show_unknown(self):
         driver = self.motor.driver if self.motor else None
@@ -1686,9 +1690,11 @@ class DiagnosisPage(Page):
     def _show_desc(self, _event=None):
         sel = self.tree.selection()
         r = self.rows.get(sel[0]) if sel else None
-        if r is not None:
-            hint = "　" + (T("（雙擊可修改此參數）") if self._param_id(r) else self._why_not(r))
-            self.desc.configure(text=f"{r.name}\n{r.description}{hint}")
+        if r is None:
+            self.desc.configure(text="")
+            return
+        hint = "　" + (T("（雙擊可修改此參數）") if self._param_id(r) else self._why_not(r))
+        self.desc.configure(text=f"{r.name}\n{r.description}{hint}")
 
     @staticmethod
     def _why_not(r) -> str:

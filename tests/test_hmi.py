@@ -2616,6 +2616,14 @@ def test_monitor_source_change_while_not_connected_lists_that_sources_rows_with_
     assert set(_values(monitor, "value").values()) == {"？"}
 
 
+def test_a_row_opens_no_chart_while_not_connected(app):
+    _pick_offline_file(app, "OMS2MD1 V0101")
+    monitor = app.pages["monitor"]
+    monitor.tree.selection_set(monitor.tree.get_children()[0])
+    monitor._open_chart(None)
+    assert not monitor.charts
+
+
 def test_changing_the_offline_file_changes_the_monitor_and_diagnosis_lists(app):
     monitor, diag = app.pages["monitor"], app.pages["diag"]
     _pick_offline_file(app, "OMS2MD1 V0101")
@@ -7673,6 +7681,24 @@ def test_dynamic_select_opens_no_box_while_mit_streams(app, monkeypatch):
     monitor._source_changed()
     assert not asked and monitor.kind.get() == "monitor" and not monitor._dynamic_ok
     assert "MIT" in app.status_label.cget("text")
+
+
+def test_dynamic_is_not_read_while_its_confirm_box_is_open(app, monkeypatch):
+    _connect(app)
+    monitor = app.pages["monitor"]
+    _until(app, lambda: not monitor._pending)
+    read = []
+    monkeypatch.setattr(app.motor, "read_dynamic", lambda page, stop=None: read.append(page) or {})
+
+    def poll_while_the_box_is_open(*_a, **_k):
+        monitor.refresh()
+        _until(app, lambda: not monitor._pending)
+        return False
+
+    monkeypatch.setattr(app, "confirm", poll_while_the_box_is_open)
+    monitor.kind.set("dynamic")
+    monitor._source_changed()
+    assert not read and monitor.kind.get() == "monitor"
 
 
 def test_language_and_axis_refusals_open_no_box_while_mit_streams(multi, monkeypatch):

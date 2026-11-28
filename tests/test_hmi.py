@@ -2330,17 +2330,17 @@ def test_monitor_values_show_a_question_mark_after_a_failed_read_until_one_succe
     monitor = app.pages["monitor"]
     _until(app, lambda: monitor.tree.exists("Data01") and not monitor._pending)
     before = _values(monitor, "value")
-    assert before and "?" not in before.values()
+    assert before and "？" not in before.values()
     names = {iid: monitor.tree.set(iid, "name") for iid in before}
     real = app.motor.read_monitor
     _fail_reads(app, monkeypatch, "read_monitor")
     monitor.refresh()
-    _until(app, lambda: not monitor._pending and set(_values(monitor, "value").values()) == {"?"})
+    _until(app, lambda: not monitor._pending and set(_values(monitor, "value").values()) == {"？"})
     assert {iid: monitor.tree.set(iid, "name") for iid in before} == names
     monkeypatch.setattr(app.motor, "read_monitor", real)
     monitor._backoff = 0
     monitor.refresh()
-    _until(app, lambda: not monitor._pending and "?" not in _values(monitor, "value").values())
+    _until(app, lambda: not monitor._pending and "？" not in _values(monitor, "value").values())
 
 
 def test_monitor_values_show_a_question_mark_after_disconnect_and_axis_window_too(multi):
@@ -2351,16 +2351,15 @@ def test_monitor_values_show_a_question_mark_after_disconnect_and_axis_window_to
     _until(multi, lambda: page.tree.exists("Data01"))
     keys = list(_values(page, "value"))
     names = {iid: page.tree.set(iid, "name") for iid in keys}
-    window.show_online(True)
     page.on_disconnected()
-    assert set(_values(page, "value").values()) == {"?"}
+    assert set(_values(page, "value").values()) == {"？"}
     assert {iid: page.tree.set(iid, "name") for iid in keys} == names
     monitor = multi.pages["monitor"]
     _until(multi, lambda: monitor.tree.exists("Data01") and not monitor._pending)
     rows = list(_values(monitor, "value"))
     multi.disconnect()
     _pump(multi, 0.5)
-    assert rows and set(_values(monitor, "value").values()) == {"?"}
+    assert rows and set(_values(monitor, "value").values()) == {"？"}
 
 
 def test_monitor_chart_and_logger_never_get_a_question_mark(app, monkeypatch, tmp_path):
@@ -2377,28 +2376,28 @@ def test_monitor_chart_and_logger_never_get_a_question_mark(app, monkeypatch, tm
     _until(app, lambda: not monitor._pending)
     rows, points = monitor._log_rows, list(monitor.charts["Data01"].data)
     monitor.refresh()
-    _until(app, lambda: not monitor._pending and monitor.tree.set("Data01", "value") == "?")
+    _until(app, lambda: not monitor._pending and monitor.tree.set("Data01", "value") == "？")
     assert monitor._log_rows == rows and list(monitor.charts["Data01"].data) == points
     monitor._stop_logger()
-    assert "?" not in log.read_text()
+    assert "？" not in log.read_text()
 
 
 def test_diagnosis_values_show_a_question_mark_after_a_failed_read_and_after_disconnect(app, monkeypatch):
     _connect(app)
     diag = _diag_refresh(app, lambda rows: len(rows) > 2)
-    assert "?" not in _values(diag, "value").values()
+    assert "？" not in _values(diag, "value").values()
     shown = {iid: diag.tree.set(iid, "source") for iid in _values(diag, "value")}
     real = app.motor.read_diagnosis
     _fail_reads(app, monkeypatch, "read_diagnosis")
     diag.refresh()
-    _until(app, lambda: not diag._pending and set(_values(diag, "value").values()) == {"?"})
+    _until(app, lambda: not diag._pending and set(_values(diag, "value").values()) == {"？"})
     assert set(shown) == set(_values(diag, "value"))
     monkeypatch.setattr(app.motor, "read_diagnosis", real)
     diag.refresh()
-    _until(app, lambda: not diag._pending and "?" not in _values(diag, "value").values())
+    _until(app, lambda: not diag._pending and "？" not in _values(diag, "value").values())
     app.disconnect()
     _pump(app, 0.5)
-    assert set(_values(diag, "value").values()) == {"?"}
+    assert set(_values(diag, "value").values()) == {"？"}
 
 
 def test_diagnosis_na_rows_stay_na_while_connected(app, monkeypatch):
@@ -2415,7 +2414,130 @@ def test_diagnosis_na_rows_stay_na_while_connected(app, monkeypatch):
     )
     diag.refresh()
     _until(app, lambda: not diag._pending and diag.tree.set(key, "value") == "NA")
-    assert "?" not in _values(diag, "value").values()
+    assert "？" not in _values(diag, "value").values()
+
+
+def test_marking_a_node_offline_shows_question_marks_on_its_paused_axis_windows(multi):
+    multi.open_axis_monitor(7)
+    multi.open_axis_monitor(7, "diag")
+    monitor, diag = multi.axis_windows[7], multi.axis_windows[(7, "diag")]
+    _until(multi, lambda: monitor.page.tree.exists("Data01") and not monitor.page._pending)
+    monitor.page.hold.set(True)
+    diag.page.refresh()
+    _until(multi, lambda: diag.page.rows and not diag.page._pending)
+    multi.mark_offline(7)
+    assert "離線" in monitor.title() and "離線" in diag.title()
+    assert set(_values(monitor.page, "value").values()) == {"？"}
+    assert set(_values(diag.page, "value").values()) == {"？"}
+
+
+def test_marking_the_current_axis_offline_shows_question_marks_on_its_pages(multi):
+    monitor = multi.pages["monitor"]
+    _until(multi, lambda: monitor.tree.exists("Data01") and not monitor._pending)
+    monitor.hold.set(True)
+    diag = _diag_refresh(multi, lambda rows: len(rows) > 2)
+    _until(multi, lambda: not monitor._pending)
+    multi.mark_offline(7)
+    assert "？" not in _values(monitor, "value").values() and "？" not in _values(diag, "value").values()
+    multi.mark_offline(6)
+    assert set(_values(monitor, "value").values()) == {"？"}
+    assert set(_values(diag, "value").values()) == {"？"}
+
+
+def test_diagnosis_rows_go_with_the_tree_when_the_data_file_is_gone(app, monkeypatch):
+    from dataclasses import replace
+
+    _connect(app)
+    diag = _diag_refresh(app, lambda rows: len(rows) > 2)
+    monkeypatch.setattr(app.motor, "_driver", replace(app.motor.driver, has_ddi2=False))
+    diag.refresh()
+    assert diag.tree.get_children() == ("no-ddi2",)
+    app.disconnect()
+    assert app.pages["od"].motor is None
+
+
+def test_first_read_failing_after_connect_shows_the_rows_with_question_marks(app, monkeypatch):
+    from dexmart.motor import Motor
+
+    def fail(*a, **k):
+        raise TimeoutError("no answer")
+
+    reads = Motor.read_monitor, Motor.read_diagnosis
+    monkeypatch.setattr(Motor, "read_monitor", fail)
+    monkeypatch.setattr(Motor, "read_diagnosis", fail)
+    _connect(app)
+    monitor, diag = app.pages["monitor"], app.pages["diag"]
+    items = list(monitor.items)
+    keys = [d.key for d in app.motor.driver.diagnosis]
+    assert items and keys
+    _until(app, lambda: list(_values(monitor, "value")) == items)
+    assert set(_values(monitor, "value").values()) == {"？"}
+    assert monitor.tree.set(items[0], "name") == monitor.items[items[0]].name
+    _until(app, lambda: list(_values(diag, "value")) == keys)
+    assert set(_values(diag, "value").values()) == {"？"}
+    first = app.motor.driver.diagnosis[0]
+    assert diag.tree.set(first.key, "name") == first.name and diag.tree.exists(f"g:{first.group}")
+    monkeypatch.setattr(Motor, "read_monitor", reads[0])
+    monkeypatch.setattr(Motor, "read_diagnosis", reads[1])
+    _until(app, lambda: not monitor._pending)
+    monitor._backoff = 0
+    monitor.refresh()
+    diag = _diag_refresh(app, lambda rows: len(rows) == len(keys))
+    _until(app, lambda: not monitor._pending and "？" not in _values(monitor, "value").values())
+    assert list(_values(monitor, "value")) == items
+    assert "？" not in _values(diag, "value").values() and list(_values(diag, "value")) == keys
+
+
+def _blocked_first_call(monkeypatch, motor, name, stale):
+    real = getattr(motor, name)
+    gate, calls = threading.Event(), []
+
+    def slow(*a, **k):
+        calls.append(1)
+        if len(calls) > 1:
+            return real(*a, **k)
+        gate.wait(5)
+        return stale(real(*a, **k))
+
+    monkeypatch.setattr(motor, name, slow)
+    return gate, calls
+
+
+def test_monitor_drops_a_read_that_finishes_after_the_source_changed(app, monkeypatch):
+    _connect(app)
+    monitor = app.pages["monitor"]
+    _until(app, lambda: monitor.tree.exists("Data01") and not monitor._pending)
+    monitor.hold.set(True)
+    gate, calls = _blocked_first_call(monkeypatch, app.motor, "read_monitor", lambda r: r)
+    try:
+        monitor.refresh()
+        _until(app, lambda: calls)
+        monitor.kind.set("history")
+        monitor._source_changed()
+    finally:
+        gate.set()
+    _until(app, lambda: not monitor._pending)
+    assert not monitor.tree.exists("Data01")
+
+
+def test_diagnosis_drops_a_read_from_before_an_axis_switch_and_back(multi, monkeypatch):
+    from dataclasses import replace
+
+    def stale(rows):
+        return [replace(r, name="STALE") for r in rows]
+
+    diag = _diag_refresh(multi, lambda rows: len(rows) > 2)
+    gate, calls = _blocked_first_call(monkeypatch, multi.motor, "read_diagnosis", stale)
+    try:
+        diag.refresh()
+        _until(multi, lambda: calls)
+        multi.select_axis(7)
+        multi.select_axis(6)
+    finally:
+        gate.set()
+    _until(multi, lambda: not diag._pending)
+    _pump(multi, 0.2)
+    assert "STALE" not in {diag.tree.set(iid, "name") for iid in diag.tree.get_children()}
 
 
 def test_diagnosis_resolved_text_follows_the_interface_language(app):

@@ -2555,6 +2555,88 @@ def test_diagnosis_marked_offline_before_the_first_read_shows_question_marks(mul
         gate.set()
 
 
+def _pick_offline_file(app, prefix):
+    from dexmart.driverlist import _load
+
+    params = app.pages["params"]
+    label = next(x for x in params.offline_box.cget("values") if x.startswith(prefix))
+    params.offline_box.set(label)
+    params._offline_picked()
+    return _load(params._offline_files[label])
+
+
+def test_before_the_first_connect_monitor_and_diagnosis_list_the_offline_files_rows_with_question_marks(app):
+    from dexmart.driverlist import _load
+
+    params, monitor, diag = app.pages["params"], app.pages["monitor"], app.pages["diag"]
+    shown = _load(params._offline_files[params.offline_box.get()])
+    assert list(_values(diag, "value")) == [d.key for d in shown.diagnosis]
+    driver = _pick_offline_file(app, "OMS2MD1 V0101")
+    items = driver.monitor["User"]
+    assert list(_values(monitor, "value")) == [i.key for i in items]
+    assert set(_values(monitor, "value").values()) == {"？"}
+    assert monitor.tree.set(items[0].key, "name") == items[0].name
+    assert list(_values(diag, "value")) == [d.key for d in driver.diagnosis]
+    assert set(_values(diag, "value").values()) == {"？"}
+    assert app.controller is None
+
+
+def test_monitor_source_change_while_not_connected_lists_that_sources_rows_with_question_marks(
+    app, monkeypatch
+):
+    monkeypatch.setattr(app, "confirm", lambda *a, **k: pytest.fail("no box while not connected"))
+    driver = _pick_offline_file(app, "OMS2MD1 V0101")
+    monitor = app.pages["monitor"]
+    dynamic, _, history = monitor.source_buttons
+    monitor.history.set("Alarm")
+    history.invoke()
+    assert list(_values(monitor, "value")) == [i.key for i in driver.alarm_history]
+    assert set(_values(monitor, "value").values()) == {"？"}
+    monitor.history.set("Warning")
+    history.invoke()
+    assert list(_values(monitor, "value")) == [f"W{i:02d}" for i in range(1, 33)]
+    assert set(_values(monitor, "value").values()) == {"？"}
+    assert monitor.page_box.cget("values") == tuple(f"Page{p}" for p in sorted(driver.dynamic) if p <= 3)
+    monitor.page.set("Page1")
+    dynamic.invoke()
+    assert list(_values(monitor, "value")) == [i.key for i in driver.dynamic[1]]
+    assert set(_values(monitor, "value").values()) == {"？"}
+
+
+def test_changing_the_offline_file_changes_the_monitor_and_diagnosis_lists(app):
+    monitor, diag = app.pages["monitor"], app.pages["diag"]
+    _pick_offline_file(app, "OMS2MD1 V0101")
+    driver = _pick_offline_file(app, "I04VDU1 V0503")
+    assert monitor.user_box.cget("values") == ("Motor1", "Motor2")
+    assert list(_values(monitor, "value")) == [i.key for i in driver.monitor["Motor1"]]
+    assert list(_values(diag, "value")) == [d.key for d in driver.diagnosis]
+    assert set(_values(monitor, "value").values()) == set(_values(diag, "value").values()) == {"？"}
+
+
+def test_offline_file_without_ddi2_keeps_the_no_data_row(app, monkeypatch):
+    from dataclasses import replace
+
+    from dexmart import driverlist
+
+    real = driverlist._load
+    monkeypatch.setattr(driverlist, "_load", lambda fs: replace(real(fs), has_ddi2=False))
+    app.pages["params"]._offline_picked()
+    assert app.pages["monitor"].tree.get_children() == ("no-ddi2",)
+    assert app.pages["diag"].tree.get_children() == ("no-ddi2",)
+
+
+def test_connecting_after_the_offline_rows_shows_only_the_drives_rows_with_real_values(app):
+    _pick_offline_file(app, "I04VDU1 V0503")
+    _connect(app)
+    monitor = app.pages["monitor"]
+    _until(app, lambda: not monitor._pending and monitor.tree.exists("Data01"))
+    _until(app, lambda: not monitor._pending and "？" not in _values(monitor, "value").values())
+    assert list(_values(monitor, "value")) == list(monitor.readings)
+    keys = [d.key for d in app.motor.driver.diagnosis]
+    diag = _diag_refresh(app, lambda rows: len(rows) == len(keys))
+    assert list(_values(diag, "value")) == keys and "？" not in _values(diag, "value").values()
+
+
 def _blocked_first_call(monkeypatch, motor, name, stale):
     real = getattr(motor, name)
     gate, calls = threading.Event(), []

@@ -1229,7 +1229,10 @@ class MonitorPage(Page):
 
     def _use_driver(self, driver):
         pages = sorted(p for p in (driver.dynamic if driver else {}) if p <= 3)
-        self.page_box.configure(values=[f"Page{p}" for p in pages])
+        names = [f"Page{p}" for p in pages]
+        self.page_box.configure(values=names)
+        if names and self.page.get() not in names:
+            self.page.set(names[0])
         groups = list(driver.monitor) if driver else []
         self.user_box.configure(values=groups or ["User"])
         self.user_box.set("User" if "User" in groups or not groups else groups[0])

@@ -376,6 +376,9 @@ def pick_model(motor, ident) -> str:
     return "device_name"
 
 
+_UNKNOWN = "?"
+
+
 def _no_data_file(tree, motor, columns) -> bool:
     """True (and one message row in the given columns) when the drive has no .ddi2 file: nothing is read."""
     driver = motor.driver
@@ -1234,6 +1237,7 @@ class MonitorPage(Page):
         self._stop_logger()
         for chart in list(self.charts.values()):
             chart._close()
+        self._show_unknown()
         super().on_disconnected()
 
     def _source_changed(self):
@@ -1289,12 +1293,18 @@ class MonitorPage(Page):
                 return  # disconnected or rebuilt meanwhile
             if isinstance(result, BaseException):
                 self._backoff = min(self._backoff + 1, 5)  # keep trying, slower, until the link answers
+                self._show_unknown()
                 return
             self._backoff = 0
             self.readings = result
             self._show(result)
 
         self.app.worker.submit(reader, done, done)
+
+    def _show_unknown(self):
+        for iid in self.tree.get_children():
+            if iid != "no-ddi2":
+                self.tree.set(iid, "value", _UNKNOWN)
 
     def _show(self, readings):
         new = False
@@ -1514,7 +1524,12 @@ class DiagnosisPage(Page):
         if self._job is not None:
             self.after_cancel(self._job)
             self._job = None
+        self._show_unknown()
         super().on_disconnected()
+
+    def _show_unknown(self):
+        for key in self.rows:
+            self.tree.set(key, "value", _UNKNOWN)
 
     def _tick(self):
         if self.motor is None:
@@ -1536,6 +1551,7 @@ class DiagnosisPage(Page):
                 return
             if isinstance(rows, BaseException):
                 self._drop_resolved()
+                self._show_unknown()
                 return
             new = False
             group = None

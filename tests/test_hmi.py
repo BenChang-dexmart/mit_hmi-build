@@ -2503,6 +2503,25 @@ def _blocked_first_call(monkeypatch, motor, name, stale):
     return gate, calls
 
 
+def test_a_good_read_after_placeholders_drops_the_rows_it_does_not_report(app, monkeypatch):
+    _connect(app)
+    monitor = app.pages["monitor"]
+    _until(app, lambda: monitor.tree.exists("Data01") and not monitor._pending)
+    monitor.hold.set(True)
+    real = app.motor.read_monitor
+    _fail_reads(app, monkeypatch, "read_monitor")
+    monitor._source_changed()
+    monitor.refresh()
+    _until(app, lambda: not monitor._pending and monitor.tree.exists("Data01"))
+    assert monitor.tree.set("Data01", "value") == "？"
+    monkeypatch.setattr(
+        app.motor, "read_monitor", lambda **k: {key: r for key, r in real(**k).items() if key != "Data01"}
+    )
+    monitor.refresh()
+    _until(app, lambda: not monitor._pending and "？" not in _values(monitor, "value").values())
+    assert not monitor.tree.exists("Data01") and _values(monitor, "value")
+
+
 def test_monitor_drops_a_read_that_finishes_after_the_source_changed(app, monkeypatch):
     _connect(app)
     monitor = app.pages["monitor"]

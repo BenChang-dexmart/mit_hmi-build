@@ -362,6 +362,19 @@ def test_every_interface_string_has_simplified_and_english():
     assert all(isinstance(row, str) and row for row in TABLE.values())
 
 
+def test_about_box_points_to_the_third_party_notices_in_both_languages(app, monkeypatch):
+    infos = []
+    monkeypatch.setattr("tkinter.messagebox.showinfo", lambda title, text, **k: infos.append(text))
+    app.show_about()
+    app.set_language("en")
+    _pump(app, 1.0)
+    app.show_about()
+    app.set_language("zh_TW")
+    _pump(app, 1.0)
+    assert len(infos) == 2 and all("THIRD-PARTY-NOTICES.txt" in text for text in infos)
+    assert "第三方開放原始碼元件" in infos[0] and "third-party open-source components" in infos[1]
+
+
 def test_language_switch_rebuilds_and_keeps_the_connection(app):
     _connect(app)
     app.set_language("en")

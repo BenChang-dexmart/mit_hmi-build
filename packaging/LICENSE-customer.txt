@@ -12,7 +12,9 @@ Copyright (c) 2026 創盟電子工業股份有限公司 (Dexmart Co., Ltd.). All
    software, alone or as part of another product, except as an unmodified copy
    given together with Dexmart products to your own customers. You may not
    modify, decompile or reverse engineer it, except where the law allows this
-   despite this restriction.
+   despite this restriction. This does not limit modification of the
+   third-party components named in section 8, or reverse engineering of the
+   software to debug such modifications, as their licenses require.
 
 3. Ownership. Dexmart keeps all rights, title and intellectual property in the
    software. This license does not transfer ownership.
@@ -50,7 +52,8 @@ Copyright (c) 2026 創盟電子工業股份有限公司（Dexmart Co., Ltd.）�
 
 二、限制。不得出售、出租、再授權或散布本軟體，不論單獨或包含在其他產品中；唯一例外是
     與創盟產品一併交付給您自己的客戶的未修改副本。除法律另有允許外，不得修改、反編譯
-    或還原工程。
+    或還原工程；但第八條所列第三方元件依其授權條款所需的修改，以及為除錯此等修改而對
+    本軟體進行的還原工程，不在此限。
 
 三、所有權。本軟體的一切權利與智慧財產權歸創盟所有，本授權不移轉所有權。
 

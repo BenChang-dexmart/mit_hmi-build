@@ -2,12 +2,12 @@
 ==============================================================================
 
 Dexmart HMI (the Windows exe and Setup.exe, the Linux executable and the .deb) includes the
-third-party components below. Each component is licensed under its own terms, reproduced in
-full in this file; for these components those terms take precedence over the Dexmart HMI
-license (LICENSE, section 8). The source code of each open-source component is available
-from its upstream address listed below.
+third-party components below. Each open-source component is licensed under its own terms,
+reproduced in full in this file; for these components those terms take precedence over
+the Dexmart HMI license (LICENSE, section 8). The source code of each open-source
+component is available from its upstream address listed below.
 
-Dexmart HMI（Windows exe 與 Setup.exe、Linux 執行檔與 .deb）包含下列第三方元件。各元件依其
+Dexmart HMI（Windows exe 與 Setup.exe、Linux 執行檔與 .deb）包含下列第三方元件。各開放原始碼元件依其
 自身的授權條款提供，條款全文收錄於本檔；就這些元件而言，其授權條款優先於 Dexmart HMI 授權條款
 （LICENSE 第八條）。各開放原始碼元件的原始碼可由下列上游網址取得。
 
@@ -93,25 +93,25 @@ INDEX
 
 13. OpenSSL
     Package: Windows, Linux
-    Version: 3.x
+    Version: as bundled with the CPython 3.13 Windows build; Linux: system library of the Linux build machine (Ubuntu)
     License: Apache-2.0
     Upstream: https://www.openssl.org/
 
 14. libffi
     Package: Windows, Linux
-    Version: 3.x
+    Version: as bundled with the CPython 3.13 Windows build; Linux: system library of the Linux build machine (Ubuntu)
     License: MIT
     Upstream: https://sourceware.org/libffi/
 
 15. zlib
     Package: Windows, Linux
-    Version: 1.x
+    Version: as bundled with the CPython 3.13 Windows build; Linux: system library of the Linux build machine (Ubuntu)
     License: Zlib
     Upstream: https://zlib.net/
 
 16. SQLite
     Package: Windows
-    Version: 3.x
+    Version: as bundled with the CPython 3.13 Windows build
     License: Public domain
     Upstream: https://www.sqlite.org/
 
@@ -123,13 +123,13 @@ INDEX
 
 18. XZ Utils (liblzma)
     Package: Windows, Linux
-    Version: 5.x
+    Version: as bundled with the CPython 3.13 Windows build; Linux: system library of the Linux build machine (Ubuntu)
     License: 0BSD / public domain (liblzma)
     Upstream: https://tukaani.org/xz/
 
 19. Expat
     Package: Windows, Linux
-    Version: 2.x
+    Version: as bundled with the CPython 3.13 Windows build; Linux: system library of the Linux build machine (Ubuntu)
     License: MIT
     Upstream: https://libexpat.github.io/
 

@@ -60,11 +60,11 @@ jobs:
         run: |
           ver=$(grep -m1 '^__version__' src/dexmart/__init__.py | cut -d'"' -f2)
           bash packaging/linux/build_deb.sh dist/linux/DexmartHMI "$ver" dist/deb
+          dpkg-deb -c dist/deb/dexmart-hmi_${ver}_amd64.deb | grep -q /usr/share/doc/dexmart-hmi/THIRD-PARTY-NOTICES.txt
           sudo apt-get install -y -q ./dist/deb/dexmart-hmi_${ver}_amd64.deb
           test -f /lib/udev/rules.d/99-dexmart-gsusb-can.rules
           test -f /opt/dexmart-hmi/driverlist/OMS2MD1/OMS2MD1_V0100_Note_CH.mdi2
           test -f /opt/dexmart-hmi/eds/OMS2MD1_V0100_20260506_R10_CIA402CAN.eds
-          test -f /usr/share/doc/dexmart-hmi/THIRD-PARTY-NOTICES.txt
           dexmart-hmi --help >/dev/null
           rm -rf ~/.config/dexmart_hmi
           rc=0

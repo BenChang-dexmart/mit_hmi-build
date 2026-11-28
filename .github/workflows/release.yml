@@ -60,7 +60,8 @@ jobs:
         run: |
           ver=$(grep -m1 '^__version__' src/dexmart/__init__.py | cut -d'"' -f2)
           bash packaging/linux/build_deb.sh dist/linux/DexmartHMI "$ver" dist/deb
-          dpkg-deb -c dist/deb/dexmart-hmi_${ver}_amd64.deb | grep -q /usr/share/doc/dexmart-hmi/THIRD-PARTY-NOTICES.txt
+          dpkg-deb -c dist/deb/dexmart-hmi_${ver}_amd64.deb > deb-files.txt
+          for f in usr/share/doc/dexmart-hmi/THIRD-PARTY-NOTICES.txt opt/dexmart-hmi/LICENSE opt/dexmart-hmi/THIRD-PARTY-NOTICES.txt; do grep -q "/$f\$" deb-files.txt; done
           sudo apt-get install -y -q ./dist/deb/dexmart-hmi_${ver}_amd64.deb
           test -f /lib/udev/rules.d/99-dexmart-gsusb-can.rules
           test -f /opt/dexmart-hmi/driverlist/OMS2MD1/OMS2MD1_V0100_Note_CH.mdi2
@@ -134,6 +135,7 @@ jobs:
           if (-not (Test-Path (Join-Path $dir 'driverlist\OMS2MD1\OMS2MD1_V0100_Note_CH.mdi2'))) { throw "driverlist series folders not installed" }
           if (Get-ChildItem (Join-Path $dir 'driverlist') -File) { throw "files left at the top of driverlist" }
           foreach ($f in 'LICENSE', 'THIRD-PARTY-NOTICES.txt') { if (-not (Test-Path (Join-Path $dir $f))) { throw "$f not installed" } }
+          if ((Get-FileHash (Join-Path $dir 'LICENSE')).Hash -ne (Get-FileHash 'packaging\LICENSE-customer.txt').Hash) { throw "the installed LICENSE is not packaging\LICENSE-customer.txt" }
           $q = Start-Process (Join-Path $dir "DexmartHMI.exe") -ArgumentList '--backend','mock' -PassThru
           Start-Sleep -Seconds 10
           if ($q.HasExited) { throw "installed exe exited early: $($q.ExitCode)" }

@@ -53,6 +53,7 @@ Source: "..\..\app\eds\*"; DestDir: "{app}\eds"; Flags: ignoreversion
 Source: "..\..\app\README.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\docs\manual\DexmartHMI-Manual.pdf"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE-customer.txt"; DestDir: "{app}"; DestName: "LICENSE"; Flags: ignoreversion
+Source: "..\THIRD-PARTY-NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "driver\*"; DestDir: "{app}\driver"; Flags: ignoreversion
 
 [Icons]

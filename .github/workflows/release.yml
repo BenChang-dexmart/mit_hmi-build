@@ -64,6 +64,7 @@ jobs:
           test -f /lib/udev/rules.d/99-dexmart-gsusb-can.rules
           test -f /opt/dexmart-hmi/driverlist/OMS2MD1/OMS2MD1_V0100_Note_CH.mdi2
           test -f /opt/dexmart-hmi/eds/OMS2MD1_V0100_20260506_R10_CIA402CAN.eds
+          test -f /usr/share/doc/dexmart-hmi/THIRD-PARTY-NOTICES.txt
           dexmart-hmi --help >/dev/null
           rm -rf ~/.config/dexmart_hmi
           rc=0
@@ -132,6 +133,7 @@ jobs:
           $dir = Join-Path $env:ProgramFiles "Dexmart HMI"
           if (-not (Test-Path (Join-Path $dir 'driverlist\OMS2MD1\OMS2MD1_V0100_Note_CH.mdi2'))) { throw "driverlist series folders not installed" }
           if (Get-ChildItem (Join-Path $dir 'driverlist') -File) { throw "files left at the top of driverlist" }
+          foreach ($f in 'LICENSE', 'THIRD-PARTY-NOTICES.txt') { if (-not (Test-Path (Join-Path $dir $f))) { throw "$f not installed" } }
           $q = Start-Process (Join-Path $dir "DexmartHMI.exe") -ArgumentList '--backend','mock' -PassThru
           Start-Sleep -Seconds 10
           if ($q.HasExited) { throw "installed exe exited early: $($q.ExitCode)" }

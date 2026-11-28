@@ -42,6 +42,7 @@ NODE_ID_PARAM = "09-19"  # RS485/CAN node id
 # 07-21 / 07-22 (Basic Joint Control Kp / Ks, v8 §17.12) in EEP and RAM
 _JOINT_GAIN_OBJECTS = frozenset((index, sub) for index in (0x3007, 0x3043) for sub in (21, 22))
 MAINTENANCE_INDEX = 0x300A  # CANopen v8 §14.3, write-only, sub 00h
+WARNING_HISTORY_SUBS = range(1, 33)
 UNKNOWN = "UNKNOWN"  # identity string the drive did not give (SDO abort or protocol error); Motor.identity
 ALARM_RESET, CLEAR_ALARM_HISTORY, CLEAR_COM_ERROR_HISTORY, CONFIGURE = 0x0000, 0x0022, 0x0026, 0x0027
 # A_HMI (UART) command codes 32, 33 and 37. CANopen v8 §14.3 lists only the four above, whose values equal
@@ -773,7 +774,7 @@ class Motor:
 
     def read_warning_history_raw(self) -> list[int]:
         """3047h sub 1..32. The .ddi2 files do not describe this page, so values stay raw."""
-        return [self._sdo.read_u16(0x3047, sub) for sub in range(1, 33)]
+        return [self._sdo.read_u16(0x3047, sub) for sub in WARNING_HISTORY_SUBS]
 
     def read_diagnosis(self) -> list["_monitor.DiagReading"]:
         data = self._require_data_file()

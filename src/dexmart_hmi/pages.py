@@ -32,7 +32,7 @@ from dexmart.errors import (
     SdoProtocolError,
     SessionClosedError,
 )
-from dexmart.motor import NODE_ID_PARAM
+from dexmart.motor import NODE_ID_PARAM, WARNING_HISTORY_SUBS
 from dexmart.snapshot import Snapshot, load_pelb, save_pelb
 
 from . import log, theme
@@ -42,6 +42,7 @@ from .worker import JobCancelled, MitStreamer, brief, describe
 
 _PID = re.compile(r"\d\d-\d\d")
 _PID_TOKEN = re.compile(r"(?<![0-9A-Za-z-])\d\d-\d\d(?![0-9A-Za-z-])")
+_WARNING_KEYS = tuple(f"W{sub:02d}" for sub in WARNING_HISTORY_SUBS)
 
 
 def _stripe(tree):
@@ -1255,7 +1256,7 @@ class MonitorPage(Page):
         self._read_gen += 1
         self.tree.delete(*self.tree.get_children())
         driver = self.motor.driver if self.motor else None
-        items = []
+        items, keys = [], ()
         if driver is not None:
             kind = self.kind.get()
             if kind == "monitor":
@@ -1266,7 +1267,9 @@ class MonitorPage(Page):
                 items = driver.alarm_history
             elif self.history.get() == "COM_Error":
                 items = driver.com_error_history
-        self.items = {i.key: i for i in items}
+            else:
+                keys = _WARNING_KEYS
+        self.items = {i.key: i for i in items} | dict.fromkeys(keys)
 
     def _reader(self):
         m, kind = self.motor, self.kind.get()
@@ -1281,7 +1284,7 @@ class MonitorPage(Page):
             return m.read_alarm_history
         if hist == "COM_Error":
             return m.read_com_error_history
-        return lambda: {f"W{i + 1:02d}": v for i, v in enumerate(m.read_warning_history_raw())}
+        return lambda: dict(zip(_WARNING_KEYS, m.read_warning_history_raw(), strict=True))
 
     def refresh(self):
         if self.motor is None or self._pending or _no_data_file(self.tree, self.motor, (2,)):
@@ -1307,10 +1310,14 @@ class MonitorPage(Page):
     def show_unknown(self):
         if self.tree.exists("no-ddi2"):
             return
-        missing = [i for i in self.items.values() if not self.tree.exists(i.key)]
-        for i in missing:
-            values = (f"{i.modbus:04X}h", i.key, i.name, _UNKNOWN, i.description)
-            self.tree.insert("", "end", iid=i.key, values=values)
+        missing = [(key, i) for key, i in self.items.items() if not self.tree.exists(key)]
+        for key, i in missing:
+            values = (
+                (f"{i.modbus:04X}h", key, i.name, _UNKNOWN, i.description)
+                if i is not None
+                else ("", key, "", _UNKNOWN, "")
+            )
+            self.tree.insert("", "end", iid=key, values=values)
         if missing:
             _stripe(self.tree)
         for iid in self.tree.get_children():
@@ -1543,6 +1550,9 @@ class DiagnosisPage(Page):
         super().on_disconnected()
 
     def show_unknown(self):
+        driver = self.motor.driver if self.motor else None
+        if not self.tree.get_children() and driver is not None and driver.has_ddi2:
+            self._show_placeholders(driver.diagnosis)
         for iid in self.tree.get_children():
             if iid != "no-ddi2" and not iid.startswith("g:"):
                 self.tree.set(iid, "value", _UNKNOWN)
@@ -1585,8 +1595,6 @@ class DiagnosisPage(Page):
                 return
             if isinstance(rows, BaseException):
                 self._drop_resolved()
-                if not self.tree.get_children():
-                    self._show_placeholders(m.driver.diagnosis)
                 self.show_unknown()
                 return
             new = False

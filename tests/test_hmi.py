@@ -2616,6 +2616,19 @@ def test_monitor_source_change_while_not_connected_lists_that_sources_rows_with_
     assert set(_values(monitor, "value").values()) == {"？"}
 
 
+def test_a_dynamic_page_the_new_file_lacks_falls_back_to_its_first_page(app):
+    monitor = app.pages["monitor"]
+    dynamic = monitor.source_buttons[0]
+    _pick_offline_file(app, "OMS2MD1 V0101")
+    monitor.page.set("Page3")
+    dynamic.invoke()
+    driver = _pick_offline_file(app, "H06MDS1 V0100")
+    assert "Page3" not in monitor.page_box.cget("values")
+    dynamic.invoke()
+    assert monitor.page.get() == "Page0"
+    assert list(_values(monitor, "value")) == [i.key for i in driver.dynamic[0]]
+
+
 def test_a_row_opens_no_chart_while_not_connected(app):
     _pick_offline_file(app, "OMS2MD1 V0101")
     monitor = app.pages["monitor"]

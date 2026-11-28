@@ -619,6 +619,22 @@ Homing（RAM 05-23 = 500 加 Configure 當斷訊保護；CiA 402 視窗 Homing�
 SERVO-ON（14）補測：操作員又在轉動中送 X0＋X6，仍沒有變化；停止時單獨送 X6 沒做。作用仍 UNKNOWN（`docs/COMPANY_QUESTIONS.md` C-5）。
 結束：RAM 01-11 = 5 加 Configure（Data01 = 6，Servo Off）。RAM 09-04 = 8、09-07 = 14 留到斷電。
 
+### 1.8.0 發布版實機（2026-11-28 09:17～11:26，PJI106 node 6，韌體 OMS2MD1V101b 2026112010T2，can0 1 Mbps，空載，操作員執行；HMI da80467）
+
+清單與逐步結果：`.audit/bench-2026-11-28.checklist.md`（未追蹤）；candump `bench_evidence/20261128-091740-candump.log`、`bench_evidence/20261128-095000-candump.log`；Windows 截圖與日誌 `bench_evidence/20261128-windows/`。
+
+- 唯讀（Claude，`scripts/bench_readonly.py`）：23 段中 22 段 ok；`read_monitor_engineer` 依設計拒絕（此韌體沒有 3049h）。驅動器型號檔 OMS2MD1_V0101。
+- **V0101 的 07-23：Max/Min（301Bh:17h／3025h:17h）讀出 0／0，但 EEP 寫 32 被接受（SDO 回覆 60，讀回 EEP 與 RAM 都是 32），寫回 0 也被接受。** V0100（2026-10-05）同樣的 0..0 會 abort `0x06090030`。V0101 對 07-24、07-25 的反應沒試：UNKNOWN。07-23 = 32 時 MIT 的位置範圍是否改成 3.2 rad：沒有在 MIT 下驗證（寫回 0 後才做 MIT），UNKNOWN。
+- 47(a)、48(a)(b)：發布版連線用 `OMS2MD1_V0101_Note_CH.mdi2`；OD 用 OMS2MD1 V0100 EDS；全部重新讀取 35338 筆回覆、0 abort。
+- 49(a)：一顆馬達時參數複製視窗可開，目標區「匯流排上沒有其他在線的馬達。」；等級 0「不複製」01～09 = 16、14、17、24、14、7、26、30、32（V0101 檔；Linux 與 Windows 相同）。
+- 49(m)：等級 0 雙擊工程級 01-23 與保留列都跳「需要存取等級 3」框、沒有寫入；等級 3 寫 RAM 01-23 成功並讀回。存取等級 3064h:7Bh 寫 3 與 0 都被接受。保留列在等級 3 的寫入沒做。
+- 參數檔「寫入驅動器」（等級 0）：確認框 1 列、工程級 69 與保留 86 不寫、先備份；candump 只有 EEP 03-05 的寫入，讀回原值。
+- MIT：Enable → 180 s 連續送出（200 幀/s，最大間隔 13.5 ms）→ ■ 送 FD，FD 後沒有寫入；馬達走到目標並放鬆。MIT 中切語言、監看選 Dynamic、參數檔「比較」「寫入驅動器」都只在狀態列提示、不跳框、沒有寫入。
+- 確認框開著時按 Esc：關掉確認框並觸發急停（FD），沒有寫入（Linux／GNOME）。
+- 斷電重開時 HMI 顯示 Time Out，約 3 s 後自動恢復，不用重新連線。
+- Windows 11（真實電腦）：免安裝 zip 與 Setup.exe 都能安裝並執行；Setup.exe 的 WinUSB 工作項目安裝後，gs_usb 通道 0 連上 node 6、MIT Enable／Disable、Esc 急停正常；中文選單與複製視窗的 ☑／☐ 正常。安裝精靈本身是英文介面（CI 的 Inno Setup 沒有 ChineseTraditional.isl）。客戶授權條款版的授權頁英文段顯示正常，中文段沒有截圖：UNKNOWN。換版疊裝（47(e)）沒做。
+- 一顆馬達做不到、仍未驗證：多目標複製、MIT 多軸、Net IO、Homing 等；說明書其餘「尚未經實機驗證」記號保留。
+
 ## 已知限制（1.0.0）
 
 不修、等上機或下一版才處理的行為（來源：2026-10-05 全面審查的 🟢 與「已知限制」、各子專案 ledger 核對後仍開放的項目、1.0.0 最終審查）：

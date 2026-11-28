@@ -170,7 +170,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <h2 id="s2-1">2.1 安裝</h2>
 <table>
 <tr><th style="width:18%">平台</th><th>安裝方式</th></tr>
-<tr><td>Windows</td><td>執行 <code>DexmartHMI-&lt;版本&gt;-Windows-Setup.exe</code>。安裝程式會一起安裝 gs_usb 轉接器（InnoMaker／candleLight）的 WinUSB 驅動，不需要 Zadig。安裝檔沒有程式碼簽章，Windows 會出現 SmartScreen 警告：按「其他資訊」→「仍要執行」。<span class="unv" data-mark="M01" data-step="47(e)；8.3 Windows">尚未經實機驗證</span></td></tr>
+<tr><td>Windows</td><td>執行 <code>DexmartHMI-&lt;版本&gt;-Windows-Setup.exe</code>。安裝程式會一起安裝 gs_usb 轉接器（InnoMaker／candleLight）的 WinUSB 驅動，不需要 Zadig。安裝檔沒有程式碼簽章，Windows 會出現 SmartScreen 警告：按「其他資訊」→「仍要執行」。</td></tr>
 <tr><td>Linux（Ubuntu 22.04／24.04）</td><td>安裝 <code>dexmart-hmi_&lt;版本&gt;_amd64.deb</code>，從應用程式選單開啟。安裝時會加入 udev 規則，gs_usb 轉接器插上後自動啟用 can0。<span class="unv" data-mark="M02" data-step="47(e)；8.3 Linux .deb">尚未經實機驗證</span></td></tr>
 <tr><td>免安裝版</td><td>解壓 <code>DexmartHMI-&lt;版本&gt;.zip</code>，雙擊 Windows exe 或 Linux 執行檔。zip 內的 <code>README.txt</code> 有轉接器設定說明。</td></tr>
 </table>
@@ -581,7 +581,7 @@ DELAY 500</pre>
 <table>
 <tr><th style="width:34%">項目</th><th>存取等級 0</th><th>存取等級 3</th></tr>
 <tr><td>使用者級參數（參數檔 Lv = 0）</td><td>可讀寫</td><td>可讀寫</td></tr>
-<tr><td>工程級參數（參數檔 Lv = 1，例如馬達／Sensor 類型、Encoder Offset、保護點、位置校正值）<span class="unv" data-mark="M24" data-step="49(m)">尚未經實機驗證</span></td><td>參數欄顯示「-」，看得到數值，不能修改；參數檔「寫入驅動器」與「參數複製」會略過這些參數</td><td>顯示名稱與說明，可修改、可寫入（有風險，見下方）</td></tr>
+<tr><td>工程級參數（參數檔 Lv = 1，例如馬達／Sensor 類型、Encoder Offset、保護點、位置校正值）</td><td>參數欄顯示「-」，看得到數值，不能修改；參數檔「寫入驅動器」與「參數複製」會略過這些參數</td><td>顯示名稱與說明，可修改、可寫入（有風險，見下方）</td></tr>
 <tr><td>保留參數（參數檔標為保留、沒有名稱，參數欄顯示「-」，例如 OMS2MD1 V0100 的 06-27、09-25）<span class="unv" data-mark="M25" data-step="49(m)">尚未經實機驗證</span></td><td>看得到數值，不能修改；參數檔「寫入驅動器」與「參數複製」會略過這些參數</td><td>可從小算盤或參數檔視窗雙擊單筆寫入，名稱仍是「-」；參數檔「寫入驅動器」不寫，「參數複製」預設不複製、要自己取消勾選（有風險，見下方）</td></tr>
 <tr><td>進階工具（五個按鈕；工具 → 清除歷史紀錄）、驅動器型號</td><td>可用</td><td>可用</td></tr>
 <tr><td>控制功能（MIT、CiA 402、Multi-Drive、Net IO）、監視、診斷</td><td>可用</td><td>可用</td></tr>

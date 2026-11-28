@@ -2143,7 +2143,7 @@ class App(tk.Tk):
         for window in list(self.axis_windows.values()):
             if window.node == node:
                 window.show_online(False)
-        if self.motor is not None and self.motor.node == node:  # a paused monitor would keep its last values
+        if self.motor is not None and self.motor.node == node:
             self.pages["monitor"].show_unknown()
             self.pages["diag"].show_unknown()
 

@@ -1213,7 +1213,7 @@ class MonitorPage(Page):
         self._log_rows = 0
         self._job = None
         self._pending = False
-        self._gen = 0  # bumped on a source change, connect and disconnect: a read from before is dropped
+        self._read_gen = 0
         self._backoff = 0
         self._dynamic_ok = False
 
@@ -1238,7 +1238,7 @@ class MonitorPage(Page):
         self._stop_logger()
         for chart in list(self.charts.values()):
             chart._close()
-        self._gen += 1
+        self._read_gen += 1
         self.show_unknown()
         super().on_disconnected()
 
@@ -1252,7 +1252,7 @@ class MonitorPage(Page):
                 self._dynamic_ok = True
             else:
                 self.kind.set("monitor")
-        self._gen += 1
+        self._read_gen += 1
         self.tree.delete(*self.tree.get_children())
         driver = self.motor.driver if self.motor else None
         items = []
@@ -1288,11 +1288,11 @@ class MonitorPage(Page):
             return
         reader = self._reader()
         self._pending = True
-        gen = self._gen
+        gen = self._read_gen
 
         def done(result):
             self._pending = False
-            if self._gen != gen:
+            if self._read_gen != gen:
                 return
             if isinstance(result, BaseException):
                 self._backoff = min(self._backoff + 1, 5)  # keep trying, slower, until the link answers
@@ -1305,7 +1305,6 @@ class MonitorPage(Page):
         self.app.worker.submit(reader, done, done)
 
     def show_unknown(self):
-        """Every value cell shows ？, with a row for each item of the source that no read has filled yet."""
         if self.tree.exists("no-ddi2"):
             return
         missing = [i for i in self.items.values() if not self.tree.exists(i.key)]
@@ -1522,11 +1521,11 @@ class DiagnosisPage(Page):
         self.rows: dict = {}
         self._job = None
         self._pending = False
-        self._gen = 0  # bumped on connect and disconnect: a read from before A -> B -> A is dropped
+        self._read_gen = 0
 
     def on_connected(self, motor):
         super().on_connected(motor)
-        self._gen += 1
+        self._read_gen += 1
         self.tree.delete(*self.tree.get_children())
         self.rows = {}
         self.refresh()
@@ -1537,7 +1536,7 @@ class DiagnosisPage(Page):
         if self._job is not None:
             self.after_cancel(self._job)
             self._job = None
-        self._gen += 1
+        self._read_gen += 1
         self.show_unknown()
         super().on_disconnected()
 
@@ -1546,8 +1545,12 @@ class DiagnosisPage(Page):
             if iid != "no-ddi2" and not iid.startswith("g:"):
                 self.tree.set(iid, "value", _UNKNOWN)
 
+    def _show_placeholders(self, items):
+        for d in items:
+            self._put(d.key, d.group, (d.name, d.source, _UNKNOWN, d.description))
+        _stripe(self.tree)
+
     def _put(self, key, group, row) -> bool:
-        """Writes one row under its group's section row; True when the row is new."""
         if not self.tree.exists(f"g:{group}"):
             self.tree.insert("", "end", iid=f"g:{group}", values=(group, "", "", ""), tags=("section",))
         if self.tree.exists(key):
@@ -1569,21 +1572,19 @@ class DiagnosisPage(Page):
         if m is None or self._pending:
             return
         if _no_data_file(self.tree, m, (0,)):
-            self.rows = {}  # their tree rows are gone
+            self.rows = {}
             return
         self._pending = True
-        gen = self._gen
+        gen = self._read_gen
 
         def done(rows):
             self._pending = False
-            if self._gen != gen:
+            if self._read_gen != gen:
                 return
             if isinstance(rows, BaseException):
                 self._drop_resolved()
-                if not self.tree.get_children():  # kept out of self.rows: a placeholder opens nothing
-                    for d in m.driver.diagnosis:
-                        self._put(d.key, d.group, (d.name, d.source, _UNKNOWN, d.description))
-                    _stripe(self.tree)
+                if not self.tree.get_children():
+                    self._show_placeholders(m.driver.diagnosis)
                 self.show_unknown()
                 return
             new = False

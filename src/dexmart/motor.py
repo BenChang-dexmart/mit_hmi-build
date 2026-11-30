@@ -1668,6 +1668,12 @@ class Motor:
                 self.watchdog_tripped = False  # the zero-gain MIT while disabled is allowed again
             self._cond.notify_all()
 
+    @property
+    def mit_on(self) -> bool:
+        """FC or a MIT frame sent and no FD since (disable() or the watchdog's)."""
+        with self._cond:
+            return self._mit_active
+
     # watchdog: the drive's own CAN timeout (05-23) is off by default and any SDO traffic resets it
     @property
     def watchdog(self) -> float | None:

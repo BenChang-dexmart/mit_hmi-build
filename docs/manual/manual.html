@@ -543,7 +543,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <tr><td>SDO 寫入 Net IO（3014h）</td><td>和 Net IO 視窗相同。急停把 X 清為 0。09-16 反相時不送 X = 0（會打開所有輸入）。</td></tr>
 <tr><td>SDO 寫入 CiA 402（6040h、6060h、607Ah、60FFh）</td><td>01-11 要是 5；60FFh、607Ah 要先在 CiA 402 視窗設好速度上限；CiA 402 仍啟用時不改 6060h。急停送 Disable Voltage。力矩模式（6060h = -1、4、10）與 6071h 不送，驅動器停在力矩模式時也不送 Enable Operation：力矩只能在 CiA 402 視窗送（那裡才有 05-23 檢查與速度保護）。</td></tr>
 </table>
-<p>以下情況拒送：Node 沒有連線（急停無法停止它）；MIT 控制視窗或 MIT 多軸控制正在連續送出（任何一軸）；該 Node 正被 CiA 402、Multi-Drive 或 Net IO 視窗控制；在 Mini-Master 讓它運轉的期間改控制模式（01-11、6060h）；其他種類的幀（例如分段 SDO 寫入、TPDO 與回覆的 ID）。按 Esc、■ 急停或中斷連線時，正在執行的指令清單會停止，並送出上表的停止命令。Mini-Master 讓一個 Node 運轉的期間（CiA 402 啟用、Net IO X 不是 0、Mini-Master 送過 Multi-Drive 運轉指令，到 Mini-Master 自己送 FREE、SVOFF 或按 Esc 為止；UART 的廣播到按 Esc 為止），其他功能把它當成 Mini-Master 控制中，例如參數複製、Configure 與 01-11 的寫入會拒絕。</p>
+<p>以下情況拒送：Node 沒有連線（急停無法停止它）；MIT 控制視窗或 MIT 多軸控制正在連續送出（任何一軸）；該 Node 正被 CiA 402、Multi-Drive 或 Net IO 視窗控制；在 Mini-Master 讓它運轉的期間改控制模式（01-11、6060h）；其他種類的幀（例如分段 SDO 寫入、TPDO 與回覆的 ID）。按 Esc、■ 急停或中斷連線時，正在執行的指令清單會停止，並送出上表的停止命令。Mini-Master 讓一個 Node 運轉的期間（送過 MIT FC 或控制幀到送出 FD 為止，包括 0.1 秒沒有下一幀時自動送出的 FD；CiA 402 啟用、Net IO X 不是 0、Mini-Master 送過 Multi-Drive 運轉指令，到 Mini-Master 自己送 FREE、SVOFF 或按 Esc 為止；UART 的廣播到按 Esc 為止；這些幀排隊等待或正在送出時也算），其他功能把它當成 Mini-Master 控制中，例如參數複製、Configure 與 01-11 的寫入會拒絕；MIT 的期間當成 MIT 控制中，其他參數的寫入也拒絕。</p>
 <p class="small">UART：任何等級都可以送讀取（FC3）與每一列都是停止指令的 Multi-Drive／Lite 廣播；存取等級 3 另外可以送含運轉指令的 Multi-Drive／Lite 廣播，每個 SubID 都要已連線，JG 不能超過 Multi-Drive 視窗的速度上限，急停時對這些 SubID 送 FREE。寫入（FC6）一律不送，請用參數頁。</p>
 <h3>指令清單</h3>
 <p>指令清單是純文字檔（副檔名 .CL，格式同 A_HMI），一行一個指令，只有兩種：</p>

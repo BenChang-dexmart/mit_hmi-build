@@ -1620,7 +1620,11 @@ class App(tk.Tk):
         self._label_menu()
         self._build()
         self._retitle()
-        self.minimaster.capture, self.minimaster.held = old.capture, old.held
+        self.minimaster.capture, self.minimaster.held, self.minimaster.pending = (
+            old.capture,
+            old.held,
+            old.pending,
+        )
         self.minimaster.free_subids, self.minimaster.lite_free_subids = old.free_subids, old.lite_free_subids
         if self.motor is not None:
             self._show_connection()
@@ -2518,22 +2522,27 @@ class App(tk.Tk):
 
     def control_holder(self, m=None) -> str:
         """Name of the window that controls motor m (default: the current axis) right now, else "". Mini-Master
-        last: a run it started on m that the SDK still has on (any axis)."""
+        last: a run it started on m that the SDK still has on, or a send of it that may start one is queued (any
+        axis); its MIT run is "MIT"."""
         m = m or self.motor
         if m is None:
             return ""
-        if (m is self.motor and self.mit.active()) or self.mit_group.page.holds(m):
+        own = self.minimaster.holds(m)
+        if (m is self.motor and self.mit.active()) or self.mit_group.page.holds(m) or own == "MIT":
             return "MIT"
         if (
             m is self.motor
             and self.cia402.active()
-            and not (self.cia402.state() == "withdrawn" and (m.node, RunKind.CIA402) in self.minimaster.held)
+            and not (
+                self.cia402.state() == "withdrawn"
+                and (m.node, RunKind.CIA402) in {*self.minimaster.held, *self.minimaster.pending}
+            )
         ):
             return "CiA 402"
         for window, name in ((self.md_window, "Multi-Drive"), (self.md_lite_window, "Multi-Drive Lite")):
             if m.node in window.page.driven:
                 return name
-        return "Mini-Master" if self.minimaster.holds(m) else ""
+        return own
 
     def refuse_while_controlled(self, title: str, m=None, *, mit_only: bool = False) -> bool:
         """True, with a box, when motor m is under control: a parameter write makes MIT stop sending (the

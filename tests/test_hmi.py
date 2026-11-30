@@ -4555,6 +4555,7 @@ def test_minimaster_motion_frames_need_level_3_and_a_confirm(app, monkeypatch):
     """Level 3 sends frames that can make a motor run, through the SDK call that sends the same frame; level 0
     refuses them."""
     from dexmart import mit
+    from dexmart_hmi.minimaster import RunKind
 
     rec = _recorder(app, monkeypatch)
     _connect(app)
@@ -4569,9 +4570,9 @@ def test_minimaster_motion_frames_need_level_3_and_a_confirm(app, monkeypatch):
     assert mit.ENTER_MOTOR_MODE not in drive.mit_frames
     rec.answer = True
     win.send_frame("006#FFFFFFFFFFFFFFFC")
-    _until(app, lambda: mit.ENTER_MOTOR_MODE in drive.mit_frames)
+    _until(app, lambda: mit.ENTER_MOTOR_MODE in drive.mit_frames and not win.in_flight)
     assert app.motor.enable_attempted and app.motor.limits is not None
-    assert not win.held
+    assert win.held == {(6, RunKind.MIT)}
     for text in (
         "007#FFFFFFFFFFFFFFFC",  # node 7 is not connected: no stop could reach it
         "186#0000",  # a TPDO id: a reply, not a command
@@ -4878,6 +4879,54 @@ def test_minimaster_holds_a_node_it_set_running_and_refuses_its_own_mode_change(
     win.send_frame("607#2B14300000000000")  # X = 0: the run ends
     _until(app, lambda: drive7.od[(0x3014, 0)] == 0 and not win.held)
     assert not app.control_holder(m7)
+
+
+def test_minimaster_holds_a_node_while_its_motion_job_waits_in_the_queue(app, monkeypatch):
+    """A write clicked while Mini-Master's X = 1 still waits behind another job would land on a running axis."""
+    rec = _recorder(app, monkeypatch)
+    _connect(app)
+    app.access_level = 3
+    win, drive, m = app.minimaster, _drive(app), app.motor
+    drive.ram[(9, 1)] = 1  # X0 = FWD
+    gate = threading.Event()
+    app.worker.submit(lambda: gate.wait(5))  # a long parameter read holds the worker
+    win.send_frame("606#2B14300001000000")
+    _pump(app, 0.1)
+    assert drive.od[(0x3014, 0)] == 0 and rec.asked
+    assert app.control_holder(m) == "Mini-Master" and app.refuse_while_controlled("Configure", m)
+    gate.set()
+    _until(app, lambda: drive.od[(0x3014, 0)] == 1 and not win.in_flight)
+    assert app.control_holder(m) == "Mini-Master"
+    app.worker.submit(lambda: gate.wait(5))
+    gate.clear()
+    win.send_frame("606#2B14300000000000")
+    app.emergency_stop()  # the queued X = 0 is dropped; the run_stops X = 0 ends the run
+    gate.set()
+    _until(app, lambda: drive.od[(0x3014, 0)] == 0 and not win.in_flight)
+    _pump(app, 0.1)
+    assert app.control_holder(m) == ""
+
+
+def test_minimaster_mit_run_is_reported_as_mit_until_fd(app, monkeypatch):
+    """FC and MIT frames from Mini-Master: a parameter write would delay them and the watchdog would send FD."""
+    from dexmart import mit
+
+    rec = _recorder(app, monkeypatch)
+    _connect(app)
+    app.access_level = 3
+    m, drive, win = app.motor, _drive(app), app.minimaster
+    m.set_watchdog(5.0)
+    win.send_frame("006#FFFFFFFFFFFFFFFC")
+    _until(app, lambda: mit.ENTER_MOTOR_MODE in drive.mit_frames and not win.in_flight)
+    assert m.mit_on and app.control_holder(m) == "MIT"
+    assert app.refuse_while_controlled("寫入 05-23", m, mit_only=True)
+    sent = len(drive.mit_frames)
+    win.send_frame("006#7FFF7FF000000800")
+    _until(app, lambda: (len(drive.mit_frames) > sent or rec.errors) and not win.in_flight)
+    assert not rec.errors and app.control_holder(m) == "MIT"
+    win.send_frame("006#FFFFFFFFFFFFFFFD")
+    assert drive.mit_frames[-1] == mit.EXIT_MOTOR_MODE and not m.mit_on
+    assert app.control_holder(m) == "" and not win.held
 
 
 @pytest.mark.parametrize("case", ["still enabled", "torque mode", "inverted net io"])

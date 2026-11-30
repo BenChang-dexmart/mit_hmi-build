@@ -117,7 +117,8 @@ def plan(controller, frame: Frame) -> "Send":
     if frame.data == mit.EXIT_MOTOR_MODE:
         m = motors.get(frame.can_id)
         if m is not None and m.mit_capable:
-            return Send("stop", T("MIT FD（Node {n}）", n=frame.can_id), m.disable)
+            what = T("MIT FD（Node {n}）", n=frame.can_id)
+            return Send("stop", what, m.disable, (m.node,), release=RunKind.MIT)
         raise ValueError(T("FD 只能送給已連線、可用 MIT 的 Node"))
     for n, m in motors.items():
         for obj in (m.multidrive(), m.multidrive_lite()):
@@ -139,6 +140,7 @@ def plan(controller, frame: Frame) -> "Send":
 
 
 class RunKind(Enum):
+    MIT = "MIT"
     CIA402 = "CiA 402"
     NET_IO = "Net IO"
     MULTI_DRIVE = "Multi-Drive"
@@ -170,7 +172,10 @@ def _torque_refusal() -> str:
 
 def in_force(m, kind: RunKind) -> bool:
     """The SDK still has this run of m on: no acknowledged Disable Voltage, Net IO X not cleared, Multi-Drive
-    motion sent (FREE does not clear that flag; Mini-Master forgets its own on FREE or SVOFF)."""
+    motion sent (FREE does not clear that flag; Mini-Master forgets its own on FREE or SVOFF), no FD since FC or
+    a MIT frame."""
+    if kind is RunKind.MIT:
+        return m.mit_on
     if kind is RunKind.CIA402:
         return m.cia402().enabled
     if kind is RunKind.NET_IO:
@@ -259,7 +264,7 @@ def _mit_motion(m, data: bytes) -> Send:
             m.prepare()
             m.enable()
 
-        return Send("motion", f"MIT FC（Node {m.node}）", enter, (m.node,))
+        return Send("motion", f"MIT FC（Node {m.node}）", enter, (m.node,), hold=RunKind.MIT)
     if data == mit.SET_ZERO:
 
         def zero():
@@ -278,7 +283,7 @@ def _mit_motion(m, data: bytes) -> Send:
             raise SafetyError(T("Node {n}：這個 MIT 幀重新編碼後不同，不送出。", n=m.node))
         m.send_mit(*values)
 
-    return Send("motion", f"MIT {T('控制幀')}（Node {m.node}）", command, (m.node,))
+    return Send("motion", f"MIT {T('控制幀')}（Node {m.node}）", command, (m.node,), hold=RunKind.MIT)
 
 
 def _rpdo_motion(m, n: int, data: bytes) -> Send:
@@ -491,6 +496,7 @@ class MiniMasterWindow(tk.Toplevel):
         self._at = 0
         self._script_gen = 0
         self.held: set[tuple[int, RunKind]] = set()
+        self.pending: list[tuple[int, RunKind | None]] = []
         self.in_flight = 0
         self.free_subids: set[int] = set()
         self.lite_free_subids: set[int] = set()
@@ -723,7 +729,7 @@ class MiniMasterWindow(tk.Toplevel):
             if self.app.access_level < ENGINEER_LEVEL:
                 raise SafetyError(T("存取等級不是 3，未送出"))
             for n in send.nodes if send.mode else ():
-                if self.holds(controller.motors[n]):
+                if self.holds(controller.motors[n], queued=False):
                     raise SafetyError(self._mode_refusal(n))
             log.info("Mini-Master motion", what=send.what, nodes=list(send.nodes))
             before = {n for n in send.nodes if send.hold and in_force(controller.motors[n], send.hold)}
@@ -737,11 +743,16 @@ class MiniMasterWindow(tk.Toplevel):
                 if self.app.stop_gen != gen:
                     self._stop_again(controller, send)
 
+        pending = [(n, send.hold) for n in send.nodes] if send.hold or send.tx else []
+
         def finish(result):
             self.in_flight -= 1
+            for entry in pending:
+                self.pending.remove(entry)
             done(result)
 
         self.in_flight += 1
+        self.pending.extend(pending)
         self.app.worker.submit(job, finish, finish)
 
     def _record(self, controller, send: Send, sent: bool, before: Collection[int] = ()) -> None:
@@ -779,15 +790,17 @@ class MiniMasterWindow(tk.Toplevel):
         if errors:
             raise SafetyError(T("停止沒有送出：{e}", e="; ".join(errors)))
 
-    def holds(self, m) -> bool:
-        """This window started a run on m that the SDK still has on, or a UART broadcast drove it (FREE on
-        急停). No Tk calls: control_holder and the worker use it."""
-        held = {kind for node, kind in set(self.held) if node == m.node}
-        return (
-            any(in_force(m, kind) for kind in held)
-            or m.node in self.free_subids
-            or m.node in self.lite_free_subids
-        )
+    def holds(self, m, *, queued: bool = True) -> str:
+        """The holder name "MIT" or "Mini-Master" when this window started a run on m that the SDK still has
+        on, a UART broadcast drove it (FREE on 急停), or (queued) a send that may start one waits or runs on the
+        worker; else "". No Tk calls: control_holder and the worker use it."""
+        kinds: set[RunKind | None] = {k for node, k in set(self.held) if node == m.node and in_force(m, k)}
+        if queued:
+            kinds.update(kind for node, kind in list(self.pending) if node == m.node)
+        if RunKind.MIT in kinds:
+            return "MIT"
+        driven = kinds or m.node in self.free_subids or m.node in self.lite_free_subids
+        return "Mini-Master" if driven else ""
 
     @staticmethod
     def _mode_refusal(n: int) -> str:
@@ -828,7 +841,8 @@ class MiniMasterWindow(tk.Toplevel):
     def _refusal(self, nodes, mode: bool = False) -> str | None:
         """Why a motion frame to these nodes is not sent now: MIT streams (a box would hide its stop button),
         a window controls one of them, or it changes the mode (mode) of one this window set running. A run
-        this window started itself does not count otherwise; a Net IO run counts unless this window set X."""
+        this window started itself does not count otherwise (MIT past the first check is its own); a Net IO run
+        counts unless this window set X."""
         if self.app.mit_active():
             return T("MIT 控制執行中，請先停止。")
         motors = self.app.controller.motors
@@ -836,7 +850,7 @@ class MiniMasterWindow(tk.Toplevel):
         for n in nodes:
             m = motors[n]
             holder = self.app.control_holder(m)
-            if holder == "Mini-Master":
+            if holder in ("Mini-Master", "MIT"):
                 if mode:
                     return self._mode_refusal(n)
                 holder = ""

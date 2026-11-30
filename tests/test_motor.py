@@ -712,6 +712,19 @@ def test_watchdog_sends_fd_when_mit_stops(bench):
     motor.disable()
 
 
+def test_mit_on_from_fc_until_an_fd(bench):
+    motor, drive, *_ = bench
+    motor.prepare()
+    assert not motor.mit_on
+    motor.enable()
+    assert motor.mit_on
+    time.sleep(0.3)
+    assert motor.watchdog_tripped and not motor.mit_on
+    motor.enable()
+    motor.disable()
+    assert not motor.mit_on
+
+
 def test_watchdog_fed_by_send_mit_and_disarmed_by_disable(bench):
     motor, drive, *_ = bench
     motor.set_watchdog(0.3)  # wide margin against a loaded CI machine

@@ -428,27 +428,45 @@ def _text(path: Path | Traversable) -> str:
 TRUSTED_LIST = "driverlist-trusted.txt"
 
 
+def _digest(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
 def content_hash(path: Path | Traversable) -> str:
     """SHA-256 of the decoded text: a copy with a BOM or other line endings has the same hash, any edit does not."""
-    return hashlib.sha256(_text(path).encode("utf-8")).hexdigest()
+    return _digest(_text(path))
+
+
+def _suffix(name: str) -> str:
+    return Path(name).suffix.lower()
 
 
 @functools.cache
-def published_hashes() -> frozenset[str]:
+def published_hashes() -> dict[str, str]:
+    """Content hash -> the published file's suffix (.mdi2 or .ddi2)."""
     text = files("dexmart").joinpath("data", TRUSTED_LIST).read_text(encoding="utf-8")
-    return frozenset(
-        line.split()[0] for line in text.splitlines() if line.strip() and not line.startswith("#")
-    )
+    rows = (line.split(None, 1) for line in text.splitlines() if line.strip() and not line.startswith("#"))
+    return {digest: _suffix(name.strip()) for digest, name in rows}
+
+
+def _all_published(read: list[tuple[Path | Traversable, str]]) -> bool:
+    """Every (file, text) is a published file of the same kind. A list that cannot be read counts as not
+    published."""
+    try:
+        listed = published_hashes()
+    except _BAD_FILE:
+        return False
+    return all(listed.get(_digest(text)) == _suffix(path.name) for path, text in read)
 
 
 def is_published(found: "FileSet") -> bool:
-    """Bundled, or the content of every file the set uses is in the published list. A list or file that
-    cannot be read counts as not published."""
+    """Bundled, or every file the set uses is a published file. A file that cannot be read counts as not
+    published. _load() decides from the text it parsed; this reads the files again, for listings."""
     if found.origin == "bundled":
         return True
     used = (found.mdi2, found.ddi2, found.text_mdi2, found.text_ddi2)
     try:
-        return all(content_hash(p) in published_hashes() for p in used if p is not None)
+        return _all_published([(p, _text(p)) for p in used if p is not None])
     except _BAD_FILE:
         return False
 
@@ -639,10 +657,13 @@ def misaligned_groups(params: dict, groups: dict, texts: dict, titles: dict) -> 
     }
 
 
-def _localize(params: dict, groups: dict, data: dict, found: FileSet) -> None:
+def _localize(params: dict, groups: dict, data: dict, found: FileSet) -> list[tuple[Path | Traversable, str]]:
     """Replace names and descriptions with the chosen language's file, in these (copied) containers. Numbers
-    stay from the base."""
+    stay from the base. Returns the (file, text) pairs it read."""
+    if found.text_mdi2 is None:
+        return []
     text = _text(found.text_mdi2)
+    read: list[tuple[Path | Traversable, str]] = [(found.text_mdi2, text)]
     other = parse_mdi2(text)[1]
     titles = parse_group_titles(text)
     texts = {
@@ -657,8 +678,10 @@ def _localize(params: dict, groups: dict, data: dict, found: FileSet) -> None:
             params[pid] = q
     groups.update({g: t for g, t in titles.items() if g not in bad})
     if found.ddi2 is None or found.text_ddi2 is None:
-        return
-    odata = parse_ddi2(_text(found.text_ddi2))
+        return read
+    other_text = _text(found.text_ddi2)
+    read.append((found.text_ddi2, other_text))
+    odata = parse_ddi2(other_text)
     for key in ("monitor_user", "monitor_engineer", "alarm_history", "com_error_history", "diagnosis"):
         data[key] = _texts_from(data[key], odata[key])
     data["monitor"] = {
@@ -671,20 +694,28 @@ def _localize(params: dict, groups: dict, data: dict, found: FileSet) -> None:
         pg: _texts_from(items, odata["dynamic"].get(pg, [])) for pg, items in data["dynamic"].items()
     }
     data["optables"] = _localize_optables(data["optables"], odata["optables"])
+    return read
 
 
 def _load(found: FileSet) -> DriverFile:
     """Parse one file set. A broken file raises ConfigError naming it: the scan checked only the headers."""
     source = str(found.mdi2) if found.origin == "external" else found.mdi2.name
     try:
+        # published is decided from the texts parsed here, not from a second read the file may change under
         text = _text(found.mdi2)
-        data = parse_ddi2(_text(found.ddi2)) if found.ddi2 is not None else {}
+        read: list[tuple[Path | Traversable, str]] = [(found.mdi2, text)]
+        data = {}
+        if found.ddi2 is not None:
+            ddi2_text = _text(found.ddi2)
+            read.append((found.ddi2, ddi2_text))
+            data = parse_ddi2(ddi2_text)
         params, groups = parse_mdi2(text)[1], parse_group_titles(text)
         if found.text_mdi2 is not None:
             p2, g2, d2 = dict(params), dict(groups), dict(data)
             try:
-                _localize(p2, g2, d2, found)
+                translated = _localize(p2, g2, d2, found)
                 params, groups, data = p2, g2, d2
+                read += translated
             except _BAD_FILE:
                 pass  # a broken translation keeps the base (CH) texts; numbers never come from it
         return DriverFile(
@@ -697,7 +728,7 @@ def _load(found: FileSet) -> DriverFile:
             origin=found.origin,
             source=source,
             has_ddi2=found.ddi2 is not None,
-            published=is_published(found),
+            published=found.origin == "bundled" or _all_published(read),
         )
     except _BAD_FILE as exc:
         raise ConfigError(

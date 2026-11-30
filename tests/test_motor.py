@@ -131,6 +131,26 @@ def test_an_unpublished_external_file_needs_access_level_3_for_every_write(bench
     assert motor.write_raw("01-04", 4000, "ram") == 4000
 
 
+def test_a_file_that_becomes_unpublished_on_reload_clears_prepare(bench, tmp_path, monkeypatch):
+    import dexmart.driverlist as driverlist
+
+    _, drive, _, session = bench
+    src = files("dexmart").joinpath("data", "driverlist")
+    for suffix in ("mdi2", "ddi2"):
+        text = src.joinpath(f"OMS2MD1_V0100_Note_CH.{suffix}").read_text(encoding="utf-8-sig")
+        (tmp_path / f"OMS2MD1_V0100.{suffix}").write_text(text, encoding="utf-8")
+    monkeypatch.setattr(driverlist, "EXTERNAL_DIR", tmp_path)
+    motor = Motor(session, 6, replace(get_model("PJI106"), verified_firmware=()), load_params())
+    assert motor.driver.published and motor.control_allowed
+    motor.prepare()
+    _edited_external_file(tmp_path, monkeypatch)
+    motor.reload_driver_texts()
+    assert not motor.driver.published
+    with pytest.raises(SafetyError, match="prepare"):
+        motor.enable()
+    assert drive.mit_frames == []
+
+
 def test_an_unpublished_file_selects_a_dynamic_page_only_at_access_level_3(bench, tmp_path, monkeypatch):
     _, drive, _, session = bench
     _edited_external_file(tmp_path, monkeypatch)

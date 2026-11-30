@@ -344,7 +344,8 @@ class Motor:
         # read, load and replace under one lock, as use_driver_file(): a file change cannot land in between,
         # and a write cannot land between its driver check and its download
         with self._op_lock:
-            if self._driver is _UNSET or self._driver is None:
+            current = self._driver
+            if not isinstance(current, DriverFile):  # not loaded yet, or no file
                 return
             try:
                 if self.forced_file is not None:
@@ -354,6 +355,11 @@ class Motor:
             except ConfigError:
                 return  # keep the file already in use
             if driver is not None:
+                if (
+                    driver.published != current.published
+                ):  # the file was edited: prepare() checked the old one
+                    with self._cond:
+                        self._limits = None
                 self._catalog = build_catalog(driver, self._params)
                 self._driver = driver
 
@@ -793,7 +799,14 @@ class Motor:
         with self._dynamic_lock:  # another thread must not switch pages between select and read
             if self.read_raw("09-17", "ram") != page:
                 self._write(
-                    "09-17", page, "ram", confirm=False, invalidate=False, page_select=True, stop=stop
+                    "09-17",
+                    page,
+                    "ram",
+                    confirm=False,
+                    invalidate=False,
+                    driver=driver,
+                    page_select=True,
+                    stop=stop,
                 )
             return _monitor.read_items(self._sdo, driver.dynamic[page])
 

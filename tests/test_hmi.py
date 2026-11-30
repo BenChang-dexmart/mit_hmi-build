@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from dexmart import multidrive, sdo
 from dexmart.cia402 import decode_state
 from dexmart.errors import (
     ConfigError,
@@ -17,6 +18,8 @@ from dexmart.errors import (
     TransportError,
 )
 from dexmart.frame import Frame
+from dexmart.motor import NET_IO_X
+from dexmart.pdo import default_cob_id
 from dexmart_hmi import worker
 from dexmart_hmi.minimaster import Holder, RunKind
 
@@ -4342,9 +4345,9 @@ def test_multidrive_net_io_row_is_not_sent_once_a_stop_began_at_its_net_io_check
     motor = app.motor
     real = motor._require_net_io
 
-    def stop_lands(x):
+    def stop_lands(*args):
         app.stop_gen += 1
-        return real(x)
+        return real(*args)
 
     monkeypatch.setattr(motor, "_require_net_io", stop_lands)
     page = app.md_window.page
@@ -4648,9 +4651,9 @@ def test_minimaster_net_io_x_is_not_sent_once_a_stop_began_at_its_09_16_read(app
     m.multidrive().prepare()
     real = m._require_net_io
 
-    def stop_lands(x):
+    def stop_lands(*args):
         app.stop_gen += 1
-        return real(x)
+        return real(*args)
 
     monkeypatch.setattr(m, "_require_net_io", stop_lands)
     win.send_frame(frame)
@@ -4931,7 +4934,6 @@ def test_minimaster_ram_09_16_after_its_net_io_x_is_refused_and_esc_clears_x(app
     _connect(app)
     app.access_level = 3
     win, m, drive = app.minimaster, app.motor, _drive(app)
-    from dexmart.motor import NET_IO_X
     from dexmart.params import ParamId
 
     ram_09_16 = ParamId.parse("09-16").address("ram")
@@ -5003,7 +5005,7 @@ def test_uart_minimaster_level3_multidrive_broadcast_and_free_on_esc(app, monkey
     app.access_level = 3
     mm.send_frame()
     _until(app, lambda: serial.broadcasts and serial.broadcasts[-1].hex(" ").startswith("00 65 01 06 06"))
-    assert len(rec.asked) == 1 and mm.free_subids == {6}
+    assert len(rec.asked) == 1 and mm.subids.full == {6}
     mm.entry.set("00 65 01 07 06 00 00 00 00")  # SubID 7 is not connected
     mm.send_frame()
     assert "SubID 7" in rec.errors.pop()
@@ -5022,7 +5024,7 @@ def test_uart_minimaster_level3_multidrive_broadcast_and_free_on_esc(app, monkey
     mm.send_frame()
     assert "JG" in rec.errors.pop() and len(rec.asked) == 1
     app.emergency_stop()
-    assert serial.broadcasts[-1].hex(" ").startswith("00 65 01 06 05") and not mm.free_subids
+    assert serial.broadcasts[-1].hex(" ").startswith("00 65 01 06 05") and not mm.subids.full
 
 
 def test_uart_minimaster_stop_landing_before_the_broadcast_frees_the_job_subids(app, monkeypatch):
@@ -5051,7 +5053,7 @@ def test_uart_minimaster_stop_landing_before_the_broadcast_frees_the_job_subids(
     _until(app, lambda: fired and serial.broadcasts[-1].hex(" ").startswith("00 65 01 06 05"))
     _pump(app, 0.2)
     sent = [b.hex(" ")[:14] for b in serial.broadcasts]
-    assert sent[-2:] == ["00 65 01 06 06", "00 65 01 06 05"] and not mm.free_subids and not rec.asked[1:]
+    assert sent[-2:] == ["00 65 01 06 06", "00 65 01 06 05"] and not mm.subids.full and not rec.asked[1:]
 
 
 @pytest.mark.parametrize("how", ["esc", "disconnect", "quit"])
@@ -5070,7 +5072,7 @@ def test_uart_minimaster_free_failure_box_opens_after_the_other_stops_started(ap
         "tkinter.messagebox.showerror",
         lambda title, text=None, **k: boxes.append((text, app.stopping(), list(events), app.controller)),
     )
-    mm.free_subids.add(6)
+    mm.subids.full.add(6)
     app.destroy = lambda: events.append("destroy")
     try:
         {"esc": app.emergency_stop, "disconnect": app.disconnect, "quit": app._quit}[how]()
@@ -5092,8 +5094,8 @@ def test_uart_minimaster_subids_a_failed_free_left_do_not_hold_nodes_after_a_rec
     app.settings.update(backend="mock-uart", channel="mock", nodes="6")
     _connect(app)
     mm = app.minimaster
-    mm.free_subids.add(6)
-    mm.lite_free_subids.add(6)
+    mm.subids.full.add(6)
+    mm.subids.lite.add(6)
     monkeypatch.setattr(mm, "_free_uart", lambda transport: ["SubID 6: no reply"])
     app.disconnect()
     _until(app, lambda: rec.errors and app.worker._jobs.empty())
@@ -5101,10 +5103,20 @@ def test_uart_minimaster_subids_a_failed_free_left_do_not_hold_nodes_after_a_rec
     app.settings.update(backend="mock", channel="can0")
     _connect(app)
     assert app.control_holder(app.motor) is None and not mm.busy()
-    mm.free_subids.add(6)
+    mm.subids.full.add(6)
     app.set_language("en")
     _pump(app, 0.2)
-    assert app.minimaster.free_subids == {6}
+    assert app.minimaster.subids.full == {6}
+
+
+def _multidrive_frame(node: int, name: str, data2: int = 0) -> str:
+    """RPDO1 under the Multi-Drive mapping (3051h subs 1..3: CMD, DATA1 = 0, DATA2), as typed in Mini-Master."""
+    body = bytes([multidrive.code(name)]) + (0).to_bytes(2, "little") + data2.to_bytes(2, "little")
+    return f"{default_cob_id('rpdo', 1, node):03X}#{body.hex().upper()}"
+
+
+def _net_io_x_download(node: int, x: int) -> str:
+    return f"{0x600 + node:03X}#{sdo.download_u16_request(NET_IO_X, 0, x).hex().upper()}"
 
 
 def test_minimaster_rpdo_net_io_x_holds_the_node_through_free_and_svoff(app, monkeypatch):
@@ -5118,9 +5130,9 @@ def test_minimaster_rpdo_net_io_x_holds_the_node_through_free_and_svoff(app, mon
     drive.ram[(1, 11)] = 2
     app.controller.nmt_start(6, confirm=True)
     m.multidrive().prepare()
-    win.send_frame("206#1400000100")  # NET_IO X = 1
+    win.send_frame(_multidrive_frame(6, "NET_IO", data2=1))
     _until(app, lambda: m.net_io_on and not win.in_flight)
-    for frame in ("206#0500000000", "206#0700000000"):  # FREE, SVOFF
+    for frame in (_multidrive_frame(6, "FREE"), _multidrive_frame(6, "SVOFF")):
         win.send_frame(frame)
         _until(app, lambda: not win.in_flight)
         assert app.control_holder(m) is Holder.MINI_MASTER, frame
@@ -5129,7 +5141,7 @@ def test_minimaster_rpdo_net_io_x_holds_the_node_through_free_and_svoff(app, mon
     app.netio.show()
     app.netio.page.refresh(m)
     _until(app, lambda: app.netio.page.motion_on() and not app.netio.page._sending)
-    win.send_frame("606#2B14300000000000")  # this window's own X = 0
+    win.send_frame(_net_io_x_download(6, 0))
     _until(app, lambda: rec.errors or not m.net_io_on)
     assert not rec.errors and drive.od[(0x3014, 0)] == 0
     assert app.control_holder(m) is None

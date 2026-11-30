@@ -22,7 +22,7 @@ from dexmart.motor import write_refusal
 from . import detect, log, search, theme
 from .daterange import LOG_NAME, MonthCalendar, RangePick, logged_days
 from .i18n import LANGS, T, lang, set_lang
-from .minimaster import Holder, RunKind
+from .minimaster import Holder, LinkSubIds, RunKind, UnreportedFreeErrors
 from .worker import (
     CANCELLED,
     CMD_DENY,
@@ -1626,13 +1626,12 @@ class App(tk.Tk):
         self._label_menu()
         self._build()
         self._retitle()
-        self.minimaster.capture, self.minimaster.held, self.minimaster.pending = (
+        self.minimaster.capture, self.minimaster.held, self.minimaster.pending, self.minimaster.subids = (
             old.capture,
             old.held,
             old.pending,
+            old.subids,
         )
-        self.minimaster.free_subids, self.minimaster.lite_free_subids = old.free_subids, old.lite_free_subids
-        self.minimaster.free_link = old.free_link
         if self.motor is not None:
             self._show_connection()
             for page in self._listeners:
@@ -1881,6 +1880,7 @@ class App(tk.Tk):
             log.info("connect", backend=s["backend"], channel=s["channel"], online=list(result[1]))
             controller, online, current, self.model_source = result
             controller.access_level = self.access_level
+            self.minimaster.subids = LinkSubIds()
             self.controller = controller
             self.online = set(online)
             self._last_retry, self._tried = 0.0, {}
@@ -2413,10 +2413,9 @@ class App(tk.Tk):
         if failed:
             self.after(0, self.minimaster.report_free_failed, failed)
 
-    def _emergency_stop(self) -> list[str]:
+    def _emergency_stop(self) -> UnreportedFreeErrors:
         """FD to every motor right now on the Tk thread (disable() is lock-free), then the registered
-        Multi-Drive / CiA 402 stops on a side thread so a slow SDO never delays an FD. Returns the Mini-Master
-        FREE errors (UART), not shown here: no box may delay a stop."""
+        Multi-Drive / CiA 402 stops on a side thread so a slow SDO never delays an FD."""
         self.stop_gen += 1
         self.worker.clear()  # dropped jobs get JobCancelled: their pending flags and buttons reset themselves
         controller = self.controller
@@ -2455,12 +2454,12 @@ class App(tk.Tk):
         self.note(T("已送出停止（FD）"), theme.DANGER)
         return free_failed
 
-    def _stop_minimaster(self) -> list[str]:
+    def _stop_minimaster(self) -> UnreportedFreeErrors:
         try:
             return self.minimaster.on_stop()
         except Exception as exc:
             log.error("emergency stop: Mini-Master stop failed", error=repr(exc))
-            return []
+            return UnreportedFreeErrors([])
 
     def _start_stops(self, run, net_io, cia402: AbstractSet[int] = frozenset()) -> None:
         failed: dict[int, list[str]] = {}

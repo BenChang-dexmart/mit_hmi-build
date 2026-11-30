@@ -30,7 +30,7 @@ import tkinter as tk
 from collections.abc import Callable, Collection
 from enum import Enum
 from tkinter import filedialog, messagebox, ttk
-from typing import NamedTuple
+from typing import NamedTuple, NewType
 
 from dexmart import cia402, mit, modbus, sdo
 from dexmart import multidrive as md
@@ -174,6 +174,20 @@ class Send(NamedTuple):
     mode: bool = False
     lite: bool = False
     prepare: Callable[[], object] | None = None
+
+
+UnreportedFreeErrors = NewType("UnreportedFreeErrors", list[str])
+
+
+class LinkSubIds:
+    """SubIDs a level-3 UART broadcast drove on one link, FREE on 急停. App gives each new link a new one."""
+
+    def __init__(self) -> None:
+        self.full: set[int] = set()
+        self.lite: set[int] = set()
+
+    def of(self, lite: bool) -> set[int]:
+        return self.lite if lite else self.full
 
 
 def _torque_refusal() -> str:
@@ -528,9 +542,7 @@ class MiniMasterWindow(tk.Toplevel):
         self.held: set[tuple[int, RunKind]] = set()
         self.pending: list[tuple[int, RunKind]] = []
         self.in_flight = 0
-        self.free_subids: set[int] = set()
-        self.lite_free_subids: set[int] = set()
-        self.free_link = None
+        self.subids = LinkSubIds()
         outer = ttk.Frame(self, padding=12)
         outer.pack(fill="both", expand=True)
         self.hint = ttk.Label(outer, style="Muted.TLabel", wraplength=theme.em(44), justify="left")
@@ -697,11 +709,12 @@ class MiniMasterWindow(tk.Toplevel):
             self._require_motion_level(exc)
             what, lite, ids = plan_uart_motion(controller, body, lambda lite: self._md_page(lite).limit.get())
             motors = [controller.motors[i] for i in ids]
+            subids = self.subids
 
             def drive(_stop):
                 for m in motors:
                     m._require_control()
-                (self.lite_free_subids if lite else self.free_subids).update(ids)
+                subids.of(lite).update(ids)
                 return transport.send_raw(frame)
 
             return Send("motion", what, drive, ids, frame, lite=lite)
@@ -830,7 +843,7 @@ class MiniMasterWindow(tk.Toplevel):
         FREE to its SubIDs on UART: on_stop may have emptied the shared set before they went in). Raises when
         one did not go out."""
         if not controller.can_frames:
-            ids = self.lite_free_subids if send.lite else self.free_subids
+            ids = self.subids.of(send.lite)
             errors = self._md_page(send.lite)._uart_stop("FREE", set(send.nodes), controller.transport)
             if errors:
                 ids.update(send.nodes)
@@ -855,7 +868,7 @@ class MiniMasterWindow(tk.Toplevel):
             kinds.update(kind for node, kind in list(self.pending) if node == m.node)
         if RunKind.MIT in kinds:
             return Holder.MIT
-        driven = kinds or m.node in self.free_subids or m.node in self.lite_free_subids
+        driven = kinds or m.node in self.subids.full or m.node in self.subids.lite
         return Holder.MINI_MASTER if driven else None
 
     def busy(self) -> bool:
@@ -929,25 +942,25 @@ class MiniMasterWindow(tk.Toplevel):
         text = T("以下幀可能讓馬達運轉：\n{l}\n\n請確認軸周圍淨空。", l="\n".join(shown))
         return self.app.confirm("Mini-Master", text, motor, name=motor is not None)
 
-    def on_stop(self) -> list[str]:
+    def on_stop(self) -> UnreportedFreeErrors:
         """App.emergency_stop (Esc, 急停, disconnect, quit): the command list ends; on UART, FREE to every SubID
-        a level-3 broadcast drove (CAN runs stop through Controller.run_stops). The FREE errors: App reports
-        them once its other stops started."""
+        a level-3 broadcast drove (CAN runs stop through Controller.run_stops)."""
         self.stop_script()
         self.held.clear()
         controller = self.app.controller
         if controller is None or controller.can_frames:
-            return []
-        return self._free_uart(controller.transport)
+            return UnreportedFreeErrors([])
+        return UnreportedFreeErrors(self._free_uart(controller.transport))
 
-    def report_free_failed(self, failed: list[str]) -> None:
+    def report_free_failed(self, failed: UnreportedFreeErrors) -> None:
         self.app.error("Mini-Master", T("FREE 沒有送出，請立即切斷馬達電源！\n（{e}）", e="; ".join(failed)))
 
     def _free_uart(self, transport) -> list[str]:
         """FREE to every SubID a level-3 broadcast drove (forgotten once it went out); the errors. No Tk calls:
         the worker uses it too."""
         failed = []
-        for lite, ids in ((False, self.free_subids), (True, self.lite_free_subids)):
+        for lite in (False, True):
+            ids = self.subids.of(lite)
             freed = set(ids)
             errors = self._md_page(lite)._uart_stop("FREE", freed, transport) if freed else []
             if not errors:
@@ -1044,12 +1057,6 @@ class MiniMasterWindow(tk.Toplevel):
         self._tap_changed()
 
     def on_connected(self, motor):
-        """A new link: SubIDs a broadcast on the old one drove (its FREE failed) do not hold the new link's
-        nodes. The same link (axis switch, driver file, language rebuild) keeps them."""
-        if self.app.controller is not self.free_link:
-            self.free_subids.clear()
-            self.lite_free_subids.clear()
-            self.free_link = self.app.controller
         self._layout()
         self._tap_changed()
 

@@ -1442,6 +1442,9 @@ class MonitorPage(Page):
             if r is not None:
                 chart.add(r.value)
         if self._log_file is not None:  # A_HMI §4.6: sample time, then Data01..DataN, tab-separated text
+            if self._log_rows == 0:  # A_HMI's title line; a source change stops the logger, so it holds
+                names = [f"{key} {r.name}" for key, r in readings.items()]
+                self._log_file.write("\t".join(["Date", "Time", *names]) + "\n")
             now = datetime.now()
             row = [f"{now:%Y/%m/%d}", f"{now:%H:%M:%S}.{now.microsecond // 1000:03d}"]
             row += [str(r.value) for r in readings.values()]

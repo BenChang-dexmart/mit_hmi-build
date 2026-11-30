@@ -2676,6 +2676,24 @@ def test_monitor_chart_and_logger_never_get_a_question_mark(app, monkeypatch, tm
     assert "？" not in log.read_text()
 
 
+def test_logger_file_starts_with_the_column_names(app, monkeypatch, tmp_path):
+    """A_HMI writes a title line first. A source change stops the logger, so one file has one set of columns."""
+    _connect(app)
+    monitor = app.pages["monitor"]
+    _until(app, lambda: monitor.tree.exists("Data01") and not monitor._pending)
+    names = {key: r.name for key, r in monitor.readings.items()}
+    log = tmp_path / "log.txt"
+    monkeypatch.setattr("tkinter.filedialog.asksaveasfilename", lambda **k: str(log))
+    for _file in range(2):  # the second file gets its own header
+        monitor.toggle_logger()
+        _until(app, lambda: monitor._log_rows >= 2)
+        monitor._stop_logger()
+        lines = [line.split("\t") for line in log.read_text(encoding="utf-8").splitlines()]
+        assert lines[0] == ["Date", "Time", *(f"{key} {name}" for key, name in names.items())]
+        assert len(lines) >= 3 and all(len(line) == len(lines[0]) for line in lines[1:])
+        assert not any(line[0] == "Date" for line in lines[1:])
+
+
 def test_diagnosis_values_show_a_question_mark_after_a_failed_read_and_after_disconnect(app, monkeypatch):
     _connect(app)
     diag = _diag_refresh(app, lambda rows: len(rows) > 2)

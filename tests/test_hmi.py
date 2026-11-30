@@ -7880,3 +7880,24 @@ def test_diagnostics_export_result_goes_to_the_status_bar_when_mit_starts_meanwh
     app.export_diagnostics_dialog()
     assert "disk full" in app.status_label.cget("text")
     assert boxes == []
+
+
+def test_alarm_reset_and_reset_drive_are_refused_while_mit_streams(multi, monkeypatch):
+    """Their confirm box would hide the stop button: refused on the status bar, nothing sent."""
+    boxes, sent = [], []
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda title, text, **k: boxes.append(title) or True)
+    monkeypatch.setattr(multi.motor, "alarm_reset", lambda **k: sent.append("alarm reset"))
+    monkeypatch.setattr(multi.controller, "nmt_reset_node", lambda *a, **k: sent.append("reset node"))
+    streaming = [True]
+    monkeypatch.setattr(multi, "mit_active", lambda: streaming[0])
+    multi.alarm_reset()
+    assert "Alarm Reset" in multi.status_label.cget("text")
+    multi.reset_node()
+    assert "Reset Drive" in multi.status_label.cget("text")
+    _pump(multi, 0.5)
+    assert boxes == [] and sent == []
+    streaming[0] = False
+    multi.alarm_reset()
+    multi.reset_node()
+    _until(multi, lambda: len(sent) == 2)
+    assert boxes == ["Alarm Reset", "Reset Drive"] and sent == ["alarm reset", "reset node"]

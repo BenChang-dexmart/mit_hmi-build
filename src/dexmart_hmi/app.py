@@ -2337,11 +2337,15 @@ class App(tk.Tk):
 
     def alarm_reset(self):
         m = self.require_motor()
-        if m and self.confirm(
-            "Alarm Reset",
-            T(
-                "送出 Alarm Reset？\n警報解除後，先前的運轉指令可能繼續執行：請確認軸周圍淨空。\n通訊逾時（alarm 21）無法用此解除：CiA 402 模式用 CiA 402 視窗的 Fault reset，其他模式需 Reset Drive。"
-            ),
+        if (
+            m
+            and not self.refuse_modal_while_mit("Alarm Reset")
+            and self.confirm(
+                "Alarm Reset",
+                T(
+                    "送出 Alarm Reset？\n警報解除後，先前的運轉指令可能繼續執行：請確認軸周圍淨空。\n通訊逾時（alarm 21）無法用此解除：CiA 402 模式用 CiA 402 視窗的 Fault reset，其他模式需 Reset Drive。"
+                ),
+            )
         ):
             self.run(lambda: m.alarm_reset(confirm=True), None, "Alarm Reset")
 
@@ -2364,7 +2368,7 @@ class App(tk.Tk):
         """CAN: NMT Reset Node. UART: A_HMI's 重置驅動器, a DTR pulse (what it resets depends on the adapter's
         wiring); A_HMI asks nothing, here the same confirm as on CAN."""
         m = self.require_motor()
-        if m is None:
+        if m is None or self.refuse_modal_while_mit("Reset Drive"):
             return
         controller = self.controller
         if not controller.can_frames:

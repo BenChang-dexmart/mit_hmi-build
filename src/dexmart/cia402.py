@@ -166,13 +166,13 @@ class Cia402:
         self._motor = motor
         self.prepared = False
         self.enabled = False
-        self._stopped = False  # a stop was sent: motion writes stay refused until enable_operation()
+        self._stopped = False  # a stop was sent: motion writes stay refused until the next enable
         self.max_velocity: int | None = None  # |60FFh| and 6081h cap in drive units; None refuses both
         self.csp_target: int | None = None  # last 607Ah written in CSP (set_position steps from it)
         self._csp_time = 0.0
         self._enable_word = False  # the last controlword sent has bits 0..3 set (see _operating)
         self._last_stop: int | None = None
-        self._stops = 0  # stop words sent: Motor.write_object compares it to see a stop that raced its write
+        self._stops = 0  # stop words sent: tells a stop word during a write from a stop that sent none
         self._strong_stop = False  # quick stop / disable voltage sent: a halt word must not follow it
         self._stop_lock = threading.Lock()  # one stop frame at a time; stops never take _op_lock
         motor._register_stop(self._stop_on_close)  # also covers a stop or switch_on() without prepare()
@@ -210,7 +210,8 @@ class Cia402:
 
     @property
     def stopped(self) -> bool:
-        """A stop was sent since the last enable_operation(): motion writes are refused until the next one."""
+        """A stop was sent since the last enable (enable_operation(), or a controlword that can enable written
+        with Motor.write_object): motion writes are refused until the next one."""
         return self._stopped
 
     def _resend_last_stop(self, what: str, *, since: int | None = None) -> bool:
@@ -242,14 +243,15 @@ class Cia402:
         """
         m = self._motor
         with self._stop_lock:
+            if word & HALT and self._strong_stop:
+                # stops only escalate: 0x10F after quick stop would re-enable (transition 16), and no frame
+                # at all would leave a drive that 6041h shows operating without the stop that was asked for
+                word = QUICK_STOP
             halt_word = bool(word & HALT)
-            if halt_word and self._strong_stop:
-                return  # stops only escalate: 0x10F after quick stop would re-enable (transition 16)
-            self._stopped = (
-                True  # with the word, under the lock: enable_operation() cannot clear it in between
-            )
+            self._stopped = True  # with the word, under the lock: _enable_starts() cannot clear it in between
             self._last_stop = word
             self._stops += 1
+            m._count_stop()
             self._strong_stop = self._strong_stop or not halt_word
             if word & ENABLE_OPERATION == ENABLE_OPERATION:
                 self._enable_word = True  # halt keeps operation enabled
@@ -359,7 +361,8 @@ class Cia402:
     def halt(self) -> None:
         """Halt bit only while operating: 0x0F is "switch on + enable operation" (§17.1.4.1) and can
         energize a drive that is ready or switched on, so anywhere else (or when the state cannot be read)
-        this sends quick stop instead. A halt word is never sent after a quick stop or disable voltage."""
+        this sends quick stop instead. A halt word is never sent after a quick stop or disable voltage:
+        quick stop goes out again."""
         self.enabled = True
         try:
             operating = self.state() == "operation_enabled"
@@ -381,13 +384,9 @@ class Cia402:
         # Before any controlword: a refusal leaves the drive as it was. 6060h too, in case 6061h lags it.
         if not allow_gains and BASIC_JOINT in (self.read_object(0x6060), self.mode_display()):
             self._require_no_gains()
-        # Clear the stop record before the first read: a stop landing later is then seen by every step of
-        # the walk (motion=True refuses the next write; a write racing the stop re-sends it).
-        with self._stop_lock:
-            self._stopped = False
-            self._last_stop = None  # an older stop word must never be re-sent after this point
-            self._strong_stop = False
-        self.csp_target = None
+        # Before the first read: a stop landing later is then seen by every step of the walk (motion=True
+        # refuses the next write; a write racing the stop re-sends it).
+        self._enable_starts()
         state = self.state()
         if state in ("fault", "fault_reaction_active"):
             raise SafetyError(f"drive is in {state}; call fault_reset() first")
@@ -421,6 +420,21 @@ class Cia402:
                 self._write(0x607A, 0, self.position(), "607Ah = 6064h before enable operation", motion=True)
             self._control(ENABLE_OPERATION, "controlword enable operation", motion=True)
         self._wait_state("operation_enabled", timeout)
+
+    def _enable_starts(self, stopped=None) -> bool:
+        """An enable goes out next (enable_operation(), or a controlword that can enable from
+        Motor.write_object): the stops before it are history, so their record is cleared, and with it the CSP
+        target the next step would be measured from. stopped: the caller's last stop check, made under
+        _stop_lock so that a stop word goes out wholly before it (True: nothing is cleared, False is returned)
+        or after the record was cleared."""
+        with self._stop_lock:
+            if stopped is not None and stopped():
+                return False
+            self._stopped = False
+            self._last_stop = None  # an older stop word must never be re-sent after this point
+            self._strong_stop = False
+        self.csp_target = None
+        return True
 
     def _require_no_gains(self) -> None:
         for pid in BASIC_JOINT_GAINS:

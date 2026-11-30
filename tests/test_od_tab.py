@@ -9,6 +9,7 @@ import pytest
 from test_hmi import (  # noqa: F401  (app and multi are fixtures)
     _connect,
     _drive,
+    _group,
     _net_io,
     _pump,
     _quiet,
@@ -1113,14 +1114,14 @@ def test_an_emergency_stop_while_the_confirm_is_open_writes_nothing(app, monkeyp
     assert [r for r in _sdo(app, start) if r[0] == "down" and r[1] == 0x1017] == []
 
 
-def _hold_the_controlword_download(motor, monkeypatch):
-    """The next 6040h download of `motor` goes out and then waits: (went out, let it return)."""
+def _hold_download(motor, monkeypatch, index: int = 0x6040):
+    """The next download of `index` to `motor` goes out and then waits: (went out, let it return)."""
     in_flight, release = threading.Event(), threading.Event()
     real = motor._download
 
-    def held(index, sub, value, what, size=2):
-        real(index, sub, value, what, size)
-        if index == 0x6040:
+    def held(at, sub, value, what, size=2):
+        real(at, sub, value, what, size)
+        if at == index:
             in_flight.set()
             release.wait(5)
 
@@ -1128,36 +1129,118 @@ def _hold_the_controlword_download(motor, monkeypatch):
     return in_flight, release
 
 
-@pytest.mark.parametrize("elsewhere", [True, False])
+def _queue_object_write(app, od, iid: str, text: str, monkeypatch) -> threading.Event:
+    """Type `text` in the row's dialog and confirm it; the write waits in the worker queue behind a job that
+    ends when the returned event is set."""
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda *a, **k: True)
+    _double_click(app, od, iid)
+    _until(app, lambda: _object_dialogs(app))
+    [dialog] = _object_dialogs(app)
+    gate = threading.Event()
+    app.worker.submit(lambda: gate.wait(5))
+    dialog.value.set(text)
+    dialog._ok()
+    return gate
+
+
+@pytest.mark.parametrize("pressed_for", [6, 7])
 def test_mit_disable_is_followed_by_a_stop_only_on_the_axis_it_was_pressed_for(
-    multi, boxes, monkeypatch, elsewhere
+    multi, boxes, monkeypatch, pressed_for
 ):
-    """MIT Disable is pressed while 6040h = 0x0F is on its way to node 6. Pressed for node 6, disable voltage
-    follows the write. Pressed after the current axis became node 7, it sends node 6 nothing."""
+    """A MIT Disable is pressed while 6040h = 0x0F is on its way to node 6. Pressed for node 6 (the MIT
+    window), disable voltage follows the write. Pressed for node 7 (a MIT group of node 7 alone), node 6 gets
+    nothing."""
     app = multi
     od = _show(app)
     app.set_access_level(3)
     drive = app.controller.transport.drives[6]
     drive.ram[(1, 11)] = 5
     _settle(app)
-    in_flight, release = _hold_the_controlword_download(app.motor, monkeypatch)
-    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda *a, **k: True)
-    _double_click(app, od, "6040")
-    _until(app, lambda: _object_dialogs(app))
-    [dialog] = _object_dialogs(app)
-    gate = threading.Event()
-    app.worker.submit(lambda: gate.wait(5))
-    dialog.value.set("15")
-    dialog._ok()
-    if elsewhere:
-        app.select_axis(7)
-        assert app.motor.node == 7 and app.mit.page.motor is app.motor
+    in_flight, release = _hold_download(app.motor, monkeypatch)
+    gate = _queue_object_write(app, od, "6040", "15", monkeypatch)
+    group, _asked = _group(app, monkeypatch, nodes=(7,))
+    if pressed_for == 7:
+        group.enable()
+        assert group.holds(app.controller.motors[7])
     gate.set()
     _until(app, in_flight.is_set)
-    app.mit.page.disable()
+    if pressed_for == 7:
+        group.disable()
+    else:
+        app.mit.page.disable()
     release.set()
     _until(app, lambda: app.param_writes == 0)
-    assert drive.controlwords == ([0x0F] if elsewhere else [0x0F, 0x00])
+    assert drive.controlwords == ([0x0F, 0x00] if pressed_for == 6 else [0x0F])
+
+
+def _multidrive_ready(app, node: int = 6, *, moved: bool = False) -> None:
+    """`node` prepared for the Multi-Drive command set with no run on, so 全部 ISTOP reaches it; moved: it ran
+    and was stopped, so closing the Multi-Drive window sends it FREE."""
+    app.controller.transport.drives[node].ram[(1, 11)] = 2
+    app.controller.nmt_start(node, confirm=True)
+    md = app.controller.motors[node].multidrive()
+    md.prepare()
+    if moved:
+        md.svon(confirm=True)
+        md.istop()
+
+
+_AXIS_STOPS = {
+    "Multi-Drive ISTOP all": lambda app: app.md_window.page.stop_all(),
+    "Multi-Drive window closes": lambda app: app.md_window._close(),
+    "MIT group Disable": lambda app: app.mit_group.page.disable(),
+}
+
+
+@pytest.mark.parametrize("stop", sorted(_AXIS_STOPS))
+@pytest.mark.parametrize("when", ["queued", "on the wire"])
+def test_a_stop_another_window_sends_the_axis_is_followed_by_the_object_writes_own_stop(
+    multi, boxes, monkeypatch, stop, when
+):
+    """A Multi-Drive ISTOP or FREE, or the MIT group's FD, reaches node 6 while 3014h = 1 is on its way to it.
+    A write still in the queue is refused; one on the wire is followed by X = 0."""
+    app = multi
+    od = _show(app)
+    app.set_access_level(3)
+    _multidrive_ready(app, moved=stop == "Multi-Drive window closes")
+    drive = app.controller.transport.drives[6]
+    start = _settle(app)
+    in_flight, release = _hold_download(app.motor, monkeypatch, 0x3014)
+    gate = _queue_object_write(app, od, "3014", "1", monkeypatch)
+    if stop == "MIT group Disable":  # its Enable waits in the queue behind the write: the group holds node 6
+        group, _asked = _group(app, monkeypatch, nodes=(6,))
+        group.enable()
+        assert group.holds(app.motor)
+    if when == "on the wire":
+        gate.set()
+        _until(app, in_flight.is_set)
+    _AXIS_STOPS[stop](app)
+    gate.set()
+    release.set()
+    _until(app, lambda: app.param_writes == 0)
+    x_downloads = [r for r in _sdo(app, start) if r == ("down", 0x3014, 0)]
+    assert drive.od[(0x3014, 0)] == 0 and len(x_downloads) == (2 if when == "on the wire" else 0)
+
+
+def test_mit_group_enable_and_the_axis_wait_for_a_cia402_object_write_on_its_way(multi, boxes, monkeypatch):
+    """A CiA 402 object written from the OD tab is a CiA 402 command on its way, as one from the CiA 402
+    window is: it can enable the axis, so the MIT group does not take the axis and the axis is not switched."""
+    app = multi
+    od = _show(app)
+    app.set_access_level(3)
+    _settle(app)
+    gate = _queue_object_write(app, od, "6040", "6", monkeypatch)
+    group, _asked = _group(app, monkeypatch, nodes=(6,))
+    try:
+        group.enable()
+        assert not group.active() and "Node 6" in group.note.cget("text")
+        app.select_axis(7)
+        assert app.motor.node == 6
+    finally:
+        gate.set()
+        _until(app, lambda: app.param_writes == 0)
+    app.motor.cia402().disable_voltage()
+    assert app.control_holder(app.motor) == ""
 
 
 def test_a_stop_that_could_not_follow_an_object_write_is_a_box_even_while_mit_streams(
@@ -1168,7 +1251,7 @@ def test_a_stop_that_could_not_follow_an_object_write_is_a_box_even_while_mit_st
     app.set_access_level(3)
     _drive(app).ram[(1, 11)] = 5
     _settle(app)
-    in_flight, release = _hold_the_controlword_download(app.motor, monkeypatch)
+    in_flight, release = _hold_download(app.motor, monkeypatch)
     _write_object(app, od, "6040", "15", monkeypatch)
     _until(app, in_flight.is_set)
     app.mit.page.disable()

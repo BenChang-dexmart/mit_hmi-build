@@ -1964,6 +1964,7 @@ class Cia402Page(ToolPage):
         # set on the worker at the end of a successful Enable; cleared when Enable starts and by Disable Voltage
         self.center: int | None = None
         self._busy = False  # an Enable or Move is queued or running
+        self._od_writes = 0  # CiA 402 objects the OD tab has queued or on the wire for this axis
         self._pending = False
         self._job = None
         self._backoff = 0
@@ -2215,9 +2216,22 @@ class Cia402Page(ToolPage):
         self._show(None)
 
     def active(self) -> bool:
-        """True while the drive may be energized: an Enable or Move is queued or running, or the SDK's enabled
-        flag is set (only an acknowledged Disable voltage clears it). Axis switch and language change wait for this."""
-        return self._busy or (self.motor is not None and self.motor.cia402().enabled)
+        """True while the drive may be energized: an Enable or Move is queued or running, a CiA 402 object from
+        the OD tab is on its way, or the SDK's enabled flag is set (only an acknowledged Disable voltage clears
+        it). Axis switch and language change wait for this."""
+        if self._busy or self._od_writes:
+            return True
+        return self.motor is not None and self.motor.cia402().enabled
+
+    def od_write(self):
+        """The OD tab queued a CiA 402 object for this axis: it counts as a command of this window on its way
+        (the SDK marks CiA 402 enabled only when the write runs) until the returned callable is called."""
+        self._od_writes += 1
+
+        def ended(_result=None):
+            self._od_writes -= 1
+
+        return ended
 
     # polling: no SDO read while the tab is hidden or the motor is gone
     def _tick(self):

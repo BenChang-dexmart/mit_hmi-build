@@ -172,6 +172,7 @@ class MultiDrive:
     def _stop(self, name: str, echo: bool = True) -> None:
         """Stop commands bypass confirm and write gates: they must work when everything else is refused,
         also after prepared was cleared (the RPDO number found by prepare() is kept)."""
+        self._motor._count_stop()
         n = self.rpdo
         if n is None:
             raise SafetyError("call prepare() first: no RPDO is known for this command set")

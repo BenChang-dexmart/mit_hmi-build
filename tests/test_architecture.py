@@ -243,3 +243,36 @@ def test_every_hmi_stop_says_which_axis_it_is_for():
 def test_a_direct_bump_of_the_stop_count_is_found():
     source = "class Page:\n    def disable(self):\n        self.app.stop_gen += 1\n"
     assert stop_gen_writes(source) == [("disable", 3)]
+
+
+def uncounted_stop_senders(source: str) -> list[str]:
+    """Functions that send a frame with send_best_effort and do not call _count_stop."""
+    found = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            called = {
+                call.func.attr
+                for call in ast.walk(node)
+                if isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
+            }
+            if "send_best_effort" in called and "_count_stop" not in called:
+                found.append(node.name)
+    return found
+
+
+def test_every_stop_frame_the_sdk_sends_counts_for_its_motor():
+    """send_best_effort carries the SDK's stop frames (FD, the Multi-Drive stop commands, an unacknowledged
+    CiA 402 stop word). Each sender moves Motor.stop_count, which Motor.write_object and App.stops_for read: a
+    stop sent without it lets a write that can start the motor pass it unseen, whichever window pressed it."""
+    senders = {
+        (path.name, function)
+        for path in sorted((SRC / "dexmart").glob("*.py"))
+        for function in uncounted_stop_senders(path.read_text(encoding="utf-8"))
+    }
+    # the two that send no stop: SDO read requests of a scan, and the abort that ends an SDO transfer
+    assert senders == {("controller.py", "probe_nodes"), ("session.py", "sdo_send")}
+
+
+def test_a_stop_frame_sent_without_counting_is_found():
+    source = "class Motor:\n    def disable(self):\n        self._session.send_best_effort(frame)\n"
+    assert uncounted_stop_senders(source) == ["disable"]

@@ -275,7 +275,8 @@ class Motor:
         self._heartbeat: _nmt.Heartbeat | None = None
         self._hb_seq = 0
         self._stop_actions: list = []  # best-effort stops run by Controller.close (Multi-Drive, CiA 402, Net IO)
-        self._stop_gen = 0  # run_stop_actions() calls: a write compares it to see a stop that ran meanwhile
+        self._stop_gen = 0  # see stop_count
+        self._stop_gen_lock = threading.Lock()  # stops come from several threads: no count may be lost
         self._net_io_written = False  # write_net_io() was called: the stops clear X (_net_io_off)
         self._net_io_on = False  # the last X this session wrote was not 0, or its result is unknown
         self._multidrive = None
@@ -548,16 +549,19 @@ class Motor:
         writes it (Cia402.check_object_write): a nonzero 60FFh or any 607Ah in CSP operation (0 is a position)
         needs set_velocity_limit(), a nonzero 6071h the model's currents or torques. Otherwise what the
         drive does is the caller's to confirm.
-        A stop for this motor during the call (run_stop_actions, a CiA 402 stop word, `stop`) refuses the
-        write before its frame. Landing while the frame goes out, it is followed by a stop of its own only
-        after a write that can start the motor: a controlword that can enable operation (the stop's own
-        word again, else disable voltage) and 3014h (X = 0), also when the download itself failed.
+        A stop for this motor during the call (any stop this SDK issues for it: stop_count; or `stop`)
+        refuses the write before its frame. Landing while the frame goes out, it is followed by a stop of
+        its own only after a write that can start the motor: a controlword that can enable operation (the
+        stop's own word again, else disable voltage) and 3014h (X = 0), also when the download itself failed.
         StopNotSentError when that stop could not be sent.
-        stop: optional callable, True once a stop for this motor ran. A stop of another axis must not turn
-        it True: the stop that follows the write would go to this one."""
+        A controlword that can enable operation is an enable like enable_operation(): the CiA 402 stops
+        before it are history (a halt after it is a halt word again, the set-points wait for no other
+        enable), and a CSP target needs enable_operation() to set its start again.
+        stop: optional callable, True once a stop for this motor ran that the SDK did not send itself (one
+        still waiting on another thread). A stop of another axis must not turn it True: the stop that
+        follows the write would go to this one."""
         # first: a stop from here on refuses the write, even one that found nothing to stop
-        gen, known = self._stop_gen, self._cia402
-        stops = known._stops if known is not None else 0
+        gen = self._stop_gen
         where = f"{entry.index:04X}h:{entry.sub:02X}h"
         if not confirm:
             raise SafetyError(f"write_object needs confirm=True: {where} may change how the drive runs")
@@ -571,11 +575,7 @@ class Motor:
         cia = self.cia402() if route is ObjectPath.CIA402 else None
 
         def stopped() -> bool:
-            return (
-                (stop is not None and stop())
-                or self._stop_gen != gen
-                or (cia is not None and cia._stops != stops)
-            )
+            return self._stop_gen != gen or (stop is not None and stop())
 
         if route is ObjectPath.PARAMETER:
             self._write_parameter_object(entry, raw, stopped)
@@ -647,7 +647,9 @@ class Motor:
         cia.check_object_write(entry.index, raw)
         self.enable_attempted = True
         was_on = cia._mark_enabled()
-        if stopped():
+        enables = cia.enables(entry.index, raw)
+        go = cia._enable_starts(stopped) if enables else not stopped()
+        if not go:
             if not was_on:
                 # the stop found CiA 402 off and sent nothing: disable voltage never energizes, and its answer
                 # takes this call's mark off again. An axis that was on keeps the torque its stop left it.
@@ -659,7 +661,7 @@ class Motor:
             self._download(entry.index, entry.sub, raw, f"write {where} = {raw:#x}", size=entry.size)
         except BaseException as exc:
             failure = exc  # the word may have gone out all the same: the stop below still follows it
-        if cia.enables(entry.index, raw) and stopped():
+        if enables and stopped():
             sent = cia._resend_last_stop(f"{where} write", since=words)
             raise self._stop_overlapped(where, "a CiA 402 stop", sent, failure)
         if failure is not None:
@@ -982,10 +984,10 @@ class Motor:
         return self._sdo.read_u16(NET_IO_X, 0), self._sdo.read_u16(NET_IO_Y, 0)
 
     def write_net_io(self, x: int, *, confirm: bool = False, stop=None) -> None:
-        """Set the Net IO X word. X functions can start motion (09-01..15: FWD, REV, SERVO-ON). A stop that
-        runs during the call (run_stop_actions) refuses the download or, landing during it, is followed by
+        """Set the Net IO X word. X functions can start motion (09-01..15: FWD, REV, SERVO-ON). A stop for
+        this motor during the call (stop_count) refuses the download or, landing during it, is followed by
         X = 0, also when the download itself failed. StopNotSentError when that X = 0 could not be sent.
-        stop: optional callable, True once a stop for this motor ran: it counts like run_stop_actions, so a
+        stop: optional callable, True once a stop for this motor ran that the SDK did not send itself: a
         stop of another axis must not turn it True (X = 0 would go to this one)."""
         gen = self._stop_gen  # first: a stop from here on refuses the write
         if not confirm:
@@ -1500,11 +1502,22 @@ class Motor:
         if action not in self._stop_actions:
             self._stop_actions.append(action)
 
+    @property
+    def stop_count(self) -> int:
+        """Stops this SDK has issued for this motor: every FD (disable(), the watchdog), Multi-Drive stop
+        command, CiA 402 stop word and run_stop_actions() call, each counted before its frame. Two readings
+        that differ had a stop between them, whoever asked for it; a stop of another motor never moves it."""
+        return self._stop_gen
+
+    def _count_stop(self) -> None:
+        with self._stop_gen_lock:
+            self._stop_gen += 1
+
     def run_stop_actions(self, *, sdo: bool | None = None) -> list[str]:
         """Best-effort stops registered by Multi-Drive / CiA 402 objects. Returns the errors, never raises.
         sdo=False runs only the single-frame stops (Multi-Drive FREE), sdo=True only the SDO ones (CiA 402 and
         Net IO X = 0, which can wait for a reply), None all of them."""
-        self._stop_gen += 1  # before any action: an action that finds nothing to stop still counts as a stop
+        self._count_stop()  # before any action: an action that finds nothing to stop still counts as a stop
         errors = []
         for action in list(self._stop_actions):
             owner = getattr(action, "__self__", None)
@@ -1675,6 +1688,7 @@ class Motor:
         """Send Exit Motor Mode once, even after an RX failure. Not a hardware stop; not acknowledged."""
         # Send first: if it raises, the armed watchdog or its retry loop keeps trying to send FD. An enable()
         # racing this keeps its watchdog: enable() re-arms after its FC.
+        self._count_stop()
         if not self.mit_capable:
             return  # MIT was never possible on this id; an FD here would spoof another motor's reply id
         with self._cond:
@@ -1748,6 +1762,7 @@ class Motor:
                     self._wd_thread = None
                     self._mit_active = False
                     self.watchdog_tripped = True
+                    self._count_stop()
                     break
                 self._cond.wait(deadline - now)
         log.warning("node %d: no send_mit for %ss; watchdog sends Exit Motor Mode", self.node, self._watchdog)

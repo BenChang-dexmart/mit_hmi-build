@@ -657,8 +657,10 @@ def test_watchdog_sends_fd_when_mit_stops(bench):
     assert motor.watchdog == 0.1  # on by default
     motor.prepare()
     motor.enable()
+    stops = motor.stop_count
     time.sleep(0.3)
     assert not drive.enabled and _exits(drive) == 1 and motor.watchdog_tripped
+    assert motor.stop_count != stops  # its FD is a stop for this motor like any other
     with pytest.raises(SafetyError, match="watchdog"):
         motor.send_mit(0.0, 0.0, 0.0, 0.0, 0.0)
     motor.enable()  # re-arms and clears the trip

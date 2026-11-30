@@ -817,3 +817,132 @@ def test_the_level_and_the_stop_are_checked_at_the_download(od, index, sub):
     assert refused_after(lambda: setattr(motor, "access_level", 0))
     motor.access_level = 3
     assert refused_after(lambda: stopped.append(True))
+
+
+@pytest.mark.parametrize("earlier", ["disable_voltage", "quick_stop"])
+def test_halt_after_an_od_enable_goes_out_whatever_stop_came_before(od, earlier):
+    """A controlword that can enable, written as an object, starts a new stop record as enable_operation()
+    does: the halt after it is a halt word, not held back for the stop before the enable."""
+    controller, motor, drive = od
+    cia = motor.cia402()
+    cia.set_velocity_limit(1000)
+    getattr(cia, earlier)()
+    _enable_by_od(motor, drive, PROFILE_VELOCITY)
+    motor.write_object(_entry(0x60FF), 500, confirm=True)
+    words = len(drive.controlwords)
+    cia.halt()
+    assert drive.controlwords[words:] == [0x10F]
+
+
+def test_a_halt_during_an_od_enable_after_an_earlier_stop_is_followed_by_a_stop(od):
+    controller, motor, drive = od
+    cia = motor.cia402()
+    cia.disable_voltage()
+    drive.ram[(1, 11)] = 5
+    for word in (0x06, 0x07):
+        motor.write_object(_entry(0x6040), word, confirm=True)
+    _flag_a_stop_after_the_download(motor, cia.halt)
+    with pytest.raises(SafetyError, match="stop was sent after it"):
+        motor.write_object(_entry(0x6040), 0x0F, confirm=True)
+    assert drive.controlwords[-3:] == [0x0F, 0x10F, 0x02]  # the halt went out; quick stop follows the write
+
+
+def test_an_od_enable_is_the_enable_the_cia402_set_points_wait_for_after_a_stop(od):
+    controller, motor, drive = od
+    _enable_on_the_cia402_page(motor, drive)
+    cia = motor.cia402()
+    cia.disable_voltage()
+    assert cia.stopped
+    _enable_by_od(motor, drive, PROFILE_VELOCITY)
+    assert not cia.stopped
+    cia.set_velocity(300, confirm=True)
+    assert drive.od[(0x606C, 0)] == 300
+
+
+def test_an_od_enable_forgets_the_csp_target_of_an_earlier_enable(od):
+    """607Ah and 6064h moved without this SDK since the CiA 402 page's Enable (a drive reset, an RPDO-mapped
+    607Ah): the next step must not be measured from where that Enable left the target."""
+    controller, motor, drive = od
+    drive.ram[(1, 11)] = 5
+    cia = motor.cia402()
+    cia.prepare()
+    cia.set_velocity_limit(1000)
+    cia.set_mode(CSP, confirm=True)
+    cia.enable_operation(confirm=True)
+    assert cia.csp_target == 0
+    cia.disable_voltage()
+    drive.od[(0x6064, 0)] = drive.od[(0x607A, 0)] = 50000
+    for word in (0x06, 0x07, 0x0F):
+        motor.write_object(_entry(0x6040), word, confirm=True)
+    time.sleep(0.02)  # a step of 10 inc from the old target of 0 would pass
+    start = len(controller.transport.sent)
+    with pytest.raises(SafetyError, match="no CSP target yet"):
+        motor.write_object(_entry(0x607A), 5, confirm=True)
+    assert _written(controller, start, 0x607A) == [] and drive.od[(0x6064, 0)] == 50000
+
+
+_SDK_STOPS = {
+    "FD": lambda motor: motor.disable(),
+    "ISTOP": lambda motor: motor.multidrive().istop(),
+    "FREE": lambda motor: motor.multidrive().free(),
+    "SVOFF": lambda motor: motor.multidrive().svoff(),
+    "BRAKE": lambda motor: motor.multidrive().brake(),
+}
+
+
+@pytest.mark.parametrize("route", sorted(_RACED))
+@pytest.mark.parametrize("stop", sorted(_SDK_STOPS))
+@pytest.mark.parametrize("hook", ["_require_control", "sent"])
+def test_every_stop_frame_for_the_motor_counts_for_an_object_write_it_overlaps(od, route, stop, hook):
+    """No stop= callable: the SDK counts its own stop frames, whoever pressed the button (MIT Disable and the
+    MIT group send FD, the Multi-Drive windows ISTOP and FREE). Before the download the write is refused; after
+    it, the write's own stop follows."""
+    controller, motor, drive = od
+    drive.ram[(1, 11)] = 2
+    controller.nmt_start(6, confirm=True)
+    motor.multidrive().prepare()
+    fired: list[bool] = []
+    name = "_download" if hook == "sent" else hook
+    real = getattr(motor, name)
+
+    def hooked(*args, **kwargs):
+        result = real(*args, **kwargs)
+        if not fired:
+            fired.append(True)
+            _SDK_STOPS[stop](motor)
+        return result
+
+    setattr(motor, name, hooked)
+    index, value = _RACED[route]
+    start = len(controller.transport.sent)
+    with pytest.raises(SafetyError):
+        motor.write_object(_entry(index), value, confirm=True)
+    assert fired and _stop_left_the_drive_stopped(controller, motor, drive, route, start)
+
+
+@pytest.mark.parametrize("route", sorted(_RACED))
+def test_a_stop_frame_for_another_motor_leaves_this_motors_object_write_alone(verified_model, route):
+    from dexmart import Controller, MockDrive
+
+    drives = [MockDrive(n, firmware_version=FW) for n in (6, 7)]
+    controller = Controller.mock(*drives, sdo_timeout=0.2)
+    try:
+        motor, other = (controller.add_motor(n, verified_model) for n in (6, 7))
+        controller.access_level = 3
+        drives[1].ram[(1, 11)] = 2
+        controller.nmt_start(7, confirm=True)
+        other.multidrive().prepare()
+
+        def stops_elsewhere():
+            other.disable()
+            other.multidrive().istop()
+            other.cia402().quick_stop()
+            other.run_stop_actions()
+
+        flagged = _flag_a_stop_after_the_download(motor, stops_elsewhere)
+        index, value = _RACED[route]
+        assert motor.write_object(_entry(index), value, confirm=True) == value
+        assert flagged and drives[0].od[(0x3014, 0)] == (route == "net_io")
+        assert drives[0].controlwords == ([0x0F] if route == "cia402" else [])
+    finally:
+        controller.close()

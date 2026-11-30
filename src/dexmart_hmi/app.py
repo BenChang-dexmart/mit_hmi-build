@@ -2400,11 +2400,12 @@ class App(tk.Tk):
         else:
             self._stops_axis[m.node] += 1
 
-    def stops_for(self, m) -> tuple[int, int]:
-        """Changes with every stop that targets motor m: one of every axis, or one pressed for m. A job that
-        answers a stop with a stop of its own (an OD write) compares this, not stop_gen: a stop pressed for
-        another axis must send nothing to m."""
-        return self._stops_all, self._stops_axis[m.node]
+    def stops_for(self, m) -> tuple[int, int, int]:
+        """Changes with every stop that targets motor m: one of every axis or one pressed for m (counted at
+        the press, before a thread sends it), and any stop frame the SDK sends m, whichever window asked
+        (Multi-Drive ISTOP and FREE, the MIT group's FD). A job that answers a stop with a stop of its own (an
+        OD write) compares this, not stop_gen: a stop pressed for another axis must send nothing to m."""
+        return self._stops_all, self._stops_axis[m.node], m.stop_count
 
     def emergency_stop(self):
         """FD to every motor right now on the Tk thread (disable() is lock-free), then the registered

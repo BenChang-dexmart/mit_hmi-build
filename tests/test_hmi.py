@@ -4824,7 +4824,7 @@ def test_cia402_window_enable_is_refused_when_a_minimaster_job_is_queued_during_
 
     def confirm(title, text, motor=None, **k):
         rec.asked.append(text)
-        if not queued:  # a .CL DELAY ends while the Enable box is open
+        if not queued:
             queued.append(True)
             win.send_frame("606#2B40600007000000")
         return True
@@ -4863,9 +4863,15 @@ def test_minimaster_ram_09_16_after_its_net_io_x_is_refused_and_esc_clears_x(app
     _connect(app)
     app.access_level = 3
     win, m, drive = app.minimaster, app.motor, _drive(app)
-    win.send_frame("606#2B14300002000000")  # Net IO X = 0002h
-    _until(app, lambda: drive.od.get((0x3014, 0)) == 2 and not win.in_flight)
-    win.send_frame("606#2B45301001000000")  # RAM 09-16 = 1
+    from dexmart.motor import NET_IO_X
+    from dexmart.params import ParamId
+
+    ram_09_16 = ParamId.parse("09-16").address("ram")
+    set_net_io_x = f"606#2B{NET_IO_X & 0xFF:02X}{NET_IO_X >> 8:02X}0002000000"
+    set_ram_09_16 = f"606#2B{ram_09_16[0] & 0xFF:02X}{ram_09_16[0] >> 8:02X}{ram_09_16[1]:02X}01000000"
+    win.send_frame(set_net_io_x)
+    _until(app, lambda: drive.od.get((NET_IO_X, 0)) == 2 and not win.in_flight)
+    win.send_frame(set_ram_09_16)
     _until(app, lambda: rec.errors or "09-16" in win.status.cget("text"))
     assert drive.ram[(9, 16)] == 0 and m.net_io_on
     app.emergency_stop()

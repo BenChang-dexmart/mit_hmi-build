@@ -90,6 +90,10 @@ def write_refusal(entry: Entry, access_level: int) -> str | None:
     return None
 
 
+def _is_net_io_input_row(param: ParamId) -> bool:
+    return param.group == 9 and param.item <= 16
+
+
 def _monitor_signed(driver: DriverFile):
     """(index, sub) of signed monitor registers, from the .ddi2 file."""
     from .driverlist import modbus_to_sdo
@@ -542,7 +546,8 @@ class Motor:
                 # and Kp pulls the shaft back to the 607Ah recorded at enable. Under _op_lock, as the check in
                 # enable_operation(): a write waiting for the lock cannot land between that check and enable.
                 raise SafetyError(f"{pid} (Basic Joint Control gain) is not written while CiA 402 is enabled")
-            if self._net_io_written and target in WRITE_TARGETS and param.group == 9 and param.item <= 16:
+            is_ram_or_eep = target in WRITE_TARGETS
+            if self._net_io_written and is_ram_or_eep and _is_net_io_input_row(param):
                 raise SafetyError(
                     f"node {self.node}: {pid} is not written while Net IO X may be on; "
                     "stop first (the stop sends X = 0), then write"

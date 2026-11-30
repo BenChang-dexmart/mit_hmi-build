@@ -668,8 +668,6 @@ class ConnectDialog(tk.Toplevel):
             self._search_clicked(deep=True, only=opened)
 
     def _failed_error(self):
-        """The search after a failed connect found nothing (or was stopped): the connect error, and with more
-        than one adapter the likely reason."""
         assert self.failed is not None
         several = len(self.channel_box.cget("values")) > 1 and not self._stop.is_set()
         more = T("可能選到沒接馬達匯流排的通道；自動搜尋其他通道也沒有找到驅動器。") if several else ""
@@ -1827,7 +1825,7 @@ class App(tk.Tk):
             self.settings.update(dialog.result)
             self.save()
             if dialog.connect_requested:
-                self.connect(search_on_failure=False)  # the search just ran: its find failing ends here
+                self.connect(search_on_failure=False)
 
     def connect(self, search_on_failure: bool = True):
         if self.controller is not None or self._connecting:
@@ -1892,7 +1890,6 @@ class App(tk.Tk):
                     return
                 log.info("connect", error=f"{type(result).__name__}: {result}")
                 if search_on_failure and search_after_failure(s, result):
-                    # a find still waits for OK in the chooser; after(0): a dialog here would block the worker pump
                     self.after(0, lambda: self.edit_settings(failed=result))
                 else:
                     messagebox.showerror(T("連線"), describe(result))

@@ -42,7 +42,6 @@ def test_gs_usb_lists_adapters_in_scan_order(monkeypatch):
 
 
 def test_two_gs_usb_adapters_are_told_apart_at_the_start_of_the_label(monkeypatch):
-    """The combobox cuts the end of a long label; two adapters of one product differ only after the index."""
     from dexmart_hmi.app import channel_from_text
 
     monkeypatch.setattr(detect.sys, "platform", "win32")
@@ -74,7 +73,6 @@ def test_a_missing_or_shared_serial_falls_back_to_the_usb_port(monkeypatch):
 
 
 def _fake_pyusb(monkeypatch, devices):
-    """gs_usb and pyusb are not installed here: stand-ins with the attributes _gs_usb_devices reads."""
     disposed = []
     util = types.ModuleType("usb.util")
     util.dispose_resources = disposed.append
@@ -116,7 +114,7 @@ def test_gs_usb_scan_reads_serial_and_port_and_releases_every_handle(monkeypatch
         detect.GsUsbAdapter("USB2CAN V3.3", "", "1-4.2"),
         detect.GsUsbAdapter("candleLight", "", "2 addr 7"),
     ]
-    assert disposed == [d.gs_usb for d in devices]  # WinUSB allows one handle: none may stay open
+    assert disposed == [d.gs_usb for d in devices]
 
 
 def test_gs_usb_error_is_reported_not_raised(monkeypatch):

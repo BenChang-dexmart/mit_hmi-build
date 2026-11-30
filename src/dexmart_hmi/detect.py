@@ -25,9 +25,9 @@ def last_error() -> str:
 
 @dataclass(frozen=True)
 class GsUsbAdapter:
-    name: str  # product string and pyusb repr, "" when unreadable
-    serial: str  # USB serial number, "" when absent or unreadable
-    port: str  # USB bus and port path, "1-4.2"
+    name: str
+    serial: str
+    port: str
 
 
 def _usb_port(dev) -> str:
@@ -58,7 +58,6 @@ def _gs_usb_devices() -> list[GsUsbAdapter]:
 
 
 def _gs_usb_label(index: int, adapter: GsUsbAdapter, serials: list[str]) -> str:
-    """Two adapters of one product differ only here, so it comes right after the index: the combobox cuts the end."""
     mark = (
         f"SN {adapter.serial}"
         if adapter.serial and serials.count(adapter.serial) == 1

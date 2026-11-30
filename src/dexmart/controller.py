@@ -28,7 +28,7 @@ log = logging.getLogger(__name__)
 # ponytail: assumes 1 Mbit/s (the SDK never reads or sets the bitrate); pass the real one if other rates are used
 BUS_BITRATE = 1_000_000
 _NO_FD = "node {node} is not a MIT id: FD cannot stop its Net IO or RPDO command; cut power if it moves"
-PROBE_FAILED_SENDS = 3  # probe_nodes stops sending after this many failed sends in a row
+PROBE_FAILED_SENDS = 3
 FRAME_BITS = 125  # 8-byte classic frame with worst-case stuffing, theoretical (not measured)
 
 

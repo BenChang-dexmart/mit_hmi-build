@@ -435,8 +435,8 @@ class ConnectDialog(tk.Toplevel):
         self.protocol("WM_DELETE_WINDOW", self.destroy)
         theme.center(self, master)
         theme.modal(self, master)
-        if failed is not None:
-            self._search_clicked()
+        if failed is not None:  # from the caller's wait_window: a chooser opened in here could destroy self
+            self.after_idle(lambda: self.winfo_exists() and self._search_clicked())
 
     def _backend_box(self, parent):
         """Shows labels (gs_usb（SocketCAN）); vars["backend"] keeps the backend name."""
@@ -571,7 +571,7 @@ class ConnectDialog(tk.Toplevel):
         failed, self.failed = self.failed, None  # only the first search answers the failed connect
         backends = ["gs_usb"] if failed else search_backends(s["backend"])
         saved = self._saved_link(s)
-        out = []
+        out, planned = [], []
         self._stop.clear()
 
         def work():
@@ -584,6 +584,7 @@ class ConnectDialog(tk.Toplevel):
                     deep=deep,
                     only=only,
                 )
+                planned.append(len({(a.backend, a.channel) for a in plan.attempts}))
                 result = search.run(
                     plan,
                     lambda a: probe_attempt(a, s),
@@ -607,7 +608,7 @@ class ConnectDialog(tk.Toplevel):
             self.search_button.state(["!disabled"])
             self.configure(cursor="")
             self.note.configure(text="")
-            self._search_done(out[0], None if deep or failed else (backends, saved), failed)
+            self._search_done(out[0], None if deep or failed else (backends, saved), failed, sum(planned))
 
         self._searching = True
         self._progress = ""
@@ -620,14 +621,15 @@ class ConnectDialog(tk.Toplevel):
         if not self._searching:
             super().destroy()
 
-    def _search_done(self, outcomes, more=None, failed: BaseException | None = None):
+    def _search_done(self, outcomes, more=None, failed: BaseException | None = None, channels: int = 0):
         """more: (backends, saved) of a first search, so that one that found nothing can offer the rest.
-        failed: the connect error this search answers, shown when it found no drive."""
+        failed: the connect error this search answers, shown when it found no drive. channels: how many the
+        search planned (the list shown may have changed since)."""
         title = T("自動搜尋")
         if isinstance(outcomes, Exception):
             log.info("search", error=f"{type(outcomes).__name__}: {outcomes}")
             if failed:
-                self._failed_error(failed, searched=True)
+                self._failed_error(failed, channels)
             else:
                 messagebox.showerror(title, describe(outcomes), parent=self)
             return
@@ -647,10 +649,10 @@ class ConnectDialog(tk.Toplevel):
             if not all(f.candidate for f in found):
                 return
             if failed:  # the operator declined the candidates: not "the search found nothing"
-                self._failed_error(failed, searched=False)
+                self._failed_error(failed, 0)
                 return
         if failed:
-            self._failed_error(failed, searched=True)
+            self._failed_error(failed, channels)
             return
         if self._stop.is_set():
             self.note.configure(text=T("已停止"))
@@ -672,9 +674,9 @@ class ConnectDialog(tk.Toplevel):
         if messagebox.askyesno(title, text + "\n\n" + ask, parent=self):
             self._search_clicked(deep=True, only=opened)
 
-    def _failed_error(self, failed: BaseException, searched: bool):
-        """searched: the search ran to its end and found no drive."""
-        several = searched and len(self.channel_box.cget("values")) > 1 and not self._stop.is_set()
+    def _failed_error(self, failed: BaseException, searched: int):
+        """searched: the gs_usb channels a search went through to its end without a drive (0: none)."""
+        several = searched > 1 and not self._stop.is_set()
         more = T("可能選到沒接馬達匯流排的通道；自動搜尋其他通道也沒有找到驅動器。") if several else ""
         self.nametowidget(".").error(T("連線"), describe(failed, more), parent=self)
 

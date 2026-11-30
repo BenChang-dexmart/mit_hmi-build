@@ -5559,8 +5559,7 @@ def test_after_the_search_for_a_failed_connect_the_dialog_searches_as_usual(app,
 
 
 def _cancel_the_chooser(monkeypatch, hmi_app):
-    """The operator cancels the chooser. Patched rather than driven: an instant probe ends the search inside
-    ConnectDialog.__init__, before a driver could be attached. Returns the lines it listed."""
+    """The operator cancels the chooser. Returns the lines it listed."""
     seen = []
 
     def cancel(box):
@@ -5612,6 +5611,66 @@ def test_a_cancelled_chooser_with_a_drive_after_a_failed_connect_shows_no_error(
     _until(app, lambda: seen and not app._connecting and app.controller is None, 30)
     _pump(app, 0.3)
     assert seen[0].endswith("Node 6") and errors == []
+
+
+def test_a_search_after_a_failed_connect_that_ends_at_once_still_connects_the_pick(app, monkeypatch):
+    """Codex 2026-11-30: the search's worker ended before the dialog's first poll, so the chooser opened inside
+    ConnectDialog.__init__, the pick destroyed the dialog and edit_settings never connected."""
+    import dexmart_hmi.app as hmi_app
+
+    class Instant(threading.Thread):
+        def start(self):
+            if self.name == "hmi-search":
+                self.run()
+            else:
+                super().start()
+
+    def pick_the_first(box):
+        picked = box.found[0]
+        box.destroy()
+        return picked
+
+    real = hmi_app.ConnectDialog
+    _gs_usb_adapters(app, monkeypatch)
+    monkeypatch.setattr(hmi_app, "ConnectDialog", real)  # no chooser driver: choose is patched
+    monkeypatch.setattr(hmi_app, "threading", SimpleNamespace(Thread=Instant, Event=threading.Event))
+    monkeypatch.setattr(hmi_app.FoundChooser, "choose", pick_the_first)
+    errors = []
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda title, text, **k: errors.append(text))
+    app.connect()
+    _until(app, lambda: app.motor is not None, 30)
+    assert app.connected_with["channel"] == "1" and errors == []
+    app.disconnect()
+    _until(app, lambda: app.controller is None)
+
+
+def test_the_not_found_line_counts_the_gs_usb_channels_searched_not_the_list_shown(app, monkeypatch):
+    """One gs_usb adapter searched; by the time the error box opens the dialog shows UART with two ports: the
+    error must not say other gs_usb channels were searched."""
+    import dexmart_hmi.app as hmi_app
+    from dexmart_hmi import detect
+
+    _gs_usb_adapters(app, monkeypatch, channels=("0",))
+    gs_usb = detect.channels
+    monkeypatch.setattr(
+        detect,
+        "channels",
+        lambda backend, **k: (
+            [detect.Channel(p, p) for p in ("COM3", "COM4")] if backend == "uart" else gs_usb(backend, **k)
+        ),
+    )
+    made = hmi_app.ConnectDialog
+
+    def dialog(master, settings, failed=None):
+        d = made(master, settings, failed)
+        d.vars["backend"].set("uart")
+        return d
+
+    monkeypatch.setattr(hmi_app, "ConnectDialog", dialog)
+    errors = _failed_search_errors(monkeypatch)
+    app.connect()
+    _until(app, lambda: errors and not app._connecting, 30)
+    assert len(errors) == 1 and "CAN send failed" in errors[0] and "可能選到" not in errors[0]
 
 
 def test_a_socketcan_connect_error_does_not_start_a_search(app, monkeypatch):

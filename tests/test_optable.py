@@ -81,7 +81,7 @@ def test_oms2_table03_rows_resolve_as_a_hmi_does(oms2, key, mode, method, number
         ("Diag11", "NA"),
         ("Diag12", "MIT_Mode"),
         ("Diag13", "MIT_Mode"),
-        ("Diag14", "MIT_Mode"),
+        ("Diag14", "NA"),
     ],
 )
 def test_mit_mode_past_the_files_table03_rows_shows_na_or_mit_mode(key, expected):

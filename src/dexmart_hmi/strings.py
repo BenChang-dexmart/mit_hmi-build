@@ -277,6 +277,7 @@ TABLE: dict[str, str] = {
         "This drive firmware does not provide this monitor group over CAN (object does not exist); "
         "read it over a UART link"
     ),
+    "此驅動器韌體不提供這組監視（物件不存在）": "This drive firmware does not provide this monitor group (object does not exist)",
     "參數說明檔：{f}": "Parameter file: {f}",
     "無（只能原始讀寫）": "none (raw access only)",
     "型號：{m}（峰值力矩 {t} Nm）": "Model: {m} (peak torque {t} Nm)",

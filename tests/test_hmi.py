@@ -246,7 +246,7 @@ def test_a_monitor_section_the_firmware_lacks_over_can_shows_one_message_row(app
     _until(app, lambda: not monitor._pending and monitor.tree.exists("not-provided"))
     assert monitor.tree.get_children() == ("not-provided",)
     assert "UART" in monitor.tree.set("not-provided", "name")
-    assert monitor._backoff == 0
+    assert monitor._backoff == 5  # polled at the slowest rate while the drive keeps refusing
 
 
 def test_parse_nodes():

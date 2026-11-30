@@ -162,8 +162,9 @@ def resolve_op_source(item: DiagItem, raws: Sequence[int | None], optables: OpTa
     except _Unresolved:
         return None
     if answer in (_UNKNOWN, "") and _mit_mode(item, raws):
-        # files older than OMS2MD1 V0101 end Table03 at mode 5; V0101's MIT row (Table11) says the same
-        return _NOT_AVAILABLE if item.arguments[-1] in ("Speed", "Duty") else _MIT_MODE
+        # files older than OMS2MD1 V0101 end Table03 at mode 5; ACC and DEC follow V0101's MIT row (Table11).
+        # V0101 names a Digit parameter for Torque there; this file names none, so Torque stays NA.
+        return _MIT_MODE if item.arguments[-1] in ("ACC", "DEC") else _NOT_AVAILABLE
     return answer if answer not in (_UNKNOWN, "") else None
 
 

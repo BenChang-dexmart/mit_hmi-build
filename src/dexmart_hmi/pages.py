@@ -1312,7 +1312,7 @@ class MonitorPage(Page):
             if self._read_gen != gen:
                 return
             if isinstance(result, SdoAbortError) and result.code == _OBJECT_MISSING:
-                self._backoff = 0
+                self._backoff = 5
                 self._show_not_provided()
                 return
             if isinstance(result, BaseException):
@@ -1329,7 +1329,11 @@ class MonitorPage(Page):
         if self.tree.exists("not-provided"):
             return
         self.tree.delete(*self.tree.get_children())
-        text = T("此驅動器韌體經 CAN 不提供這組監視（物件不存在）；請改用 UART 連線讀取")
+        controller = self.app.controller
+        if controller is not None and controller.can_frames:
+            text = T("此驅動器韌體經 CAN 不提供這組監視（物件不存在）；請改用 UART 連線讀取")
+        else:
+            text = T("此驅動器韌體不提供這組監視（物件不存在）")
         self.tree.insert("", "end", iid="not-provided", values=("", "", text, "", ""), tags=("section",))
 
     def show_unknown(self):

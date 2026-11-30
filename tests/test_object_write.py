@@ -285,7 +285,7 @@ def test_a_stop_still_follows_a_cia402_write_whose_result_is_unknown(od):
     flagged = _time_out_the_download_under_a_stop(motor, drive, controller.transport, bus_gone=False)
     with pytest.raises(SdoTimeoutError):
         motor.write_object(_entry(0x6040), 0x0F, confirm=True, stop=lambda: bool(flagged))
-    assert drive.controlwords == [0x00]  # the mock dropped the 0x0F; disable voltage went out after it
+    assert drive.controlwords == [0x00]
     assert motor.object_write_refusal(_entry(0x1017)) is None
 
 

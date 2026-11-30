@@ -1185,8 +1185,8 @@ class App(tk.Tk):
         self.stop_gen = (
             0  # bumped by every stop: a confirmed Enable that has not run yet must not run after it
         )
-        self._stops_all = 0  # the stops in stop_gen that went to every axis
-        self._stops_axis: collections.Counter[int] = collections.Counter()  # node -> those for it alone
+        self._stops_all = 0
+        self._stops_axis: collections.Counter[int] = collections.Counter()
         self._connecting = False
         self.calc_target = "eep"  # 小算盤 寫入對象: the last one written in this run (A_HMI's 數值 at start)
         self.retry_s = 10.0  # one offline node is read again this often (in turn when several are offline:
@@ -1722,8 +1722,7 @@ class App(tk.Tk):
                     )
                 return
             log.info("action", what=what, error=f"{type(exc).__name__}: {exc}")
-            # no modal box while MIT runs: it would hide the stop button. A stop that was not sent stays
-            # modal, like an FD that was not sent: the operator must cut the power
+            # no modal box while MIT runs: it would hide the stop button
             if self.mit_active() and not isinstance(exc, StopNotSentError):
                 self._set_status(T("{what} 失敗", what=what or T("錯誤")), exc)
                 return

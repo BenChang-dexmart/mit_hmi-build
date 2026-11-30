@@ -642,9 +642,6 @@ class Motor:
         self.write_raw(pid, raw, target, confirm=True, stop=gate)
 
     def _write_cia402_object(self, cia, entry: OdEntry, raw: int, where: str, stopped) -> None:
-        """A CiA 402 command by SDO and its race with a stop for this motor (`stopped`). A stop before the
-        frame refuses the write. A stop while the frame went out is followed by a stop only after a controlword
-        that can enable operation: no other command undoes a stop, so the axis keeps what its stop left it."""
         self._check_writable()
         self._require_control()
         cia.check_object_write(entry.index, raw)
@@ -672,8 +669,6 @@ class Motor:
     def _stop_overlapped(
         self, what: str, stop: str, sent: bool, failure: BaseException | None, why: str = ""
     ) -> BaseException:
-        """The error of a write that can start the motor and went out while a stop ran. `stop` was sent after
-        it (sent), or could not be (`why`). failure: the write's own error, None when the drive took it."""
         if sent:
             return failure or _Stopped(
                 f"node {self.node}: a stop ran while {what} went out; {stop} was sent after it"

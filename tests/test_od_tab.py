@@ -1146,7 +1146,7 @@ def test_mit_disable_is_followed_by_a_stop_only_on_the_axis_it_was_pressed_for(
     _until(app, lambda: _object_dialogs(app))
     [dialog] = _object_dialogs(app)
     gate = threading.Event()
-    app.worker.submit(lambda: gate.wait(5))  # the write waits in the queue while the axis is switched
+    app.worker.submit(lambda: gate.wait(5))
     dialog.value.set("15")
     dialog._ok()
     if elsewhere:
@@ -1171,9 +1171,9 @@ def test_a_stop_that_could_not_follow_an_object_write_is_a_box_even_while_mit_st
     in_flight, release = _hold_the_controlword_download(app.motor, monkeypatch)
     _write_object(app, od, "6040", "15", monkeypatch)
     _until(app, in_flight.is_set)
-    app.mit.page.disable()  # a stop for this axis; its FD still goes out
+    app.mit.page.disable()
     transport = app.controller.transport
-    transport.fail_send = True  # then the adapter is gone: the stop after the write cannot be sent
+    transport.fail_send = True
     monkeypatch.setattr(app, "mit_active", lambda: True)  # a stream runs: other errors go to the status bar
     release.set()
     try:

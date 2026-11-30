@@ -565,9 +565,7 @@ class OdPage(Page):
 class ObjectDialog(tk.Toplevel):
     """The value of one object, decimal or 0x hex, for Motor.write_object. Between OK and the download the
     access level, the controls, the axis and a stop can change: the axis and the stop are checked here before
-    and after the confirm, everything is checked again by Motor under its lock at the download. The stops
-    that count are those of this axis (App.stops_for): Motor answers one that overlaps the download with a
-    stop of its own, which a stop pressed for another axis must not cause."""
+    and after the confirm, everything is checked again by Motor under its lock at the download."""
 
     def __init__(
         self, app, m, row: Row, entry: eds.OdEntry, bounds: tuple[int, int], current: int | None, on_written

@@ -1184,6 +1184,7 @@ class App(tk.Tk):
         self.stop_gen = (
             0  # bumped by every stop: a confirmed Enable that has not run yet must not run after it
         )
+        self.stop_threads: tuple[threading.Thread, ...] = ()  # replaced, never mutated: the worker reads it
         self._connecting = False
         self.calc_target = "eep"  # 小算盤 寫入對象: the last one written in this run (A_HMI's 數值 at start)
         self.retry_s = 10.0  # one offline node is read again this often (in turn when several are offline:
@@ -2416,6 +2417,7 @@ class App(tk.Tk):
         )
         net_io = [m for m in motors if m._net_io_written]
         thread.start()
+        self.stop_threads = (*self.stop_threads, thread)
         self.after(100, lambda: self._await_stops(thread, failed, net_io))
         if fd_errors:
             detail = "; ".join(f"Node {n}: {', '.join(e)}" for n, e in sorted(fd_errors.items()))
@@ -2429,6 +2431,10 @@ class App(tk.Tk):
             self.note(T("UART 連線沒有停止命令：Net IO 請按「全部取消」，必要時切斷電源。"), theme.DANGER)
             return
         self.note(T("已送出停止（FD）"), theme.DANGER)
+
+    def stopping(self) -> bool:
+        """True while an emergency stop's side thread runs: Net IO X = 0 may not have reached the drive."""
+        return any(t.is_alive() for t in self.stop_threads)
 
     @staticmethod
     def _run_stops(controller, motors, failed: dict) -> None:
@@ -2446,6 +2452,7 @@ class App(tk.Tk):
         if thread.is_alive():
             self.after(100, lambda: self._await_stops(thread, failed, net_io))
             return
+        self.stop_threads = tuple(t for t in self.stop_threads if t is not thread)
         page = self.netio.page
         if self.controller is not None and page.motor in net_io:
             page.refresh(page.motor)  # the stops set X = 0 (Motor._net_io_off): show what the drive has now

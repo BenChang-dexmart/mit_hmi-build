@@ -3817,7 +3817,7 @@ class NetIoPage(ToolPage):
         m = m or self.app.require_motor()
         if m is None:
             return
-        gen, off = self.app.stop_gen, self._all_off_gen
+        gen, off, stopping = self.app.stop_gen, self._all_off_gen, self.app.stopping()
 
         def read():
             x, _y = m.read_net_io()
@@ -3841,8 +3841,9 @@ class NetIoPage(ToolPage):
             self.motion_bits = {
                 b for b, (raw, _n, known) in funcs.items() if raw in _MOTION_FUNCTIONS or not known
             }
-            # a queued send's ticks stay until it lands; a stop since this read began unticked X for good
-            keep_ticks = self._sending or self.app.stop_gen != gen or self._all_off_gen != off
+            # a queued send's ticks stay until it lands; a stop since this read began unticked X for good;
+            # during a stop the read may precede its X = 0 (the stop re-reads once it ends)
+            keep_ticks = self._sending or stopping or self.app.stop_gen != gen or self._all_off_gen != off
             for bit in range(15):
                 if not keep_ticks:
                     self.x_vars[bit].set(bool(x >> bit & 1))
@@ -3886,7 +3887,7 @@ class NetIoPage(ToolPage):
                         n=m.node,
                     )
                 )
-            if x and self.app.stop_gen != gen:  # an e-stop landed while this job waited: never switch on
+            if x and (self.app.stop_gen != gen or self.app.stopping()):  # never switch on before X = 0 lands
                 raise SafetyError(T("已按緊急停止，Node {n} 的 Net IO 沒有送出。", n=m.node))
             if x and self._all_off_gen != off:
                 raise SafetyError(T("已按全部取消，Node {n} 的 Net IO 沒有送出。", n=m.node))

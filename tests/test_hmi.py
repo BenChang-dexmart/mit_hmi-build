@@ -6567,6 +6567,44 @@ def test_emergency_stop_during_the_read_after_a_send_keeps_x_unticked(multi, mon
         stops_read_gate.set()
 
 
+def test_net_io_waits_for_the_emergency_stop_to_clear_x(multi, monkeypatch):
+    """Esc bumps the stop before the stop thread writes X = 0. A 重新讀取 in between reads X0 = 1 and
+    must not tick it, and ALM-RST + 送出訊號 must not go out (it would send FWD again)."""
+    _quiet(monkeypatch, multi)
+    page, drive = _net_io(multi, {(9, 1): 1, (9, 4): 8}, x=0)  # X0 = FWD, X3 = ALM-RST
+    m = page.motor
+    page.x_vars[0].set(True)
+    page.write()
+    _until(multi, lambda: drive.od[(0x3014, 0)] == 1 and not page._sending and page._drive_x == 1)
+    written = _net_io_writes(monkeypatch, m)
+    reads, read = [], m.read_net_io
+    monkeypatch.setattr(m, "read_net_io", lambda: reads.append(None) or read())
+    off_gate, logic = threading.Event(), m._net_io_logic
+
+    def held_logic():  # _net_io_off reads 09-16 right before it writes X = 0
+        if threading.current_thread().name == "hmi-estop":
+            off_gate.wait(3.0)
+        return logic()
+
+    monkeypatch.setattr(m, "_net_io_logic", held_logic)
+    multi.emergency_stop()
+    try:
+        page.refresh()
+        _until(multi, lambda: reads)
+        _pump(multi, 0.3)
+        assert drive.od[(0x3014, 0)] == 1 and page._drive_x == 1
+        assert not page.x_vars[0].get() and page.pending_bits() == {0}
+        page.x_vars[3].set(True)
+        page.write()
+        _until(multi, lambda: not page._sending)
+        assert written == []
+    finally:
+        off_gate.set()
+    _until(multi, lambda: drive.od[(0x3014, 0)] == 0)
+    _until(multi, lambda: page._drive_x == 0 and not page.motion_on())
+    assert written == [] and not page.x_vars[0].get()
+
+
 def test_inf_in_an_interval_field_keeps_the_page_polling(app, monkeypatch):
     errors = []
     monkeypatch.setattr(app, "report_callback_exception", lambda *a: errors.append(a[1]))

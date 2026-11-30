@@ -7770,3 +7770,17 @@ def test_save_file_shows_no_box_when_mit_starts_during_the_read(multi, tmp_path,
     streaming[0] = True
     _until(multi, lambda: boxes or str(dest) in multi.status_label.cget("text"), 30.0)
     assert not boxes and dest.exists()
+
+
+def test_about_and_drive_info_show_no_box_while_mit_streams(multi, monkeypatch):
+    """關於 chosen during MIT, and 驅動器資料 whose read ends after MIT started: both go to the status bar."""
+    boxes = []
+    monkeypatch.setattr("tkinter.messagebox.showinfo", lambda title, text, **k: boxes.append(title))
+    streaming = [False]
+    monkeypatch.setattr(multi, "mit_active", lambda: streaming[0])
+    multi.show_info()
+    streaming[0] = True
+    _until(multi, lambda: boxes or "驅動器資料" in multi.status_label.cget("text"), 30.0)
+    multi.show_about()
+    assert boxes == []
+    assert "關於" in multi.status_label.cget("text")

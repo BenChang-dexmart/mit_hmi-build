@@ -2170,7 +2170,7 @@ class App(tk.Tk):
             self.overview.close()
 
     def show_about(self):
-        messagebox.showinfo(
+        self.info(
             T("關於"),
             T(
                 "{v}\n© 2026 創盟電子工業股份有限公司\n"
@@ -2315,7 +2315,7 @@ class App(tk.Tk):
                 ]
             )
 
-        self.run(read, lambda text: messagebox.showinfo(T("驅動器資料"), text), T("驅動器資料"))
+        self.run(read, lambda text: self.info(T("驅動器資料"), text), T("驅動器資料"))
 
     def alarm_reset(self):
         m = self.require_motor()

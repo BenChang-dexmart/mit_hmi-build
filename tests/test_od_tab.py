@@ -1121,7 +1121,6 @@ _STOP_OBJECTS = {"3014": ("0", 0), "6040": ("2", 0x02)}
 def test_an_emergency_stop_while_the_confirm_is_open_still_sends_an_object_that_is_itself_a_stop(
     app, monkeypatch, iid
 ):
-    """X = 0 and quick stop: the emergency stop must not cancel a stop the user is sending."""
     shown = []
     monkeypatch.setattr("tkinter.messagebox.showwarning", lambda *a, **k: shown.append(a))
     od = _show(app)

@@ -950,10 +950,8 @@ _ALL_SDK_STOPS = {
 
 
 def _stop_once_after(motor, name: str, stop) -> list[bool]:
-    """The first call of `name` ("sent": the download) returns, then `stop` runs for this motor."""
     fired: list[bool] = []
-    attr = "_download" if name == "sent" else name
-    real = getattr(motor, attr)
+    real = getattr(motor, name)
 
     def hooked(*args, **kwargs):
         result = real(*args, **kwargs)
@@ -962,7 +960,7 @@ def _stop_once_after(motor, name: str, stop) -> list[bool]:
             stop(motor)
         return result
 
-    setattr(motor, attr, hooked)
+    setattr(motor, name, hooked)
     return fired
 
 
@@ -975,8 +973,8 @@ def _multidrive_axis(controller, motor, drive) -> None:
 _STOP_WRITE_HOOKS = [
     (write, hook)
     for write in sorted(_STOP_WRITES)
-    for hook in ("_check_object_write", "_require_plain_net_io_logic", "_require_control", "sent")
-    if hook != "_require_plain_net_io_logic" or write == "X = 0"  # only the Net IO route reads 09-16
+    for hook in ("_check_object_write", "_require_plain_net_io_logic", "_require_control", "_download")
+    if hook != "_require_plain_net_io_logic" or write == "X = 0"
 ]
 
 
@@ -989,7 +987,7 @@ def test_a_write_that_is_itself_a_stop_goes_out_whatever_stop_overlaps_it(od, wr
     index, value = _STOP_WRITES[write]
     _multidrive_axis(controller, motor, drive)
     if index == 0x3014:
-        motor.write_net_io(1, confirm=True)  # FWD on: X = 0 is what stops it
+        motor.write_net_io(1, confirm=True)
     fired = _stop_once_after(motor, hook, _ALL_SDK_STOPS[stop])
     start = len(controller.transport.sent)
     seen = motor.stop_count
@@ -999,16 +997,15 @@ def test_a_write_that_is_itself_a_stop_goes_out_whatever_stop_overlaps_it(od, wr
             == value
         )
     except ReadbackMismatchError:
-        assert hook == "sent"  # the overlapping stop's own word came after this one
+        assert hook == "_download"
     assert fired
     assert (index, 0, value.to_bytes(2, "little")) in _downloads(controller, start)
     if index == 0x3014:
         assert drive.od[(0x3014, 0)] == 0
 
 
-@pytest.mark.parametrize("hook", ["_require_control", "sent"])
+@pytest.mark.parametrize("hook", ["_require_control", "_download"])
 def test_net_io_x_0_goes_out_whatever_stop_overlaps_it(od, hook):
-    """The Net IO window's 全部取消 calls write_net_io(0) itself."""
     controller, motor, drive = od
     motor.write_net_io(1, confirm=True)
     fired = _stop_once_after(motor, hook, lambda m: m.disable())
@@ -1016,7 +1013,7 @@ def test_net_io_x_0_goes_out_whatever_stop_overlaps_it(od, hook):
     motor.write_net_io(0, confirm=True)
     assert fired and (0x3014, 0, b"\x00\x00") in _downloads(controller, start)
     assert drive.od[(0x3014, 0)] == 0
-    assert motor.object_write_refusal(_entry(0x1017)) is None  # Net IO is off
+    assert motor.object_write_refusal(_entry(0x1017)) is None
 
 
 def test_x_0_after_an_overlapping_stop_is_refused_while_09_16_inverts_inputs(od):
@@ -1040,8 +1037,6 @@ def test_x_0_after_an_overlapping_stop_is_refused_while_09_16_inverts_inputs(od)
 def test_a_write_that_can_start_or_advance_the_drive_is_still_refused_for_an_overlapping_stop(
     od, index, value, hook
 ):
-    """Halt carries the enable bits (0x10F enables from switched on), switch on energizes from ready to switch
-    on and shutdown advances from switch on disabled: none of them is a stop whatever the state."""
     controller, motor, drive = od
     fired = _stop_once_after(motor, hook, lambda m: m.disable())
     start = len(controller.transport.sent)

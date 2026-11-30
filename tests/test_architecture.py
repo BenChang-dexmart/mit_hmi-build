@@ -246,8 +246,6 @@ def test_a_direct_bump_of_the_stop_count_is_found():
 
 
 def _sends_a_stop(call: ast.Call) -> bool:
-    """send_best_effort (FD, Multi-Drive stops, unacknowledged stop words), or an SDO write of a fixed stop:
-    any 6040h word, or X = 0 to 3014h (NET_IO_X)."""
     name = call.func.attr if isinstance(call.func, ast.Attribute) else ""
     if name == "send_best_effort":
         return True
@@ -290,10 +288,7 @@ def test_a_stop_frame_sent_without_counting_is_found():
     [
         ("self._sdo.write_u16(NET_IO_X, 0, 0)", True),
         ("m._sdo.write_u16(0x6040, 0, word)", True),
-        (
-            "self._download(NET_IO_X, 0, x, 'what')",
-            False,
-        ),  # a value the caller chose: write_net_io's own rule
+        ("self._download(NET_IO_X, 0, x, 'what')", False),
         ("self._sdo.write_u16(0x3045, 0x11, 0)", False),
     ],
 )

@@ -196,7 +196,7 @@ _STOP_WRITES = frozenset({(NET_IO_X, 0), (0x6040, 0x00), (0x6040, 0x02)})
 
 
 def object_is_stop(index: int, raw: int) -> bool:
-    """The write is itself a stop: no overlapping stop refuses it (write_object, write_net_io, the OD tab)."""
+    """The write is itself a stop: no overlapping stop refuses it."""
     return (index, raw) in _STOP_WRITES
 
 
@@ -620,8 +620,7 @@ class Motor:
     def object_write_refusal(self, entry: OdEntry, raw: int | None = None) -> str | None:
         """Why write_object() refuses this object now, else None: no path covers it, the access level, or a
         control that is on. No SDO; write_object() asks again under _op_lock right before the download.
-        raw: the value to write. CiA 402 being on does not refuse a write that is itself a stop: a CiA 402
-        quick stop or halt marks it on, and must not keep X = 0 off the bus."""
+        raw: the value to write. CiA 402 being on does not refuse a write that is itself a stop."""
         route = object_route(entry.index)
         stop_write = raw is not None and object_is_stop(entry.index, raw)
         if isinstance(route, ObjectRefusal):

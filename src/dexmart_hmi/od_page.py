@@ -627,7 +627,6 @@ class ObjectDialog(tk.Toplevel):
             text += "\n\n" + T("此物件可能讓馬達運轉或出力。")
         answer = app.ask(title, text, parent=self, icon="warning")
         log.info("confirm", what="object write", node=m.node, object=row.label, value=value, answer=answer)
-        # again: the axis or a stop may have changed while the box was open
         if not answer or self._gone(is_stop):
             return
         self.destroy()
@@ -654,8 +653,6 @@ class ObjectDialog(tk.Toplevel):
         )
 
     def _gone(self, is_stop: bool) -> bool:
-        """The axis changed, or a stop for it was pressed since the dialog opened and the write is not itself a
-        stop: closed, nothing written."""
         stopped = not is_stop and self.app.stops_for(self.motor) != self.stops
         if self.motor is self.app.motor and not stopped:
             return False

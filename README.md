@@ -37,7 +37,7 @@ CiA 402 視窗的 PT 以 Basic Joint Control（6060h = −1）送力矩（標準
 
 ## 下載與執行
 
-**免安裝版**：到 [Releases](https://github.com/Dexmart-electronics/mit_hmi/releases) 下載 `DexmartHMI-<版本>.zip`，解壓後雙擊 Windows exe 或 Linux 執行檔。zip 裡的 `README.txt` 有轉接器設定說明。
+**Windows 安裝檔**：到 [Releases](https://github.com/Dexmart-electronics/mit_hmi/releases) 下載 `DexmartHMI-<版本>-Windows-Setup.exe`，執行後選擇安裝位置，程式、參數檔、EDS、說明書、授權與 WinUSB 驅動都裝在那裡。Release 只放這一個檔案；Linux 請從原始碼執行。
 
 **從原始碼執行**（Python 3.11 以上）：
 
@@ -103,4 +103,4 @@ tests/              自動測試（mock）
 bench_evidence/     實機量測紀錄
 ```
 
-測試：`bash scripts/check.sh`（ruff 加 pytest，用 mock）；GitHub Actions 在每次 push 也跑同一套，打 `v<版本>` tag 會自動建置 Linux／Windows 執行檔並掛到 Release 草稿。mock 測試通過，不代表實機驗證過。
+測試：`bash scripts/check.sh`（ruff 加 pytest，用 mock）；GitHub Actions 在每次 push 也跑同一套，打 `v<版本>` tag 會自動建置並把 Windows Setup.exe 掛到 Release 草稿。mock 測試通過，不代表實機驗證過。

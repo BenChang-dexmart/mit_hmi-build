@@ -17,6 +17,7 @@ AppPublisher=Dexmart
 DefaultDirName={autopf}\Dexmart HMI
 DefaultGroupName=Dexmart HMI
 DisableProgramGroupPage=yes
+DisableDirPage=no
 PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible

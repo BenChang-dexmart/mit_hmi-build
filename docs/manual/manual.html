@@ -170,9 +170,8 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <h2 id="s2-1">2.1 安裝</h2>
 <table>
 <tr><th style="width:18%">平台</th><th>安裝方式</th></tr>
-<tr><td>Windows</td><td>執行 <code>DexmartHMI-&lt;版本&gt;-Windows-Setup.exe</code>。安裝程式會一起安裝 gs_usb 轉接器（InnoMaker／candleLight）的 WinUSB 驅動，不需要 Zadig。安裝檔沒有程式碼簽章，Windows 會出現 SmartScreen 警告：按「其他資訊」→「仍要執行」。</td></tr>
-<tr><td>Linux（Ubuntu 22.04／24.04）</td><td>安裝 <code>dexmart-hmi_&lt;版本&gt;_amd64.deb</code>，從應用程式選單開啟。安裝時會加入 udev 規則，gs_usb 轉接器插上後自動啟用 can0。<span class="unv" data-mark="M02" data-step="47(e)；8.3 Linux .deb">尚未經實機驗證</span></td></tr>
-<tr><td>免安裝版</td><td>解壓 <code>DexmartHMI-&lt;版本&gt;.zip</code>，雙擊 Windows exe 或 Linux 執行檔。zip 內的 <code>README.txt</code> 有轉接器設定說明。</td></tr>
+<tr><td>Windows</td><td>執行 <code>DexmartHMI-&lt;版本&gt;-Windows-Setup.exe</code>，選擇安裝位置後展開到那個資料夾。安裝程式會一起安裝 gs_usb 轉接器（InnoMaker／candleLight）的 WinUSB 驅動，不需要 Zadig。安裝檔沒有程式碼簽章，Windows 會出現 SmartScreen 警告：按「其他資訊」→「仍要執行」。</td></tr>
+<tr><td>Linux</td><td>Release 只提供 Windows 安裝檔；Linux 從原始碼執行（見 README）。</td></tr>
 </table>
 <p>支援的轉接器：</p>
 <ul>
@@ -211,7 +210,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <h2 id="s2-4">2.4 連不上時</h2>
 <p>依序檢查：</p>
 <ol>
-<li><b>找不到轉接器</b>：換 USB 孔或線，拔插一次。Windows 重新執行安裝程式（會安裝 WinUSB 驅動）；免安裝版要用 Zadig 把轉接器的驅動換成 WinUSB。Linux 用 <code>ip -br link</code> 確認有 <code>can0</code>；顯示 DOWN 時執行 <code>sudo ip link set can0 type can bitrate 1000000 &amp;&amp; sudo ip link set can0 up</code>。</li>
+<li><b>找不到轉接器</b>：換 USB 孔或線，拔插一次。Windows 重新執行安裝程式並勾選 WinUSB 驅動；重裝會清空安裝資料夾的 <code>driverlist</code> 與 <code>eds</code>，自己加的參數檔與 EDS 先備份。Linux 用 <code>ip -br link</code> 確認有 <code>can0</code>；顯示 DOWN 時執行 <code>sudo ip link set can0 type can bitrate 1000000 &amp;&amp; sudo ip link set can0 up</code>。</li>
 <li><b>轉接器被占用</b>：轉接器同時只能給一個程式用。關掉其他 HMI、A_HMI 或 CAN 工具，或拔插 USB。</li>
 <li><b>轉接器正常，但掃不到 Node</b>：馬達有沒有上電；通道對不對（接了兩支轉接器時用「自動搜尋」）；CAN_H／CAN_L 有沒有接反、有沒有接牢；匯流排兩端各要一個 120 Ω 終端；驅動器的 CAN 速率要和介面一致（不確定時用「自動搜尋」；Linux 需先把介面設成該速率）。</li>
 <li><b>以上都對還是沒回應</b>：先拔插轉接器的 USB，再把馬達斷電重開，然後重新掃描。</li>
@@ -694,7 +693,6 @@ DELAY 500</pre>
 <tr><td>Multi-Drive 三顆以上</td><td>Multi-Drive／Lite 視窗只驗證到兩顆；Lite 沒有回傳時每列相隔 0.3 秒送出。</td></tr>
 <tr><td>Net IO</td><td>已在實機測過（PJI106、CAN、Speed 模式）：FWD、反轉、FREE、全部取消；FD 停不住 Net IO 的運轉，緊急停止與中斷連線會把輸入設為 OFF 來停。未測：SERVO-ON 的作用、D0／D1、Duty／Position 模式、反向邏輯（09-16）、UART 連線上的緊急停止。</td></tr>
 <tr><td>Windows</td><td>Setup.exe 的 WinUSB 驅動在實際電腦上自動綁定未驗證；Windows 100%／125%／150% 縮放的版面未檢查。</td></tr>
-<tr><td>Linux .deb</td><td>在 Ubuntu 22.04／24.04 接實際轉接器未驗證。</td></tr>
 <tr><td>Alarm Reset</td><td>Net IO 的 ALM-RST 在實機清掉過 EXT-ERROR 產生的警報 15（PJI106，Speed 模式）。工具列 R（Alarm Reset）清不掉 CAN 通訊逾時的警報 21，要用 CiA 402 的 Fault reset；R 對其他警報的效果未驗證。</td></tr>
 <tr><td>回饋力矩</td><td>回饋力矩有約 ±0.5 Nm 的量測偏移，原因尚未確認。</td></tr>
 </table>

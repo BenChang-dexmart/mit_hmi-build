@@ -14,6 +14,7 @@
 
 ### 打包
 
+- **Release 只發 Windows Setup.exe**：執行後選擇安裝位置（每次都顯示選擇資料夾頁），程式、參數檔、EDS、說明書、授權、第三方原始碼與 WinUSB 驅動都裝在那裡。zip 與 Linux .deb 不再上傳（建置腳本保留）。CI 與 tag 尚未跑。
 - **發布 zip 與 Setup.exe 附上 LGPL 元件的原始碼**：Windows 版程式內含的 python-can 4.6.1（LGPL-3.0）與 libusb 1.0.30（LGPL-2.1）依其授權要隨程式提供原始碼。原作者發布的原始壓縮檔放在 `packaging/third-party-sources/`（附 SHA256SUMS.txt 與中英文說明），`assemble_app.sh` 先核對雜湊再放進 `app/third-party-sources/`，Setup.exe 裝到安裝資料夾的 `third-party-sources\`。`requirements-windows.txt` 的版本換了而原始碼沒跟著換時，`tests/test_third_party_sources.py` 會失敗。Setup.exe 的部分只由 CI 的安裝測試檢查，本機沒有建過。
 
 ### 新增

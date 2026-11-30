@@ -628,7 +628,7 @@ def test_basic_joint_gains_are_refused_while_enabled_and_zero_torque_passes_a_st
             motor.write_raw(pid, 30, "ram")
         assert motor.write_raw(pid, 0, "ram") == 0
     with pytest.raises(SafetyError, match="CiA 402 control is in force"):
-        motor.write_raw("03-05", 900, "max", confirm=True)  # a limit table, refused while enabled
+        motor.write_raw("03-05", 900, "max", confirm=True)
     c.set_torque(50, confirm=True)
     c.halt()
     with pytest.raises(SafetyError, match="stop"):

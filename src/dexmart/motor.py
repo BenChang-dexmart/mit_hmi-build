@@ -592,10 +592,10 @@ class Motor:
             raise ConfigError(f"node {self.node} {pid}: the drive's own range is {lo}..{hi}; {raw} not sent")
 
     def _check_limit_table(self, entry: Entry) -> None:
-        """A Default/Max/Min write (user 2026-11-30; A_HMI enables them at master level 2 and 3) needs access
-        level 3, a range from the parameter file (rows ranged by params.json keep the drive's own Max/Min as
-        their guard, bench 2026-10-05) and no control in force. Multi-Drive and Net IO count from their first
-        command in this session, as their stop actions do. Whether the drive accepts these writes is UNKNOWN."""
+        """A Default/Max/Min write needs access level 3, a range from the parameter file (rows ranged by
+        params.json keep the drive's own Max/Min as their guard, bench 2026-10-05), unsigned values (the
+        order check reads u16) and no control in force. Multi-Drive and Net IO count from their first command
+        in this session. Whether the drive accepts these writes is UNKNOWN."""
         if self.access_level < ENGINEER_LEVEL:
             raise SafetyError(
                 f"node {self.node}: {entry.id} Default/Max/Min writes need access level {ENGINEER_LEVEL}"
@@ -605,6 +605,8 @@ class Motor:
                 f"node {self.node}: {entry.id}'s range comes from params.json, not the parameter file; "
                 "its Default/Max/Min are not written"
             )
+        if entry.raw_min < 0:
+            raise SafetyError(f"node {self.node}: {entry.id} is signed; its Default/Max/Min are not written")
         with self._cond:
             mit_on = self._mit_active
         multidrive = (self._multidrive, self._multidrive_lite)
@@ -626,8 +628,7 @@ class Motor:
 
     def _check_limit_order(self, pid: str, target: str, raw: int) -> None:
         """With raw in its table the drive must keep Min <= Default, EEP, RAM <= Max: how it treats a value
-        outside its own range is UNKNOWN. Unsigned, as Entry.check_raw() (no bundled parameter file has a
-        negative Min). A failed read raises before the download."""
+        outside its own range is UNKNOWN."""
         p = ParamId.parse(pid)
         now = {t: self._sdo.read_u16(*p.address(t)) for t in READ_TARGETS}
         now[target] = raw

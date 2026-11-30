@@ -421,16 +421,15 @@ class MockDrive:
     def _object(self, index: int, sub: int):
         """(store, key, writable) for an object this drive has, or None."""
         tables = (
-            (RAM_BASE, self.ram, True),
-            (EEP_BASE, self.eep, True),
-            # writable as A_HMI writes them; whether a real drive accepts table writes is UNKNOWN
-            (DEFAULT_BASE, self.default, True),
-            (MAX_BASE, self.max, True),
-            (MIN_BASE, self.min, True),
+            (RAM_BASE, self.ram),
+            (EEP_BASE, self.eep),
+            (DEFAULT_BASE, self.default),
+            (MAX_BASE, self.max),
+            (MIN_BASE, self.min),
         )
-        for base, store, writable in tables:
+        for base, store in tables:
             if base + 1 <= index <= base + 9 and 1 <= sub <= 32:
-                return store, (index - base, sub), writable
+                return store, (index - base, sub), True
         if index == 0x3000 and 1 <= sub <= 32:
             page = self.dynamic_pages.setdefault(self.ram[(9, 17)], [0] * 32)
             return page, sub - 1, False

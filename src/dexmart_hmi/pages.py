@@ -32,7 +32,7 @@ from dexmart.errors import (
     SdoProtocolError,
     SessionClosedError,
 )
-from dexmart.motor import NODE_ID_PARAM, WARNING_HISTORY_SUBS
+from dexmart.motor import ENGINEER_LEVEL, NODE_ID_PARAM, WARNING_HISTORY_SUBS
 from dexmart.params import LIMIT_TABLES
 from dexmart.snapshot import Snapshot, load_pelb, save_pelb
 
@@ -109,6 +109,9 @@ def _desc_box(parent):
 
 
 # --------------------------------------------------------------------------- 小算盤 (A_HMI §3.2)
+_TABLE_LABELS = {"default": "預設值", "max": "最大值", "min": "最小值"}
+
+
 class CalcDialog(tk.Toplevel):
     """Keypad dialog. 數值 writes EEP, Ram writes RAM; 預設值／最大值／最小值 are writable at access level 3 only
     (Motor enforces it at the download). Rows without an enum get a bit row (bits 15..0, each numbered above its
@@ -134,14 +137,14 @@ class CalcDialog(tk.Toplevel):
         self.target = tk.StringVar(value=target or app.calc_target)
         left = ttk.LabelFrame(outer, text=T("寫入對象"), padding=8)
         left.grid(row=0, column=0, sticky="ns", padx=(0, 12))
-        tables = app.access_level >= 3  # read once: Motor checks the level again at the download
+        tables = app.access_level >= ENGINEER_LEVEL
         self.target_buttons: dict[str, ttk.Radiobutton] = {}
         for r, (key, label, writable) in enumerate(
             (
                 ("eep", T("數值"), True),
-                ("default", T("預設值"), tables),
-                ("max", T("最大值"), tables),
-                ("min", T("最小值"), tables),
+                ("default", T(_TABLE_LABELS["default"]), tables),
+                ("max", T(_TABLE_LABELS["max"]), tables),
+                ("min", T(_TABLE_LABELS["min"]), tables),
                 ("ram", "Ram", True),
             )
         ):
@@ -324,10 +327,9 @@ class CalcDialog(tk.Toplevel):
             app.warn(self.title(), changed if m is app.motor else moved, parent=self)
             self.destroy()
             return
-        # a write clears the MIT ranges (the stream stops, the watchdog sends FD); 01-11 changes the mode, a
-        # limit table the range a running control is checked against
         table = target in LIMIT_TABLES
-        if app.refuse_while_controlled(self.title(), m, mit_only=pid != "01-11" and not table):
+        mit_only = pid != "01-11" and not table
+        if app.refuse_while_controlled(self.title(), m, mit_only=mit_only):
             return
         if table:
             old = self.values.get(target)
@@ -335,7 +337,7 @@ class CalcDialog(tk.Toplevel):
                 "Node {n}：把 {pid} 的{table}改為 {new}？\n{old} → {new}",
                 n=m.node,
                 pid=pid,
-                table={"default": T("預設值"), "max": T("最大值"), "min": T("最小值")}[target],
+                table=T(_TABLE_LABELS[target]),
                 old="?" if old is None else old,
                 new=raw,
             )
@@ -366,9 +368,8 @@ class CalcDialog(tk.Toplevel):
             if m.driver is not file:  # a driver-file change queued before this write ran first
                 raise SafetyError(changed)
             log.info("parameter write", node=m.node, pid=pid, target=target, value=raw)
-            if not table:  # the next keypad never starts on a limit table
+            if not table:
                 self.app.calc_target = target
-            # the driver file and, for a limit table, the access level are checked again under the lock
             m.write_raw(
                 pid, raw, target, confirm=target != "ram", driver=file, stop=lambda: app.stop_gen != gen
             )
@@ -567,8 +568,8 @@ class ParamsPage(Page):
         self._fill()
         m = motor
 
-        def read_constants():  # read once: only the keypad writes these tables, and _written updates them
-            return {t: m.read_all(t).values for t in ("default", "max", "min")}
+        def read_tables():
+            return {t: m.read_all(t).values for t in LIMIT_TABLES}
 
         def done(values):
             if self.motor is not m:
@@ -576,9 +577,7 @@ class ParamsPage(Page):
             if isinstance(
                 values, JobCancelled
             ):  # dropped by an emergency stop: the columns must not stay empty
-                self.after(
-                    1000, lambda: self.motor is m and self.app.worker.submit(read_constants, done, done)
-                )
+                self.after(1000, lambda: self.motor is m and self.app.worker.submit(read_tables, done, done))
                 return
             if isinstance(values, BaseException):
                 return
@@ -586,7 +585,7 @@ class ParamsPage(Page):
             self._update_cells(("default", "max", "min"))
 
         if m.catalog is not None:
-            self.app.worker.submit(read_constants, done, done)
+            self.app.worker.submit(read_tables, done, done)
         self.read_all()
         if self._job is None:
             self._job = self.after(1000, self._tick)

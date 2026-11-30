@@ -12,8 +12,8 @@ MIN_BASE = 0x301E  # 301Fh..3027h = minimum values
 RAM_BASE = 0x303C  # 303Dh..3045h = RAM groups 01..09
 _BASES = {"ram": RAM_BASE, "eep": EEP_BASE, "default": DEFAULT_BASE, "max": MAX_BASE, "min": MIN_BASE}
 READ_TARGETS = tuple(_BASES)
-WRITE_TARGETS = ("ram", "eep")  # batch writes, the OD view and parameter files
-LIMIT_TABLES = ("default", "max", "min")  # one row at a time, access level 3 (Motor.write_raw)
+WRITE_TARGETS = ("ram", "eep")
+LIMIT_TABLES = ("default", "max", "min")
 _ID = re.compile(r"(\d{2})-(\d{2})")
 
 

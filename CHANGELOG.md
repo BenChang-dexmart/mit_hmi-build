@@ -2,6 +2,10 @@
 
 ## 未發布
 
+### 打包
+
+- **Release 只發 Windows Setup.exe**：執行後選擇安裝位置（每次都顯示選擇資料夾頁），程式、參數檔、EDS、說明書、授權、第三方原始碼與 WinUSB 驅動都裝在那裡。zip 與 Linux .deb 不再上傳（建置腳本保留）。CI 與 tag 尚未跑。
+
 ### 文件
 
 - **記錄 2026-11-28 的 Windows 11 實機結果**：UART（COM3，RTU 115200）在 Windows 上搜尋、連線、寫 EEP 與 Configure 正常；說明書 2.5 通道的「尚未經實機驗證」拿掉，8.2 的 UART 與 OD 兩列更新。UART 連線時停用 OD（48(i)）與 MIT 連續送出時讀 OD 在 11-28 都沒有驗到，記號保留。同一份日誌裡 UART 搜尋在寫入逾時後其餘組合全部失敗、UART 與 CAN 讀到的硬體版本不同，記在 `docs/ACCEPTANCE.md`，原因待查。

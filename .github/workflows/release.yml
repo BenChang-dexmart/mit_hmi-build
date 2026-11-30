@@ -169,12 +169,9 @@ jobs:
         run: |
           ver=$(grep -m1 '^__version__' src/dexmart/__init__.py | cut -d'"' -f2)
           test "v$ver" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME, __version__ $ver"; exit 1; }
-      - run: bash scripts/assemble_app.sh built/windows/dist/DexmartHMI.exe built/linux/linux/DexmartHMI
       - run: |
-          ver=$(grep -m1 '^__version__' src/dexmart/__init__.py | cut -d'"' -f2)
-          ( cd app && zip -qr "../DexmartHMI-$ver.zip" . )
-          mkdir release && cp "DexmartHMI-$ver.zip" built/windows/release/*-Windows-Setup.exe built/linux/deb/*.deb release/
-          ( cd release && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt )
+          mkdir release && cp built/windows/release/*-Windows-Setup.exe release/
+          sha256sum release/*
       - uses: actions/upload-artifact@v4
         with:
           name: release

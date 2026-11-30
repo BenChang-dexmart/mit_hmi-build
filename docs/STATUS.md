@@ -29,7 +29,7 @@
 
 ## 只在 mock
 
-- 2026-11-30：小算盤的 Bit 列每格上方標 bit 編號（15～0）；存取等級 3 可從小算盤寫驅動器的預設值／最大值／最小值表（`Motor.write_raw` 的 `"default"`／`"max"`／`"min"`：要 confirm、等級 3、參數檔範圍、寫完仍 Min ≤ Default、EEP、RAM ≤ Max、控制中拒絕，同一把鎖內在下載前再查一次）。批次寫入、參數複製、OD 分頁仍只寫 EEP／RAM。驅動器是否接受、是否斷電保留 UNKNOWN，實機步驟 52 待操作員。
+- 2026-11-30：小算盤的 Bit 列每格上方標 bit 編號（15～0）；存取等級 3 可從小算盤寫驅動器的預設值／最大值／最小值表（`Motor.write_raw` 的 `"default"`／`"max"`／`"min"`：要 confirm、等級 3、參數檔範圍、寫完仍 Min ≤ Default、EEP、RAM ≤ Max、控制中拒絕，同一把鎖內在下載前再查一次）。批次寫入與參數複製仍只寫 EEP／RAM；OD 分頁與診斷頁開的是同一個小算盤。驅動器是否接受、是否斷電保留 UNKNOWN，實機步驟 52 待操作員。
 - 2026-11-30：未驗證的外部參數檔（內容不在 `driverlist-trusted.txt`）可讀、寫入需等級 3、不給控制（`DriverFile.published`，`Motor._require_control`／`_check_rule`）；實機步驟 51 待操作員。EDS 檔（OD 分頁）沒有同樣的清單，下一版再看。
 - 2026-11-30：MIT 連續送出時不開對話框（App.warn／error／info／ask 改寫狀態列；設定、進階設定、連線與更新、匯出診斷包、Alarm Reset、Reset Drive 在 MIT 中拒絕），`tests/test_dialogs.py` 只准減少直接開框的次數；實機步驟 50 待操作員，MIT 中開檔案選擇視窗會不會擋住停止鈕 UNKNOWN。
 - 2026-11-26：`driverlist/` 依驅動器系列分資料夾（發布資料夾、Setup.exe、`.deb` 都是 `driverlist/<系列>/<檔案>`；程式讀最上層與一層子資料夾；同一檔頭兩份仍拒用全部）；實機步驟 47 待操作員。

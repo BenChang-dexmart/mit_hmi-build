@@ -2269,6 +2269,45 @@ def test_limit_table_write_is_refused_when_the_table_changed_behind_the_confirm_
     assert f"{shown} → 900" in asked[0] and "950" in errors[0] and drive.max[(3, 5)] == 950
 
 
+def test_a_refused_limit_table_write_shows_the_tables_the_drive_holds(app, monkeypatch):
+    """Codex 2026-11-30: after a compare-and-set refusal the page kept the stale Max, so a retry was refused
+    again. The page and the next keypad show what the drive holds, and the retry goes through."""
+    from dexmart_hmi.pages import CalcDialog
+
+    _connect(app)
+    app.access_level = 3
+    params, drive, errors = app.pages["params"], _drive(app), []
+    _until(app, lambda: params.values.get("max", {}).get("03-05") == drive.max[(3, 5)], 10.0)
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda title, text, **k: errors.append(text))
+
+    def changed_meanwhile(title, text, **k):
+        drive.max[(3, 5)], drive.min[(3, 5)] = 950, 10  # another tool wrote both while the box was open
+        return True
+
+    monkeypatch.setattr("tkinter.messagebox.askyesno", changed_meanwhile)
+
+    def keypad():
+        params.edit("03-05")
+        d = next(w for w in app.winfo_children() if isinstance(w, CalcDialog))
+        d.target.set("max")
+        d._target_picked()
+        return d
+
+    d = keypad()
+    d.display.set("900")
+    d._ok()
+    _until(app, lambda: errors, 30.0)
+    _until(app, lambda: params.values["max"]["03-05"] == 950 and params.values["min"]["03-05"] == 10, 10.0)
+    assert str(params.tree.set("03-05", "max")) == "950"
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda title, text, **k: True)
+    d = keypad()
+    assert d.display.get() == "950"
+    d.display.set("900")
+    d._ok()
+    _until(app, lambda: drive.max[(3, 5)] == 900, 30.0)
+    assert len(errors) == 1
+
+
 def test_limit_table_write_with_a_failed_read_back_says_written(app, monkeypatch):
     from dexmart.errors import SdoTimeoutError
 

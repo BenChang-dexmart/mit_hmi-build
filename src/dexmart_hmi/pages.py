@@ -396,9 +396,25 @@ class CalcDialog(tk.Toplevel):
             except ReadbackError as exc:  # the download was acknowledged: say so, not "write failed"
                 return exc
 
+        def reread_tables(_exc=None):
+            """A table write that failed or was refused (the table changed since it was shown) leaves the
+            shown tables stale, and a retry would compare against them again."""
+            written = on_written
+            if not table or written is None:
+                return
+
+            def show(values):
+                if isinstance(values, BaseException) or app.motor is not m:
+                    return
+                for t, v in values.items():
+                    written(pid, t, v)
+
+            app.worker.submit(lambda: {t: m.read_raw(pid, t) for t in LIMIT_TABLES}, show, show)
+
         def done(back):
             if isinstance(back, BaseException):
                 app.note(T("{pid} 已寫入，但讀回失敗：{e}", pid=pid, e=brief(back)), theme.DANGER)
+                reread_tables()
                 return
             if on_written:
                 on_written(pid, target, back)
@@ -407,7 +423,7 @@ class CalcDialog(tk.Toplevel):
             else:
                 app.note(T("{pid} 已寫入 {v}", pid=pid, v=back), theme.OK)
 
-        app.run(write, done, T("寫入 {pid}", pid=pid))
+        app.run(write, done, T("寫入 {pid}", pid=pid), on_error=reread_tables)
 
 
 # --------------------------------------------------------------------------- 參數 (A_HMI §3)

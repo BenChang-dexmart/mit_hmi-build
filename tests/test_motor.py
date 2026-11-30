@@ -1652,6 +1652,22 @@ def test_a_limit_table_write_keeps_an_enum_row_inside_the_files_numeric_range(be
     assert motor.catalog["01-11"].check_raw(6) == 6
 
 
+def test_a_limit_table_write_range_checks_a_masked_rows_whole_word(bench):
+    """OMS2 V0101 05-30: file 0..1, params.json mask bit 0. The mock's Max table holds 65535; changing only bit 0
+    (65534) stayed inside 0..1 for the writable bits, yet the table word is not. EEP/RAM keep the masked check."""
+    motor, drive, transport, _ = bench
+    motor.use_driver_file(("OMS2", "MD1", 101))
+    motor.access_level = 3
+    sent = len(transport.sent)
+    with pytest.raises(ConfigError, match="outside 0..1"):
+        motor.write_raw("05-30", 0xFFFE, "max", confirm=True, expected=0xFFFF)
+    assert _downloads(transport, sent) == [] and drive.max[(5, 30)] == 0xFFFF
+    drive.max[(5, 30)] = 1  # the file's Max
+    assert motor.write_raw("05-30", 1, "max", confirm=True, expected=1) == 1  # the value it holds goes back
+    assert motor.write_raw("05-30", 1, "min", confirm=True, expected=0) == 1
+    assert motor.catalog["05-30"].check_raw(0xFFFE) == 0xFFFE
+
+
 def test_a_limit_table_write_needs_the_value_the_caller_showed(bench):
     motor, drive, transport, _ = bench
     motor.access_level = 3

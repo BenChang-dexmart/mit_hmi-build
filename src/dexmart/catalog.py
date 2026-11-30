@@ -40,8 +40,9 @@ class Entry:
 
     def check_raw(self, raw: int, *, table: bool = False) -> int:
         """Validate a raw register value. With a partial mask only the masked bits are range-checked.
-        An enum row takes any member; with table=True (a Default/Max/Min write) it must also lie within the
-        file's Min..Max, which an MIT enum member can exceed (01-11 = 6 against Max 5)."""
+        An enum row takes any member. With table=True (a Default/Max/Min write) the whole word must lie within
+        the file's Min..Max, mask or not: an MIT enum member can exceed it (01-11 = 6 against Max 5), and a
+        table word with reserved bits set is outside it (05-30: 65534 against 0..1)."""
         if isinstance(raw, bool) or not isinstance(raw, int):
             raise ConfigError(f"{self.id}: raw value must be an int, got {raw!r}")
         if not 0 <= raw <= 0xFFFF:
@@ -51,7 +52,7 @@ class Entry:
                 raise ConfigError(f"{self.id}: {raw} not in {sorted(self.enum)}")
             if not table:
                 return raw
-        checked = raw & self.writable_mask
+        checked = raw if table else raw & self.writable_mask
         if not self.raw_min <= checked <= self.raw_max:
             raise ConfigError(f"{self.id}: raw {checked} outside {self.raw_min}..{self.raw_max}")
         return raw

@@ -1026,10 +1026,11 @@ class AdvancedDialog(tk.Toplevel):
     def _allowed(self) -> bool:
         return self.app.motor is None or not self._busy(T("驅動器型號"), self.app.motor)
 
-    def _busy(self, title: str, m) -> bool:
+    def _busy(self, title: str, m, gen: int | None = None) -> bool:
         """True, with a box, while a control window or a Net IO run input holds motor m (the change clears
-        prepare() and the pages are bound again)."""
-        if self.app.refuse_while_controlled(title, m):
+        prepare() and the pages are bound again). gen: also True, silently, after a stop since stop count gen."""
+        app = self.app
+        if not app.still_free_after_confirm(title, m, app.stop_gen if gen is None else gen):
             return True
         if self.app.mit_group.active():  # driver_file_changed rebinds every page: the group would get FD
             self.app.warn(title, T("MIT 多軸控制執行中，請先停止。"), parent=self)
@@ -1089,13 +1090,7 @@ class AdvancedDialog(tk.Toplevel):
         app = self.app
         m = app.require_motor()
         gen = app.stop_gen
-        if (
-            m
-            and not self._busy(title, m)
-            and app.confirm(title, text)
-            and app.stop_gen == gen
-            and not self._busy(title, m)
-        ):
+        if m and not self._busy(title, m) and app.confirm(title, text) and not self._busy(title, m, gen):
 
             def done(_result):
                 app.note(T("{what}：已送出", what=title), theme.OK)
@@ -2568,8 +2563,6 @@ class App(tk.Tk):
         return True
 
     def still_free_after_confirm(self, title: str, m, gen: int, *, mit_only: bool = False) -> bool:
-        """After a confirm box opened at stop count gen: no stop since, and no window took m while it was open
-        (the Tk loop kept running a Mini-Master command list under the box)."""
         return self.stop_gen == gen and not self.refuse_while_controlled(title, m, mit_only=mit_only)
 
     def _quit(self):

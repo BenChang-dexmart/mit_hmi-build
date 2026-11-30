@@ -380,7 +380,6 @@ class Cia402:
         if not confirm:
             raise SafetyError("enable_operation energizes the motor: pass confirm=True")
         self._require_prepared()
-        # Before any controlword: a refusal leaves the drive as it was. 6060h too, in case 6061h lags it.
         modes = {self.read_object(0x6060), self.mode_display()}
         if not allow_torque:
             self._require_no_torque_mode(modes)

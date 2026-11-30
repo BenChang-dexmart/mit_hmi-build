@@ -18,7 +18,8 @@ class BusyError(SafetyError):
 
 
 class TorqueModeError(SafetyError):
-    """Cia402.enable_operation(allow_torque=False) while 6061h shows a torque mode; nothing was sent."""
+    """Cia402.enable_operation(allow_torque=False) while 6060h or 6061h shows a torque mode. Raised before the
+    first controlword (nothing sent), or before the enable word after Shutdown and Switch On went out."""
 
 
 class NetIoInvertedError(SafetyError):

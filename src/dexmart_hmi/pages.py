@@ -39,7 +39,6 @@ from dexmart.snapshot import Snapshot, load_pelb, save_pelb
 
 from . import log, theme
 from .i18n import T
-from .minimaster import RunKind
 from .param_search import param_matches
 from .worker import JobCancelled, MitStreamer, brief, describe
 
@@ -2522,7 +2521,7 @@ class Cia402Page(ToolPage):
             return
         gen = self.app.stop_gen
         self._busy = True
-        self.app.minimaster.held.discard((m.node, RunKind.CIA402))
+        self.app.minimaster.hand_back_cia402(m.node)
 
         self._hm_run = None  # a homing watch never outlives its Enable
 

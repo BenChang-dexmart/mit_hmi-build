@@ -161,8 +161,7 @@ class Send(NamedTuple):
     refusal check, confirm, worker). nodes: those it may set running or stops. tx: the UART bytes shown with
     the reply (None on CAN, whose tap shows both directions). hold / release: the run it starts or ends on its
     nodes. mode: it changes the control mode (01-11, 6060h), refused on a node in motion. lite: a UART
-    Multi-Drive Lite broadcast. prepare: the SDK reads call needs first; the job checks the stop count again
-    after them."""
+    Multi-Drive Lite broadcast."""
 
     kind: str
     what: str
@@ -467,7 +466,7 @@ def plan_uart_motion(
     table = modbus.UART_LITE if lite else modbus.UART_MULTI_DRIVE
     codes = set(table.values())
     noecho = set() if lite else {c + modbus.NOECHO for c in codes}
-    jogs = {table["JG"]} | (set() if lite else {table["JG"] + modbus.NOECHO})
+    jogs = {table["JG"]} | ({table["JG"] + modbus.NOECHO} & noecho)
     label = "Multi-Drive Lite" if lite else "Multi-Drive"
     for sid, cmd, d1, d2 in rows:
         if sid not in controller.motors:
@@ -823,10 +822,13 @@ class MiniMasterWindow(tk.Toplevel):
         return Holder.MINI_MASTER if driven else None
 
     def busy(self) -> bool:
-        """A send waits or runs on the worker, a command list runs, or a run this window started is on."""
         controller = self.app.controller
         motors = controller.motors.values() if controller is not None else ()
         return bool(self.in_flight or self._script or any(self.holds(m) for m in motors))
+
+    def hand_back_cia402(self, node: int) -> None:
+        """The CiA 402 window's Enable takes over a CiA 402 run this window started on node."""
+        self.held.discard((node, RunKind.CIA402))
 
     @staticmethod
     def _mode_refusal(n: int) -> str:

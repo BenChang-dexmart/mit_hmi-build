@@ -7781,6 +7781,7 @@ def test_about_and_drive_info_show_no_box_while_mit_streams(multi, monkeypatch):
     multi.show_info()
     streaming[0] = True
     _until(multi, lambda: boxes or "驅動器資料" in multi.status_label.cget("text"), 30.0)
+    assert "驅動器資料 失敗" not in multi.status_label.cget("text")
     multi.show_about()
     assert boxes == []
     assert "關於" in multi.status_label.cget("text")

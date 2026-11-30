@@ -2435,9 +2435,12 @@ class App(tk.Tk):
     def stopping(self) -> bool:
         return any(t.is_alive() for t in self.stop_threads)
 
-    def stopped_since(self, gen: int) -> bool:
-        """A stop landed after stop_gen was gen, or one is still running: its X = 0 may not have gone out."""
+    def stop_pending_since(self, gen: int) -> bool:
         return self.stop_gen != gen or self.stopping()
+
+    @staticmethod
+    def net_io_stopped_text(node: int) -> str:
+        return T("已按緊急停止，Node {n} 的 Net IO 沒有送出。", n=node)
 
     @staticmethod
     def _run_stops(controller, motors, failed: dict) -> None:

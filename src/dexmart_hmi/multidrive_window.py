@@ -138,6 +138,10 @@ def position_value(row: Row) -> int:
     return row.data1 * 65536 + (row.data2 & 0xFFFF)
 
 
+def _sets_net_io_x(row: Row) -> bool:
+    return row.name == "NET_IO" and (row.data2 & 0xFFFF) != 0
+
+
 class SendFailed(Exception):
     """A row the SDK refused or could not send (the rows before it went out)."""
 
@@ -382,8 +386,8 @@ class MultiDrivePage(ttk.Frame):
             return
         motion = [r for r in rows if r.motion]
         for r in rows:
-            if r.name == "NET_IO" and r.data2 & 0xFFFF and self.app.stopping():
-                self._refused(T("已按緊急停止，Node {n} 的 Net IO 沒有送出。", n=r.node))
+            if _sets_net_io_x(r) and self.app.stopping():
+                self._refused(self.app.net_io_stopped_text(r.node))
                 return
         # one drive takes motion from one window: the other command set goes to another RPDO of the same drive
         busy = self._other_driven()
@@ -417,7 +421,7 @@ class MultiDrivePage(ttk.Frame):
             return self.app.stop_gen != gen or self._gen != own
 
         def net_io_stopped():
-            return self.app.stopped_since(gen) or self._gen != own
+            return self.app.stop_pending_since(gen) or self._gen != own
 
         def job():
             objs = {}

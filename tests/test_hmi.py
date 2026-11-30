@@ -4330,9 +4330,6 @@ def test_multidrive_net_io_row_is_not_sent_once_a_stop_began_at_its_net_io_check
 
 
 def test_multidrive_net_io_row_is_refused_while_the_emergency_stop_still_runs(app, monkeypatch):
-    """Esc while the confirm box is open: the stop thread passed node 6 (no X written, nothing to clear) and
-    waits on another axis. The row's stop generation is taken after the box, so only the running stop tells
-    the send that X = 1 would never be cleared."""
     _quiet(monkeypatch, app)
     _connect(app)
     drive = _drive(app)

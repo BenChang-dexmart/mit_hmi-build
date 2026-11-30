@@ -3878,8 +3878,8 @@ class NetIoPage(ToolPage):
     def _stopped_since(self, node: int, gen: int, off: int) -> str:
         """Why X read or chosen at (stop_gen, _all_off_gen) = (gen, off) is stale; "" when it is not. An
         emergency stop still running counts: its X = 0 may not have reached the drive yet."""
-        if self.app.stopped_since(gen):
-            return T("已按緊急停止，Node {n} 的 Net IO 沒有送出。", n=node)
+        if self.app.stop_pending_since(gen):
+            return self.app.net_io_stopped_text(node)
         if self._all_off_gen != off:
             return T("已按全部取消，Node {n} 的 Net IO 沒有送出。", n=node)
         return ""

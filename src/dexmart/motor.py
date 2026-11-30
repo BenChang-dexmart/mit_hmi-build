@@ -746,11 +746,22 @@ class Motor:
             raise ConfigError(f"Net IO value {x!r} outside 0..65535")
         with self._op_lock:
             self._check_writable()
-            self._require_control()  # X can start motion (user decision 2026-10-19)
+            self._require_net_io()
             self.enable_attempted = True  # X functions can start the motor; close() then sends FD
             self._net_io_written = True  # before the download: its result may stay unknown
             self._register_stop(self._net_io_off)
             self._download(NET_IO_X, 0, x, f"Net IO X = {x:04X}h")
+
+    def _require_net_io(self) -> None:
+        """X can start motion (user decision 2026-10-19), so the control gate. An unpublished file also needs
+        access level 3 on verified firmware (user 2026-11-30): its 09-xx rows label what each X bit does."""
+        self._require_control()
+        driver = self.driver
+        if driver is not None and not driver.published and self.access_level < ENGINEER_LEVEL:
+            raise SafetyError(
+                f"node {self.node}: the DRIVERLIST file {driver.source} is not a published file; "
+                f"Net IO X needs access level {ENGINEER_LEVEL}"
+            )
 
     def _net_io_off(self) -> None:
         """Stop action: X = 0 after a write_net_io() of this session. FD does not stop a run that a Net IO
@@ -1171,7 +1182,7 @@ class Motor:
                 )
             self._check_writable()
             if any(e.index == NET_IO_X for e in known[0].entries):
-                self._require_control()  # Net IO X can start motion, as write_net_io
+                self._require_net_io()
             cia = None
             if any(e.index in _CIA402_COMMANDS for e in known[0].entries):
                 cia = self.cia402()

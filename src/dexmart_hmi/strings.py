@@ -4,6 +4,7 @@ every T("...") in the HMI has a row here."""
 TABLE: dict[str, str] = {
     "停止沒有送出：{e}": "Stop not sent: {e}",
     "請立即切斷馬達電源！": "Cut motor power now!",
+    "停止命令沒有送出，馬達可能仍在運轉": "The stop command was NOT sent; the motor may still be running",
     "格式要像 :11038000000567（ASCII：冒號加大寫 16 進位，含 LRC）": "Type it like :11038000000567 (ASCII: a colon and uppercase hex, LRC included)",
     "格式錯誤：{e}": "Bad format: {e}",
     "格式要像 11 03 80 00 00 05（16 進位位元組，以空白分開）": "Type it like 11 03 80 00 00 05 (hex bytes separated by spaces)",

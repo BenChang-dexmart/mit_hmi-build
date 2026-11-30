@@ -564,8 +564,10 @@ class OdPage(Page):
 
 class ObjectDialog(tk.Toplevel):
     """The value of one object, decimal or 0x hex, for Motor.write_object. Between OK and the download the
-    access level, the controls, the axis and an emergency stop can change: the axis and the stop are checked
-    here before and after the confirm, everything is checked again by Motor under its lock at the download."""
+    access level, the controls, the axis and a stop can change: the axis and the stop are checked here before
+    and after the confirm, everything is checked again by Motor under its lock at the download. The stops
+    that count are those of this axis (App.stops_for): Motor answers one that overlaps the download with a
+    stop of its own, which a stop pressed for another axis must not cause."""
 
     def __init__(
         self, app, m, row: Row, entry: eds.OdEntry, bounds: tuple[int, int], current: int | None, on_written
@@ -573,7 +575,7 @@ class ObjectDialog(tk.Toplevel):
         super().__init__(app)
         self.app, self.motor, self.row, self.entry, self.on_written = app, m, row, entry, on_written
         self.bounds = bounds
-        self.stop_gen = app.stop_gen
+        self.stops = app.stops_for(m)
         self.title(f"{row.label}  {row.name}")
         self.resizable(False, False)
         self.configure(background=theme.BG)
@@ -629,20 +631,22 @@ class ObjectDialog(tk.Toplevel):
         if not answer or self._gone():  # again: the axis or a stop may have changed while the box was open
             return
         self.destroy()
-        gen = self.stop_gen
+        seen = self.stops
 
         def write() -> Written | ReadbackDiffers:
             log.info("object write", node=m.node, object=row.label, value=value)
             try:
-                return Written(m.write_object(entry, value, confirm=True, stop=lambda: app.stop_gen != gen))
+                return Written(
+                    m.write_object(entry, value, confirm=True, stop=lambda: app.stops_for(m) != seen)
+                )
             except ReadbackMismatchError as exc:
                 return ReadbackDiffers(exc)
 
         app.run(write, self.on_written, T("寫入 {o}", o=row.label), writes_params=True)
 
     def _gone(self) -> bool:
-        """The axis changed or a stop was pressed since the dialog opened: closed, nothing written."""
-        if self.motor is self.app.motor and self.app.stop_gen == self.stop_gen:
+        """The axis changed or a stop for it was pressed since the dialog opened: closed, nothing written."""
+        if self.motor is self.app.motor and self.app.stops_for(self.motor) == self.stops:
             return False
         self.app.warn(self.title(), T("目前軸已切換或已按停止，{o} 未寫入。", o=self.row.label), parent=self)
         self.destroy()

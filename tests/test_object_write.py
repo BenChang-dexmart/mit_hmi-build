@@ -8,7 +8,15 @@ import pytest
 
 from dexmart import eds
 from dexmart.cia402 import CSP, CST, CSV, PROFILE_POSITION, PROFILE_TORQUE, PROFILE_VELOCITY
-from dexmart.errors import ConfigError, ReadbackMismatchError, SafetyError, SdoAbortError
+from dexmart.errors import (
+    ConfigError,
+    DexmartError,
+    ReadbackMismatchError,
+    SafetyError,
+    SdoAbortError,
+    SdoTimeoutError,
+    StopNotSentError,
+)
 from dexmart.motor import ObjectRefusal, object_route
 
 FW = "OMS2MD1V100b 2026070210T11"
@@ -106,7 +114,8 @@ def test_a_stop_that_lands_during_a_cia402_object_write_is_sent_again(od):
 
 def _flag_a_stop_after_the_download(motor, then=lambda: None) -> list[bool]:
     """The returned flag turns true just after the next download went out: a stop that runs no stop action and
-    sends no CiA 402 word (MIT Disable moves the HMI's stop count, which the OD tab passes as stop=)."""
+    sends no CiA 402 word (MIT Disable for this axis moves the HMI's stop count for it, which the OD tab
+    passes as stop=)."""
     flagged: list[bool] = []
     real = motor._download
 
@@ -135,7 +144,7 @@ def test_a_stop_that_cannot_follow_a_cia402_object_write_is_not_reported_as_sent
     transport = controller.transport
     flagged = _flag_a_stop_after_the_download(motor, lambda: setattr(transport, "fail_send", True))
     try:
-        with pytest.raises(SafetyError, match="no CiA 402 stop could be sent"):
+        with pytest.raises(StopNotSentError):
             motor.write_object(_entry(0x6040), 0x0F, confirm=True, stop=lambda: bool(flagged))
     finally:
         transport.fail_send = False
@@ -149,13 +158,135 @@ def test_an_x_of_0_that_cannot_follow_a_raced_net_io_write_is_not_reported_as_se
     transport = controller.transport
     flagged = _flag_a_stop_after_the_download(motor, lambda: setattr(transport, "fail_send", True))
     try:
-        with pytest.raises(SafetyError, match="X = 0 could not be sent"):
+        with pytest.raises(StopNotSentError):
             motor.write_object(_entry(0x3014), 1, confirm=True, stop=lambda: bool(flagged))
     finally:
         transport.fail_send = False
     assert drive.od[(0x3014, 0)] == 1
     assert "Net IO" in motor.object_write_refusal(_entry(0x1017))  # still on: the next stop clears X
     assert controller.run_stops([motor]) == {} and drive.od[(0x3014, 0)] == 0
+
+
+@pytest.mark.parametrize("index, value, control", [(0x6040, 0x0F, "CiA 402"), (0x3014, 1, "Net IO")])
+def test_the_control_stays_on_when_the_stop_was_acknowledged_and_the_one_after_the_write_failed(
+    od, index, value, control
+):
+    """The stop's own disable voltage or X = 0 was acknowledged and took the control off, but which of the
+    two frames the drive took last is not known: the next stop must send it again."""
+    controller, motor, drive = od
+    drive.ram[(1, 11)] = 5
+    transport = controller.transport
+
+    def stop_then_lose_the_bus():
+        controller.run_stops([motor])
+        transport.fail_send = True
+
+    _flag_a_stop_after_the_download(motor, stop_then_lose_the_bus)
+    try:
+        with pytest.raises(StopNotSentError):
+            motor.write_object(_entry(index), value, confirm=True)
+    finally:
+        transport.fail_send = False
+    assert control in (motor.object_write_refusal(_entry(0x1017)) or "")
+    start = len(transport.sent)
+    assert controller.run_stops([motor]) == {}
+    assert _downloads(controller, start) == [(index, 0, b"\x00\x00")]
+
+
+def _enable_on_the_cia402_page(motor, drive, velocity: int = 0) -> None:
+    """The axis as the CiA 402 page leaves it in profile velocity: operation enabled, 60FFh = velocity."""
+    drive.ram[(1, 11)] = 5
+    cia = motor.cia402()
+    cia.prepare()
+    cia.set_mode(PROFILE_VELOCITY, confirm=True)
+    cia.set_velocity_limit(1000)
+    cia.enable_operation(confirm=True)
+    if velocity:
+        cia.set_velocity(velocity, confirm=True)
+    assert cia.state() == "operation_enabled"
+
+
+@pytest.mark.parametrize("index, value", [(0x60FF, 300), (0x607A, 100), (0x6040, 0x06)])
+def test_a_stop_during_a_cia402_write_that_cannot_enable_operation_is_not_followed_by_a_stop(
+    od, index, value
+):
+    """Only a controlword that can enable operation can undo a stop. After any other CiA 402 command the axis
+    keeps what its own stop left it: MIT Disable sends no CiA 402 word, and a halt holds its torque."""
+    controller, motor, drive = od
+    _enable_on_the_cia402_page(motor, drive, velocity=500)
+    words = list(drive.controlwords)
+    flagged = _flag_a_stop_after_the_download(motor)
+    assert motor.write_object(_entry(index), value, confirm=True, stop=lambda: bool(flagged)) == value
+    assert flagged and drive.controlwords == words + ([value] if index == 0x6040 else [])
+
+
+@pytest.mark.parametrize("index, value", [(0x60FF, 300), (0x6040, 0x0F)])
+def test_a_write_refused_for_a_stop_sends_nothing_to_an_axis_that_was_on_already(od, index, value):
+    """Nothing of the refused write went out, so there is nothing to take back: disable voltage here would drop
+    the torque of an axis the CiA 402 page runs."""
+    controller, motor, drive = od
+    _enable_on_the_cia402_page(motor, drive)
+    words, start = list(drive.controlwords), len(controller.transport.sent)
+    flagged: list[bool] = []
+    real = motor._require_control
+
+    def stop_after_the_first_checks():
+        real()
+        flagged.append(True)
+
+    motor._require_control = stop_after_the_first_checks
+    with pytest.raises(SafetyError):
+        motor.write_object(_entry(index), value, confirm=True, stop=lambda: bool(flagged))
+    assert flagged and _downloads(controller, start) == [] and drive.controlwords == words
+    assert motor.cia402().state() == "operation_enabled"
+
+
+def _time_out_the_download_under_a_stop(motor, drive, transport, *, bus_gone: bool) -> list[bool]:
+    """The next download gets no answer and a stop for this axis lands while it waits (the returned flag);
+    bus_gone: nothing can be sent from then on."""
+    flagged: list[bool] = []
+    real = motor._download
+
+    def racing(index, sub, value, what, size=2):
+        drive.inject = "sdo_timeout"
+        try:
+            real(index, sub, value, what, size)
+        finally:
+            flagged.append(True)
+            transport.fail_send = bus_gone
+
+    motor._download = racing
+    return flagged
+
+
+@pytest.mark.parametrize("index, value, control", [(0x6040, 0x0F, "CiA 402"), (0x3014, 1, "Net IO")])
+def test_a_stop_that_cannot_follow_a_write_with_an_unknown_result_reports_both(od, index, value, control):
+    controller, motor, drive = od
+    drive.ram[(1, 11)] = 5
+    transport = controller.transport
+    flagged = _time_out_the_download_under_a_stop(motor, drive, transport, bus_gone=True)
+    try:
+        with pytest.raises(DexmartError) as caught:
+            motor.write_object(_entry(index), value, confirm=True, stop=lambda: bool(flagged))
+    finally:
+        transport.fail_send = False
+    error = caught.value
+    assert isinstance(error, StopNotSentError), repr(error)
+    assert isinstance(error.__cause__, SdoTimeoutError) and str(error.__cause__) in str(error)
+    assert control in motor.object_write_refusal(_entry(0x1017))  # still on: the next stop tries again
+    start = len(transport.sent)
+    assert controller.run_stops([motor]) == {}
+    assert _downloads(controller, start) == [(index, 0, b"\x00\x00")]
+
+
+def test_a_stop_still_follows_a_cia402_write_whose_result_is_unknown(od):
+    controller, motor, drive = od
+    drive.ram[(1, 11)] = 5
+    flagged = _time_out_the_download_under_a_stop(motor, drive, controller.transport, bus_gone=False)
+    with pytest.raises(SdoTimeoutError):
+        motor.write_object(_entry(0x6040), 0x0F, confirm=True, stop=lambda: bool(flagged))
+    assert drive.controlwords == [0x00]  # the mock dropped the 0x0F; disable voltage went out after it
+    assert motor.object_write_refusal(_entry(0x1017)) is None
 
 
 _RACED = {"cia402": (0x6040, 0x0F), "net_io": (0x3014, 1)}

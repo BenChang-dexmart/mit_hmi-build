@@ -2,6 +2,7 @@
 frames it can cause on a write go through the 參數 page's keypad. Mock only."""
 # ruff: noqa: F811  (the `app` fixture is imported from test_hmi and named again as each test's argument)
 
+import threading
 import time
 
 import pytest
@@ -1110,3 +1111,74 @@ def test_an_emergency_stop_while_the_confirm_is_open_writes_nothing(app, monkeyp
     _pump(app, 0.5)
     assert not _object_dialogs(app) and shown and "1017h" in shown[0][1]
     assert [r for r in _sdo(app, start) if r[0] == "down" and r[1] == 0x1017] == []
+
+
+def _hold_the_controlword_download(motor, monkeypatch):
+    """The next 6040h download of `motor` goes out and then waits: (went out, let it return)."""
+    in_flight, release = threading.Event(), threading.Event()
+    real = motor._download
+
+    def held(index, sub, value, what, size=2):
+        real(index, sub, value, what, size)
+        if index == 0x6040:
+            in_flight.set()
+            release.wait(5)
+
+    monkeypatch.setattr(motor, "_download", held)
+    return in_flight, release
+
+
+@pytest.mark.parametrize("elsewhere", [True, False])
+def test_mit_disable_is_followed_by_a_stop_only_on_the_axis_it_was_pressed_for(
+    multi, boxes, monkeypatch, elsewhere
+):
+    """MIT Disable is pressed while 6040h = 0x0F is on its way to node 6. Pressed for node 6, disable voltage
+    follows the write. Pressed after the current axis became node 7, it sends node 6 nothing."""
+    app = multi
+    od = _show(app)
+    app.set_access_level(3)
+    drive = app.controller.transport.drives[6]
+    drive.ram[(1, 11)] = 5
+    _settle(app)
+    in_flight, release = _hold_the_controlword_download(app.motor, monkeypatch)
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda *a, **k: True)
+    _double_click(app, od, "6040")
+    _until(app, lambda: _object_dialogs(app))
+    [dialog] = _object_dialogs(app)
+    gate = threading.Event()
+    app.worker.submit(lambda: gate.wait(5))  # the write waits in the queue while the axis is switched
+    dialog.value.set("15")
+    dialog._ok()
+    if elsewhere:
+        app.select_axis(7)
+        assert app.motor.node == 7 and app.mit.page.motor is app.motor
+    gate.set()
+    _until(app, in_flight.is_set)
+    app.mit.page.disable()
+    release.set()
+    _until(app, lambda: app.param_writes == 0)
+    assert drive.controlwords == ([0x0F] if elsewhere else [0x0F, 0x00])
+
+
+def test_a_stop_that_could_not_follow_an_object_write_is_a_box_even_while_mit_streams(
+    app, boxes, monkeypatch
+):
+    od = _show(app)
+    _connect(app)
+    app.set_access_level(3)
+    _drive(app).ram[(1, 11)] = 5
+    _settle(app)
+    in_flight, release = _hold_the_controlword_download(app.motor, monkeypatch)
+    _write_object(app, od, "6040", "15", monkeypatch)
+    _until(app, in_flight.is_set)
+    app.mit.page.disable()  # a stop for this axis; its FD still goes out
+    transport = app.controller.transport
+    transport.fail_send = True  # then the adapter is gone: the stop after the write cannot be sent
+    monkeypatch.setattr(app, "mit_active", lambda: True)  # a stream runs: other errors go to the status bar
+    release.set()
+    try:
+        _until(app, lambda: app.param_writes == 0)
+    finally:
+        transport.fail_send = False
+    cut_power = [b for b in boxes if b[0] == "showerror" and T("請立即切斷馬達電源！") in b[2]]
+    assert cut_power and "6040h" in cut_power[0][2]

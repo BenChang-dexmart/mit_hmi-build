@@ -13,6 +13,7 @@ from dexmart.errors import (
     SdoTimeoutError,
     SessionClosedError,
     StaleStateError,
+    StopNotSentError,
     TransportError,
 )
 
@@ -57,6 +58,8 @@ def classify(exc: BaseException | None) -> str:
 def _explain(exc: BaseException) -> tuple[str, str]:
     """(what happened, what to do) in the interface language; the SDK's own text is added by the callers."""
     text = str(exc)
+    if isinstance(exc, StopNotSentError):  # first: its text may quote a write whose result is unknown
+        return T("停止命令沒有送出，馬達可能仍在運轉"), T("請立即切斷馬達電源！")
     if "result unknown" in text:  # Motor._download / _check_writable: every later write is refused
         return (
             T("先前一次寫入的結果不明，之後的寫入都被封鎖"),

@@ -2916,7 +2916,7 @@ class Cia402Page(ToolPage):
         if m is None:
             return
         clicked = datetime.now()
-        self.app.stop_gen += 1
+        self.app.count_stop(m)
         self._hm_run = None  # a stopped homing run is no longer watched
         c = m.cia402()
 
@@ -3481,7 +3481,7 @@ class MitPage(ToolPage):
 
     def disable(self):
         self._enabled_gen = None
-        self.app.stop_gen += 1
+        self.app.count_stop(self.motor)
         self._stop_stream_for_fd()
         if self.app.mit_group.page.holds(self.motor):  # never one axis of a group: FD to all of them
             self.app.mit_group.page.disable()

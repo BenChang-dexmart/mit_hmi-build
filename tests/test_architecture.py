@@ -204,3 +204,42 @@ def test_allowed_imports_and_threads_pass(tmp_path):
     for name, text in files.items():
         (sdk / name).write_text(text, encoding="utf-8")
     assert layer_findings(tmp_path) == []
+
+
+def stop_gen_writes(source: str) -> list[tuple[str, int]]:
+    """(enclosing function, line) of each assignment to an attribute named stop_gen."""
+    found = []
+
+    def visit(node: ast.AST, function: str) -> None:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            function = node.name
+        if isinstance(node, ast.Assign):
+            targets = node.targets
+        elif isinstance(node, (ast.AugAssign, ast.AnnAssign)):
+            targets = [node.target]
+        else:
+            targets = []
+        for target in targets:
+            if any(isinstance(t, ast.Attribute) and t.attr == "stop_gen" for t in ast.walk(target)):
+                found.append((function, node.lineno))
+        for child in ast.iter_child_nodes(node):
+            visit(child, function)
+
+    visit(ast.parse(source), "")
+    return found
+
+
+def test_every_hmi_stop_says_which_axis_it_is_for():
+    """App.count_stop is the one place that moves App.stop_gen. A stop that bumps it directly is missing from
+    App.stops_for: an OD write it overlaps would not be followed by its stop."""
+    writes = {
+        (path.name, function)
+        for path in sorted((SRC / "dexmart_hmi").glob("*.py"))
+        for function, _line in stop_gen_writes(path.read_text(encoding="utf-8"))
+    }
+    assert writes == {("app.py", "__init__"), ("app.py", "count_stop")}
+
+
+def test_a_direct_bump_of_the_stop_count_is_found():
+    source = "class Page:\n    def disable(self):\n        self.app.stop_gen += 1\n"
+    assert stop_gen_writes(source) == [("disable", 3)]

@@ -225,6 +225,9 @@ class Cia402:
             word = DISABLE_VOLTAGE
         if word is None:
             return False
+        # the stop's own disable voltage may have been acknowledged and taken the mark off, while `what` may
+        # have reached the drive after it: on again until this one is acknowledged, so the next stop retries
+        self.enabled = True
         try:
             self._stop_word(DISABLE_VOLTAGE if word in (DISABLE_VOLTAGE, SHUTDOWN) else QUICK_STOP)
         except Exception as exc:
@@ -453,6 +456,20 @@ class Cia402:
         else:
             for mode in self._modes() & {PROFILE_TORQUE, CST, BASIC_JOINT} or {None}:
                 self._check_torque(value, mode)
+
+    @staticmethod
+    def enables(index: int, raw: int) -> bool:
+        """A controlword with bits 0..3 set: the one command that can take the drive to operation enabled,
+        also out of a quick stop or a halt."""
+        return index == 0x6040 and raw & ENABLE_OPERATION == ENABLE_OPERATION
+
+    def _mark_enabled(self) -> bool:
+        """Before Motor.write_object sends a command: the stops send disable voltage from here on. Returns
+        whether CiA 402 was marked on already. Under _stop_lock, where an acknowledged disable voltage takes
+        the mark off: read and set are one step against it."""
+        with self._stop_lock:
+            was_on, self.enabled = self.enabled, True
+        return was_on
 
     def object_written(self, index: int, raw: int) -> None:
         """After Motor.write_object sent `raw` to `index`: a CSP target is the base of the next step, a

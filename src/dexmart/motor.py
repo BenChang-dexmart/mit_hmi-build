@@ -29,6 +29,7 @@ from .errors import (
     SdoTimeoutError,
     SessionClosedError,
     StaleStateError,
+    StopNotSentError,
 )
 from .frame import Frame
 from .models import ModelSpec, model_for_device
@@ -547,7 +548,13 @@ class Motor:
         writes it (Cia402.check_object_write): a nonzero 60FFh or any 607Ah in CSP operation (0 is a position)
         needs set_velocity_limit(), a nonzero 6071h the model's currents or torques. Otherwise what the
         drive does is the caller's to confirm.
-        stop: as in write_raw()."""
+        A stop for this motor during the call (run_stop_actions, a CiA 402 stop word, `stop`) refuses the
+        write before its frame. Landing while the frame goes out, it is followed by a stop of its own only
+        after a write that can start the motor: a controlword that can enable operation (the stop's own
+        word again, else disable voltage) and 3014h (X = 0), also when the download itself failed.
+        StopNotSentError when that stop could not be sent.
+        stop: optional callable, True once a stop for this motor ran. A stop of another axis must not turn
+        it True: the stop that follows the write would go to this one."""
         # first: a stop from here on refuses the write, even one that found nothing to stop
         gen, known = self._stop_gen, self._cia402
         stops = known._stops if known is not None else 0
@@ -635,33 +642,49 @@ class Motor:
         self.write_raw(pid, raw, target, confirm=True, stop=gate)
 
     def _write_cia402_object(self, cia, entry: OdEntry, raw: int, where: str, stopped) -> None:
-        """A CiA 402 command by SDO; it races with stops, see the write_object() docstring."""
+        """A CiA 402 command by SDO and its race with a stop for this motor (`stopped`). A stop before the
+        frame refuses the write. A stop while the frame went out is followed by a stop only after a controlword
+        that can enable operation: no other command undoes a stop, so the axis keeps what its stop left it."""
         self._check_writable()
         self._require_control()
         cia.check_object_write(entry.index, raw)
         self.enable_attempted = True
-        cia.enabled = True
+        was_on = cia._mark_enabled()
         if stopped():
-            # the stop may have run while enabled was still False and sent nothing: disable voltage never
-            # energizes, and its answer clears enabled, so one ■ leaves CiA 402 off
-            cia._stop_on_close()
+            if not was_on:
+                # the stop found CiA 402 off and sent nothing: disable voltage never energizes, and its answer
+                # takes this call's mark off again. An axis that was on keeps the torque its stop left it.
+                cia._stop_on_close()
             raise _Stopped(f"node {self.node}: stopped before {where} went out; not written")
         words = cia._stops
+        failure: BaseException | None = None
         try:
             self._download(entry.index, entry.sub, raw, f"write {where} = {raw:#x}", size=entry.size)
-        finally:
-            raced = stopped()
-            followed = raced and cia._resend_last_stop(f"{where} write", since=words)
-        if raced and not followed:
-            raise _Stopped(
-                f"node {self.node}: a stop ran while {where} went out and no CiA 402 stop could be sent after "
-                "it: stop again or cut the motor power"
-            )
-        if raced:
-            raise _Stopped(
-                f"node {self.node}: a stop ran while {where} went out; a CiA 402 stop was sent after it"
-            )
+        except BaseException as exc:
+            failure = exc  # the word may have gone out all the same: the stop below still follows it
+        if cia.enables(entry.index, raw) and stopped():
+            sent = cia._resend_last_stop(f"{where} write", since=words)
+            raise self._stop_overlapped(where, "a CiA 402 stop", sent, failure)
+        if failure is not None:
+            raise failure
         cia.object_written(entry.index, raw)
+
+    def _stop_overlapped(
+        self, what: str, stop: str, sent: bool, failure: BaseException | None, why: str = ""
+    ) -> BaseException:
+        """The error of a write that can start the motor and went out while a stop ran. `stop` was sent after
+        it (sent), or could not be (`why`). failure: the write's own error, None when the drive took it."""
+        if sent:
+            return failure or _Stopped(
+                f"node {self.node}: a stop ran while {what} went out; {stop} was sent after it"
+            )
+        failed = f", the write failed ({failure})" if failure is not None else ""
+        error = StopNotSentError(
+            f"node {self.node}: a stop ran while {what} went out{failed} and {stop} could not be sent after it"
+            f"{f' ({why})' if why else ''}: stop again or cut the motor power"
+        )
+        error.__cause__ = failure
+        return error
 
     def _check_pdo_cob_id(self, entry: OdEntry, raw: int, where: str) -> None:
         """A PDO COB-ID that is another node's pre-defined PDO COB-ID: as an RPDO this drive follows that axis's
@@ -965,9 +988,10 @@ class Motor:
 
     def write_net_io(self, x: int, *, confirm: bool = False, stop=None) -> None:
         """Set the Net IO X word. X functions can start motion (09-01..15: FWD, REV, SERVO-ON). A stop that
-        runs during the call (run_stop_actions) refuses the download or, landing during it, sends X = 0 again;
-        the error says whether that X = 0 went out.
-        stop: optional callable checked right before the download; True refuses the write (SafetyError)."""
+        runs during the call (run_stop_actions) refuses the download or, landing during it, is followed by
+        X = 0, also when the download itself failed. StopNotSentError when that X = 0 could not be sent.
+        stop: optional callable, True once a stop for this motor ran: it counts like run_stop_actions, so a
+        stop of another axis must not turn it True (X = 0 would go to this one)."""
         gen = self._stop_gen  # first: a stop from here on refuses the write
         if not confirm:
             raise SafetyError("write_net_io needs confirm=True: X inputs can start the motor")
@@ -987,26 +1011,24 @@ class Motor:
             if stopped():
                 raise _Stopped(f"node {self.node}: stopped before Net IO X was sent; not written")
             self._net_io_on = self._net_io_on or x != 0  # until the drive took it: an unknown result stays on
-            failure: Exception | None = None
+            failure: BaseException | None = None
             try:
                 self._download(NET_IO_X, 0, x, f"Net IO X = {x:04X}h")
-            finally:
-                raced = stopped()
-                if raced:  # the stop's X = 0 may have gone out before this X
-                    try:
-                        self._clear_net_io()
-                    except Exception as exc:
-                        failure = exc
-                        self._net_io_written = True  # the next stop tries again
-                        self._net_io_on = self._net_io_on or x != 0
-                        log.warning("node %d: X = 0 after a racing Net IO write failed: %s", self.node, exc)
+            except BaseException as exc:
+                failure = exc  # X may have gone out all the same: the X = 0 below still follows it
+            if stopped():  # the stop's X = 0 may have gone out before this X
+                sent, why = True, ""
+                try:
+                    self._clear_net_io()
+                except Exception as exc:
+                    sent, why = False, str(exc)
+                    # the stop itself may have cleared both after its own X = 0: the next stop tries again
+                    self._net_io_written = True
+                    self._net_io_on = self._net_io_on or x != 0
+                    log.warning("node %d: X = 0 after a racing Net IO write failed: %s", self.node, exc)
+                raise self._stop_overlapped("Net IO X", "X = 0", sent, failure, why)
             if failure is not None:
-                raise _Stopped(
-                    f"node {self.node}: a stop ran while Net IO X went out and X = 0 could not be sent again "
-                    f"({failure}): stop again or cut the motor power"
-                )
-            if raced:
-                raise _Stopped(f"node {self.node}: a stop ran while Net IO X went out; X = 0 was sent again")
+                raise failure
             self._net_io_on = x != 0
 
     def _net_io_off(self) -> None:

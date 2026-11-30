@@ -1619,7 +1619,7 @@ class App(tk.Tk):
         self._label_menu()
         self._build()
         self._retitle()
-        self.minimaster.capture, self.minimaster.sdo_stop_nodes = old.capture, old.sdo_stop_nodes
+        self.minimaster.capture, self.minimaster.held = old.capture, old.held
         self.minimaster.free_subids, self.minimaster.lite_free_subids = old.free_subids, old.lite_free_subids
         if self.motor is not None:
             self._show_connection()
@@ -2097,11 +2097,7 @@ class App(tk.Tk):
         at a time (Session._sdo_lock), so a CiA 402 stop word or the Net IO clear would wait behind that read
         for its timeout (review 2026-11-16: the stops themselves do not use the worker)."""
         motors = self.controller.motors.values()
-        return (
-            any(self.control_holder(m) for m in motors)
-            or self.netio.page.motion_on()
-            or bool(self.minimaster.sdo_stop_nodes)
-        )
+        return any(self.control_holder(m) for m in motors) or self.netio.page.motion_on()
 
     def probe(self, node: int, read=None, then=None) -> bool:
         """Queue one read of a connected node: an SDO timeout marks it offline, an answer from an offline node
@@ -2516,20 +2512,23 @@ class App(tk.Tk):
             show(T("緊急停止"), T("停止命令沒有確認，請立即切斷馬達電源！\n（{e}）", e=detail))
 
     def control_holder(self, m=None) -> str:
-        """Name of the window that controls motor m (default: the current axis) right now, else ""."""
+        """Name of the window that controls motor m (default: the current axis) right now, else "". Mini-Master
+        last: a run it started on m that the SDK still has on (any axis)."""
         m = m or self.motor
         if m is None:
             return ""
         if (m is self.motor and self.mit.active()) or self.mit_group.page.holds(m):
             return "MIT"
-        if m is self.motor and self.cia402.active():
-            if self.cia402.state() == "withdrawn" and m.node in self.minimaster.sdo_stop_nodes:
-                return "Mini-Master"
+        if (
+            m is self.motor
+            and self.cia402.active()
+            and not (self.cia402.state() == "withdrawn" and (m.node, "CiA 402") in self.minimaster.held)
+        ):
             return "CiA 402"
         for window, name in ((self.md_window, "Multi-Drive"), (self.md_lite_window, "Multi-Drive Lite")):
             if m.node in window.page.driven:
                 return name
-        return ""
+        return "Mini-Master" if self.minimaster.holds(m) else ""
 
     def refuse_while_controlled(self, title: str, m=None, *, mit_only: bool = False) -> bool:
         """True, with a box, when motor m is under control: a parameter write makes MIT stop sending (the

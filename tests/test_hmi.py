@@ -4409,10 +4409,9 @@ def test_minimaster_parses_cansend_and_sends_only_safe_frames(app):
     assert candump_line(1.5, Frame(0x6, b"\xff" * 7 + b"\xfd")) == "(1.500000) can0 006#FFFFFFFFFFFFFFFD"
     _connect(app)
     c = app.controller
-    stop, _what, read = plan(c, parse_cansend("606#4001100000000000"))  # 1001h error register
-    assert not stop and read()[0] & 0xE0 == 0x40
-    stop, _what, fd = plan(c, parse_cansend("006#FFFFFFFFFFFFFFFD"))
-    assert stop
+    read = plan(c, parse_cansend("606#4001100000000000"))  # 1001h error register
+    assert read.kind == "read" and read.call()[0] & 0xE0 == 0x40
+    assert plan(c, parse_cansend("006#FFFFFFFFFFFFFFFD")).kind == "stop"
     refused = [
         "606#2B11030406000000",  # SDO download (RAM 01-11 = 6)
         "000#0106",  # NMT start
@@ -4428,7 +4427,9 @@ def test_minimaster_parses_cansend_and_sends_only_safe_frames(app):
     drive.ram[(1, 11)] = 2
     c.nmt_start(6, confirm=True)
     app.motor.multidrive().prepare()
-    assert plan(c, parse_cansend("206#0500000000"))[0] and plan(c, parse_cansend("206#6900000000"))[0]
+    for text in ("206#0500000000", "206#6900000000"):  # FREE with and without echo
+        free = plan(c, parse_cansend(text))
+        assert free.kind == "stop" and free.release == "Multi-Drive"
     with pytest.raises(ValueError):
         plan(c, parse_cansend("206#0600000000"))  # SVON
 
@@ -4570,7 +4571,7 @@ def test_minimaster_motion_frames_need_level_3_and_a_confirm(app, monkeypatch):
     win.send_frame("006#FFFFFFFFFFFFFFFC")
     _until(app, lambda: mit.ENTER_MOTOR_MODE in drive.mit_frames)
     assert app.motor.enable_attempted and app.motor.limits is not None
-    assert not win.sdo_stop_nodes
+    assert not win.held
     for text in (
         "007#FFFFFFFFFFFFFFFC",  # node 7 is not connected: no stop could reach it
         "186#0000",  # a TPDO id: a reply, not a command
@@ -4583,7 +4584,7 @@ def test_minimaster_motion_frames_need_level_3_and_a_confirm(app, monkeypatch):
         win.send_frame(text)
         assert rec.errors.pop() and len(rec.asked) == asked, text
     app.emergency_stop()
-    assert drive.mit_frames[-1] == mit.EXIT_MOTOR_MODE and not win.sdo_stop_nodes
+    assert drive.mit_frames[-1] == mit.EXIT_MOTOR_MODE and not win.held
 
 
 def test_minimaster_level3_writes_go_through_the_sdk_rules_and_esc_stops_them(app, monkeypatch):
@@ -4591,13 +4592,13 @@ def test_minimaster_level3_writes_go_through_the_sdk_rules_and_esc_stops_them(ap
     _connect(app)
     app.access_level = 3
     win, drive, m = app.minimaster, _drive(app), app.motor
+    win.send_frame("606#2B3D300B99000000")  # RAM 01-11 = 153: write_raw's file range refuses it
+    _until(app, lambda: rec.errors)
+    assert "01-11" in rec.errors.pop() and drive.ram[(1, 11)] == 6
     drive.ram[(9, 1)] = 1  # X0 = FWD
     win.send_frame("606#2B14300001000000")  # Net IO X = 1 through write_net_io
     _until(app, lambda: drive.od[(0x3014, 0)] == 1)
     assert m._net_io_written and "Node 6" in rec.asked[-1]
-    win.send_frame("606#2B3D300B99000000")  # RAM 01-11 = 153: write_raw's file range refuses it
-    _until(app, lambda: rec.errors)
-    assert "01-11" in rec.errors.pop() and drive.ram[(1, 11)] == 6
     app.emergency_stop()
     _until(app, lambda: drive.od[(0x3014, 0)] == 0)  # the Net IO stop (X = 0) of Controller.run_stops
     drive.ram[(1, 11)] = 5
@@ -4712,7 +4713,7 @@ def test_minimaster_motion_is_refused_while_the_cia402_window_holds_the_node(app
     win = app.minimaster
     win.send_frame("606#2B413017F4010000")  # RAM 05-23 = 500: a parameter write, not CiA 402 state
     _until(app, lambda: "已送出" in win.status.cget("text"))
-    assert not win.sdo_stop_nodes
+    assert not win.held
     _enable(rec)
     asked = len(rec.asked)
     win.send_frame("606#23FF600064000000")  # 60FFh = 100
@@ -4787,6 +4788,108 @@ def test_uart_minimaster_level3_multidrive_broadcast_and_free_on_esc(app, monkey
     assert "FC3" in rec.errors.pop()
     app.emergency_stop()
     assert serial.broadcasts[-1].hex(" ").startswith("00 65 01 06 05") and not mm.free_subids
+
+
+def test_uart_minimaster_stop_landing_before_the_broadcast_frees_the_job_subids(app, monkeypatch):
+    """Esc after the job added its SubIDs but before the broadcast: its FREE went out first and emptied the
+    shared set, so the stop sent again after the broadcast must name the job's own SubIDs."""
+    rec = _recorder(app, monkeypatch)
+    app.settings.update(backend="mock-uart", channel="mock", nodes="6")
+    _connect(app)
+    app.access_level = 3
+    transport = app.controller.transport
+    serial = transport._port
+    mm = app.minimaster
+    real = transport.send_raw
+    fired = []
+
+    def raced(frame, **k):
+        if not fired and frame.hex(" ").startswith("00 65 01 06 06"):
+            fired.append(1)
+            app.stop_gen += 1  # what App.emergency_stop does before on_stop
+            mm._free_uart(transport)
+        return real(frame, **k)
+
+    monkeypatch.setattr(transport, "send_raw", raced)
+    mm.entry.set("00 65 01 06 06 00 00 00 00")  # SVON to SubID 6
+    mm.send_frame()
+    _until(app, lambda: fired and serial.broadcasts[-1].hex(" ").startswith("00 65 01 06 05"))
+    _pump(app, 0.2)
+    sent = [b.hex(" ")[:14] for b in serial.broadcasts]
+    assert sent[-2:] == ["00 65 01 06 06", "00 65 01 06 05"] and not mm.free_subids and not rec.asked[1:]
+
+
+def test_minimaster_refuses_torque_modes_and_6071h(app, monkeypatch):
+    """PT has the CiA 402 window's 05-23 check and torque guard; Mini-Master sends none of it."""
+    from dexmart import cia402
+
+    rec = _recorder(app, monkeypatch)
+    _connect(app)
+    app.access_level = 3
+    win, drive, m = app.minimaster, _drive(app), app.motor
+    drive.ram[(1, 11)] = 5
+    for text in (
+        "606#2F606000FF000000",  # 6060h = -1, Basic Joint Control
+        "606#2F60600004000000",  # 6060h = 4, profile torque
+        "606#2F6060000A000000",  # 6060h = 10, CST
+        "606#2B71600064000000",  # 6071h = 100
+        "606#2B71600000000000",  # 6071h = 0
+    ):
+        win.send_frame(text)
+        assert "力矩" in rec.errors.pop() and not rec.asked, text
+    assert drive.od[(0x6071, 0)] == 0 and drive.od[(0x6061, 0)] != cia402.BASIC_JOINT
+    drive.od[(0x6061, 0)] = 0xFF  # -1, Basic Joint Control: left in torque mode by the CiA 402 window
+    win.send_frame("606#2B40600006000000")  # Shutdown
+    _until(app, lambda: drive.controlwords)
+    win.send_frame("606#2B40600007000000")  # Switch On
+    _until(app, lambda: m.cia402().enabled and drive.controlwords[-1] == cia402.SWITCH_ON)
+    _pump(app, 0.2)
+    assert not rec.errors
+    words = len(drive.controlwords)
+    win.send_frame("606#2B4060000F000000")  # Enable Operation in Basic Joint Control
+    _until(app, lambda: rec.errors)
+    assert "力矩" in rec.errors.pop() and len(drive.controlwords) == words
+    app.emergency_stop()
+
+
+def test_minimaster_holds_a_node_it_set_running_and_refuses_its_own_mode_change(app, monkeypatch):
+    """A Net IO run Mini-Master started on an axis that is not the current one is reported by control_holder
+    (parameter copy and Configure refuse it) and blocks Mini-Master's own 01-11 write; X = 0 ends it."""
+    rec = _recorder(app, monkeypatch)
+    app.settings["nodes"] = "6-7"
+    _connect(app)
+    app.access_level = 3
+    win, m7 = app.minimaster, app.controller.motors[7]
+    drive7 = _drive_of(app, 7)
+    assert app.motor.node == 6
+    drive7.ram[(9, 1)] = 1  # X0 = FWD
+    win.send_frame("607#2B14300001000000")
+    _until(app, lambda: drive7.od[(0x3014, 0)] == 1 and app.control_holder(m7))
+    assert app.control_holder(m7) == "Mini-Master" and app.refuse_while_controlled("Configure", m7)
+    asked = len(rec.asked)
+    win.send_frame("607#2B3D300B05000000")  # RAM 01-11 = 5 on the running node
+    assert "模式" in rec.errors.pop() and len(rec.asked) == asked and drive7.ram[(1, 11)] == 6
+    monkeypatch.setattr(app, "control_holder", lambda m=None: "")  # the job checks again at the send
+    win.send_frame("607#2B3D300B05000000")
+    _until(app, lambda: rec.errors)
+    assert "模式" in rec.errors.pop() and drive7.ram[(1, 11)] == 6
+    monkeypatch.undo()
+    rec = _recorder(app, monkeypatch)
+    win.send_frame("607#2B14300000000000")  # X = 0: the run ends
+    _until(app, lambda: drive7.od[(0x3014, 0)] == 0 and not win.held)
+    assert not app.control_holder(m7)
+
+
+def test_minimaster_refused_write_leaves_no_hold(app, monkeypatch):
+    """A 6060h the SDK refuses (01-11 is not CiA 402) holds nothing: the Net IO window's run on the node and the
+    liveness check are not waived for it."""
+    rec = _recorder(app, monkeypatch)
+    _connect(app)
+    app.access_level = 3
+    win = app.minimaster
+    win.send_frame("606#2F60600001000000")  # 6060h = 1 while RAM 01-11 = 6
+    _until(app, lambda: rec.errors)
+    assert not win.held and not app._controlled()
 
 
 def test_minimaster_ends_a_segmented_upload_it_started(app):

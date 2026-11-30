@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from tkinter import messagebox, ttk
-from typing import Any
+from typing import Any, Literal
 
 from dexmart import Controller, __version__
 from dexmart.models import get_model
@@ -2024,11 +2024,15 @@ class App(tk.Tk):
     def info(self, title: str, text: str, parent=None) -> None:
         self._box(messagebox.showinfo, title, text, parent)
 
-    def ask(self, title: str, text: str, parent=None, icon: str = "question") -> bool:
+    def ask(
+        self, title: str, text: str, parent=None, icon: Literal["question", "warning"] = "question"
+    ) -> bool:
         """Yes/no; while MIT streams no box opens and the answer is no."""
         if self.mit_active():
             self.note(f"{title}：{T('MIT 控制執行中，請先停止。')}", theme.DANGER)
             return False
+        if parent is None:
+            return messagebox.askyesno(title, text, icon=icon)
         return messagebox.askyesno(title, text, icon=icon, parent=parent)
 
     def open_cia402(self):

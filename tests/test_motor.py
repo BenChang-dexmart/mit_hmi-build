@@ -1825,7 +1825,7 @@ def test_a_net_io_stop_the_drive_aborted_does_not_block_writes(rig, monkeypatch)
 def test_clear_net_io_writes_x_0_under_normal_logic(rig):
     controller, motor, drive = rig
     motor.write_net_io(0b1, confirm=True)
-    assert motor._net_io_written
+    assert motor.net_io_on
     with pytest.raises(SafetyError, match="confirm"):
         motor.clear_net_io()
     motor.clear_net_io(confirm=True)
@@ -1838,7 +1838,7 @@ def test_clear_net_io_is_refused_under_inverted_logic_and_x_is_kept(rig):
     drive.ram[(9, 16)] = 1
     with pytest.raises(SafetyError, match="09-16"):
         motor.clear_net_io(confirm=True)
-    assert drive.od[(0x3014, 0)] == 1 and motor._net_io_written
+    assert drive.od[(0x3014, 0)] == 1 and motor.net_io_on
 
 
 def test_clear_net_io_checks_confirm_before_any_frame(rig):

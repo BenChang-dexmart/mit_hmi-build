@@ -552,6 +552,37 @@ def test_enable_zeroes_an_old_target_and_set_mode_refuses_while_operating(cia):
         c.set_mode(cia402.PROFILE_TORQUE, confirm=True)
 
 
+def test_set_mode_refuses_until_disable_voltage_is_acknowledged(cia):
+    controller, motor, drive, c = cia
+    c.set_mode(cia402.PROFILE_VELOCITY, confirm=True)
+    c.enable_operation(confirm=True)
+    c.disable_operation()
+    assert c.state() == "switched_on"
+    with pytest.raises(SafetyError, match="disable_voltage"):
+        c.set_mode(cia402.PROFILE_POSITION, confirm=True)
+    assert c.read_object(0x6060) == cia402.PROFILE_VELOCITY
+    c.disable_voltage()
+    c.set_mode(cia402.PROFILE_POSITION, confirm=True)
+    assert c.read_object(0x6060) == cia402.PROFILE_POSITION
+
+
+@pytest.mark.parametrize("mode", sorted(cia402.TORQUE_MODES))
+def test_enable_operation_without_allow_torque_leaves_a_torque_mode_drive_as_it_was(cia, mode):
+    controller, motor, drive, c = cia
+    c.set_mode(mode, confirm=True)
+    words = list(drive.controlwords)
+    with pytest.raises(SafetyError, match="allow_torque"):
+        c.enable_operation(confirm=True, allow_torque=False)
+    assert drive.controlwords == words and not c.enabled and c.state() == "switch_on_disabled"
+
+
+def test_enable_operation_without_allow_torque_enables_a_position_mode(cia):
+    controller, motor, drive, c = cia
+    c.set_mode(cia402.PROFILE_POSITION, confirm=True)
+    c.enable_operation(confirm=True, allow_torque=False)
+    assert c.state() == "operation_enabled"
+
+
 def test_stop_down_in_a_lower_state_still_stops_a_racing_enable(cia):
     controller, motor, drive, c = cia
     c.set_mode(cia402.PROFILE_VELOCITY, confirm=True)

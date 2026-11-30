@@ -22,6 +22,7 @@ PROFILE_POSITION, PROFILE_VELOCITY, PROFILE_TORQUE, HOMING, CSP, CSV, CST = 1, 3
 # Ks = 300 and 1000 made the velocity loop oscillate at +/-600 per mille of current with no torque asked.
 BASIC_JOINT = -1
 BASIC_JOINT_GAINS = ("07-21", "07-22")  # Kp, Ks: enable_operation() refuses unless both read 0
+TORQUE_MODES = frozenset({BASIC_JOINT, PROFILE_TORQUE, CST})
 CSP_STEP_S = 0.01  # set_position: one step of the velocity cap per 10 ms at most
 MODES = {
     -1: "basic joint control",
@@ -359,13 +360,21 @@ class Cia402:
             self._stop_word(QUICK_STOP)
 
     def enable_operation(
-        self, *, confirm: bool = False, timeout: float = 1.0, allow_gains: bool = False
+        self,
+        *,
+        confirm: bool = False,
+        timeout: float = 1.0,
+        allow_gains: bool = False,
+        allow_torque: bool = True,
     ) -> None:
         """Walk shutdown -> switch on -> enable operation, checking the statusword after each step.
-        allow_gains: Basic Joint Control with Kp or Ks set (bench measurements only)."""
+        allow_gains: Basic Joint Control with Kp or Ks set (bench measurements only). allow_torque=False:
+        refused in a torque mode (6061h in TORQUE_MODES), for callers that run no torque or speed guard."""
         if not confirm:
             raise SafetyError("enable_operation energizes the motor: pass confirm=True")
         self._require_prepared()
+        if not allow_torque and self.mode_display() in TORQUE_MODES:
+            raise SafetyError("enable_operation in a torque mode needs allow_torque=True and a torque guard")
         # Before any controlword: a refusal leaves the drive as it was. 6060h too, in case 6061h lags it.
         if not allow_gains and BASIC_JOINT in (self.read_object(0x6060), self.mode_display()):
             self._require_no_gains()
@@ -437,6 +446,10 @@ class Cia402:
         self._require_prepared()
         if self.state() == "operation_enabled":
             raise SafetyError("set_mode while operation is enabled: disable operation first")
+        if self.enabled:
+            raise SafetyError(
+                "set_mode while enabled (no acknowledged disable voltage): call disable_voltage()"
+            )
         self._write(0x6060, 0, mode, f"modes of operation = {mode}")
 
     def mode_display(self) -> int:

@@ -879,6 +879,11 @@ class Motor:
                     if self._net_io_stops == stops:
                         self._net_io_written = False
 
+    @property
+    def net_io_on(self) -> bool:
+        """X may be on: a write_net_io() set the mark and no acknowledged X = 0 cleared it; the stops send X = 0."""
+        return self._net_io_written
+
     def clear_net_io(self, *, confirm: bool = False) -> None:
         """X = 0 as the Net IO stop, under the write gates. Refused where X = 0 might not switch every input off
         (net_io_stop_refusal): write_net_io(0) itself sends it there and keeps the mark."""

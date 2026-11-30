@@ -41,6 +41,13 @@ LITE = {
 STOPS = frozenset({"ISTOP", "FREE", "SVOFF", "BRAKE"})
 MOTION = frozenset({"SVON", "JG", "IMR", "CS", "CMR", "CMA", "NET_IO", "SO"})
 
+
+def starts_motion(name: str) -> bool:
+    """The command may set the drive running: MOTION, and ALM_RST (whether the drive resumes after it is
+    UNKNOWN). Such a command sets motion_sent and is gated like motion."""
+    return name in MOTION or name == "ALM_RST"
+
+
 MULTI_DRIVE_MAPPING = PdoMapping((MapEntry(0x3051, 1, 8), MapEntry(0x3051, 2, 16), MapEntry(0x3051, 3, 16)))
 LITE_MAPPING = PdoMapping((MapEntry(0x305B, 1, 8), MapEntry(0x305B, 2, 16)))
 DUTY_MODE = 1  # 01-11 = 1 (Duty, §16): Lite JG DATA is PWM duty in 0.1 % (§15.2)
@@ -150,7 +157,7 @@ class MultiDrive:
         values = self._values(name, echo, data1, data2)
         with self._motor._op_lock:  # an SDK 01-11 write or configure() cannot slip in before the send
             n = self._require_prepared()
-            motion = name in MOTION or name == "ALM_RST"  # whether the drive resumes after ALM-RST is UNKNOWN
+            motion = starts_motion(name)
             if motion and self._stops != stops:
                 raise SafetyError(f"a stop was sent while {name} waited to be sent: it was not sent")
             if motion:

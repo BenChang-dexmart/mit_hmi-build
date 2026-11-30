@@ -6492,7 +6492,6 @@ def _net_io_writes(monkeypatch, m) -> list[int]:
 
 
 def test_net_io_all_off_refuses_a_send_queued_before_it(multi, monkeypatch):
-    """送出訊號 waits behind a slow job, then 全部取消: X = 1 must never reach the drive ahead of the 0."""
     _quiet(monkeypatch, multi)
     page, drive = _net_io(multi, {(9, 1): 1}, x=0)  # X0 = FWD
     written = _net_io_writes(monkeypatch, page.motor)
@@ -6507,7 +6506,6 @@ def test_net_io_all_off_refuses_a_send_queued_before_it(multi, monkeypatch):
 
 
 def test_emergency_stop_unticks_x_of_a_send_it_cancelled(multi, monkeypatch):
-    """A send dropped by Esc never reached the drive: X0 must not stay ticked for the next 送出訊號."""
     _quiet(monkeypatch, multi)
     page, drive = _net_io(multi, {(9, 1): 1, (9, 4): 8}, x=0)  # X0 = FWD, X3 = ALM-RST
     written = _net_io_writes(monkeypatch, page.motor)
@@ -6527,7 +6525,6 @@ def test_emergency_stop_unticks_x_of_a_send_it_cancelled(multi, monkeypatch):
 
 
 def test_emergency_stop_unticks_x_at_once_after_a_send_landed(multi, monkeypatch):
-    """The re-read after the stops comes later: until then a second 送出訊號 must not resend FWD."""
     _quiet(monkeypatch, multi)
     page, drive = _net_io(multi, {(9, 1): 1, (9, 4): 8}, x=0)
     page.x_vars[0].set(True)

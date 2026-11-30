@@ -3738,7 +3738,7 @@ class NetIoPage(ToolPage):
         self.motion_bits: set[int] = set()
         self._drive_x = 0
         self._sending = 0  # sends queued or on the wire: what X will be is not known until they end
-        self._off_gen = 0  # raised by 全部取消: a send queued before it must not switch inputs on
+        self._all_off_gen = 0
         self._read_node = None
         self._snapshot = None  # (09-01..15, 09-16) as read; a send re-reads them and aborts on any change
         self._blocked = ""  # why sending is refused for the axis that was read
@@ -3873,7 +3873,7 @@ class NetIoPage(ToolPage):
     def _send(self, m, x: int):
         """Write X only if 09-01..16 still match what the window shows (no stale labels). X = 0 (全部取消) is
         the stop of this window: the emergency stop neither drops it from the queue nor refuses it."""
-        snapshot, gen, off = self._snapshot, self.app.stop_gen, self._off_gen
+        snapshot, gen, off = self._snapshot, self.app.stop_gen, self._all_off_gen
 
         def send():
             if _net_io_params(m) != snapshot:  # also for 0: under inverted 09-16 logic 0 switches inputs on
@@ -3885,7 +3885,7 @@ class NetIoPage(ToolPage):
                 )
             if x and self.app.stop_gen != gen:  # an e-stop landed while this job waited: never switch on
                 raise SafetyError(T("已按緊急停止，Node {n} 的 Net IO 沒有送出。", n=m.node))
-            if x and self._off_gen != off:
+            if x and self._all_off_gen != off:
                 raise SafetyError(T("已按全部取消，Node {n} 的 Net IO 沒有送出。", n=m.node))
             log.info("net io write", node=m.node, x=f"{x:04X}h")
             m.write_net_io(x, confirm=True)
@@ -3911,13 +3911,11 @@ class NetIoPage(ToolPage):
             return
         if not self.app.confirm(T("寫入 Net IO X"), T("Node {n}：全部取消（全部關閉）？", n=m.node)):
             return
-        self._off_gen += 1
+        self._all_off_gen += 1
         self.clear_ticks()
         self._send(m, 0)
 
     def clear_ticks(self):
-        """Every stop that sets X = 0 (全部取消, emergency stop) unticks X at once: a send still queued, or the
-        re-read still to come, must not leave a tick that the next 送出訊號 would switch on again."""
         for var in self.x_vars:
             var.set(False)
         self._mark()

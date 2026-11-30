@@ -148,6 +148,76 @@ def test_net_io_bitmask_is_sent_as_its_signed_word(md_rig):
         m.net_io(0x10000, confirm=True)
 
 
+def _md_net_io_frames(drive, lite):
+    key = (0x305B, 1) if lite else (0x3051, 1)
+    return [v for _, v in drive.rpdo_log if v.get(key) == 0x14]
+
+
+def _sdo_x_writes(controller, since=0):
+    return [
+        int.from_bytes(f.data[4:6], "little")
+        for f in controller.transport.sent[since:]
+        if f.can_id == 0x606 and f.data[0] >> 5 == 1 and f.data[1:3] == (0x3014).to_bytes(2, "little")
+    ]
+
+
+@pytest.mark.parametrize("lite", [False, True])
+def test_a_multidrive_net_io_waiting_for_a_stop_whose_x_0_got_no_reply_is_refused(md_rig, monkeypatch, lite):
+    import threading
+    import time
+
+    from dexmart.errors import SdoTimeoutError
+
+    controller, motor, drive = md_rig
+    m = motor.multidrive_lite() if lite else motor.multidrive()
+    m.prepare()
+    motor.write_net_io(1, confirm=True)
+    in_stop = threading.Event()
+
+    def lost(index, sub, value):
+        in_stop.set()
+        time.sleep(0.3)
+        raise SdoTimeoutError("no reply")
+
+    monkeypatch.setattr(motor._sdo, "write_u16", lost)
+    stopper = threading.Thread(target=lambda: controller.run_stops([motor]))
+    stopper.start()
+    in_stop.wait(2.0)
+    errors: list = []
+
+    def sender():
+        try:
+            m.net_io(1, confirm=True)
+        except SafetyError as exc:
+            errors.append(exc)
+
+    thread = threading.Thread(target=sender)
+    thread.start()
+    stopper.join(5)
+    thread.join(5)
+    assert errors and "result unknown" in str(errors[0]) and _md_net_io_frames(drive, lite) == []
+
+
+@pytest.mark.parametrize("lite", [False, True])
+def test_the_stops_clear_x_a_multidrive_net_io_switched_on(md_rig, lite):
+    controller, motor, drive = md_rig
+    m = motor.multidrive_lite() if lite else motor.multidrive()
+    m.prepare()
+    m.net_io(1, confirm=True)
+    sent = len(controller.transport.sent)
+    assert controller.run_stops([motor]) == {} and _sdo_x_writes(controller, sent) == [0]
+
+
+def test_a_multidrive_net_io_after_its_stop_began_is_not_sent(md_rig):
+    controller, motor, drive = md_rig
+    m = motor.multidrive()
+    m.prepare()
+    with pytest.raises(SafetyError, match="stopped"):
+        m.net_io(1, confirm=True, stop=lambda: True)
+    assert _md_net_io_frames(drive, False) == []
+    assert controller.run_stops([motor]) == {} and _sdo_x_writes(controller) == []
+
+
 def test_motion_refused_when_the_rpdo_mapping_changed_after_prepare(md_rig):
     controller, motor, drive = md_rig
     m = motor.multidrive()

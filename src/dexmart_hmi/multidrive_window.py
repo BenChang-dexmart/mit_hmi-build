@@ -142,7 +142,7 @@ class SendFailed(Exception):
     """A row the SDK refused or could not send (the rows before it went out)."""
 
 
-def send_row(obj, row: Row) -> None:
+def send_row(obj, row: Row, stop=None) -> None:
     """One command through the SDK object (prepared by the caller). Motion is already confirmed by the operator."""
     echo = {} if obj.lite else {"echo": row.echo}
     if row.name in STOP_CALLS:
@@ -156,7 +156,7 @@ def send_row(obj, row: Row) -> None:
     elif row.name == "JG":
         obj.jog(row.data2, confirm=True, **echo)
     elif row.name == "NET_IO":
-        obj.net_io(row.data2 & 0xFFFF, confirm=True, **echo)
+        obj.net_io(row.data2 & 0xFFFF, confirm=True, stop=stop, **echo)
     else:
         getattr(obj, POSITION[row.name])(position_value(row), confirm=True, **echo)
 
@@ -431,7 +431,7 @@ class MultiDrivePage(ttk.Frame):
                 try:
                     if r.motion and r.node in self._other_driven():  # checked again on the worker queue
                         raise SafetyError(self._other_text(r.node))
-                    send_row(obj, r)
+                    send_row(obj, r, stopped)
                     if r.motion:
                         self.driven.add(r.node)
                 except Exception as exc:  # refused or failed: report what went out, send nothing after it

@@ -236,12 +236,12 @@ class MultiDrive:
             raise SafetyError(f"jog {rpm} exceeds 100.0 % duty (0.1 % units, §15.2)")
         self._send("JG", 0, rpm, echo=echo)
 
-    def net_io(self, bits: int, *, confirm: bool = False, echo: bool = True) -> None:
+    def net_io(self, bits: int, *, confirm: bool = False, echo: bool = True, stop=None) -> None:
         self._need(confirm, "NET-IO")
         if isinstance(bits, bool) or not isinstance(bits, int) or not 0 <= bits <= 0xFFFF:
             raise ConfigError(f"net io bits {bits!r} do not fit 16 bits")
-        with self._motor._op_lock:  # the level rule and the send under one lock, as Motor.write_net_io
-            self._motor._require_net_io(bits)
+        m = self._motor
+        with m._op_lock, m._net_io_x(bits, stop):
             self._send("NET_IO", 0, bits - 0x10000 if bits & 0x8000 else bits, echo=echo)  # DATA2 is signed16
 
     def _position(self, name: str, value: int, confirm: bool, echo: bool) -> None:

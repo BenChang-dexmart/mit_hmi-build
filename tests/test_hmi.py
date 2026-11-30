@@ -4306,6 +4306,29 @@ def test_multidrive_lite_window_offers_only_lite_commands_and_istop_all(app, mon
     assert "Node 6  ISTOP" in page.sent.get("1.0", "end")
 
 
+def test_multidrive_net_io_row_is_not_sent_once_a_stop_began_at_its_net_io_check(app, monkeypatch):
+    _quiet(monkeypatch, app)
+    _connect(app)
+    drive = _drive(app)
+    drive.ram[(1, 11)] = 2
+    app.controller.nmt_start(6, confirm=True)
+    motor = app.motor
+    real = motor._require_net_io
+
+    def stop_lands(x):
+        app.stop_gen += 1
+        return real(x)
+
+    monkeypatch.setattr(motor, "_require_net_io", stop_lands)
+    page = app.md_window.page
+    page.rows[0]["cmd"].set(dict(page.commands)["NET_IO"])
+    page.rows[0]["d2"].set("1")
+    page.send_commands()
+    _until(app, lambda: not page._busy)
+    assert [v for _n, v in drive.rpdo_log if v.get((0x3051, 1)) == 0x14] == []
+    assert not motor._net_io_written
+
+
 def test_minimaster_parses_cansend_and_sends_only_safe_frames(app):
     from dexmart.frame import Frame
     from dexmart_hmi.minimaster import candump_line, parse_cansend, plan
@@ -4514,8 +4537,8 @@ def _md_two_axes(multi, monkeypatch):
     gate = threading.Event()  # after node 6's command is out, the send blocks until the test lets it go
     real = multidrive_window.send_row
 
-    def send_then_wait(obj, row):
-        real(obj, row)
+    def send_then_wait(obj, row, stop=None):
+        real(obj, row, stop)
         if row.node == 6:
             gate.wait(5)
 
@@ -4720,8 +4743,8 @@ def test_multidrive_close_while_a_command_is_going_out_leaves_nothing_driven(mul
     inside, go = threading.Event(), threading.Event()
     real = multidrive_window.send_row
 
-    def slow(obj, row):
-        real(obj, row)
+    def slow(obj, row, stop=None):
+        real(obj, row, stop)
         inside.set()
         go.wait(5)  # the window closes between the frame and the bookkeeping
 

@@ -7,6 +7,7 @@ set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 win_src=$1 lin_src=$2
 ver=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' src/dexmart/__init__.py)
+( cd packaging/third-party-sources && sha256sum --quiet -c SHA256SUMS.txt )
 
 rm -rf app
 mkdir -p app/eds
@@ -18,7 +19,6 @@ cp src/dexmart/data/eds/*.eds app/eds/
 cp scripts/99-dexmart-gsusb-can.rules scripts/install-linux.sh packaging/README.txt docs/manual/DexmartHMI-Manual.pdf app/
 cp packaging/LICENSE-customer.txt app/LICENSE  # customers get the customer terms; the repo LICENSE covers the source
 cp packaging/THIRD-PARTY-NOTICES.txt app/
-( cd packaging/third-party-sources && sha256sum --quiet -c SHA256SUMS.txt )
 cp -r packaging/third-party-sources app/
 sed -i "s/@VERSION@/$ver/g" app/README.txt
 ( cd app && sha256sum DexmartHMI-* $(find driverlist -type f | sort) eds/* 99-dexmart-*.rules $(find third-party-sources -type f | sort) > SHA256SUMS.txt && cat SHA256SUMS.txt )

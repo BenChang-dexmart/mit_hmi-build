@@ -78,10 +78,12 @@ def test_the_release_folder_carries_the_sources_with_their_hashes(tmp_path):
     assert "third-party-sources/" in (app / "README.txt").read_text(encoding="utf-8")
 
 
-def test_a_changed_archive_stops_the_release_folder(tmp_path):
+def test_a_changed_archive_stops_before_the_old_release_folder_is_touched(tmp_path):
     tree = _assemble_tree(tmp_path)
+    (tree / "app").mkdir()
+    (tree / "app" / "SHA256SUMS.txt").write_text("previous build\n", encoding="utf-8")
     archive = tree / "packaging/third-party-sources" / LGPL_ARCHIVES["libusb"].format(_pins()["libusb"])
     archive.write_bytes(archive.read_bytes() + b"\0")
     result = _assemble(tmp_path, tree)
     assert result.returncode != 0
-    assert not (tree / "app" / "SHA256SUMS.txt").exists()
+    assert (tree / "app" / "SHA256SUMS.txt").read_text(encoding="utf-8") == "previous build\n"

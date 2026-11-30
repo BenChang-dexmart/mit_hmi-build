@@ -221,6 +221,119 @@ def test_an_enable_operation_controlword_goes_out_once_the_targets_are_cleared(o
     assert drive.controlwords == [0x0F]
 
 
+def _enable_by_od(motor, drive, mode: int) -> None:
+    drive.ram[(1, 11)] = 5
+    drive.od[(0x6060, 0)] = drive.od[(0x6061, 0)] = mode
+    for word in (0x06, 0x07, 0x0F):
+        motor.write_object(_entry(0x6040), word, confirm=True)
+    assert motor.cia402().state() == "operation_enabled"
+
+
+def _written(controller, start: int, index: int) -> list[int]:
+    return [
+        int.from_bytes(d, "little", signed=True) for i, _, d in _downloads(controller, start) if i == index
+    ]
+
+
+def test_modes_of_operation_is_refused_while_operation_is_enabled_as_on_the_cia402_page(od):
+    controller, motor, drive = od
+    _enable_by_od(motor, drive, 1)  # PP
+    start = len(controller.transport.sent)
+    with pytest.raises(SafetyError, match="operation is enabled"):
+        motor.write_object(_entry(0x6060), 3, confirm=True)
+    assert _written(controller, start, 0x6060) == []
+    motor.write_object(_entry(0x6040), 0x07, confirm=True)  # disable operation
+    motor.write_object(_entry(0x6060), 3, confirm=True)
+    assert _written(controller, start, 0x6060) == [3]
+
+
+@pytest.mark.parametrize("mode", [3, 9, 0xFF])  # PV, CSV, Basic Joint
+def test_a_target_velocity_is_held_to_the_cia402_page_cap(od, mode):
+    controller, motor, drive = od
+    drive.od[(0x6060, 0)] = drive.od[(0x6061, 0)] = mode
+    start = len(controller.transport.sent)
+    with pytest.raises(SafetyError, match="set_velocity_limit"):
+        motor.write_object(_entry(0x60FF), 100, confirm=True)
+    motor.write_object(_entry(0x60FF), 0, confirm=True)  # 0 needs no cap: the enable check asks for it
+    motor.cia402().set_velocity_limit(1000)
+    with pytest.raises(SafetyError, match="exceeds the limit 1000"):
+        motor.write_object(_entry(0x60FF), -1001, confirm=True)
+    motor.write_object(_entry(0x60FF), -1000, confirm=True)
+    assert _written(controller, start, 0x60FF) == [0, -1000]
+
+
+@pytest.mark.parametrize("mode", [4, 10])  # PT, CST
+def test_a_target_torque_is_held_to_the_cia402_page_cap(od, mode):
+    controller, motor, drive = od
+    drive.od[(0x6060, 0)] = drive.od[(0x6061, 0)] = mode
+    limit = motor.cia402().torque_limit()
+    assert limit is not None
+    start = len(controller.transport.sent)
+    with pytest.raises(SafetyError, match=f"cap {limit}"):
+        motor.write_object(_entry(0x6071), limit + 1, confirm=True)
+    motor.write_object(_entry(0x6071), -limit, confirm=True)
+    assert _written(controller, start, 0x6071) == [-limit]
+
+
+def test_a_target_torque_without_a_known_cap_is_refused_unless_0(od):
+    controller, motor, drive = od
+    drive.od[(0x6060, 0)] = drive.od[(0x6061, 0)] = 0xFF  # Basic Joint: the test model has no rated torque
+    assert motor.cia402().torque_limit(-1) is None
+    start = len(controller.transport.sent)
+    with pytest.raises(SafetyError, match="no torque cap"):
+        motor.write_object(_entry(0x6071), 1, confirm=True)
+    motor.write_object(_entry(0x6071), 0, confirm=True)
+    assert _written(controller, start, 0x6071) == [0]
+
+
+def test_a_csp_target_is_held_to_the_cia402_page_step_and_moves_the_page_reference(od):
+    controller, motor, drive = od
+    drive.ram[(1, 11)] = 5
+    cia = motor.cia402()
+    cia.prepare()
+    cia.set_velocity_limit(1000)
+    cia.set_mode(8, confirm=True)
+    cia.enable_operation(confirm=True)
+    last = cia.csp_target
+    assert last is not None
+    time.sleep(0.02)  # the step is capped at 10 ms of the velocity cap: 10 inc
+    start = len(controller.transport.sent)
+    with pytest.raises(SafetyError, match="more than 10 inc"):
+        motor.write_object(_entry(0x607A), last + 11, confirm=True)
+    motor.write_object(_entry(0x607A), last + 10, confirm=True)
+    assert _written(controller, start, 0x607A) == [last + 10] and cia.csp_target == last + 10
+
+
+def test_a_csp_target_while_operation_is_disabled_is_not_a_step(od):
+    controller, motor, drive = od
+    drive.od[(0x6060, 0)] = drive.od[(0x6061, 0)] = 8
+    motor.write_object(_entry(0x607A), 5000, confirm=True)  # enabling asks for 607Ah = 6064h anyway
+    assert drive.od[(0x607A, 0)] == 5000
+
+
+def test_a_profile_position_set_point_needs_the_profile_velocity_within_the_page_cap(od):
+    controller, motor, drive = od
+    _enable_by_od(motor, drive, 1)  # PP
+    drive.od[(0x6081, 0)] = 2000
+    with pytest.raises(SafetyError, match="set_velocity_limit"):
+        motor.write_object(_entry(0x6040), 0x1F, confirm=True)
+    motor.cia402().set_velocity_limit(1000)
+    with pytest.raises(SafetyError, match="6081h:00h = 2000 exceeds"):
+        motor.write_object(_entry(0x6040), 0x1F, confirm=True)
+    drive.od[(0x6081, 0)] = 1000
+    motor.write_object(_entry(0x6040), 0x1F, confirm=True)
+    assert drive.controlwords[-1] == 0x1F
+
+
+def test_homing_is_started_only_from_the_cia402_page(od):
+    """Its timeout and travel guard watches only runs the window started."""
+    controller, motor, drive = od
+    _enable_by_od(motor, drive, 6)
+    with pytest.raises(SafetyError, match="CiA 402 page"):
+        motor.write_object(_entry(0x6040), 0x1F, confirm=True)
+    assert drive.controlwords[-1] == 0x0F
+
+
 @pytest.mark.parametrize("comm", [0x1400, 0x1803])
 @pytest.mark.parametrize("cob_id", [0x207, 0x187, 0x285, 0x57F])
 def test_a_pdo_cob_id_of_another_nodes_pdo_is_refused(od, comm, cob_id):

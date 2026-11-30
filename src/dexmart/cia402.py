@@ -415,13 +415,42 @@ class Cia402:
                 )
 
     def check_object_write(self, index: int, raw: int) -> None:
-        """For a controlword written as a plain object (Motor.write_object, under _op_lock): a word with bits
-        0..3 set can enable operation (0x0F; 0x1F and 0x10F too), so it is refused wherever enable_operation()
-        would first set something: a target of _ZERO_TARGET, 607Ah = 6064h in CSP and Basic Joint, the Basic
-        Joint torque terms and gains. Refused, never changed. 6060h and 6061h both: 6061h may lag 6060h."""
-        if index != 0x6040 or raw & ENABLE_OPERATION != ENABLE_OPERATION:
+        """A CiA 402 command written as a plain object (Motor.write_object, under _op_lock) meets the rules of
+        the page method that writes it: refused, never changed. Unlike those methods, a target of 0 needs no
+        cap (the enable check asks for 0), and no prepare() or mode is required. The mode is 6060h and 6061h
+        both, since 6061h may lag 6060h."""
+        if index == 0x6060:
+            self._require_not_operating()
             return
-        modes = {self.read_object(0x6060), self.mode_display()}
+        if index == 0x6040:
+            if raw & ENABLE_OPERATION == ENABLE_OPERATION:
+                self._check_enable_word(raw)
+            return
+        value = from_raw(raw, index) if index in (0x60FF, 0x6071, 0x607A) else 0
+        if not value:
+            return
+        if index == 0x60FF:
+            self._check_velocity(value)
+        elif index == 0x6071:
+            for mode in self._modes() & {PROFILE_TORQUE, CST, BASIC_JOINT} or {None}:
+                self._check_torque(value, mode)
+        elif CSP in self._modes() and self.state() == "operation_enabled":
+            self._check_csp_step(value)
+
+    def object_written(self, index: int, raw: int) -> None:
+        """After Motor.write_object sent `raw` to `index`: a CSP target is the base of the next step."""
+        if index == 0x607A and self.csp_target is not None:
+            self.csp_target, self._csp_time = from_raw(raw, index), time.monotonic()
+
+    def _modes(self) -> set[int]:
+        return {self.read_object(0x6060), self.mode_display()}
+
+    def _check_enable_word(self, raw: int) -> None:
+        """A word with bits 0..3 set can enable operation (0x0F; 0x1F and 0x10F too), so it is refused wherever
+        enable_operation() would first set something: a target of _ZERO_TARGET, 607Ah = 6064h in CSP and Basic
+        Joint, the Basic Joint torque terms and gains. With bit 4 it also starts a PP move (move_to() checks
+        6081h first) or homing (the HMI's timeout and travel guard watch only the runs its window starts)."""
+        modes = self._modes()
         if BASIC_JOINT in modes:
             self._require_no_gains()
         zero = {_ZERO_TARGET[mode] for mode in modes if mode in _ZERO_TARGET}
@@ -440,6 +469,13 @@ class Cia402:
                     f"607Ah = {target} is not 6064h = {position}: enabling would step there; write 607Ah = "
                     f"{position} first, or enable from the CiA 402 page"
                 )
+        if raw & NEW_SET_POINT:
+            if HOMING in modes:
+                raise SafetyError(
+                    "homing starts from the CiA 402 page: its timeout and travel guard watch only its own runs"
+                )
+            if PROFILE_POSITION in modes:
+                self._check_drive_velocity(0x6081)
 
     def zero_torque(self) -> None:
         """6071h = 0. Not a motion write: it goes out after a stop too (it cannot energize anything), because
@@ -457,9 +493,12 @@ class Cia402:
         if mode not in MODES:
             raise ConfigError(f"mode {mode} not in {sorted(MODES)}")
         self._require_prepared()
-        if self.state() == "operation_enabled":
-            raise SafetyError("set_mode while operation is enabled: disable operation first")
+        self._require_not_operating()
         self._write(0x6060, 0, mode, f"modes of operation = {mode}")
+
+    def _require_not_operating(self) -> None:
+        if self.state() == "operation_enabled":
+            raise SafetyError("a mode change while operation is enabled: disable operation first")
 
     def mode_display(self) -> int:
         return self.read_object(0x6061)
@@ -575,6 +614,10 @@ class Cia402:
         """6071h in PT, CST (per mille of rated current, §17.9) or Basic Joint Control (0.1 % of rated torque,
         §17.12), capped at the model's peak over rated current or torque (torque_limit)."""
         mode = self._require((PROFILE_TORQUE, CST, BASIC_JOINT), confirm)
+        self._check_torque(torque, mode)
+        self._write(0x6071, 0, torque, f"target torque {torque}", motion=True)
+
+    def _check_torque(self, torque: int, mode: int | None) -> None:
         limit = self.torque_limit(mode)
         if limit is None:
             raise SafetyError(
@@ -583,7 +626,6 @@ class Cia402:
         if isinstance(torque, int) and not isinstance(torque, bool) and abs(torque) > limit:
             what = "torque" if mode == BASIC_JOINT else "current"
             raise SafetyError(f"torque {torque} per mille exceeds the peak {what} cap {limit}")
-        self._write(0x6071, 0, torque, f"target torque {torque}", motion=True)
 
     def set_position(self, position: int, *, confirm: bool = False) -> None:
         """CSP 607Ah. The drive has no trajectory in CSP (§17.4.7), so each target may move at most
@@ -591,14 +633,19 @@ class Cia402:
         enable_operation). Callers ramp in steps of about 10 ms."""
         self._check_velocity(0)
         self._require(CSP, confirm)
+        self._check_csp_step(position)
+        self._write(0x607A, 0, position, f"CSP target position {position}", motion=True)
+        self.csp_target, self._csp_time = position, time.monotonic()
+
+    def _check_csp_step(self, position: int) -> None:
+        self._check_velocity(0)
         last = self.csp_target
         if last is None:
             raise SafetyError("no CSP target yet: call enable_operation(confirm=True) in CSP first")
+        assert self.max_velocity is not None  # _check_velocity(0) refused None
         allowed = self.max_velocity * min(time.monotonic() - self._csp_time, CSP_STEP_S)
         if isinstance(position, bool) or not isinstance(position, int) or abs(position - last) > allowed:
             raise SafetyError(f"CSP target {position!r} is more than {allowed:.0f} inc from the last {last}")
-        self._write(0x607A, 0, position, f"CSP target position {position}", motion=True)
-        self.csp_target, self._csp_time = position, time.monotonic()
 
     def start_homing(self, method: int | None = None, *, confirm: bool = False) -> None:
         self._require(HOMING, confirm)

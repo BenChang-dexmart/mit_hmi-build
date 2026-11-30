@@ -543,7 +543,9 @@ class Motor:
         parameter write_raw(), 300Ah its command's method, 3014h write_net_io(), a CiA 402 command marks
         CiA 402 enabled so close() sends disable voltage, a PDO object drops the cached mapping. Refused while
         MIT is on, and while CiA 402, Net IO or a Multi-Drive run is on unless the object is that control's
-        own. Values are not capped: what the drive does with them is the caller's to confirm.
+        own. Values are not capped, except that a CiA 402 command meets the caps of the CiA 402 method that
+        writes it (Cia402.check_object_write): a nonzero 60FFh or CSP step needs set_velocity_limit(), a
+        nonzero 6071h the model's currents or torques. Otherwise what the drive does is the caller's to confirm.
         stop: as in write_raw()."""
         where = f"{entry.index:04X}h:{entry.sub:02X}h"
         if not confirm:
@@ -633,7 +635,8 @@ class Motor:
         on sends disable voltage (the stop Cia402 registered): it refuses the download, or, landing during it,
         is sent again so this write cannot undo it. Unlike send_rpdo(), no prepare() is needed and an earlier
         stop does not refuse it: only a stop since write_object() began. A controlword that enables operation
-        is refused where the CiA 402 page would first clear a target or a gain (Cia402.check_object_write)."""
+        is refused where the CiA 402 page would first clear a target or a gain, and each command meets the
+        rules of the page method that writes it (Cia402.check_object_write)."""
         self._check_writable()
         self._require_control()
         cia.check_object_write(entry.index, raw)
@@ -654,6 +657,7 @@ class Motor:
             raise _Stopped(
                 f"node {self.node}: a stop was sent while {where} went out; the stop was sent again"
             )
+        cia.object_written(entry.index, raw)
 
     def _check_pdo_cob_id(self, entry: OdEntry, raw: int, where: str) -> None:
         """A PDO COB-ID that is another node's pre-defined PDO COB-ID: as an RPDO this drive follows that axis's

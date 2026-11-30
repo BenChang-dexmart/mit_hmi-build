@@ -234,6 +234,46 @@ def test_monitor_section_box_lists_the_file_sections(app):
     assert seen == ["Engineer"]
 
 
+def test_a_monitor_section_the_firmware_lacks_over_can_shows_one_message_row(app):
+    _connect(app)
+    monitor = app.pages["monitor"]
+    _until(app, lambda: not monitor._pending)
+    for sub in range(1, 33):
+        _drive(app).od.pop((0x3049, sub), None)  # OMS2 V0100 aborts 3049h over CAN (bench 2026-10-05)
+    monitor.user_box.set("Engineer")
+    monitor._source_changed()
+    monitor.refresh()
+    _until(app, lambda: not monitor._pending and monitor.tree.exists("not-provided"))
+    assert monitor.tree.get_children() == ("not-provided",)
+    assert "UART" in monitor.tree.set("not-provided", "name")
+    assert monitor._backoff == 5  # polled at the slowest rate while the drive keeps refusing
+    monitor.user_box.set("User")
+    monitor._source_changed()
+    assert monitor._backoff == 0
+    _until(app, lambda: monitor.tree.exists("Data01"), 2.0)  # read now, not after the 8 s backoff tick
+
+
+def test_the_not_provided_row_gives_way_to_question_marks_on_a_link_fault(app, monkeypatch):
+    _connect(app)
+    monitor = app.pages["monitor"]
+    _until(app, lambda: not monitor._pending)
+    monitor.hold.set(True)
+    for sub in range(1, 33):
+        _drive(app).od.pop((0x3049, sub), None)
+    monitor.user_box.set("Engineer")
+    monitor._source_changed()
+    monitor.refresh()
+    _until(app, lambda: not monitor._pending and monitor.tree.exists("not-provided"))
+    monitor._open_chart(None)
+    monitor.tree.selection_set("not-provided")
+    monitor._open_chart(None)
+    assert not monitor.charts
+    _fail_reads(app, monkeypatch, "read_monitor")
+    monitor.refresh()
+    _until(app, lambda: not monitor._pending and not monitor.tree.exists("not-provided"))
+    assert set(_values(monitor, "value").values()) == {"？"}
+
+
 def test_parse_nodes():
     from dexmart_hmi.app import parse_nodes
 
@@ -2234,8 +2274,11 @@ def test_diagnosis_rows_without_a_parameter_explain_why_instead_of_opening_the_k
     from dexmart_hmi.pages import CalcDialog
 
     _connect(app)
-    # the mock drive runs MIT mode (01-11 = 6) and its file (OMS2MD1 V0100) has no table for it: no answer
     diag = _diag_refresh(app, lambda rows: "Diag10" in rows)
+    assert diag.tree.set("Diag10", "source") == "NA" and diag.tree.set("Diag12", "source") == "MIT_Mode"
+    # a setting method past Table03's columns (OMS2MD1 V0100 has 7): the file defines no answer
+    _drive(app).ram[(1, 11)], _drive(app).ram[(1, 12)] = 0, 7
+    diag = _diag_refresh(app, lambda rows: rows["Diag10"].resolved is None)
     assert diag.tree.set("Diag10", "source") == "Table03" and "link" not in diag.tree.item("Diag10", "tags")
     shown = []
     monkeypatch.setattr(pages.messagebox, "showinfo", lambda title, text, **k: shown.append(text))
@@ -2536,25 +2579,8 @@ def test_first_read_failing_after_connect_shows_the_rows_with_question_marks(app
     assert "？" not in _values(diag, "value").values() and list(_values(diag, "value")) == keys
 
 
-def test_warning_history_first_failed_read_shows_w01_to_w32_with_question_marks(app, monkeypatch):
-    _connect(app)
-    monitor = app.pages["monitor"]
-    _until(app, lambda: not monitor._pending)
-    monitor.hold.set(True)
-    real = app.motor.read_warning_history_raw
-    _fail_reads(app, monkeypatch, "read_warning_history_raw")
-    monitor.kind.set("history")
-    monitor.history.set("Warning")
-    monitor._source_changed()
-    monitor.refresh()
-    keys = [f"W{i:02d}" for i in range(1, 33)]
-    _until(app, lambda: not monitor._pending and list(_values(monitor, "value")) == keys)
-    assert set(_values(monitor, "value").values()) == {"？"}
-    monkeypatch.setattr(app.motor, "read_warning_history_raw", real)
-    monitor._backoff = 0
-    monitor.refresh()
-    _until(app, lambda: not monitor._pending and "？" not in _values(monitor, "value").values())
-    assert list(_values(monitor, "value")) == keys
+def test_the_history_list_offers_alarm_and_com_error_only(app):
+    assert tuple(app.pages["monitor"].hist_box.cget("values")) == ("Alarm", "COM_Error")
 
 
 def _block_diagnosis(monkeypatch):
@@ -2639,10 +2665,6 @@ def test_monitor_source_change_while_not_connected_lists_that_sources_rows_with_
     monitor.history.set("Alarm")
     history.invoke()
     assert list(_values(monitor, "value")) == [i.key for i in driver.alarm_history]
-    assert set(_values(monitor, "value").values()) == {"？"}
-    monitor.history.set("Warning")
-    history.invoke()
-    assert list(_values(monitor, "value")) == [f"W{i:02d}" for i in range(1, 33)]
     assert set(_values(monitor, "value").values()) == {"？"}
     assert monitor.page_box.cget("values") == tuple(f"Page{p}" for p in sorted(driver.dynamic) if p <= 3)
     monitor.page.set("Page1")
@@ -3866,7 +3888,8 @@ def test_diagnosis_refusals_while_mit_streams_go_to_the_status_bar(app, monkeypa
     for kind in ("showwarning", "showinfo", "showerror"):
         monkeypatch.setattr(f"tkinter.messagebox.{kind}", lambda *a, kind=kind, **k: boxes.append(kind))
     _connect(app)
-    diag = _diag_refresh(app, lambda rows: "Diag10" in rows)
+    _drive(app).ram[(1, 11)], _drive(app).ram[(1, 12)] = 0, 7
+    diag = _diag_refresh(app, lambda rows: "Diag10" in rows and rows["Diag10"].resolved is None)
     monkeypatch.setattr(app, "mit_active", lambda: True)
     notes = []
     monkeypatch.setattr(app, "note", lambda text, *a: notes.append(text))

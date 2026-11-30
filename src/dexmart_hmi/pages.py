@@ -32,7 +32,7 @@ from dexmart.errors import (
     SdoProtocolError,
     SessionClosedError,
 )
-from dexmart.motor import NODE_ID_PARAM, WARNING_HISTORY_SUBS
+from dexmart.motor import NODE_ID_PARAM
 from dexmart.snapshot import Snapshot, load_pelb, save_pelb
 
 from . import log, theme
@@ -42,7 +42,6 @@ from .worker import JobCancelled, MitStreamer, brief, describe
 
 _PID = re.compile(r"\d\d-\d\d")
 _PID_TOKEN = re.compile(r"(?<![0-9A-Za-z-])\d\d-\d\d(?![0-9A-Za-z-])")
-_WARNING_KEYS = tuple(f"W{sub:02d}" for sub in WARNING_HISTORY_SUBS)
 
 
 def _stripe(tree):
@@ -378,6 +377,7 @@ def pick_model(motor, ident) -> str:
 
 
 _UNKNOWN = "？"
+_OBJECT_MISSING = 0x06020000
 
 
 def _shown_driver(page):
@@ -1163,7 +1163,7 @@ class MonitorPage(Page):
         self.hist_box = ttk.Combobox(
             box,
             textvariable=self.history,
-            values=["Alarm", "COM_Error", "Warning"],
+            values=["Alarm", "COM_Error"],
             state="readonly",
             width=11,
         )
@@ -1259,6 +1259,7 @@ class MonitorPage(Page):
 
     def _source_changed(self):
         self._stop_logger()  # columns would shift
+        self._backoff = 0
         if self.kind.get() == "dynamic" and not self._dynamic_ok and self.motor is not None:
             if self.app.mit_active():
                 self.app.warn("Dynamic", T("MIT 控制執行中，請先停止再切換到 Dynamic。"))
@@ -1270,7 +1271,7 @@ class MonitorPage(Page):
         self._read_gen += 1
         self.tree.delete(*self.tree.get_children())
         driver = _shown_driver(self)
-        items, keys = [], ()
+        items = []
         if driver is not None:
             kind = self.kind.get()
             if kind == "monitor":
@@ -1279,13 +1280,14 @@ class MonitorPage(Page):
                 items = driver.dynamic.get(int(self.page.get()[4:] or 0), [])
             elif self.history.get() == "Alarm":
                 items = driver.alarm_history
-            elif self.history.get() == "COM_Error":
-                items = driver.com_error_history
             else:
-                keys = _WARNING_KEYS
-        self.items = {i.key: i for i in items} | dict.fromkeys(keys)
+                items = driver.com_error_history
+        self.items = {i.key: i for i in items}
         if self.motor is None and driver is not None and not _no_data_file(self.tree, driver, (2,)):
             self.show_unknown()
+        if self.motor is not None and self._job is not None:
+            self.after_cancel(self._job)  # a slow backoff tick would leave the cleared table empty
+            self._tick()
 
     def _reader(self):
         m, kind = self.motor, self.kind.get()
@@ -1298,9 +1300,7 @@ class MonitorPage(Page):
         hist = self.history.get()
         if hist == "Alarm":
             return m.read_alarm_history
-        if hist == "COM_Error":
-            return m.read_com_error_history
-        return lambda: dict(zip(_WARNING_KEYS, m.read_warning_history_raw(), strict=True))
+        return m.read_com_error_history
 
     def refresh(self):
         if self.motor is None or self._pending or _no_data_file(self.tree, self.motor.driver, (2,)):
@@ -1315,6 +1315,10 @@ class MonitorPage(Page):
             self._pending = False
             if self._read_gen != gen:
                 return
+            if isinstance(result, SdoAbortError) and result.code == _OBJECT_MISSING:
+                self._backoff = 5
+                self._show_not_provided()
+                return
             if isinstance(result, BaseException):
                 self._backoff = min(self._backoff + 1, 5)  # keep trying, slower, until the link answers
                 self.show_unknown()
@@ -1325,17 +1329,27 @@ class MonitorPage(Page):
 
         self.app.worker.submit(reader, done, done)
 
+    def _show_not_provided(self):
+        if self.tree.exists("not-provided"):
+            return
+        self.tree.delete(*self.tree.get_children())
+        controller = self.app.controller
+        if controller is not None and controller.can_frames:
+            text = T("此驅動器韌體經 CAN 不提供這組監視（物件不存在）；請改用 UART 連線讀取")
+        else:
+            text = T("此驅動器韌體不提供這組監視（物件不存在）")
+        self.tree.insert("", "end", iid="not-provided", values=("", "", text, "", ""), tags=("section",))
+
     def show_unknown(self):
+        if self.tree.exists("not-provided"):
+            self.tree.delete("not-provided")
         if self.tree.exists("no-ddi2"):
             return
         missing = [(key, i) for key, i in self.items.items() if not self.tree.exists(key)]
         for key, i in missing:
-            values = (
-                (f"{i.modbus:04X}h", key, i.name, _UNKNOWN, i.description)
-                if i is not None
-                else ("", key, "", _UNKNOWN, "")
+            self.tree.insert(
+                "", "end", iid=key, values=(f"{i.modbus:04X}h", key, i.name, _UNKNOWN, i.description)
             )
-            self.tree.insert("", "end", iid=key, values=values)
         if missing:
             _stripe(self.tree)
         for iid in self.tree.get_children():
@@ -1346,9 +1360,7 @@ class MonitorPage(Page):
         for key, r in readings.items():
             item = self.items.get(key)
             addr = f"{item.modbus:04X}h" if item else ""
-            row = (
-                (addr, key, "", r, "") if isinstance(r, int) else (addr, key, r.name, r.value, r.description)
-            )
+            row = (addr, key, r.name, r.value, r.description)
             if self.tree.exists(key):
                 self.tree.item(key, values=row)
             else:
@@ -1361,11 +1373,11 @@ class MonitorPage(Page):
         for key, chart in list(self.charts.items()):
             r = readings.get(key)
             if r is not None:
-                chart.add(r if isinstance(r, int) else r.value)
+                chart.add(r.value)
         if self._log_file is not None:  # A_HMI §4.6: sample time, then Data01..DataN, tab-separated text
             now = datetime.now()
             row = [f"{now:%Y/%m/%d}", f"{now:%H:%M:%S}.{now.microsecond // 1000:03d}"]
-            row += [str(r if isinstance(r, int) else r.value) for r in readings.values()]
+            row += [str(r.value) for r in readings.values()]
             self._log_file.write("\t".join(row) + "\n")
             self._log_rows += 1
             self.log_info.configure(text=T("已紀錄 {n} 筆", n=self._log_rows))
@@ -1408,6 +1420,8 @@ class MonitorPage(Page):
         if not sel or self.motor is None:
             return
         key = sel[0]
+        if key not in self.items:
+            return
         if key in self.charts:
             self.charts[key].lift()
             return

@@ -96,6 +96,8 @@ class OdEntry:
     access: str  # as the file says: ro, rw, rww, wo, const
     default: str = ""  # the file's DefaultValue text, not a drive value
     notes: tuple[str, ...] = ()  # remark lines the file has under the entry ("Reserved", the mapped object)
+    low: str = ""  # the file's LowLimit and HighLimit texts; "" when it gives none
+    high: str = ""
 
     @property
     def readable(self) -> bool:
@@ -114,8 +116,7 @@ class OdEntry:
     def type_name(self) -> str:
         return DATA_TYPES.get(self.data_type, f"0x{self.data_type:04X}")
 
-    def value_range(self) -> tuple[int, int] | None:
-        """(lowest, highest) value of an integer type, None for the others."""
+    def _type_range(self) -> tuple[int, int] | None:
         if self.data_type not in _INTEGERS:
             return None
         if self.data_type == BOOLEAN:
@@ -124,12 +125,32 @@ class OdEntry:
         bits = size * 8
         return (-(1 << bits - 1), (1 << bits - 1) - 1) if signed else (0, (1 << bits) - 1)
 
+    def value_range(self) -> tuple[int, int] | None:
+        """(lowest, highest) value that is written: an integer type's range, narrowed by the file's LowLimit
+        and HighLimit. None for the other types, and when a limit is not a number, lies outside the type or
+        leaves no value (how the file means such a limit is not known, so nothing is written)."""
+        bounds = self._type_range()
+        if bounds is None:
+            return None
+        try:
+            low = int(self.low, 0) if self.low else bounds[0]
+            high = int(self.high, 0) if self.high else bounds[1]
+        except ValueError:
+            return None
+        return (low, high) if bounds[0] <= low <= high <= bounds[1] else None
+
     def encode(self, value: int) -> int:
         """The unsigned word an SDO download of `value` carries, `size` bytes. Raises ConfigError for an
-        entry the file does not call writable, a type that is not an integer, or a value outside the type."""
+        entry the file does not call writable, a type that is not an integer, limits that give no range, or
+        a value outside value_range()."""
         if not self.writable:
             raise ConfigError(f"{self.index:04X}h:{self.sub:02X}h is not writable (access {self.access!r})")
         bounds = self.value_range()
+        if bounds is None and self._type_range() is not None:
+            raise ConfigError(
+                f"{self.index:04X}h:{self.sub:02X}h {self.type_name}: the file's limits {self.low!r}.."
+                f"{self.high!r} give no range of the type; not written"
+            )
         if bounds is None:
             raise ConfigError(
                 f"{self.index:04X}h:{self.sub:02X}h is {self.type_name}: only integer types are written"
@@ -258,6 +279,8 @@ def _entry(index: int, sub: int, fields: dict[str, str], remarks: list[str]) -> 
         fields["accesstype"].lower(),
         fields.get("defaultvalue", ""),
         tuple(remarks),
+        fields.get("lowlimit", ""),
+        fields.get("highlimit", ""),
     )
 
 

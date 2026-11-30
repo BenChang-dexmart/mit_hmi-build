@@ -1021,6 +1021,16 @@ def test_answering_no_writes_nothing_and_a_value_outside_the_type_is_refused(app
     assert [r for r in _sdo(app, start) if r[0] == "down"] == [] and not boxes
 
 
+def test_the_dialog_range_is_the_eds_limits_and_a_value_outside_them_is_refused(app, boxes, monkeypatch):
+    od = _show(app)
+    _connect(app)
+    app.set_access_level(3)
+    start = _settle(app)
+    assert _write_object(app, od, "1600:00", "9", monkeypatch) == []  # UNSIGNED8 with HighLimit 8 in the file
+    assert [b[0] for b in boxes] == ["showerror"] and "0～8" in boxes[0][2]
+    assert [r for r in _sdo(app, start) if r[0] == "down"] == []
+
+
 def test_a_write_only_maintenance_object_sends_its_command_without_a_read(app, boxes, monkeypatch):
     od = _show(app)
     _connect(app)

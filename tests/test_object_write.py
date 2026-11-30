@@ -98,9 +98,63 @@ def test_a_stop_that_lands_during_a_cia402_object_write_is_sent_again(od):
         cia.quick_stop()  # an emergency stop on its own thread, just after the write went out
 
     motor._download = racing
-    with pytest.raises(SafetyError, match="stop was sent again"):
+    with pytest.raises(SafetyError, match="stop was sent after it"):
         motor.write_object(_entry(0x6040), 0x0F, confirm=True)
     assert drive.controlwords == [0x0F, 0x02, 0x02]  # the quick stop, then once more after the write
+
+
+def _flag_a_stop_after_the_download(motor, then=lambda: None) -> list[bool]:
+    """The returned flag turns true just after the next download went out: a stop that runs no stop action and
+    sends no CiA 402 word (MIT Disable moves the HMI's stop count, which the OD tab passes as stop=)."""
+    flagged: list[bool] = []
+    real = motor._download
+
+    def racing(index, sub, value, what, size=2):
+        real(index, sub, value, what, size)
+        then()
+        flagged.append(True)
+
+    motor._download = racing
+    return flagged
+
+
+def test_a_stop_that_sent_no_cia402_word_during_a_cia402_object_write_gets_disable_voltage(od):
+    controller, motor, drive = od
+    drive.ram[(1, 11)] = 5
+    flagged = _flag_a_stop_after_the_download(motor)
+    with pytest.raises(SafetyError, match="stop was sent after it"):
+        motor.write_object(_entry(0x6040), 0x0F, confirm=True, stop=lambda: bool(flagged))
+    assert drive.controlwords == [0x0F, 0x00]
+    assert motor.object_write_refusal(_entry(0x1017)) is None  # acknowledged: CiA 402 is off again
+
+
+def test_a_stop_that_cannot_follow_a_cia402_object_write_is_not_reported_as_sent(od):
+    controller, motor, drive = od
+    drive.ram[(1, 11)] = 5
+    transport = controller.transport
+    flagged = _flag_a_stop_after_the_download(motor, lambda: setattr(transport, "fail_send", True))
+    try:
+        with pytest.raises(SafetyError, match="no CiA 402 stop could be sent"):
+            motor.write_object(_entry(0x6040), 0x0F, confirm=True, stop=lambda: bool(flagged))
+    finally:
+        transport.fail_send = False
+    assert drive.controlwords == [0x0F]
+    assert "CiA 402" in motor.object_write_refusal(_entry(0x1017))  # still on: the next stop tries again
+    assert controller.run_stops([motor]) == {} and drive.controlwords == [0x0F, 0x00]
+
+
+def test_an_x_of_0_that_cannot_follow_a_raced_net_io_write_is_not_reported_as_sent(od):
+    controller, motor, drive = od
+    transport = controller.transport
+    flagged = _flag_a_stop_after_the_download(motor, lambda: setattr(transport, "fail_send", True))
+    try:
+        with pytest.raises(SafetyError, match="X = 0 could not be sent"):
+            motor.write_object(_entry(0x3014), 1, confirm=True, stop=lambda: bool(flagged))
+    finally:
+        transport.fail_send = False
+    assert drive.od[(0x3014, 0)] == 1
+    assert "Net IO" in motor.object_write_refusal(_entry(0x1017))  # still on: the next stop clears X
+    assert controller.run_stops([motor]) == {} and drive.od[(0x3014, 0)] == 0
 
 
 _RACED = {"cia402": (0x6040, 0x0F), "net_io": (0x3014, 1)}
@@ -119,11 +173,14 @@ def _stop_left_the_drive_stopped(controller, motor, drive, route: str, start: in
 
 
 @pytest.mark.parametrize("route", sorted(_RACED))
-@pytest.mark.parametrize("hook", ["_check_writable", "_require_control", "send", "sent"])
+@pytest.mark.parametrize(
+    "hook", ["object_write_refusal", "_check_writable", "_require_control", "send", "sent"]
+)
 @pytest.mark.parametrize("with_callable", [True, False])
 def test_a_stop_at_any_point_of_an_object_write_keeps_the_drive_stopped(od, route, hook, with_callable):
-    """The emergency stop runs on another thread; here it lands at each step between the checks and the frame
-    (the Esc after the last stop check that used to find CiA 402 not yet enabled and send nothing)."""
+    """The emergency stop runs on another thread; here it lands at each step between the call and the frame
+    (the first refusal check, and the Esc after the last stop check that used to find CiA 402 not yet enabled
+    and send nothing)."""
     controller, motor, drive = od
     drive.ram[(1, 11)] = 5
     fired: list[bool] = []
@@ -431,6 +488,57 @@ def test_a_net_io_object_write_of_0_still_makes_the_stop_clear_x(od):
     assert (0x3014, 0, b"\x00\x00") in _downloads(controller, start)
 
 
+@pytest.mark.parametrize("x", [1, 0])
+def test_the_net_io_object_is_refused_while_09_16_inverts_inputs(od, x):
+    """The stop (X = 0) leaves X alone under inverted logic, where 0 switches inputs on: no stop would cover
+    what this write sets, so it meets the stop's own rule."""
+    controller, motor, drive = od
+    drive.ram[(9, 16)] = 0x0001
+    start = len(controller.transport.sent)
+    with pytest.raises(SafetyError, match="09-16"):
+        motor.write_object(_entry(0x3014), x, confirm=True)
+    assert _downloads(controller, start) == []
+    assert controller.run_stops([motor]) == {}  # nothing was set: no stop is left refusing
+    assert motor.object_write_refusal(_entry(0x1017)) is None
+
+
+def test_an_alarm_reset_object_write_waits_for_the_controls_of_this_session_to_stop(od):
+    """300Ah = 0000h may resume a run (UNKNOWN on hardware): none that this session started is on then."""
+    controller, motor, drive = od
+    drive.ram[(1, 11)] = 5
+    motor.write_object(_entry(0x6040), 0x06, confirm=True)
+    with pytest.raises(SafetyError, match="CiA 402"):
+        motor.write_object(_entry(0x300A), 0, confirm=True)
+    motor.cia402().disable_voltage()
+    motor.write_object(_entry(0x3014), 1, confirm=True)
+    with pytest.raises(SafetyError, match="Net IO"):
+        motor.write_object(_entry(0x300A), 0, confirm=True)
+    assert drive.maintenance == []
+    assert controller.run_stops([motor]) == {}
+    motor.write_object(_entry(0x300A), 0, confirm=True)
+    assert drive.maintenance == [0]
+
+
+@pytest.mark.parametrize(
+    "index, sub, value",
+    [(0x1600, 0, 9), (0x1600, 0, 255), (0x1A00, 0, 9), (0x1005, 0, 0), (0x1400, 1, 0), (0x1800, 1, 0)],
+)
+def test_a_value_outside_the_eds_limits_is_refused(od, index, sub, value):
+    """The bundled file gives 1600h:00 HighLimit 8, and 1005h and the PDO COB-IDs LowLimit 1."""
+    controller, motor, _ = od
+    start = len(controller.transport.sent)
+    with pytest.raises(ConfigError, match="outside"):
+        motor.write_object(_entry(index, sub), value, confirm=True)
+    assert len(controller.transport.sent) == start
+
+
+def test_a_value_at_the_eds_limit_is_sent(od):
+    controller, motor, _ = od
+    start = len(controller.transport.sent)
+    motor.write_object(_entry(0x1600), 8, confirm=True)
+    assert (0x1600, 0, b"\x08") in _downloads(controller, start)
+
+
 def test_a_pdo_object_write_drops_the_cached_mapping(od):
     controller, motor, drive = od
     motor.read_pdo("rpdo", 2)
@@ -446,9 +554,10 @@ def test_the_rpdo_a_multidrive_object_sends_its_stops_on_is_not_remapped(od):
     md = motor.multidrive()
     md.prepare()
     start = len(controller.transport.sent)
-    for index, sub in ((0x1600 + md.rpdo - 1, 0), (0x1400 + md.rpdo - 1, 1)):
+    # 0x80000000: this RPDO switched off, a COB-ID inside the file's limits
+    for index, sub, value in ((0x1600 + md.rpdo - 1, 0, 0), (0x1400 + md.rpdo - 1, 1, 0x80000000)):
         with pytest.raises(SafetyError, match="Multi-Drive"):
-            motor.write_object(_entry(index, sub), 0, confirm=True)
+            motor.write_object(_entry(index, sub), value, confirm=True)
     assert _downloads(controller, start) == []
 
 

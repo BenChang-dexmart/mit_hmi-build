@@ -213,18 +213,24 @@ class Cia402:
         """A stop was sent since the last enable_operation(): motion writes are refused until the next one."""
         return self._stopped
 
-    def _resend_last_stop(self, what: str) -> None:
+    def _resend_last_stop(self, what: str, *, since: int | None = None) -> bool:
         """Resend the last stop after a racing `what` (stops do not take _op_lock), so it cannot undo the stop.
-        Never raises: a failure is logged. The state is not read: 6041h may not show that write yet, and
+        since: the _stops count before `what`, from a caller whose stop may have sent no word (another
+        control's stop, a stop flag): disable voltage goes out then. Never raises: a failure is logged.
+        Returns whether a stop word went out. The state is not read: 6041h may not show that write yet, and
         0x10F, 0x06 and 0x07 advance the state machine from a lower state. Shutdown goes out as disable
         voltage (both cut power), halt and disable operation as quick stop; neither ever energizes."""
         word = self._last_stop
+        if since is not None and (word is None or self._stops == since):
+            word = DISABLE_VOLTAGE
         if word is None:
-            return
+            return False
         try:
             self._stop_word(DISABLE_VOLTAGE if word in (DISABLE_VOLTAGE, SHUTDOWN) else QUICK_STOP)
         except Exception as exc:
             log.warning("node %d: stop resend after a racing %s failed: %s", self._motor.node, what, exc)
+            return False
+        return True
 
     def _stop_word(self, word: int) -> None:
         """Ungated controlword write for stops: works when writes are blocked or close() is running.

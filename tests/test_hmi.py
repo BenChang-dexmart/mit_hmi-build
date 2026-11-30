@@ -4892,6 +4892,31 @@ def test_minimaster_refused_write_leaves_no_hold(app, monkeypatch):
     assert not win.held and not app._controlled()
 
 
+def test_minimaster_refused_command_after_an_earlier_run_leaves_no_hold(app, monkeypatch):
+    """The SDK flags stay set after an earlier run (motion_sent is never cleared): a refused JG or a mode
+    change that energizes nothing must not count as a Mini-Master run."""
+    rec = _recorder(app, monkeypatch)
+    _connect(app)
+    app.access_level = 3
+    win, drive, m = app.minimaster, _drive(app), app.motor
+    drive.ram[(1, 11)] = 2
+    app.controller.nmt_start(6, confirm=True)
+    md = m.multidrive()
+    md.prepare()
+    md.set_speed_limit(100)
+    md.svon(confirm=True)
+    md.free()
+    assert md.motion_sent
+    win.send_frame("206#0A00006500")  # JG 101: above the limit
+    _until(app, lambda: rec.errors)
+    assert rec.errors.pop() and not win.held and app.control_holder(m) == ""
+    drive.ram[(1, 11)] = 5
+    win.send_frame("606#2F60600001000000")  # 6060h = 1: sent, nothing energized
+    _until(app, lambda: drive.od[(0x6060, 0)] == 1)
+    _pump(app, 0.2)
+    assert not rec.errors and not win.held
+
+
 def test_minimaster_ends_a_segmented_upload_it_started(app):
     from dexmart_hmi.minimaster import parse_cansend, plan
 

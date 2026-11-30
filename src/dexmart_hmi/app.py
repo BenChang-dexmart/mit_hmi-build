@@ -2097,7 +2097,11 @@ class App(tk.Tk):
         at a time (Session._sdo_lock), so a CiA 402 stop word or the Net IO clear would wait behind that read
         for its timeout (review 2026-11-16: the stops themselves do not use the worker)."""
         motors = self.controller.motors.values()
-        return any(self.control_holder(m) for m in motors) or self.netio.page.motion_on()
+        return (
+            any(self.control_holder(m) for m in motors)
+            or self.netio.page.motion_on()
+            or bool(self.minimaster.in_flight)
+        )
 
     def probe(self, node: int, read=None, then=None) -> bool:
         """Queue one read of a connected node: an SDO timeout marks it offline, an answer from an offline node

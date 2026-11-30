@@ -27,7 +27,7 @@ import collections
 import re
 import time
 import tkinter as tk
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from tkinter import filedialog, messagebox, ttk
 from typing import NamedTuple
 
@@ -502,6 +502,7 @@ class MiniMasterWindow(tk.Toplevel):
         self._script_gen = 0
         # (node, CIA402 | NET_IO | MULTI_DRIVE): runs this window started and did not end (worker adds)
         self.held: set[tuple[int, str]] = set()
+        self.in_flight = 0  # motion jobs submitted and not done (Tk thread)
         self.free_subids: set[int] = set()
         self.lite_free_subids: set[int] = set()
         outer = ttk.Frame(self, padding=12)
@@ -736,6 +737,7 @@ class MiniMasterWindow(tk.Toplevel):
                 if self.holds(controller.motors[n]):
                     raise SafetyError(self._mode_refusal(n))
             log.info("Mini-Master motion", what=send.what, nodes=list(send.nodes))
+            before = {n for n in send.nodes if send.hold and in_force(controller.motors[n], send.hold)}
             sent = False
             try:
                 result = send.call()
@@ -743,19 +745,25 @@ class MiniMasterWindow(tk.Toplevel):
                 return result
             finally:
                 # before the stop check: a stop after it clears `held` itself (on_stop runs after stop_gen += 1)
-                self._record(controller, send, sent)
+                self._record(controller, send, sent, before)
                 if self.app.stop_gen != gen:
                     self._stop_again(controller, send)
 
-        self.app.worker.submit(job, done, done)
+        def finish(result):
+            self.in_flight -= 1
+            done(result)
 
-    def _record(self, controller, send: Send, sent: bool) -> None:
-        """The run send started or ended on its nodes. A start whose result is unknown counts when the SDK has
-        that run on; a refused one does not. No Tk calls: the worker uses it."""
+        self.in_flight += 1  # App._controlled: no dead-node probe queued behind a run about to start
+        self.app.worker.submit(job, finish, finish)
+
+    def _record(self, controller, send: Send, sent: bool, before: Collection[int] = ()) -> None:
+        """The run send started or ended on its nodes: a hold once the SDK has that run on, after a send that
+        went out, or after one whose result is unknown when the run was off before it (before: the nodes
+        where it was already on; those SDK flags outlive earlier runs). No Tk calls: the worker uses it."""
         for n in send.nodes:
             if send.release and sent:
                 self.held.discard((n, send.release))
-            if send.hold and (sent or in_force(controller.motors[n], send.hold)):
+            if send.hold and in_force(controller.motors[n], send.hold) and (sent or n not in before):
                 self.held.add((n, send.hold))
 
     def _stop_again(self, controller, send: Send) -> None:

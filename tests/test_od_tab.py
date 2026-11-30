@@ -1130,8 +1130,6 @@ def _hold_download(motor, monkeypatch, index: int = 0x6040):
 
 
 def _queue_object_write(app, od, iid: str, text: str, monkeypatch) -> threading.Event:
-    """Type `text` in the row's dialog and confirm it; the write waits in the worker queue behind a job that
-    ends when the returned event is set."""
     monkeypatch.setattr("tkinter.messagebox.askyesno", lambda *a, **k: True)
     _double_click(app, od, iid)
     _until(app, lambda: _object_dialogs(app))
@@ -1147,9 +1145,6 @@ def _queue_object_write(app, od, iid: str, text: str, monkeypatch) -> threading.
 def test_mit_disable_is_followed_by_a_stop_only_on_the_axis_it_was_pressed_for(
     multi, boxes, monkeypatch, pressed_for
 ):
-    """A MIT Disable is pressed while 6040h = 0x0F is on its way to node 6. Pressed for node 6 (the MIT
-    window), disable voltage follows the write. Pressed for node 7 (a MIT group of node 7 alone), node 6 gets
-    nothing."""
     app = multi
     od = _show(app)
     app.set_access_level(3)
@@ -1174,8 +1169,6 @@ def test_mit_disable_is_followed_by_a_stop_only_on_the_axis_it_was_pressed_for(
 
 
 def _multidrive_ready(app, node: int = 6, *, moved: bool = False) -> None:
-    """`node` prepared for the Multi-Drive command set with no run on, so 全部 ISTOP reaches it; moved: it ran
-    and was stopped, so closing the Multi-Drive window sends it FREE."""
     app.controller.transport.drives[node].ram[(1, 11)] = 2
     app.controller.nmt_start(node, confirm=True)
     md = app.controller.motors[node].multidrive()
@@ -1197,8 +1190,6 @@ _AXIS_STOPS = {
 def test_a_stop_another_window_sends_the_axis_is_followed_by_the_object_writes_own_stop(
     multi, boxes, monkeypatch, stop, when
 ):
-    """A Multi-Drive ISTOP or FREE, or the MIT group's FD, reaches node 6 while 3014h = 1 is on its way to it.
-    A write still in the queue is refused; one on the wire is followed by X = 0."""
     app = multi
     od = _show(app)
     app.set_access_level(3)
@@ -1207,7 +1198,7 @@ def test_a_stop_another_window_sends_the_axis_is_followed_by_the_object_writes_o
     start = _settle(app)
     in_flight, release = _hold_download(app.motor, monkeypatch, 0x3014)
     gate = _queue_object_write(app, od, "3014", "1", monkeypatch)
-    if stop == "MIT group Disable":  # its Enable waits in the queue behind the write: the group holds node 6
+    if stop == "MIT group Disable":
         group, _asked = _group(app, monkeypatch, nodes=(6,))
         group.enable()
         assert group.holds(app.motor)
@@ -1223,8 +1214,6 @@ def test_a_stop_another_window_sends_the_axis_is_followed_by_the_object_writes_o
 
 
 def test_mit_group_enable_and_the_axis_wait_for_a_cia402_object_write_on_its_way(multi, boxes, monkeypatch):
-    """A CiA 402 object written from the OD tab is a CiA 402 command on its way, as one from the CiA 402
-    window is: it can enable the axis, so the MIT group does not take the axis and the axis is not switched."""
     app = multi
     od = _show(app)
     app.set_access_level(3)

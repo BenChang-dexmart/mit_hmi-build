@@ -246,7 +246,6 @@ def test_a_direct_bump_of_the_stop_count_is_found():
 
 
 def uncounted_stop_senders(source: str) -> list[str]:
-    """Functions that send a frame with send_best_effort and do not call _count_stop."""
     found = []
     for node in ast.walk(ast.parse(source)):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -261,15 +260,11 @@ def uncounted_stop_senders(source: str) -> list[str]:
 
 
 def test_every_stop_frame_the_sdk_sends_counts_for_its_motor():
-    """send_best_effort carries the SDK's stop frames (FD, the Multi-Drive stop commands, an unacknowledged
-    CiA 402 stop word). Each sender moves Motor.stop_count, which Motor.write_object and App.stops_for read: a
-    stop sent without it lets a write that can start the motor pass it unseen, whichever window pressed it."""
     senders = {
         (path.name, function)
         for path in sorted((SRC / "dexmart").glob("*.py"))
         for function in uncounted_stop_senders(path.read_text(encoding="utf-8"))
     }
-    # the two that send no stop: SDO read requests of a scan, and the abort that ends an SDO transfer
     assert senders == {("controller.py", "probe_nodes"), ("session.py", "sdo_send")}
 
 

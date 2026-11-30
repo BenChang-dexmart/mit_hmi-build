@@ -821,8 +821,6 @@ def test_the_level_and_the_stop_are_checked_at_the_download(od, index, sub):
 
 @pytest.mark.parametrize("earlier", ["disable_voltage", "quick_stop"])
 def test_halt_after_an_od_enable_goes_out_whatever_stop_came_before(od, earlier):
-    """A controlword that can enable, written as an object, starts a new stop record as enable_operation()
-    does: the halt after it is a halt word, not held back for the stop before the enable."""
     controller, motor, drive = od
     cia = motor.cia402()
     cia.set_velocity_limit(1000)
@@ -844,7 +842,7 @@ def test_a_halt_during_an_od_enable_after_an_earlier_stop_is_followed_by_a_stop(
     _flag_a_stop_after_the_download(motor, cia.halt)
     with pytest.raises(SafetyError, match="stop was sent after it"):
         motor.write_object(_entry(0x6040), 0x0F, confirm=True)
-    assert drive.controlwords[-3:] == [0x0F, 0x10F, 0x02]  # the halt went out; quick stop follows the write
+    assert drive.controlwords[-3:] == [0x0F, 0x10F, 0x02]
 
 
 def test_an_od_enable_is_the_enable_the_cia402_set_points_wait_for_after_a_stop(od):
@@ -860,8 +858,6 @@ def test_an_od_enable_is_the_enable_the_cia402_set_points_wait_for_after_a_stop(
 
 
 def test_an_od_enable_forgets_the_csp_target_of_an_earlier_enable(od):
-    """607Ah and 6064h moved without this SDK since the CiA 402 page's Enable (a drive reset, an RPDO-mapped
-    607Ah): the next step must not be measured from where that Enable left the target."""
     controller, motor, drive = od
     drive.ram[(1, 11)] = 5
     cia = motor.cia402()
@@ -874,7 +870,7 @@ def test_an_od_enable_forgets_the_csp_target_of_an_earlier_enable(od):
     drive.od[(0x6064, 0)] = drive.od[(0x607A, 0)] = 50000
     for word in (0x06, 0x07, 0x0F):
         motor.write_object(_entry(0x6040), word, confirm=True)
-    time.sleep(0.02)  # a step of 10 inc from the old target of 0 would pass
+    time.sleep(0.02)
     start = len(controller.transport.sent)
     with pytest.raises(SafetyError, match="no CSP target yet"):
         motor.write_object(_entry(0x607A), 5, confirm=True)
@@ -894,9 +890,6 @@ _SDK_STOPS = {
 @pytest.mark.parametrize("stop", sorted(_SDK_STOPS))
 @pytest.mark.parametrize("hook", ["_require_control", "sent"])
 def test_every_stop_frame_for_the_motor_counts_for_an_object_write_it_overlaps(od, route, stop, hook):
-    """No stop= callable: the SDK counts its own stop frames, whoever pressed the button (MIT Disable and the
-    MIT group send FD, the Multi-Drive windows ISTOP and FREE). Before the download the write is refused; after
-    it, the write's own stop follows."""
     controller, motor, drive = od
     drive.ram[(1, 11)] = 2
     controller.nmt_start(6, confirm=True)

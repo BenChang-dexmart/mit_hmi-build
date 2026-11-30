@@ -630,8 +630,9 @@ class ObjectDialog(tk.Toplevel):
             return
         self.destroy()
         seen = self.stops
-        # from the queue on, not only once the SDK marks it: the MIT group and the axis switch wait for it
-        ended = app.cia402.page.od_write() if route is ObjectPath.CIA402 else (lambda _result=None: None)
+        release = (
+            app.cia402.page.hold_for_od_write() if route is ObjectPath.CIA402 else (lambda _result=None: None)
+        )
 
         def write() -> Written | ReadbackDiffers:
             log.info("object write", node=m.node, object=row.label, value=value)
@@ -643,10 +644,10 @@ class ObjectDialog(tk.Toplevel):
                 return ReadbackDiffers(exc)
 
         def written(result: Written | ReadbackDiffers) -> None:
-            ended()
+            release()
             self.on_written(result)
 
-        app.run(write, written, T("寫入 {o}", o=row.label), on_error=ended, writes_params=True)
+        app.run(write, written, T("寫入 {o}", o=row.label), on_error=release, writes_params=True)
 
     def _gone(self) -> bool:
         """The axis changed or a stop for it was pressed since the dialog opened: closed, nothing written."""

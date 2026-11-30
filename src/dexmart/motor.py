@@ -275,8 +275,8 @@ class Motor:
         self._heartbeat: _nmt.Heartbeat | None = None
         self._hb_seq = 0
         self._stop_actions: list = []  # best-effort stops run by Controller.close (Multi-Drive, CiA 402, Net IO)
-        self._stop_gen = 0  # see stop_count
-        self._stop_gen_lock = threading.Lock()  # stops come from several threads: no count may be lost
+        self._stop_gen = 0
+        self._stop_gen_lock = threading.Lock()
         self._net_io_written = False  # write_net_io() was called: the stops clear X (_net_io_off)
         self._net_io_on = False  # the last X this session wrote was not 0, or its result is unknown
         self._multidrive = None
@@ -1517,7 +1517,7 @@ class Motor:
         """Best-effort stops registered by Multi-Drive / CiA 402 objects. Returns the errors, never raises.
         sdo=False runs only the single-frame stops (Multi-Drive FREE), sdo=True only the SDO ones (CiA 402 and
         Net IO X = 0, which can wait for a reply), None all of them."""
-        self._count_stop()  # before any action: an action that finds nothing to stop still counts as a stop
+        self._count_stop()
         errors = []
         for action in list(self._stop_actions):
             owner = getattr(action, "__self__", None)

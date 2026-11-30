@@ -5558,26 +5558,60 @@ def test_after_the_search_for_a_failed_connect_the_dialog_searches_as_usual(app,
     assert shown[0].startswith("沒有通道找到驅動器。") and searched == [["gs_usb"], ["socketcan", "uart"]]
 
 
+def _cancel_the_chooser(monkeypatch, hmi_app):
+    """The operator cancels the chooser. Patched rather than driven: an instant probe ends the search inside
+    ConnectDialog.__init__, before a driver could be attached. Returns the lines it listed."""
+    seen = []
+
+    def cancel(box):
+        seen.extend(box.listbox.get(0, "end"))
+        box.destroy()
+
+    monkeypatch.setattr(hmi_app.FoundChooser, "choose", cancel)
+    return seen
+
+
 def test_a_cancelled_chooser_after_a_failed_connect_does_not_say_nothing_was_found(app, monkeypatch):
     """Every find was a candidate and the operator cancelled the chooser: the connect error comes without the
     line that the search found no drive."""
     import dexmart_hmi.app as hmi_app
     from dexmart_hmi import search
 
-    real, seen = hmi_app.ConnectDialog, []
     _gs_usb_adapters(app, monkeypatch)
-
-    def dialog(master, settings, failed=None):
-        made = real(master, settings, failed)
-        _chooser_driver(made, hmi_app, seen, None)
-        return made
-
-    monkeypatch.setattr(hmi_app, "ConnectDialog", dialog)
+    seen = _cancel_the_chooser(monkeypatch, hmi_app)
     monkeypatch.setattr(hmi_app, "probe_attempt", lambda a, base: search.Found(a, (), 9, candidate=True))
     errors = _failed_search_errors(monkeypatch)
     app.connect()
     _until(app, lambda: errors and not app._connecting, 30)
     assert seen and len(errors) == 1 and "CAN send failed" in errors[0] and "可能選到" not in errors[0]
+
+
+def test_a_cancelled_chooser_with_a_drive_after_a_failed_connect_shows_no_error(app, monkeypatch):
+    """The chooser listed Node 6 on the other channel and the operator cancelled it: no box follows."""
+    import dexmart_hmi.app as hmi_app
+
+    real = hmi_app.ConnectDialog
+    _gs_usb_adapters(app, monkeypatch)
+    seen = _cancel_the_chooser(monkeypatch, hmi_app)
+
+    def close_after_the_chooser(made):  # from the dialog's own loop: edit_settings waits on it
+        if seen:
+            made.after(200, made.destroy)
+        else:
+            made.after(20, lambda: close_after_the_chooser(made))
+
+    def dialog(master, settings, failed=None):
+        made = real(master, settings, failed)
+        close_after_the_chooser(made)
+        return made
+
+    monkeypatch.setattr(hmi_app, "ConnectDialog", dialog)
+    errors = []
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda title, text, **k: errors.append(text))
+    app.connect()
+    _until(app, lambda: seen and not app._connecting and app.controller is None, 30)
+    _pump(app, 0.3)
+    assert seen[0].endswith("Node 6") and errors == []
 
 
 def test_a_socketcan_connect_error_does_not_start_a_search(app, monkeypatch):

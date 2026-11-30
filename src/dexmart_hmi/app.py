@@ -644,10 +644,10 @@ class ConnectDialog(tk.Toplevel):
                     self._ok()
                     self.connect_requested = bool(self.result)
                 return
-            if failed:  # the operator saw finds and declined them: not "nothing was found"
-                self._failed_error(failed, searched=False)
-                return
             if not all(f.candidate for f in found):
+                return
+            if failed:  # the operator declined the candidates: not "the search found nothing"
+                self._failed_error(failed, searched=False)
                 return
         if failed:
             self._failed_error(failed, searched=True)

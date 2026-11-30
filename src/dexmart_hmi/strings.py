@@ -149,6 +149,7 @@ TABLE: dict[str, str] = {
     "Net IO 仍開著會讓馬達運轉的輸入：請先在 Net IO 視窗按「全部取消」再切換語言。": "A Net IO input that runs the motor is still on: press 全部取消 in the Net IO window before changing the language.",
     # multi-motor
     "已按緊急停止，Node {n} 的 Net IO 沒有送出。": "Emergency stop pressed: Node {n} Net IO not sent.",
+    "已按全部取消，Node {n} 的 Net IO 沒有送出。": "Turn off all pressed: Node {n} Net IO not sent.",
     "無法讀取輸入功能（沒有對應的參數檔），不能送出。": "Input functions unknown (no matching parameter file); sending is disabled.",
     "參數 09-16 把部分輸入設成反向邏輯（不勾＝開啟），本視窗不支援，不能送出。": "Parameter 09-16 inverts some inputs (unticked = on); this window does not support that, so sending is disabled.",
     "Node {n} 的輸入功能（09-01～09-16）在讀取後被改過，沒有送出；請按「重新讀取」。": "Node {n} input functions (09-01..09-16) changed after the read; nothing was sent. Press Read again.",

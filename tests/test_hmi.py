@@ -6479,6 +6479,64 @@ def test_net_io_send_on_its_way_counts_as_motion(multi, monkeypatch):
     assert multi.netio.page is page and page.motion_on()
 
 
+def _net_io_writes(monkeypatch, m) -> list[int]:
+    written: list[int] = []
+    write = m.write_net_io
+
+    def logged(x, **kw):
+        written.append(x)
+        write(x, **kw)
+
+    monkeypatch.setattr(m, "write_net_io", logged)
+    return written
+
+
+def test_net_io_all_off_refuses_a_send_queued_before_it(multi, monkeypatch):
+    """送出訊號 waits behind a slow job, then 全部取消: X = 1 must never reach the drive ahead of the 0."""
+    _quiet(monkeypatch, multi)
+    page, drive = _net_io(multi, {(9, 1): 1}, x=0)  # X0 = FWD
+    written = _net_io_writes(monkeypatch, page.motor)
+    gate = threading.Event()
+    multi.worker.submit(lambda: gate.wait(2.0))
+    page.x_vars[0].set(True)
+    page.write()
+    page.all_off()
+    gate.set()
+    _until(multi, lambda: not page._sending)
+    assert written == [0] and drive.od[(0x3014, 0)] == 0
+
+
+def test_emergency_stop_unticks_x_of_a_send_it_cancelled(multi, monkeypatch):
+    """A send dropped by Esc never reached the drive: X0 must not stay ticked for the next 送出訊號."""
+    _quiet(monkeypatch, multi)
+    page, drive = _net_io(multi, {(9, 1): 1, (9, 4): 8}, x=0)  # X0 = FWD, X3 = ALM-RST
+    written = _net_io_writes(monkeypatch, page.motor)
+    gate = threading.Event()
+    multi.worker.submit(lambda: gate.wait(2.0))
+    page.x_vars[0].set(True)
+    page.write()
+    multi.emergency_stop()
+    gate.set()
+    _until(multi, lambda: not page._sending)
+    _pump(multi, 0.3)
+    assert not page.x_vars[0].get()
+    page.x_vars[3].set(True)
+    page.write()
+    _until(multi, lambda: not page._sending)
+    assert written == [8] and drive.od[(0x3014, 0)] == 8
+
+
+def test_emergency_stop_unticks_x_at_once_after_a_send_landed(multi, monkeypatch):
+    """The re-read after the stops comes later: until then a second 送出訊號 must not resend FWD."""
+    _quiet(monkeypatch, multi)
+    page, drive = _net_io(multi, {(9, 1): 1, (9, 4): 8}, x=0)
+    page.x_vars[0].set(True)
+    page.write()
+    _until(multi, lambda: drive.od[(0x3014, 0)] == 1 and not page._sending)
+    multi.emergency_stop()
+    assert not any(v.get() for v in page.x_vars)
+
+
 def test_inf_in_an_interval_field_keeps_the_page_polling(app, monkeypatch):
     errors = []
     monkeypatch.setattr(app, "report_callback_exception", lambda *a: errors.append(a[1]))

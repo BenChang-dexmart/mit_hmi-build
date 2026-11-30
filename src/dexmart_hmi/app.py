@@ -2406,6 +2406,7 @@ class App(tk.Tk):
             self.mit_group.page.stop_streams()
         except Exception:
             pass
+        self.netio.page.clear_ticks()
         if controller is None:
             return
         motors = list(controller.motors.values())

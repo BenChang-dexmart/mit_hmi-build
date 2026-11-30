@@ -4636,6 +4636,30 @@ def test_minimaster_net_io_x_is_not_sent_while_the_emergency_stop_still_runs(app
     _until(app, lambda: not app.stopping())
 
 
+@pytest.mark.parametrize("frame", ["606#2B14300001000000", "206#1400000100"])
+def test_minimaster_net_io_x_is_not_sent_once_a_stop_began_at_its_09_16_read(app, monkeypatch, frame):
+    rec = _recorder(app, monkeypatch)
+    _connect(app)
+    app.access_level = 3
+    win, drive, m = app.minimaster, _drive(app), app.motor
+    drive.ram[(9, 1)] = 1  # X0 = FWD
+    drive.ram[(1, 11)] = 2
+    app.controller.nmt_start(6, confirm=True)
+    m.multidrive().prepare()
+    real = m._require_net_io
+
+    def stop_lands(x):
+        app.stop_gen += 1
+        return real(x)
+
+    monkeypatch.setattr(m, "_require_net_io", stop_lands)
+    win.send_frame(frame)
+    _until(app, lambda: rec.errors and not win.in_flight)
+    assert "已按停止" in rec.errors.pop()
+    assert drive.od[(0x3014, 0)] == 0 and not m.net_io_on
+    assert [v for _n, v in drive.rpdo_log if v.get((0x3051, 1)) == 0x14] == []
+
+
 def test_minimaster_level3_writes_go_through_the_sdk_rules_and_esc_stops_them(app, monkeypatch):
     rec = _recorder(app, monkeypatch)
     _connect(app)
@@ -4675,16 +4699,17 @@ def test_minimaster_stop_during_a_motion_send_is_sent_again_after_it(app, monkey
     app.access_level = 3
     win, drive, m = app.minimaster, _drive(app), app.motor
     drive.ram[(9, 1)] = 1  # X0 = FWD
-    real = m.write_net_io
+    real = m._download
 
     seen = []
 
-    def raced(x, **k):
-        app.stop_gen += 1  # Esc pressed after the job's check, while the write goes out
-        real(x, **k)
-        seen.append(drive.od[(0x3014, 0)])
+    def raced(index, sub, value, what, size=2):
+        real(index, sub, value, what, size=size)
+        if (index, value) == (0x3014, 1):
+            app.stop_gen += 1  # Esc pressed after the stop check, while the write goes out
+            seen.append(drive.od[(0x3014, 0)])
 
-    monkeypatch.setattr(m, "write_net_io", raced)
+    monkeypatch.setattr(m, "_download", raced)
     assert not app._controlled()
     win.send_frame("606#2B14300001000000")
     _until(app, lambda: seen and not m._net_io_written)

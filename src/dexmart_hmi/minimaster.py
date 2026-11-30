@@ -158,14 +158,15 @@ class Holder(Enum):
 
 class Send(NamedTuple):
     """A frame the window sends now. kind: "stop" (on the Tk thread), "read" (worker), "motion" (level 3:
-    refusal check, confirm, worker). nodes: those it may set running or stops. tx: the UART bytes shown with
+    refusal check, confirm, worker; call(stop) with the job's stop predicate, the SDK's Net IO stop= for an
+    X != 0). nodes: those it may set running or stops. tx: the UART bytes shown with
     the reply (None on CAN, whose tap shows both directions). hold / release: the run it starts or ends on its
     nodes. mode: it changes the control mode (01-11, 6060h), refused on a node in motion. lite: a UART
     Multi-Drive Lite broadcast."""
 
     kind: str
     what: str
-    call: Callable[[], object]
+    call: Callable[..., object]
     nodes: tuple[int, ...] = ()
     tx: bytes | None = None
     hold: RunKind | None = None
@@ -217,18 +218,21 @@ _CIA402_TARGETS: dict[int, Callable] = {
 # Multi-Drive command -> (DATA the SDK sends, method). "none": DATA1 = DATA2 = 0; "value": DATA1 = 0, DATA2 the
 # value; "position": DATA1:DATA2 one signed 32-bit value (§15.1)
 _MD_CALLS: dict[str, tuple[str, Callable]] = {
-    "SVON": ("none", lambda o, _v, e: o.svon(confirm=True, echo=e)),
-    "ALM_RST": ("none", lambda o, _v, e: o.alarm_reset(confirm=True, echo=e)),
-    "NULL": ("none", lambda o, _v, e: o.null(echo=e)),
-    "SVOFF": ("none", lambda o, _v, e: o.svoff(echo=e)),
-    "BRAKE": ("none", lambda o, _v, e: o.brake(echo=e)),
-    "JG": ("value", lambda o, v, e: o.jog(v, confirm=True, echo=e)),
-    "NET_IO": ("value", lambda o, v, e: o.net_io(v & 0xFFFF, confirm=True, echo=e)),
-    "CMA": ("position", lambda o, v, e: o.move_absolute(v, confirm=True, echo=e)),
-    "CMR": ("position", lambda o, v, e: o.move_relative(v, confirm=True, echo=e)),
-    "IMR": ("position", lambda o, v, e: o.interrupt_move(v, confirm=True, echo=e)),
-    "CS": ("position", lambda o, v, e: o.set_position(v, confirm=True, echo=e)),
-    "SO": ("position", lambda o, v, e: o.set_origin(v, confirm=True, echo=e)),
+    "SVON": ("none", lambda o, _v, e, _s: o.svon(confirm=True, echo=e)),
+    "ALM_RST": ("none", lambda o, _v, e, _s: o.alarm_reset(confirm=True, echo=e)),
+    "NULL": ("none", lambda o, _v, e, _s: o.null(echo=e)),
+    "SVOFF": ("none", lambda o, _v, e, _s: o.svoff(echo=e)),
+    "BRAKE": ("none", lambda o, _v, e, _s: o.brake(echo=e)),
+    "JG": ("value", lambda o, v, e, _s: o.jog(v, confirm=True, echo=e)),
+    "NET_IO": (
+        "value",
+        lambda o, v, e, s: o.net_io(v & 0xFFFF, confirm=True, echo=e, stop=s if v & 0xFFFF else None),
+    ),
+    "CMA": ("position", lambda o, v, e, _s: o.move_absolute(v, confirm=True, echo=e)),
+    "CMR": ("position", lambda o, v, e, _s: o.move_relative(v, confirm=True, echo=e)),
+    "IMR": ("position", lambda o, v, e, _s: o.interrupt_move(v, confirm=True, echo=e)),
+    "CS": ("position", lambda o, v, e, _s: o.set_position(v, confirm=True, echo=e)),
+    "SO": ("position", lambda o, v, e, _s: o.set_origin(v, confirm=True, echo=e)),
 }
 
 
@@ -243,9 +247,9 @@ def plan_motion(controller, frame: Frame) -> Send:
             raise ValueError(T("Node {n} 未連線：急停無法停止它，不送出。", n=node))
         nodes = tuple(sorted(motors)) if node == 0 else (node,)
         what = f"NMT {_NMT[command]}（{T('全部 Node') if node == 0 else f'Node {node}'}）"
-        return Send("motion", what, lambda: controller.nmt(command, node, confirm=True), nodes)
+        return Send("motion", what, lambda _stop: controller.nmt(command, node, confirm=True), nodes)
     if cid == SYNC_ID and not data:
-        return Send("motion", "SYNC", lambda: controller.send_sync(confirm=True), tuple(sorted(motors)))
+        return Send("motion", "SYNC", lambda _stop: controller.send_sync(confirm=True), tuple(sorted(motors)))
     node = cid if cid <= 0x7F else cid & 0x7F
     base = cid - node
     m = motors.get(node)
@@ -271,7 +275,12 @@ def _mit_motion(m, data: bytes) -> Send:
     send_mit() with the ranges prepare() read (tau capped; the watchdog sends FD 0.1 s after the last one)."""
     if data == mit.ENTER_MOTOR_MODE:
         return Send(
-            "motion", f"MIT FC（Node {m.node}）", m.enable, (m.node,), hold=RunKind.MIT, prepare=m.prepare
+            "motion",
+            f"MIT FC（Node {m.node}）",
+            lambda _stop: m.enable(),
+            (m.node,),
+            hold=RunKind.MIT,
+            prepare=m.prepare,
         )
     if data == mit.SET_ZERO:
 
@@ -280,9 +289,9 @@ def _mit_motion(m, data: bytes) -> Send:
                 m.prepare()
 
         what = f"MIT Set Zero（Node {m.node}）"
-        return Send("motion", what, lambda: m.set_zero(confirm=True), (m.node,), prepare=prepare)
+        return Send("motion", what, lambda _stop: m.set_zero(confirm=True), (m.node,), prepare=prepare)
 
-    def command():
+    def command(_stop):
         limits = m.limits
         if limits is None:
             raise SafetyError(T("Node {n}：先送 FC（MIT 未準備）", n=m.node))
@@ -321,7 +330,7 @@ def _rpdo_motion(m, n: int, data: bytes) -> Send:
         return Send(
             "motion",
             what,
-            lambda: call(obj, value, echo),
+            lambda stop: call(obj, value, echo, stop),
             (m.node,),
             hold=RunKind.MULTI_DRIVE if md.starts_motion(name) else None,
             release=RunKind.MULTI_DRIVE if name == "SVOFF" else None,
@@ -352,15 +361,21 @@ def _sdo_motion(m, data: bytes) -> Send:
         return Send(
             "motion",
             f"{target.upper()} {pid} = {raw}（Node {m.node}）",
-            lambda: m.write_raw(pid, raw, target, confirm=True),
+            lambda _stop: m.write_raw(pid, raw, target, confirm=True),
             nodes,
             mode=pid == "01-11",
         )
     if (index, sub) == (NET_IO_X, 0) and size == 2:
         what = f"Net IO X = {raw:04X}h（Node {m.node}）"
         if raw:
-            return Send("motion", what, lambda: m.write_net_io(raw, confirm=True), nodes, hold=RunKind.NET_IO)
-        return Send("motion", what, lambda: m.clear_net_io(confirm=True), nodes, release=RunKind.NET_IO)
+            return Send(
+                "motion",
+                what,
+                lambda stop: m.write_net_io(raw, confirm=True, stop=stop),
+                nodes,
+                hold=RunKind.NET_IO,
+            )
+        return Send("motion", what, lambda _stop: m.clear_net_io(confirm=True), nodes, release=RunKind.NET_IO)
     if (index, sub) == (0x6040, 0) and size == 2:
         if raw not in _CONTROLWORDS:
             raise ValueError(T("6040h = {v} 沒有對應的 CiA 402 指令，不送出。", v=f"{raw:04X}h"))
@@ -369,7 +384,7 @@ def _sdo_motion(m, data: bytes) -> Send:
         return Send(
             "motion",
             f"CiA 402 {name}（Node {m.node}）",
-            lambda: word(m),
+            lambda _stop: word(m),
             nodes,
             hold=None if off else RunKind.CIA402,
             release=RunKind.CIA402 if off else None,
@@ -384,7 +399,7 @@ def _sdo_motion(m, data: bytes) -> Send:
         return Send(
             "motion",
             f"CiA 402 {index:04X}h = {value}（Node {m.node}）",
-            lambda: target(m.cia402(), value),
+            lambda _stop: target(m.cia402(), value),
             nodes,
             hold=RunKind.CIA402,
             mode=index == 0x6060,
@@ -678,7 +693,7 @@ class MiniMasterWindow(tk.Toplevel):
             what, lite, ids = plan_uart_motion(controller, body, lambda lite: self._md_page(lite).limit.get())
             motors = [controller.motors[i] for i in ids]
 
-            def drive():
+            def drive(_stop):
                 for m in motors:
                     m._require_control()
                 (self.lite_free_subids if lite else self.free_subids).update(ids)
@@ -752,11 +767,21 @@ class MiniMasterWindow(tk.Toplevel):
                     raise JobCancelled(_stopped_unsent())
             log.info("Mini-Master motion", what=send.what, nodes=list(send.nodes))
             before = {n for n in send.nodes if send.hold and in_force(controller.motors[n], send.hold)}
-            sent = False
+            sent = refused = False
+
+            def stop() -> bool:
+                nonlocal refused
+                refused = self.app.stop_pending_since(gen)
+                return refused
+
             try:
-                result = send.call()
+                result = send.call(stop)
                 sent = True
                 return result
+            except SafetyError as exc:
+                if refused:
+                    raise JobCancelled(_stopped_unsent()) from exc
+                raise
             finally:
                 self._record(controller, send, sent, before)
                 if self.app.stop_gen != gen:

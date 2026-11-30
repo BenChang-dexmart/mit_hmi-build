@@ -2013,7 +2013,7 @@ class App(tk.Tk):
         if self.mit_active():
             self.note(f"{title}：{text}".replace("\n", " "), colour)
         else:
-            show(title, text, parent=parent or self)
+            show(title, text, parent=parent)
 
     def warn(self, title: str, text: str, parent=None) -> None:
         self._box(messagebox.showwarning, title, text, parent, theme.DANGER)
@@ -2029,7 +2029,7 @@ class App(tk.Tk):
         if self.mit_active():
             self.note(f"{title}：{T('MIT 控制執行中，請先停止。')}", theme.DANGER)
             return False
-        return messagebox.askyesno(title, text, icon=icon, parent=parent or self)
+        return messagebox.askyesno(title, text, icon=icon, parent=parent)
 
     def open_cia402(self):
         if not self.can_only(T("CiA 402 控制")):

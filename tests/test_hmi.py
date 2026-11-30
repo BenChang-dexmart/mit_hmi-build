@@ -7830,6 +7830,29 @@ def test_menu_refusals_and_results_show_no_box_while_mit_streams(app, tmp_path, 
     assert dialogs == [] and boxes == []
 
 
+def test_app_boxes_without_a_parent_open_over_the_window_in_use(app, monkeypatch):
+    """App.warn/error/info/ask leave the parent to theme.dialogs_follow_focus (bench 2026-11-12)."""
+    import tkinter as tk
+
+    from dexmart_hmi import theme
+
+    tool = tk.Toplevel(app)
+    try:
+        parents = []
+        monkeypatch.setattr(
+            theme, "_show_dialog", lambda *a, **options: parents.append(options["parent"]) or "yes"
+        )
+        monkeypatch.setattr(app, "focus_get", lambda: tool)
+        app.warn("t", "x")
+        app.error("t", "x")
+        app.info("t", "x")
+        app.ask("t", "x")
+        app.info("t", "x", parent=app)
+        assert parents == [tool, tool, tool, tool, app]
+    finally:
+        tool.destroy()
+
+
 def test_diagnostics_export_result_goes_to_the_status_bar_when_mit_starts_meanwhile(
     app, tmp_path, monkeypatch
 ):

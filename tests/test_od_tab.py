@@ -1114,6 +1114,46 @@ def test_an_emergency_stop_while_the_confirm_is_open_writes_nothing(app, monkeyp
     assert [r for r in _sdo(app, start) if r[0] == "down" and r[1] == 0x1017] == []
 
 
+_STOP_OBJECTS = {"3014": ("0", 0), "6040": ("2", 0x02)}
+
+
+@pytest.mark.parametrize("iid", sorted(_STOP_OBJECTS))
+def test_an_emergency_stop_while_the_confirm_is_open_still_sends_an_object_that_is_itself_a_stop(
+    app, monkeypatch, iid
+):
+    """X = 0 and quick stop: the emergency stop must not cancel a stop the user is sending."""
+    shown = []
+    monkeypatch.setattr("tkinter.messagebox.showwarning", lambda *a, **k: shown.append(a))
+    od = _show(app)
+    _connect(app)
+    app.set_access_level(3)
+    drive = _drive(app)
+    start = _settle(app)
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda *a, **k: app.emergency_stop() or True)
+    _double_click(app, od, iid)
+    _until(app, lambda: _object_dialogs(app))
+    [dialog] = _object_dialogs(app)
+    text, value = _STOP_OBJECTS[iid]
+    dialog.value.set(text)
+    dialog._ok()
+    _until(app, lambda: app.param_writes == 0)
+    assert not shown and ("down", int(iid, 16), 0) in _sdo(app, start)
+    assert drive.od[(0x3014, 0)] == 0 if iid == "3014" else drive.controlwords[-1:] == [value]
+
+
+@pytest.mark.parametrize("iid", sorted(_STOP_OBJECTS))
+def test_an_emergency_stop_keeps_a_queued_object_write_that_is_itself_a_stop(app, boxes, monkeypatch, iid):
+    od = _show(app)
+    _connect(app)
+    app.set_access_level(3)
+    start = _settle(app)
+    gate = _queue_object_write(app, od, iid, _STOP_OBJECTS[iid][0], monkeypatch)
+    app.emergency_stop()
+    gate.set()
+    _until(app, lambda: app.param_writes == 0)
+    assert ("down", int(iid, 16), 0) in _sdo(app, start)
+
+
 def _hold_download(motor, monkeypatch, index: int = 0x6040):
     """The next download of `index` to `motor` goes out and then waits: (went out, let it return)."""
     in_flight, release = threading.Event(), threading.Event()

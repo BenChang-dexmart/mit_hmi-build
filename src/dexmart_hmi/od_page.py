@@ -16,7 +16,7 @@ from dexmart.catalog import build_catalog
 from dexmart.driverlist import _load
 from dexmart.errors import ReadbackMismatchError, SdoAbortError, SdoProtocolError
 from dexmart.models import load_params
-from dexmart.motor import ENGINEER_LEVEL, ObjectPath, ObjectRefusal, object_route
+from dexmart.motor import ENGINEER_LEVEL, ObjectPath, ObjectRefusal, object_is_stop, object_route
 from dexmart.params import ParamId, parameter_at
 
 from . import log, theme
@@ -614,7 +614,8 @@ class ObjectDialog(tk.Toplevel):
                 title, T("{v} 超出 {t} 的範圍 {lo}～{hi}", v=value, t=row.type, lo=low, hi=high), parent=self
             )
             return
-        if self._gone():
+        is_stop = object_is_stop(entry.index, entry.encode(value))
+        if self._gone(is_stop):
             return
         route = object_route(entry.index)
         moves = isinstance(route, ObjectPath) and route.moves
@@ -626,7 +627,8 @@ class ObjectDialog(tk.Toplevel):
             text += "\n\n" + T("此物件可能讓馬達運轉或出力。")
         answer = app.ask(title, text, parent=self, icon="warning")
         log.info("confirm", what="object write", node=m.node, object=row.label, value=value, answer=answer)
-        if not answer or self._gone():  # again: the axis or a stop may have changed while the box was open
+        # again: the axis or a stop may have changed while the box was open
+        if not answer or self._gone(is_stop):
             return
         self.destroy()
         seen = self.stops
@@ -647,11 +649,15 @@ class ObjectDialog(tk.Toplevel):
             release()
             self.on_written(result)
 
-        app.run(write, written, T("寫入 {o}", o=row.label), on_error=release, writes_params=True)
+        app.run(
+            write, written, T("寫入 {o}", o=row.label), keep=is_stop, on_error=release, writes_params=True
+        )
 
-    def _gone(self) -> bool:
-        """The axis changed or a stop for it was pressed since the dialog opened: closed, nothing written."""
-        if self.motor is self.app.motor and self.app.stops_for(self.motor) == self.stops:
+    def _gone(self, is_stop: bool) -> bool:
+        """The axis changed, or a stop for it was pressed since the dialog opened and the write is not itself a
+        stop: closed, nothing written."""
+        stopped = not is_stop and self.app.stops_for(self.motor) != self.stops
+        if self.motor is self.app.motor and not stopped:
             return False
         self.app.warn(self.title(), T("目前軸已切換或已按停止，{o} 未寫入。", o=self.row.label), parent=self)
         self.destroy()

@@ -245,16 +245,28 @@ def test_a_direct_bump_of_the_stop_count_is_found():
     assert stop_gen_writes(source) == [("disable", 3)]
 
 
+def _sends_a_stop(call: ast.Call) -> bool:
+    """send_best_effort (FD, Multi-Drive stops, unacknowledged stop words), or an SDO write of a fixed stop:
+    any 6040h word, or X = 0 to 3014h (NET_IO_X)."""
+    name = call.func.attr if isinstance(call.func, ast.Attribute) else ""
+    if name == "send_best_effort":
+        return True
+    if name not in ("write_u16", "_download", "download") or len(call.args) < 3:
+        return False
+    index, value = call.args[0], call.args[2]
+    if isinstance(index, ast.Constant) and index.value == 0x6040:
+        return True
+    is_net_io = isinstance(index, ast.Name) and index.id == "NET_IO_X"
+    return is_net_io and isinstance(value, ast.Constant) and value.value == 0
+
+
 def uncounted_stop_senders(source: str) -> list[str]:
     found = []
     for node in ast.walk(ast.parse(source)):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            called = {
-                call.func.attr
-                for call in ast.walk(node)
-                if isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
-            }
-            if "send_best_effort" in called and "_count_stop" not in called:
+            calls = [call for call in ast.walk(node) if isinstance(call, ast.Call)]
+            counts = any(isinstance(c.func, ast.Attribute) and c.func.attr == "_count_stop" for c in calls)
+            if any(_sends_a_stop(call) for call in calls) and not counts:
                 found.append(node.name)
     return found
 
@@ -271,3 +283,20 @@ def test_every_stop_frame_the_sdk_sends_counts_for_its_motor():
 def test_a_stop_frame_sent_without_counting_is_found():
     source = "class Motor:\n    def disable(self):\n        self._session.send_best_effort(frame)\n"
     assert uncounted_stop_senders(source) == ["disable"]
+
+
+@pytest.mark.parametrize(
+    "call, found",
+    [
+        ("self._sdo.write_u16(NET_IO_X, 0, 0)", True),
+        ("m._sdo.write_u16(0x6040, 0, word)", True),
+        (
+            "self._download(NET_IO_X, 0, x, 'what')",
+            False,
+        ),  # a value the caller chose: write_net_io's own rule
+        ("self._sdo.write_u16(0x3045, 0x11, 0)", False),
+    ],
+)
+def test_an_sdo_stop_sent_without_counting_is_found(call, found):
+    source = f"class Motor:\n    def clear(self):\n        {call}\n"
+    assert uncounted_stop_senders(source) == (["clear"] if found else [])

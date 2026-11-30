@@ -1691,7 +1691,7 @@ class App(tk.Tk):
             return None
         return self.motor
 
-    def submit_write(self, fn, done, error) -> None:
+    def submit_write(self, fn, done, error, *, keep: bool = False) -> None:
         """Queue a job that writes a batch of parameters. set_access_level refuses from here until the job's
         done or error callback has run (a job the emergency stop drops gets its error callback too)."""
         self.param_writes += 1
@@ -1703,7 +1703,7 @@ class App(tk.Tk):
 
             return call
 
-        self.worker.submit(fn, ended(done), ended(error))
+        self.worker.submit(fn, ended(done), ended(error), keep=keep)
 
     def run(
         self, fn, done=None, what: str = "", *, keep: bool = False, on_error=None, writes_params: bool = False
@@ -1735,7 +1735,7 @@ class App(tk.Tk):
                 done(result)
 
         if writes_params:
-            self.submit_write(fn, ok, error)
+            self.submit_write(fn, ok, error, keep=keep)
         else:
             self.worker.submit(fn, ok, error, keep=keep)
 

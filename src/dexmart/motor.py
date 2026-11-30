@@ -871,7 +871,6 @@ class Motor:
                     raise
                 except BaseException:
                     self._net_io_written = True
-                    self._register_stop(self._net_io_off)
                     raise
                 if self._net_io_stop_done(x, logic):
                     self._net_io_written = False
@@ -884,12 +883,15 @@ class Motor:
                 self._check_writable()
                 logic = self._require_net_io(x)
                 written = self._net_io_written
+                self._register_stop(self._net_io_off)
                 if x:
                     self._net_io_written = True
-                    self._register_stop(self._net_io_off)
-                if stop is not None and stop():
+                try:
+                    if stop is not None and stop():
+                        raise _Stopped(f"node {self.node}: stopped before Net IO X was sent; not written")
+                except BaseException:
                     self._net_io_written = written
-                    raise _Stopped(f"node {self.node}: stopped before Net IO X was sent; not written")
+                    raise
                 self.enable_attempted = True
                 try:
                     yield logic
@@ -962,6 +964,11 @@ class Motor:
             if not self._net_io_written:
                 return
             logic = self._net_io_logic()
+            if logic and not self.net_io_logic_row:
+                raise SafetyError(
+                    f"node {self.node}: 09-16 = {logic:04X}h and the DRIVERLIST file does not name 09-16 the "
+                    "Net IO ON logic; X not cleared"
+                )
             if logic:
                 raise SafetyError(
                     f"node {self.node}: 09-16 = {logic:04X}h inverts Net IO inputs; X not cleared"

@@ -1514,6 +1514,61 @@ def test_a_first_net_io_x_0_without_a_reply_leaves_the_stop_clearing_x(rig, monk
     assert drive.od[(0x3014, 0)] == 0
 
 
+@pytest.mark.parametrize("stopper", ["run_stops", "close"])
+def test_a_stop_during_a_first_net_io_x_0_that_gets_no_reply_resends_x_0(rig, monkeypatch, stopper):
+    controller, motor, drive = rig
+    motor.prepare()
+    drive.od[(0x3014, 0)] = 1
+    stop = controller.close if stopper == "close" else lambda: controller.run_stops([motor])
+
+    def lost(index, sub, value):
+        lost.thread = threading.Thread(target=stop)
+        lost.thread.start()
+        time.sleep(0.2)
+        raise SdoTimeoutError("no reply")
+
+    monkeypatch.setattr(motor._sdo_gated, "write_u16", lost)
+    sent = len(controller.transport.sent)
+    with pytest.raises(SdoTimeoutError):
+        motor.write_net_io(0, confirm=True)
+    lost.thread.join(5)
+    assert _net_io_x_writes(controller, sent) == [0] and drive.od[(0x3014, 0)] == 0
+
+
+def test_a_stop_after_an_unanswered_x_0_where_09_16_is_another_parameter_says_so(rig, monkeypatch):
+    controller, motor, drive = rig
+    motor.prepare()
+    _09_16_not_net_io(motor, monkeypatch)
+    drive.ram[(9, 16)] = 1
+    gated = motor._sdo_gated.write_u16
+
+    def lost(index, sub, value):
+        raise SdoTimeoutError("no reply")
+
+    monkeypatch.setattr(motor._sdo_gated, "write_u16", lost)
+    with pytest.raises(SdoTimeoutError):
+        motor.write_net_io(0, confirm=True)
+    monkeypatch.setattr(motor._sdo_gated, "write_u16", gated)
+    sent = len(controller.transport.sent)
+    error = controller.run_stops([motor])[6][0]
+    assert "does not name 09-16" in error and "inverts" not in error
+    assert _net_io_x_writes(controller, sent) == []
+    drive.ram[(9, 16)] = 0
+
+
+def test_a_net_io_stop_check_that_raises_leaves_the_stops_quiet(rig):
+    controller, motor, drive = rig
+    motor.prepare()
+
+    def broken():
+        raise RuntimeError("stop check failed")
+
+    with pytest.raises(RuntimeError):
+        motor.write_net_io(1, confirm=True, stop=broken)
+    sent = len(controller.transport.sent)
+    assert controller.run_stops([motor]) == {} and _net_io_x_writes(controller, sent) == []
+
+
 def test_a_net_io_stop_predicate_that_runs_the_stops_fails_instead_of_hanging(rig):
     controller, motor, drive = rig
     motor.prepare()

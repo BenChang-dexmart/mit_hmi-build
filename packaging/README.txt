@@ -25,6 +25,7 @@ Dexmart 關節模組（PJI57／PJI78／PJI106）的參數、監視、診斷與 �
   99-dexmart-gsusb-can.rules         Linux 用 gs_usb 時，插上就自動把 can0 設成 1 Mbps 並啟用。
   DexmartHMI-Manual.pdf              使用說明書（介面、操作步驟、緊急處置、已知限制）。先讀第 6 章開頭的安全注意事項。
   SHA256SUMS.txt                     檔案校驗碼。
+  third-party-sources/               Windows 版內含的 LGPL 元件（python-can、libusb）原始碼，說明見其中的 README.txt。
 
 能做什麼（依參數檔）
   同型號的 .mdi2 和 .ddi2 都在   全部：參數讀寫、監視、診斷、MIT、Multi-Drive、CiA 402、Net IO

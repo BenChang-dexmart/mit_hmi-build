@@ -2,6 +2,10 @@
 
 ## 未發布
 
+### 打包
+
+- **發布 zip 與 Setup.exe 附上 LGPL 元件的原始碼**：Windows 版程式內含的 python-can 4.6.1（LGPL-3.0）與 libusb 1.0.30（LGPL-2.1）依其授權要隨程式提供原始碼。原作者發布的原始壓縮檔放在 `packaging/third-party-sources/`（附 SHA256SUMS.txt 與中英文說明），`assemble_app.sh` 先核對雜湊再放進 `app/third-party-sources/`，Setup.exe 裝到安裝資料夾的 `third-party-sources\`。`requirements-windows.txt` 的版本換了而原始碼沒跟著換時，`tests/test_third_party_sources.py` 會失敗。Setup.exe 的部分只由 CI 的安裝測試檢查，本機沒有建過。
+
 ### 修正
 
 - **還沒連線時，監視與診斷也列出項目，數值顯示「？」**（使用者 2026-11-28）：以前程式開啟後還沒連線時，監視資料與診斷兩頁是空的。現在兩頁依參數分頁「離線檢視」所選的參數檔列出監視項目（Monitor、Dynamic、Alarm／COM_Error／Warning 歷史）與診斷列，數值欄顯示「？」；換參數檔或監視項目時清單跟著換，參數檔沒有 .ddi2 時顯示沒有資料檔的提示；連線後換成驅動器的列與讀到的值。斷線後仍保留剛才那顆驅動器的列。未連線時選 Dynamic 不再詢問（不讀也不寫）。只改畫面，不送任何 CAN 幀；在模擬下測過。

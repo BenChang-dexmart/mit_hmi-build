@@ -134,6 +134,11 @@ jobs:
           $dir = Join-Path $env:ProgramFiles "Dexmart HMI"
           if (-not (Test-Path (Join-Path $dir 'driverlist\OMS2MD1\OMS2MD1_V0100_Note_CH.mdi2'))) { throw "driverlist series folders not installed" }
           if (Get-ChildItem (Join-Path $dir 'driverlist') -File) { throw "files left at the top of driverlist" }
+          foreach ($f in Get-ChildItem 'packaging/third-party-sources' -File) {
+            $got = Join-Path $dir "third-party-sources/$($f.Name)"
+            if (-not (Test-Path $got)) { throw "third-party-sources/$($f.Name) not installed" }
+            if ((Get-FileHash $got).Hash -ne (Get-FileHash $f.FullName).Hash) { throw "the installed third-party-sources/$($f.Name) differs" }
+          }
           foreach ($f in 'LICENSE', 'THIRD-PARTY-NOTICES.txt') { if (-not (Test-Path (Join-Path $dir $f))) { throw "$f not installed" } }
           if ((Get-FileHash (Join-Path $dir 'LICENSE')).Hash -ne (Get-FileHash 'packaging\LICENSE-customer.txt').Hash) { throw "the installed LICENSE is not packaging\LICENSE-customer.txt" }
           $q = Start-Process (Join-Path $dir "DexmartHMI.exe") -ArgumentList '--backend','mock' -PassThru

@@ -325,7 +325,9 @@ class Motor:
         """DRIVERLIST file for this drive's exact firmware, or None (then only read_raw is available). Nothing
         is searched while the firmware string is UNKNOWN. A duplicate or broken file gives None and driver_error."""
         if self._driver is _UNSET:
-            self._match_driver()
+            with self._op_lock:  # one first match: two would install two DriverFile objects
+                if self._driver is _UNSET:
+                    self._match_driver()
         return self._driver
 
     def _match_driver(self) -> None:
@@ -1160,7 +1162,7 @@ class Motor:
         refused after a stop and makes close() send disable voltage. The SDK does not range-check those
         values (no velocity or torque cap here), and a mapped 6060h can change the mode while operation is
         enabled (set_mode() refuses that; what the drive then does is UNKNOWN)."""
-        self._send_rpdo(n, values, confirm=confirm, signed=signed)
+        self._send_rpdo(n, list(values), confirm=confirm, signed=signed)  # read once: packed and gated
 
     def _send_rpdo(self, n, values, *, confirm, signed, expect_mapping=None, multidrive=False) -> None:
         """multidrive=True is the Multi-Drive object's private path: it applies its own speed limit and stop."""

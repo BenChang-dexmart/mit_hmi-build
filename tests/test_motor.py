@@ -150,7 +150,7 @@ def test_net_io_with_an_unpublished_file_needs_access_level_3_also_on_verified_f
     motor.access_level = 0
     send = {
         "write_net_io": lambda x: motor.write_net_io(x, confirm=True),
-        "rpdo": lambda x: motor.send_rpdo(2, [x], confirm=True),
+        "rpdo": lambda x: motor.send_rpdo(2, iter([x]), confirm=True),  # a one-shot iterable is gated too
     }[path]
     with pytest.raises(SafetyError, match="Net IO.*access level 3"):
         send(1)

@@ -4453,7 +4453,9 @@ def test_minimaster_runs_a_command_list_and_refuses_one_with_an_unsafe_frame(app
     reads = []
     real = window.send_frame
     monkeypatch.setattr(
-        window, "send_frame", lambda text=None, then=None: (reads.append(text), real(text, then))
+        window,
+        "send_frame",
+        lambda text=None, then=None, gen=None: (reads.append(text), real(text, then, gen)),
     )
     window.run_script(bad)
     assert "3" in rec.errors.pop() and not reads and window._script is None  # not even the read of line 1
@@ -4546,6 +4548,183 @@ def test_session_tap_sees_rx_and_tx_and_a_failing_tap_is_harmless():
         session.send(Frame(0x7FF, b""))
     finally:
         session.close()
+
+
+def test_minimaster_motion_frames_need_level_3_and_a_confirm(app, monkeypatch):
+    """Chaim 11-30 item 16: level 3 sends frames that can make a motor run, through the SDK call that sends the
+    same frame; level 0 keeps the 11-11 rule."""
+    from dexmart import mit
+
+    rec = _recorder(app, monkeypatch)
+    _connect(app)
+    win, drive = app.minimaster, _drive(app)
+    win.send_frame("006#FFFFFFFFFFFFFFFC")
+    assert "存取等級 3" in rec.errors.pop() and mit.ENTER_MOTOR_MODE not in drive.mit_frames
+    app.access_level = 3
+    rec.answer = False
+    win.send_frame("006#FFFFFFFFFFFFFFFC")
+    _pump(app, 0.2)
+    assert len(rec.asked) == 1 and "MIT FC（Node 6）" in rec.asked[0] and not rec.errors  # No: no box
+    assert mit.ENTER_MOTOR_MODE not in drive.mit_frames
+    rec.answer = True
+    win.send_frame("006#FFFFFFFFFFFFFFFC")
+    _until(app, lambda: mit.ENTER_MOTOR_MODE in drive.mit_frames)
+    assert app.motor.enable_attempted and app.motor.limits is not None  # prepare() ran: the ranges are read
+    assert win.driven == {6} and app._controlled()
+    for text in (
+        "007#FFFFFFFFFFFFFFFC",  # node 7 is not connected: no stop could reach it
+        "186#0000",  # a TPDO id: a reply, not a command
+        "606#2B40600099990000",  # 6040h word with no CiA 402 method
+        "606#2311030406000000",  # a parameter as 32 bits
+        "606#2108100000000000",  # segmented download
+        "206#0600000000",  # RPDO1 while Multi-Drive is not prepared
+    ):
+        asked = len(rec.asked)
+        win.send_frame(text)
+        assert rec.errors.pop() and len(rec.asked) == asked, text
+    app.emergency_stop()
+    assert drive.mit_frames[-1] == mit.EXIT_MOTOR_MODE and not win.driven
+
+
+def test_minimaster_level3_writes_go_through_the_sdk_rules_and_esc_stops_them(app, monkeypatch):
+    rec = _recorder(app, monkeypatch)
+    _connect(app)
+    app.access_level = 3
+    win, drive, m = app.minimaster, _drive(app), app.motor
+    drive.ram[(9, 1)] = 1  # X0 = FWD
+    win.send_frame("606#2B14300001000000")  # Net IO X = 1 through write_net_io
+    _until(app, lambda: drive.od[(0x3014, 0)] == 1)
+    assert m._net_io_written and "Node 6" in rec.asked[-1]
+    win.send_frame("606#2B3D300B99000000")  # RAM 01-11 = 153: write_raw's file range refuses it
+    _until(app, lambda: rec.errors)
+    assert "01-11" in rec.errors.pop() and drive.ram[(1, 11)] == 6
+    app.emergency_stop()
+    _until(app, lambda: drive.od[(0x3014, 0)] == 0)  # the Net IO stop (X = 0) of Controller.run_stops
+    drive.ram[(1, 11)] = 5
+    drive.ram[(5, 23)] = 500
+    words = len(drive.controlwords)
+    win.send_frame("606#2B40600006000000")  # 6040h = 06h: Shutdown
+    _until(app, lambda: len(drive.controlwords) > words)
+    win.send_frame("606#2B40600007000000")  # Switch On: cia402().prepare(), then the SDK's switch_on()
+    _until(app, lambda: m.cia402().enabled)
+    asked, words = len(rec.asked), len(drive.controlwords)
+    win.send_frame("606#2B40600006000000")  # the CiA 402 state this window set does not refuse it
+    _until(app, lambda: len(drive.controlwords) > words)
+    assert len(rec.asked) > asked and not rec.errors
+    words = len(drive.controlwords)
+    win.send_frame("606#2B40600007000000")
+    _until(app, lambda: len(drive.controlwords) > words and m.cia402().enabled)
+    app.emergency_stop()
+    _until(app, lambda: not m.cia402().enabled)
+    assert drive.controlwords[-1] == 0x00  # Disable Voltage from the registered CiA 402 stop
+
+
+def test_minimaster_stop_during_a_motion_send_is_sent_again_after_it(app, monkeypatch):
+    rec = _recorder(app, monkeypatch)
+    _connect(app)
+    app.access_level = 3
+    win, drive, m = app.minimaster, _drive(app), app.motor
+    drive.ram[(9, 1)] = 1  # X0 = FWD
+    real = m.write_net_io
+
+    seen = []
+
+    def raced(x, **k):
+        app.stop_gen += 1  # Esc pressed after the job's check, while the write goes out
+        real(x, **k)
+        seen.append(drive.od[(0x3014, 0)])
+
+    monkeypatch.setattr(m, "write_net_io", raced)
+    win.send_frame("606#2B14300001000000")
+    _until(app, lambda: seen and not m._net_io_written)
+    assert seen == [1] and drive.od[(0x3014, 0)] == 0 and not rec.errors  # X = 0 went out after the X = 1
+
+
+def test_minimaster_level3_multidrive_frame_uses_the_sdk_limit_and_free_on_esc(app, monkeypatch):
+    rec = _recorder(app, monkeypatch)
+    _connect(app)
+    app.access_level = 3
+    win, drive, m = app.minimaster, _drive(app), app.motor
+    drive.ram[(1, 11)] = 2
+    app.controller.nmt_start(6, confirm=True)
+    md = m.multidrive()
+    md.prepare()
+    win.send_frame("206#0A00003200")  # JG 50: no speed limit set yet
+    _until(app, lambda: rec.errors)
+    assert "set_speed_limit" in rec.errors.pop()
+    md.set_speed_limit(100)
+    win.send_frame("206#0A00003200")
+    _until(app, lambda: drive.rpdo_log and drive.rpdo_log[-1][1].get((0x3051, 1)) == 10)
+    assert drive.rpdo_log[-1][1][(0x3051, 3)] == 50 and md.motion_sent
+    win.send_frame("206#0A01003200")  # DATA1 must be 0 for JG: the SDK would send another frame
+    assert "DATA" in rec.errors.pop()
+    app.emergency_stop()
+    _until(app, lambda: drive.rpdo_log[-1][1].get((0x3051, 1)) == 5)  # FREE from Controller.run_stops
+
+
+def test_minimaster_motion_is_refused_under_another_holder_and_while_mit_streams(app, monkeypatch):
+    rec = _recorder(app, monkeypatch)
+    _connect(app)
+    app.access_level = 3
+    win = app.minimaster
+    monkeypatch.setattr(app, "control_holder", lambda m=None: "Multi-Drive")
+    win.send_frame("006#FFFFFFFFFFFFFFFC")
+    assert "Multi-Drive" in rec.errors.pop() and not rec.asked
+    monkeypatch.setattr(app, "control_holder", lambda m=None: "")
+    monkeypatch.setattr(app, "mit_active", lambda: True)
+    notes = []
+    monkeypatch.setattr(app, "note", lambda text, *a, **k: notes.append(text))
+    win.send_frame("006#FFFFFFFFFFFFFFFC")
+    assert notes and "MIT" in notes[-1] and not rec.asked and not rec.errors  # status bar, no box
+
+
+def test_minimaster_motion_command_list_confirms_once_and_ends_on_esc(app, monkeypatch, tmp_path):
+    from dexmart import mit
+
+    rec = _recorder(app, monkeypatch)
+    _connect(app)
+    win, drive = app.minimaster, _drive(app)
+    path = tmp_path / "mit.CL"
+    path.write_text("CMD 006#FFFFFFFFFFFFFFFC\nDELAY 30\nCMD 006#7FFF7FF000000800\nDELAY 30\n")
+    win.run_script(path)
+    assert "存取等級 3" in rec.errors.pop() and win._script is None
+    app.access_level = 3
+    win.cycle.set(True)
+    win.run_script(path)
+    assert len(rec.asked) == 1 and "MIT FC" in rec.asked[0] and "控制幀" in rec.asked[0]
+    _until(app, lambda: drive.mit_frames.count(mit.ENTER_MOTOR_MODE) >= 2)  # looping, no second box
+    assert len(rec.asked) == 1
+    app.emergency_stop()
+    assert win._script is None
+    sent = len(drive.mit_frames)
+    _pump(app, 0.3)
+    assert len(drive.mit_frames) == sent and drive.mit_frames[-1] == mit.EXIT_MOTOR_MODE
+
+
+def test_uart_minimaster_level3_multidrive_broadcast_and_free_on_esc(app, monkeypatch):
+    rec = _recorder(app, monkeypatch)
+    app.settings.update(backend="mock-uart", channel="mock", nodes="6")
+    _connect(app)
+    serial = app.controller.transport._port
+    mm = app.minimaster
+    mm.entry.set("00 65 01 06 06 00 00 00 00")  # SVON to SubID 6
+    mm.send_frame()
+    assert "存取等級 3" in rec.errors.pop()
+    app.access_level = 3
+    mm.send_frame()
+    _until(app, lambda: serial.broadcasts and serial.broadcasts[-1].hex(" ").startswith("00 65 01 06 06"))
+    assert len(rec.asked) == 1 and mm.uart_driven[False] == {6}
+    mm.entry.set("00 65 01 07 06 00 00 00 00")  # SubID 7 is not connected
+    mm.send_frame()
+    assert "SubID 7" in rec.errors.pop()
+    mm.entry.set("00 65 01 06 0A 00 00 00 32")  # JG 50 without the Multi-Drive window's limit
+    mm.send_frame()
+    assert "JG" in rec.errors.pop()
+    mm.entry.set("11 06 01 0A 00 02")  # a write stays refused
+    mm.send_frame()
+    assert "FC3" in rec.errors.pop()
+    app.emergency_stop()
+    assert serial.broadcasts[-1].hex(" ").startswith("00 65 01 06 05") and not mm.uart_driven[False]
 
 
 def test_minimaster_ends_a_segmented_upload_it_started(app):

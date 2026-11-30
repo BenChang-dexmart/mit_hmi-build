@@ -1602,7 +1602,7 @@ class App(tk.Tk):
 
     def _rebuild(self):
         self._close_axis_windows()  # reopened in the new language on demand
-        capture = self.minimaster.capture  # the bus capture outlives the window rebuild
+        old = self.minimaster  # the bus capture and what it drove outlive the window rebuild
         for page in self._listeners:
             page.on_disconnected()
         for win in (
@@ -1619,7 +1619,8 @@ class App(tk.Tk):
         self._label_menu()
         self._build()
         self._retitle()
-        self.minimaster.capture = capture
+        self.minimaster.capture, self.minimaster.driven = old.capture, old.driven
+        self.minimaster.uart_driven = old.uart_driven
         if self.motor is not None:
             self._show_connection()
             for page in self._listeners:
@@ -2096,7 +2097,11 @@ class App(tk.Tk):
         at a time (Session._sdo_lock), so a CiA 402 stop word or the Net IO clear would wait behind that read
         for its timeout (review 2026-11-16: the stops themselves do not use the worker)."""
         motors = self.controller.motors.values()
-        return any(self.control_holder(m) for m in motors) or self.netio.page.motion_on()
+        return (
+            any(self.control_holder(m) for m in motors)
+            or self.netio.page.motion_on()
+            or bool(self.minimaster.driven)
+        )
 
     def probe(self, node: int, read=None, then=None) -> bool:
         """Queue one read of a connected node: an SDO timeout marks it offline, an answer from an offline node
@@ -2409,6 +2414,10 @@ class App(tk.Tk):
         except Exception:
             pass
         self.netio.page.clear_ticks()
+        try:
+            self.minimaster.on_stop()  # its command list ends; on UART, FREE to the SubIDs it drove
+        except Exception as exc:  # nothing may skip the stops below
+            log.error("emergency stop: Mini-Master stop failed", error=repr(exc))
         if controller is None:
             return
         motors = list(controller.motors.values())

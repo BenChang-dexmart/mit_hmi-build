@@ -102,10 +102,6 @@
   "_gs_usb_devices: reportMissingImports: Import \"gs_usb.gs_usb\" could not be resolved",
   "_gs_usb_devices: reportMissingImports: Import \"usb.util\" could not be resolved"
  ],
- "src/dexmart_hmi/minimaster.py": [
-  "MiniMasterWindow.run_script: reportArgumentType: Argument of type \"object\" cannot be assigned to parameter \"text\" of type \"str\" in function \"parse_cansend\"\n  \"object\" is not assignable to \"str\"",
-  "MiniMasterWindow.run_script: reportArgumentType: Argument of type \"object\" cannot be assigned to parameter \"text\" of type \"str\" in function \"parse_uart\"\n  \"object\" is not assignable to \"str\""
- ],
  "src/dexmart_hmi/mit_group_window.py": [
   "MitGroupWindow.on_connected: reportAttributeAccessIssue: Cannot access attribute \"controller\" for class \"Misc\"\n  Attribute \"controller\" is unknown"
  ],

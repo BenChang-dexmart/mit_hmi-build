@@ -3560,8 +3560,12 @@ class MitPage(ToolPage):
         if self.app.mit_group.page.holds(self.motor):  # never one axis of a group: FD to all of them
             self.app.mit_group.page.disable()
             return
-        if self.motor is not None and self._send_fd(self.motor):  # lock-free, on the Tk thread
-            log.info("mit disable", node=self.motor.node)  # after the FD: a slow log write must not delay it
+        m = self.motor
+        if m is None:
+            return
+        if self._send_fd(m):  # lock-free, on the Tk thread
+            log.info("mit disable", node=m.node)  # after the FD: a slow log write must not delay it
+        self.app.stop_net_io([m])
 
     def _stop_stream_for_fd(self, streamer=None) -> None:
         """Stop streamer (default: the window's stream) before an FD; a failure is logged, never skips the FD."""
@@ -3580,9 +3584,10 @@ class MitPage(ToolPage):
             return True
         except Exception as exc:
             log.error("mit disable: FD not sent", node=m.node, detail=f"{type(exc).__name__}: {exc}")
-            messagebox.showerror(
-                "MIT", T("停止命令沒有送出，請立即切斷馬達電源！\n（FD 送出失敗：{e}）", e=exc), parent=self
-            )
+            text = T("停止命令沒有送出，請立即切斷馬達電源！\n（FD 送出失敗：{e}）", e=exc)
+            self.after(
+                0, lambda: messagebox.showerror("MIT", text, parent=self)
+            )  # after the Net IO stop starts
             return False
 
     def hold_here(self):
@@ -3701,6 +3706,17 @@ def _net_io_params(m):
         return None
     raws = tuple(m.read_raw(pid, "ram") for pid in pids)
     return raws[:15], raws[15]
+
+
+def _net_io_all_off(m) -> None:
+    """全部取消's X = 0. X this session wrote: the Net IO stop (ungated, so it retries an X = 0 that got no
+    reply). X on from before the connection: a write of 0, refused where 09-16 would make 0 switch inputs on."""
+    if m._net_io_written:
+        m._net_io_off()
+        return
+    if reason := m.net_io_stop_refusal():
+        raise SafetyError(reason)
+    m.write_net_io(0, confirm=True)
 
 
 def _enum_from_text(text: str) -> dict[int, str]:
@@ -3885,8 +3901,8 @@ class NetIoPage(ToolPage):
         return ""
 
     def _send(self, m, x: int):
-        """Write X only if 09-01..16 still match what the window shows (no stale labels). X = 0 (全部取消) is
-        the stop of this window: the emergency stop neither drops it from the queue nor refuses it."""
+        """Write X only if 09-01..16 still match what the window shows (no stale labels). The emergency stop
+        neither drops an X = 0 from the queue nor refuses it."""
         snapshot, gen, off = self._snapshot, self.app.stop_gen, self._all_off_gen
         if x and (reason := self._stopped_since(m.node, gen, off)):
             self.app.warn(T("寫入 Net IO X"), reason)
@@ -3935,14 +3951,14 @@ class NetIoPage(ToolPage):
         self._send(m, x)
 
     def all_off(self):
+        """A stop of this axis: no box, queued sends refused, X = 0 on a stop thread as the emergency stop."""
         m = self._writable()
         if m is None:
             return
-        if not self.app.confirm(T("寫入 Net IO X"), T("Node {n}：全部取消（全部關閉）？", n=m.node)):
-            return
         self._all_off_gen += 1
         self.clear_ticks()
-        self._send(m, 0)
+        log.info("net io all off", node=m.node)
+        self.app.stop_net_io([m], _net_io_all_off)
 
     def clear_ticks(self):
         for var in self.x_vars:

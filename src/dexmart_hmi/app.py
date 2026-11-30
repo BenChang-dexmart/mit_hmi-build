@@ -2411,14 +2411,8 @@ class App(tk.Tk):
         if controller is None:
             return
         motors = list(controller.motors.values())
-        failed: dict[int, list[str]] = {}
-        thread = threading.Thread(
-            target=self._run_stops, args=(controller, motors, failed), name="hmi-estop", daemon=True
-        )
         net_io = [m for m in motors if m._net_io_written]
-        thread.start()
-        self.stop_threads = (*self.stop_threads, thread)
-        self.after(100, lambda: self._await_stops(thread, failed, net_io))
+        self._start_stops(lambda failed: self._run_stops(controller, motors, failed), net_io)
         if fd_errors:
             detail = "; ".join(f"Node {n}: {', '.join(e)}" for n, e in sorted(fd_errors.items()))
             log.error("emergency stop: FD not sent", detail=detail)
@@ -2432,6 +2426,32 @@ class App(tk.Tk):
             return
         self.note(T("已送出停止（FD）"), theme.DANGER)
 
+    def _start_stops(self, run, net_io) -> None:
+        """run(failed) on a stop thread: stopping() holds until it ends, then _await_stops."""
+        failed: dict[int, list[str]] = {}
+        thread = threading.Thread(target=run, args=(failed,), name="hmi-estop", daemon=True)
+        thread.start()
+        self.stop_threads = (*self.stop_threads, thread)
+        self.after(100, lambda: self._await_stops(thread, failed, net_io))
+
+    def stop_net_io(self, motors, off=None) -> None:
+        """Net IO X = 0 on a stop thread, after the caller's FD: FD does not stop a run a Net IO input started
+        (bench 2026-11-16). off(m) is the X = 0 per motor; the default, Motor._net_io_off, runs only for the
+        motors whose X this session wrote. No X != 0 goes out while it runs (stopping())."""
+        if off is None:
+            motors = [m for m in motors if m._net_io_written]
+            if not motors:
+                return
+
+        def run(failed):
+            for m in motors:
+                try:
+                    off(m) if off is not None else m._net_io_off()
+                except Exception as exc:  # every motor gets its X = 0
+                    failed.setdefault(m.node, []).append(f"{type(exc).__name__}: {exc}")
+
+        self._start_stops(run, motors)
+
     def stopping(self) -> bool:
         return any(t.is_alive() for t in self.stop_threads)
 
@@ -2440,7 +2460,7 @@ class App(tk.Tk):
 
     @staticmethod
     def net_io_stopped_text(node: int) -> str:
-        return T("已按緊急停止，Node {n} 的 Net IO 沒有送出。", n=node)
+        return T("已按停止，Node {n} 的 Net IO 沒有送出。", n=node)
 
     @staticmethod
     def _run_stops(controller, motors, failed: dict) -> None:

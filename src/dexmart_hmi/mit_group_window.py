@@ -415,7 +415,9 @@ class MitGroupPage(ttk.Frame):
 
     def disable(self):
         self.app.stop_gen += 1
-        self._stop_group(self.group)
+        group = self.group
+        self._stop_group(group)
+        self.app.stop_net_io([m for m, _s in group.values()])
 
     def _stop_group(self, group):
         """Streams stop, then FD to every axis of the group, on the Tk thread (disable() is lock-free)."""

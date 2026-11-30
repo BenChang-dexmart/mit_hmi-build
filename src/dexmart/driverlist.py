@@ -1,6 +1,8 @@
 """A_HMI DRIVERLIST files (.mdi2 parameters, .ddi2 data pages) and the Modbus -> CANopen address rule."""
 
 import csv
+import functools
+import hashlib
 import io
 import itertools
 import re
@@ -156,6 +158,9 @@ class DriverFile:
     origin: str = ""  # "external" (EXTERNAL_DIR) or "bundled"
     source: str = ""  # the .mdi2 path, or its file name when bundled
     has_ddi2: bool = True
+    # bundled, or every file of the set is listed in data/driverlist-trusted.txt (user 2026-11-30): an untrusted
+    # file is read and shown, but never grants control and writes from it need access level 3
+    trusted: bool = True
     optables: OpTables = field(default_factory=OpTables)
 
 
@@ -422,6 +427,31 @@ def _text(path: Path | Traversable) -> str:
     return path.read_text(encoding="utf-8-sig")
 
 
+TRUSTED_LIST = "driverlist-trusted.txt"
+
+
+def content_hash(path: Path | Traversable) -> str:
+    """SHA-256 of the decoded text: a copy with a BOM or other line endings has the same hash, any edit does not."""
+    return hashlib.sha256(_text(path).encode("utf-8")).hexdigest()
+
+
+@functools.cache
+def published_hashes() -> frozenset[str]:
+    """The content hashes of the DRIVERLIST files the company published (scripts/driverlist_trusted.py)."""
+    text = files("dexmart").joinpath("data", TRUSTED_LIST).read_text(encoding="utf-8")
+    return frozenset(
+        line.split()[0] for line in text.splitlines() if line.strip() and not line.startswith("#")
+    )
+
+
+def is_published(found: "FileSet") -> bool:
+    """Bundled, or the content of every file the set uses is in the published list."""
+    used = (found.mdi2, found.ddi2, found.text_mdi2, found.text_ddi2)
+    return found.origin == "bundled" or all(
+        content_hash(p) in published_hashes() for p in used if p is not None
+    )
+
+
 @dataclass(frozen=True)
 class FileSet:
     """One DRIVERLIST file set: the .mdi2, and the .ddi2 with the same Model/FW/Version header, if any."""
@@ -666,6 +696,7 @@ def _load(found: FileSet) -> DriverFile:
             origin=found.origin,
             source=source,
             has_ddi2=found.ddi2 is not None,
+            trusted=is_published(found),
         )
     except _BAD_FILE as exc:
         raise ConfigError(

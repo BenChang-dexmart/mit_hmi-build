@@ -10,6 +10,10 @@
 
 - **發布 zip 與 Setup.exe 附上 LGPL 元件的原始碼**：Windows 版程式內含的 python-can 4.6.1（LGPL-3.0）與 libusb 1.0.30（LGPL-2.1）依其授權要隨程式提供原始碼。原作者發布的原始壓縮檔放在 `packaging/third-party-sources/`（附 SHA256SUMS.txt 與中英文說明），`assemble_app.sh` 先核對雜湊再放進 `app/third-party-sources/`，Setup.exe 裝到安裝資料夾的 `third-party-sources\`。`requirements-windows.txt` 的版本換了而原始碼沒跟著換時，`tests/test_third_party_sources.py` 會失敗。Setup.exe 的部分只由 CI 的安裝測試檢查，本機沒有建過。
 
+### 新增
+
+- **外部參數檔要是本公司發布過的檔案才完全可用**（使用者 2026-11-30）：程式內建本公司發布過的參數檔清單（`src/dexmart/data/driverlist-trusted.txt`，由 `scripts/driverlist_trusted.py` 產生，內建的 450 個檔案都在上面）。`driverlist/` 裡內容不在清單上的檔案標「外部，未驗證」，照樣可讀可看；但寫入任何參數都需要存取等級 3，韌體未驗證的驅動器也不會因它的 `.ddi2` 允許控制。以前改一個字的 Lv、Max／Min 或補一個 `.ddi2`，就能跳過密碼、放寬寫入範圍或拿到控制權限。實機步驟 51 待操作員。
+
 ### 修正
 
 - **MIT 連續送出時不再跳出對話框擋住停止鈕**（使用者 2026-11-28）：提示、錯誤與詢問（參數另存為、比較、寫入驅動器、參數複製、關於、驅動器資料、匯出日誌與診斷包、存取等級與離線節點的提示等）在 MIT 連續送出時改寫在狀態列；詢問一律當作「否」，只會取消參數寫入，不影響停止與急停。⚙ 連線設定、進階設定、連線與更新、匯出診斷包在 MIT 連續送出時不開啟（它們的視窗會鎖住畫面）。MIT 停止時對話框照常出現，並開在正在使用的視窗上。`tests/test_dialogs.py` 數每個檔案直接開對話框的次數，只准減少。實機步驟 50 待操作員。

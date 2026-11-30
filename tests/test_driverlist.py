@@ -548,3 +548,61 @@ def test_language_never_changes_a_catalog_number():
     for code in ("EN", "CHS"):
         driverlist.set_language(code)
         assert numbers() == ch, code
+
+
+def test_bundled_files_are_trusted():
+    assert load_driver_file("OMS2", "MD1", 100).trusted
+
+
+def test_an_exact_copy_of_a_published_file_is_trusted_even_with_a_bom_and_crlf(tmp_path):
+    _copy_bundled(tmp_path, "OMS2MD1_V0100_Note_CH", "copy")
+    for name in ("copy.mdi2", "copy.ddi2"):
+        path = tmp_path / name
+        path.write_bytes(
+            b"\xef\xbb\xbf" + path.read_text(encoding="utf-8").replace("\n", "\r\n").encode("utf-8")
+        )
+    d = driver_file_for("OMS2MD1V100b", external=tmp_path)
+    assert d.origin == "external" and d.trusted
+
+
+def test_an_edited_external_file_is_not_trusted(tmp_path):
+    _copy_bundled(tmp_path, "OMS2MD1_V0100_Note_CH", "edited")
+    path = tmp_path / "edited.mdi2"
+    text = path.read_text(encoding="utf-8")
+    path.write_text(text.replace("01-03:,40,40,40,2", "01-03:,40,40,400,2", 1), encoding="utf-8")
+    d = driver_file_for("OMS2MD1V100b", external=tmp_path)
+    assert d.origin == "external" and d.params["01-03"].max == 400 and not d.trusted
+
+
+def test_an_edited_ddi2_alone_makes_the_file_set_untrusted(tmp_path):
+    _copy_bundled(tmp_path, "OMS2MD1_V0100_Note_CH", "edited")
+    path = tmp_path / "edited.ddi2"
+    text = path.read_text(encoding="utf-8")
+    path.write_text(text.replace("單位: RPM", "單位: rpm", 1), encoding="utf-8")
+    d = driver_file_for("OMS2MD1V100b", external=tmp_path)
+    assert d.has_ddi2 and not d.trusted
+
+
+def test_the_offline_list_marks_an_unpublished_external_file(tmp_path, monkeypatch):
+    import dexmart.driverlist as driverlist
+    from dexmart_hmi.pages import offline_files
+
+    _copy_bundled(tmp_path, "OMS2MD1_V0100_Note_CH", "edited")
+    path = tmp_path / "edited.mdi2"
+    path.write_text(path.read_text(encoding="utf-8").replace("M1: 馬達極數", "M1: 極數", 1), encoding="utf-8")
+    _copy_bundled(tmp_path, "OMS1MD1_V0101_Note_CH", "copy")
+    monkeypatch.setattr(driverlist, "EXTERNAL_DIR", tmp_path)
+    labels = offline_files()[0]
+    assert "OMS2MD1 V0100（外部，未驗證）" in labels and "OMS1MD1 V0101（外部）" in labels
+
+
+def test_the_trusted_list_names_every_bundled_file():
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    result = subprocess.run(
+        [sys.executable, "scripts/driverlist_trusted.py", "--check"], cwd=root, capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stdout + result.stderr

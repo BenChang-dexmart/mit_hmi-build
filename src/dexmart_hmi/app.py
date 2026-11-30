@@ -2309,7 +2309,12 @@ class App(tk.Tk):
                         if driver
                         else T("無（只能原始讀寫）"),
                     ),
-                    T("參數檔來源：{p}", p=f"{driver.source} ({driver.origin})" if driver else "-"),
+                    T(
+                        "參數檔來源：{p}",
+                        p=f"{driver.source} ({driver.origin if driver.trusted else T('外部，未驗證')})"
+                        if driver
+                        else "-",
+                    ),
                     T(
                         "外部參數檔資料夾：{d}",
                         d=f"{folder}" + ("" if folder.is_dir() else " " + T("（不存在）")),

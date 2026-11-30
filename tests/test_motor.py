@@ -84,6 +84,54 @@ def test_unlisted_device_name_without_ddi2_or_verified_firmware_is_refused(bench
     assert drive.od[(0x3014, 0)] == 0
 
 
+def _edited_external_file(tmp_path, monkeypatch):
+    """A copy of the bundled OMS2MD1 V0100 file set with one description changed: not a published file."""
+    import dexmart.driverlist as driverlist
+
+    src = files("dexmart").joinpath("data", "driverlist")
+    for suffix in ("mdi2", "ddi2"):
+        text = src.joinpath(f"OMS2MD1_V0100_Note_CH.{suffix}").read_text(encoding="utf-8-sig")
+        if suffix == "mdi2":
+            text = text.replace("M1: 馬達極數", "M1: 馬達極數 (edited)", 1)
+        (tmp_path / f"OMS2MD1_V0100.{suffix}").write_text(text, encoding="utf-8")
+    monkeypatch.setattr(driverlist, "EXTERNAL_DIR", tmp_path)
+
+
+def test_an_unpublished_external_file_with_ddi2_never_gives_control(bench, tmp_path, monkeypatch):
+    _, drive, _, session = bench
+    _edited_external_file(tmp_path, monkeypatch)
+    motor = Motor(session, 6, replace(get_model("PJI106"), verified_firmware=()), load_params())
+    assert motor.driver.origin == "external" and motor.driver.has_ddi2 and not motor.driver.trusted
+    assert not motor.control_allowed
+    for call in (motor.prepare, lambda: motor.multidrive().prepare(), lambda: motor.cia402().prepare()):
+        with pytest.raises(SafetyError, match="not a published"):
+            call()
+    with pytest.raises(SafetyError, match="not a published"):
+        motor.write_net_io(0, confirm=True)
+    assert drive.mit_frames == [] and drive.od[(0x3014, 0)] == 0
+
+
+def test_a_verified_firmware_still_gives_control_with_an_unpublished_file(bench, tmp_path, monkeypatch):
+    _, _, _, session = bench
+    _edited_external_file(tmp_path, monkeypatch)
+    motor = Motor(session, 6, get_model("PJI106"), load_params())
+    assert motor.verified and not motor.driver.trusted and motor.control_allowed
+
+
+def test_an_unpublished_external_file_needs_access_level_3_for_every_write(bench, tmp_path, monkeypatch):
+    _, drive, _, session = bench
+    _edited_external_file(tmp_path, monkeypatch)
+    motor = Motor(session, 6, get_model("PJI106"), load_params())
+    before = drive.ram[(1, 4)]
+    with pytest.raises(SafetyError, match="not a published"):
+        motor.write_raw("01-04", 4000, "ram")
+    with pytest.raises(SafetyError, match="not a published"):
+        motor.write_many({"01-04": 4000}, "ram")
+    assert drive.ram[(1, 4)] == before
+    motor.access_level = 3
+    assert motor.write_raw("01-04", 4000, "ram") == 4000
+
+
 def test_unknown_firmware_without_file_refuses_every_write(bench, verified_model):
     _, _, _, session = bench
     from dexmart.transport.mock import MockDrive

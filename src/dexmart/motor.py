@@ -277,6 +277,12 @@ class Motor:
                     f"node {self.node}: firmware {ident.firmware_version!r} is not in {self.model.name} "
                     "verified_firmware and has no DRIVERLIST file with a .ddi2; control is refused"
                 )
+            if not driver.trusted:
+                raise SafetyError(
+                    f"node {self.node}: firmware {ident.firmware_version!r} is not in {self.model.name} "
+                    f"verified_firmware and its DRIVERLIST file {driver.source} is not a published file; "
+                    "control is refused"
+                )
         if ident.device_name not in self.model.device_names and not self._name_warned:
             self._name_warned = True
             log.warning(
@@ -1220,6 +1226,12 @@ class Motor:
 
     def _check_rule(self, entry: Entry) -> None:
         reason = write_refusal(entry, self.access_level)
+        driver = self._require_driver()
+        if reason is None and not driver.trusted and self.access_level < ENGINEER_LEVEL:
+            reason = (
+                f"{entry.id}: the parameter file {driver.source} is not a published file; "
+                f"writes from it need access level {ENGINEER_LEVEL}"
+            )
         if reason:
             raise SafetyError(f"node {self.node}: {reason}")
 

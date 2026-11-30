@@ -97,8 +97,8 @@ class MultiDrive:
         """Check firmware and control mode, find the RPDO that carries this command set. Returns its number."""
         m = self._motor
         m._require_can("Multi-Drive over RPDO")
+        generation = m._mode_generation()  # before the gate: a file reload after it bumps the generation
         m._require_control()
-        generation = m._mode_generation()
         m._require_mode_applied()
         mode = m.read_raw("01-11", "ram")
         if mode not in (0, 1, 2):

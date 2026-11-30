@@ -185,6 +185,25 @@ def test_a_reload_that_loses_control_clears_every_prepare(bench, tmp_path, monke
     assert drive.mit_frames == []
 
 
+@pytest.mark.parametrize("mode", ["multidrive", "cia402"])
+def test_a_file_reload_right_after_the_control_gate_fails_prepare(bench, mode):
+    _, drive, _, session = bench
+    motor = Motor(session, 6, get_model("PJI106"), load_params())
+    drive.ram[(1, 11)] = 0 if mode == "multidrive" else 5
+    obj = motor.multidrive() if mode == "multidrive" else motor.cia402()
+    gate = motor._require_control
+
+    def gate_then_reload():
+        out = gate()
+        motor._invalidate_modes()  # what reload_driver_texts does when the file loses control
+        return out
+
+    motor._require_control = gate_then_reload
+    with pytest.raises(SafetyError, match="call it again"):
+        obj.prepare()
+    assert not obj.prepared
+
+
 def test_write_param_is_refused_when_the_file_changes_after_the_value_was_converted(bench):
     _, drive, _, session = bench
     motor = Motor(session, 6, get_model("PJI106"), load_params())

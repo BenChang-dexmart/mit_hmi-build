@@ -242,8 +242,8 @@ class Cia402:
     def prepare(self) -> str:
         m = self._motor
         m._require_can("CiA 402")
+        generation = m._mode_generation()  # before the gate: a file reload after it bumps the generation
         m._require_control()
-        generation = m._mode_generation()
         m._require_mode_applied()
         mode = m.read_raw("01-11", "ram")
         if mode != 5:

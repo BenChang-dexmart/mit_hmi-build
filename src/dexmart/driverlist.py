@@ -428,6 +428,15 @@ def _text(path: Path | Traversable) -> str:
 TRUSTED_LIST = "driverlist-trusted.txt"
 
 
+def _read_as_scanned(path: Path | Traversable, found: "FileSet") -> str:
+    """The file's text, refused (ValueError) when its header is no longer the one the scan matched."""
+    text = _text(path)
+    header = _header(list(itertools.islice(csv.reader(io.StringIO(text)), 8)))
+    if header != (found.model, found.fw, found.version):
+        raise ValueError(f"{path.name}: header {header} changed after the scan")
+    return text
+
+
 def _digest(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
@@ -662,7 +671,7 @@ def _localize(params: dict, groups: dict, data: dict, found: FileSet) -> list[tu
     stay from the base. Returns the (file, text) pairs it read."""
     if found.text_mdi2 is None:
         return []
-    text = _text(found.text_mdi2)
+    text = _read_as_scanned(found.text_mdi2, found)
     read: list[tuple[Path | Traversable, str]] = [(found.text_mdi2, text)]
     other = parse_mdi2(text)[1]
     titles = parse_group_titles(text)
@@ -679,7 +688,7 @@ def _localize(params: dict, groups: dict, data: dict, found: FileSet) -> list[tu
     groups.update({g: t for g, t in titles.items() if g not in bad})
     if found.ddi2 is None or found.text_ddi2 is None:
         return read
-    other_text = _text(found.text_ddi2)
+    other_text = _read_as_scanned(found.text_ddi2, found)
     read.append((found.text_ddi2, other_text))
     odata = parse_ddi2(other_text)
     for key in ("monitor_user", "monitor_engineer", "alarm_history", "com_error_history", "diagnosis"):
@@ -702,11 +711,11 @@ def _load(found: FileSet) -> DriverFile:
     source = str(found.mdi2) if found.origin == "external" else found.mdi2.name
     try:
         # published is decided from the texts parsed here, not from a second read the file may change under
-        text = _text(found.mdi2)
+        text = _read_as_scanned(found.mdi2, found)
         read: list[tuple[Path | Traversable, str]] = [(found.mdi2, text)]
         data = {}
         if found.ddi2 is not None:
-            ddi2_text = _text(found.ddi2)
+            ddi2_text = _read_as_scanned(found.ddi2, found)
             read.append((found.ddi2, ddi2_text))
             data = parse_ddi2(ddi2_text)
         params, groups = parse_mdi2(text)[1], parse_group_titles(text)

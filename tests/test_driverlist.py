@@ -626,6 +626,27 @@ def test_the_published_check_uses_the_text_that_was_parsed(tmp_path, monkeypatch
     assert d.params["01-03"].name.endswith("(edited)") and not d.published
 
 
+def test_a_file_whose_header_changed_after_the_scan_is_refused(tmp_path, monkeypatch):
+    import dexmart.driverlist as driverlist
+
+    _copy_bundled(tmp_path, "OMS2MD1_V0100_Note_CH", "x")
+    other = files("dexmart").joinpath("data", "driverlist")
+    swapped = next(p for p in other.iterdir() if p.name.endswith("_CH.ddi2") and "OMS2MD1" not in p.name)
+    real = driverlist._text
+    reads = {"n": 0}
+
+    def text(path):
+        if str(path).endswith("x.ddi2"):
+            reads["n"] += 1
+            if reads["n"] == 2:  # read 1 is the scan's header check, read 2 the parse
+                return real(swapped)
+        return real(path)
+
+    monkeypatch.setattr(driverlist, "_text", text)
+    with pytest.raises(ConfigError, match="header"):
+        driver_file_for("OMS2MD1V100b", external=tmp_path)
+
+
 def test_the_published_list_ships_in_the_package_and_the_frozen_build():
     import tomllib
     from pathlib import Path

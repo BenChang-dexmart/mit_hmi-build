@@ -151,6 +151,57 @@ def test_a_file_that_becomes_unpublished_on_reload_clears_prepare(bench, tmp_pat
     assert drive.mit_frames == []
 
 
+def _published_external_pair(tmp_path, monkeypatch):
+    import dexmart.driverlist as driverlist
+
+    src = files("dexmart").joinpath("data", "driverlist")
+    for suffix in ("mdi2", "ddi2"):
+        text = src.joinpath(f"OMS2MD1_V0100_Note_CH.{suffix}").read_text(encoding="utf-8-sig")
+        (tmp_path / f"OMS2MD1_V0100.{suffix}").write_text(text, encoding="utf-8")
+    monkeypatch.setattr(driverlist, "EXTERNAL_DIR", tmp_path)
+
+
+@pytest.mark.parametrize("edit", ["unpublish", "remove ddi2"])
+def test_a_reload_that_loses_control_clears_every_prepare(bench, tmp_path, monkeypatch, edit):
+    _, drive, _, session = bench
+    _published_external_pair(tmp_path, monkeypatch)
+    motor = Motor(session, 6, replace(get_model("PJI106"), verified_firmware=()), load_params())
+    motor.prepare()
+    cia402, multidrive = motor.cia402(), motor.multidrive()
+    drive.ram[(1, 11)] = 0
+    multidrive.prepare()
+    drive.ram[(1, 11)] = 5  # CIA402_CAN
+    cia402.prepare()
+    assert multidrive.prepared and cia402.prepared
+    if edit == "unpublish":
+        _edited_external_file(tmp_path, monkeypatch)
+    else:
+        (tmp_path / "OMS2MD1_V0100.ddi2").unlink()
+    motor.reload_driver_texts()
+    assert not motor.control_allowed
+    assert not cia402.prepared and not multidrive.prepared
+    with pytest.raises(SafetyError, match="prepare"):
+        motor.enable()
+    assert drive.mit_frames == []
+
+
+def test_write_param_is_refused_when_the_file_changes_after_the_value_was_converted(bench):
+    _, drive, _, session = bench
+    motor = Motor(session, 6, get_model("PJI106"), load_params())
+    before = drive.ram[(1, 4)]
+    param_info = motor.param_info
+
+    def convert_then_reload(pid):
+        entry = param_info(pid)
+        motor.reload_driver_texts()
+        return entry
+
+    motor.param_info = convert_then_reload
+    with pytest.raises(SafetyError, match="driver file changed"):
+        motor.write_param("01-04", 4000, "ram")
+    assert drive.ram[(1, 4)] == before
+
+
 def test_a_dynamic_page_is_not_selected_when_the_file_changes_after_the_page_check(bench):
     _, drive, _, session = bench
     motor = Motor(session, 6, get_model("PJI106"), load_params())

@@ -355,11 +355,11 @@ class Motor:
             except ConfigError:
                 return  # keep the file already in use
             if driver is not None:
-                if (
-                    driver.published != current.published
-                ):  # the file was edited: prepare() checked the old one
+                if (driver.published, driver.has_ddi2) != (current.published, current.has_ddi2):
+                    # the file was edited: every prepare() passed the control gate with the old one
                     with self._cond:
                         self._limits = None
+                    self._invalidate_modes()
                 self._catalog = build_catalog(driver, self._params)
                 self._driver = driver
 
@@ -453,7 +453,10 @@ class Motor:
 
     def write_param(self, pid: str, value: float, target: str, *, confirm: bool = False) -> int:
         """Write an engineering value within the DRIVERLIST range, then read it back. Returns the raw value."""
-        return self._write(pid, self.param_info(pid).to_raw(value), target, confirm=confirm)
+        with self._op_lock:  # the file that converts the value is the file the write is checked against
+            driver = self._require_driver()
+            raw = self.param_info(pid).to_raw(value)
+        return self._write(pid, raw, target, confirm=confirm, driver=driver)
 
     def write_raw(
         self,

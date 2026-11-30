@@ -2154,6 +2154,75 @@ def test_keypad_has_no_bit_row_for_an_enum_row(app):
         d.destroy()
 
 
+def test_keypad_numbers_each_bit_above_its_cell(app):
+    """User 2026-11-30: without numbers, editing bit 1 meant counting cells from the right."""
+    from dexmart_hmi.pages import CalcDialog
+
+    _connect(app)
+    d = CalcDialog(app, "05-30", {"eep": 5, "ram": 1})
+    try:
+        assert sorted(d.bit_numbers) == list(range(16))
+        for b, number in d.bit_numbers.items():
+            cell = d.bit_labels[b].grid_info()
+            above = number.grid_info()
+            assert str(number.cget("text")) == str(b)
+            assert above["column"] == cell["column"] and above["row"] < cell["row"]
+        columns = [int(d.bit_numbers[b].grid_info()["column"]) for b in range(15, -1, -1)]
+        assert columns == sorted(columns)  # bit 15 on the left, bit 0 on the right
+    finally:
+        d.destroy()
+
+
+def test_keypad_limit_tables_are_writable_at_level_3_only(app):
+    from dexmart_hmi.pages import CalcDialog
+
+    _connect(app)
+    d = CalcDialog(app, "03-05", {"eep": 100, "ram": 100, "default": 100, "max": 1000, "min": 0})
+    try:
+        states = {k: str(b.cget("state")) for k, b in d.target_buttons.items()}
+        assert states == {
+            "eep": "normal",
+            "default": "disabled",
+            "max": "disabled",
+            "min": "disabled",
+            "ram": "normal",
+        }
+    finally:
+        d.destroy()
+    app.access_level = 3
+    d = CalcDialog(app, "03-05", {"eep": 100, "ram": 100, "default": 100, "max": 1000, "min": 0})
+    try:
+        assert {str(b.cget("state")) for b in d.target_buttons.values()} == {"normal"}
+    finally:
+        d.destroy()
+
+
+def test_limit_table_write_asks_first_and_reads_back(app, monkeypatch):
+    from dexmart_hmi.pages import CalcDialog
+
+    _connect(app)
+    app.access_level = 3
+    drive, asked, answer, written = _drive(app), [], [False], []
+    monkeypatch.setattr(
+        "tkinter.messagebox.askyesno", lambda title, text, **k: asked.append(text) or answer[0]
+    )
+    old = drive.max[(3, 5)]
+    values = {"eep": 100, "ram": 100, "default": 100, "max": old, "min": 0}
+    d = CalcDialog(app, "03-05", values, lambda *result: written.append(result))
+    d.target.set("max")
+    d._target_picked()
+    d.display.set("900")
+    d._ok()
+    _pump(app, 0.5)
+    assert "Node 6" in asked[0] and f"{old} → 900" in asked[0]
+    assert drive.max[(3, 5)] == old and d.winfo_exists()  # No: nothing written, the keypad stays open
+    answer[0] = True
+    d._ok()
+    _until(app, lambda: written, 30.0)
+    assert written == [("03-05", "max", 900)] and drive.max[(3, 5)] == 900  # the value read back
+    assert app.calc_target == "eep"  # the next keypad does not start on a limit table
+
+
 def test_params_page_offline_view_shows_a_file_and_hides_when_connected(app):
     params = app.pages["params"]
     labels = params.offline_box.cget("values")

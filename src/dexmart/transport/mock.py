@@ -423,9 +423,10 @@ class MockDrive:
         tables = (
             (RAM_BASE, self.ram, True),
             (EEP_BASE, self.eep, True),
-            (DEFAULT_BASE, self.default, False),
-            (MAX_BASE, self.max, False),
-            (MIN_BASE, self.min, False),
+            # writable as A_HMI writes them; whether a real drive accepts table writes is UNKNOWN
+            (DEFAULT_BASE, self.default, True),
+            (MAX_BASE, self.max, True),
+            (MIN_BASE, self.min, True),
         )
         for base, store, writable in tables:
             if base + 1 <= index <= base + 9 and 1 <= sub <= 32:

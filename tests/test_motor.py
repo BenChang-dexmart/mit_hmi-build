@@ -412,7 +412,8 @@ def test_write_ram_then_eep(bench):
         ("01-11", 3, "ram", ConfigError, "not in"),
         ("10-01", 1, "ram", ConfigError, "no CAN mapping"),
         ("07-23", 3.3, "eep", SafetyError, "confirm"),
-        ("07-23", 3.3, "max", ConfigError, "writes go to"),
+        ("07-23", 3.3, "max", SafetyError, "confirm"),
+        ("07-23", 3.3, "flash", ConfigError, "writes go to"),
     ],
 )
 def test_write_rejections_send_nothing(bench, pid, value, target, error, match):
@@ -1541,6 +1542,107 @@ def test_a_stop_during_a_single_rows_range_read_sends_no_download(bench, monkeyp
     with pytest.raises(SafetyError, match="stop"):
         motor.write_raw("06-27", 51, "eep", confirm=True, stop=lambda: bool(stopped))
     assert stopped and _downloads(transport, sent) == [] and drive.eep[(6, 27)] != 51
+
+
+def test_a_limit_table_write_needs_level_3_and_confirm_and_reads_back(bench):
+    """03-05 in the file: 0..1000; the mock drive's EEP, RAM and Default are 100, Max 65535, Min 0."""
+    motor, drive, transport, _ = bench
+    sent = len(transport.sent)
+    with pytest.raises(SafetyError, match="access level 3"):
+        motor.write_raw("03-05", 900, "max", confirm=True)
+    motor.access_level = 3
+    with pytest.raises(SafetyError, match="confirm"):
+        motor.write_raw("03-05", 900, "max")
+    assert _downloads(transport, sent) == [] and drive.max[(3, 5)] == 0xFFFF
+    assert motor.write_raw("03-05", 900, "max", confirm=True) == 900
+    assert motor.write_raw("03-05", 50, "min", confirm=True) == 50
+    assert motor.write_raw("03-05", 200, "default", confirm=True) == 200
+    assert (drive.max[(3, 5)], drive.min[(3, 5)], drive.default[(3, 5)]) == (900, 50, 200)
+    assert drive.eep[(3, 5)] == drive.ram[(3, 5)] == 100
+
+
+@pytest.mark.parametrize(
+    "raw, table, match",
+    [
+        (1001, "max", "outside 0..1000"),  # the parameter file's range
+        (99, "max", "Default 100"),  # below the drive's current Default, EEP and RAM
+        (101, "min", "Default 100"),
+        (1000, "default", "Max 900"),
+    ],
+)
+def test_a_limit_table_write_keeps_the_drives_order_and_the_files_range(bench, raw, table, match):
+    motor, drive, transport, _ = bench
+    motor.access_level = 3
+    drive.max[(3, 5)] = 900
+    sent = len(transport.sent)
+    with pytest.raises(ConfigError, match=match):
+        motor.write_raw("03-05", raw, table, confirm=True)
+    assert _downloads(transport, sent) == []
+
+
+def test_a_limit_table_write_keeps_eep_and_ram_inside_the_new_range(bench):
+    motor, drive, transport, _ = bench
+    motor.access_level = 3
+    drive.default[(3, 5)] = 200
+    drive.ram[(3, 5)] = 300
+    sent = len(transport.sent)
+    with pytest.raises(ConfigError, match="RAM 300"):
+        motor.write_raw("03-05", 250, "max", confirm=True)
+    with pytest.raises(ConfigError, match="EEP 100"):
+        motor.write_raw("03-05", 150, "min", confirm=True)
+    assert _downloads(transport, sent) == []
+
+
+def test_a_limit_table_write_is_refused_while_mit_is_enabled(bench):
+    motor, drive, transport, _ = bench
+    motor.access_level = 3
+    motor.set_watchdog(None)  # its FD would end MIT before the write
+    motor.prepare()
+    motor.enable()
+    sent = len(transport.sent)
+    with pytest.raises(SafetyError, match="MIT"):
+        motor.write_raw("03-05", 900, "max", confirm=True)
+    assert _downloads(transport, sent) == []
+    motor.disable()
+    assert motor.write_raw("03-05", 900, "max", confirm=True) == 900
+
+
+def test_a_limit_table_write_is_refused_after_a_net_io_command_until_x_is_cleared(rig):
+    controller, motor, drive = rig
+    motor.access_level = 3
+    motor.write_net_io(0x0001, confirm=True)
+    with pytest.raises(SafetyError, match="Net IO"):
+        motor.write_raw("03-05", 900, "max", confirm=True)
+    assert controller.run_stops([motor]) == {}
+    assert motor.write_raw("03-05", 900, "max", confirm=True) == 900
+
+
+def test_a_limit_table_write_is_refused_on_a_row_whose_range_is_not_from_the_file(bench):
+    """07-23's range comes from params.json; the drive's own Max/Min is what guards it (bench 2026-10-05)."""
+    motor, drive, transport, _ = bench
+    motor.access_level = 3
+    assert motor.catalog["07-23"].check_drive_range
+    sent = len(transport.sent)
+    with pytest.raises(SafetyError, match="params.json"):
+        motor.write_raw("07-23", 0, "max", confirm=True)
+    assert _downloads(transport, sent) == []
+
+
+def test_a_level_drop_during_a_limit_table_writes_reads_sends_no_download(bench, monkeypatch):
+    motor, drive, transport, _ = bench
+    motor.access_level = 3
+    _on_range_read(motor, monkeypatch, "03-05", lambda: setattr(motor, "access_level", 0))
+    sent = len(transport.sent)
+    with pytest.raises(SafetyError, match="access level 3"):
+        motor.write_raw("03-05", 200, "default", confirm=True)
+    assert _downloads(transport, sent) == [] and drive.default[(3, 5)] == 100
+
+
+def test_batch_writes_still_refuse_the_limit_tables(bench):
+    motor, *_ = bench
+    motor.access_level = 3
+    with pytest.raises(ConfigError, match="'ram' or 'eep'"):
+        motor.write_many({"03-05": 200}, "max", confirm=True)
 
 
 def test_a_stop_during_the_dynamic_pages_select_read_sends_no_page_write(bench, monkeypatch):

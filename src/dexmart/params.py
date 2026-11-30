@@ -6,13 +6,14 @@ from dataclasses import dataclass
 from .errors import ConfigError
 
 EEP_BASE = 0x3000  # 3001h..3009h = EEP groups 01..09
-DEFAULT_BASE = 0x300A  # 300Bh..3013h = default values (read-only here)
-MAX_BASE = 0x3014  # 3015h..301Dh = maximum values (read-only here)
-MIN_BASE = 0x301E  # 301Fh..3027h = minimum values (read-only here)
+DEFAULT_BASE = 0x300A  # 300Bh..3013h = default values
+MAX_BASE = 0x3014  # 3015h..301Dh = maximum values
+MIN_BASE = 0x301E  # 301Fh..3027h = minimum values
 RAM_BASE = 0x303C  # 303Dh..3045h = RAM groups 01..09
 _BASES = {"ram": RAM_BASE, "eep": EEP_BASE, "default": DEFAULT_BASE, "max": MAX_BASE, "min": MIN_BASE}
 READ_TARGETS = tuple(_BASES)
-WRITE_TARGETS = ("ram", "eep")
+WRITE_TARGETS = ("ram", "eep")  # batch writes, the OD view and parameter files
+LIMIT_TABLES = ("default", "max", "min")  # one row at a time, access level 3 (Motor.write_raw)
 _ID = re.compile(r"(\d{2})-(\d{2})")
 
 

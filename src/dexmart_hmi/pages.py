@@ -33,6 +33,7 @@ from dexmart.errors import (
     SessionClosedError,
 )
 from dexmart.motor import NODE_ID_PARAM, WARNING_HISTORY_SUBS
+from dexmart.params import LIMIT_TABLES
 from dexmart.snapshot import Snapshot, load_pelb, save_pelb
 
 from . import log, theme
@@ -109,10 +110,11 @@ def _desc_box(parent):
 
 # --------------------------------------------------------------------------- 小算盤 (A_HMI §3.2)
 class CalcDialog(tk.Toplevel):
-    """Keypad dialog. 數值 writes EEP, Ram writes RAM; 預設值／最大值／最小值 are shown, not writable.
-    Rows without an enum get a bit row (bits 15..0) above the keypad, kept in step with the number; bits outside
-    the row's writable mask are disabled (Motor refuses to change them). The number starts at the chosen
-    target's current value, so a bit can be flipped without retyping the rest."""
+    """Keypad dialog. 數值 writes EEP, Ram writes RAM; 預設值／最大值／最小值 are writable at access level 3 only
+    (Motor enforces it at the download). Rows without an enum get a bit row (bits 15..0, each numbered above its
+    cell) above the keypad, kept in step with the number; bits outside the row's writable mask are disabled
+    (Motor refuses to change them). The number starts at the chosen target's current value, so a bit can be
+    flipped without retyping the rest."""
 
     def __init__(self, app, pid: str, values: dict, on_written=None, target: str | None = None):
         super().__init__(app)
@@ -132,23 +134,27 @@ class CalcDialog(tk.Toplevel):
         self.target = tk.StringVar(value=target or app.calc_target)
         left = ttk.LabelFrame(outer, text=T("寫入對象"), padding=8)
         left.grid(row=0, column=0, sticky="ns", padx=(0, 12))
+        tables = app.access_level >= 3  # read once: Motor checks the level again at the download
+        self.target_buttons: dict[str, ttk.Radiobutton] = {}
         for r, (key, label, writable) in enumerate(
             (
                 ("eep", T("數值"), True),
-                ("default", T("預設值"), False),
-                ("max", T("最大值"), False),
-                ("min", T("最小值"), False),
+                ("default", T("預設值"), tables),
+                ("max", T("最大值"), tables),
+                ("min", T("最小值"), tables),
                 ("ram", "Ram", True),
             )
         ):
-            ttk.Radiobutton(
+            button = ttk.Radiobutton(
                 left,
                 text=label,
                 variable=self.target,
                 value=key,
                 state="normal" if writable else "disabled",
                 command=self._target_picked,
-            ).grid(row=r, column=0, sticky="w", pady=5)
+            )
+            button.grid(row=r, column=0, sticky="w", pady=5)
+            self.target_buttons[key] = button
             ttk.Label(left, text=str(values.get(key, "—")), width=8, anchor="e").grid(
                 row=r, column=1, sticky="e"
             )
@@ -181,10 +187,16 @@ class CalcDialog(tk.Toplevel):
             bits.grid(row=2, column=0, columnspan=4, sticky="ew", pady=(0, 6))
             self.bits = [tk.IntVar(value=0) for _ in range(16)]
             self.bit_labels: dict[int, tk.Label] = {}
+            self.bit_numbers: dict[int, tk.Label] = {}
             for b in range(15, -1, -1):
                 col = (15 - b) + (15 - b) // 4  # a spacer column after every 4 bits
                 if b % 4 == 3 and b != 15:
                     tk.Frame(bits, width=8, bg=theme.BG).grid(row=1, column=col - 1)
+                number = tk.Label(
+                    bits, text=str(b), font=("TkSmallCaptionFont",), bg=theme.BG, fg=theme.MUTED
+                )
+                number.grid(row=0, column=col)
+                self.bit_numbers[b] = number
                 writable = bool(entry.writable_mask >> b & 1)
                 cell = tk.Label(
                     bits,
@@ -312,10 +324,24 @@ class CalcDialog(tk.Toplevel):
             app.warn(self.title(), changed if m is app.motor else moved, parent=self)
             self.destroy()
             return
-        # a write clears the MIT ranges (the stream stops, the watchdog sends FD); 01-11 changes the mode
-        if app.refuse_while_controlled(self.title(), m, mit_only=pid != "01-11"):
+        # a write clears the MIT ranges (the stream stops, the watchdog sends FD); 01-11 changes the mode, a
+        # limit table the range a running control is checked against
+        table = target in LIMIT_TABLES
+        if app.refuse_while_controlled(self.title(), m, mit_only=pid != "01-11" and not table):
             return
-        if target == "eep":
+        if table:
+            old = self.values.get(target)
+            text = T(
+                "Node {n}：把 {pid} 的{table}改為 {new}？\n{old} → {new}",
+                n=m.node,
+                pid=pid,
+                table={"default": T("預設值"), "max": T("最大值"), "min": T("最小值")}[target],
+                old="?" if old is None else old,
+                new=raw,
+            )
+            if not app.ask(self.title(), text, parent=self, icon="warning"):
+                return
+        elif target == "eep":
             old = self.values.get("eep")
             text = T(
                 "Node {n}：把 {pid} 寫入 EEP？\n{old} → {new}\n斷電後仍保留。",
@@ -340,10 +366,11 @@ class CalcDialog(tk.Toplevel):
             if m.driver is not file:  # a driver-file change queued before this write ran first
                 raise SafetyError(changed)
             log.info("parameter write", node=m.node, pid=pid, target=target, value=raw)
-            self.app.calc_target = target
-            # the driver file is checked again under the lock
+            if not table:  # the next keypad never starts on a limit table
+                self.app.calc_target = target
+            # the driver file and, for a limit table, the access level are checked again under the lock
             m.write_raw(
-                pid, raw, target, confirm=target == "eep", driver=file, stop=lambda: app.stop_gen != gen
+                pid, raw, target, confirm=target != "ram", driver=file, stop=lambda: app.stop_gen != gen
             )
             try:
                 return m.read_raw(pid, target)
@@ -540,7 +567,7 @@ class ParamsPage(Page):
         self._fill()
         m = motor
 
-        def read_constants():  # the drive's own default/max/min tables do not change
+        def read_constants():  # read once: only the keypad writes these tables, and _written updates them
             return {t: m.read_all(t).values for t in ("default", "max", "min")}
 
         def done(values):

@@ -523,6 +523,7 @@ TABLE: dict[str, str] = {
     "{w} 控制中：請先停止（Disable、Disable Voltage 或關閉該視窗）再執行。": "{w} is controlling this axis: stop it first (Disable, Disable Voltage or close that window).",
     "關閉視窗時 FREE 沒有送出，馬達可能仍在運轉：請立即切斷馬達電源！\n（{e}）": "FREE was NOT sent when the window closed; the motor may still be running. Cut motor power now!\n({e})",
     "Node {n}：把 {pid} 寫入 EEP？\n{old} → {new}\n斷電後仍保留。": "Node {n}: write {pid} to EEP?\n{old} → {new}\nIt is kept after power-off.",
+    "Node {n}：把 {pid} 的{table}改為 {new}？\n{old} → {new}": "Node {n}: set the {table} of {pid} to {new}?\n{old} → {new}",
     "這是 Node ID：重新上電後驅動器改用新的 Node，要到連線設定改成新的 Node 才連得上。": "This is the node ID: after the next power-on the drive uses the new node; change the node in the connection settings to reach it.",
     "這是通訊速率：重新上電後，轉接器與連線設定要改成相同的速率才連得上。": "This is the communication rate: after the next power-on the adapter and the connection settings must use the same rate.",
     "這是控制模式：重新上電後驅動器以新的模式啟動。": "This is the control mode: after the next power-on the drive starts in the new mode.",

@@ -555,10 +555,9 @@ def test_net_io_follows_the_axis_switch_and_names_the_node(multi, monkeypatch):
     multi.select_axis(7)
     _until(multi, lambda: page._read_node == 7)
     assert not page.x_vars[3].get()  # node 7's word, not node 6's
-    asked = []
-    monkeypatch.setattr(multi, "confirm", lambda title, text, motor=None, **k: asked.append(text) or False)
     page.write()
-    assert asked and "Node 7" in asked[0]
+    _until(multi, lambda: not page._sending)
+    assert drives[7].od[(0x3014, 0)] == 0 and drives[6].od[(0x3014, 0)] == 0b1000
 
 
 def test_file_window_refuses_to_write_after_an_axis_switch(multi, monkeypatch):
@@ -810,6 +809,32 @@ def test_net_io_names_each_x_function_and_marks_motion(multi):
     assert page.motion_bits == {0, 2} and not hasattr(page, "y_vars")
     assert [page._rows[b][2].cget("text") for b in page.visible_bits] == ["X0", "X2", "X3"]  # user 2026-11-17
     assert "12" in page.note.cget("text")  # the 12 unassigned inputs are named, not listed
+
+
+def test_net_io_send_goes_out_without_a_confirm_box(multi, monkeypatch):
+    """Chaim 2026-11-30, user decision 直接送出: 送出訊號 writes X at once; the SDK still gets confirm=True."""
+
+    def no_box(*a, **k):
+        raise AssertionError("送出訊號 opened a confirm box")
+
+    monkeypatch.setattr(multi, "confirm", no_box)
+    page, drive = _net_io(multi, {(9, 1): 1, (9, 4): 8})  # X0 FWD, X3 ALM-RST
+    page.x_vars[0].set(True)
+    page.write()
+    _until(multi, lambda: drive.od[(0x3014, 0)] == 1 and page._drive_x == 1)
+    assert page.motion_on() and page.pending_bits() == set()
+
+
+def test_net_io_refusal_goes_to_the_status_bar_while_mit_streams(multi, monkeypatch):
+    """No box hides the MIT stop button: the window's refusals go through App.warn."""
+    boxes = []
+    monkeypatch.setattr("tkinter.messagebox.showwarning", lambda *a, **k: boxes.append(a))
+    page, drive = _net_io(multi, {(9, 1): 1, (9, 16): 1})  # inverted 09-16: refused
+    monkeypatch.setattr(multi, "mit_active", lambda: True)
+    page.x_vars[0].set(True)
+    page.write()
+    _pump(multi, 0.3)
+    assert not boxes and "09-16" in multi.status_label.cget("text") and drive.od[(0x3014, 0)] == 0
 
 
 def test_net_io_marks_unwritten_changes_and_all_off_clears_x(multi, monkeypatch):

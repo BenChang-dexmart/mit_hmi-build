@@ -12,7 +12,7 @@ BASELINE = {
     "minimaster.py": 7,
     "mit_group_window.py": 1,
     "multidrive_window.py": 4,
-    "pages.py": 10,
+    "pages.py": 8,
 }
 
 

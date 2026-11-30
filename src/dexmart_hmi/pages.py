@@ -3861,10 +3861,10 @@ class NetIoPage(ToolPage):
         if m is None:
             return None
         if self._read_node != m.node:
-            messagebox.showwarning(T("寫入 Net IO X"), T("請先讀取 Node {n} 的 Net IO。", n=m.node))
+            self.app.warn(T("寫入 Net IO X"), T("請先讀取 Node {n} 的 Net IO。", n=m.node))
             return None
         if self._blocked:
-            messagebox.showwarning(T("寫入 Net IO X"), self._blocked)
+            self.app.warn(T("寫入 Net IO X"), self._blocked)
             return None
         return m
 
@@ -3899,16 +3899,7 @@ class NetIoPage(ToolPage):
         if m is None:
             return
         x = sum(1 << b for b in self.visible_bits if self.x_vars[b].get())  # unassigned inputs go out as 0
-        on = [f"X{b} {self.functions[b].get()}".strip() for b in range(15) if x >> b & 1]
-        moving = [self.functions[b].get() for b in range(15) if x >> b & 1 and b in self.motion_bits]
-        if not self.app.confirm(
-            T("寫入 Net IO X"),
-            T("Node {n}：送出訊號？\n開啟：{on}", n=m.node, on=", ".join(on) or T("無"))
-            + ("\n\n" + T("會讓馬達運轉：{f}", f=", ".join(moving)) if moving else ""),
-            m,
-        ):
-            return
-        self._send(m, x)
+        self._send(m, x)  # no confirm box (user 2026-11-30): the SDK call still takes confirm=True
 
     def all_off(self):
         m = self._writable()

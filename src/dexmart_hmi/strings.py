@@ -158,8 +158,6 @@ TABLE: dict[str, str] = {
     "重新讀取": "Read again",
     "Node {n} 的 Net IO": "Node {n} Net IO",
     "其餘 {n} 個輸入未指定功能（參數 09-01～09-15 設為 0 = NC），勾選無作用。": "{n} more inputs have no function (09-01..09-15 = 0 = NC); ticking them does nothing.",
-    "會讓馬達運轉：{f}": "Makes the motor turn: {f}",
-    "Node {n}：送出訊號？\n開啟：{on}": "Node {n}: send?\nOn: {on}",
     "Node {n}：全部取消（全部關閉）？": "Node {n}: turn everything off?",
     "請先讀取 Node {n} 的 Net IO。": "Read Node {n}'s Net IO first.",
     "這個參數檔視窗綁定 Node {n}；目前軸已切換，請切回或重新開啟檔案。": "This file window belongs to Node {n}; the axis was switched. Switch back or reopen the file.",

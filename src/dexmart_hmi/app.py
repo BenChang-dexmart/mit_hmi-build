@@ -1158,6 +1158,12 @@ class TimingDialog(tk.Toplevel):
         except ValueError:
             self.app.error(T("連線與更新"), T("SDO 逾時要是 0.05～10 秒"), parent=self)
             return
+        try:
+            ms = theme.monitor_ms(self.app.pages["monitor"].interval.get())
+        except (tk.TclError, ValueError):
+            self.app.error(T("連線與更新"), T("監視資料更新間隔要是 100～5000 ms"), parent=self)
+            return
+        self.app.settings["monitor_ms"] = ms
         self.app.save()
         self.destroy()
 

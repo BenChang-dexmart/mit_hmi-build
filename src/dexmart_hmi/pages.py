@@ -1256,7 +1256,7 @@ class MonitorPage(Page):
             row=3, column=0, columnspan=2, sticky="w", pady=(10, 0)
         )
         ttk.Label(side, text=T("雙擊項目可開圖表"), style="Muted.TLabel").pack(anchor="w", pady=(10, 0))
-        self.interval = tk.IntVar(value=500)
+        self.interval = tk.IntVar(value=app.settings.get("monitor_ms", theme.MONITOR_MS))
         logger = ttk.LabelFrame(side, text=T("數據紀錄器"), padding=10)
         logger.pack(side="bottom", fill="x", pady=(0, 4))
         self.log_btn = ttk.Button(logger, text=T("開始"), command=self.toggle_logger)
@@ -1459,7 +1459,7 @@ class MonitorPage(Page):
         try:
             interval = max(100, int(self.interval.get()))
         except (tk.TclError, ValueError, OverflowError):
-            interval = 500
+            interval = theme.MONITOR_MS
         self._job = self.after(interval * (1 + self._backoff * 3), self._tick)
 
     def clear_history(self, kind: str = ""):

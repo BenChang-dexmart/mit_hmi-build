@@ -231,6 +231,7 @@ TABLE: dict[str, str] = {
     "參數頁更新間隔（秒）": "Parameter refresh interval (s)",
     "監視資料更新間隔（ms）": "Monitor refresh interval (ms)",
     "SDO 逾時要是 0.05～10 秒": "The SDO timeout must be 0.05 to 10 s",
+    "監視資料更新間隔要是 100～5000 ms": "The monitor refresh interval must be 100 to 5000 ms",
     # toolbar and menus
     "連線": "Connect",
     "中斷連線": "Disconnect",

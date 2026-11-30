@@ -1028,6 +1028,35 @@ def test_settings_dialogs_refuse_a_bad_sdo_timeout(app, monkeypatch, value):
     assert dialog.result is None and len(errors) == 3
 
 
+def test_monitor_interval_starts_at_100_ms_and_keeps_the_chosen_value(app, monkeypatch):
+    from types import SimpleNamespace
+
+    from dexmart_hmi import theme
+    from dexmart_hmi.__main__ import merge_settings
+    from dexmart_hmi.app import TimingDialog
+
+    monitor = app.pages["monitor"]
+    assert monitor.interval.get() == 100
+    errors = []
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda *a, **k: errors.append(a))
+    dialog = SimpleNamespace(app=app, sdo=SimpleNamespace(get=lambda: "0.5"), destroy=lambda: None)
+    monitor.interval.set(300)
+    TimingDialog._ok(dialog)
+    assert theme.load_settings()["connection"]["monitor_ms"] == 300 and not errors
+    for bad in (50, 6000):
+        monitor.interval.set(bad)
+        TimingDialog._ok(dialog)
+        assert app.settings["monitor_ms"] == 300 and len(errors) == 1
+        errors.clear()
+    defaults = {"backend": "mock", "channel": "can0", "nodes": "6"}
+    assert merge_settings(defaults, {"connection": {"monitor_ms": 300}}, {})["monitor_ms"] == 300
+    for junk in (True, "300", 50, 6000, 2.5, None):
+        assert "monitor_ms" not in merge_settings(defaults, {"connection": {"monitor_ms": junk}}, {})
+    app.set_language("en")  # the rebuilt page starts from the saved value
+    _pump(app, 0.5)
+    assert app.pages["monitor"].interval.get() == 300
+
+
 def test_saved_backend_that_no_longer_exists_falls_back_to_defaults(monkeypatch):
     from dexmart_hmi.__main__ import main, merge_settings
 

@@ -227,8 +227,12 @@ def user_backends() -> list[str]:
 
 
 def search_backends(current: str) -> list[str]:
-    """What 自動搜尋 goes through: every interface the dialog offers; a run on a mock backend searches the mocks."""
-    return list(search.MOCK_BACKENDS) if current in search.MOCK_BACKENDS else user_backends()
+    """What 自動搜尋 goes through: the interfaces the dialog offers of the selected one's family, CAN or UART (user
+    2026-11-30: a CAN search also tried every COM port, about 5 s an attempt on a Bluetooth port). A run on a
+    mock backend searches the mocks."""
+    offered = list(search.MOCK_BACKENDS) if current in search.MOCK_BACKENDS else user_backends()
+    uart = current in UART_BACKENDS
+    return [b for b in offered if (b in UART_BACKENDS) == uart]
 
 
 UART_BACKENDS = search.UART_BACKENDS
@@ -554,7 +558,7 @@ class ConnectDialog(tk.Toplevel):
         return saved
 
     def _search_clicked(self, deep: bool = False, only: frozenset | None = None):
-        """自動搜尋: every channel of every interface at every setting (reads only) until a drive answers.
+        """自動搜尋: every channel of the selected interface family (CAN or UART) at every setting (reads only).
         It runs on its own thread so the dialog keeps painting; the button becomes 停止, which ends the search
         between two attempts. The dialog cannot close meanwhile, because the search holds an adapter (gs_usb
         opens once). deep: the slave ids the first search left out (_search_done asks first), only on the

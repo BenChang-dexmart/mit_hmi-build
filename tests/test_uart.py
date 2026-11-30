@@ -259,7 +259,26 @@ def test_the_session_port_is_opened_with_a_write_timeout(monkeypatch):
 
     monkeypatch.setitem(sys.modules, "serial", SimpleNamespace(Serial=fake_serial))
     ModbusSerialTransport("fake-port")
-    assert opened["name"] == "fake-port" and opened["write_timeout"] == WRITE_TIMEOUT_S
+    assert opened["name"] == "fake-port" and WRITE_TIMEOUT_S <= opened["write_timeout"] < 2 * WRITE_TIMEOUT_S
+
+
+def test_the_session_port_write_timeout_covers_an_eight_drive_free_at_1200_baud_ascii_8e2(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    from dexmart.transport.modbus_serial import WRITE_TIMEOUT_S, ModbusSerialTransport
+
+    opened = {}
+
+    def fake_serial(name, baudrate, **kw):
+        opened.update(kw)
+        return ScriptedPort({})
+
+    monkeypatch.setitem(sys.modules, "serial", SimpleNamespace(Serial=fake_serial))
+    ModbusSerialTransport("fake-port", 1200, protocol="ascii", parity="E", stopbits=2)
+    free = modbus.UART_MULTI_DRIVE["FREE"]
+    frame = modbus.encode(modbus.multidrive_body([(i, free, 0, 0) for i in range(1, 9)]), True)
+    assert opened["write_timeout"] >= len(frame) * 12 / 1200 + WRITE_TIMEOUT_S
 
 
 def line_probe(serial, baud=115200, line=(8, "N", 1)):

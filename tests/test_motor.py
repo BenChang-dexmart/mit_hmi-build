@@ -1562,6 +1562,34 @@ def test_a_stop_during_the_09_16_read_after_a_net_io_x_0_does_not_wait_for_it(ri
     assert _net_io_x_writes(controller, sent) == [0, 0] and drive.od[(0x3014, 0)] == 0
 
 
+def test_a_stop_x_0_without_a_reply_during_the_09_16_read_after_a_net_io_x_0_is_sent_again(rig, monkeypatch):
+    controller, motor, drive = rig
+    motor.prepare()
+    motor.write_net_io(1, confirm=True)
+    read, write = motor._net_io_logic, motor._sdo.write_u16
+    writer = threading.Thread(target=lambda: motor.write_net_io(0, confirm=True))
+
+    def lost(index, sub, value):
+        raise SdoTimeoutError("no reply")
+
+    def stop_while_reading():
+        if threading.current_thread() is writer:
+            monkeypatch.setattr(motor._sdo, "write_u16", lost)
+            stopper = threading.Thread(target=lambda: controller.run_stops([motor]))
+            stopper.start()
+            stopper.join(5)
+            monkeypatch.setattr(motor._sdo, "write_u16", write)
+        return read()
+
+    monkeypatch.setattr(motor, "_net_io_logic", stop_while_reading)
+    writer.start()
+    writer.join(5)
+    monkeypatch.setattr(motor, "_net_io_logic", read)
+    sent = len(controller.transport.sent)
+    controller.run_stops([motor])
+    assert _net_io_x_writes(controller, sent) == [0]
+
+
 @pytest.mark.parametrize("stopper", ["run_stops", "close"])
 def test_a_stop_during_a_first_net_io_x_0_that_gets_no_reply_resends_x_0(rig, monkeypatch, stopper):
     controller, motor, drive = rig

@@ -235,6 +235,7 @@ class Motor:
         # One X download at a time, write or stop: a stop's X = 0 always follows an X write that passed its
         # stop check. Taken after _op_lock, before the node's SDO lock; _net_io_off never takes _op_lock.
         self._net_io_lock = threading.Lock()
+        self._net_io_stops = 0
         self._net_io_owner: int | None = None
         self._multidrive = None
         self._cia402 = None
@@ -869,8 +870,11 @@ class Motor:
                 except BaseException:
                     self._net_io_written = True
                     raise
+                stops = self._net_io_stops
             if self._net_io_stop_done(x, logic):
-                self._net_io_written = False
+                with self._net_io_lock:
+                    if self._net_io_stops == stops:
+                        self._net_io_written = False
 
     @contextlib.contextmanager
     def _net_io_x(self, x: int, stop=None):
@@ -970,6 +974,7 @@ class Motor:
                 raise SafetyError(
                     f"node {self.node}: 09-16 = {logic:04X}h inverts Net IO inputs; X not cleared"
                 )
+            self._net_io_stops += 1
             with self._unknown_result_blocks_writes():
                 self._sdo.write_u16(NET_IO_X, 0, 0)
             self._net_io_written = False

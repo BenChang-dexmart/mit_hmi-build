@@ -6638,7 +6638,6 @@ def test_net_io_waits_for_the_emergency_stop_to_clear_x(multi, monkeypatch):
 
 
 def test_net_io_send_clicked_during_the_emergency_stop_is_refused_at_the_click(multi, monkeypatch):
-    """A click while the stop thread has not written X = 0 yet never queues: the job could run after it."""
     _quiet(monkeypatch, multi)
     page, drive = _net_io(multi, {(9, 1): 1, (9, 4): 8}, x=0)  # X0 = FWD, X3 = ALM-RST
     m = page.motor
@@ -6692,8 +6691,6 @@ def test_net_io_all_off_is_not_queued_behind_the_reads_of_sends_it_superseded(mu
 
 
 def test_net_io_send_refused_by_mit_disable_unticks_x(multi, monkeypatch):
-    """MIT Disable raises the stop generation: the queued send is refused, and its ticks must not ride
-    along with the next 送出訊號."""
     _quiet(monkeypatch, multi)
     page, drive = _net_io(multi, {(9, 1): 1, (9, 4): 8}, x=0)  # X0 = FWD, X3 = ALM-RST
     m = page.motor
@@ -6709,7 +6706,7 @@ def test_net_io_send_refused_by_mit_disable_unticks_x(multi, monkeypatch):
     page.x_vars[0].set(True)
     page.write()
     multi.mit.page.disable()
-    monkeypatch.setattr(m, "read_net_io", held_read)  # the refresh after the refused send waits
+    monkeypatch.setattr(m, "read_net_io", held_read)
     gate.set()
     try:
         _until(multi, lambda: not page._sending)

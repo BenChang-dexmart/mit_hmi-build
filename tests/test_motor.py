@@ -1452,7 +1452,7 @@ def test_a_net_io_write_waiting_for_a_stop_whose_x_0_got_no_reply_is_refused(rig
 
     def lost(index, sub, value):
         in_stop.set()
-        time.sleep(0.3)  # the writer passed its first check and now waits for the Net IO lock
+        time.sleep(0.3)
         raise SdoTimeoutError("no reply")
 
     monkeypatch.setattr(motor._sdo, "write_u16", lost)

@@ -513,7 +513,7 @@ class Motor:
                 f"node {self.node}: the driver file changed after {what} was shown; not written"
             )
 
-    def _check_writable(self) -> None:
+    def _check_writable(self, *, need_published: bool = True) -> None:
         """Gates shared by every gated SDO download: session not closing, no earlier unknown result, and a
         DRIVERLIST file or verified firmware (2026-10-16: the file enables SDO writes; motion paths go through
         _require_control()). Stop paths (CiA 402 stop words) do not come through here."""
@@ -524,10 +524,22 @@ class Motor:
                 f"node {self.node}: an earlier write ended with its result unknown; "
                 "create a new Controller and re-read before writing"
             )
-        if self.driver is None and not self.verified:
+        driver = self.driver
+        if driver is None and not self.verified:
             raise ConfigError(
                 f"node {self.node}: no DRIVERLIST file for firmware {self.identity.firmware_version!r} and "
                 "firmware not verified; SDO writes are refused"
+            )
+        if (
+            need_published
+            and driver is not None
+            and not driver.published
+            and self.access_level < ENGINEER_LEVEL
+            and not self.verified
+        ):
+            raise ConfigError(
+                f"node {self.node}: firmware not verified and its DRIVERLIST file {driver.source} is not a "
+                f"published file; SDO writes need access level {ENGINEER_LEVEL}"
             )
 
     def _download(self, index: int, sub: int, value: int, what: str, size: int = 2) -> None:
@@ -717,7 +729,7 @@ class Motor:
         if isinstance(level, bool) or level not in (0, 1, 2, 3):
             raise ConfigError(f"access level {level!r} outside 0..3")
         with self._op_lock:
-            self._check_writable()
+            self._check_writable(need_published=False)  # the level itself, not a parameter
             if stop is not None and stop():  # the stop may land while this waited for the lock
                 raise _Stopped(f"node {self.node}: stopped before the access level was sent; not written")
             self._download(ACCESS_LEVEL_INDEX, ACCESS_LEVEL_SUB, level, f"access level {level}")

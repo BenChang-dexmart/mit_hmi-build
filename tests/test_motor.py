@@ -105,9 +105,28 @@ def test_an_unpublished_external_file_with_ddi2_never_gives_control(bench, tmp_p
     for call in (motor.prepare, lambda: motor.multidrive().prepare(), lambda: motor.cia402().prepare()):
         with pytest.raises(SafetyError, match="not a published"):
             call()
-    with pytest.raises(SafetyError, match="not a published"):
+    with pytest.raises((SafetyError, ConfigError), match="not a published"):
         motor.write_net_io(0, confirm=True)
     assert drive.mit_frames == [] and drive.od[(0x3014, 0)] == 0
+
+
+def test_an_unpublished_file_does_not_unlock_fixed_writes_on_unverified_firmware(
+    bench, tmp_path, monkeypatch
+):
+    _, drive, _, session = bench
+    _edited_external_file(tmp_path, monkeypatch)
+    motor = Motor(session, 6, replace(get_model("PJI106"), verified_firmware=()), load_params())
+    before = dict(drive.od)
+    for call in (
+        lambda: motor.reset_parameters(confirm=True),
+        lambda: motor.clear_alarm_history(confirm=True),
+    ):
+        with pytest.raises(ConfigError, match="not a published"):
+            call()
+    assert drive.od == before
+    motor.write_access_level(0)  # telling the drive a level is not a parameter write
+    motor.access_level = 3
+    motor.clear_alarm_history(confirm=True)
 
 
 def test_a_verified_firmware_still_gives_control_with_an_unpublished_file(bench, tmp_path, monkeypatch):
@@ -213,6 +232,7 @@ def test_motion_checks_the_file_again_when_it_is_sent(bench, tmp_path, monkeypat
         send = lambda: motor.send_rpdo(2, [0x0F, 100], confirm=True)  # noqa: E731
     _edited_external_file(tmp_path, monkeypatch)
     motor._match_driver()  # a file installed without clearing prepare (the lazy first match)
+    motor.access_level = 3  # past the write gate: only the control gate is left to refuse
     controlwords = list(drive.controlwords)
     with pytest.raises(SafetyError, match="not a published"):
         send()

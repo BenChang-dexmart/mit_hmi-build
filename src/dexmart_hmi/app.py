@@ -1513,8 +1513,14 @@ class App(tk.Tk):
         cascade(
             "進階",
             [
-                ("進階設定", lambda: AdvancedDialog(self, self)),
-                ("連線與更新", lambda: TimingDialog(self, self)),
+                (
+                    "進階設定",
+                    lambda: self.refuse_modal_while_mit(T("進階設定")) or AdvancedDialog(self, self),
+                ),
+                (
+                    "連線與更新",
+                    lambda: self.refuse_modal_while_mit(T("連線與更新")) or TimingDialog(self, self),
+                ),
             ],
         )
         lang_menu = tk.Menu(menu, tearoff=False)
@@ -1781,6 +1787,8 @@ class App(tk.Tk):
 
     # ------------------------------------------------------------------ connection
     def edit_settings(self):
+        if self.refuse_modal_while_mit(T("連線設定")):
+            return
         dialog = ConnectDialog(self, self.settings)
         self.wait_window(dialog)
         if dialog.result:
@@ -1993,6 +2001,13 @@ class App(tk.Tk):
     def mit_active(self) -> bool:
         return self.mit.active() or self.mit_group.active()
 
+    def refuse_modal_while_mit(self, title: str) -> bool:
+        """True, with a status-bar note, while MIT streams: a modal dialog's grab would block the stop button."""
+        if self.mit_active():
+            self.warn(title, T("MIT 控制執行中，請先停止。"))
+            return True
+        return False
+
     def _box(self, show, title: str, text: str, parent, colour: str = theme.WARN) -> None:
         """The messagebox `show`, or the status bar while MIT streams (a modal box would hide the stop button)."""
         if self.mit_active():
@@ -2193,6 +2208,8 @@ class App(tk.Tk):
     def export_diagnostics_dialog(self):
         from tkinter import filedialog
 
+        if self.refuse_modal_while_mit(T("匯出診斷包…")):
+            return
         dest = filedialog.asksaveasfilename(
             title=T("匯出診斷包…"),
             defaultextension=".zip",

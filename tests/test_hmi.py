@@ -973,7 +973,11 @@ def test_settings_dialogs_refuse_a_bad_sdo_timeout(app, monkeypatch, value):
     assert app.settings["sdo_timeout"] == before and errors
     s = {**app.settings, "sdo_timeout": value}
     dialog = SimpleNamespace(
-        vars={k: Var(str(v)) for k, v in s.items()}, result=None, rs485=Var(True), _searching=False
+        vars={k: Var(str(v)) for k, v in s.items()},
+        result=None,
+        rs485=Var(True),
+        _searching=False,
+        nametowidget=lambda name: app,
     )
     dialog.destroy = lambda: None
     ConnectDialog._ok(dialog)
@@ -7805,11 +7809,51 @@ def test_menu_refusals_and_results_show_no_box_while_mit_streams(app, tmp_path, 
     monkeypatch.setattr(app_module, "MANUAL_NAME", "no-such-manual.pdf")
     app.open_manual()
     assert "no-such-manual.pdf" in app.status_label.cget("text")
+    dialogs = []
+    monkeypatch.setattr(filedialog, "asksaveasfilename", lambda **kw: dialogs.append(kw) or "")
+    monkeypatch.setattr(app_module, "ConnectDialog", lambda *a, **k: dialogs.append(a))
+    app.export_diagnostics_dialog()
+    assert "匯出診斷包" in app.status_label.cget("text")
+    app.edit_settings()
+    assert "連線設定" in app.status_label.cget("text")
+    monkeypatch.setattr(app_module, "AdvancedDialog", lambda *a, **k: dialogs.append(a))
+    monkeypatch.setattr(app_module, "TimingDialog", lambda *a, **k: dialogs.append(a))
+    menubar = app.nametowidget(app["menu"])
+    advanced = next(
+        app.nametowidget(menubar.entrycget(i, "menu"))
+        for i in range(menubar.index("end") + 1)
+        if menubar.type(i) == "cascade" and menubar.entrycget(i, "label") == "進階"
+    )
+    for label in ("進階設定", "連線與更新"):
+        advanced.invoke(label)
+        assert label in app.status_label.cget("text")
+    assert dialogs == [] and boxes == []
+
+
+def test_diagnostics_export_result_goes_to_the_status_bar_when_mit_starts_meanwhile(
+    app, tmp_path, monkeypatch
+):
+    from tkinter import filedialog
+
+    boxes = []
+    for kind in ("showinfo", "showerror"):
+        monkeypatch.setattr(f"tkinter.messagebox.{kind}", lambda title, text, **k: boxes.append(title))
+    streaming = [False]
+    monkeypatch.setattr(app, "mit_active", lambda: streaming[0])
     dest = tmp_path / "diag.zip"
-    monkeypatch.setattr(filedialog, "asksaveasfilename", lambda **kw: str(dest))
+    monkeypatch.setattr(
+        filedialog, "asksaveasfilename", lambda **kw: streaming.__setitem__(0, True) or str(dest)
+    )
     app.export_diagnostics_dialog()
     assert str(dest) in app.status_label.cget("text")
-    monkeypatch.setattr(app, "export_diagnostics", lambda path: (_ for _ in ()).throw(OSError("disk full")))
+    streaming[0] = False
+
+    def full(path):
+        streaming[0] = True
+        raise OSError("disk full")
+
+    monkeypatch.setattr(filedialog, "asksaveasfilename", lambda **kw: str(dest))
+    monkeypatch.setattr(app, "export_diagnostics", full)
     app.export_diagnostics_dialog()
     assert "disk full" in app.status_label.cget("text")
     assert boxes == []

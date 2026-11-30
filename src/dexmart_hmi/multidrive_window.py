@@ -381,6 +381,10 @@ class MultiDrivePage(ttk.Frame):
             self._refused(str(exc))
             return
         motion = [r for r in rows if r.motion]
+        for r in rows:
+            if r.name == "NET_IO" and r.data2 & 0xFFFF and self.app.stopping():
+                self._refused(T("已按緊急停止，Node {n} 的 Net IO 沒有送出。", n=r.node))
+                return
         # one drive takes motion from one window: the other command set goes to another RPDO of the same drive
         busy = self._other_driven()
         for r in motion:
@@ -412,6 +416,9 @@ class MultiDrivePage(ttk.Frame):
         def stopped():
             return self.app.stop_gen != gen or self._gen != own
 
+        def net_io_stopped():
+            return self.app.stopped_since(gen) or self._gen != own
+
         def job():
             objs = {}
             for r in rows:  # prepare every drive first: a refusal sends nothing
@@ -432,7 +439,7 @@ class MultiDrivePage(ttk.Frame):
                 try:
                     if r.motion and r.node in self._other_driven():  # checked again on the worker queue
                         raise SafetyError(self._other_text(r.node))
-                    send_row(obj, r, stopped)
+                    send_row(obj, r, net_io_stopped)
                     if r.motion:
                         self.driven.add(r.node)
                 except Exception as exc:  # refused or failed: report what went out, send nothing after it

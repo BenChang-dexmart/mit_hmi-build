@@ -4329,6 +4329,46 @@ def test_multidrive_net_io_row_is_not_sent_once_a_stop_began_at_its_net_io_check
     assert not motor._net_io_written
 
 
+def test_multidrive_net_io_row_is_refused_while_the_emergency_stop_still_runs(app, monkeypatch):
+    """Esc while the confirm box is open: the stop thread passed node 6 (no X written, nothing to clear) and
+    waits on another axis. The row's stop generation is taken after the box, so only the running stop tells
+    the send that X = 1 would never be cleared."""
+    _quiet(monkeypatch, app)
+    _connect(app)
+    drive = _drive(app)
+    drive.ram[(1, 11)] = 2
+    app.controller.nmt_start(6, confirm=True)
+    gate, run_stops = threading.Event(), app.controller.run_stops
+
+    def slow_stops(motors):
+        gate.wait(3.0)
+        return run_stops(motors)
+
+    monkeypatch.setattr(app.controller, "run_stops", slow_stops)
+    confirms = []
+
+    def esc_in_the_box(*a, **k):
+        confirms.append(a[1])
+        if len(confirms) == 1:
+            app.emergency_stop()
+        return True
+
+    monkeypatch.setattr(app, "confirm", esc_in_the_box)
+    page = app.md_window.page
+    page.rows[0]["cmd"].set(dict(page.commands)["NET_IO"])
+    page.rows[0]["d2"].set("1")
+    try:
+        page.send_commands()
+        _until(app, lambda: not page._busy)
+        page.send_commands()
+        assert len(confirms) == 1 and not page._busy
+    finally:
+        gate.set()
+    _until(app, lambda: not app.stopping())
+    assert [v for _n, v in drive.rpdo_log if v.get((0x3051, 1)) == 0x14] == []
+    assert not app.motor._net_io_written
+
+
 def test_minimaster_parses_cansend_and_sends_only_safe_frames(app):
     from dexmart.frame import Frame
     from dexmart_hmi.minimaster import candump_line, parse_cansend, plan

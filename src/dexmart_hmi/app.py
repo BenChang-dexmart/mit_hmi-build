@@ -2435,6 +2435,10 @@ class App(tk.Tk):
     def stopping(self) -> bool:
         return any(t.is_alive() for t in self.stop_threads)
 
+    def stopped_since(self, gen: int) -> bool:
+        """A stop landed after stop_gen was gen, or one is still running: its X = 0 may not have gone out."""
+        return self.stop_gen != gen or self.stopping()
+
     @staticmethod
     def _run_stops(controller, motors, failed: dict) -> None:
         """Side thread of the emergency stop: FD does not stop a drive in CiA 402 or Multi-Drive mode, these

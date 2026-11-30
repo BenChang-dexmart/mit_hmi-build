@@ -1,8 +1,7 @@
 # Tag v<version> (matching src/dexmart/__init__.py) → Linux build on ubuntu-22.04 (glibc 2.35: runs on Ubuntu 22.04
-# and newer; checked), Windows build on a real Windows runner, then on the draft GitHub Release:
+# and newer; checked), Windows build on a real Windows runner, then on the draft GitHub Release only:
 #   DexmartHMI-<ver>-Windows-Setup.exe  installer with the signed WinUSB driver for gs_usb (no Zadig); test-installed here
-#   dexmart-hmi_<ver>_amd64.deb         /opt + menu entry + udev rules (no sudo ip link, no dialout); test-installed here
-#   DexmartHMI-<ver>.zip                the portable app/ folder
+# The .deb (/opt + menu entry + udev rules) is still built and test-installed, not released (2026-11-30).
 # Mock runs are not hardware tests, and no adapter is plugged into the runners: driver binding needs a real PC.
 # No backslash escapes in this file (the CAN guard reads them as obfuscation): grep/cut, forward slashes.
 name: release

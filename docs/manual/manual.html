@@ -210,7 +210,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <h2 id="s2-4">2.4 連不上時</h2>
 <p>依序檢查：</p>
 <ol>
-<li><b>找不到轉接器</b>：換 USB 孔或線，拔插一次。Windows 重新執行安裝程式（會安裝 WinUSB 驅動）；免安裝版要用 Zadig 把轉接器的驅動換成 WinUSB。Linux 用 <code>ip -br link</code> 確認有 <code>can0</code>；顯示 DOWN 時執行 <code>sudo ip link set can0 type can bitrate 1000000 &amp;&amp; sudo ip link set can0 up</code>。</li>
+<li><b>找不到轉接器</b>：換 USB 孔或線，拔插一次。Windows 重新執行安裝程式（會安裝 WinUSB 驅動）。Linux 用 <code>ip -br link</code> 確認有 <code>can0</code>；顯示 DOWN 時執行 <code>sudo ip link set can0 type can bitrate 1000000 &amp;&amp; sudo ip link set can0 up</code>。</li>
 <li><b>轉接器被占用</b>：轉接器同時只能給一個程式用。關掉其他 HMI、A_HMI 或 CAN 工具，或拔插 USB。</li>
 <li><b>轉接器正常，但掃不到 Node</b>：馬達有沒有上電；通道對不對（接了兩支轉接器時用「自動搜尋」）；CAN_H／CAN_L 有沒有接反、有沒有接牢；匯流排兩端各要一個 120 Ω 終端；驅動器的 CAN 速率要和介面一致（不確定時用「自動搜尋」；Linux 需先把介面設成該速率）。</li>
 <li><b>以上都對還是沒回應</b>：先拔插轉接器的 USB，再把馬達斷電重開，然後重新掃描。</li>

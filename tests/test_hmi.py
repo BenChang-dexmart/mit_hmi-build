@@ -4570,7 +4570,7 @@ def test_minimaster_motion_frames_need_level_3_and_a_confirm(app, monkeypatch):
     win.send_frame("006#FFFFFFFFFFFFFFFC")
     _until(app, lambda: mit.ENTER_MOTOR_MODE in drive.mit_frames)
     assert app.motor.enable_attempted and app.motor.limits is not None  # prepare() ran: the ranges are read
-    assert not win.driven  # MIT: the watchdog and FD stop it, no SDO stop to keep the bus free for
+    assert not win.sdo_stop_nodes  # MIT: the watchdog and FD stop it, no SDO stop to keep the bus free for
     for text in (
         "007#FFFFFFFFFFFFFFFC",  # node 7 is not connected: no stop could reach it
         "186#0000",  # a TPDO id: a reply, not a command
@@ -4583,7 +4583,7 @@ def test_minimaster_motion_frames_need_level_3_and_a_confirm(app, monkeypatch):
         win.send_frame(text)
         assert rec.errors.pop() and len(rec.asked) == asked, text
     app.emergency_stop()
-    assert drive.mit_frames[-1] == mit.EXIT_MOTOR_MODE and not win.driven
+    assert drive.mit_frames[-1] == mit.EXIT_MOTOR_MODE and not win.sdo_stop_nodes
 
 
 def test_minimaster_level3_writes_go_through_the_sdk_rules_and_esc_stops_them(app, monkeypatch):
@@ -4641,6 +4641,31 @@ def test_minimaster_stop_during_a_motion_send_is_sent_again_after_it(app, monkey
     assert seen == [1] and drive.od[(0x3014, 0)] == 0 and not rec.errors  # X = 0 went out after the X = 1
 
 
+def test_minimaster_stop_landing_while_switch_on_goes_out_ends_with_disable_voltage(app, monkeypatch):
+    from dexmart import cia402
+
+    rec = _recorder(app, monkeypatch)
+    _connect(app)
+    app.access_level = 3
+    win, drive, m = app.minimaster, _drive(app), app.motor
+    drive.ram[(1, 11)] = 5
+    real = m._download
+    fired = []
+
+    def download(index, sub, value, what, size=2):
+        if index == 0x6040 and value == cia402.SWITCH_ON and not fired:
+            fired.append(1)
+            app.stop_gen += 1
+            app.controller.run_stops([m])
+        real(index, sub, value, what, size=size)
+
+    monkeypatch.setattr(m, "_download", download)
+    win.send_frame("606#2B40600007000000")
+    _until(app, lambda: fired and not m.cia402().enabled)
+    _pump(app, 0.2)
+    assert drive.controlwords[-1] == 0x00 and not rec.errors
+
+
 def test_minimaster_level3_multidrive_frame_uses_the_sdk_limit_and_free_on_esc(app, monkeypatch):
     rec = _recorder(app, monkeypatch)
     _connect(app)
@@ -4687,7 +4712,7 @@ def test_minimaster_motion_is_refused_while_the_cia402_window_holds_the_node(app
     win = app.minimaster
     win.send_frame("606#2B413017F4010000")  # RAM 05-23 = 500: a parameter write, not CiA 402 state
     _until(app, lambda: "已送出" in win.status.cget("text"))
-    assert not win.driven
+    assert not win.sdo_stop_nodes
     _enable(rec)
     asked = len(rec.asked)
     win.send_frame("606#23FF600064000000")  # 60FFh = 100
@@ -4750,7 +4775,7 @@ def test_uart_minimaster_level3_multidrive_broadcast_and_free_on_esc(app, monkey
     app.access_level = 3
     mm.send_frame()
     _until(app, lambda: serial.broadcasts and serial.broadcasts[-1].hex(" ").startswith("00 65 01 06 06"))
-    assert len(rec.asked) == 1 and mm.uart_driven[False] == {6}
+    assert len(rec.asked) == 1 and mm.free_subids == {6}
     mm.entry.set("00 65 01 07 06 00 00 00 00")  # SubID 7 is not connected
     mm.send_frame()
     assert "SubID 7" in rec.errors.pop()
@@ -4761,7 +4786,7 @@ def test_uart_minimaster_level3_multidrive_broadcast_and_free_on_esc(app, monkey
     mm.send_frame()
     assert "FC3" in rec.errors.pop()
     app.emergency_stop()
-    assert serial.broadcasts[-1].hex(" ").startswith("00 65 01 06 05") and not mm.uart_driven[False]
+    assert serial.broadcasts[-1].hex(" ").startswith("00 65 01 06 05") and not mm.free_subids
 
 
 def test_minimaster_ends_a_segmented_upload_it_started(app):

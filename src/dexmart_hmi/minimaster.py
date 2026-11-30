@@ -163,16 +163,17 @@ class Send(NamedTuple):
 _NMT = {0x01: "Start", 0x02: "Stop", 0x80: "Pre-operational", 0x81: "Reset Node", 0x82: "Reset Communication"}
 _RPDO_BASES = {0x200: 1, 0x300: 2, 0x400: 3, 0x500: 4}
 _EXPEDITED = {0x2F: 1, 0x2B: 2, 0x27: 3, 0x23: 4}  # SDO initiate download, expedited, size indicated: bytes
-# 6040h words, each to the Cia402 method that sends it. The stop words need no prepare(): it reads 01-11 and
-# could refuse. 0x07 is switch on; disable operation is a stop the CiA 402 window and 急停 send.
 _CONTROLWORDS: dict[int, tuple[str, Callable]] = {
     cia402.DISABLE_VOLTAGE: ("Disable Voltage", lambda m: m.cia402().disable_voltage()),
     cia402.QUICK_STOP: ("Quick Stop", lambda m: m.cia402().quick_stop()),
     cia402.SHUTDOWN: ("Shutdown", lambda m: m.cia402().shutdown()),
     cia402.ENABLE_OPERATION | cia402.HALT: ("Halt", lambda m: m.cia402().halt()),
-    cia402.SWITCH_ON: ("Switch On", lambda m: _cia402(m).switch_on(confirm=True)),
-    cia402.ENABLE_OPERATION: ("Enable Operation", lambda m: _cia402(m).enable_operation(confirm=True)),
-    cia402.FAULT_RESET: ("Fault Reset", lambda m: _cia402(m).fault_reset()),
+    cia402.SWITCH_ON: ("Switch On", lambda m: _prepared_cia402(m).switch_on(confirm=True)),
+    cia402.ENABLE_OPERATION: (
+        "Enable Operation",
+        lambda m: _prepared_cia402(m).enable_operation(confirm=True),
+    ),
+    cia402.FAULT_RESET: ("Fault Reset", lambda m: _prepared_cia402(m).fault_reset()),
 }
 _CIA402_TARGETS: dict[int, Callable] = {
     0x6060: lambda c, v: c.set_mode(v, confirm=True),
@@ -332,13 +333,13 @@ def _sdo_motion(m, data: bytes) -> Motion:
         return Motion(
             f"CiA 402 {index:04X}h = {value}（Node {m.node}）",
             (m.node,),
-            lambda: target(_cia402(m), value),
+            lambda: target(_prepared_cia402(m), value),
             holds=True,
         )
     raise ValueError(T("{w}：Mini-Master 不寫這個物件（參數請用 2B 寫 16 位元），不送出。", w=where))
 
 
-def _cia402(m):
+def _prepared_cia402(m):
     cia = m.cia402()
     if not cia.prepared:
         cia.prepare()
@@ -443,10 +444,9 @@ class MiniMasterWindow(tk.Toplevel):
         self._script = None  # steps of the command list that is running
         self._at = 0
         self._script_gen = 0  # App.stop_gen when the running list was confirmed
-        # CAN nodes whose CiA 402 or Net IO state a level-3 frame set since the last stop: their stops are SDOs
-        # (App._controlled), and that state is this window's, not another holder's (_refusal)
-        self.driven: set[int] = set()
-        self.uart_driven: dict[bool, set[int]] = {False: set(), True: set()}  # lite -> SubIDs: FREE on 急停
+        self.sdo_stop_nodes: set[int] = set()
+        self.free_subids: set[int] = set()
+        self.lite_free_subids: set[int] = set()
         outer = ttk.Frame(self, padding=12)
         outer.pack(fill="both", expand=True)
         self.hint = ttk.Label(outer, style="Muted.TLabel", wraplength=theme.em(44), justify="left")
@@ -616,7 +616,8 @@ class MiniMasterWindow(tk.Toplevel):
             def drive():
                 for m in motors:
                     m._require_control()  # the control gate, as the Multi-Drive window's UART motion
-                self.uart_driven[lite].update(ids)  # before the send: a stop after this covers them
+                # before the send: a stop after this covers them
+                (self.lite_free_subids if lite else self.free_subids).update(ids)
                 return transport.send_raw(frame)
 
             return Send("motion", what, drive, ids, frame)
@@ -670,7 +671,7 @@ class MiniMasterWindow(tk.Toplevel):
             return self._fail(refusal, then)
         controller = self.app.controller
         if send.holds:
-            self.driven.update(send.nodes)
+            self.sdo_stop_nodes.update(send.nodes)
 
         def job():
             if self.app.stop_gen != gen:
@@ -693,17 +694,9 @@ class MiniMasterWindow(tk.Toplevel):
             errors = self._free_uart(controller.transport)
         else:
             motors = [controller.motors[n] for n in send.nodes if n in controller.motors]
-            errors = []
             for m in motors:
                 m.disable()
-                cia = getattr(m, "_cia402", None)
-                if cia is not None and cia.prepared and not cia.enabled:
-                    # the stop may have cleared enabled before a switch on went out: run_stops would skip it
-                    try:
-                        cia.disable_voltage()
-                    except Exception as exc:
-                        errors.append(f"Node {m.node}: {exc}")
-            errors += [e for errs in controller.run_stops(motors).values() for e in errs]
+            errors = [e for errs in controller.run_stops(motors).values() for e in errs]
         if errors:
             raise SafetyError(T("停止沒有送出：{e}", e="; ".join(errors)))
 
@@ -746,10 +739,9 @@ class MiniMasterWindow(tk.Toplevel):
         for n in nodes:
             m = motors[n]
             holder = self.app.control_holder(m)
-            cia_window = self.app.cia402
-            if holder == "CiA 402" and n in self.driven and cia_window.state() == "withdrawn":
-                holder = ""  # the window is closed (closing it sends Disable Voltage): this window enabled it
-            if not holder and netio.motor is m and netio.motion_on() and n not in self.driven:
+            if holder == "Mini-Master":
+                continue
+            if not holder and netio.motor is m and netio.motion_on() and n not in self.sdo_stop_nodes:
                 holder = "Net IO"
             if holder:
                 return T("Node {n}：{w} 控制中，不送出。", n=n, w=holder)
@@ -765,7 +757,7 @@ class MiniMasterWindow(tk.Toplevel):
         """App.emergency_stop (Esc, 急停, disconnect, quit): the command list ends; on UART, FREE to every SubID
         a level-3 broadcast drove (CAN runs stop through Controller.run_stops)."""
         self.stop_script()
-        self.driven.clear()
+        self.sdo_stop_nodes.clear()
         controller = self.app.controller
         if controller is None or controller.can_frames:
             return
@@ -779,7 +771,7 @@ class MiniMasterWindow(tk.Toplevel):
         """FREE to every SubID a level-3 broadcast drove (forgotten once it went out); the errors. No Tk calls:
         the worker uses it too."""
         failed = []
-        for lite, ids in self.uart_driven.items():
+        for lite, ids in ((False, self.free_subids), (True, self.lite_free_subids)):
             errors = self._md_page(lite)._uart_stop("FREE", ids, transport) if ids else []
             if not errors:
                 ids.clear()

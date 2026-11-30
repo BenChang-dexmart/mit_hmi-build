@@ -321,7 +321,12 @@ class Cia402:
             raise SafetyError("switch_on energizes the power stage: pass confirm=True")
         self._require_prepared()
         self.enabled = True  # set before the frame: close() must disable voltage
-        self._control(SWITCH_ON, "controlword switch on")
+        try:
+            self._control(SWITCH_ON, "controlword switch on")
+        finally:
+            # a disable voltage acknowledged while this frame went out may have reached the drive before it
+            if not self.enabled:
+                self._stop_word(DISABLE_VOLTAGE)
 
     def disable_operation(self) -> None:
         """Stop-like (operation enabled -> switched on): ungated, like disable_voltage()."""

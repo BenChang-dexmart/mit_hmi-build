@@ -297,6 +297,22 @@ def test_stop_landing_between_the_check_and_the_download_is_sent_again_after_the
     assert drive.controlwords[-1] == 0x02  # the stop was not left undone by the controlword that followed it
 
 
+def test_a_stop_landing_while_switch_on_goes_out_ends_with_disable_voltage(cia):
+    controller, motor, drive, c = cia
+    real = motor._download
+    fired = []
+
+    def download(index, sub, value, what, size=2):
+        if index == 0x6040 and value == cia402.SWITCH_ON and not fired:
+            fired.append(1)
+            controller.run_stops([motor])
+        real(index, sub, value, what, size=size)
+
+    motor._download = download
+    c.switch_on(confirm=True)
+    assert fired and drive.controlwords[-1] == 0x00 and not c.enabled
+
+
 def test_halt_falls_back_to_quick_stop_when_the_state_cannot_be_read(cia):
     controller, motor, drive, c = cia
 

@@ -1619,8 +1619,8 @@ class App(tk.Tk):
         self._label_menu()
         self._build()
         self._retitle()
-        self.minimaster.capture, self.minimaster.driven = old.capture, old.driven
-        self.minimaster.uart_driven = old.uart_driven
+        self.minimaster.capture, self.minimaster.sdo_stop_nodes = old.capture, old.sdo_stop_nodes
+        self.minimaster.free_subids, self.minimaster.lite_free_subids = old.free_subids, old.lite_free_subids
         if self.motor is not None:
             self._show_connection()
             for page in self._listeners:
@@ -2100,7 +2100,7 @@ class App(tk.Tk):
         return (
             any(self.control_holder(m) for m in motors)
             or self.netio.page.motion_on()
-            or bool(self.minimaster.driven)
+            or bool(self.minimaster.sdo_stop_nodes)
         )
 
     def probe(self, node: int, read=None, then=None) -> bool:
@@ -2523,6 +2523,8 @@ class App(tk.Tk):
         if (m is self.motor and self.mit.active()) or self.mit_group.page.holds(m):
             return "MIT"
         if m is self.motor and self.cia402.active():
+            if self.cia402.state() == "withdrawn" and m.node in self.minimaster.sdo_stop_nodes:
+                return "Mini-Master"
             return "CiA 402"
         for window, name in ((self.md_window, "Multi-Drive"), (self.md_lite_window, "Multi-Drive Lite")):
             if m.node in window.page.driven:

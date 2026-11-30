@@ -11,6 +11,7 @@ from .errors import (
     SdoAbortError,
     SdoProtocolError,
     SdoTimeoutError,
+    SendTimeoutError,
     SessionClosedError,
     StaleStateError,
     TransportError,
@@ -28,7 +29,7 @@ log = logging.getLogger(__name__)
 # ponytail: assumes 1 Mbit/s (the SDK never reads or sets the bitrate); pass the real one if other rates are used
 BUS_BITRATE = 1_000_000
 _NO_FD = "node {node} is not a MIT id: FD cannot stop its Net IO or RPDO command; cut power if it moves"
-PROBE_FAILED_SENDS = 3
+PROBE_TIMED_OUT_SENDS = 3
 FRAME_BITS = 125  # 8-byte classic frame with worst-case stuffing, theoretical (not measured)
 
 
@@ -177,11 +178,11 @@ class Controller:
         """The nodes that answer an SDO read of 1001h (an abort about 1001h counts, any other frame does not):
         every request is sent first, `gap` seconds apart (a frame time, so the adapter's send queue does not
         fill), then the replies of all are collected for `wait` seconds. For a search of a whole id range on a
-        controller without motors: no Motor is created. A send that fails does not end the scan (a full queue
-        on a live bus), but PROBE_FAILED_SENDS in a row stop the sending: a gs_usb adapter off the bus fails
-        every write, each after pyusb's 1 s timeout. TransportError only when no node answered and a send
-        failed or the session's receive thread has failed."""
-        s, answered, error, failed_in_a_row = self._session, set(), None, 0
+        controller without motors: no Motor is created. A send that fails at once (a full queue on a busy bus)
+        skips its node only. PROBE_TIMED_OUT_SENDS in a row that each waited out the adapter's write timeout
+        (SendTimeoutError: a gs_usb adapter off the bus, 1 s per write in pyusb) stop the sending. TransportError
+        only when no node answered and a send failed or the session's receive thread has failed."""
+        s, answered, error, timed_out_in_a_row = self._session, set(), None, 0
         request = bytes([0x40, 0x01, 0x10, 0x00, 0, 0, 0, 0])
         nodes = list(nodes)
 
@@ -198,11 +199,12 @@ class Controller:
                 for n in nodes:
                     try:
                         s.send_best_effort(Frame(TX_BASE + n, request))
-                        failed_in_a_row = 0
+                        timed_out_in_a_row = 0
                     except TransportError as exc:
                         error = error or exc
-                        failed_in_a_row += 1
-                        if failed_in_a_row == PROBE_FAILED_SENDS:
+                        timed_out = isinstance(exc, SendTimeoutError)
+                        timed_out_in_a_row = timed_out_in_a_row + 1 if timed_out else 0
+                        if timed_out_in_a_row == PROBE_TIMED_OUT_SENDS:
                             break
                     if gap:
                         time.sleep(gap)

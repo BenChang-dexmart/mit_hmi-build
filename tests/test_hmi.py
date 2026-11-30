@@ -5421,6 +5421,7 @@ def _gs_usb_adapters(app, monkeypatch, channels=("0", "1"), dead=("0",), drive_r
     opened, by channel."""
     import dexmart_hmi.app as hmi_app
     from dexmart import Controller, MockDrive
+    from dexmart.transport import WriteTimeoutError
     from dexmart.transport.mock import MockTransport
     from dexmart_hmi import detect
 
@@ -5438,12 +5439,13 @@ def _gs_usb_adapters(app, monkeypatch, channels=("0", "1"), dead=("0",), drive_r
         drive = MockDrive(6)
         drive.bitrate = drive_rate
         transport = MockTransport([drive], bitrate=bitrate)
-        transport.fail_send = channel in dead
         transport.tries = 0
         send = transport.send
 
-        def counted(frame, transport=transport, send=send):
+        def counted(frame, transport=transport, send=send, dead=channel in dead):
             transport.tries += 1
+            if dead:  # pyusb's write timed out: python-can gives only this text
+                raise WriteTimeoutError("The message could not be sent")
             send(frame)
 
         transport.send = counted
@@ -5520,6 +5522,62 @@ def test_with_one_adapter_the_wrong_channel_line_is_left_out(app, monkeypatch):
     app.connect()
     _until(app, lambda: errors and not app._connecting, 30)
     assert len(errors) == 1 and "CAN send failed" in errors[0] and "可能選到" not in errors[0]
+
+
+def test_after_the_search_for_a_failed_connect_the_dialog_searches_as_usual(app, monkeypatch):
+    """The dialog stays open after the gs_usb search found nothing: the operator's own 自動搜尋 goes through
+    every interface again and does not repeat the old connect error."""
+    from dexmart_hmi import search
+
+    _gs_usb_adapters(app, monkeypatch, drive_rate=33_333)
+    errors, shown, searched = [], [], []
+    plan = search.plan
+
+    def recorded(backends, *a, **k):
+        searched.append(list(backends))
+        return plan(backends, *a, **k)
+
+    def own_search(dialog):  # the operator picks UART and presses 自動搜尋 in the dialog left open
+        dialog.vars["backend"].set("uart")
+        dialog._search_clicked()
+
+    def error(title, text, parent=None, **k):
+        errors.append(text)
+        parent.after(10, (lambda: own_search(parent)) if len(errors) == 1 else parent.destroy)
+
+    def info(title, text, parent=None, **k):
+        shown.append(text)
+        parent.after(10, parent.destroy)
+
+    monkeypatch.setattr(search, "plan", recorded)
+    monkeypatch.setattr("tkinter.messagebox.showerror", error)
+    monkeypatch.setattr("tkinter.messagebox.showinfo", info)
+    app.connect()
+    _until(app, lambda: (shown or len(errors) > 1) and not app._connecting, 30)
+    assert len(errors) == 1 and "CAN send failed" in errors[0]
+    assert shown[0].startswith("沒有通道找到驅動器。") and searched == [["gs_usb"], ["socketcan", "uart"]]
+
+
+def test_a_cancelled_chooser_after_a_failed_connect_does_not_say_nothing_was_found(app, monkeypatch):
+    """Every find was a candidate and the operator cancelled the chooser: the connect error comes without the
+    line that the search found no drive."""
+    import dexmart_hmi.app as hmi_app
+    from dexmart_hmi import search
+
+    real, seen = hmi_app.ConnectDialog, []
+    _gs_usb_adapters(app, monkeypatch)
+
+    def dialog(master, settings, failed=None):
+        made = real(master, settings, failed)
+        _chooser_driver(made, hmi_app, seen, None)
+        return made
+
+    monkeypatch.setattr(hmi_app, "ConnectDialog", dialog)
+    monkeypatch.setattr(hmi_app, "probe_attempt", lambda a, base: search.Found(a, (), 9, candidate=True))
+    errors = _failed_search_errors(monkeypatch)
+    app.connect()
+    _until(app, lambda: errors and not app._connecting, 30)
+    assert seen and len(errors) == 1 and "CAN send failed" in errors[0] and "可能選到" not in errors[0]
 
 
 def test_a_socketcan_connect_error_does_not_start_a_search(app, monkeypatch):

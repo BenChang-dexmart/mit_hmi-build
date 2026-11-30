@@ -568,7 +568,8 @@ class ConnectDialog(tk.Toplevel):
             self.search_button.state(["disabled"])
             return
         s = {k: v.get() for k, v in self.vars.items()}
-        backends = ["gs_usb"] if self.failed else search_backends(s["backend"])
+        failed, self.failed = self.failed, None  # only the first search answers the failed connect
+        backends = ["gs_usb"] if failed else search_backends(s["backend"])
         saved = self._saved_link(s)
         out = []
         self._stop.clear()
@@ -606,7 +607,7 @@ class ConnectDialog(tk.Toplevel):
             self.search_button.state(["!disabled"])
             self.configure(cursor="")
             self.note.configure(text="")
-            self._search_done(out[0], None if deep or self.failed else (backends, saved))
+            self._search_done(out[0], None if deep or failed else (backends, saved), failed)
 
         self._searching = True
         self._progress = ""
@@ -619,13 +620,14 @@ class ConnectDialog(tk.Toplevel):
         if not self._searching:
             super().destroy()
 
-    def _search_done(self, outcomes, more=None):
-        """more: (backends, saved) of a first search, so that one that found nothing can offer the rest."""
+    def _search_done(self, outcomes, more=None, failed: BaseException | None = None):
+        """more: (backends, saved) of a first search, so that one that found nothing can offer the rest.
+        failed: the connect error this search answers, shown when it found no drive."""
         title = T("自動搜尋")
         if isinstance(outcomes, Exception):
             log.info("search", error=f"{type(outcomes).__name__}: {outcomes}")
-            if self.failed:
-                self._failed_error()
+            if failed:
+                self._failed_error(failed, searched=True)
             else:
                 messagebox.showerror(title, describe(outcomes), parent=self)
             return
@@ -642,10 +644,13 @@ class ConnectDialog(tk.Toplevel):
                     self._ok()
                     self.connect_requested = bool(self.result)
                 return
+            if failed:  # the operator saw finds and declined them: not "nothing was found"
+                self._failed_error(failed, searched=False)
+                return
             if not all(f.candidate for f in found):
                 return
-        if self.failed:
-            self._failed_error()
+        if failed:
+            self._failed_error(failed, searched=True)
             return
         if self._stop.is_set():
             self.note.configure(text=T("已停止"))
@@ -667,11 +672,11 @@ class ConnectDialog(tk.Toplevel):
         if messagebox.askyesno(title, text + "\n\n" + ask, parent=self):
             self._search_clicked(deep=True, only=opened)
 
-    def _failed_error(self):
-        assert self.failed is not None
-        several = len(self.channel_box.cget("values")) > 1 and not self._stop.is_set()
+    def _failed_error(self, failed: BaseException, searched: bool):
+        """searched: the search ran to its end and found no drive."""
+        several = searched and len(self.channel_box.cget("values")) > 1 and not self._stop.is_set()
         more = T("可能選到沒接馬達匯流排的通道；自動搜尋其他通道也沒有找到驅動器。") if several else ""
-        self.nametowidget(".").error(T("連線"), describe(self.failed, more), parent=self)
+        self.nametowidget(".").error(T("連線"), describe(failed, more), parent=self)
 
     def _apply(self, found: "search.Found"):
         values = search.form_values(found)

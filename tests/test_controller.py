@@ -3,8 +3,9 @@ import time
 import pytest
 
 from dexmart import Controller, MockDrive, mit
-from dexmart.errors import ConfigError, SessionClosedError, TransportError
+from dexmart.errors import ConfigError, SendTimeoutError, SessionClosedError, TransportError
 from dexmart.frame import Frame
+from dexmart.transport import WriteTimeoutError
 from dexmart.transport.mock import MockTransport
 
 
@@ -279,7 +280,26 @@ def test_probe_nodes_asks_the_other_nodes_after_a_failed_send():
         assert controller.probe_nodes(range(1, 10), wait=0.05) == [3]
 
 
-def test_probe_nodes_stops_sending_after_three_failed_sends_in_a_row():
+def test_probe_nodes_asks_every_node_when_failed_sends_return_at_once():
+    """SocketCAN fails a send at once with ENOBUFS while higher-priority traffic holds the bus: only the nodes
+    in that jam are missed, the scan goes on to node 100."""
+
+    class Jammed(MockTransport):
+        tries = 0
+
+        def send(self, frame):
+            self.tries += 1
+            if 0x601 <= frame.can_id <= 0x610:
+                raise OSError("No buffer space available")
+            super().send(frame)
+
+    bus = Jammed([MockDrive(100)])
+    with Controller(bus, sdo_timeout=0.1) as controller:
+        assert controller.probe_nodes(range(1, 128), wait=0.05) == [100]
+    assert bus.tries == 127
+
+
+def test_probe_nodes_stops_sending_after_three_write_timeouts_in_a_row():
     """A gs_usb adapter off the motor bus (Windows 2026-11-30): its queue fills, then every write fails after
     pyusb's 1 s timeout. The scan must not wait that out for all 127 nodes."""
 
@@ -289,12 +309,12 @@ def test_probe_nodes_stops_sending_after_three_failed_sends_in_a_row():
         def send(self, frame):
             self.tries += 1
             if self.tries > 5:
-                raise OSError("CAN send failed: The message could not be sent")
+                raise WriteTimeoutError("The message could not be sent")
             super().send(frame)
 
     bus = Dead([])
     with Controller(bus, sdo_timeout=0.1) as controller:
-        with pytest.raises(TransportError, match="could not be sent"):
+        with pytest.raises(SendTimeoutError, match="could not be sent"):
             controller.probe_nodes(range(1, 128), wait=0.02)
     assert bus.tries == 5 + 3
 

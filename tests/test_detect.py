@@ -264,6 +264,51 @@ def test_a_closed_gs_usb_bus_releases_its_handle(monkeypatch):
     assert disposed == ["pyusb-dev-1"]
 
 
+def test_a_gs_usb_write_that_timed_out_is_told_apart_from_other_send_failures(monkeypatch):
+    """python-can's gs_usb raises CanOperationError("The message could not be sent") from pyusb's USBError; only
+    a USBTimeoutError (pyusb's libusb1 backend: LIBUSB_ERROR_TIMEOUT) means the adapter took no frame."""
+    import can
+
+    from dexmart.frame import Frame
+    from dexmart.transport import WriteTimeoutError
+    from dexmart.transport.pycan import PyCanTransport
+
+    core = types.ModuleType("usb.core")
+
+    class USBError(OSError):
+        pass
+
+    class USBTimeoutError(USBError):
+        pass
+
+    core.USBError, core.USBTimeoutError = USBError, USBTimeoutError
+    usb = types.ModuleType("usb")
+    usb.core = core
+    monkeypatch.setitem(sys.modules, "usb", usb)
+    monkeypatch.setitem(sys.modules, "usb.core", core)
+
+    class Bus:
+        cause: Exception = USBTimeoutError("Operation timed out")
+
+        def send(self, msg, timeout=None):
+            raise can.CanOperationError("The message could not be sent") from self.cause
+
+    bus = Bus()
+    t = PyCanTransport(bus=bus)
+    with pytest.raises(WriteTimeoutError, match="The message could not be sent"):
+        t.send(Frame(0x601, bytes(8)))
+    bus.cause = USBError("Pipe error")
+    with pytest.raises(OSError, match="The message could not be sent") as raised:
+        t.send(Frame(0x601, bytes(8)))
+    assert not isinstance(raised.value, WriteTimeoutError)
+    monkeypatch.delitem(sys.modules, "usb")
+    monkeypatch.delitem(sys.modules, "usb.core")
+    bus.cause = USBTimeoutError("Operation timed out")  # no pyusb to compare with: a plain failure
+    with pytest.raises(OSError) as raised:
+        t.send(Frame(0x601, bytes(8)))
+    assert not isinstance(raised.value, WriteTimeoutError)
+
+
 def test_uart_ports_use_the_stable_by_id_name(monkeypatch, tmp_path):
     """Linux renamed a replugged adapter ttyACM0 -> ttyACM1 (bench 2026-11-16); the by-id name stays."""
     import sys

@@ -21,6 +21,11 @@ class TransportError(DexmartError):
     """The CAN transport failed. The session then accepts only best-effort disable."""
 
 
+class SendTimeoutError(TransportError):
+    """A send failed after the adapter took no frame for its whole write timeout (transport.WriteTimeoutError):
+    a gs_usb adapter off the bus, where every further send waits that long too."""
+
+
 class SessionClosedError(DexmartError):
     """The controller is closed or closing; the call was cancelled."""
 

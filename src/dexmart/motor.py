@@ -74,6 +74,14 @@ class _Stopped(SafetyError):
     pass
 
 
+class _ClosedBeforeSend(SessionClosedError):
+    pass
+
+
+# SafetyError and ConfigError mean nothing was sent (errors.py); an SDO abort means the drive refused it
+_NOT_SENT = (SafetyError, ConfigError, _ClosedBeforeSend, SdoAbortError)
+
+
 def write_refusal(entry: Entry, access_level: int) -> str | None:
     """Why a parameter row is not written at this access level, or None. A row the file marks reserved and
     gives no name (its meaning is UNKNOWN) and an engineer-level row (.mdi2 Lv 1) both need access level 3,
@@ -198,7 +206,6 @@ class Motor:
         self._catalog: dict[str, Entry] | None = None
         self._limits: mit.MitLimits | None = None
         self._write_blocked = False
-        self._frame_handed = False
         # A_HMI master level 0..3 that write_refusal() is asked with; Controller.access_level sets it. A plain
         # int read once under _op_lock by each write: a caller on the Tk thread never waits behind an SDO.
         self.access_level = 0
@@ -550,7 +557,7 @@ class Motor:
         DRIVERLIST file or verified firmware (2026-10-16: the file enables SDO writes; motion paths go through
         _require_control()). Stop paths (CiA 402 stop words) do not come through here."""
         if self._session.control_stopped:
-            raise SessionClosedError("session is closing; SDO writes are refused")
+            raise _ClosedBeforeSend("session is closing; SDO writes are refused")
         if self._write_blocked:
             raise SafetyError(
                 f"node {self.node}: an earlier write ended with its result unknown; "
@@ -591,11 +598,9 @@ class Motor:
     def _unknown_result_blocks_writes(self):
         """An SDO abort means the drive refused the write: nothing was written. Any other failure leaves the
         result unknown and blocks writes."""
-        handed, self._frame_handed = self._frame_handed, True
         try:
             yield
         except SdoAbortError:
-            self._frame_handed = handed
             raise
         except BaseException:
             self._write_blocked = True
@@ -873,12 +878,10 @@ class Motor:
                 self._net_io_written = written
                 raise _Stopped(f"node {self.node}: stopped before Net IO X was sent; not written")
             self.enable_attempted = True
-            self._frame_handed = False
             try:
                 yield logic
-            except BaseException:
-                if not self._frame_handed:
-                    self._net_io_written = written
+            except _NOT_SENT:
+                self._net_io_written = written
                 raise
 
     def _net_io_stop_done(self, x: int, logic: int | None) -> bool:

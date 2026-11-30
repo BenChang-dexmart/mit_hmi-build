@@ -146,10 +146,8 @@ class MultiDrive:
             raise SafetyError("call prepare() first")
         return self.rpdo
 
-    def _send(self, name: str, data1: int = 0, data2: int = 0, *, echo: bool = True, stops=None) -> None:
+    def _send(self, name: str, data1: int = 0, data2: int = 0, *, stops: int, echo: bool = True) -> None:
         values = self._values(name, echo, data1, data2)
-        if stops is None:
-            stops = self._stops  # before the lock: a stop sent while this command waits for it must count
         with self._motor._op_lock:  # an SDK 01-11 write or configure() cannot slip in before the send
             n = self._require_prepared()
             motion = name in MOTION or name == "ALM_RST"  # whether the drive resumes after ALM-RST is UNKNOWN
@@ -191,12 +189,12 @@ class MultiDrive:
 
     # commands that do not start motion
     def null(self, *, echo: bool = True) -> None:
-        self._send("NULL", echo=echo)
+        self._send("NULL", stops=self._stops, echo=echo)
 
     def alarm_reset(self, *, confirm: bool = False, echo: bool = True) -> None:
         """Whether the drive resumes motion after ALM-RST is UNKNOWN, so it needs confirm=True."""
         self._need(confirm, "ALM-RST")
-        self._send("ALM_RST", echo=echo)
+        self._send("ALM_RST", stops=self._stops, echo=echo)
 
     def free(self, *, echo: bool = True) -> None:
         self._stop("FREE", echo)
@@ -213,7 +211,7 @@ class MultiDrive:
     # commands that can start motion or move the position reference
     def svon(self, *, confirm: bool = False, echo: bool = True) -> None:
         self._need(confirm, "SVON")
-        self._send("SVON", echo=echo)
+        self._send("SVON", stops=self._stops, echo=echo)
 
     def set_speed_limit(self, rpm: int) -> None:
         """Cap for |JG DATA| in its own unit (r/min; Lite in Duty mode 0.1 %). No default: jog refuses until set."""
@@ -235,7 +233,7 @@ class MultiDrive:
             raise SafetyError(f"jog {rpm} ({rpm_eff} r/min effective) exceeds the limit {self.max_jog}")
         if self.lite and self.mode == DUTY_MODE and abs(rpm) > 1000:
             raise SafetyError(f"jog {rpm} exceeds 100.0 % duty (0.1 % units, §15.2)")
-        self._send("JG", 0, rpm, echo=echo)
+        self._send("JG", 0, rpm, stops=self._stops, echo=echo)
 
     def net_io(self, bits: int, *, confirm: bool = False, echo: bool = True, stop=None) -> None:
         self._need(confirm, "NET-IO")
@@ -244,13 +242,13 @@ class MultiDrive:
         m, stops = self._motor, self._stops
         with m._op_lock, m._net_io_x(bits, stop):
             data2 = bits - 0x10000 if bits & 0x8000 else bits  # DATA2 is signed16
-            self._send("NET_IO", 0, data2, echo=echo, stops=stops)
+            self._send("NET_IO", 0, data2, stops=stops, echo=echo)
 
     def _position(self, name: str, value: int, confirm: bool, echo: bool) -> None:
         if self.lite:
             raise ConfigError(f"{name} is not a Multi-Drive Lite command (§15.2)")
         self._need(confirm, name)
-        self._send(name, *split32(value), echo=echo)
+        self._send(name, *split32(value), stops=self._stops, echo=echo)
 
     def move_absolute(self, position: int, *, confirm: bool = False, echo: bool = True) -> None:
         self._position("CMA", position, confirm, echo)

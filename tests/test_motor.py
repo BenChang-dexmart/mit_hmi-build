@@ -1584,6 +1584,24 @@ def test_an_rpdo_x_0_leaves_the_stop_clearing_x_by_sdo(rig):
     assert controller.run_stops([motor]) == {} and _net_io_x_writes(controller, sent) == [0]
 
 
+def test_a_net_io_x_0_whose_09_16_read_failed_after_the_send_leaves_the_stop_clearing_x(rig, monkeypatch):
+    controller, motor, drive = rig
+    motor.prepare()
+    motor.write_net_io(1, confirm=True)
+
+    def lost():
+        raise SdoTimeoutError("no reply")
+
+    monkeypatch.setattr(motor, "_net_io_logic", lost)
+    sent = len(controller.transport.sent)
+    with pytest.raises(SdoTimeoutError):
+        motor.write_net_io(0, confirm=True)
+    monkeypatch.undo()
+    assert _net_io_x_writes(controller, sent) == [0]
+    sent = len(controller.transport.sent)
+    assert controller.run_stops([motor]) == {} and _net_io_x_writes(controller, sent) == [0]
+
+
 def test_an_rpdo_x_0_the_transport_failed_blocks_writes_and_the_stop_clears_x(rig, monkeypatch):
     from dexmart.errors import TransportError
 

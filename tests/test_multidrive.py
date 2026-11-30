@@ -274,6 +274,53 @@ def test_a_multidrive_stop_during_the_net_io_09_16_read_refuses_it(md_rig, monke
     assert controller.run_stops([motor]) == {} and _sdo_x_writes(controller) == []
 
 
+def test_a_multidrive_net_io_refused_by_a_closing_session_leaves_no_x_for_the_stop(md_rig, monkeypatch):
+    from dexmart.errors import SessionClosedError
+
+    controller, motor, drive = md_rig
+    m = motor.multidrive()
+    m.prepare()
+    read = motor._net_io_logic
+
+    def closing_meanwhile():
+        motor._session._control_stopped.set()
+        return read()
+
+    monkeypatch.setattr(motor, "_net_io_logic", closing_meanwhile)
+    with pytest.raises(SessionClosedError):
+        m.net_io(1, confirm=True)
+    monkeypatch.undo()
+    motor._session._control_stopped.clear()
+    assert _md_net_io_frames(drive, False) == []
+    assert controller.run_stops([motor]) == {} and _sdo_x_writes(controller) == []
+
+
+def test_a_multidrive_net_io_that_failed_after_its_frame_went_out_leaves_x_for_the_stop(md_rig, monkeypatch):
+    from dexmart.errors import SessionClosedError
+
+    controller, motor, drive = md_rig
+    m = motor.multidrive()
+    m.prepare()
+    send = motor._session.send
+
+    def stopped_after_the_send(frame):
+        send(frame)
+        m.free()
+
+        def closed(frame):
+            raise SessionClosedError("session is closed")
+
+        monkeypatch.setattr(motor._session, "send_best_effort", closed)
+
+    monkeypatch.setattr(motor._session, "send", stopped_after_the_send)
+    with pytest.raises(SessionClosedError):
+        m.net_io(1, confirm=True)
+    monkeypatch.undo()
+    assert _md_net_io_frames(drive, False) != []
+    sent = len(controller.transport.sent)
+    assert controller.run_stops([motor]) == {} and _sdo_x_writes(controller, sent) == [0]
+
+
 @pytest.mark.parametrize("bits", [0, 1])
 def test_a_lite_net_io_refused_before_sending_leaves_no_x_for_the_stop(md_rig, bits):
     controller, motor, drive = md_rig

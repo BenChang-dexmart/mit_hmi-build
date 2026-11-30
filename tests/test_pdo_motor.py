@@ -354,6 +354,26 @@ def test_rpdo_treats_m2_multidrive_like_m1(rig):
     assert len(drive.rpdo_log) == 1
 
 
+def test_an_rpdo_x_that_failed_after_its_frame_went_out_leaves_x_for_the_stop(rig, monkeypatch):
+    controller, motor, drive = rig
+    drive.ram[(1, 11)] = 5
+    controller.nmt_pre_operational(6, confirm=True)
+    motor.set_pdo_mapping("rpdo", 2, [pdo.MapEntry(0x6040, 0, 16), pdo.MapEntry(0x3014, 0, 16)], confirm=True)
+    controller.nmt_start(6, confirm=True)
+    cia = motor.cia402()
+    cia.prepare()
+
+    def failed():
+        raise RuntimeError("after the send")
+
+    monkeypatch.setattr(cia, "resend_stop_after_racing_write", failed)
+    with pytest.raises(RuntimeError):
+        motor.send_rpdo(2, [0x0F, 1], confirm=True)
+    monkeypatch.undo()
+    assert drive.od[(0x3014, 0)] == 1
+    assert controller.run_stops([motor]) == {} and drive.od[(0x3014, 0)] == 0
+
+
 def test_rpdo_mapping_net_io_x_twice_is_refused(rig):
     controller, motor, drive = rig
     controller.nmt_pre_operational(6, confirm=True)

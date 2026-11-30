@@ -7164,6 +7164,48 @@ def test_mit_group_slider_without_a_running_group_only_edits_the_field(multi, mo
     assert not page.group and not asked and page.note.cget("text") == ""
 
 
+def test_mit_group_velocity_starts_at_zero_and_follows_the_row(multi, monkeypatch):
+    """Chaim 2026-11-30: the group had no velocity. Same field, slider and rules as the single MIT window."""
+    page, asked = _group(multi, monkeypatch)
+    scale = page.scales["vel"]
+    assert float(scale.cget("from")) == -1.75 and float(scale.cget("to")) == 1.75
+    page.rows[6]["vel"].set("0.5")
+    page.enable()
+    _until(multi, lambda: not page._enabling)
+    assert (
+        _target(page, 6)[1] == 0.0 and _target(page, 7)[1] == 0.0
+    )  # Enable holds still, as the single window
+    assert page.rows[6]["vel"].get() == "0" and page.rows[7]["vel"].get() == "0"
+    _radio(page, 7).invoke()
+    before6 = _target(page, 6)
+    scale.set(0.33)  # a drag snaps to the 0.1 step and reaches node 7 only
+    assert page.rows[7]["vel"].get() == "0.3" and _target(page, 7)[1] == pytest.approx(0.3)
+    assert _target(page, 6) == before6
+    page.rows[6]["vel"].set("-1.2")
+    _press_enter(multi, _entry(page, 6, "vel"))
+    assert _target(page, 6)[1] == pytest.approx(-1.2)
+    page.rows[6]["vel"].set("2")  # outside +-1.75: refused, never clipped
+    _press_enter(multi, _entry(page, 6, "vel"))
+    assert "Node 6" in page.note.cget("text") and "2" in page.note.cget("text")
+    assert _target(page, 6)[1] == pytest.approx(-1.2)
+    page.rows[6]["vel"].set("1")
+    page.rows[7]["vel"].set("-0.5")
+    page.send_targets()
+    assert _target(page, 6)[1] == 1.0 and _target(page, 7)[1] == -0.5
+    assert len(asked) == 1  # the confirm only: no box
+    page.disable()
+    _pump(multi, 0.3)
+
+
+def test_mit_group_refuses_an_enable_with_a_velocity_out_of_range(multi, monkeypatch):
+    page, asked = _group(multi, monkeypatch)
+    page.rows[7]["vel"].set("-1.8")
+    page.enable()
+    _pump(multi, 0.3)
+    assert not page.active() and not any(d.enabled for d in multi.controller.transport.drives.values())
+    assert asked and not isinstance(asked[0], str) and "Node 7" in page.note.cget("text")
+
+
 def test_mit_sliders_take_no_keyboard_focus(multi, monkeypatch):
     """Tab from a field must not land on a slider: End there jumps the target to the range end (12 rad)."""
     page, _asked = _group(multi, monkeypatch)

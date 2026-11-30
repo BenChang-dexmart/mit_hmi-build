@@ -4642,7 +4642,7 @@ def test_minimaster_net_io_x_is_not_sent_once_a_stop_began_at_its_09_16_read(app
     _connect(app)
     app.access_level = 3
     win, drive, m = app.minimaster, _drive(app), app.motor
-    drive.ram[(9, 1)] = 1  # X0 = FWD
+    drive.ram[(9, 1)] = FWD
     drive.ram[(1, 11)] = 2
     app.controller.nmt_start(6, confirm=True)
     m.multidrive().prepare()
@@ -4706,7 +4706,7 @@ def test_minimaster_stop_during_a_motion_send_is_sent_again_after_it(app, monkey
     def raced(index, sub, value, what, size=2):
         real(index, sub, value, what, size=size)
         if (index, value) == (0x3014, 1):
-            app.stop_gen += 1  # Esc pressed after the stop check, while the write goes out
+            app.stop_gen += 1
             seen.append(drive.od[(0x3014, 0)])
 
     monkeypatch.setattr(m, "_download", raced)

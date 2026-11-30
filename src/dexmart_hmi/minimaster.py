@@ -226,7 +226,7 @@ _MD_CALLS: dict[str, tuple[str, Callable]] = {
     "JG": ("value", lambda o, v, e, _s: o.jog(v, confirm=True, echo=e)),
     "NET_IO": (
         "value",
-        lambda o, v, e, s: o.net_io(v & 0xFFFF, confirm=True, echo=e, stop=s if v & 0xFFFF else None),
+        lambda o, v, e, s: o.net_io(x := v & 0xFFFF, confirm=True, echo=e, stop=s if x else None),
     ),
     "CMA": ("position", lambda o, v, e, _s: o.move_absolute(v, confirm=True, echo=e)),
     "CMR": ("position", lambda o, v, e, _s: o.move_relative(v, confirm=True, echo=e)),

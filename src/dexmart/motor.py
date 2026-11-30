@@ -852,14 +852,32 @@ class Motor:
             raise ConfigError(f"Net IO value {x!r} outside 0..65535")
         with self._op_lock:
             self._check_writable()
-            with self._net_io_lock:
-                self._check_writable()
-                logic = self._require_net_io(x)
-                self._claim_net_io_unless_stopped(stop)
-                self.enable_attempted = True  # X functions can start the motor; close() then sends FD
+            with self._net_io_x(x, stop):
                 self._download(NET_IO_X, 0, x, f"Net IO X = {x:04X}h")
-                if self._net_io_stop_done(x, logic):
-                    self._net_io_written = False
+
+    @contextlib.contextmanager
+    def _net_io_x(self, x: int, stop=None):
+        """Every X write, SDO or RPDO, runs inside: under _net_io_lock, gated again there (a stop's X = 0
+        with an unknown result blocks it), X marked as written and its stop registered, then stop() checked:
+        a stop that begins after the mark finds this write and clears X. A stop already begun, or an abort
+        (nothing written), rolls the mark back."""
+        with self._net_io_lock:
+            self._check_writable()
+            logic = self._require_net_io(x)
+            written = self._net_io_written
+            self._net_io_written = True
+            self._register_stop(self._net_io_off)
+            if stop is not None and stop():
+                self._net_io_written = written
+                raise _Stopped(f"node {self.node}: stopped before Net IO X was sent; not written")
+            self.enable_attempted = True  # X functions can start the motor; close() then sends FD
+            try:
+                yield
+            except SdoAbortError:
+                self._net_io_written = written
+                raise
+            if self._net_io_stop_done(x, logic):
+                self._net_io_written = False
 
     def _net_io_stop_done(self, x: int, logic: int | None) -> bool:
         if x:
@@ -867,16 +885,6 @@ class Motor:
         if not self.net_io_logic_row:
             return True
         return not (self._net_io_logic() if logic is None else logic)
-
-    def _claim_net_io_unless_stopped(self, stop) -> None:
-        """Mark X as written and register its stop, then check stop(): a stop that begins after the mark
-        finds this write and clears X. A stop already begun rolls the mark back and refuses the write."""
-        written = self._net_io_written
-        self._net_io_written = True
-        self._register_stop(self._net_io_off)
-        if stop is not None and stop():
-            self._net_io_written = written
-            raise _Stopped(f"node {self.node}: stopped before Net IO X was sent; not written")
 
     def _require_net_io(self, x: int) -> int | None:
         self._require_control()
@@ -1343,9 +1351,6 @@ class Motor:
                     "apply the speed limit and send FREE before NMT and at close()"
                 )
             self._check_writable()
-            for e, v in zip(known[0].entries, values):
-                if e.index == NET_IO_X:
-                    self._require_net_io(v)
             cia = None
             if any(e.index in _CIA402_COMMANDS for e in known[0].entries):
                 cia = self.cia402()
@@ -1358,21 +1363,23 @@ class Motor:
                         f"RPDO{n} carries CiA 402 commands after a stop: enable_operation() first"
                     )
                 self._require_control()  # again at the action, as Cia402._write
-            self.enable_attempted = True
-            if cia is not None:
-                cia.enabled = True  # the RPDO can energize the drive: close() sends disable voltage
-                self._register_stop(cia._stop_on_close)
-            try:
-                self._session.send(Frame(_pdo.default_cob_id("rpdo", n, self.node), data))
-            finally:
-                last = cia._last_stop if cia is not None else None
-                if cia is not None and cia._stopped and last is not None:
-                    # a stop landed after the check above (stops do not take _op_lock): resend it, as
-                    # Cia402._write does, so this RPDO cannot undo it
-                    try:
-                        cia._resend_stop(last)
-                    except Exception as exc:
-                        log.warning("node %d: stop resend after a racing RPDO failed: %s", self.node, exc)
+            x = [v for e, v in zip(known[0].entries, values) if e.index == NET_IO_X]
+            with self._net_io_x(next((v for v in x if v), 0)) if x else contextlib.nullcontext():
+                self.enable_attempted = True
+                if cia is not None:
+                    cia.enabled = True  # the RPDO can energize the drive: close() sends disable voltage
+                    self._register_stop(cia._stop_on_close)
+                try:
+                    self._session.send(Frame(_pdo.default_cob_id("rpdo", n, self.node), data))
+                finally:
+                    last = cia._last_stop if cia is not None else None
+                    if cia is not None and cia._stopped and last is not None:
+                        # a stop landed after the check above (stops do not take _op_lock): resend it, as
+                        # Cia402._write does, so this RPDO cannot undo it
+                        try:
+                            cia._resend_stop(last)
+                        except Exception as exc:
+                            log.warning("node %d: stop resend after a racing RPDO failed: %s", self.node, exc)
 
     # Multi-Drive (CANopen v8 §15)
     def multidrive(self):

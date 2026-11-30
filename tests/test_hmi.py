@@ -6751,6 +6751,32 @@ def test_net_io_send_refused_by_mit_disable_unticks_x(multi, monkeypatch):
     assert written == [8] and drive.od[(0x3014, 0)] == 8
 
 
+@pytest.mark.parametrize("stop", ["disable", "close", "trip"])
+def test_net_io_send_queued_before_a_mit_group_stop_is_refused(multi, monkeypatch, stop):
+    _quiet(monkeypatch, multi)
+    page, drive = _net_io(multi, {(9, 1): FWD}, x=0)
+    written = _net_io_writes(monkeypatch, page.motor)
+    gate = threading.Event()
+    multi.worker.submit(lambda: gate.wait(2.0))
+    page.x_vars[0].set(True)
+    page.write()
+    group = multi.mit_group
+    streamer = SimpleNamespace(error=OSError("link") if stop == "trip" else None, running=True, sent=1)
+    streamer.stop = lambda: None
+    monkeypatch.setattr(group.page, "group", {7: (multi.controller.motors[7], streamer)})
+    {"disable": group.page.disable, "close": group._close, "trip": group.page._tick}[stop]()
+    gate.set()
+    _until(multi, lambda: not page._sending)
+    assert written == [] and drive.od[(0x3014, 0)] == 0
+
+
+def test_mit_group_axis_switch_and_closing_it_idle_are_not_stops(multi):
+    gen = multi.stop_gen
+    multi.mit_group.page.on_disconnected()
+    multi.mit_group._close()
+    assert multi.stop_gen == gen
+
+
 def test_inf_in_an_interval_field_keeps_the_page_polling(app, monkeypatch):
     errors = []
     monkeypatch.setattr(app, "report_callback_exception", lambda *a: errors.append(a[1]))

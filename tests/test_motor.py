@@ -1526,6 +1526,69 @@ def test_a_net_io_write_waiting_for_a_stop_whose_x_0_got_no_reply_is_refused(rig
     assert errors and "result unknown" in str(errors[0]) and _net_io_x_writes(controller, sent) == []
 
 
+def _rpdo2_carries_net_io_x(controller, motor):
+    from dexmart import pdo
+
+    controller.nmt_pre_operational(6, confirm=True)
+    motor.set_pdo_mapping("rpdo", 2, [pdo.MapEntry(0x3014, 0, 16)], confirm=True)
+    controller.nmt_start(6, confirm=True)
+
+
+def test_an_rpdo_x_waiting_for_a_stop_whose_x_0_got_no_reply_is_refused(rig, monkeypatch):
+    controller, motor, drive = rig
+    motor.prepare()
+    _rpdo2_carries_net_io_x(controller, motor)
+    motor.write_net_io(1, confirm=True)
+    in_stop = threading.Event()
+
+    def lost(index, sub, value):
+        in_stop.set()
+        time.sleep(0.3)
+        raise SdoTimeoutError("no reply")
+
+    monkeypatch.setattr(motor._sdo, "write_u16", lost)
+    stopper = threading.Thread(target=lambda: controller.run_stops([motor]))
+    stopper.start()
+    in_stop.wait(2.0)
+    errors: list = []
+
+    def sender():
+        try:
+            motor.send_rpdo(2, [1], confirm=True)
+        except SafetyError as exc:
+            errors.append(exc)
+
+    thread = threading.Thread(target=sender)
+    thread.start()
+    stopper.join(5)
+    thread.join(5)
+    assert errors and "result unknown" in str(errors[0]) and drive.rpdo_log == []
+
+
+def test_the_stops_clear_x_an_rpdo_switched_on(rig):
+    controller, motor, drive = rig
+    motor.prepare()
+    _rpdo2_carries_net_io_x(controller, motor)
+    motor.send_rpdo(2, [1], confirm=True)
+    assert drive.od[(0x3014, 0)] == 1
+    assert controller.run_stops([motor]) == {} and drive.od[(0x3014, 0)] == 0
+
+
+def test_an_aborted_x_0_where_09_16_is_another_parameter_leaves_the_stops_quiet(rig, monkeypatch):
+    controller, motor, drive = rig
+    motor.prepare()
+    _09_16_not_net_io(motor, monkeypatch)
+    drive.ram[(9, 16)] = 5
+
+    def aborted(index, sub, value):
+        raise SdoAbortError(6, index, sub, 0x08000020, "cannot be stored")
+
+    monkeypatch.setattr(motor._sdo_gated, "write_u16", aborted)
+    with pytest.raises(SdoAbortError):
+        motor.write_net_io(0, confirm=True)
+    assert controller.run_stops([motor]) == {}
+
+
 def test_a_net_io_stop_the_drive_aborted_does_not_block_writes(rig, monkeypatch):
     controller, motor, drive = rig
     motor.prepare()

@@ -185,7 +185,7 @@ class MitGroupPage(ttk.Frame):
             self._build_rows()
 
     def on_disconnected(self):
-        self.disable()
+        self._stop_group(self.group)
         self._build_rows()
 
     # ------------------------------------------------------------------ state
@@ -414,6 +414,7 @@ class MitGroupPage(ttk.Frame):
         _stop_streams(group)
 
     def disable(self):
+        self.app.stop_gen += 1
         self._stop_group(self.group)
 
     def _stop_group(self, group):
@@ -498,7 +499,8 @@ class MitGroupWindow(tk.Toplevel):
         return self.page.active()
 
     def _close(self):
-        self.page.disable()
+        if self.page.active():
+            self.page.disable()
         self.withdraw()
 
     def on_connected(self, motor):

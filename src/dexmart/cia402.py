@@ -331,9 +331,11 @@ class Cia402:
         try:
             self._control(SWITCH_ON, "controlword switch on")
         finally:
-            # a disable voltage acknowledged while this frame went out may have reached the drive before it
-            if not self.enabled:
-                self._stop_word(DISABLE_VOLTAGE)
+            self._resend_disable_voltage_if_stopped()
+
+    def _resend_disable_voltage_if_stopped(self) -> None:
+        if not self.enabled:
+            self._stop_word(DISABLE_VOLTAGE)
 
     def disable_operation(self) -> None:
         """Stop-like (operation enabled -> switched on): ungated, like disable_voltage()."""

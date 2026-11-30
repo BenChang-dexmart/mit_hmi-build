@@ -106,7 +106,6 @@ TABLE: dict[str, str] = {
     "{w}：Mini-Master 不寫這個物件（參數請用 2B 寫 16 位元），不送出。": "{w}: Mini-Master does not write this object (write a parameter as 16 bits with 2B). Not sent.",
     "UART 只送讀取（FC3）與 Multi-Drive／Lite 廣播；參數請在參數頁寫入，不送出。": "On UART only reads (FC3) and Multi-Drive / Lite broadcasts are sent; write parameters on the parameter page. Not sent.",
     "SubID {n}：JG {v} 超過 Multi-Drive 視窗的 JG 速度上限（{m}），不送出。": "SubID {n}: JG {v} exceeds the Multi-Drive window's JG speed limit ({m}). Not sent.",
-    "已取消": "Cancelled",
     "存取等級不是 3，未送出": "Access level is not 3; not sent",
     "Node {n}：{w} 控制中，不送出。": "Node {n}: {w} is in control. Not sent.",
     "以下幀可能讓馬達運轉：\n{l}\n\n請確認軸周圍淨空。": "These frames can make a motor run:\n{l}\n\nMake sure the area around the axis is clear.",

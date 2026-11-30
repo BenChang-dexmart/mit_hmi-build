@@ -400,9 +400,8 @@ def _prepared_cia402(m):
     return cia
 
 
-_SDK_REFUSALS: dict[type[BaseException], Callable[[], str]] = {
-    TorqueModeError: _torque_refusal,
-}
+def _stopped_unsent() -> str:
+    return T("已按停止，未送出")
 
 
 def parse_uart(text: str, add_check: bool, ascii: bool) -> tuple[bytes, bytes]:
@@ -661,9 +660,13 @@ class MiniMasterWindow(tk.Toplevel):
         try:
             return plan(controller, frame)
         except ValueError as exc:
-            if self.app.access_level < ENGINEER_LEVEL:
-                raise ValueError(f"{exc}\n{T('存取等級 3 可送會讓馬達運轉的幀。')}") from None
+            self._require_motion_level(exc)
         return plan_motion(controller, frame)
+
+    def _require_motion_level(self, refused: ValueError) -> None:
+        """Re-raise `refused` with the level-3 hint below level 3; at level 3 return, the caller tries motion."""
+        if self.app.access_level < ENGINEER_LEVEL:
+            raise ValueError(f"{refused}\n{T('存取等級 3 可送會讓馬達運轉的幀。')}") from None
 
     def _check_uart(self, controller, text: str) -> Send:
         transport = controller.transport
@@ -671,8 +674,7 @@ class MiniMasterWindow(tk.Toplevel):
         try:
             what = plan_uart(body)
         except ValueError as exc:
-            if self.app.access_level < ENGINEER_LEVEL:
-                raise ValueError(f"{exc}\n{T('存取等級 3 可送會讓馬達運轉的幀。')}") from None
+            self._require_motion_level(exc)
             what, lite, ids = plan_uart_motion(controller, body, lambda lite: self._md_page(lite).limit.get())
             motors = [controller.motors[i] for i in ids]
 
@@ -730,15 +732,15 @@ class MiniMasterWindow(tk.Toplevel):
             if not self._confirm([send.what], send.nodes):
                 return
         if refusal is None and self.app.stop_gen != gen:
-            refusal = T("已按停止，未送出")
+            refusal = _stopped_unsent()
         if refusal is not None:
             return self._fail(refusal, then)
         controller = self.app.controller
 
         def job():
-            # stops still running: their Net IO X = 0 may already have gone out before this frame's X
-            if self.app.stop_pending_since(gen):
-                raise JobCancelled(T("已按停止，未送出"))
+            earlier_stop_still_running = self.app.stop_pending_since(gen)
+            if earlier_stop_still_running:
+                raise JobCancelled(_stopped_unsent())
             if self.app.access_level < ENGINEER_LEVEL:
                 raise SafetyError(T("存取等級不是 3，未送出"))
             for n in send.nodes if send.mode else ():
@@ -747,7 +749,7 @@ class MiniMasterWindow(tk.Toplevel):
             if send.prepare is not None:
                 send.prepare()
                 if self.app.stop_gen != gen:
-                    raise JobCancelled(T("已按停止，未送出"))
+                    raise JobCancelled(_stopped_unsent())
             log.info("Mini-Master motion", what=send.what, nodes=list(send.nodes))
             before = {n for n in send.nodes if send.hold and in_force(controller.motors[n], send.hold)}
             sent = False
@@ -836,12 +838,11 @@ class MiniMasterWindow(tk.Toplevel):
 
     def _done(self, send: Send, then):
         def done(result):
-            if not self.winfo_exists():  # language rebuild while the job ran
+            if not self.winfo_exists():
                 return
             if isinstance(result, BaseException):
-                refusal = _SDK_REFUSALS.get(type(result))
-                if refusal is not None:
-                    result = SafetyError(refusal())
+                if isinstance(result, TorqueModeError):
+                    result = SafetyError(_torque_refusal())
                 return self._fail(f"{send.what}\n\n{describe(result)}", then)
             if send.tx is not None:  # UART: both directions in the window
                 stamp = time.strftime("%H:%M:%S")
@@ -912,7 +913,7 @@ class MiniMasterWindow(tk.Toplevel):
         the worker uses it too."""
         failed = []
         for lite, ids in ((False, self.free_subids), (True, self.lite_free_subids)):
-            freed = set(ids)  # a copy: the worker adds to ids
+            freed = set(ids)
             errors = self._md_page(lite)._uart_stop("FREE", freed, transport) if freed else []
             if not errors:
                 ids.difference_update(freed)
@@ -961,7 +962,7 @@ class MiniMasterWindow(tk.Toplevel):
             if not self._confirm(list(dict.fromkeys(s.what for s in motion)), nodes):
                 return
             if self.app.stop_gen != gen:
-                self._fail(T("已按停止，未送出"), None)
+                self._fail(_stopped_unsent(), None)
                 return
         self._script_gen = gen
         self._set_script(steps)

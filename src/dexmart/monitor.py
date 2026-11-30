@@ -51,7 +51,7 @@ def read_diagnosis(sdo, items: list[DiagItem], optables: OpTables | None = None)
     and function list; with the file's `optables`, a ReadOpTable row also carries its resolved Source."""
     out = []
     for d in items:
-        hidden = d.data_type == "Hide"
+        hidden = d.hidden
         try:
             address = modbus_to_sdo(d.modbus)
         except ConfigError:
@@ -79,7 +79,7 @@ def _io_state(d: DiagItem, items: list[DiagItem], raws: list[int | None]) -> boo
     row, bit = d.arguments[0], d.arguments[1]
     number = re.fullmatch(r"Diag([0-9]{2})", row)
     index = int(number[1]) - 1 if number else -1
-    if not (0 <= index < len(items) and items[index].key == row and items[index].data_type == "Hide"):
+    if not (0 <= index < len(items) and items[index].key == row and items[index].hidden):
         return None
     raw = raws[index]
     if raw is None or not re.fullmatch(r"[0-9]{1,2}", bit) or int(bit) > 15:

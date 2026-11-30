@@ -1442,9 +1442,6 @@ class MonitorPage(Page):
             if r is not None:
                 chart.add(r.value)
         if self._log_file is not None:  # A_HMI §4.6: sample time, then Data01..DataN, tab-separated text
-            if self._log_rows == 0:  # A_HMI's title line; a source change stops the logger, so it holds
-                names = [f"{key} {r.name}" for key, r in readings.items()]
-                self._log_file.write("\t".join(["Date", "Time", *names]) + "\n")
             now = datetime.now()
             row = [f"{now:%Y/%m/%d}", f"{now:%H:%M:%S}.{now.microsecond // 1000:03d}"]
             row += [str(r.value) for r in readings.values()]
@@ -1509,6 +1506,8 @@ class MonitorPage(Page):
         if not path:
             return
         self._log_file = open(path, "w", encoding="utf-8")
+        names = [f"{key} {r.name}" for key, r in self.readings.items()]  # A_HMI's title line
+        self._log_file.write("\t".join(["Date", "Time", *names]) + "\n")
         self._log_rows = 0
         self.log_btn.configure(text=T("結束"))
         self.log_info.configure(text=T("紀錄中…"))
@@ -1673,7 +1672,7 @@ class DiagnosisPage(Page):
 
     def _show_placeholders(self, items):
         for d in items:
-            if d.data_type != "Hide":
+            if not d.hidden:
                 self._put(d.key, d.group, (d.name, d.source, _UNKNOWN, d.description))
         _stripe(self.tree)
 
@@ -1713,7 +1712,9 @@ class DiagnosisPage(Page):
                 self.show_unknown()
                 return
             new = False
-            for r in (r for r in rows if not r.hidden):
+            for r in rows:
+                if r.hidden:
+                    continue
                 value = "NA" if r.value is None else self._value_text(r)
                 new |= self._put(r.key, r.group, (r.name, r.shown_source, value, r.description))
                 self.rows[r.key] = r
@@ -1759,7 +1760,7 @@ class DiagnosisPage(Page):
 
     @staticmethod
     def _value_text(r):
-        """An IOFunction row: ON/OFF and its function code named from the row's list (A_HMI FormManage.cpp)."""
+        """Every row's code named from its function list (A_HMI FormManage.cpp); an IOFunction row adds ON/OFF."""
         text = str(r.value)
         for part in (r.functions or r.description or "").replace(";", ",").split(","):
             k, _, v = part.strip().partition("=")

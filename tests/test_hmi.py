@@ -1052,7 +1052,7 @@ def test_monitor_interval_starts_at_100_ms_and_keeps_the_chosen_value(app, monke
     assert merge_settings(defaults, {"connection": {"monitor_ms": 300}}, {})["monitor_ms"] == 300
     for junk in (True, "300", 50, 6000, 2.5, None):
         assert "monitor_ms" not in merge_settings(defaults, {"connection": {"monitor_ms": junk}}, {})
-    app.set_language("en")  # the rebuilt page starts from the saved value
+    app.set_language("en")
     _pump(app, 0.5)
     assert app.pages["monitor"].interval.get() == 300
 
@@ -2279,13 +2279,13 @@ def test_keypad_click_on_a_value_puts_it_in_the_display(app):
         d.value_labels["default"].event_generate("<Button-1>")
         assert d.display.get() == "50"
         d._key("7")
-        assert d.display.get() == "7"  # the next digit replaces the clicked number, as after a target pick
+        assert d.display.get() == "7"
     finally:
         d.destroy()
     d = CalcDialog(app, "03-05", {"eep": 100, "ram": 100})
     try:
         d.update()
-        d.value_labels["max"].event_generate("<Button-1>")  # not read: shows "—", nothing to take
+        d.value_labels["max"].event_generate("<Button-1>")
         assert d.display.get() == "100"
     finally:
         d.destroy()
@@ -2516,7 +2516,7 @@ def test_diagnosis_hides_status_rows_and_shows_io_state_with_the_function(app):
     assert diag.tree.set("Diag17", "value") == "ON  24: STO2"
     assert diag.tree.set("Diag23", "value").startswith("OFF  ")
     diag.tree.delete(*diag.tree.get_children())
-    diag.show_unknown()  # the placeholder rows, as before the first read
+    diag.show_unknown()
     assert diag.tree.exists("Diag16") and not diag.tree.exists("Diag15")
 
 
@@ -2701,7 +2701,7 @@ def test_logger_file_starts_with_the_column_names(app, monkeypatch, tmp_path):
     names = {key: r.name for key, r in monitor.readings.items()}
     log = tmp_path / "log.txt"
     monkeypatch.setattr("tkinter.filedialog.asksaveasfilename", lambda **k: str(log))
-    for _file in range(2):  # the second file gets its own header
+    for _file in range(2):
         monitor.toggle_logger()
         _until(app, lambda: monitor._log_rows >= 2)
         monitor._stop_logger()
@@ -2900,7 +2900,7 @@ def test_diagnosis_marked_offline_before_the_first_read_shows_question_marks(mul
 
 def _listed(diagnosis):
     """The diagnosis rows the page lists: A_HMI does not list the Hide (status) rows."""
-    return [d.key for d in diagnosis if d.data_type != "Hide"]
+    return [d.key for d in diagnosis if not d.hidden]
 
 
 def _pick_offline_file(app, prefix):

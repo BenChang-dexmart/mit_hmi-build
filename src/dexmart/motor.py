@@ -1171,6 +1171,7 @@ class Motor:
                     raise SafetyError(
                         f"RPDO{n} carries CiA 402 commands after a stop: enable_operation() first"
                     )
+                self._require_control()  # again at the action, as Cia402._write
             self.enable_attempted = True
             if cia is not None:
                 cia.enabled = True  # the RPDO can energize the drive: close() sends disable voltage

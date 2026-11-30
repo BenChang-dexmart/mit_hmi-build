@@ -185,8 +185,10 @@ def test_a_reload_that_loses_control_clears_every_prepare(bench, tmp_path, monke
     assert drive.mit_frames == []
 
 
-@pytest.mark.parametrize("action", ["enable", "svon", "switch_on"])
+@pytest.mark.parametrize("action", ["enable", "svon", "switch_on", "rpdo"])
 def test_motion_checks_the_file_again_when_it_is_sent(bench, tmp_path, monkeypatch, action):
+    from dexmart import pdo
+
     _, drive, _, session = bench
     _published_external_pair(tmp_path, monkeypatch)
     motor = Motor(session, 6, replace(get_model("PJI106"), verified_firmware=()), load_params())
@@ -198,19 +200,23 @@ def test_motion_checks_the_file_again_when_it_is_sent(bench, tmp_path, monkeypat
         obj = motor.multidrive()
         obj.prepare()
         send = lambda: obj.svon(confirm=True)  # noqa: E731
-    else:
+    elif action == "switch_on":
         drive.ram[(1, 11)] = 5
         obj = motor.cia402()
         obj.prepare()
         send = lambda: obj.switch_on(confirm=True)  # noqa: E731
+    else:
+        drive.ram[(1, 11)] = 5
+        entries = [pdo.MapEntry(0x6040, 0, 16), pdo.MapEntry(0x60FF, 0, 32)]
+        motor.set_pdo_mapping("rpdo", 2, entries, confirm=True)
+        motor.cia402().prepare()
+        send = lambda: motor.send_rpdo(2, [0x0F, 100], confirm=True)  # noqa: E731
     _edited_external_file(tmp_path, monkeypatch)
     motor._match_driver()  # a file installed without clearing prepare (the lazy first match)
-    sdo_before = len(drive.sdo_writes) if hasattr(drive, "sdo_writes") else None
+    controlwords = list(drive.controlwords)
     with pytest.raises(SafetyError, match="not a published"):
         send()
-    assert drive.mit_frames == []
-    if sdo_before is not None:
-        assert len(drive.sdo_writes) == sdo_before
+    assert drive.mit_frames == [] and drive.controlwords == controlwords
 
 
 @pytest.mark.parametrize("mode", ["multidrive", "cia402"])

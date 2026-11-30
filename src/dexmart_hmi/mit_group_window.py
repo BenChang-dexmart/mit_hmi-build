@@ -4,6 +4,7 @@ streaming, trips its watchdog, loses fresh feedback or reports an error disables
 import math
 import tkinter as tk
 from tkinter import messagebox, ttk
+from typing import NamedTuple
 
 from dexmart.errors import SafetyError
 
@@ -14,7 +15,17 @@ from .worker import JobCancelled, MitStreamer, brief, describe
 
 MAX_AGE = 0.1  # s: feedback older than this (or 3 frame periods at a low rate) disables the group
 BUS_LOAD_MAX = 0.5  # share of the bitrate: N axes x (command + feedback) x ~125 bit per frame
-KEYS = ("pos", "vel", "kp", "kd", "tau")  # the order of MitStreamer.set_target
+
+
+class MitTarget(NamedTuple):
+    pos: float
+    vel: float
+    kp: float
+    kd: float
+    tau: float
+
+
+KEYS = MitTarget._fields
 _FIELDS = {f[0]: f for f in MitPage.FIELDS}
 TAU_SLIDER_MAX = 5.0  # Nm: the slider never goes past the field range or the model's peak torque
 
@@ -195,9 +206,9 @@ class MitGroupPage(ttk.Frame):
     def holds(self, m) -> bool:
         return m is not None and m.node in self.group and self.group[m.node][0] is m
 
-    def _targets(self, n: int, m) -> tuple:
-        """(pos, vel, kp, kd, tau) of row n; a value outside the MitPage range, or |tau| above the model's peak
-        torque, is refused (ValueError), never clipped. The held position passes outside the range."""
+    def _targets(self, n: int, m) -> MitTarget:
+        """A value of row n outside the MitPage range, or |tau| above the model's peak torque, is refused
+        (ValueError), never clipped. The held position passes outside the range."""
         out = []
         for k in KEYS:
             _key, label, lo, hi, *_ = _FIELDS[k]
@@ -218,17 +229,18 @@ class MitGroupPage(ttk.Frame):
                     )
                 )
             out.append(value)
-        if abs(out[4]) > m.model.peak_torque_nm:
+        target = MitTarget(*out)
+        if abs(target.tau) > m.model.peak_torque_nm:
             raise ValueError(
                 f"Node {n}: "
                 + T(
                     "前饋力矩 {v} Nm 超過 {model} 峰值力矩 {p} Nm，未送出",
-                    v=f"{out[4]:g}",
+                    v=f"{target.tau:g}",
                     model=m.model.name,
                     p=m.model.peak_torque_nm,
                 )
             )
-        return tuple(out)
+        return target
 
     def _bitrate(self) -> int:
         """SocketCAN keeps the bitrate `ip link` set (not the dialog's); unreadable counts as the slowest.
@@ -291,7 +303,7 @@ class MitGroupPage(ttk.Frame):
             self._refuse(refusal)
             return
         lines = [
-            f"Node {n}　{m.model.name}　Kp {targets[n][2]:g}　Kd {targets[n][3]:g}　tau {targets[n][4]:g} Nm"
+            f"Node {n}　{m.model.name}　Kp {targets[n].kp:g}　Kd {targets[n].kd:g}　tau {targets[n].tau:g} Nm"
             for n, m in motors.items()
         ]
         text = T(
@@ -322,7 +334,7 @@ class MitGroupPage(ttk.Frame):
         self.note.configure(text="")
         self._max_age = max(MAX_AGE, 3 / rate)
         for n in motors:
-            log.info("mit group confirm", node=n, kp=targets[n][2], kd=targets[n][3], tau=targets[n][4])
+            log.info("mit group confirm", node=n, kp=targets[n].kp, kd=targets[n].kd, tau=targets[n].tau)
         self.group = {
             n: (m, MitStreamer(m, rate)) for n, m in motors.items()
         }  # on the Tk thread: stops reach it
@@ -353,7 +365,7 @@ class MitGroupPage(ttk.Frame):
                 m.enable()
                 log.info("mit group enable", node=n)
                 pos = m.wait_state(0.3, after_seq=seq).pos
-                s.set_target(pos, 0.0, *targets[n][2:])  # holds still at vel 0, as the single MIT window
+                s.set_target(*targets[n]._replace(pos=pos, vel=0.0))
                 s.start()
                 started[n] = (m, s)
                 held[n] = round(pos, 4)

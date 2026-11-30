@@ -7,7 +7,7 @@ import time
 import pytest
 
 from dexmart import eds
-from dexmart.errors import ConfigError, ReadbackMismatchError, SafetyError
+from dexmart.errors import ConfigError, ReadbackMismatchError, SafetyError, SdoAbortError
 from dexmart.motor import ObjectRefusal, object_route
 
 FW = "OMS2MD1V100b 2026070210T11"
@@ -101,6 +101,146 @@ def test_a_stop_that_lands_during_a_cia402_object_write_is_sent_again(od):
     with pytest.raises(SafetyError, match="stop was sent again"):
         motor.write_object(_entry(0x6040), 0x0F, confirm=True)
     assert drive.controlwords == [0x0F, 0x02, 0x02]  # the quick stop, then once more after the write
+
+
+_RACED = {"cia402": (0x6040, 0x0F), "net_io": (0x3014, 1)}
+
+
+def _stop_left_the_drive_stopped(controller, motor, drive, route: str, start: int) -> bool:
+    """A stop that ran during the write either kept the download off the bus or was sent after it."""
+    if route == "cia402":
+        words = drive.controlwords
+        if 0x0F not in words:
+            return True
+        last = len(words) - 1 - words[::-1].index(0x0F)
+        return any(w in (0x00, 0x02) for w in words[last + 1 :])
+    x_words = [data for index, _, data in _downloads(controller, start) if index == 0x3014]
+    return drive.od[(0x3014, 0)] == 0 and x_words[-1:] in ([], [b"\x00\x00"])
+
+
+@pytest.mark.parametrize("route", sorted(_RACED))
+@pytest.mark.parametrize("hook", ["_check_writable", "_require_control", "send", "sent"])
+@pytest.mark.parametrize("with_callable", [True, False])
+def test_a_stop_at_any_point_of_an_object_write_keeps_the_drive_stopped(od, route, hook, with_callable):
+    """The emergency stop runs on another thread; here it lands at each step between the checks and the frame
+    (the Esc after the last stop check that used to find CiA 402 not yet enabled and send nothing)."""
+    controller, motor, drive = od
+    drive.ram[(1, 11)] = 5
+    fired: list[bool] = []
+
+    def stop_once() -> None:
+        if not fired:
+            fired.append(True)
+            controller.run_stops([motor])
+
+    name = "_download" if hook in ("send", "sent") else hook
+    real = getattr(motor, name)
+
+    def hooked(*args, **kwargs):
+        if hook == "send":
+            stop_once()
+        result = real(*args, **kwargs)
+        if hook != "send":
+            stop_once()
+        return result
+
+    setattr(motor, name, hooked)
+    index, value = _RACED[route]
+    start = len(controller.transport.sent)
+    stop = (lambda: bool(fired)) if with_callable else None
+    with pytest.raises(SafetyError):
+        motor.write_object(_entry(index), value, confirm=True, stop=stop)
+    assert fired
+    assert _stop_left_the_drive_stopped(controller, motor, drive, route, start)
+    # the drive took disable voltage: one ■ is enough, CiA 402 does not stay "on" to block the other objects
+    assert motor.object_write_refusal(_entry(0x1017)) is None
+
+
+@pytest.mark.parametrize("route", sorted(_RACED))
+def test_a_stop_while_an_object_write_waits_for_the_lock_refuses_it_without_a_stop_callable(od, route):
+    controller, motor, drive = od
+    drive.ram[(1, 11)] = 5
+    errors: list[BaseException] = []
+    index, value = _RACED[route]
+
+    def writer():
+        try:
+            motor.write_object(_entry(index), value, confirm=True)
+        except SafetyError as exc:
+            errors.append(exc)
+
+    start = len(controller.transport.sent)
+    with motor._op_lock:
+        thread = threading.Thread(target=writer)
+        thread.start()
+        time.sleep(0.2)  # the writer now waits for the lock
+        controller.run_stops([motor])
+    thread.join(5)
+    assert errors
+    sent = [data for i, _, data in _downloads(controller, start) if i == index]
+    assert all(int.from_bytes(data, "little") != value for data in sent)
+
+
+@pytest.mark.parametrize(
+    "mode, setup, message",
+    [
+        (9, {(0x60FF, 0): 100}, "60FFh"),  # CSV: an old target velocity acts at once
+        (10, {(0x6071, 0): 50}, "6071h"),  # CST
+        (8, {(0x607A, 0): 1000}, "607Ah"),  # CSP: 607Ah differs from 6064h = 0, a step to it
+        (0xFF, {(0x60B2, 0): 5}, "60B2h"),  # Basic Joint: every term of the torque sum
+        (0xFF, {"07-22": 300}, "07-22"),  # Basic Joint gain: Ks 300 oscillated (bench 2026-11-12)
+    ],
+)
+def test_an_enable_operation_controlword_is_refused_where_the_cia402_page_would_clear_first(
+    od, mode, setup, message
+):
+    controller, motor, drive = od
+    drive.ram[(1, 11)] = 5
+    drive.od[(0x6060, 0)] = drive.od[(0x6061, 0)] = mode
+    for key, value in setup.items():
+        if isinstance(key, str):
+            group, number = key.split("-")
+            drive.ram[(int(group), int(number))] = value
+        else:
+            drive.od[key] = value
+    start = len(controller.transport.sent)
+    for word in (0x0F, 0x1F, 0x10F):
+        with pytest.raises(SafetyError, match=message):
+            motor.write_object(_entry(0x6040), word, confirm=True)
+    assert drive.controlwords == [] and all(i != 0x6040 for i, _, _ in _downloads(controller, start))
+    motor.write_object(_entry(0x6040), 0x06, confirm=True)  # shutdown does not enable operation
+    assert drive.controlwords == [0x06]
+
+
+def test_an_enable_operation_controlword_goes_out_once_the_targets_are_cleared(od):
+    controller, motor, drive = od
+    drive.ram[(1, 11)] = 5
+    drive.od[(0x6060, 0)] = drive.od[(0x6061, 0)] = 8  # CSP
+    drive.od[(0x6064, 0)] = drive.od[(0x607A, 0)] = 1234
+    motor.write_object(_entry(0x6040), 0x0F, confirm=True)
+    assert drive.controlwords == [0x0F]
+
+
+@pytest.mark.parametrize("comm", [0x1400, 0x1803])
+@pytest.mark.parametrize("cob_id", [0x207, 0x187, 0x285, 0x57F])
+def test_a_pdo_cob_id_of_another_nodes_pdo_is_refused(od, comm, cob_id):
+    """An RPDO there follows another axis's frames, a TPDO there drives that axis or overwrites its
+    feedback; no stop of this axis covers either."""
+    controller, motor, _ = od
+    start = len(controller.transport.sent)
+    with pytest.raises(SafetyError, match="node 7|node 5|node 127"):
+        motor.write_object(_entry(comm, 1), cob_id, confirm=True)
+    assert _downloads(controller, start) == []
+
+
+@pytest.mark.parametrize("comm", [0x1400, 0x1803])
+@pytest.mark.parametrize("cob_id", [0x206, 0x80000207, 0x600, 0x7F])
+def test_a_pdo_cob_id_of_its_own_or_no_pdo_is_sent(od, comm, cob_id):
+    controller, motor, _ = od
+    start = len(controller.transport.sent)
+    with pytest.raises(SdoAbortError):  # the mock answers as OMSX: COB-IDs read only (v8 §14.2.1)
+        motor.write_object(_entry(comm, 1), cob_id, confirm=True)
+    assert _downloads(controller, start) == [(comm, 1, cob_id.to_bytes(4, "little"))]
 
 
 def test_the_net_io_object_goes_through_write_net_io_and_its_stop(od):

@@ -275,6 +275,7 @@ class Motor:
         self._heartbeat: _nmt.Heartbeat | None = None
         self._hb_seq = 0
         self._stop_actions: list = []  # best-effort stops run by Controller.close (Multi-Drive, CiA 402, Net IO)
+        self._stop_gen = 0  # run_stop_actions() calls: a write compares it to see a stop that ran meanwhile
         self._net_io_written = False  # write_net_io() was called: the stops clear X (_net_io_off)
         self._net_io_on = False  # the last X this session wrote was not 0, or its result is unknown
         self._multidrive = None
@@ -550,23 +551,34 @@ class Motor:
         route = object_route(entry.index)
         raw = entry.encode(value)
         self._check_object_write(entry)
-        if route is ObjectPath.PARAMETER:
-            self._write_parameter_object(entry, raw, where, stop)
-            return value
+        if route is ObjectPath.PDO:
+            self._check_pdo_cob_id(entry, raw, where)
         if route is ObjectPath.MAINTENANCE and raw not in self._MAINTENANCE_COMMANDS:
             raise ConfigError(f"{raw:04X}h is not a known maintenance command (300Ah); not written")
         cia = self.cia402() if route is ObjectPath.CIA402 else None
-        stops = cia._stops if cia is not None else 0  # before the lock: a stop while this waits for it counts
+        # before the lock: a stop while this waits for it refuses the write, even one that found nothing to stop
+        gen, stops = self._stop_gen, (cia._stops if cia is not None else 0)
+
+        def stopped() -> bool:
+            return (
+                (stop is not None and stop())
+                or self._stop_gen != gen
+                or (cia is not None and cia._stops != stops)
+            )
+
+        if route is ObjectPath.PARAMETER:
+            self._write_parameter_object(entry, raw, stopped)
+            return value
         with self._op_lock:
             self._check_object_write(entry)
-            if stop is not None and stop():
+            if stopped():
                 raise _Stopped(f"node {self.node}: stopped before {where} was sent; not written")
             if route is ObjectPath.MAINTENANCE:
                 self._MAINTENANCE_COMMANDS[raw](self, confirm=True)
             elif route is ObjectPath.NET_IO:
-                self.write_net_io(raw, confirm=True)
+                self.write_net_io(raw, confirm=True, stop=stopped)
             elif cia is not None:
-                self._write_cia402_object(cia, stops, entry, raw, where)
+                self._write_cia402_object(cia, entry, raw, where, stopped)
             else:
                 self._check_writable()
                 if route is ObjectPath.PDO:
@@ -603,10 +615,10 @@ class Motor:
         if reason:
             raise SafetyError(f"node {self.node}: {reason}; {entry.index:04X}h:{entry.sub:02X}h not written")
 
-    def _write_parameter_object(self, entry: OdEntry, raw: int, where: str, stop) -> None:
+    def _write_parameter_object(self, entry: OdEntry, raw: int, stop) -> None:
         found = parameter_at(entry.index, entry.sub)
         if found is None:
-            raise ConfigError(f"{where} holds no parameter; not written")
+            raise ConfigError(f"{entry.index:04X}h:{entry.sub:02X}h holds no parameter; not written")
 
         def gate() -> bool:
             self._check_object_write(entry)
@@ -616,25 +628,44 @@ class Motor:
         pid, target = found
         self.write_raw(pid, raw, target, confirm=True, stop=gate)
 
-    def _write_cia402_object(self, cia, stops: int, entry: OdEntry, raw: int, where: str) -> None:
-        """A CiA 402 command by SDO: close() then sends disable voltage (the stop Cia402 registered), and a
-        stop that lands during the download is sent again so this write cannot undo it. Unlike send_rpdo(),
-        no prepare() is needed and an earlier stop does not refuse it: only a stop since write_object() began."""
-        if cia._stops != stops:
-            raise _Stopped(f"node {self.node}: a stop was sent while {where} waited to be sent; not written")
+    def _write_cia402_object(self, cia, entry: OdEntry, raw: int, where: str, stopped) -> None:
+        """A CiA 402 command by SDO. CiA 402 is marked enabled before the last stop check, so a stop from then
+        on sends disable voltage (the stop Cia402 registered): it refuses the download, or, landing during it,
+        is sent again so this write cannot undo it. Unlike send_rpdo(), no prepare() is needed and an earlier
+        stop does not refuse it: only a stop since write_object() began. A controlword that enables operation
+        is refused where the CiA 402 page would first clear a target or a gain (Cia402.check_object_write)."""
         self._check_writable()
         self._require_control()
+        cia.check_object_write(entry.index, raw)
         self.enable_attempted = True
-        cia.enabled = True  # before the download: its result may stay unknown
+        cia.enabled = True
+        if stopped():
+            # the stop may have run while enabled was still False and sent nothing: disable voltage never
+            # energizes, and its answer clears enabled, so one ■ leaves CiA 402 off
+            cia._stop_on_close()
+            raise _Stopped(f"node {self.node}: a stop was sent before {where} went out; not written")
         try:
             self._download(entry.index, entry.sub, raw, f"write {where} = {raw:#x}", size=entry.size)
         finally:
-            raced = cia._stops != stops
+            raced = stopped()
             if raced:
                 cia._resend_last_stop(f"{where} write")
         if raced:
             raise _Stopped(
                 f"node {self.node}: a stop was sent while {where} went out; the stop was sent again"
+            )
+
+    def _check_pdo_cob_id(self, entry: OdEntry, raw: int, where: str) -> None:
+        """A PDO COB-ID that is another node's pre-defined PDO COB-ID: as an RPDO this drive follows that axis's
+        frames, as a TPDO its frames command that axis or overwrite its feedback; no stop of this axis covers
+        either. Only pre-defined COB-IDs are known here (see ACCEPTANCE 54)."""
+        comm = any(base <= entry.index < base + 0x200 for base in _pdo.COMM_BASE.values())
+        if not (comm and entry.sub == 1):
+            return
+        owner = _pdo.default_cob_owner(raw)
+        if not raw & 0x80000000 and owner not in (None, self.node):
+            raise SafetyError(
+                f"node {self.node}: {raw & 0x7FF:03X}h is a PDO COB-ID of node {owner}; {where} not written"
             )
 
     def _forget_pdo_object(self, index: int) -> None:
@@ -924,20 +955,41 @@ class Motor:
         """(X input word 3014h, Y output word 301Eh)."""
         return self._sdo.read_u16(NET_IO_X, 0), self._sdo.read_u16(NET_IO_Y, 0)
 
-    def write_net_io(self, x: int, *, confirm: bool = False) -> None:
-        """Set the Net IO X word. X functions can start motion (09-01..15: FWD, REV, SERVO-ON)."""
+    def write_net_io(self, x: int, *, confirm: bool = False, stop=None) -> None:
+        """Set the Net IO X word. X functions can start motion (09-01..15: FWD, REV, SERVO-ON). A stop that
+        runs during the call (run_stop_actions) refuses the download or, landing during it, sends X = 0 again.
+        stop: optional callable checked right before the download; True refuses the write (SafetyError)."""
         if not confirm:
             raise SafetyError("write_net_io needs confirm=True: X inputs can start the motor")
         if isinstance(x, bool) or not isinstance(x, int) or not 0 <= x <= 0xFFFF:
             raise ConfigError(f"Net IO value {x!r} outside 0..65535")
+        gen = self._stop_gen  # before the lock: a stop while this waits for it refuses the write
+
+        def stopped() -> bool:
+            return self._stop_gen != gen or (stop is not None and stop())
+
         with self._op_lock:
             self._check_writable()
             self._require_control()  # X can start motion (user decision 2026-10-19)
+            # all three before the last stop check: a stop from then on finds X to clear
             self.enable_attempted = True  # X functions can start the motor; close() then sends FD
-            self._net_io_written = True  # before the download: its result may stay unknown
+            self._net_io_written = True  # its result may stay unknown
             self._register_stop(self._net_io_off)
+            if stopped():
+                raise _Stopped(f"node {self.node}: stopped before Net IO X was sent; not written")
             self._net_io_on = self._net_io_on or x != 0  # until the drive took it: an unknown result stays on
-            self._download(NET_IO_X, 0, x, f"Net IO X = {x:04X}h")
+            try:
+                self._download(NET_IO_X, 0, x, f"Net IO X = {x:04X}h")
+            finally:
+                raced = stopped()
+                if raced:  # the stop's X = 0 may have gone out before this X
+                    self._net_io_written = True
+                    try:
+                        self._net_io_off()
+                    except Exception as exc:
+                        log.warning("node %d: X = 0 after a racing Net IO write failed: %s", self.node, exc)
+            if raced:
+                raise _Stopped(f"node {self.node}: a stop ran while Net IO X went out; X = 0 was sent again")
             self._net_io_on = x != 0
 
     def _net_io_off(self) -> None:
@@ -1412,6 +1464,7 @@ class Motor:
         """Best-effort stops registered by Multi-Drive / CiA 402 objects. Returns the errors, never raises.
         sdo=False runs only the single-frame stops (Multi-Drive FREE), sdo=True only the SDO ones (CiA 402 and
         Net IO X = 0, which can wait for a reply), None all of them."""
+        self._stop_gen += 1  # before any action: an action that finds nothing to stop still counts as a stop
         errors = []
         for action in list(self._stop_actions):
             owner = getattr(action, "__self__", None)

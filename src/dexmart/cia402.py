@@ -414,6 +414,33 @@ class Cia402:
                     "on 607Ah/60FFh the moment operation is enabled; Ks >= 300 oscillated on the PJI106)"
                 )
 
+    def check_object_write(self, index: int, raw: int) -> None:
+        """For a controlword written as a plain object (Motor.write_object, under _op_lock): a word with bits
+        0..3 set can enable operation (0x0F; 0x1F and 0x10F too), so it is refused wherever enable_operation()
+        would first set something: a target of _ZERO_TARGET, 607Ah = 6064h in CSP and Basic Joint, the Basic
+        Joint torque terms and gains. Refused, never changed. 6060h and 6061h both: 6061h may lag 6060h."""
+        if index != 0x6040 or raw & ENABLE_OPERATION != ENABLE_OPERATION:
+            return
+        modes = {self.read_object(0x6060), self.mode_display()}
+        if BASIC_JOINT in modes:
+            self._require_no_gains()
+        zero = {_ZERO_TARGET[mode] for mode in modes if mode in _ZERO_TARGET}
+        if BASIC_JOINT in modes:
+            zero.update((0x6071, 0x60B2, 0x60FF))
+        for target in sorted(zero):
+            if value := self.read_object(target):
+                raise SafetyError(
+                    f"{target:04X}h = {value} acts the moment operation is enabled: write 0 first, or enable "
+                    "from the CiA 402 page"
+                )
+        if modes & {CSP, BASIC_JOINT}:
+            target, position = self.read_object(0x607A), self.position()
+            if target != position:
+                raise SafetyError(
+                    f"607Ah = {target} is not 6064h = {position}: enabling would step there; write 607Ah = "
+                    f"{position} first, or enable from the CiA 402 page"
+                )
+
     def zero_torque(self) -> None:
         """6071h = 0. Not a motion write: it goes out after a stop too (it cannot energize anything), because
         what Halt and Quick stop do to the 6071h term in Basic Joint Control is UNKNOWN."""

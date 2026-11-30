@@ -12,7 +12,7 @@
 
 ### 新增
 
-- **OD 分頁在存取等級 3 可以寫入每一個可寫的物件**（使用者 2026-11-30「等級 3 全部開放」）：EDS 標為 rw、rww、rwr、wo 的整數物件都能寫，包括 CiA 402、PDO、Net IO 與維護命令，不再只有參數。存取欄改用文字（例如 rww 顯示「讀寫（可對應 RPDO）」）。SDK 新增 `Motor.write_object(entry, value, confirm=True)`：大小與正負號取自 EDS 的資料型別，超出範圍不寫；每個物件走已經有的路徑（`dexmart.motor.object_route` 一張表）：參數走 `write_raw`（Max／Min 與讀回）、300Ah 依數值走各自的維護命令、3014h 走 `write_net_io`（停止時 X = 0）、CiA 402 命令物件讓緊急停止與 `close()` 送 Disable Voltage（寫入當下有停止就補送一次）、PDO 設定先丟掉快取的映射；第二軸 CiA 402 命令、SDO 的 Multi-Drive 命令與 Multi-Drive 用的 RPDO 設定沒有停止方式，一律拒絕。等級、MIT 與其他控制在下載前、鎖內再檢查一次；MIT 中不開視窗。只在 mock 測過，實機步驟 54 待操作員。
+- **OD 分頁在存取等級 3 可以寫入每一個可寫的物件**（使用者 2026-11-30「等級 3 全部開放」）：EDS 標為 rw、rww、rwr、wo 的整數物件都能寫，包括 CiA 402、PDO、Net IO 與維護命令，不再只有參數。存取欄改用文字（例如 rww 顯示「讀寫（可對應 RPDO）」）。SDK 新增 `Motor.write_object(entry, value, confirm=True)`：大小與正負號取自 EDS 的資料型別，超出範圍不寫；每個物件走已經有的路徑（`dexmart.motor.object_route` 一張表）：參數走 `write_raw`（Max／Min 與讀回）、300Ah 依數值走各自的維護命令、3014h 走 `write_net_io`（停止時 X = 0）、CiA 402 命令物件讓緊急停止與 `close()` 送 Disable Voltage（寫入當下有停止就補送一次）、PDO 設定先丟掉快取的映射；第二軸 CiA 402 命令、SDO 的 Multi-Drive 命令與 Multi-Drive 用的 RPDO 設定沒有停止方式，一律拒絕。等級、MIT 與其他控制在下載前、鎖內再檢查一次；MIT 中不開視窗。寫入 6040h 或 3014h 的過程中任何時刻有停止（包括等鎖時、沒有傳停止檢查的 SDK 呼叫），不是不下載，就是在下載後再送一次 Disable Voltage／X = 0；`write_net_io` 也一樣。會 Enable Operation 的 6040h（bit 0～3 全為 1）在 CiA 402 視窗 Enable 前會先清除的目標或 Basic Joint 增益不是要求的值時拒絕寫入（不代為修改）。RPDO 與 TPDO 的 COB-ID 不能設成其他 node（1～127）的預設 PDO COB-ID；改過的非預設 COB-ID 不檢查。只在 mock 測過，實機步驟 54 待操作員。
 - **外部參數檔要是本公司發布過的檔案才完全可用**（使用者 2026-11-30）：程式內建本公司發布過的參數檔清單（`src/dexmart/data/driverlist-trusted.txt`，由 `scripts/driverlist_trusted.py` 產生，內建的 450 個檔案都在上面）。`driverlist/` 裡內容不在清單上的檔案標「外部，未驗證」，照樣可讀可看；但寫入任何參數都需要存取等級 3，韌體未驗證的驅動器也不會因它的 `.ddi2` 允許控制。以前改一個字的 Lv、Max／Min 或補一個 `.ddi2`，就能跳過密碼、放寬寫入範圍或拿到控制權限。實機步驟 51 待操作員。
 
 ### 修正

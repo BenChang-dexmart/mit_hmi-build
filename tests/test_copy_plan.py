@@ -179,6 +179,22 @@ def test_details_name_the_rows_that_still_differ_and_the_backup():
     assert "/b/eep-node7.json" in text
 
 
+def test_the_comparison_refuses_net_io_input_rows_of_a_target_whose_x_may_be_on():
+    from dexmart import Controller, MockDrive
+    from dexmart_hmi.copy_params import read_comparison
+
+    drives = [MockDrive(6), MockDrive(7)]
+    drives[0].eep.update({(1, 4): 3500, (9, 5): 1})
+    with Controller.mock(*drives, sdo_timeout=0.2) as controller:
+        source, target = (controller.add_motor(n, "PJI106") for n in (6, 7))
+        controller.access_level = 3
+        target.write_net_io(0b10, confirm=True)
+        target.clear_net_io(confirm=True)
+        excluded = set(source.catalog) - {"01-04", "09-05"}
+        (view,) = read_comparison(source, [target], excluded).targets
+        assert set(view.refused) == {"09-05"} and "Net IO X" in view.refused["09-05"]
+
+
 def test_a_row_locked_in_the_targets_own_file_is_refused_for_that_target():
     """On mock drives, without a window. 08-04 is reserved in OMS2MD1 V0100 and engineer-level in V0101:
     each target's own file and the access level decide (Motor.check_many)."""

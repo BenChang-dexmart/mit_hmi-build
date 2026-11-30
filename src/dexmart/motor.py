@@ -546,12 +546,7 @@ class Motor:
                 # and Kp pulls the shaft back to the 607Ah recorded at enable. Under _op_lock, as the check in
                 # enable_operation(): a write waiting for the lock cannot land between that check and enable.
                 raise SafetyError(f"{pid} (Basic Joint Control gain) is not written while CiA 402 is enabled")
-            is_ram_or_eep = target in WRITE_TARGETS
-            if self._net_io_written and is_ram_or_eep and _is_net_io_input_row(param):
-                raise SafetyError(
-                    f"node {self.node}: {pid} is not written while Net IO X may be on; "
-                    "stop first (the stop sends X = 0), then write"
-                )
+            self._check_net_io_row(param, target)
             return self._write_locked(
                 pid, entry, index, sub, raw, target, invalidate, stop, page_select, expected
             )
@@ -1529,11 +1524,20 @@ class Motor:
         if reason:
             raise SafetyError(f"node {self.node}: {reason}")
 
+    def _check_net_io_row(self, param: ParamId, target: str) -> None:
+        if self._net_io_written and target in WRITE_TARGETS and _is_net_io_input_row(param):
+            raise SafetyError(
+                f"node {self.node}: {param} is not written while Net IO X may be on; "
+                "stop first (the stop sends X = 0), then write"
+            )
+
     def _check_row_writable(self, pid: str, raw: int, target: str) -> None:
         entry = self.param_info(pid)
         self._check_rule(entry)
         raw = entry.check_raw(raw)
-        index, sub = ParamId.parse(pid).address(target)
+        param = ParamId.parse(pid)
+        self._check_net_io_row(param, target)
+        index, sub = param.address(target)
         self._check_mask(pid, entry.writable_mask, index, sub, raw)
         if entry.check_drive_range:
             self._check_drive_range(pid, raw)

@@ -222,6 +222,46 @@ def test_a_late_reply_is_not_taken_for_the_next_answer():
     assert t._read(0x8000, 5)[0] == 86  # the link keeps working
 
 
+def test_a_reply_to_a_request_whose_write_timed_out_is_not_taken_for_the_next_answer():
+    from dexmart.transport.modbus_serial import ModbusSerialTransport
+
+    class StallsOnce(MockSerialPort):
+        stall = False
+
+        def write(self, data):
+            sent = super().write(data)
+            if self.stall:
+                self.stall = False
+                raise TimeoutError("Write timeout")
+            return sent
+
+    port = StallsOnce(MockDrive(node=6), slave=255)
+    t = ModbusSerialTransport(serial_port=port, slave=255, timeout=0.2)
+    right = t._read(0x0100, 5)
+    port.stall, port.late, port.late_by = True, 1, 0.02
+    with pytest.raises(OSError, match="Write timeout"):
+        t._exchange(modbus.read_request(255, 0x8000, 5)[:-2])
+    port.reply_delay = 0.04
+    assert t._read(0x0100, 5) == right
+
+
+def test_the_session_port_is_opened_with_a_write_timeout(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    from dexmart.transport.modbus_serial import ModbusSerialTransport
+
+    opened = {}
+
+    def fake_serial(name, baudrate, **kw):
+        opened.update(kw, name=name)
+        return ScriptedPort({})
+
+    monkeypatch.setitem(sys.modules, "serial", SimpleNamespace(Serial=fake_serial))
+    ModbusSerialTransport("fake-port")
+    assert opened["name"] == "fake-port" and opened["write_timeout"] == 1.0
+
+
 def line_probe(serial, baud=115200, line=(8, "N", 1)):
     from dexmart.transport.modbus_serial import LineProbe
 

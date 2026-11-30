@@ -17,6 +17,7 @@ from .catalog import Entry, build_catalog
 from .driverlist import DriverFile, driver_file_for, firmware_matches, load_driver_file
 from .errors import (
     BusyError,
+    ClosedBeforeSendError,
     ConfigError,
     DexmartError,
     MotorFaultError,
@@ -74,12 +75,8 @@ class _Stopped(SafetyError):
     pass
 
 
-class _ClosedBeforeSend(SessionClosedError):
-    pass
-
-
 # SafetyError and ConfigError mean nothing was sent (errors.py); an SDO abort means the drive refused it
-_NOT_SENT = (SafetyError, ConfigError, _ClosedBeforeSend, SdoAbortError)
+_NOT_SENT = (SafetyError, ConfigError, ClosedBeforeSendError, SdoAbortError)
 
 
 def write_refusal(entry: Entry, access_level: int) -> str | None:
@@ -558,7 +555,7 @@ class Motor:
         DRIVERLIST file or verified firmware (2026-10-16: the file enables SDO writes; motion paths go through
         _require_control()). Stop paths (CiA 402 stop words) do not come through here."""
         if self._session.control_stopped:
-            raise _ClosedBeforeSend("session is closing; SDO writes are refused")
+            raise ClosedBeforeSendError("session is closing; SDO writes are refused")
         if self._write_blocked:
             raise SafetyError(
                 f"node {self.node}: an earlier write ended with its result unknown; "
@@ -872,8 +869,8 @@ class Motor:
                 except BaseException:
                     self._net_io_written = True
                     raise
-                if self._net_io_stop_done(x, logic):
-                    self._net_io_written = False
+            if self._net_io_stop_done(x, logic):
+                self._net_io_written = False
 
     @contextlib.contextmanager
     def _net_io_x(self, x: int, stop=None):

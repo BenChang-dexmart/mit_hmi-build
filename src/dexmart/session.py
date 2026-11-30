@@ -6,7 +6,7 @@ import queue
 import threading
 from collections.abc import Callable
 
-from .errors import ConfigError, SdoTimeoutError, SessionClosedError, TransportError
+from .errors import ClosedBeforeSendError, ConfigError, SdoTimeoutError, SessionClosedError, TransportError
 from .frame import Frame
 from .sdo import RX_BASE, TX_BASE
 
@@ -142,7 +142,7 @@ class Session:
                 if gated:
                     with self._control_lock:
                         if self._control_stopped.is_set():
-                            raise SessionClosedError("session is closing; SDO writes are refused")
+                            raise ClosedBeforeSendError("session is closing; SDO writes are refused")
                         self._send(Frame(TX_BASE + node, request))
                 else:
                     self._send(Frame(TX_BASE + node, request))

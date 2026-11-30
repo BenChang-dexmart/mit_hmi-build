@@ -1514,6 +1514,54 @@ def test_a_first_net_io_x_0_without_a_reply_leaves_the_stop_clearing_x(rig, monk
     assert drive.od[(0x3014, 0)] == 0
 
 
+def test_a_first_net_io_x_0_the_closing_gate_refused_leaves_close_quiet(rig, monkeypatch):
+    from dexmart.errors import SessionClosedError
+
+    controller, motor, drive = rig
+    motor.prepare()
+    gated = motor._sdo_gated.write_u16
+
+    def gate_shut_first(index, sub, value):
+        motor._session.stop_control()
+        gated(index, sub, value)
+
+    monkeypatch.setattr(motor._sdo_gated, "write_u16", gate_shut_first)
+    sent = len(controller.transport.sent)
+    with pytest.raises(SessionClosedError):
+        motor.write_net_io(0, confirm=True)
+    controller.close()
+    assert _net_io_x_writes(controller, sent) == []
+
+
+def test_a_stop_during_the_09_16_read_after_a_net_io_x_0_does_not_wait_for_it(rig, monkeypatch):
+    controller, motor, drive = rig
+    motor.prepare()
+    motor.write_net_io(1, confirm=True)
+    read, reading, release = motor._net_io_logic, threading.Event(), threading.Event()
+    writer = threading.Thread(target=lambda: motor.write_net_io(0, confirm=True))
+
+    def stalled():
+        if threading.current_thread() is writer:
+            reading.set()
+            release.wait(5)
+        return read()
+
+    monkeypatch.setattr(motor, "_net_io_logic", stalled)
+    sent = len(controller.transport.sent)
+    writer.start()
+    assert reading.wait(5)
+    stops: list = []
+    stopper = threading.Thread(target=lambda: stops.append(controller.run_stops([motor])))
+    stopper.start()
+    stopper.join(1)
+    finished_while_reading = not stopper.is_alive()
+    release.set()
+    writer.join(5)
+    stopper.join(5)
+    assert finished_while_reading and stops == [{}]
+    assert _net_io_x_writes(controller, sent) == [0, 0] and drive.od[(0x3014, 0)] == 0
+
+
 @pytest.mark.parametrize("stopper", ["run_stops", "close"])
 def test_a_stop_during_a_first_net_io_x_0_that_gets_no_reply_resends_x_0(rig, monkeypatch, stopper):
     controller, motor, drive = rig

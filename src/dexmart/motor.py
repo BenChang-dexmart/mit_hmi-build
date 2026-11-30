@@ -227,6 +227,9 @@ class Motor:
         self._hb_seq = 0
         self._stop_actions: list = []  # best-effort stops run by Controller.close (Multi-Drive, CiA 402, Net IO)
         self._net_io_written = False  # write_net_io() was called: the stops clear X (_net_io_off)
+        # One X download at a time, write or stop: a stop's X = 0 always follows an X write that passed its
+        # stop check. Taken after _op_lock, before the node's SDO lock; _net_io_off never takes _op_lock.
+        self._net_io_lock = threading.Lock()
         self._multidrive = None
         self._cia402 = None
         self._multidrive_lite = None
@@ -832,8 +835,10 @@ class Motor:
         """(X input word 3014h, Y output word 301Eh)."""
         return self._sdo.read_u16(NET_IO_X, 0), self._sdo.read_u16(NET_IO_Y, 0)
 
-    def write_net_io(self, x: int, *, confirm: bool = False) -> None:
-        """Set the Net IO X word. X functions can start motion (09-01..15: FWD, REV, SERVO-ON)."""
+    def write_net_io(self, x: int, *, confirm: bool = False, stop=None) -> None:
+        """Set the Net IO X word. X functions can start motion (09-01..15: FWD, REV, SERVO-ON).
+        stop: optional callable checked right before the download, under the lock the Net IO stop takes;
+        True refuses the write. Turn it True before the stops run, and their X = 0 never precedes this X."""
         if not confirm:
             raise SafetyError("write_net_io needs confirm=True: X inputs can start the motor")
         if isinstance(x, bool) or not isinstance(x, int) or not 0 <= x <= 0xFFFF:
@@ -841,10 +846,16 @@ class Motor:
         with self._op_lock:
             self._check_writable()
             self._require_net_io(x)
-            self.enable_attempted = True  # X functions can start the motor; close() then sends FD
-            self._net_io_written = True  # before the download: its result may stay unknown
-            self._register_stop(self._net_io_off)
-            self._download(NET_IO_X, 0, x, f"Net IO X = {x:04X}h")
+            with self._net_io_lock:
+                written = self._net_io_written
+                # before the stop check: a stop that begins after it finds this write and clears X
+                self._net_io_written = True
+                self._register_stop(self._net_io_off)
+                if stop is not None and stop():
+                    self._net_io_written = written
+                    raise _Stopped(f"node {self.node}: stopped before Net IO X was sent; not written")
+                self.enable_attempted = True  # X functions can start the motor; close() then sends FD
+                self._download(NET_IO_X, 0, x, f"Net IO X = {x:04X}h")
 
     def _require_net_io(self, x: int) -> None:
         """X can start motion (user decision 2026-10-19), so the control gate. An unpublished file also needs
@@ -869,14 +880,25 @@ class Motor:
         """Stop action: X = 0 after a write_net_io() of this session. FD does not stop a run that a Net IO
         input started (bench 2026-11-16, PJI106: FWD kept turning through five FDs, X = 0 stopped it).
         Ungated, like the CiA 402 stop words. Under inverted 09-16 logic 0 would switch inputs on (v8;
-        UNKNOWN on hardware), so X is left alone there and the caller is told."""
-        if not self._net_io_written:
-            return
-        logic = self._net_io_logic()
-        if logic:
-            raise SafetyError(f"node {self.node}: 09-16 = {logic:04X}h inverts Net IO inputs; X not cleared")
-        self._sdo.write_u16(NET_IO_X, 0, 0)
-        self._net_io_written = False
+        UNKNOWN on hardware), so X is left alone there and the caller is told. Waits for an X download in
+        flight (at most one SDO exchange). A failure other than an abort leaves X unknown and blocks writes,
+        as _download; the next stop sends X = 0 again."""
+        with self._net_io_lock:
+            if not self._net_io_written:
+                return
+            logic = self._net_io_logic()
+            if logic:
+                raise SafetyError(
+                    f"node {self.node}: 09-16 = {logic:04X}h inverts Net IO inputs; X not cleared"
+                )
+            try:
+                self._sdo.write_u16(NET_IO_X, 0, 0)
+            except SdoAbortError:
+                raise
+            except BaseException:
+                self._write_blocked = True
+                raise
+            self._net_io_written = False
 
     # monitoring (.ddi2 pages)
     def read_monitor(

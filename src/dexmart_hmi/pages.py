@@ -3879,6 +3879,13 @@ class NetIoPage(ToolPage):
         the stop of this window: the emergency stop neither drops it from the queue nor refuses it."""
         snapshot, gen, off = self._snapshot, self.app.stop_gen, self._all_off_gen
 
+        def refusal() -> str:
+            if self.app.stop_gen != gen or self.app.stopping():  # never switch on before X = 0 lands
+                return T("已按緊急停止，Node {n} 的 Net IO 沒有送出。", n=m.node)
+            if self._all_off_gen != off:
+                return T("已按全部取消，Node {n} 的 Net IO 沒有送出。", n=m.node)
+            return ""
+
         def send():
             if _net_io_params(m) != snapshot:  # also for 0: under inverted 09-16 logic 0 switches inputs on
                 raise ConfigError(
@@ -3887,12 +3894,16 @@ class NetIoPage(ToolPage):
                         n=m.node,
                     )
                 )
-            if x and (self.app.stop_gen != gen or self.app.stopping()):  # never switch on before X = 0 lands
-                raise SafetyError(T("已按緊急停止，Node {n} 的 Net IO 沒有送出。", n=m.node))
-            if x and self._all_off_gen != off:
-                raise SafetyError(T("已按全部取消，Node {n} 的 Net IO 沒有送出。", n=m.node))
+            if x and refusal():
+                raise SafetyError(refusal())
             log.info("net io write", node=m.node, x=f"{x:04X}h")
-            m.write_net_io(x, confirm=True)
+            try:  # the motor checks again right before the download, in order with the stop's X = 0
+                m.write_net_io(x, confirm=True, stop=(lambda: bool(refusal())) if x else None)
+            except SafetyError as exc:
+                reason = refusal() if x else ""
+                if reason:
+                    raise SafetyError(reason) from exc
+                raise
 
         def ended(_result):  # done or failed: read what X is now, from the motor that was written
             self._sending -= 1

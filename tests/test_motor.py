@@ -1374,6 +1374,92 @@ def test_stops_clear_the_net_io_inputs_this_session_switched_on(rig):
     assert drive.od[(0x3014, 0)] == 0
 
 
+def _net_io_x_writes(controller, since=0) -> list[int]:
+    return [
+        int.from_bytes(f.data[4:6], "little")
+        for f in _downloads(controller.transport, since)
+        if f.data[1:3] == (0x3014).to_bytes(2, "little")
+    ]
+
+
+def test_a_stop_during_a_net_io_download_clears_x_after_it(rig, monkeypatch):
+    controller, motor, drive = rig
+    motor.prepare()
+    gated, stops = motor._sdo_gated.write_u16, []
+
+    def racing(index, sub, value):
+        if index == 0x3014 and value:
+            stopper = threading.Thread(target=lambda: stops.append(controller.run_stops([motor])))
+            stopper.start()
+            time.sleep(0.2)  # the stop runs now, before X = 1 is on the bus
+            racing.stopper = stopper
+        gated(index, sub, value)
+
+    monkeypatch.setattr(motor._sdo_gated, "write_u16", racing)
+    sent = len(controller.transport.sent)
+    motor.write_net_io(1, confirm=True)
+    racing.stopper.join(5)
+    assert stops == [{}]
+    assert _net_io_x_writes(controller, sent) == [1, 0] and drive.od[(0x3014, 0)] == 0
+
+
+def test_a_stop_before_the_first_net_io_download_refuses_it(rig):
+    controller, motor, drive = rig
+    motor.prepare()
+    stopped, errors = [], []
+    sent = len(controller.transport.sent)
+
+    def writer():
+        try:
+            motor.write_net_io(1, confirm=True, stop=lambda: bool(stopped))
+        except SafetyError as exc:
+            errors.append(exc)
+
+    with motor._op_lock:  # the stop lands while the write waits: X was never written this session
+        thread = threading.Thread(target=writer)
+        thread.start()
+        time.sleep(0.2)
+        stopped.append(True)
+        assert controller.run_stops([motor]) == {}
+    thread.join(5)
+    assert errors and _net_io_x_writes(controller, sent) == [] and drive.od[(0x3014, 0)] == 0
+    drive.ram[(9, 16)] = 1  # the refused write left nothing for a stop to clear (no 09-16 error)
+    assert controller.run_stops([motor]) == {}
+
+
+def test_a_net_io_stop_whose_x_0_got_no_reply_blocks_writes_and_the_next_stop_retries(rig, monkeypatch):
+    controller, motor, drive = rig
+    motor.prepare()
+    motor.write_net_io(1, confirm=True)
+    ungated = motor._sdo.write_u16
+
+    def lost(index, sub, value):
+        raise SdoTimeoutError("no reply")
+
+    monkeypatch.setattr(motor._sdo, "write_u16", lost)
+    assert "SdoTimeoutError" in controller.run_stops([motor])[6][0]
+    with pytest.raises(SafetyError, match="result unknown"):
+        motor.write_net_io(0, confirm=True)
+    monkeypatch.setattr(motor._sdo, "write_u16", ungated)
+    assert controller.run_stops([motor]) == {} and drive.od[(0x3014, 0)] == 0
+
+
+def test_a_net_io_stop_the_drive_aborted_does_not_block_writes(rig, monkeypatch):
+    controller, motor, drive = rig
+    motor.prepare()
+    motor.write_net_io(1, confirm=True)
+    ungated = motor._sdo.write_u16
+
+    def aborted(index, sub, value):
+        raise SdoAbortError(6, index, sub, 0x08000020, "cannot be stored")
+
+    monkeypatch.setattr(motor._sdo, "write_u16", aborted)
+    assert "SdoAbortError" in controller.run_stops([motor])[6][0]
+    monkeypatch.setattr(motor._sdo, "write_u16", ungated)
+    motor.write_net_io(0, confirm=True)
+    assert drive.od[(0x3014, 0)] == 0
+
+
 def _downloads(transport, since=0):
     return [f for f in transport.sent[since:] if f.can_id == 0x606 and f.data[0] >> 5 == 1]
 

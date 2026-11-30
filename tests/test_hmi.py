@@ -6567,6 +6567,38 @@ def test_emergency_stop_during_the_read_after_a_send_keeps_x_unticked(multi, mon
         stops_read_gate.set()
 
 
+def test_emergency_stop_after_the_send_check_refuses_the_first_net_io_write(multi, monkeypatch):
+    """Esc lands after 送出訊號 passed the window's stop check and before the motor's write: X was never
+    written this session, so the stop has no X = 0 to send; the write itself must not go out."""
+    _quiet(monkeypatch, multi)
+    page, drive = _net_io(multi, {(9, 1): 1}, x=0)  # X0 = FWD
+    m = page.motor
+    assert not m._net_io_written
+    reached, write = threading.Event(), m.write_net_io
+
+    def past_the_check(x, **kw):
+        reached.set()
+        write(x, **kw)
+
+    monkeypatch.setattr(m, "write_net_io", past_the_check)
+    sent = len(multi.controller.transport.sent)
+    with m._op_lock:  # the worker passes the check, then waits here for another operation on the motor
+        page.x_vars[0].set(True)
+        page.write()
+        _until(multi, reached.is_set)
+        _pump(multi, 0.2)
+        multi.emergency_stop()
+        _until(multi, lambda: not multi.stopping())
+    _until(multi, lambda: not page._sending)
+    x_downloads = [
+        f
+        for f in multi.controller.transport.sent[sent:]
+        if f.can_id == 0x606 and f.data[0] >> 5 == 1 and f.data[1:3] == b"\x14\x30"
+    ]
+    assert [int.from_bytes(f.data[4:6], "little") for f in x_downloads] == []
+    assert drive.od[(0x3014, 0)] == 0 and not page.x_vars[0].get()
+
+
 def test_net_io_waits_for_the_emergency_stop_to_clear_x(multi, monkeypatch):
     """Esc bumps the stop before the stop thread writes X = 0. A 重新讀取 in between reads X0 = 1 and
     must not tick it, and ALM-RST + 送出訊號 must not go out (it would send FWD again)."""

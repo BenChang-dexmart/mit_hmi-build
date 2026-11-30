@@ -1632,6 +1632,7 @@ class App(tk.Tk):
             old.pending,
         )
         self.minimaster.free_subids, self.minimaster.lite_free_subids = old.free_subids, old.lite_free_subids
+        self.minimaster.free_link = old.free_link
         if self.motor is not None:
             self._show_connection()
             for page in self._listeners:
@@ -2408,8 +2409,14 @@ class App(tk.Tk):
             self.run(lambda: controller.nmt_reset_node(m.node, confirm=True), None, "Reset Drive")
 
     def emergency_stop(self):
+        failed = self._emergency_stop()
+        if failed:
+            self.after(0, self.minimaster.report_free_failed, failed)
+
+    def _emergency_stop(self) -> list[str]:
         """FD to every motor right now on the Tk thread (disable() is lock-free), then the registered
-        Multi-Drive / CiA 402 stops on a side thread so a slow SDO never delays an FD."""
+        Multi-Drive / CiA 402 stops on a side thread so a slow SDO never delays an FD. Returns the Mini-Master
+        FREE errors (UART), not shown here: no box may delay a stop."""
         self.stop_gen += 1
         self.worker.clear()  # dropped jobs get JobCancelled: their pending flags and buttons reset themselves
         controller = self.controller
@@ -2427,16 +2434,13 @@ class App(tk.Tk):
         except Exception:
             pass
         self.netio.page.clear_ticks()
-        try:
-            self.minimaster.on_stop()
-        except Exception as exc:
-            log.error("emergency stop: Mini-Master stop failed", error=repr(exc))
         if controller is None:
-            return
+            return self._stop_minimaster()
         motors = list(controller.motors.values())
         net_io = [m for m in motors if m.net_io_on]
         cia402 = {m.node for m in motors if m._cia402 is not None}
         self._start_stops(lambda failed: self._run_stops(controller, motors, failed), net_io, cia402)
+        free_failed = self._stop_minimaster()
         if fd_errors:
             detail = "; ".join(f"Node {n}: {', '.join(e)}" for n, e in sorted(fd_errors.items()))
             log.error("emergency stop: FD not sent", detail=detail)
@@ -2447,8 +2451,16 @@ class App(tk.Tk):
             for window in (self.md_window, self.md_lite_window):  # FREE to the SubIDs they drove
                 window.page.close_stop()
             self.note(T("UART 連線沒有停止命令：Net IO 請按「全部取消」，必要時切斷電源。"), theme.DANGER)
-            return
+            return free_failed
         self.note(T("已送出停止（FD）"), theme.DANGER)
+        return free_failed
+
+    def _stop_minimaster(self) -> list[str]:
+        try:
+            return self.minimaster.on_stop()
+        except Exception as exc:
+            log.error("emergency stop: Mini-Master stop failed", error=repr(exc))
+            return []
 
     def _start_stops(self, run, net_io, cia402: AbstractSet[int] = frozenset()) -> None:
         failed: dict[int, list[str]] = {}
@@ -2568,11 +2580,13 @@ class App(tk.Tk):
     def _quit(self):
         self.save()
         if self.controller is not None:
-            self.emergency_stop()
+            free_failed = self._emergency_stop()
             controller = self.controller
             self.controller = None
             try:
                 controller.close()
             except Exception:
                 pass
+            if free_failed:
+                self.minimaster.report_free_failed(free_failed)
         self.destroy()

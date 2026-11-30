@@ -5054,6 +5054,137 @@ def test_uart_minimaster_stop_landing_before_the_broadcast_frees_the_job_subids(
     assert sent[-2:] == ["00 65 01 06 06", "00 65 01 06 05"] and not mm.free_subids and not rec.asked[1:]
 
 
+@pytest.mark.parametrize("how", ["esc", "disconnect", "quit"])
+def test_uart_minimaster_free_failure_box_opens_after_the_other_stops_started(app, monkeypatch, how):
+    app.settings.update(backend="mock-uart", channel="mock", nodes="6")
+    _connect(app)
+    mm, controller = app.minimaster, app.controller
+    events, boxes, gate = [], [], threading.Event()
+    monkeypatch.setattr(app, "_run_stops", lambda *a: gate.wait(5.0))
+    for window in (app.md_window, app.md_lite_window):
+        monkeypatch.setattr(window.page, "close_stop", lambda w=window: events.append(w))
+    monkeypatch.setattr(mm, "_free_uart", lambda transport: ["SubID 6: no reply"])
+    real_close = controller.close
+    monkeypatch.setattr(controller, "close", lambda: events.append("close") or real_close())
+    monkeypatch.setattr(
+        "tkinter.messagebox.showerror",
+        lambda title, text=None, **k: boxes.append((text, app.stopping(), list(events), app.controller)),
+    )
+    mm.free_subids.add(6)
+    app.destroy = lambda: events.append("destroy")
+    try:
+        {"esc": app.emergency_stop, "disconnect": app.disconnect, "quit": app._quit}[how]()
+        _until(app, lambda: boxes)
+    finally:
+        gate.set()
+        del app.destroy
+    text, stopping, before, connected = boxes[0]
+    assert "FREE" in text and stopping
+    assert app.md_window in before and app.md_lite_window in before
+    assert connected is (controller if how == "esc" else None)
+    if how == "quit":
+        assert "close" in before and "destroy" not in before
+    _until(app, lambda: not app.stopping())
+
+
+def test_uart_minimaster_subids_a_failed_free_left_do_not_hold_nodes_after_a_reconnect(app, monkeypatch):
+    rec = _recorder(app, monkeypatch)
+    app.settings.update(backend="mock-uart", channel="mock", nodes="6")
+    _connect(app)
+    mm = app.minimaster
+    mm.free_subids.add(6)
+    mm.lite_free_subids.add(6)
+    monkeypatch.setattr(mm, "_free_uart", lambda transport: ["SubID 6: no reply"])
+    app.disconnect()
+    _until(app, lambda: rec.errors and app.worker._jobs.empty())
+    assert "FREE" in rec.errors.pop()
+    app.settings.update(backend="mock", channel="can0")
+    _connect(app)
+    assert app.control_holder(app.motor) is None and not mm.busy()
+    mm.free_subids.add(6)
+    app.set_language("en")
+    _pump(app, 0.2)
+    assert app.minimaster.free_subids == {6}
+
+
+def test_minimaster_rpdo_net_io_x_holds_the_node_through_free_and_svoff(app, monkeypatch):
+    from dexmart_hmi.minimaster import Holder
+
+    rec = _recorder(app, monkeypatch)
+    _connect(app)
+    app.access_level = 3
+    win, drive, m = app.minimaster, _drive(app), app.motor
+    drive.ram[(9, 1)] = FWD
+    drive.ram[(1, 11)] = 2
+    app.controller.nmt_start(6, confirm=True)
+    m.multidrive().prepare()
+    win.send_frame("206#1400000100")  # NET_IO X = 1
+    _until(app, lambda: m.net_io_on and not win.in_flight)
+    for frame in ("206#0500000000", "206#0700000000"):  # FREE, SVOFF
+        win.send_frame(frame)
+        _until(app, lambda: not win.in_flight)
+        assert app.control_holder(m) is Holder.MINI_MASTER, frame
+    assert not rec.errors
+    drive.od[(0x3014, 0)] = 1
+    app.netio.show()
+    app.netio.page.refresh(m)
+    _until(app, lambda: app.netio.page.motion_on() and not app.netio.page._sending)
+    win.send_frame("606#2B14300000000000")  # this window's own X = 0
+    _until(app, lambda: rec.errors or not m.net_io_on)
+    assert not rec.errors and drive.od[(0x3014, 0)] == 0
+    assert app.control_holder(m) is None
+
+
+def test_minimaster_parameter_write_is_not_sent_once_a_stop_began_at_its_range_reads(app, monkeypatch):
+    from dexmart.params import ParamId
+
+    rec = _recorder(app, monkeypatch)
+    _connect(app)
+    app.access_level = 3
+    win, drive, m = app.minimaster, _drive(app), app.motor
+    real = m._check_mask
+
+    def stop_lands(*a):
+        app.stop_gen += 1
+        return real(*a)
+
+    monkeypatch.setattr(m, "_check_mask", stop_lands)
+    index, sub = ParamId.parse("09-25").address("ram")
+    before = drive.ram.get((9, 25))
+    win.send_frame(f"606#2B{index & 0xFF:02X}{index >> 8:02X}{sub:02X}D2040000")
+    _until(app, lambda: not win.in_flight)
+    assert drive.ram.get((9, 25)) == before and "已按停止" in rec.errors.pop()
+
+
+@pytest.mark.parametrize("frame, mode", [("006#FFFFFFFFFFFFFFFC", 6), ("606#2B40600007000000", 5)])
+def test_minimaster_level_dropped_during_prepare_sends_nothing(app, monkeypatch, frame, mode):
+    from dexmart import mit
+
+    rec = _recorder(app, monkeypatch)
+    _connect(app)
+    app.access_level = 3
+    win, drive, m = app.minimaster, _drive(app), app.motor
+    drive.ram[(1, 11)] = mode
+    drive.ram[(5, 23)] = 500
+    real_mit, real_cia = m.prepare, m.cia402().prepare
+
+    def logout(real):
+        def prepare():
+            app.access_level = 0
+            return real()
+
+        return prepare
+
+    monkeypatch.setattr(m, "prepare", logout(real_mit))
+    monkeypatch.setattr(m.cia402(), "prepare", logout(real_cia))
+    words = len(drive.controlwords)
+    win.send_frame(frame)
+    _until(app, lambda: not win.in_flight)
+    assert mit.ENTER_MOTOR_MODE not in drive.mit_frames and len(drive.controlwords) == words
+    assert not m.enable_attempted and not m.cia402().enabled
+    assert "存取等級" in rec.errors.pop()
+
+
 def test_minimaster_refuses_torque_modes_and_6071h(app, monkeypatch):
     """PT has the CiA 402 window's 05-23 check and torque guard; Mini-Master sends none of it."""
     from dexmart import cia402

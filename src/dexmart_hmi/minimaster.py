@@ -327,12 +327,16 @@ def _rpdo_motion(m, n: int, data: bytes) -> Send:
         else:
             value = d2
         what = f"{label} {name}" + ("" if shape == "none" else f" {value}") + f"（Node {m.node}）"
+        if name == "NET_IO" and value & 0xFFFF:
+            hold = RunKind.NET_IO
+        else:
+            hold = RunKind.MULTI_DRIVE if md.starts_motion(name) else None
         return Send(
             "motion",
             what,
             lambda stop: call(obj, value, echo, stop),
             (m.node,),
-            hold=RunKind.MULTI_DRIVE if md.starts_motion(name) else None,
+            hold=hold,
             release=RunKind.MULTI_DRIVE if name == "SVOFF" else None,
         )
     raise ValueError(
@@ -361,7 +365,7 @@ def _sdo_motion(m, data: bytes) -> Send:
         return Send(
             "motion",
             f"{target.upper()} {pid} = {raw}（Node {m.node}）",
-            lambda _stop: m.write_raw(pid, raw, target, confirm=True),
+            lambda stop: m.write_raw(pid, raw, target, confirm=True, stop=stop),
             nodes,
             mode=pid == "01-11",
         )
@@ -526,6 +530,7 @@ class MiniMasterWindow(tk.Toplevel):
         self.in_flight = 0
         self.free_subids: set[int] = set()
         self.lite_free_subids: set[int] = set()
+        self.free_link = None
         outer = ttk.Frame(self, padding=12)
         outer.pack(fill="both", expand=True)
         self.hint = ttk.Label(outer, style="Muted.TLabel", wraplength=theme.em(44), justify="left")
@@ -752,12 +757,15 @@ class MiniMasterWindow(tk.Toplevel):
             return self._fail(refusal, then)
         controller = self.app.controller
 
+        def require_level():
+            if self.app.access_level < ENGINEER_LEVEL:
+                raise SafetyError(T("存取等級不是 3，未送出"))
+
         def job():
             earlier_stop_still_running = self.app.stop_pending_since(gen)
             if earlier_stop_still_running:
                 raise JobCancelled(_stopped_unsent())
-            if self.app.access_level < ENGINEER_LEVEL:
-                raise SafetyError(T("存取等級不是 3，未送出"))
+            require_level()
             for n in send.nodes if send.mode else ():
                 if self.holds(controller.motors[n], queued=False):
                     raise SafetyError(self._mode_refusal(n))
@@ -765,12 +773,14 @@ class MiniMasterWindow(tk.Toplevel):
                 send.prepare()
                 if self.app.stop_gen != gen:
                     raise JobCancelled(_stopped_unsent())
+                require_level()
             log.info("Mini-Master motion", what=send.what, nodes=list(send.nodes))
             before = {n for n in send.nodes if send.hold and in_force(controller.motors[n], send.hold)}
             sent = refused = False
 
             def stop() -> bool:
                 nonlocal refused
+                require_level()
                 refused = self.app.stop_pending_since(gen)
                 return refused
 
@@ -919,19 +929,19 @@ class MiniMasterWindow(tk.Toplevel):
         text = T("以下幀可能讓馬達運轉：\n{l}\n\n請確認軸周圍淨空。", l="\n".join(shown))
         return self.app.confirm("Mini-Master", text, motor, name=motor is not None)
 
-    def on_stop(self) -> None:
+    def on_stop(self) -> list[str]:
         """App.emergency_stop (Esc, 急停, disconnect, quit): the command list ends; on UART, FREE to every SubID
-        a level-3 broadcast drove (CAN runs stop through Controller.run_stops)."""
+        a level-3 broadcast drove (CAN runs stop through Controller.run_stops). The FREE errors: App reports
+        them once its other stops started."""
         self.stop_script()
         self.held.clear()
         controller = self.app.controller
         if controller is None or controller.can_frames:
-            return
-        failed = self._free_uart(controller.transport)
-        if failed:
-            self.app.error(
-                "Mini-Master", T("FREE 沒有送出，請立即切斷馬達電源！\n（{e}）", e="; ".join(failed))
-            )
+            return []
+        return self._free_uart(controller.transport)
+
+    def report_free_failed(self, failed: list[str]) -> None:
+        self.app.error("Mini-Master", T("FREE 沒有送出，請立即切斷馬達電源！\n（{e}）", e="; ".join(failed)))
 
     def _free_uart(self, transport) -> list[str]:
         """FREE to every SubID a level-3 broadcast drove (forgotten once it went out); the errors. No Tk calls:
@@ -1034,6 +1044,12 @@ class MiniMasterWindow(tk.Toplevel):
         self._tap_changed()
 
     def on_connected(self, motor):
+        """A new link: SubIDs a broadcast on the old one drove (its FREE failed) do not hold the new link's
+        nodes. The same link (axis switch, driver file, language rebuild) keeps them."""
+        if self.app.controller is not self.free_link:
+            self.free_subids.clear()
+            self.lite_free_subids.clear()
+            self.free_link = self.app.controller
         self._layout()
         self._tap_changed()
 

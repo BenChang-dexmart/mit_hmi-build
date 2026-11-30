@@ -22,6 +22,7 @@ from dexmart.motor import write_refusal
 from . import detect, log, search, theme
 from .daterange import LOG_NAME, MonthCalendar, RangePick, logged_days
 from .i18n import LANGS, T, lang, set_lang
+from .minimaster import RunKind
 from .worker import (
     CANCELLED,
     CMD_DENY,
@@ -2421,7 +2422,7 @@ class App(tk.Tk):
         if controller is None:
             return
         motors = list(controller.motors.values())
-        net_io = [m for m in motors if m._net_io_written]
+        net_io = [m for m in motors if m.net_io_on]
         cia402 = {m.node for m in motors if m._cia402 is not None}
         self._start_stops(lambda failed: self._run_stops(controller, motors, failed), net_io, cia402)
         if fd_errors:
@@ -2526,7 +2527,7 @@ class App(tk.Tk):
         if (
             m is self.motor
             and self.cia402.active()
-            and not (self.cia402.state() == "withdrawn" and (m.node, "CiA 402") in self.minimaster.held)
+            and not (self.cia402.state() == "withdrawn" and (m.node, RunKind.CIA402) in self.minimaster.held)
         ):
             return "CiA 402"
         for window, name in ((self.md_window, "Multi-Drive"), (self.md_lite_window, "Multi-Drive Lite")):

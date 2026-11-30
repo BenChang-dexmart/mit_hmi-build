@@ -28,6 +28,7 @@ import re
 import time
 import tkinter as tk
 from collections.abc import Callable, Collection
+from enum import Enum
 from tkinter import filedialog, messagebox, ttk
 from typing import NamedTuple
 
@@ -127,7 +128,7 @@ def plan(controller, frame: Frame) -> "Send":
                     if frame.data == obj._mapping.pack(obj._values(name, echo, 0, 0), md.SIGNED):
                         call = getattr(obj, name.lower())
                         what = f"{'Multi-Drive Lite' if obj.lite else 'Multi-Drive'} {name}（Node {n}）"
-                        release = MULTI_DRIVE if name == "FREE" else ""
+                        release = RunKind.MULTI_DRIVE if name == "FREE" else None
                         return Send("stop", what, (lambda c=call, e=echo: c(echo=e)), (n,), release=release)
     raise ValueError(
         T(
@@ -137,24 +138,26 @@ def plan(controller, frame: Frame) -> "Send":
     )
 
 
-CIA402, NET_IO, MULTI_DRIVE = "CiA 402", "Net IO", "Multi-Drive"  # the runs Mini-Master holds (`held`)
-TORQUE_MODES = frozenset({cia402.BASIC_JOINT, cia402.PROFILE_TORQUE, cia402.CST})
+class RunKind(Enum):
+    CIA402 = "CiA 402"
+    NET_IO = "Net IO"
+    MULTI_DRIVE = "Multi-Drive"
 
 
 class Send(NamedTuple):
     """A frame the window sends now. kind: "stop" (on the Tk thread), "read" (worker), "motion" (level 3:
     refusal check, confirm, worker). nodes: those it may set running or stops. tx: the UART bytes shown with
     the reply (None on CAN, whose tap shows both directions). hold / release: the run it starts or ends on its
-    nodes (CIA402, NET_IO, MULTI_DRIVE). mode: it changes the control mode (01-11, 6060h), refused on a node
-    in motion. lite: a UART Multi-Drive Lite broadcast."""
+    nodes. mode: it changes the control mode (01-11, 6060h), refused on a node in motion. lite: a UART
+    Multi-Drive Lite broadcast."""
 
     kind: str
     what: str
     call: Callable[[], object]
     nodes: tuple[int, ...] = ()
     tx: bytes | None = None
-    hold: str = ""
-    release: str = ""
+    hold: RunKind | None = None
+    release: RunKind | None = None
     mode: bool = False
     lite: bool = False
 
@@ -165,13 +168,13 @@ def _torque_refusal() -> str:
     )
 
 
-def in_force(m, kind: str) -> bool:
+def in_force(m, kind: RunKind) -> bool:
     """The SDK still has this run of m on: no acknowledged Disable Voltage, Net IO X not cleared, Multi-Drive
     motion sent (FREE does not clear that flag; Mini-Master forgets its own on FREE or SVOFF)."""
-    if kind == CIA402:
+    if kind is RunKind.CIA402:
         return m.cia402().enabled
-    if kind == NET_IO:
-        return m._net_io_written
+    if kind is RunKind.NET_IO:
+        return m.net_io_on
     return any(o.motion_sent for o in (m.multidrive(), m.multidrive_lite()))
 
 
@@ -299,14 +302,13 @@ def _rpdo_motion(m, n: int, data: bytes) -> Send:
         else:
             value = d2
         what = f"{label} {name}" + ("" if shape == "none" else f" {value}") + f"（Node {m.node}）"
-        runs = name in md.MOTION or name == "ALM_RST"  # as MultiDrive._send counts it
         return Send(
             "motion",
             what,
             lambda: call(obj, value, echo),
             (m.node,),
-            hold=MULTI_DRIVE if runs else "",
-            release=MULTI_DRIVE if name == "SVOFF" else "",
+            hold=RunKind.MULTI_DRIVE if md.starts_motion(name) else None,
+            release=RunKind.MULTI_DRIVE if name == "SVOFF" else None,
         )
     raise ValueError(
         T(
@@ -341,8 +343,8 @@ def _sdo_motion(m, data: bytes) -> Send:
     if (index, sub) == (NET_IO_X, 0) and size == 2:
         what = f"Net IO X = {raw:04X}h（Node {m.node}）"
         if raw:
-            return Send("motion", what, lambda: m.write_net_io(raw, confirm=True), nodes, hold=NET_IO)
-        return Send("motion", what, lambda: _net_io_clear(m), nodes, release=NET_IO)
+            return Send("motion", what, lambda: m.write_net_io(raw, confirm=True), nodes, hold=RunKind.NET_IO)
+        return Send("motion", what, lambda: _net_io_clear(m), nodes, release=RunKind.NET_IO)
     if (index, sub) == (0x6040, 0) and size == 2:
         if raw not in _CONTROLWORDS:
             raise ValueError(T("6040h = {v} 沒有對應的 CiA 402 指令，不送出。", v=f"{raw:04X}h"))
@@ -353,11 +355,11 @@ def _sdo_motion(m, data: bytes) -> Send:
             f"CiA 402 {name}（Node {m.node}）",
             lambda: word(m),
             nodes,
-            hold="" if off else CIA402,
-            release=CIA402 if off else "",
+            hold=None if off else RunKind.CIA402,
+            release=RunKind.CIA402 if off else None,
         )
     if (index, sub) == (0x6071, 0) or (
-        (index, sub) == (0x6060, 0) and size == 1 and cia402.from_raw(raw, index) in TORQUE_MODES
+        (index, sub) == (0x6060, 0) and size == 1 and cia402.from_raw(raw, index) in cia402.TORQUE_MODES
     ):
         raise ValueError(_torque_refusal())
     if sub == 0 and index in _CIA402_TARGETS and size == cia402.OBJECTS[index][0]:
@@ -367,7 +369,7 @@ def _sdo_motion(m, data: bytes) -> Send:
             f"CiA 402 {index:04X}h = {value}（Node {m.node}）",
             lambda: target(_prepared_cia402(m), value),
             nodes,
-            hold=CIA402,
+            hold=RunKind.CIA402,
             mode=index == 0x6060,
         )
     raise ValueError(T("{w}：Mini-Master 不寫這個物件（參數請用 2B 寫 16 位元），不送出。", w=where))
@@ -381,25 +383,22 @@ def _prepared_cia402(m):
 
 
 def _set_mode(c, mode: int) -> None:
-    """As the CiA 402 window: no mode change while enabled (set_mode itself refuses only operation_enabled)."""
     if c.enabled:
         raise SafetyError(T("CiA 402 仍啟用：請先送 Disable Voltage（6040h = 0）。"))
     c.set_mode(mode, confirm=True)
 
 
 def _enable_operation(m) -> None:
-    """Not in a torque mode another window left on the drive: Mini-Master runs no torque guard."""
     c = _prepared_cia402(m)
-    if c.mode_display() in TORQUE_MODES:
+    if c.mode_display() in cia402.TORQUE_MODES:
         raise SafetyError(_torque_refusal())
-    c.enable_operation(confirm=True)
+    c.enable_operation(confirm=True, allow_torque=False)
 
 
 def _net_io_clear(m) -> None:
-    """X = 0 is the Net IO stop only under normal 09-16 logic; inverted, it switches every input on."""
-    if m._net_io_logic():
+    if m.net_io_inverted():
         raise SafetyError(T("09-16 反相：X = 0 會打開所有 Net IO 輸入，不送出。"))
-    m.write_net_io(0, confirm=True)
+    m.clear_net_io(confirm=True)
 
 
 def parse_uart(text: str, add_check: bool, ascii: bool) -> tuple[bytes, bytes]:
@@ -500,9 +499,8 @@ class MiniMasterWindow(tk.Toplevel):
         self._script = None  # steps of the command list that is running
         self._at = 0
         self._script_gen = 0
-        # (node, CIA402 | NET_IO | MULTI_DRIVE): runs this window started and did not end (worker adds)
-        self.held: set[tuple[int, str]] = set()
-        self.in_flight = 0  # motion jobs submitted and not done (Tk thread)
+        self.held: set[tuple[int, RunKind]] = set()
+        self.in_flight = 0
         self.free_subids: set[int] = set()
         self.lite_free_subids: set[int] = set()
         outer = ttk.Frame(self, padding=12)
@@ -744,27 +742,34 @@ class MiniMasterWindow(tk.Toplevel):
                 sent = True
                 return result
             finally:
-                # before the stop check: a stop after it clears `held` itself (on_stop runs after stop_gen += 1)
-                self._record(controller, send, sent, before)
-                if self.app.stop_gen != gen:
-                    self._stop_again(controller, send)
+                self._record(controller, send, sent, before, gen)
 
         def finish(result):
             self.in_flight -= 1
             done(result)
 
-        self.in_flight += 1  # App._controlled: no dead-node probe queued behind a run about to start
+        self.in_flight += 1
         self.app.worker.submit(job, finish, finish)
 
-    def _record(self, controller, send: Send, sent: bool, before: Collection[int] = ()) -> None:
+    def _record(
+        self, controller, send: Send, sent: bool, before: Collection[int] = (), gen: int | None = None
+    ) -> None:
         """The run send started or ended on its nodes: a hold once the SDK has that run on, after a send that
         went out, or after one whose result is unknown when the run was off before it (before: the nodes
-        where it was already on; those SDK flags outlive earlier runs). No Tk calls: the worker uses it."""
+        where it was already on; those SDK flags outlive earlier runs). Then, when a stop came after gen (the
+        stop count the job was confirmed under), the stops of its nodes once more: on_stop may have cleared
+        `held` before this hold went in. No Tk calls: the worker uses it."""
         for n in send.nodes:
-            if send.release and sent:
+            if send.release is not None and sent:
                 self.held.discard((n, send.release))
-            if send.hold and in_force(controller.motors[n], send.hold) and (sent or n not in before):
+            if (
+                send.hold is not None
+                and in_force(controller.motors[n], send.hold)
+                and (sent or n not in before)
+            ):
                 self.held.add((n, send.hold))
+        if gen is not None and self.app.stop_gen != gen:
+            self._stop_again(controller, send)
 
     def _stop_again(self, controller, send: Send) -> None:
         """Worker thread, no Tk calls: the stops of this job's nodes once more (FD and Controller.run_stops;
@@ -774,7 +779,7 @@ class MiniMasterWindow(tk.Toplevel):
             ids = self.lite_free_subids if send.lite else self.free_subids
             errors = self._md_page(send.lite)._uart_stop("FREE", set(send.nodes), controller.transport)
             if errors:
-                ids.update(send.nodes)  # Esc and disconnect try again
+                ids.update(send.nodes)
             else:
                 ids.difference_update(send.nodes)
         else:
@@ -845,7 +850,7 @@ class MiniMasterWindow(tk.Toplevel):
                 if mode:
                     return self._mode_refusal(n)
                 holder = ""
-            if not holder and netio.motor is m and netio.motion_on() and (n, NET_IO) not in self.held:
+            if not holder and netio.motor is m and netio.motion_on() and (n, RunKind.NET_IO) not in self.held:
                 holder = "Net IO"
             if holder:
                 return T("Node {n}：{w} 控制中，不送出。", n=n, w=holder)

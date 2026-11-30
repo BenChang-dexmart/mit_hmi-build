@@ -4400,7 +4400,7 @@ def test_multidrive_net_io_row_confirmed_after_a_stop_in_the_box_is_not_sent(app
 
 def test_minimaster_parses_cansend_and_sends_only_safe_frames(app):
     from dexmart.frame import Frame
-    from dexmart_hmi.minimaster import candump_line, parse_cansend, plan
+    from dexmart_hmi.minimaster import RunKind, candump_line, parse_cansend, plan
 
     assert parse_cansend(" 603#40.00.10.00.00.00.00.00 ") == Frame(0x603, bytes.fromhex("4000100000000000"))
     for bad in ("603", "800#00", "603#123", "603#00112233445566778899", "R603#"):
@@ -4429,7 +4429,7 @@ def test_minimaster_parses_cansend_and_sends_only_safe_frames(app):
     app.motor.multidrive().prepare()
     for text in ("206#0500000000", "206#6900000000"):  # FREE with and without echo
         free = plan(c, parse_cansend(text))
-        assert free.kind == "stop" and free.release == "Multi-Drive"
+        assert free.kind == "stop" and free.release is RunKind.MULTI_DRIVE
     with pytest.raises(ValueError):
         plan(c, parse_cansend("206#0600000000"))  # SVON
 
@@ -4592,13 +4592,13 @@ def test_minimaster_level3_writes_go_through_the_sdk_rules_and_esc_stops_them(ap
     _connect(app)
     app.access_level = 3
     win, drive, m = app.minimaster, _drive(app), app.motor
-    win.send_frame("606#2B3D300B99000000")  # RAM 01-11 = 153: write_raw's file range refuses it
+    win.send_frame("606#2B3D300B99000000")  # RAM 01-11 = 153
     _until(app, lambda: rec.errors)
     assert "01-11" in rec.errors.pop() and drive.ram[(1, 11)] == 6
     drive.ram[(9, 1)] = 1  # X0 = FWD
     win.send_frame("606#2B14300001000000")  # Net IO X = 1 through write_net_io
     _until(app, lambda: drive.od[(0x3014, 0)] == 1)
-    assert m._net_io_written and "Node 6" in rec.asked[-1]
+    assert m.net_io_on and "Node 6" in rec.asked[-1]
     app.emergency_stop()
     _until(app, lambda: drive.od[(0x3014, 0)] == 0)  # the Net IO stop (X = 0) of Controller.run_stops
     drive.ram[(1, 11)] = 5
@@ -4806,7 +4806,7 @@ def test_uart_minimaster_stop_landing_before_the_broadcast_frees_the_job_subids(
     def raced(frame, **k):
         if not fired and frame.hex(" ").startswith("00 65 01 06 06"):
             fired.append(1)
-            app.stop_gen += 1  # what App.emergency_stop does before on_stop
+            app.stop_gen += 1
             mm._free_uart(transport)
         return real(frame, **k)
 
@@ -4869,7 +4869,7 @@ def test_minimaster_holds_a_node_it_set_running_and_refuses_its_own_mode_change(
     asked = len(rec.asked)
     win.send_frame("607#2B3D300B05000000")  # RAM 01-11 = 5 on the running node
     assert "模式" in rec.errors.pop() and len(rec.asked) == asked and drive7.ram[(1, 11)] == 6
-    monkeypatch.setattr(app, "control_holder", lambda m=None: "")  # the job checks again at the send
+    monkeypatch.setattr(app, "control_holder", lambda m=None: "")
     win.send_frame("607#2B3D300B05000000")
     _until(app, lambda: rec.errors)
     assert "模式" in rec.errors.pop() and drive7.ram[(1, 11)] == 6

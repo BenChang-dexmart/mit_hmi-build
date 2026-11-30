@@ -154,6 +154,19 @@ def test_a_parameter_object_goes_through_write_raw(od):
         motor.write_object(_entry(0x1017), 7, confirm=True)
 
 
+def test_a_reserved_parameter_is_written_through_write_raw_at_level_3(od):
+    controller, motor, drive = od
+    entry = _entry(0x3042, 0x1B)  # RAM 06-27: reserved in the OMS2MD1 V0100 parameter file
+    assert motor.catalog["06-27"].unnamed
+    drive.ram[(6, 27)] = 50
+    assert motor.write_object(entry, 50, confirm=True) == 50
+    drive.max[(6, 27)] = 60  # the drive's own range is checked, as by write_raw
+    start = len(controller.transport.sent)
+    with pytest.raises(ConfigError, match="own range"):
+        motor.write_object(entry, 61, confirm=True)
+    assert _downloads(controller, start) == []
+
+
 @pytest.mark.parametrize(
     "entry",
     [

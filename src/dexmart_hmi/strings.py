@@ -662,6 +662,7 @@ TABLE: dict[str, str] = {
     "{o} 不能寫入：{e}": "{o} cannot be written: {e}",
     "{o} 已寫入": "{o} written",
     "{o} 已寫入 {v}": "{o} written: {v}",
+    "{o} 已寫入，但讀回不符：{e}": "{o} written, but the read-back differs: {e}",
     "目前數值": "Current value",
     "寫入數值": "Value to write",
     "請輸入整數（十進位，或 0x 開頭的十六進位）": "Enter an integer (decimal, or hexadecimal starting with 0x)",

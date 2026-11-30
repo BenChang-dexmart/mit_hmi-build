@@ -1058,6 +1058,32 @@ def test_a_control_that_is_on_refuses_the_dialog_in_the_status_bar(app, boxes, m
     app.motor.write_net_io(0, confirm=True)
 
 
+def test_the_dialog_starts_from_the_value_the_drive_has_now(app, boxes):
+    od = _show(app)
+    _connect(app)
+    app.set_access_level(3)
+    od.tree.selection_set("1017")
+    _until(app, lambda: od.tree.set("1017", "value") != "")
+    _drive(app).od[(0x1017, 0)] = 42  # changed by someone else after the tab read it
+    _double_click(app, od, "1017")
+    _until(app, lambda: _object_dialogs(app))
+    [dialog] = _object_dialogs(app)
+    assert dialog.value.get() == "42"
+    dialog.destroy()
+
+
+def test_a_read_back_that_differs_says_written_not_failed(app, boxes, monkeypatch):
+    od = _show(app)
+    _connect(app)
+    app.set_access_level(3)
+    _settle(app)
+    app._note_until = 0.0
+    _drive(app).inject = "readback_mismatch"
+    _write_object(app, od, "1017", "7", monkeypatch)
+    _until(app, lambda: "讀回不符" in app.status_label.cget("text"))
+    assert not boxes
+
+
 def test_an_emergency_stop_while_the_confirm_is_open_writes_nothing(app, monkeypatch):
     shown = []
     monkeypatch.setattr("tkinter.messagebox.showwarning", lambda *a, **k: shown.append(a))

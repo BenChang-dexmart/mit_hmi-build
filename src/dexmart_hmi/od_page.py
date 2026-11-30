@@ -14,7 +14,7 @@ from tkinter import ttk
 from dexmart import eds
 from dexmart.catalog import build_catalog
 from dexmart.driverlist import _load
-from dexmart.errors import ConfigError, SdoAbortError, SdoProtocolError
+from dexmart.errors import ConfigError, ReadbackMismatchError, SdoAbortError, SdoProtocolError
 from dexmart.models import load_params
 from dexmart.motor import ENGINEER_LEVEL, object_route
 from dexmart.params import ParamId, parameter_at
@@ -22,6 +22,7 @@ from dexmart.params import ParamId, parameter_at
 from . import log, theme
 from .i18n import T
 from .pages import Page
+from .worker import brief
 
 # CiA 306 access types in words; rww / rwr are read-write objects a PDO can carry (RPDO / TPDO)
 _ACCESS = {
@@ -177,7 +178,7 @@ class OdPage(Page):
         self._wanted: dict[str, eds.OdEntry] = {}  # rows the next read job takes, in the order asked
         self._reading = False  # the page's one read job is queued or running
         self._tree_gen = 0  # counts refresh(): a job started for an earlier tree ends and shows nothing
-        self._edit_row = ""  # a parameter row whose keypad opens once its value has been read again
+        self._edit_row = ""  # a row whose keypad or ObjectDialog opens once its value has been read again
         self.refresh()
 
     # ------------------------------------------------------------------ what the tree shows
@@ -457,46 +458,70 @@ class OdPage(Page):
                 self._read([row.iid])
         elif not row.writes:
             self.app.note(T("{o} 在 OD 分頁是唯讀。", o=row.label))
-        elif self.app.access_level < ENGINEER_LEVEL:
+        elif self._object_refused(m, row):
+            pass
+        elif row.entry.readable:  # read again first: the dialog starts from the value the drive has now
+            self._edit_row = row.iid
+            self._read([row.iid])
+        else:
+            self._open_object(m, row, None)
+
+    def _object_refused(self, m, row: Row) -> bool:
+        """True, with a status-bar line, when ObjectDialog must not open (asked at the double-click and again
+        when the row's value has been read)."""
+        if self.app.access_level < ENGINEER_LEVEL:
             self.app.note(T("{o}：存取等級 3 才能寫入。", o=row.label))
         elif self.app.mit_active():  # the dialog is modal: it would hide the stop button
             self.app.warn(T("OD（物件字典）"), T("MIT 控制執行中，請先停止。"))
-        elif reason := m.object_write_refusal(row.entry):
+        elif row.entry is not None and (reason := m.object_write_refusal(row.entry)):
             log.info("object write refused", node=m.node, object=row.label, reason=reason)
             self.app.note(T("{o} 不能寫入：{e}", o=row.label, e=reason), theme.DANGER)
         else:
-            data = self._data.get(row.iid)
-            current = row.entry.decode(data) if isinstance(data, bytes) else None
-            tree = self._tree_gen
-            ObjectDialog(
-                self.app,
-                m,
-                row,
-                row.entry,
-                current if isinstance(current, int) else None,
-                lambda back: self._object_written(m, row, back, tree),
-            )
+            return False
+        return True
 
-    def _object_written(self, m, row: Row, back: int | None, tree: int):
+    def _open_object(self, m, row: Row, current: int | None):
+        if row.entry is None or self._object_refused(m, row):
+            return
+        tree = self._tree_gen
+        ObjectDialog(
+            self.app, m, row, row.entry, current, lambda back: self._object_written(m, row, back, tree)
+        )
+
+    def _object_written(self, m, row: Row, back: int | ReadbackMismatchError | None, tree: int):
         """ObjectDialog's write went through: the row shows what the drive read back, unless the tree was
-        filled again meanwhile (another axis, a disconnect)."""
+        filled again meanwhile (another axis, a disconnect). A read-back that differs is not a failed write:
+        the row is read again to show what the drive holds."""
+        same = self.motor is m and self._tree_gen == tree
+        if isinstance(back, ReadbackMismatchError):
+            self.app.note(T("{o} 已寫入，但讀回不符：{e}", o=row.label, e=brief(back)), theme.DANGER)
+            if same:
+                self._read([row.iid])
+            return
         if back is None:
             self.app.note(T("{o} 已寫入", o=row.label), theme.OK)
             return
         self.app.note(T("{o} 已寫入 {v}", o=row.label, v=back), theme.OK)
-        if self.motor is m and self._tree_gen == tree and row.entry is not None:
+        if same and row.entry is not None:
             self._data[row.iid] = row.entry.encode(back).to_bytes(row.entry.size, "little")
             self._show_value(row.iid, row.entry)
 
     def _open_keypad(self, m):
-        """The double-clicked row was read again. No keypad when the read was refused (the abort is in the
+        """The double-clicked row was read again: the keypad, or ObjectDialog for an object row. Neither when the read was refused (the abort is in the
         row), when the user has gone to another row or tab meanwhile, or when the drive's parameter file was
         changed and no longer has the parameter."""
         row, self._edit_row = self._rows.get(self._edit_row), ""
         data = None if row is None else self._data.get(row.iid)
-        if row is None or row.param is None or not isinstance(data, bytes):
+        if row is None or row.entry is None or not isinstance(data, bytes):
             return
-        if not self.shown() or self.tree.selection() != (row.iid,) or row.param[0] not in (m.catalog or {}):
+        if not self.shown() or self.tree.selection() != (row.iid,):
+            return
+        if row.param is None:
+            if row.writes:
+                current = row.entry.decode(data)
+                self._open_object(m, row, current if isinstance(current, int) else None)
+            return
+        if row.param[0] not in (m.catalog or {}):
             return
         self.app.pages["params"].edit(
             row.param[0],
@@ -585,7 +610,10 @@ class ObjectDialog(tk.Toplevel):
 
         def write():
             log.info("object write", node=m.node, object=row.label, value=value)
-            return m.write_object(entry, value, confirm=True, stop=lambda: app.stop_gen != gen)
+            try:
+                return m.write_object(entry, value, confirm=True, stop=lambda: app.stop_gen != gen)
+            except ReadbackMismatchError as exc:  # the download landed: not "write failed"
+                return exc
 
         app.run(write, self.on_written, T("寫入 {o}", o=row.label), writes_params=True)
 

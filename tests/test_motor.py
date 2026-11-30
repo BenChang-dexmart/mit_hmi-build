@@ -136,6 +136,51 @@ def test_a_verified_firmware_still_gives_control_with_an_unpublished_file(bench,
     assert motor.verified and not motor.driver.published and motor.control_allowed
 
 
+@pytest.mark.parametrize("path", ["write_net_io", "rpdo"])
+def test_net_io_with_an_unpublished_file_needs_access_level_3_also_on_verified_firmware(
+    bench, tmp_path, monkeypatch, path
+):
+    from dexmart import pdo
+
+    _, drive, _, session = bench
+    _edited_external_file(tmp_path, monkeypatch)
+    motor = Motor(session, 6, get_model("PJI106"), load_params())
+    motor.access_level = 3  # the RPDO mapping is a write too
+    motor.set_pdo_mapping("rpdo", 2, [pdo.MapEntry(0x3014, 0, 16)], confirm=True)
+    motor.access_level = 0
+    send = {
+        "write_net_io": lambda x: motor.write_net_io(x, confirm=True),
+        "rpdo": lambda x: motor.send_rpdo(2, iter([x]), confirm=True),  # a one-shot iterable is gated too
+    }[path]
+    with pytest.raises(SafetyError, match="Net IO.*access level 3"):
+        send(1)
+    assert drive.od[(0x3014, 0)] == 0
+    motor.access_level = 3
+    send(1)
+    if path == "write_net_io":
+        assert drive.od[(0x3014, 0)] == 1
+        motor.access_level = 0
+        motor.write_net_io(0, confirm=True)  # the Net IO page's all-off is a stop: never refused here
+        assert drive.od[(0x3014, 0)] == 0
+        drive.ram[(9, 16)] = 1  # inverted logic: X = 0 would switch every input on
+        with pytest.raises(SafetyError, match="Net IO.*access level 3"):
+            motor.write_net_io(0, confirm=True)
+
+
+def test_multidrive_net_io_with_an_unpublished_file_needs_access_level_3(bench, tmp_path, monkeypatch):
+    _, drive, _, session = bench
+    _edited_external_file(tmp_path, monkeypatch)
+    motor = Motor(session, 6, get_model("PJI106"), load_params())
+    drive.ram[(1, 11)] = 0
+    md = motor.multidrive()
+    md.prepare()
+    with pytest.raises(SafetyError, match="Net IO.*access level 3"):
+        md.net_io(1, confirm=True)
+    md.net_io(0, confirm=True)  # all off stays allowed
+    motor.access_level = 3
+    md.net_io(1, confirm=True)
+
+
 def test_an_unpublished_external_file_needs_access_level_3_for_every_write(bench, tmp_path, monkeypatch):
     _, drive, _, session = bench
     _edited_external_file(tmp_path, monkeypatch)

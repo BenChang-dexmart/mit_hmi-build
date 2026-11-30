@@ -336,7 +336,9 @@ class Motor:
         """DRIVERLIST file for this drive's exact firmware, or None (then only read_raw is available). Nothing
         is searched while the firmware string is UNKNOWN. A duplicate or broken file gives None and driver_error."""
         if self._driver is _UNSET:
-            self._match_driver()
+            with self._op_lock:  # one first match: two would install two DriverFile objects
+                if self._driver is _UNSET:
+                    self._match_driver()
         return self._driver
 
     def _match_driver(self) -> None:
@@ -838,11 +840,30 @@ class Motor:
             raise ConfigError(f"Net IO value {x!r} outside 0..65535")
         with self._op_lock:
             self._check_writable()
-            self._require_control()  # X can start motion (user decision 2026-10-19)
+            self._require_net_io(x)
             self.enable_attempted = True  # X functions can start the motor; close() then sends FD
             self._net_io_written = True  # before the download: its result may stay unknown
             self._register_stop(self._net_io_off)
             self._download(NET_IO_X, 0, x, f"Net IO X = {x:04X}h")
+
+    def _require_net_io(self, x: int) -> None:
+        """X can start motion (user decision 2026-10-19), so the control gate. An unpublished file also needs
+        access level 3 on verified firmware (user 2026-11-30): its 09-xx rows label what each X bit does.
+        X = 0 under normal 09-16 logic is the Net IO stop and is never refused for the level."""
+        self._require_control()
+        driver = self.driver
+        if driver is None or driver.published or self.access_level >= ENGINEER_LEVEL:
+            return
+        if x == 0 and self._net_io_logic() == 0:
+            return
+        raise SafetyError(
+            f"node {self.node}: the DRIVERLIST file {driver.source} is not a published file; "
+            f"Net IO X needs access level {ENGINEER_LEVEL}"
+        )
+
+    def _net_io_logic(self) -> int:
+        """RAM 09-16, read at its fixed object: not 0 inverts the Net IO inputs (v8)."""
+        return self._sdo.read_u16(0x303C + 9, 16)
 
     def _net_io_off(self) -> None:
         """Stop action: X = 0 after a write_net_io() of this session. FD does not stop a run that a Net IO
@@ -851,7 +872,7 @@ class Motor:
         UNKNOWN on hardware), so X is left alone there and the caller is told."""
         if not self._net_io_written:
             return
-        logic = self._sdo.read_u16(0x303C + 9, 16)  # RAM 09-16
+        logic = self._net_io_logic()
         if logic:
             raise SafetyError(f"node {self.node}: 09-16 = {logic:04X}h inverts Net IO inputs; X not cleared")
         self._sdo.write_u16(NET_IO_X, 0, 0)
@@ -1233,7 +1254,7 @@ class Motor:
         refused after a stop and makes close() send disable voltage. The SDK does not range-check those
         values (no velocity or torque cap here), and a mapped 6060h can change the mode while operation is
         enabled (set_mode() refuses that; what the drive then does is UNKNOWN)."""
-        self._send_rpdo(n, values, confirm=confirm, signed=signed)
+        self._send_rpdo(n, list(values), confirm=confirm, signed=signed)  # read once: packed and gated
 
     def _send_rpdo(self, n, values, *, confirm, signed, expect_mapping=None, multidrive=False) -> None:
         """multidrive=True is the Multi-Drive object's private path: it applies its own speed limit and stop."""
@@ -1262,8 +1283,9 @@ class Motor:
                     "apply the speed limit and send FREE before NMT and at close()"
                 )
             self._check_writable()
-            if any(e.index == NET_IO_X for e in known[0].entries):
-                self._require_control()  # Net IO X can start motion, as write_net_io
+            for e, v in zip(known[0].entries, values):
+                if e.index == NET_IO_X:
+                    self._require_net_io(v)
             cia = None
             if any(e.index in _CIA402_COMMANDS for e in known[0].entries):
                 cia = self.cia402()

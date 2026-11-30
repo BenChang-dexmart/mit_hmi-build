@@ -20,6 +20,7 @@ from dexmart import eds
 from dexmart.driverlist import driver_file_for
 from dexmart.errors import SdoAbortError
 from dexmart_hmi import od_page
+from dexmart_hmi.i18n import T
 
 FW = "OMS2MD1V100b 2026070210T11"
 OD_LABEL = "OD（物件字典）"
@@ -249,7 +250,10 @@ def test_offline_the_tree_shows_the_picked_dictionary_without_values(app):
     assert len(od.tree.get_children("3001")) == 33 and not od.tree.item("3001", "open")
     assert od.tree.item("3001", "text") == "3001h" and od.tree.item("3001:0B", "text") == "3001h:0B"
     assert od.tree.set("3001:0B", "name") == "01-11  M1: 控制模式"
-    assert od.tree.set("3001:0B", "type") == "UNSIGNED16" and od.tree.set("3001:0B", "access") == "rww"
+    assert (
+        od.tree.set("3001:0B", "type") == "UNSIGNED16"
+        and od.tree.set("3001:0B", "access") == "讀寫（可對應 RPDO）"
+    )
     assert od.tree.set("6040", "name") == "Controlword" and od.tree.set("6040", "value") == ""
     _expand(od, "3001")  # nothing to read from
     od.reread.invoke()
@@ -946,3 +950,127 @@ def test_disconnect_clears_the_values_and_keeps_the_dictionary(app):
     _until(app, lambda: app.controller is None)
     assert len(od.tree.get_children()) == 156 and od.tree.set("3001:20", "value") == ""
     assert str(od.eds_box.cget("state")) == "readonly" and od.eds_box.get() == "OMS2MD1 V0100"
+
+
+# --------------------------------------------------------------------------- writing any object at level 3
+def _object_dialogs(app):
+    return [w for w in app.winfo_children() if isinstance(w, od_page.ObjectDialog) and w.winfo_exists()]
+
+
+def _write_object(app, od, iid, text, monkeypatch, answer=True):
+    """Double-click the row, type `text` in the dialog and press OK; returns the confirm texts asked."""
+    asked = []
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda *a, **k: asked.append(a[1]) or answer)
+    if ":" in iid:
+        _expand(od, iid[:4])
+    _double_click(app, od, iid)
+    _until(app, lambda: _object_dialogs(app))
+    [dialog] = _object_dialogs(app)
+    dialog.value.set(text)
+    dialog._ok()
+    _pump(app, 0.3)
+    return asked
+
+
+def test_the_access_column_says_what_the_access_type_means(app):
+    od = _show(app)
+    _connect(app)
+    texts = {od.tree.set(iid, "access") for iid in ("6040", "6041", "300A")}
+    assert texts == {"讀寫（可對應 RPDO）", "唯讀", "唯寫"}
+    assert od_page.access_text("rwr") == "讀寫（可對應 TPDO）" and od_page.access_text("xyz") == "xyz"
+
+
+def test_writable_objects_are_marked_only_at_access_level_3(app):
+    od = _show(app)
+    _connect(app)
+    assert "link" not in od.tree.item("6040", "tags")
+    app.set_access_level(3)
+    assert "link" in od.tree.item("6040", "tags") and "link" in od.tree.item("1017", "tags")
+    assert "link" not in od.tree.item("6041", "tags")  # read only
+    app.set_access_level(0)
+    assert "link" not in od.tree.item("6040", "tags")
+
+
+def test_at_level_3_a_cia402_object_is_written_after_a_strong_warning_and_read_back(app, boxes, monkeypatch):
+    od = _show(app)
+    _connect(app)
+    app.set_access_level(3)
+    drive = _drive(app)
+    drive.ram[(1, 11)] = 5
+    start = _settle(app)
+    asked = _write_object(app, od, "6060", "-1", monkeypatch)
+    _until(app, lambda: od.tree.set("6060", "value") == "-1 (0xFF)")
+    [text] = asked
+    assert text.startswith("Node 6") and "6060h" in text and T("此物件可能讓馬達運轉或出力。") in text
+    assert [r for r in _sdo(app, start) if r[0] == "down"] == [("down", 0x6060, 0)] and not boxes
+    assert app.motor.cia402().enabled  # the emergency stop and close() now send disable voltage
+
+
+def test_answering_no_writes_nothing_and_a_value_outside_the_type_is_refused(app, boxes, monkeypatch):
+    od = _show(app)
+    _connect(app)
+    app.set_access_level(3)
+    start = _settle(app)
+    assert _write_object(app, od, "1017", "70000", monkeypatch) == []  # UNSIGNED16: refused before the ask
+    assert [b[0] for b in boxes] == ["showerror"] and "65535" in boxes[0][2]
+    for dialog in _object_dialogs(app):
+        dialog.destroy()
+    boxes.clear()
+    assert len(_write_object(app, od, "1017", "0x20", monkeypatch, answer=False)) == 1
+    _pump(app, 0.3)
+    assert [r for r in _sdo(app, start) if r[0] == "down"] == [] and not boxes
+
+
+def test_a_write_only_maintenance_object_sends_its_command_without_a_read(app, boxes, monkeypatch):
+    od = _show(app)
+    _connect(app)
+    app.set_access_level(3)
+    start = _settle(app)
+    _write_object(app, od, "300A", "0x27", monkeypatch)
+    _until(app, lambda: _drive(app).maintenance == [0x27])
+    assert [r for r in _sdo(app, start) if r[1] == 0x300A] == [("down", 0x300A, 0)] and not boxes
+
+
+def test_at_level_3_a_write_is_refused_while_mit_streams_without_a_box(app, boxes, monkeypatch):
+    od = _show(app)
+    _connect(app)
+    app.set_access_level(3)
+    start = _settle(app)
+    monkeypatch.setattr(app, "mit_active", lambda: True)
+    app._note_until = 0.0
+    _double_click(app, od, "1017")
+    _pump(app, 0.3)
+    assert not _object_dialogs(app) and not boxes and "MIT" in app.status_label.cget("text")
+    assert [r for r in _sdo(app, start) if r[0] == "down"] == []
+
+
+def test_a_control_that_is_on_refuses_the_dialog_in_the_status_bar(app, boxes, monkeypatch):
+    od = _show(app)
+    _connect(app)
+    app.set_access_level(3)
+    app.motor.write_net_io(1, confirm=True)
+    start = _settle(app)
+    app._note_until = 0.0
+    _double_click(app, od, "1017")
+    _pump(app, 0.3)
+    assert not _object_dialogs(app) and "Net IO" in app.status_label.cget("text")
+    assert [r for r in _sdo(app, start) if r[0] == "down"] == []
+    app.motor.write_net_io(0, confirm=True)
+
+
+def test_an_emergency_stop_while_the_confirm_is_open_writes_nothing(app, monkeypatch):
+    shown = []
+    monkeypatch.setattr("tkinter.messagebox.showwarning", lambda *a, **k: shown.append(a))
+    od = _show(app)
+    _connect(app)
+    app.set_access_level(3)
+    start = _settle(app)
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda *a, **k: app.emergency_stop() or True)
+    _double_click(app, od, "1017")
+    _until(app, lambda: _object_dialogs(app))
+    [dialog] = _object_dialogs(app)
+    dialog.value.set("5")
+    dialog._ok()
+    _pump(app, 0.5)
+    assert not _object_dialogs(app) and shown and "1017h" in shown[0][1]
+    assert [r for r in _sdo(app, start) if r[0] == "down" and r[1] == 0x1017] == []

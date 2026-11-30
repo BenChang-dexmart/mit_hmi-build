@@ -171,6 +171,7 @@ class Cia402:
         self.csp_target: int | None = None  # last 607Ah written in CSP (set_position steps from it)
         self._csp_time = 0.0
         self._last_stop: int | None = None
+        self._stops = 0  # bumped by every stop word: Motor.write_object resends a stop that raced its write
         self._strong_stop = False  # quick stop / disable voltage sent: a halt word must not follow it
         self._stop_lock = threading.Lock()  # one stop frame at a time; stops never take _op_lock
         motor._register_stop(self._stop_on_close)  # also covers a stop or switch_on() without prepare()
@@ -231,6 +232,7 @@ class Cia402:
                 True  # with the word, under the lock: enable_operation() cannot clear it in between
             )
             self._last_stop = word
+            self._stops += 1
             self._strong_stop = self._strong_stop or not halt_word
             try:
                 m._sdo.write_u16(0x6040, 0, word)

@@ -15,6 +15,7 @@ from importlib.resources.abc import Traversable
 from pathlib import Path, PurePath
 
 from .driverlist import DriverFile
+from .errors import ConfigError
 from .params import WRITE_TARGETS, parameter_at
 
 DATA_TYPES = {  # CiA 301 §7.4.7
@@ -47,7 +48,8 @@ VISIBLE_STRING = 0x0009
 VAR, ARRAY, RECORD = 0x7, 0x8, 0x9
 OBJECT_TYPES = {VAR: "VAR", ARRAY: "ARRAY", RECORD: "RECORD"}
 _READABLE = frozenset({"ro", "rw", "rww", "rwr", "const"})
-_WRITABLE = frozenset({"rw", "rww", "rwr"})
+_WRITABLE = frozenset({"rw", "rww", "rwr"})  # a drive parameter is never write only
+_OBJECT_WRITABLE = _WRITABLE | {"wo"}
 
 # The folder next to the frozen exe (the release folder ships the files there for the customer's CANopen
 # master); when run from source, eds/ under the working directory.
@@ -100,6 +102,10 @@ class OdEntry:
         return self.access in _READABLE
 
     @property
+    def writable(self) -> bool:
+        return self.access in _OBJECT_WRITABLE
+
+    @property
     def size(self) -> int:
         """Bytes of an integer type, 0 for the others."""
         return _INTEGERS.get(self.data_type, (0, False))[0]
@@ -107,6 +113,32 @@ class OdEntry:
     @property
     def type_name(self) -> str:
         return DATA_TYPES.get(self.data_type, f"0x{self.data_type:04X}")
+
+    def value_range(self) -> tuple[int, int] | None:
+        """(lowest, highest) value of an integer type, None for the others."""
+        if self.data_type not in _INTEGERS:
+            return None
+        if self.data_type == 0x0001:
+            return 0, 1
+        size, signed = _INTEGERS[self.data_type]
+        bits = size * 8
+        return (-(1 << bits - 1), (1 << bits - 1) - 1) if signed else (0, (1 << bits) - 1)
+
+    def encode(self, value: int) -> int:
+        """The unsigned word an SDO download of `value` carries, `size` bytes. Raises ConfigError for an
+        entry the file does not call writable, a type that is not an integer, or a value outside the type."""
+        if not self.writable:
+            raise ConfigError(f"{self.index:04X}h:{self.sub:02X}h is not writable (access {self.access!r})")
+        bounds = self.value_range()
+        if bounds is None:
+            raise ConfigError(
+                f"{self.index:04X}h:{self.sub:02X}h is {self.type_name}: only integer types are written"
+            )
+        if isinstance(value, bool) or not isinstance(value, int) or not bounds[0] <= value <= bounds[1]:
+            raise ConfigError(
+                f"{self.index:04X}h:{self.sub:02X}h {self.type_name}: {value!r} outside {bounds[0]}..{bounds[1]}"
+            )
+        return value & (1 << self.size * 8) - 1
 
     def decode(self, data: bytes) -> int | str | bytes:
         """An uploaded value by this entry's data type: int for the integer types, str for VISIBLE_STRING.

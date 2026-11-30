@@ -3817,6 +3817,7 @@ class NetIoPage(ToolPage):
         m = m or self.app.require_motor()
         if m is None:
             return
+        gen, off = self.app.stop_gen, self._all_off_gen
 
         def read():
             x, _y = m.read_net_io()
@@ -3840,8 +3841,10 @@ class NetIoPage(ToolPage):
             self.motion_bits = {
                 b for b, (raw, _n, known) in funcs.items() if raw in _MOTION_FUNCTIONS or not known
             }
+            # a queued send's ticks stay until it lands; a stop since this read began unticked X for good
+            keep_ticks = self._sending or self.app.stop_gen != gen or self._all_off_gen != off
             for bit in range(15):
-                if not self._sending:  # a queued send's ticks (e.g. 全部取消) stay until it lands
+                if not keep_ticks:
                     self.x_vars[bit].set(bool(x >> bit & 1))
                 self.functions[bit].set(funcs[bit][1] if bit in funcs else "")
             assigned = [b for b in range(15) if b in funcs and funcs[b][0] != 0]

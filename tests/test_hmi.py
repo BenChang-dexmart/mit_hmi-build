@@ -6534,6 +6534,39 @@ def test_emergency_stop_unticks_x_at_once_after_a_send_landed(multi, monkeypatch
     assert not any(v.get() for v in page.x_vars)
 
 
+def test_emergency_stop_during_the_read_after_a_send_keeps_x_unticked(multi, monkeypatch):
+    """Esc while the re-read after X = 1 is on the worker (3014h read, 09-xx not yet): that read ends
+    after Esc unticked X0 and must not tick it again, or ALM-RST + 送出訊號 would send FWD again."""
+    import dexmart_hmi.pages as pages_mod
+
+    _quiet(monkeypatch, multi)
+    page, drive = _net_io(multi, {(9, 1): 1, (9, 4): 8}, x=0)  # X0 = FWD, X3 = ALM-RST
+    real = pages_mod._net_io_params
+    calls, in_read, read_gate, stops_read_gate = [], threading.Event(), threading.Event(), threading.Event()
+
+    def gated(m):
+        calls.append(None)
+        if len(calls) == 2:  # the re-read after the send
+            in_read.set()
+            read_gate.wait(2.0)
+        elif len(calls) == 3:  # the emergency stop's own re-read: held until the asserts
+            stops_read_gate.wait(2.0)
+        return real(m)
+
+    monkeypatch.setattr(pages_mod, "_net_io_params", gated)  # call 1: the send's own pre-write read
+    page.x_vars[0].set(True)
+    page.write()
+    _until(multi, in_read.is_set)
+    assert drive.od[(0x3014, 0)] == 1
+    multi.emergency_stop()
+    read_gate.set()
+    _until(multi, lambda: page._drive_x == 1)
+    try:
+        assert not page.x_vars[0].get() and page.pending_bits() == {0}
+    finally:
+        stops_read_gate.set()
+
+
 def test_inf_in_an_interval_field_keeps_the_page_polling(app, monkeypatch):
     errors = []
     monkeypatch.setattr(app, "report_callback_exception", lambda *a: errors.append(a[1]))

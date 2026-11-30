@@ -44,12 +44,12 @@ _INTEGERS = {  # data type -> (bytes, signed)
     0x0006: (2, False),
     0x0007: (4, False),
 }
-VISIBLE_STRING = 0x0009
+BOOLEAN, VISIBLE_STRING = 0x0001, 0x0009
 VAR, ARRAY, RECORD = 0x7, 0x8, 0x9
 OBJECT_TYPES = {VAR: "VAR", ARRAY: "ARRAY", RECORD: "RECORD"}
 _READABLE = frozenset({"ro", "rw", "rww", "rwr", "const"})
-_WRITABLE = frozenset({"rw", "rww", "rwr"})  # a drive parameter is never write only
-_OBJECT_WRITABLE = _WRITABLE | {"wo"}
+_PARAMETER_WRITABLE = frozenset({"rw", "rww", "rwr"})
+_OBJECT_WRITABLE = _PARAMETER_WRITABLE | {"wo"}
 
 # The folder next to the frozen exe (the release folder ships the files there for the customer's CANopen
 # master); when run from source, eds/ under the working directory.
@@ -118,7 +118,7 @@ class OdEntry:
         """(lowest, highest) value of an integer type, None for the others."""
         if self.data_type not in _INTEGERS:
             return None
-        if self.data_type == 0x0001:
+        if self.data_type == BOOLEAN:
             return 0, 1
         size, signed = _INTEGERS[self.data_type]
         bits = size * 8
@@ -388,7 +388,12 @@ def writable_parameter(entry: OdEntry, driver: DriverFile | None) -> tuple[str, 
     Communication objects, CiA 402 objects, the maintenance command (300Ah), Net IO, the Default/Max/Min
     tables, monitor data and the Multi-Drive commands are never parameters."""
     found = parameter_at(entry.index, entry.sub)
-    if found is None or found[1] not in WRITE_TARGETS or entry.access not in _WRITABLE or driver is None:
+    if (
+        found is None
+        or found[1] not in WRITE_TARGETS
+        or entry.access not in _PARAMETER_WRITABLE
+        or driver is None
+    ):
         return None
     row = driver.params.get(found[0])
     return None if row is None or row.reserved else found

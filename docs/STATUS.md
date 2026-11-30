@@ -29,7 +29,7 @@
 
 ## 只在 mock
 
-- 2026-11-30：OD 分頁存取等級 3 寫入任何可寫物件（`Motor.write_object`、`object_route`，`ObjectDialog`）；控制中只准寫該控制自己的物件，CiA 402 命令物件讓停止送 Disable Voltage、3014h 讓停止清 X；第二軸 CiA 402 命令與 SDO 的 Multi-Drive 命令拒絕。實機步驟 52 待操作員；驅動器收到 OD 寫入的 6040h、6060h、PDO 設定等之後怎麼動作 UNKNOWN。
+- 2026-11-30：OD 分頁存取等級 3 寫入任何可寫物件（`Motor.write_object`、`object_route`，`ObjectDialog`）；控制中只准寫該控制自己的物件，CiA 402 命令物件讓停止送 Disable Voltage、3014h 讓停止清 X；第二軸 CiA 402 命令與 SDO 的 Multi-Drive 命令拒絕。實機步驟 54 待操作員；驅動器收到 OD 寫入的 6040h、6060h、PDO 設定等之後怎麼動作 UNKNOWN。
 - 2026-11-30：未驗證的外部參數檔（內容不在 `driverlist-trusted.txt`）可讀、寫入需等級 3、不給控制（`DriverFile.published`，`Motor._require_control`／`_check_rule`）；實機步驟 51 待操作員。EDS 檔（OD 分頁）沒有同樣的清單，下一版再看。
 - 2026-11-30：MIT 連續送出時不開對話框（App.warn／error／info／ask 改寫狀態列；設定、進階設定、連線與更新、匯出診斷包、Alarm Reset、Reset Drive 在 MIT 中拒絕），`tests/test_dialogs.py` 只准減少直接開框的次數；實機步驟 50 待操作員，MIT 中開檔案選擇視窗會不會擋住停止鈕 UNKNOWN。
 - 2026-11-26：`driverlist/` 依驅動器系列分資料夾（發布資料夾、Setup.exe、`.deb` 都是 `driverlist/<系列>/<檔案>`；程式讀最上層與一層子資料夾；同一檔頭兩份仍拒用全部）；實機步驟 47 待操作員。

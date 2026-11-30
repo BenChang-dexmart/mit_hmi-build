@@ -14,9 +14,9 @@ from tkinter import ttk
 from dexmart import eds
 from dexmart.catalog import build_catalog
 from dexmart.driverlist import _load
-from dexmart.errors import ConfigError, ReadbackMismatchError, SdoAbortError, SdoProtocolError
+from dexmart.errors import ReadbackMismatchError, SdoAbortError, SdoProtocolError
 from dexmart.models import load_params
-from dexmart.motor import ENGINEER_LEVEL, object_route
+from dexmart.motor import ENGINEER_LEVEL, ObjectPath, ObjectRefusal, object_route
 from dexmart.params import ParamId, parameter_at
 
 from . import log, theme
@@ -24,7 +24,6 @@ from .i18n import T
 from .pages import Page
 from .worker import brief
 
-# CiA 306 access types in words; rww / rwr are read-write objects a PDO can carry (RPDO / TPDO)
 _ACCESS = {
     "ro": "唯讀",
     "wo": "唯寫",
@@ -50,12 +49,26 @@ class Row:
     detail: str  # the parameter's description, or the remarks the EDS has under the entry
     entry: eds.OdEntry | None  # None for an object with sub-indexes: it has no value of its own
     param: tuple[str, str] | None  # (id, "eep" | "ram") when a double-click opens the keypad
-    # not a keypad row, and Motor.write_object has a path for it: ObjectDialog at level 3
-    writes: bool = False
+    write_range: tuple[int, int] | None = None  # (lowest, highest) when ObjectDialog writes it at level 3
 
 
-def _writes(entry: eds.OdEntry) -> bool:
-    return entry.writable and entry.value_range() is not None and not object_route(entry.index).refusal
+@dataclass(frozen=True)
+class Written:
+    back: int | None  # what the drive read back, None for a write-only object
+
+
+@dataclass(frozen=True)
+class ReadbackDiffers:
+    """The download landed but the read-back differs: not a failed write."""
+
+    error: ReadbackMismatchError
+
+
+def _write_range(entry: eds.OdEntry) -> tuple[int, int] | None:
+    """An object the EDS calls writable, of an integer type, that Motor.write_object has a path for."""
+    if not entry.writable or isinstance(object_route(entry.index), ObjectRefusal):
+        return None
+    return entry.value_range()
 
 
 def build_rows(dictionary: eds.Dictionary, driver, catalog, locked) -> list[Row]:
@@ -78,8 +91,8 @@ def build_rows(dictionary: eds.Dictionary, driver, catalog, locked) -> list[Row]
             iid, parent = (top, "") if obj.is_var else (f"{top}:{e.sub:02X}", top)
             label = f"{top}h" if obj.is_var else f"{top}h:{e.sub:02X}"
             param = eds.writable_parameter(e, driver)
-            writes = param is None and _writes(e)
-            rows.append(Row(iid, parent, label, name, e.type_name, e.access, detail, e, param, writes))
+            write_range = _write_range(e) if param is None else None
+            rows.append(Row(iid, parent, label, name, e.type_name, e.access, detail, e, param, write_range))
     return rows
 
 
@@ -291,7 +304,8 @@ class OdPage(Page):
 
     def _tags(self, r: Row) -> tuple[str, ...]:
         """ "link" on a row a double-click writes: a keypad row, or any writable object at access level 3."""
-        return ("link",) if r.param or (r.writes and self.app.access_level >= ENGINEER_LEVEL) else ()
+        writes = r.write_range is not None and self.app.access_level >= ENGINEER_LEVEL
+        return ("link",) if r.param or writes else ()
 
     def rename(self):
         """After an access-level change: engineer-level names and the level-3 writable rows appear or go. Open
@@ -434,15 +448,16 @@ class OdPage(Page):
                     left = {iid: entry for iid, entry in batch if iid not in got}
                     self._wanted = {**left, **self._wanted}  # before the rows asked for meanwhile
                     if self._edit_row in got and self._edit_row not in self._wanted:
-                        self._open_keypad(m)  # still waiting: this job read the row before the double-click
+                        self._open_editor(m)  # still waiting: this job read the row before the double-click
             self._start()  # rows asked for meanwhile, also those of the tree that replaced this job's
 
         self.app.worker.submit(read, done, done)
 
-    # ------------------------------------------------------------------ writing: the 參數 page's keypad only
+    # ------------------------------------------------------------------ writing: the keypad or ObjectDialog
     def _edit(self, event=None):
         """<Double-1>: the row under the pointer (a double-click on a heading or below the rows is no row).
-        A parameter row is read once more first, so the keypad starts from the value the drive has now."""
+        A parameter or readable object row is read once more first, so the keypad or ObjectDialog starts from
+        the value the drive has now."""
         iid = self.tree.identify_row(event.y) if event is not None else next(iter(self.tree.selection()), "")
         row = self._rows.get(iid)
         if row is None or row.entry is None:
@@ -456,60 +471,64 @@ class OdPage(Page):
             if self.app.pages["params"].may_edit(row.param[0], catalog[row.param[0]]):
                 self._edit_row = row.iid
                 self._read([row.iid])
-        elif not row.writes:
+        elif row.write_range is None:
             self.app.note(T("{o} 在 OD 分頁是唯讀。", o=row.label))
-        elif self._object_refused(m, row):
-            pass
-        elif row.entry.readable:  # read again first: the dialog starts from the value the drive has now
+        elif not row.entry.readable:
+            self._open_object(m, row, row.entry, row.write_range, None)
+        elif not self._object_refused(m, row.label, row.entry):
             self._edit_row = row.iid
             self._read([row.iid])
-        else:
-            self._open_object(m, row, None)
 
-    def _object_refused(self, m, row: Row) -> bool:
+    def _object_refused(self, m, label: str, entry: eds.OdEntry) -> bool:
         """True, with a status-bar line, when ObjectDialog must not open (asked at the double-click and again
         when the row's value has been read)."""
         if self.app.access_level < ENGINEER_LEVEL:
-            self.app.note(T("{o}：存取等級 3 才能寫入。", o=row.label))
-        elif self.app.mit_active():  # the dialog is modal: it would hide the stop button
-            self.app.warn(T("OD（物件字典）"), T("MIT 控制執行中，請先停止。"))
-        elif row.entry is not None and (reason := m.object_write_refusal(row.entry)):
-            log.info("object write refused", node=m.node, object=row.label, reason=reason)
-            self.app.note(T("{o} 不能寫入：{e}", o=row.label, e=reason), theme.DANGER)
-        else:
-            return False
-        return True
+            self.app.note(T("{o}：存取等級 3 才能寫入。", o=label))
+            return True
+        if self.app.refuse_modal_while_mit(T("OD（物件字典）")):
+            return True
+        reason = m.object_write_refusal(entry)
+        if reason:
+            log.info("object write refused", node=m.node, object=label, reason=reason)
+            self.app.note(T("{o} 不能寫入：{e}", o=label, e=reason), theme.DANGER)
+        return bool(reason)
 
-    def _open_object(self, m, row: Row, current: int | None):
-        if row.entry is None or self._object_refused(m, row):
+    def _open_object(self, m, row: Row, entry: eds.OdEntry, bounds: tuple[int, int], current: int | None):
+        if self._object_refused(m, row.label, entry):
             return
         tree = self._tree_gen
         ObjectDialog(
-            self.app, m, row, row.entry, current, lambda back: self._object_written(m, row, back, tree)
+            self.app,
+            m,
+            row,
+            entry,
+            bounds,
+            current,
+            lambda result: self._object_written(m, row, entry, result, tree),
         )
 
-    def _object_written(self, m, row: Row, back: int | ReadbackMismatchError | None, tree: int):
+    def _object_written(self, m, row: Row, entry: eds.OdEntry, result: Written | ReadbackDiffers, tree: int):
         """ObjectDialog's write went through: the row shows what the drive read back, unless the tree was
         filled again meanwhile (another axis, a disconnect). A read-back that differs is not a failed write:
         the row is read again to show what the drive holds."""
         same = self.motor is m and self._tree_gen == tree
-        if isinstance(back, ReadbackMismatchError):
-            self.app.note(T("{o} 已寫入，但讀回不符：{e}", o=row.label, e=brief(back)), theme.DANGER)
+        if isinstance(result, ReadbackDiffers):
+            self.app.note(T("{o} 已寫入，但讀回不符：{e}", o=row.label, e=brief(result.error)), theme.DANGER)
             if same:
                 self._read([row.iid])
             return
-        if back is None:
+        if result.back is None:
             self.app.note(T("{o} 已寫入", o=row.label), theme.OK)
             return
-        self.app.note(T("{o} 已寫入 {v}", o=row.label, v=back), theme.OK)
-        if same and row.entry is not None:
-            self._data[row.iid] = row.entry.encode(back).to_bytes(row.entry.size, "little")
-            self._show_value(row.iid, row.entry)
+        self.app.note(T("{o} 已寫入 {v}", o=row.label, v=result.back), theme.OK)
+        if same:
+            self._data[row.iid] = entry.encode(result.back).to_bytes(entry.size, "little")
+            self._show_value(row.iid, entry)
 
-    def _open_keypad(self, m):
-        """The double-clicked row was read again: the keypad, or ObjectDialog for an object row. Neither when the read was refused (the abort is in the
-        row), when the user has gone to another row or tab meanwhile, or when the drive's parameter file was
-        changed and no longer has the parameter."""
+    def _open_editor(self, m):
+        """The double-clicked row was read again: the keypad for a parameter row, ObjectDialog for an object
+        row. Neither when the read was refused (the abort is in the row), when the user has gone to another
+        row or tab meanwhile, or when the drive's parameter file was changed and no longer has the parameter."""
         row, self._edit_row = self._rows.get(self._edit_row), ""
         data = None if row is None else self._data.get(row.iid)
         if row is None or row.entry is None or not isinstance(data, bytes):
@@ -517,9 +536,10 @@ class OdPage(Page):
         if not self.shown() or self.tree.selection() != (row.iid,):
             return
         if row.param is None:
-            if row.writes:
+            if row.write_range is not None:
                 current = row.entry.decode(data)
-                self._open_object(m, row, current if isinstance(current, int) else None)
+                bounds, value = row.write_range, current if isinstance(current, int) else None
+                self._open_object(m, row, row.entry, bounds, value)
             return
         if row.param[0] not in (m.catalog or {}):
             return
@@ -546,16 +566,19 @@ class ObjectDialog(tk.Toplevel):
     access level, the controls, the axis and an emergency stop can change: the axis and the stop are checked
     here before and after the confirm, everything is checked again by Motor under its lock at the download."""
 
-    def __init__(self, app, m, row: Row, entry: eds.OdEntry, current: int | None, on_written):
+    def __init__(
+        self, app, m, row: Row, entry: eds.OdEntry, bounds: tuple[int, int], current: int | None, on_written
+    ):
         super().__init__(app)
         self.app, self.motor, self.row, self.entry, self.on_written = app, m, row, entry, on_written
+        self.bounds = bounds
         self.stop_gen = app.stop_gen
         self.title(f"{row.label}  {row.name}")
         self.resizable(False, False)
         self.configure(background=theme.BG)
         box = ttk.Frame(self, padding=14)
         box.pack()
-        low, high = entry.value_range() or (0, 0)
+        low, high = bounds
         lines = [
             (T("資料型別"), f"{row.type}　{low}～{high}"),
             (T("存取"), access_text(row.access)),
@@ -584,17 +607,16 @@ class ObjectDialog(tk.Toplevel):
         except ValueError:
             app.error(title, T("請輸入整數（十進位，或 0x 開頭的十六進位）"), parent=self)
             return
-        try:
-            entry.encode(value)
-        except ConfigError:
-            low, high = entry.value_range() or (0, 0)
+        low, high = self.bounds
+        if not low <= value <= high:
             app.error(
                 title, T("{v} 超出 {t} 的範圍 {lo}～{hi}", v=value, t=row.type, lo=low, hi=high), parent=self
             )
             return
         if self._gone():
             return
-        moves = object_route(entry.index).moves
+        route = object_route(entry.index)
+        moves = isinstance(route, ObjectPath) and route.moves
         text = f"Node {m.node}　{m.model.name}\n\n"
         text += (app.model_note(m) if moves else "") + T(
             "寫入 {o} {n} = {v}（0x{h:X}）？", o=row.label, n=row.name, v=value, h=entry.encode(value)
@@ -608,12 +630,12 @@ class ObjectDialog(tk.Toplevel):
         self.destroy()
         gen = self.stop_gen
 
-        def write():
+        def write() -> Written | ReadbackDiffers:
             log.info("object write", node=m.node, object=row.label, value=value)
             try:
-                return m.write_object(entry, value, confirm=True, stop=lambda: app.stop_gen != gen)
-            except ReadbackMismatchError as exc:  # the download landed: not "write failed"
-                return exc
+                return Written(m.write_object(entry, value, confirm=True, stop=lambda: app.stop_gen != gen))
+            except ReadbackMismatchError as exc:
+                return ReadbackDiffers(exc)
 
         app.run(write, self.on_written, T("寫入 {o}", o=row.label), writes_params=True)
 

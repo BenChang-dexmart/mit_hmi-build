@@ -8,7 +8,7 @@ import pytest
 
 from dexmart import eds
 from dexmart.errors import ConfigError, ReadbackMismatchError, SafetyError
-from dexmart.motor import object_route
+from dexmart.motor import ObjectRefusal, object_route
 
 FW = "OMS2MD1V100b 2026070210T11"
 DICTIONARY = eds.dictionary_for(FW)
@@ -110,6 +110,15 @@ def test_the_net_io_object_goes_through_write_net_io_and_its_stop(od):
     assert controller.run_stops([motor]) == {} and drive.od[(0x3014, 0)] == 0
 
 
+def test_a_net_io_object_write_of_0_still_makes_the_stop_clear_x(od):
+    """ACCEPTANCE step 54(e): after any X write the stop sends X = 0 again."""
+    controller, motor, _ = od
+    motor.write_object(_entry(0x3014), 0, confirm=True)
+    start = len(controller.transport.sent)
+    assert controller.run_stops([motor]) == {}
+    assert (0x3014, 0, b"\x00\x00") in _downloads(controller, start)
+
+
 def test_a_pdo_object_write_drops_the_cached_mapping(od):
     controller, motor, drive = od
     motor.read_pdo("rpdo", 2)
@@ -179,7 +188,7 @@ def test_a_reserved_parameter_is_written_through_write_raw_at_level_3(od):
 def test_objects_no_stop_path_covers_are_refused(od, entry):
     controller, motor, _ = od
     start = len(controller.transport.sent)
-    assert object_route(entry.index).refusal
+    assert isinstance(object_route(entry.index), ObjectRefusal)
     with pytest.raises(SafetyError, match="no stop"):
         motor.write_object(entry, 0, confirm=True)
     assert _downloads(controller, start) == []

@@ -171,7 +171,7 @@ class Cia402:
         self.csp_target: int | None = None  # last 607Ah written in CSP (set_position steps from it)
         self._csp_time = 0.0
         self._last_stop: int | None = None
-        self._stops = 0  # bumped by every stop word: Motor.write_object resends a stop that raced its write
+        self._stops = 0  # stop words sent: Motor.write_object compares it to see a stop that raced its write
         self._strong_stop = False  # quick stop / disable voltage sent: a halt word must not follow it
         self._stop_lock = threading.Lock()  # one stop frame at a time; stops never take _op_lock
         motor._register_stop(self._stop_on_close)  # also covers a stop or switch_on() without prepare()
@@ -198,25 +198,28 @@ class Cia402:
             try:
                 m._download(index, sub, raw, what, size=size)
             finally:
-                last = self._last_stop
-                if motion and self._stopped and last is not None:
+                if motion and self._stopped:
                     # a stop landed after the check above: this write may have followed it on the bus
                     # (controlword 0x0F re-enables from quick stop, clears halt), so send the stop again
-                    try:
-                        self._resend_stop(last)
-                    except Exception as exc:
-                        log.warning("node %d: stop resend after a racing write failed: %s", m.node, exc)
+                    self._resend_last_stop("write")
 
     @property
     def stopped(self) -> bool:
         """A stop was sent since the last enable_operation(): motion writes are refused until the next one."""
         return self._stopped
 
-    def _resend_stop(self, word: int) -> None:
-        """Resend a stop after a racing write without reading the state: 6041h may not show that write yet,
-        and 0x10F, 0x06 and 0x07 advance the state machine from a lower state. Shutdown goes out as disable
+    def _resend_last_stop(self, what: str) -> None:
+        """Resend the last stop after a racing `what` (stops do not take _op_lock), so it cannot undo the stop.
+        Never raises: a failure is logged. The state is not read: 6041h may not show that write yet, and
+        0x10F, 0x06 and 0x07 advance the state machine from a lower state. Shutdown goes out as disable
         voltage (both cut power), halt and disable operation as quick stop; neither ever energizes."""
-        self._stop_word(DISABLE_VOLTAGE if word in (DISABLE_VOLTAGE, SHUTDOWN) else QUICK_STOP)
+        word = self._last_stop
+        if word is None:
+            return
+        try:
+            self._stop_word(DISABLE_VOLTAGE if word in (DISABLE_VOLTAGE, SHUTDOWN) else QUICK_STOP)
+        except Exception as exc:
+            log.warning("node %d: stop resend after a racing %s failed: %s", self._motor.node, what, exc)
 
     def _stop_word(self, word: int) -> None:
         """Ungated controlword write for stops: works when writes are blocked or close() is running.

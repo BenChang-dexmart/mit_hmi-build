@@ -8,6 +8,7 @@ import threading
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from enum import Enum
 
 from . import mit
 from . import monitor as _monitor
@@ -141,51 +142,52 @@ _PARAMETER_OBJECTS = frozenset(
 )
 
 
-@dataclass(frozen=True)
-class ObjectRoute:
+class ObjectPath(Enum):
     """How write_object() writes an object: the path that already owns its rules, and so its stop."""
 
-    path: str  # "parameter", "maintenance", "net_io", "pdo", "cia402", "plain"; "" when refused
-    moves: bool = False  # the write can start motion or energize the drive (the HMI warns more strongly)
-    refusal: str = ""  # why no path writes it
+    PARAMETER = "parameter"
+    MAINTENANCE = "maintenance"
+    NET_IO = "net_io"
+    PDO = "pdo"
+    CIA402 = "cia402"
+    PLAIN = "plain"
+
+    @property
+    def moves(self) -> bool:
+        """The write can start motion or energize the drive (the HMI warns more strongly). An alarm reset
+        (300Ah) may resume a run."""
+        return self in (ObjectPath.MAINTENANCE, ObjectPath.NET_IO, ObjectPath.CIA402)
+
+
+@dataclass(frozen=True)
+class ObjectRefusal:
+    """No path of write_object() covers the object."""
+
+    reason: str
 
 
 _PARAMETER_TABLES = frozenset((*range(EEP_BASE + 1, EEP_BASE + 10), *range(RAM_BASE + 1, RAM_BASE + 10)))
 # CiA 402 objects of the second axis (+800h, I04VDU1 V0503): the close stop writes disable voltage to 6040h only
 _SECOND_AXIS_COMMANDS = frozenset(index + 0x800 for index in _CIA402_COMMANDS)
-_PLAIN = ObjectRoute("plain")
+_PDO_OBJECTS = range(_pdo.COMM_BASE["rpdo"], _pdo.MAP_BASE["tpdo"] + 0x200)  # 1400h..1BFFh (v8 §8.1.2)
 # First match wins. Every object a stop must cover takes the path that registers that stop.
-_OBJECT_ROUTES: tuple[tuple[frozenset[int] | range, ObjectRoute], ...] = (
-    (frozenset({MAINTENANCE_INDEX}), ObjectRoute("maintenance", moves=True)),  # alarm reset may resume a run
-    (frozenset({NET_IO_X}), ObjectRoute("net_io", moves=True)),
-    (_PARAMETER_TABLES, ObjectRoute("parameter")),
-    (_PARAMETER_OBJECTS, ObjectRoute("", refusal="a Default, Max or Min table: the drive's own reference")),
-    (range(0x1400, 0x1C00), ObjectRoute("pdo")),
-    (_CIA402_COMMANDS, ObjectRoute("cia402", moves=True)),
-    (
-        _SECOND_AXIS_COMMANDS,
-        ObjectRoute("", refusal="a second-axis CiA 402 command: no stop covers that axis"),
-    ),
+_OBJECT_ROUTES: tuple[tuple[frozenset[int] | range, ObjectPath | ObjectRefusal], ...] = (
+    (frozenset({MAINTENANCE_INDEX}), ObjectPath.MAINTENANCE),
+    (frozenset({NET_IO_X}), ObjectPath.NET_IO),
+    (_PARAMETER_TABLES, ObjectPath.PARAMETER),
+    (_PARAMETER_OBJECTS, ObjectRefusal("a Default, Max or Min table: the drive's own reference")),
+    (_PDO_OBJECTS, ObjectPath.PDO),
+    (_CIA402_COMMANDS, ObjectPath.CIA402),
+    (_SECOND_AXIS_COMMANDS, ObjectRefusal("a second-axis CiA 402 command: no stop covers that axis")),
     (
         frozenset(_MULTI_DRIVE_OBJECTS),
-        ObjectRoute(
-            "", refusal="a Multi-Drive command written by SDO: no stop covers it (FREE goes by RPDO)"
-        ),
+        ObjectRefusal("a Multi-Drive command written by SDO: no stop covers it (FREE goes by RPDO)"),
     ),
 )
-_MAINTENANCE_COMMANDS = {  # 300Ah value -> the Motor method that sends it
-    ALARM_RESET: "alarm_reset",
-    PARAMETER_RESET: "reset_parameters",
-    IO_FUNCTION_RESET: "reset_io_functions",
-    CLEAR_ALARM_HISTORY: "clear_alarm_history",
-    CLEAR_WARNING_HISTORY: "clear_warning_history",
-    CLEAR_COM_ERROR_HISTORY: "clear_com_error_history",
-    CONFIGURE: "configure",
-}
 
 
-def object_route(index: int) -> ObjectRoute:
-    return next((route for indexes, route in _OBJECT_ROUTES if index in indexes), _PLAIN)
+def object_route(index: int) -> ObjectPath | ObjectRefusal:
+    return next((route for indexes, route in _OBJECT_ROUTES if index in indexes), ObjectPath.PLAIN)
 
 
 def _send_rpdo_allowed(mapping, values) -> bool:
@@ -534,13 +536,13 @@ class Motor:
         return self._write(pid, raw, target, confirm=confirm, driver=driver, stop=stop)
 
     def write_object(self, entry: OdEntry, value: int, *, confirm: bool = False, stop=None) -> int | None:
-        """Write one EDS object at access level 3 (the OD tab, user 2026-11-30), then read it back when the
-        file calls it readable: returns the value read back, None for a write-only object. Size, sign and
-        range come from the entry's data type. Each object takes the path that owns its rules and its stop
-        (object_route): a parameter write_raw(), 300Ah its command's method, 3014h write_net_io(), a CiA 402
-        command marks CiA 402 enabled so close() sends disable voltage, a PDO object drops the cached mapping.
-        Refused while MIT is on, and while CiA 402, Net IO or a Multi-Drive run is on unless the object is that
-        control's own. Values are not capped: what the drive does with them is the caller's to confirm.
+        """Write one EDS object at access level 3 (the OD tab), then read it back when the file calls it
+        readable: returns the value read back, None for a write-only object. Size, sign and range come from
+        the entry's data type. Each object takes the path that owns its rules and its stop (object_route): a
+        parameter write_raw(), 300Ah its command's method, 3014h write_net_io(), a CiA 402 command marks
+        CiA 402 enabled so close() sends disable voltage, a PDO object drops the cached mapping. Refused while
+        MIT is on, and while CiA 402, Net IO or a Multi-Drive run is on unless the object is that control's
+        own. Values are not capped: what the drive does with them is the caller's to confirm.
         stop: as in write_raw()."""
         where = f"{entry.index:04X}h:{entry.sub:02X}h"
         if not confirm:
@@ -548,26 +550,26 @@ class Motor:
         route = object_route(entry.index)
         raw = entry.encode(value)
         self._check_object_write(entry)
-        if route.path == "parameter":
-            self._write_parameter_object(entry, raw, where, stop)  # write_raw read the raw word back
+        if route is ObjectPath.PARAMETER:
+            self._write_parameter_object(entry, raw, where, stop)
             return value
-        if route.path == "maintenance" and raw not in _MAINTENANCE_COMMANDS:
+        if route is ObjectPath.MAINTENANCE and raw not in self._MAINTENANCE_COMMANDS:
             raise ConfigError(f"{raw:04X}h is not a known maintenance command (300Ah); not written")
-        cia = self.cia402() if route.path == "cia402" else None
+        cia = self.cia402() if route is ObjectPath.CIA402 else None
         stops = cia._stops if cia is not None else 0  # before the lock: a stop while this waits for it counts
         with self._op_lock:
-            self._check_object_write(entry)  # again at the download: the level and the controls now
+            self._check_object_write(entry)
             if stop is not None and stop():
                 raise _Stopped(f"node {self.node}: stopped before {where} was sent; not written")
-            if route.path == "maintenance":
-                getattr(self, _MAINTENANCE_COMMANDS[raw])(confirm=True)
-            elif route.path == "net_io":
+            if route is ObjectPath.MAINTENANCE:
+                self._MAINTENANCE_COMMANDS[raw](self, confirm=True)
+            elif route is ObjectPath.NET_IO:
                 self.write_net_io(raw, confirm=True)
             elif cia is not None:
                 self._write_cia402_object(cia, stops, entry, raw, where)
             else:
                 self._check_writable()
-                if route.path == "pdo":
+                if route is ObjectPath.PDO:
                     self._forget_pdo_object(entry.index)
                 self._download(entry.index, entry.sub, raw, f"write {where} = {value}", size=entry.size)
             if not entry.readable:
@@ -581,8 +583,8 @@ class Motor:
         """Why write_object() refuses this object now, else None: no path covers it, the access level, or a
         control that is on. No SDO; write_object() asks again under _op_lock right before the download."""
         route = object_route(entry.index)
-        if route.refusal:
-            return f"{entry.index:04X}h is {route.refusal}"
+        if isinstance(route, ObjectRefusal):
+            return f"{entry.index:04X}h is {route.reason}"
         if self.access_level < ENGINEER_LEVEL:
             return f"object writes need access level {ENGINEER_LEVEL}"
         with self._cond:
@@ -590,8 +592,8 @@ class Motor:
         multidrive = (md for md in (self._multidrive, self._multidrive_lite) if md is not None)
         running = (
             ("MIT", mit_on),
-            ("CiA 402", route.path != "cia402" and self._cia402 is not None and self._cia402.enabled),
-            ("Net IO", route.path != "net_io" and self._net_io_on),
+            ("CiA 402", route is not ObjectPath.CIA402 and self._cia402 is not None and self._cia402.enabled),
+            ("Net IO", route is not ObjectPath.NET_IO and self._net_io_on),
             ("Multi-Drive", any(md.running for md in multidrive)),
         )
         return next((f"{name} control is on: stop it first" for name, on in running if on), None)
@@ -606,7 +608,7 @@ class Motor:
         if found is None:
             raise ConfigError(f"{where} holds no parameter; not written")
 
-        def gate() -> bool:  # under write_raw's _op_lock, right before its download
+        def gate() -> bool:
             self._check_object_write(entry)
             return stop is not None and stop()
 
@@ -615,26 +617,21 @@ class Motor:
         self.write_raw(pid, raw, target, confirm=True, stop=gate)
 
     def _write_cia402_object(self, cia, stops: int, entry: OdEntry, raw: int, where: str) -> None:
-        """As send_rpdo() with a CiA 402 command: close() then sends disable voltage, and a stop that lands
-        during the download is sent again so this write cannot undo it."""
+        """A CiA 402 command by SDO: close() then sends disable voltage (the stop Cia402 registered), and a
+        stop that lands during the download is sent again so this write cannot undo it. Unlike send_rpdo(),
+        no prepare() is needed and an earlier stop does not refuse it: only a stop since write_object() began."""
         if cia._stops != stops:
             raise _Stopped(f"node {self.node}: a stop was sent while {where} waited to be sent; not written")
         self._check_writable()
-        self._require_control()  # a controlword or set-point can make the motor produce force
+        self._require_control()
         self.enable_attempted = True
         cia.enabled = True  # before the download: its result may stay unknown
-        self._register_stop(cia._stop_on_close)
         try:
             self._download(entry.index, entry.sub, raw, f"write {where} = {raw:#x}", size=entry.size)
         finally:
-            raced, last = cia._stops != stops, cia._last_stop
-            if raced and last is not None:
-                try:
-                    cia._resend_stop(last)
-                except Exception as exc:
-                    log.warning(
-                        "node %d: stop resend after a racing %s write failed: %s", self.node, where, exc
-                    )
+            raced = cia._stops != stops
+            if raced:
+                cia._resend_last_stop(f"{where} write")
         if raced:
             raise _Stopped(
                 f"node {self.node}: a stop was sent while {where} went out; the stop was sent again"
@@ -642,7 +639,7 @@ class Motor:
 
     def _forget_pdo_object(self, index: int) -> None:
         """Before a write to a PDO communication or mapping object: the cached mapping no longer holds."""
-        kind, n = ("rpdo" if index < 0x1800 else "tpdo"), (index & 0x1FF) + 1
+        kind, n = ("rpdo" if index < _pdo.COMM_BASE["tpdo"] else "tpdo"), (index & 0x1FF) + 1
         if kind == "rpdo" and any(
             md is not None and md.rpdo == n for md in (self._multidrive, self._multidrive_lite)
         ):
@@ -900,6 +897,16 @@ class Motor:
         if not confirm:
             raise SafetyError("clear_warning_history needs confirm=True")
         self._maintenance(CLEAR_WARNING_HISTORY)
+
+    _MAINTENANCE_COMMANDS = {  # 300Ah value -> the method that sends it (write_object)
+        ALARM_RESET: alarm_reset,
+        PARAMETER_RESET: reset_parameters,
+        IO_FUNCTION_RESET: reset_io_functions,
+        CLEAR_ALARM_HISTORY: clear_alarm_history,
+        CLEAR_WARNING_HISTORY: clear_warning_history,
+        CLEAR_COM_ERROR_HISTORY: clear_com_error_history,
+        CONFIGURE: configure,
+    }
 
     def write_access_level(self, level: int, *, stop=None) -> None:
         """Tell the drive the master's access level (0..3), as A_HMI does on its password Ok: 3064h sub 7Bh
@@ -1372,14 +1379,8 @@ class Motor:
             try:
                 self._session.send(Frame(_pdo.default_cob_id("rpdo", n, self.node), data))
             finally:
-                last = cia._last_stop if cia is not None else None
-                if cia is not None and cia._stopped and last is not None:
-                    # a stop landed after the check above (stops do not take _op_lock): resend it, as
-                    # Cia402._write does, so this RPDO cannot undo it
-                    try:
-                        cia._resend_stop(last)
-                    except Exception as exc:
-                        log.warning("node %d: stop resend after a racing RPDO failed: %s", self.node, exc)
+                if cia is not None and cia._stopped:  # a stop landed after the check above
+                    cia._resend_last_stop("RPDO")
 
     # Multi-Drive (CANopen v8 §15)
     def multidrive(self):

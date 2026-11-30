@@ -198,6 +198,7 @@ class Motor:
         self._catalog: dict[str, Entry] | None = None
         self._limits: mit.MitLimits | None = None
         self._write_blocked = False
+        self._frame_handed = False
         # A_HMI master level 0..3 that write_refusal() is asked with; Controller.access_level sets it. A plain
         # int read once under _op_lock by each write: a caller on the Tk thread never waits behind an SDO.
         self.access_level = 0
@@ -590,9 +591,11 @@ class Motor:
     def _unknown_result_blocks_writes(self):
         """An SDO abort means the drive refused the write: nothing was written. Any other failure leaves the
         result unknown and blocks writes."""
+        handed, self._frame_handed = self._frame_handed, True
         try:
             yield
         except SdoAbortError:
+            self._frame_handed = handed
             raise
         except BaseException:
             self._write_blocked = True
@@ -852,33 +855,31 @@ class Motor:
             raise ConfigError(f"Net IO value {x!r} outside 0..65535")
         with self._op_lock:
             self._check_writable()
-            with self._net_io_x(x, stop):
+            with self._net_io_x(x, stop) as logic:
                 self._download(NET_IO_X, 0, x, f"Net IO X = {x:04X}h")
+                if self._net_io_stop_done(x, logic):
+                    self._net_io_written = False
 
     @contextlib.contextmanager
     def _net_io_x(self, x: int, stop=None):
         with self._net_io_lock:
             self._check_writable()
             logic = self._require_net_io(x)
-            written = self._mark_net_io_written()
+            written = self._net_io_written
+            if x:
+                self._net_io_written = True
+                self._register_stop(self._net_io_off)
             if stop is not None and stop():
                 self._net_io_written = written
                 raise _Stopped(f"node {self.node}: stopped before Net IO X was sent; not written")
             self.enable_attempted = True
+            self._frame_handed = False
             try:
-                yield
-            except (SdoAbortError, SafetyError):
-                self._net_io_written = written
+                yield logic
+            except BaseException:
+                if not self._frame_handed:
+                    self._net_io_written = written
                 raise
-            if self._net_io_stop_done(x, logic):
-                self._net_io_written = False
-
-    def _mark_net_io_written(self) -> bool:
-        """Returns the previous mark, for a rollback when nothing is written."""
-        written = self._net_io_written
-        self._net_io_written = True
-        self._register_stop(self._net_io_off)
-        return written
 
     def _net_io_stop_done(self, x: int, logic: int | None) -> bool:
         if x:
@@ -1374,7 +1375,8 @@ class Motor:
                     cia.enabled = True
                     self._register_stop(cia._stop_on_close)
                 try:
-                    self._session.send(Frame(_pdo.default_cob_id("rpdo", n, self.node), data))
+                    with self._unknown_result_blocks_writes():
+                        self._session.send(Frame(_pdo.default_cob_id("rpdo", n, self.node), data))
                 finally:
                     if cia is not None:
                         cia.resend_stop_after_racing_write()

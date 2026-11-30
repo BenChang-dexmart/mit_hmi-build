@@ -146,9 +146,10 @@ class MultiDrive:
             raise SafetyError("call prepare() first")
         return self.rpdo
 
-    def _send(self, name: str, data1: int = 0, data2: int = 0, *, echo: bool = True) -> None:
+    def _send(self, name: str, data1: int = 0, data2: int = 0, *, echo: bool = True, stops=None) -> None:
         values = self._values(name, echo, data1, data2)
-        stops = self._stops  # before the lock: a stop sent while this command waits for it must count
+        if stops is None:
+            stops = self._stops  # before the lock: a stop sent while this command waits for it must count
         with self._motor._op_lock:  # an SDK 01-11 write or configure() cannot slip in before the send
             n = self._require_prepared()
             motion = name in MOTION or name == "ALM_RST"  # whether the drive resumes after ALM-RST is UNKNOWN
@@ -240,9 +241,10 @@ class MultiDrive:
         self._need(confirm, "NET-IO")
         if isinstance(bits, bool) or not isinstance(bits, int) or not 0 <= bits <= 0xFFFF:
             raise ConfigError(f"net io bits {bits!r} do not fit 16 bits")
-        m = self._motor
+        m, stops = self._motor, self._stops
         with m._op_lock, m._net_io_x(bits, stop):
-            self._send("NET_IO", 0, bits - 0x10000 if bits & 0x8000 else bits, echo=echo)  # DATA2 is signed16
+            data2 = bits - 0x10000 if bits & 0x8000 else bits  # DATA2 is signed16
+            self._send("NET_IO", 0, data2, echo=echo, stops=stops)
 
     def _position(self, name: str, value: int, confirm: bool, echo: bool) -> None:
         if self.lite:

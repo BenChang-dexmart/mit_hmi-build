@@ -398,6 +398,8 @@ class MultiDrivePage(ttk.Frame):
             if self.app.control_holder(self.app.controller.motors[r.node]) == "MIT":
                 self._refused(T("Node {n} 由 {w} 控制中，請先停止。", n=r.node, w="MIT"))
                 return
+        gen, own = self.app.stop_gen, self._gen
+        controller = self.app.controller
         if motion:
             lines = "\n".join(
                 f"Node {r.node}：{r.name}  {r.data1}  {r.data2}"
@@ -412,8 +414,9 @@ class MultiDrivePage(ttk.Frame):
                 name=False,  # the rows name their own nodes
             ):
                 return
-        gen, own = self.app.stop_gen, self._gen
-        controller = self.app.controller
+            if self.app.stop_gen != gen or self._gen != own or self.app.controller is not controller:
+                log.info("%s send cancelled by a stop during the confirm", self.label)
+                return
         lite = self.lite
         self._busy = True
 

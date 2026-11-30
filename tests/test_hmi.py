@@ -4366,6 +4366,36 @@ def test_multidrive_net_io_row_is_refused_while_the_emergency_stop_still_runs(ap
     assert not app.motor._net_io_written
 
 
+@pytest.mark.parametrize("during", ["emergency stop", "disconnect"])
+def test_multidrive_net_io_row_confirmed_after_a_stop_in_the_box_is_not_sent(app, monkeypatch, during):
+    _quiet(monkeypatch, app)
+    errors = []
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda *a, **k: errors.append(a))
+    _connect(app)
+    drive = _drive(app)
+    drive.ram[(1, 11)] = 2
+    app.controller.nmt_start(6, confirm=True)
+
+    def stop_in_the_box(*a, **k):
+        if during == "disconnect":
+            app.disconnect()
+        else:
+            app.emergency_stop()
+            for thread in app.stop_threads:
+                thread.join(5)
+        return True
+
+    monkeypatch.setattr(app, "confirm", stop_in_the_box)
+    page = app.md_window.page
+    page.rows[0]["cmd"].set(dict(page.commands)["NET_IO"])
+    page.rows[0]["d2"].set("1")
+    page.send_commands()
+    _until(app, lambda: not page._busy and not app.stopping())
+    app.update()
+    assert [v for _n, v in drive.rpdo_log if v.get((0x3051, 1)) == 0x14] == []
+    assert errors == []
+
+
 def test_minimaster_parses_cansend_and_sends_only_safe_frames(app):
     from dexmart.frame import Frame
     from dexmart_hmi.minimaster import candump_line, parse_cansend, plan

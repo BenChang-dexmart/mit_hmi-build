@@ -1574,6 +1574,37 @@ def test_the_stops_clear_x_an_rpdo_switched_on(rig):
     assert controller.run_stops([motor]) == {} and drive.od[(0x3014, 0)] == 0
 
 
+def test_an_rpdo_x_0_leaves_the_stop_clearing_x_by_sdo(rig):
+    controller, motor, drive = rig
+    motor.prepare()
+    _rpdo2_carries_net_io_x(controller, motor)
+    motor.write_net_io(1, confirm=True)
+    motor.send_rpdo(2, [0], confirm=True)
+    sent = len(controller.transport.sent)
+    assert controller.run_stops([motor]) == {} and _net_io_x_writes(controller, sent) == [0]
+
+
+def test_an_rpdo_x_0_the_transport_failed_blocks_writes_and_the_stop_clears_x(rig, monkeypatch):
+    from dexmart.errors import TransportError
+
+    controller, motor, drive = rig
+    motor.prepare()
+    _rpdo2_carries_net_io_x(controller, motor)
+    motor.write_net_io(1, confirm=True)
+
+    def failed(frame):
+        raise TransportError("ENOBUFS")
+
+    monkeypatch.setattr(motor._session, "send", failed)
+    with pytest.raises(TransportError):
+        motor.send_rpdo(2, [0], confirm=True)
+    monkeypatch.undo()
+    with pytest.raises(SafetyError, match="result unknown"):
+        motor.write_net_io(1, confirm=True)
+    sent = len(controller.transport.sent)
+    assert controller.run_stops([motor]) == {} and _net_io_x_writes(controller, sent) == [0]
+
+
 def test_an_aborted_x_0_where_09_16_is_another_parameter_leaves_the_stops_quiet(rig, monkeypatch):
     controller, motor, drive = rig
     motor.prepare()

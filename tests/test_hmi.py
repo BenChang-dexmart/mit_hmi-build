@@ -5414,10 +5414,11 @@ def test_search_with_several_finds_asks_which_one(app, mock_search):
     assert dialog.result["backend"] == "mock-uart" and dialog.result["baud"] == 115200
 
 
-def _two_gs_usb_adapters(app, monkeypatch, drive_on_1=True):
-    """Windows 2026-11-30: two gs_usb adapters, channel 0 not on the motor bus (every send fails, as python-can
-    raises "The message could not be sent"), the drive on channel 1 (or, drive_on_1=False, a drive at another
-    bitrate that never answers). Returns the transports opened, by channel."""
+def _gs_usb_adapters(app, monkeypatch, channels=("0", "1"), dead=("0",), drive_rate=None):
+    """Windows 2026-11-30: gs_usb adapters where the `dead` ones are not on the motor bus (every send fails, as
+    python-can raises "The message could not be sent") and every other one has drive 6, answering only at
+    drive_rate (None: any rate; 33_333: never). The saved link is channel 0 at 1 Mbps. Returns the transports
+    opened, by channel."""
     import dexmart_hmi.app as hmi_app
     from dexmart import Controller, MockDrive
     from dexmart.transport.mock import MockTransport
@@ -5428,19 +5429,16 @@ def _two_gs_usb_adapters(app, monkeypatch, drive_on_1=True):
         detect,
         "channels",
         lambda backend, **k: (
-            [detect.Channel("0", "0  SN A1  USB2CAN"), detect.Channel("1", "1  SN B2  USB2CAN")]
-            if backend == "gs_usb"
-            else []
+            [detect.Channel(c, f"{c}  SN A{c}  USB2CAN") for c in channels] if backend == "gs_usb" else []
         ),
     )
-    opened: dict[str, list] = {"0": [], "1": []}
+    opened: dict[str, list] = {c: [] for c in channels}
 
     def pycan(cls, interface, channel, bitrate, **kwargs):
         drive = MockDrive(6)
-        if not drive_on_1:
-            drive.bitrate = 33_333
+        drive.bitrate = drive_rate
         transport = MockTransport([drive], bitrate=bitrate)
-        transport.fail_send = channel == "0"
+        transport.fail_send = channel in dead
         opened[channel].append(transport)
         return cls(transport, **kwargs)
 
@@ -5461,7 +5459,7 @@ def _two_gs_usb_adapters(app, monkeypatch, drive_on_1=True):
 def test_a_gs_usb_channel_off_the_motor_bus_searches_and_offers_the_other_channel(app, monkeypatch):
     """✔ on the adapter that is not on the motor bus: the search finds the drive on the other adapter, and only
     the operator's OK in the chooser connects (a search never connects by itself)."""
-    opened = _two_gs_usb_adapters(app, monkeypatch)
+    opened = _gs_usb_adapters(app, monkeypatch)
     errors = []
     monkeypatch.setattr("tkinter.messagebox.showerror", lambda title, text, **k: errors.append(text))
     app.connect()
@@ -5473,8 +5471,18 @@ def test_a_gs_usb_channel_off_the_motor_bus_searches_and_offers_the_other_channe
     _until(app, lambda: app.controller is None)
 
 
-def test_a_search_after_a_failed_connect_that_finds_nothing_shows_the_connect_error(app, monkeypatch):
-    _two_gs_usb_adapters(app, monkeypatch, drive_on_1=False)
+def test_a_gs_usb_connect_no_node_answers_searches_the_other_bitrates(app, monkeypatch):
+    """One adapter, drive at 500 kbit/s, saved 1 Mbps: the open works, no node answers, the search finds it."""
+    _gs_usb_adapters(app, monkeypatch, channels=("0",), dead=(), drive_rate=500_000)
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda *a, **k: pytest.fail("no error box"))
+    app.connect()
+    _until(app, lambda: app.motor is not None, 30)
+    assert app.connected_with["bitrate"] == 500_000 and app.connected_with["channel"] == "0"
+    app.disconnect()
+    _until(app, lambda: app.controller is None)
+
+
+def _failed_search_errors(monkeypatch):
     errors = []
 
     def show(title, text, parent=None, **k):
@@ -5482,10 +5490,24 @@ def test_a_search_after_a_failed_connect_that_finds_nothing_shows_the_connect_er
         parent.after(10, parent.destroy)
 
     monkeypatch.setattr("tkinter.messagebox.showerror", show)
+    return errors
+
+
+def test_a_search_after_a_failed_connect_that_finds_nothing_shows_the_connect_error(app, monkeypatch):
+    _gs_usb_adapters(app, monkeypatch, drive_rate=33_333)
+    errors = _failed_search_errors(monkeypatch)
     app.connect()
     _until(app, lambda: errors and not app._connecting, 30)
     assert len(errors) == 1 and "CAN send failed" in errors[0]
     assert "可能選到沒接馬達匯流排的通道" in errors[0] and app.controller is None
+
+
+def test_with_one_adapter_the_wrong_channel_line_is_left_out(app, monkeypatch):
+    _gs_usb_adapters(app, monkeypatch, channels=("0",))
+    errors = _failed_search_errors(monkeypatch)
+    app.connect()
+    _until(app, lambda: errors and not app._connecting, 30)
+    assert len(errors) == 1 and "CAN send failed" in errors[0] and "可能選到" not in errors[0]
 
 
 def test_a_socketcan_connect_error_does_not_start_a_search(app, monkeypatch):

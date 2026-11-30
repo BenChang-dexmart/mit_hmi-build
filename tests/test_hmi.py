@@ -858,7 +858,9 @@ def test_net_io_refuses_inverted_logic_from_09_16(multi, monkeypatch):
     assert len(warned) == 2 and drive.od[(0x3014, 0)] == 0 and "09-16" in page.note.cget("text")
 
 
-@pytest.mark.parametrize("logic", [0x0020, 0x8000])  # X5 NC; bit 15 has no input
+@pytest.mark.parametrize(
+    "logic", [pytest.param(0x0020, id="x5-nc"), pytest.param(0x8000, id="bit15-no-input")]
+)
 def test_net_io_refuses_any_09_16_bit_also_on_inputs_it_does_not_show(multi, monkeypatch, logic):
     warned = []
     monkeypatch.setattr("tkinter.messagebox.showwarning", lambda *a, **k: warned.append(a))

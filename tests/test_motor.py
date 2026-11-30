@@ -1409,7 +1409,7 @@ def test_x_0_under_inverted_09_16_keeps_the_stop_reporting_x_not_cleared(rig):
     motor.prepare()
     motor.write_net_io(1, confirm=True)
     drive.ram[(9, 16)] = 1
-    motor.write_net_io(0, confirm=True)  # inverted: 0 switches X0 on
+    motor.write_net_io(0, confirm=True)
     assert "09-16" in controller.run_stops([motor])[6][0]
     drive.ram[(9, 16)] = 0
 

@@ -854,12 +854,19 @@ class Motor:
             self._check_writable()
             with self._net_io_lock:
                 self._check_writable()
-                self._require_net_io(x)
+                logic = self._require_net_io(x)
                 self._claim_net_io_unless_stopped(stop)
                 self.enable_attempted = True  # X functions can start the motor; close() then sends FD
                 self._download(NET_IO_X, 0, x, f"Net IO X = {x:04X}h")
-                if not x and not (self.net_io_logic_row and self._net_io_logic()):
+                if self._net_io_stop_done(x, logic):
                     self._net_io_written = False
+
+    def _net_io_stop_done(self, x: int, logic: int | None) -> bool:
+        if x:
+            return False
+        if not self.net_io_logic_row:
+            return True
+        return not (self._net_io_logic() if logic is None else logic)
 
     def _claim_net_io_unless_stopped(self, stop) -> None:
         """Mark X as written and register its stop, then check stop(): a stop that begins after the mark
@@ -871,19 +878,18 @@ class Motor:
             self._net_io_written = written
             raise _Stopped(f"node {self.node}: stopped before Net IO X was sent; not written")
 
-    def _require_net_io(self, x: int) -> None:
-        """X can start motion (user decision 2026-10-19), so the control gate, and X != 0 only where the
-        stop's X = 0 switches every input off (net_io_stop_refusal). An unpublished file also needs access
-        level 3 on verified firmware (user 2026-11-30): its 09-xx rows label what each X bit does. X = 0
-        that switches every input off is the Net IO stop and is never refused for the level."""
+    def _require_net_io(self, x: int) -> int | None:
         self._require_control()
-        if x and (reason := self.net_io_stop_refusal()):
-            raise SafetyError(reason)
         driver = self.driver
-        if driver is None or driver.published or self.access_level >= ENGINEER_LEVEL:
-            return
-        if x == 0 and not self.net_io_stop_refusal():
-            return
+        gated = driver is not None and not driver.published and self.access_level < ENGINEER_LEVEL
+        if not (x or gated):
+            return None
+        logic = self._net_io_logic() if self.net_io_logic_row else None
+        refusal = self.net_io_stop_refusal(logic)
+        if x and refusal:
+            raise SafetyError(refusal)
+        if driver is None or not gated or not (x or refusal):
+            return logic
         raise SafetyError(
             f"node {self.node}: the DRIVERLIST file {driver.source} is not a published file; "
             f"Net IO X needs access level {ENGINEER_LEVEL}"
@@ -899,8 +905,7 @@ class Motor:
 
     def net_io_stop_refusal(self, logic: int | None = None) -> str:
         """Why X = 0 might not switch every Net IO input off; "" when it does. logic: RAM 09-16 already read,
-        else read here. DRIVERLIST NET-IO rows: bit k of 09-16 = 1 makes input 09-(k+1) ON at X bit k = 0;
-        bit 15 has no input. Any bit set refuses: inverted logic was never run on hardware."""
+        else read here."""
         if not self.net_io_logic_row:
             return (
                 f"node {self.node}: the DRIVERLIST file does not name 09-16 the Net IO ON logic; "
@@ -919,9 +924,8 @@ class Motor:
     def _net_io_off(self) -> None:
         """Stop action: X = 0 after a write_net_io() of this session. FD does not stop a run that a Net IO
         input started (bench 2026-11-16, PJI106: FWD kept turning through five FDs, X = 0 stopped it).
-        Ungated, like the CiA 402 stop words. write_net_io() sends X != 0 only where 09-16 is the NET-IO row,
-        so the row is not looked up again (a later file switch does not change the drive); under inverted logic
-        0 would switch inputs on (v8; UNKNOWN on hardware), so X is left alone there and the caller is told."""
+        Ungated, like the CiA 402 stop words. Under inverted logic 0 would switch inputs on (v8; UNKNOWN on
+        hardware), so X is left alone there and the caller is told."""
         with self._net_io_lock:
             if not self._net_io_written:
                 return

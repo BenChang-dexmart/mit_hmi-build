@@ -122,7 +122,7 @@ def test_maintenance_and_net_io_follow_the_unknown_result_block(bench, monkeypat
 
     def then_time_out():
         value = logic()
-        drive.inject = "sdo_timeout"  # the X download after the 09-16 read
+        drive.inject = "sdo_timeout"
         return value
 
     monkeypatch.setattr(motor, "_net_io_logic", then_time_out)

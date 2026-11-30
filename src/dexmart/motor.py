@@ -858,7 +858,7 @@ class Motor:
                 self._claim_net_io_unless_stopped(stop)
                 self.enable_attempted = True  # X functions can start the motor; close() then sends FD
                 self._download(NET_IO_X, 0, x, f"Net IO X = {x:04X}h")
-                if not x:
+                if not x and not (self.net_io_logic_row and self._net_io_logic()):
                     self._net_io_written = False
 
     def _claim_net_io_unless_stopped(self, stop) -> None:

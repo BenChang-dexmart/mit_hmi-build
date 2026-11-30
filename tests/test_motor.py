@@ -1404,6 +1404,16 @@ def test_net_io_x_0_where_09_16_is_another_parameter_leaves_the_stops_quiet(rig,
     assert controller.run_stops([motor]) == {}
 
 
+def test_x_0_under_inverted_09_16_keeps_the_stop_reporting_x_not_cleared(rig):
+    controller, motor, drive = rig
+    motor.prepare()
+    motor.write_net_io(1, confirm=True)
+    drive.ram[(9, 16)] = 1
+    motor.write_net_io(0, confirm=True)  # inverted: 0 switches X0 on
+    assert "09-16" in controller.run_stops([motor])[6][0]
+    drive.ram[(9, 16)] = 0
+
+
 def test_the_stop_clears_x_written_before_the_driver_file_changed(rig, monkeypatch):
     controller, motor, drive = rig
     motor.prepare()

@@ -89,6 +89,16 @@ def test_mit_mode_past_the_files_table03_rows_shows_na_or_mit_mode(key, expected
     assert _resolve(v0100, key, 6, 0, 0) == expected
 
 
+def test_mit_mode_in_a_file_with_a_mit_row_keeps_the_rule_undefined_past_its_table(oms2):
+    # OMS2MD1 V0101 has Table03[6] = Table11; a setting method past its columns has no answer
+    assert _resolve(oms2, "Diag14", 6, 9, 0) is None
+
+
+def test_a_table03_row_without_arguments_has_no_answer(oms2):
+    row = replace(next(d for d in oms2.diagnosis if d.key == "Diag10"), arguments=())
+    assert resolve_op_source(row, _raws(oms2, Diag07=6), oms2.optables) is None
+
+
 def test_oms1_cia402_modes_name_the_cia402_column(oms1):
     # Table03[4][*] = Table10 (OMS1 file): column 'Cia402' holds 'Speed, Duty, ACC, DEC, Torque' before Digit
     assert _resolve(oms1, "Diag12", 4, 0, 3) == "Cia402"

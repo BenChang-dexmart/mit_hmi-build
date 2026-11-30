@@ -1341,7 +1341,9 @@ class MonitorPage(Page):
         self.tree.insert("", "end", iid="not-provided", values=("", "", text, "", ""), tags=("section",))
 
     def show_unknown(self):
-        if self.tree.exists("no-ddi2") or self.tree.exists("not-provided"):
+        if self.tree.exists("not-provided"):
+            self.tree.delete("not-provided")
+        if self.tree.exists("no-ddi2"):
             return
         missing = [(key, i) for key, i in self.items.items() if not self.tree.exists(key)]
         for key, i in missing:
@@ -1418,6 +1420,8 @@ class MonitorPage(Page):
         if not sel or self.motor is None:
             return
         key = sel[0]
+        if key not in self.items:
+            return
         if key in self.charts:
             self.charts[key].lift()
             return

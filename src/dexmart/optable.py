@@ -161,15 +161,18 @@ def resolve_op_source(item: DiagItem, raws: Sequence[int | None], optables: OpTa
         answer = _lookup(optables, _integer(item.source[5:7]) - 1, item.arguments, 0, raws)
     except _Unresolved:
         return None
-    if answer in (_UNKNOWN, "") and _mit_mode(item, raws):
+    if answer in (_UNKNOWN, "") and _mit_mode(item, raws, optables):
         # files older than OMS2MD1 V0101 end Table03 at mode 5; ACC and DEC follow V0101's MIT row (Table11).
         # V0101 names a Digit parameter for Torque there; this file names none, so Torque stays NA.
         return _MIT_MODE if item.arguments[-1] in ("ACC", "DEC") else _NOT_AVAILABLE
     return answer if answer not in (_UNKNOWN, "") else None
 
 
-def _mit_mode(item: DiagItem, raws: Sequence[int | None]) -> bool:
-    if item.source != "Table03" or item.arguments[-1] not in KEYS:
+def _mit_mode(item: DiagItem, raws: Sequence[int | None], optables: OpTables) -> bool:
+    """Control mode 6 on a Table03 row of a file whose Table03 has no row for that mode."""
+    if item.source != "Table03" or not item.arguments or item.arguments[-1] not in KEYS:
+        return False
+    if len(optables.tables) > 2 and len(optables.tables[2].cells) > _CONTROL_MODE_MIT:
         return False
     try:
         return _number(item.arguments[0], raws) == _CONTROL_MODE_MIT

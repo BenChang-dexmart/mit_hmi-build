@@ -253,6 +253,27 @@ def test_a_monitor_section_the_firmware_lacks_over_can_shows_one_message_row(app
     _until(app, lambda: monitor.tree.exists("Data01"), 2.0)  # read now, not after the 8 s backoff tick
 
 
+def test_the_not_provided_row_gives_way_to_question_marks_on_a_link_fault(app, monkeypatch):
+    _connect(app)
+    monitor = app.pages["monitor"]
+    _until(app, lambda: not monitor._pending)
+    monitor.hold.set(True)
+    for sub in range(1, 33):
+        _drive(app).od.pop((0x3049, sub), None)
+    monitor.user_box.set("Engineer")
+    monitor._source_changed()
+    monitor.refresh()
+    _until(app, lambda: not monitor._pending and monitor.tree.exists("not-provided"))
+    monitor._open_chart(None)
+    monitor.tree.selection_set("not-provided")
+    monitor._open_chart(None)
+    assert not monitor.charts
+    _fail_reads(app, monkeypatch, "read_monitor")
+    monitor.refresh()
+    _until(app, lambda: not monitor._pending and not monitor.tree.exists("not-provided"))
+    assert set(_values(monitor, "value").values()) == {"？"}
+
+
 def test_parse_nodes():
     from dexmart_hmi.app import parse_nodes
 

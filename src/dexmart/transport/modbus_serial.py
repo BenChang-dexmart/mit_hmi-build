@@ -39,7 +39,7 @@ from ..frame import Frame
 SDO_TX, SDO_RX = 0x600, 0x580
 QUIET_S, DRAIN_MAX_S = 0.05, 0.5  # after a request with no whole answer: line silent this long, at most that
 CACHE_S = 0.2  # a block read is reused this long; ponytail: time-based, not event-based (any write clears it)
-WRITE_TIMEOUT_S = 1.0  # a write that never ends would hold the line lock: the stops and 停止 would wait on it
+WRITE_TIMEOUT_S = 1.0
 _FD = b"\xff" * 7 + b"\xfd"
 _NO_OBJECT, _WRITE_ONLY, _BAD_LENGTH = 0x06020000, 0x06010001, 0x06070010
 _ABORT_OF_EXCEPTION = {1: 0x06010000, 2: _NO_OBJECT, 3: 0x06090030, 4: 0x08000000}

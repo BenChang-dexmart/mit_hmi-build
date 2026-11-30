@@ -1515,7 +1515,7 @@ def test_a_first_net_io_x_0_without_a_reply_leaves_the_stop_clearing_x(rig, monk
 
 
 def test_a_first_net_io_x_0_the_closing_gate_refused_leaves_close_quiet(rig, monkeypatch):
-    from dexmart.errors import SessionClosedError
+    from dexmart.errors import ClosedBeforeSendError
 
     controller, motor, drive = rig
     motor.prepare()
@@ -1527,7 +1527,7 @@ def test_a_first_net_io_x_0_the_closing_gate_refused_leaves_close_quiet(rig, mon
 
     monkeypatch.setattr(motor._sdo_gated, "write_u16", gate_shut_first)
     sent = len(controller.transport.sent)
-    with pytest.raises(SessionClosedError):
+    with pytest.raises(ClosedBeforeSendError):
         motor.write_net_io(0, confirm=True)
     controller.close()
     assert _net_io_x_writes(controller, sent) == []

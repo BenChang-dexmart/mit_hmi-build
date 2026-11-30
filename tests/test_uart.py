@@ -249,7 +249,7 @@ def test_the_session_port_is_opened_with_a_write_timeout(monkeypatch):
     import sys
     from types import SimpleNamespace
 
-    from dexmart.transport.modbus_serial import ModbusSerialTransport
+    from dexmart.transport.modbus_serial import WRITE_TIMEOUT_S, ModbusSerialTransport
 
     opened = {}
 
@@ -259,7 +259,7 @@ def test_the_session_port_is_opened_with_a_write_timeout(monkeypatch):
 
     monkeypatch.setitem(sys.modules, "serial", SimpleNamespace(Serial=fake_serial))
     ModbusSerialTransport("fake-port")
-    assert opened["name"] == "fake-port" and opened["write_timeout"] == 1.0
+    assert opened["name"] == "fake-port" and opened["write_timeout"] == WRITE_TIMEOUT_S
 
 
 def line_probe(serial, baud=115200, line=(8, "N", 1)):

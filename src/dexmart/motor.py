@@ -524,7 +524,8 @@ class Motor:
             raise SafetyError(
                 f"a write to the {target} table needs expected=, the {target} value shown before the write"
             )
-        index, sub = ParamId.parse(pid).address(target)
+        param = ParamId.parse(pid)
+        index, sub = param.address(target)
         # 09-17 selects the dynamic page: never between read_dynamic()'s select and read
         page_lock = self._dynamic_lock if pid == "09-17" else contextlib.nullcontext()
         with page_lock, self._op_lock:
@@ -541,6 +542,11 @@ class Motor:
                 # and Kp pulls the shaft back to the 607Ah recorded at enable. Under _op_lock, as the check in
                 # enable_operation(): a write waiting for the lock cannot land between that check and enable.
                 raise SafetyError(f"{pid} (Basic Joint Control gain) is not written while CiA 402 is enabled")
+            if self._net_io_written and target in WRITE_TARGETS and param.group == 9 and param.item <= 16:
+                raise SafetyError(
+                    f"node {self.node}: {pid} is not written while Net IO X may be on; "
+                    "stop first (the stop sends X = 0), then write"
+                )
             return self._write_locked(
                 pid, entry, index, sub, raw, target, invalidate, stop, page_select, expected
             )

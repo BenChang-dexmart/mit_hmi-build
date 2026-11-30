@@ -1946,6 +1946,27 @@ def test_stop_net_io_clears_an_x_from_before_the_connection_under_the_write_gate
     assert drive.od[(0x3014, 0)] == 0
 
 
+def test_net_io_input_rows_are_not_written_while_x_may_be_on(rig):
+    controller, motor, drive = rig
+    motor.access_level = 3
+    motor.write_net_io(0b10, confirm=True)
+    sent = len(controller.transport.sent)
+    for write in (
+        lambda: motor.write_raw("09-16", 1, "ram"),
+        lambda: motor.write_raw("09-16", 1, "eep", confirm=True),
+        lambda: motor.write_param("09-16", 1, "ram"),
+        lambda: motor.write_raw("09-05", 1, "ram"),
+    ):
+        with pytest.raises(SafetyError, match="Net IO X"):
+            write()
+    assert _downloads(controller.transport, sent) == [] and drive.ram[(9, 16)] == 0
+    motor.clear_net_io(confirm=True)
+    with pytest.raises(SafetyError, match="Net IO X"):
+        motor.write_raw("09-16", 1, "ram")
+    assert controller.run_stops([motor]) == {} and not motor.net_io_on
+    assert motor.write_raw("09-16", 1, "ram") == 1
+
+
 def test_write_net_io_refuses_x_the_stop_could_not_clear_under_inverted_logic(rig):
     controller, motor, drive = rig
     drive.ram[(9, 16)] = 0b11

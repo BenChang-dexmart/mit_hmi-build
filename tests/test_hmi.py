@@ -18,7 +18,7 @@ from dexmart.errors import (
 )
 from dexmart.frame import Frame
 from dexmart_hmi import worker
-from dexmart_hmi.minimaster import Holder
+from dexmart_hmi.minimaster import Holder, RunKind
 
 FWD = 1
 
@@ -4807,6 +4807,70 @@ def test_cia402_window_enable_is_refused_while_a_minimaster_cia402_job_is_queued
     assert cia402.ENABLE_OPERATION not in drive.controlwords
     assert app.control_holder(m) is Holder.MINI_MASTER
     app.emergency_stop()
+
+
+def test_cia402_window_enable_is_refused_when_a_minimaster_job_is_queued_during_its_confirm(app, monkeypatch):
+    from dexmart import cia402
+
+    rec = _recorder(app, monkeypatch)
+    drive = _ready(rec)
+    app.access_level = 3
+    win, m = app.minimaster, app.motor
+    win.send_frame("606#2B40600006000000")
+    _until(app, lambda: drive.controlwords and not win.in_flight)
+    worker_busy = threading.Event()
+    app.worker.submit(lambda: worker_busy.wait(5))
+    queued = []
+
+    def confirm(title, text, motor=None, **k):
+        rec.asked.append(text)
+        if not queued:  # a .CL DELAY ends while the Enable box is open
+            queued.append(True)
+            win.send_frame("606#2B40600007000000")
+        return True
+
+    monkeypatch.setattr(app, "confirm", confirm)
+    _page(app).do_enable()
+    assert "Mini-Master" in rec.warnings.pop() and not _page(app)._busy
+    assert (m.node, RunKind.CIA402) in win.pending
+    worker_busy.set()
+    _until(app, lambda: m.cia402().enabled and not win.in_flight)
+    _pump(app, 0.2)
+    assert cia402.ENABLE_OPERATION not in drive.controlwords
+    assert app.control_holder(m) is Holder.MINI_MASTER
+    app.emergency_stop()
+
+
+def test_cia402_window_enable_sends_nothing_after_a_stop_during_its_confirm(app, monkeypatch):
+    rec = _recorder(app, monkeypatch)
+    drive = _ready(rec)
+
+    def confirm(title, text, motor=None, **k):
+        rec.asked.append(text)
+        app.emergency_stop()
+        return True
+
+    monkeypatch.setattr(app, "confirm", confirm)
+    words = len(drive.controlwords)
+    _page(app).do_enable()
+    _pump(app, 0.2)
+    assert rec.asked and not _page(app)._busy and len(drive.controlwords) == words
+    assert not app.motor.cia402().enabled
+
+
+def test_minimaster_ram_09_16_after_its_net_io_x_is_refused_and_esc_clears_x(app, monkeypatch):
+    rec = _recorder(app, monkeypatch)
+    _connect(app)
+    app.access_level = 3
+    win, m, drive = app.minimaster, app.motor, _drive(app)
+    win.send_frame("606#2B14300002000000")  # Net IO X = 0002h
+    _until(app, lambda: drive.od.get((0x3014, 0)) == 2 and not win.in_flight)
+    win.send_frame("606#2B45301001000000")  # RAM 09-16 = 1
+    _until(app, lambda: rec.errors or "09-16" in win.status.cget("text"))
+    assert drive.ram[(9, 16)] == 0 and m.net_io_on
+    app.emergency_stop()
+    _until(app, lambda: drive.od[(0x3014, 0)] == 0)
+    assert not m.net_io_on
 
 
 def test_minimaster_mit_frame_that_reencodes_differently_is_refused(app, monkeypatch):

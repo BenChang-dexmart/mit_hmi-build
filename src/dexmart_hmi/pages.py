@@ -2508,6 +2508,7 @@ class Cia402Page(ToolPage):
             torque = _int_in(self.torque_pm.get(), 1, TORQUE_MAX, T("力矩上限 (‰)")) if key == "pt" else None
         except ValueError as exc:
             return self._warn(str(exc))
+        gen = self.app.stop_gen
         if not self.app.confirm(
             T("CiA 402 Enable"),
             T(
@@ -2517,9 +2518,8 @@ class Cia402Page(ToolPage):
                 limits=self._limits_text(key, vmax, acc, torque),
             ),
             m,
-        ):
+        ) or not self.app.still_free_after_confirm(T("CiA 402 Enable"), m, gen):
             return
-        gen = self.app.stop_gen
         self._busy = True
         self.app.minimaster.hand_back_cia402(m.node)
 

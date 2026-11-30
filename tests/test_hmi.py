@@ -5955,6 +5955,34 @@ def test_the_deep_search_runs_only_on_the_channels_that_opened(app, mock_search,
     dialog.destroy()
 
 
+def test_the_deep_search_keeps_to_the_first_search_after_the_interface_changes(app, mock_search, monkeypatch):
+    """The 介面 box stays live during a search: switching it to CAN before agreeing to slave ids 33-254 still
+    searches those ids on the serial ports the first search opened."""
+    import dexmart_hmi.app as hmi_app
+    from dexmart_hmi import search
+
+    deep, shown = [], []
+
+    def probe(a, base):
+        if a.stage == search.DEEP_STAGE:
+            deep.append((a.backend, a.channel))
+        return []
+
+    def agree(title, text, **k):
+        dialog.vars["backend"].set("mock")
+        return True
+
+    monkeypatch.setattr(hmi_app, "probe_attempt", probe)
+    monkeypatch.setattr("tkinter.messagebox.askyesno", agree)
+    monkeypatch.setattr("tkinter.messagebox.showinfo", lambda title, text, **k: shown.append(text))
+    dialog = _search_dialog(app, "mock-uart")
+    dialog._search_clicked()
+    _until(app, lambda: shown, 60)
+    assert set(deep) == {("mock-uart", "mock")}
+    assert "找不到可搜尋的通道" not in shown[-1]
+    dialog.destroy()
+
+
 def _candidate_probe(monkeypatch, hmi_app):
     from dexmart_hmi import search
 

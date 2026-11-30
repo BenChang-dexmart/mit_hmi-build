@@ -554,12 +554,13 @@ class ConnectDialog(tk.Toplevel):
                 pass
         return saved
 
-    def _search_clicked(self, deep: bool = False, only: frozenset | None = None):
+    def _search_clicked(self, first: tuple | None = None, only: frozenset | None = None):
         """自動搜尋: every channel of the selected interface family (CAN or UART) at every setting (reads only).
         It runs on its own thread so the dialog keeps painting; the button becomes 停止, which ends the search
         between two attempts. The dialog cannot close meanwhile, because the search holds an adapter (gs_usb
-        opens once). deep: the slave ids the first search left out (_search_done asks first), only on the
-        (backend, channel) pairs in `only` (the ones that opened)."""
+        opens once). first: the (backends, saved) of a first search that found nothing; this one then searches
+        the slave ids it left out (_search_done asks first), only on the (backend, channel) pairs in `only`
+        (the ones that opened), whatever the form shows now."""
         if self._searching:
             self._stop.set()
             self.search_button.state(["disabled"])
@@ -570,8 +571,12 @@ class ConnectDialog(tk.Toplevel):
             return
         s = {k: v.get() for k, v in self.vars.items()}
         failed, self.failed = self.failed, None
-        backends = ["gs_usb"] if failed else search_backends(s["backend"])
-        saved = self._saved_link(s)
+        deep = first is not None
+        if first is not None:
+            backends, saved = first
+        else:
+            backends = ["gs_usb"] if failed else search_backends(s["backend"])
+            saved = self._saved_link(s)
         out, planned = [], []
         self._stop.clear()
 
@@ -673,7 +678,7 @@ class ConnectDialog(tk.Toplevel):
         minutes = max(1, round(search.seconds(rest) / 60))
         ask = T("站號 33～254 還沒有搜尋，約需 {n} 分鐘，可隨時按「停止」。要繼續嗎？", n=minutes)
         if messagebox.askyesno(title, text + "\n\n" + ask, parent=self):
-            self._search_clicked(deep=True, only=opened)
+            self._search_clicked(first=more, only=opened)
 
     def _failed_error(self, failed: BaseException, *, channels_searched: int = 0):
         several = channels_searched > 1 and not self._stop.is_set()

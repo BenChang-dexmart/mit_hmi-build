@@ -11,7 +11,7 @@ import tkinter as tk
 from dataclasses import asdict
 from datetime import datetime
 from tkinter import font as tkfont
-from tkinter import messagebox, ttk
+from tkinter import ttk
 
 from . import copy_plan, theme
 from . import log as hlog
@@ -851,7 +851,7 @@ class CopyDialog(tk.Toplevel):
         if odd:
             text += "\n\n" + T("注意，下列目標與來源不同：") + "\n" + "\n".join(odd)
         gen = app.stop_gen
-        if not messagebox.askyesno(title, text, icon="warning", parent=self):
+        if not app.ask(title, text, parent=self, icon="warning"):
             return
         # the box ran the event loop: a stop, an Enable, a reconnect or a new comparison may have come in
         if not self.winfo_exists() or self.comparison is not c or not self._bound():

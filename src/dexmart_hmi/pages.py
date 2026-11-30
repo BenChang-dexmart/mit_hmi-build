@@ -1673,7 +1673,8 @@ class DiagnosisPage(Page):
 
     def _show_placeholders(self, items):
         for d in items:
-            self._put(d.key, d.group, (d.name, d.source, _UNKNOWN, d.description))
+            if d.data_type != "Hide":
+                self._put(d.key, d.group, (d.name, d.source, _UNKNOWN, d.description))
         _stripe(self.tree)
 
     def _put(self, key, group, row) -> bool:
@@ -1712,7 +1713,7 @@ class DiagnosisPage(Page):
                 self.show_unknown()
                 return
             new = False
-            for r in rows:
+            for r in (r for r in rows if not r.hidden):
                 value = "NA" if r.value is None else self._value_text(r)
                 new |= self._put(r.key, r.group, (r.name, r.shown_source, value, r.description))
                 self.rows[r.key] = r
@@ -1758,11 +1759,14 @@ class DiagnosisPage(Page):
 
     @staticmethod
     def _value_text(r):
-        for part in (r.description or "").replace(";", ",").split(","):
+        """An IOFunction row: ON/OFF and its function code named from the row's list (A_HMI FormManage.cpp)."""
+        text = str(r.value)
+        for part in (r.functions or r.description or "").replace(";", ",").split(","):
             k, _, v = part.strip().partition("=")
             if k.strip().lstrip("-").isdigit() and int(k) == r.value and v:
-                return f"{r.value}: {v.strip()}"
-        return str(r.value)
+                text = f"{r.value}: {v.strip()}"
+                break
+        return text if r.state is None else f"{'ON' if r.state else 'OFF'}  {text}"
 
     def _show_desc(self, _event=None):
         sel = self.tree.selection()

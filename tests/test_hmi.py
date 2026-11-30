@@ -2503,6 +2503,23 @@ def _diag_refresh(app, until):
     return diag
 
 
+def test_diagnosis_hides_status_rows_and_shows_io_state_with_the_function(app):
+    """A_HMI: Hide rows are not listed; an IOFunction row shows ON/OFF and its function code and name."""
+    _connect(app)
+    drive = _drive(app)
+    drive.od[(0x3046, 6)] = 0b10  # 4605h, X status: bit 1 (STO2) on
+    drive.ram[(6, 1)], drive.ram[(6, 2)] = 23, 24  # 4200h / 4201h: the STO1 / STO2 function codes
+    diag = _diag_refresh(app, lambda rows: "Diag17" in rows and rows["Diag17"].state)
+    assert not diag.tree.exists("Diag15") and not diag.tree.exists("Diag18")
+    assert "Diag15" not in diag.rows and "Diag18" not in diag.rows
+    assert diag.tree.set("Diag16", "value") == "OFF  23: STO1"
+    assert diag.tree.set("Diag17", "value") == "ON  24: STO2"
+    assert diag.tree.set("Diag23", "value").startswith("OFF  ")
+    diag.tree.delete(*diag.tree.get_children())
+    diag.show_unknown()  # the placeholder rows, as before the first read
+    assert diag.tree.exists("Diag16") and not diag.tree.exists("Diag15")
+
+
 def test_diagnosis_rows_without_a_parameter_explain_why_instead_of_opening_the_keypad(app, monkeypatch):
     from dexmart_hmi import pages
     from dexmart_hmi.pages import CalcDialog
@@ -2811,7 +2828,7 @@ def test_first_read_failing_after_connect_shows_the_rows_with_question_marks(app
     _connect(app)
     monitor, diag = app.pages["monitor"], app.pages["diag"]
     items = list(monitor.items)
-    keys = [d.key for d in app.motor.driver.diagnosis]
+    keys = _listed(app.motor.driver.diagnosis)
     assert items and keys
     _until(app, lambda: list(_values(monitor, "value")) == items)
     assert set(_values(monitor, "value").values()) == {"？"}
@@ -2855,7 +2872,7 @@ def test_diagnosis_disconnect_before_the_first_read_shows_the_rows_with_question
         _connect(app)
         diag = app.pages["diag"]
         _until(app, lambda: diag._pending)
-        keys = [d.key for d in app.motor.driver.diagnosis]
+        keys = _listed(app.motor.driver.diagnosis)
         assert keys and not diag.tree.get_children()
         app.disconnect()
         _pump(app, 0.2)
@@ -2872,13 +2889,18 @@ def test_diagnosis_marked_offline_before_the_first_read_shows_question_marks(mul
     try:
         multi.select_axis(7)
         _until(multi, lambda: diag._pending)
-        keys = [d.key for d in multi.motor.driver.diagnosis]
+        keys = _listed(multi.motor.driver.diagnosis)
         assert keys and not diag.tree.get_children()
         multi.mark_offline(7)
         assert list(_values(diag, "value")) == keys
         assert set(_values(diag, "value").values()) == {"？"}
     finally:
         gate.set()
+
+
+def _listed(diagnosis):
+    """The diagnosis rows the page lists: A_HMI does not list the Hide (status) rows."""
+    return [d.key for d in diagnosis if d.data_type != "Hide"]
 
 
 def _pick_offline_file(app, prefix):
@@ -2896,13 +2918,13 @@ def test_before_the_first_connect_monitor_and_diagnosis_list_the_offline_files_r
 
     params, monitor, diag = app.pages["params"], app.pages["monitor"], app.pages["diag"]
     shown = _load(params._offline_files[params.offline_box.get()])
-    assert list(_values(diag, "value")) == [d.key for d in shown.diagnosis]
+    assert list(_values(diag, "value")) == _listed(shown.diagnosis)
     driver = _pick_offline_file(app, "OMS2MD1 V0101")
     items = driver.monitor["User"]
     assert list(_values(monitor, "value")) == [i.key for i in items]
     assert set(_values(monitor, "value").values()) == {"？"}
     assert monitor.tree.set(items[0].key, "name") == items[0].name
-    assert list(_values(diag, "value")) == [d.key for d in driver.diagnosis]
+    assert list(_values(diag, "value")) == _listed(driver.diagnosis)
     assert set(_values(diag, "value").values()) == {"？"}
     assert app.controller is None
 
@@ -2952,7 +2974,7 @@ def test_changing_the_offline_file_changes_the_monitor_and_diagnosis_lists(app):
     driver = _pick_offline_file(app, "I04VDU1 V0503")
     assert monitor.user_box.cget("values") == ("Motor1", "Motor2")
     assert list(_values(monitor, "value")) == [i.key for i in driver.monitor["Motor1"]]
-    assert list(_values(diag, "value")) == [d.key for d in driver.diagnosis]
+    assert list(_values(diag, "value")) == _listed(driver.diagnosis)
     assert set(_values(monitor, "value").values()) == set(_values(diag, "value").values()) == {"？"}
 
 
@@ -2975,7 +2997,7 @@ def test_connecting_after_the_offline_rows_shows_only_the_drives_rows_with_real_
     _until(app, lambda: not monitor._pending and monitor.tree.exists("Data01"))
     _until(app, lambda: not monitor._pending and "？" not in _values(monitor, "value").values())
     assert list(_values(monitor, "value")) == list(monitor.readings)
-    keys = [d.key for d in app.motor.driver.diagnosis]
+    keys = _listed(app.motor.driver.diagnosis)
     diag = _diag_refresh(app, lambda rows: len(rows) == len(keys))
     assert list(_values(diag, "value")) == keys and "？" not in _values(diag, "value").values()
 

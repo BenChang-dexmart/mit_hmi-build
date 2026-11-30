@@ -3899,7 +3899,7 @@ class NetIoPage(ToolPage):
         if m is None:
             return
         x = sum(1 << b for b in self.visible_bits if self.x_vars[b].get())  # unassigned inputs go out as 0
-        self._send(m, x)  # no confirm box (user 2026-11-30): the SDK call still takes confirm=True
+        self._send(m, x)
 
     def all_off(self):
         m = self._writable()

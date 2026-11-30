@@ -812,8 +812,6 @@ def test_net_io_names_each_x_function_and_marks_motion(multi):
 
 
 def test_net_io_send_goes_out_without_a_confirm_box(multi, monkeypatch):
-    """Chaim 2026-11-30, user decision 直接送出: 送出訊號 writes X at once; the SDK still gets confirm=True."""
-
     def no_box(*a, **k):
         raise AssertionError("送出訊號 opened a confirm box")
 
@@ -826,7 +824,6 @@ def test_net_io_send_goes_out_without_a_confirm_box(multi, monkeypatch):
 
 
 def test_net_io_refusal_goes_to_the_status_bar_while_mit_streams(multi, monkeypatch):
-    """No box hides the MIT stop button: the window's refusals go through App.warn."""
     boxes = []
     monkeypatch.setattr("tkinter.messagebox.showwarning", lambda *a, **k: boxes.append(a))
     page, drive = _net_io(multi, {(9, 1): 1, (9, 16): 1})  # inverted 09-16: refused

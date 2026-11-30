@@ -236,6 +236,8 @@ class MultiDrive:
         self._send("JG", 0, rpm, stops=self._stops, echo=echo)
 
     def net_io(self, bits: int, *, confirm: bool = False, echo: bool = True, stop=None) -> None:
+        """NET_IO: set the Net IO X word. stop: as Motor.write_net_io, checked under the Net IO lock; it must
+        only read state, never block, send, or run the stops (Controller.run_stops)."""
         self._need(confirm, "NET-IO")
         if isinstance(bits, bool) or not isinstance(bits, int) or not 0 <= bits <= 0xFFFF:
             raise ConfigError(f"net io bits {bits!r} do not fit 16 bits")

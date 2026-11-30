@@ -238,6 +238,7 @@ class Motor:
         # One X download at a time, write or stop: a stop's X = 0 always follows an X write that passed its
         # stop check. Taken after _op_lock, before the node's SDO lock; _net_io_off never takes _op_lock.
         self._net_io_lock = threading.Lock()
+        self._net_io_owner: int | None = None
         self._multidrive = None
         self._cia402 = None
         self._multidrive_lite = None
@@ -853,7 +854,10 @@ class Motor:
     def write_net_io(self, x: int, *, confirm: bool = False, stop=None) -> None:
         """Set the Net IO X word. X functions can start motion (09-01..15: FWD, REV, SERVO-ON).
         stop: optional callable checked right before the download, under the lock the Net IO stop takes;
-        True refuses the write. Turn it True before the stops run, and their X = 0 never precedes this X."""
+        True refuses the write. Turn it True before the stops run, and their X = 0 never precedes this X.
+        stop must only read state: it must not block, send, or run the stops (Controller.run_stops), which
+        take the same lock; a stop that runs them gets a SafetyError from the Net IO stop.
+        An X = 0 whose result is unknown (no reply, transport error) leaves the stops sending X = 0."""
         if not confirm:
             raise SafetyError("write_net_io needs confirm=True: X inputs can start the motor")
         if isinstance(x, bool) or not isinstance(x, int) or not 0 <= x <= 0xFFFF:
@@ -861,28 +865,39 @@ class Motor:
         with self._op_lock:
             self._check_writable()
             with self._net_io_x(x, stop) as logic:
-                self._download(NET_IO_X, 0, x, f"Net IO X = {x:04X}h")
+                try:
+                    self._download(NET_IO_X, 0, x, f"Net IO X = {x:04X}h")
+                except _NOT_SENT:
+                    raise
+                except BaseException:
+                    self._net_io_written = True
+                    self._register_stop(self._net_io_off)
+                    raise
                 if self._net_io_stop_done(x, logic):
                     self._net_io_written = False
 
     @contextlib.contextmanager
     def _net_io_x(self, x: int, stop=None):
         with self._net_io_lock:
-            self._check_writable()
-            logic = self._require_net_io(x)
-            written = self._net_io_written
-            if x:
-                self._net_io_written = True
-                self._register_stop(self._net_io_off)
-            if stop is not None and stop():
-                self._net_io_written = written
-                raise _Stopped(f"node {self.node}: stopped before Net IO X was sent; not written")
-            self.enable_attempted = True
+            self._net_io_owner = threading.get_ident()
             try:
-                yield logic
-            except _NOT_SENT:
-                self._net_io_written = written
-                raise
+                self._check_writable()
+                logic = self._require_net_io(x)
+                written = self._net_io_written
+                if x:
+                    self._net_io_written = True
+                    self._register_stop(self._net_io_off)
+                if stop is not None and stop():
+                    self._net_io_written = written
+                    raise _Stopped(f"node {self.node}: stopped before Net IO X was sent; not written")
+                self.enable_attempted = True
+                try:
+                    yield logic
+                except _NOT_SENT:
+                    self._net_io_written = written
+                    raise
+            finally:
+                self._net_io_owner = None
 
     def _net_io_stop_done(self, x: int, logic: int | None) -> bool:
         if x:
@@ -939,6 +954,10 @@ class Motor:
         input started (bench 2026-11-16, PJI106: FWD kept turning through five FDs, X = 0 stopped it).
         Ungated, like the CiA 402 stop words. Under inverted logic 0 would switch inputs on (v8; UNKNOWN on
         hardware), so X is left alone there and the caller is told."""
+        if self._net_io_owner == threading.get_ident():
+            raise SafetyError(
+                f"node {self.node}: a Net IO stop= check ran the stops; it must only read state, X not cleared"
+            )
         with self._net_io_lock:
             if not self._net_io_written:
                 return

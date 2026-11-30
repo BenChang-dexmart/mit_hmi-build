@@ -1495,6 +1495,43 @@ def test_a_net_io_stop_whose_x_0_got_no_reply_blocks_writes_and_the_next_stop_re
     assert controller.run_stops([motor]) == {} and drive.od[(0x3014, 0)] == 0
 
 
+def test_a_first_net_io_x_0_without_a_reply_leaves_the_stop_clearing_x(rig, monkeypatch):
+    controller, motor, drive = rig
+    motor.prepare()
+    drive.od[(0x3014, 0)] = 1
+
+    def lost(index, sub, value):
+        raise SdoTimeoutError("no reply")
+
+    monkeypatch.setattr(motor._sdo_gated, "write_u16", lost)
+    with pytest.raises(SdoTimeoutError):
+        motor.write_net_io(0, confirm=True)
+    monkeypatch.undo()
+    with pytest.raises(SafetyError, match="result unknown"):
+        motor.write_net_io(0, confirm=True)
+    sent = len(controller.transport.sent)
+    assert controller.run_stops([motor]) == {} and _net_io_x_writes(controller, sent) == [0]
+    assert drive.od[(0x3014, 0)] == 0
+
+
+def test_a_net_io_stop_predicate_that_runs_the_stops_fails_instead_of_hanging(rig):
+    controller, motor, drive = rig
+    motor.prepare()
+    motor.write_net_io(1, confirm=True)
+    errors: list = []
+
+    def writer():
+        try:
+            motor.write_net_io(2, confirm=True, stop=lambda: bool(controller.run_stops([motor])))
+        except SafetyError as exc:
+            errors.append(exc)
+
+    thread = threading.Thread(target=writer, daemon=True)
+    thread.start()
+    thread.join(5)
+    assert not thread.is_alive() and errors and drive.od[(0x3014, 0)] == 1
+
+
 def test_a_net_io_write_waiting_for_a_stop_whose_x_0_got_no_reply_is_refused(rig, monkeypatch):
     controller, motor, drive = rig
     motor.prepare()

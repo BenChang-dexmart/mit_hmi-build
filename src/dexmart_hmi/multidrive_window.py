@@ -156,7 +156,8 @@ def send_row(obj, row: Row, stop=None) -> None:
     elif row.name == "JG":
         obj.jog(row.data2, confirm=True, **echo)
     elif row.name == "NET_IO":
-        obj.net_io(row.data2 & 0xFFFF, confirm=True, stop=stop, **echo)
+        bits = row.data2 & 0xFFFF
+        obj.net_io(bits, confirm=True, stop=stop if bits else None, **echo)
     else:
         getattr(obj, POSITION[row.name])(position_value(row), confirm=True, **echo)
 

@@ -208,6 +208,23 @@ def test_the_stops_clear_x_a_multidrive_net_io_switched_on(md_rig, lite):
     assert controller.run_stops([motor]) == {} and _sdo_x_writes(controller, sent) == [0]
 
 
+def test_a_refused_multidrive_net_io_x_0_where_09_16_is_another_parameter_leaves_the_stops_quiet(
+    md_rig, monkeypatch
+):
+    from dataclasses import replace
+
+    controller, motor, drive = md_rig
+    m = motor.multidrive()
+    m.prepare()
+    row = motor.driver.params["09-16"]
+    monkeypatch.setitem(motor.driver.params, "09-16", replace(row, category="Common"))
+    drive.ram[(9, 16)] = 5
+    m.prepared = False
+    with pytest.raises(SafetyError, match="prepare"):
+        m.net_io(0, confirm=True)
+    assert controller.run_stops([motor]) == {}
+
+
 def test_a_multidrive_net_io_after_its_stop_began_is_not_sent(md_rig):
     controller, motor, drive = md_rig
     m = motor.multidrive()

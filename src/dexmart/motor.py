@@ -857,10 +857,10 @@ class Motor:
 
     @contextlib.contextmanager
     def _net_io_x(self, x: int, stop=None):
-        """Every X write, SDO or RPDO, runs inside: under _net_io_lock, gated again there (a stop's X = 0
-        with an unknown result blocks it), X marked as written and its stop registered, then stop() checked:
-        a stop that begins after the mark finds this write and clears X. A stop already begun, or an abort
-        (nothing written), rolls the mark back."""
+        """Every X write, SDO, RPDO or Multi-Drive NET_IO, runs inside: under _net_io_lock, gated again there
+        (a stop's X = 0 with an unknown result blocks it), X marked as written and its stop registered, then
+        stop() checked: a stop that begins after the mark finds this write and clears X. A stop already begun,
+        an abort or a refusal (nothing written) rolls the mark back."""
         with self._net_io_lock:
             self._check_writable()
             logic = self._require_net_io(x)
@@ -873,7 +873,7 @@ class Motor:
             self.enable_attempted = True  # X functions can start the motor; close() then sends FD
             try:
                 yield
-            except SdoAbortError:
+            except (SdoAbortError, SafetyError):
                 self._net_io_written = written
                 raise
             if self._net_io_stop_done(x, logic):

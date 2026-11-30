@@ -139,6 +139,7 @@ class CalcDialog(tk.Toplevel):
         left.grid(row=0, column=0, sticky="ns", padx=(0, 12))
         tables = app.access_level >= ENGINEER_LEVEL
         self.target_buttons: dict[str, ttk.Radiobutton] = {}
+        self.value_labels: dict[str, ttk.Label] = {}
         for r, (key, label, writable) in enumerate(
             (
                 ("eep", T("數值"), True),
@@ -158,9 +159,12 @@ class CalcDialog(tk.Toplevel):
             )
             button.grid(row=r, column=0, sticky="w", pady=5)
             self.target_buttons[key] = button
-            ttk.Label(left, text=str(values.get(key, "—")), width=8, anchor="e").grid(
-                row=r, column=1, sticky="e"
-            )
+            number = ttk.Label(left, text=str(values.get(key, "—")), width=8, anchor="e")
+            number.grid(row=r, column=1, sticky="e")
+            if values.get(key) is not None:  # A_HMI: a click copies the number into the display
+                number.configure(cursor="hand2")
+                number.bind("<Button-1>", lambda _e, v=values[key]: self._take(v))
+            self.value_labels[key] = number
         right = ttk.Frame(outer)
         right.grid(row=0, column=1)
         self.values = values
@@ -274,7 +278,10 @@ class CalcDialog(tk.Toplevel):
     def _target_picked(self):
         """The number starts at the chosen target's current value (blank when it was not read)."""
         current = self.values.get(self.target.get())
-        self.display.set("" if current is None else str(current))
+        self._take("" if current is None else current)
+
+    def _take(self, value):
+        self.display.set(str(value))
         self._fresh = True  # the first digit replaces the shown value, as on a calculator
         self.disp.select_range(0, "end")
 

@@ -2237,6 +2237,31 @@ def test_keypad_limit_tables_are_writable_at_level_3_only(app):
         d.destroy()
 
 
+def test_keypad_click_on_a_value_puts_it_in_the_display(app):
+    """A_HMI Pa_Modifier LB_Pa_*_Click: the number goes into the display; the target stays, OK still writes."""
+    from dexmart_hmi.pages import CalcDialog
+
+    _connect(app)
+    d = CalcDialog(app, "03-05", {"eep": 100, "ram": 100, "default": 50, "max": 1000, "min": 0})
+    try:
+        d.update()
+        d.value_labels["max"].event_generate("<Button-1>")
+        assert d.display.get() == "1000" and d.target.get() == "eep"
+        d.value_labels["default"].event_generate("<Button-1>")
+        assert d.display.get() == "50"
+        d._key("7")
+        assert d.display.get() == "7"  # the next digit replaces the clicked number, as after a target pick
+    finally:
+        d.destroy()
+    d = CalcDialog(app, "03-05", {"eep": 100, "ram": 100})
+    try:
+        d.update()
+        d.value_labels["max"].event_generate("<Button-1>")  # not read: shows "—", nothing to take
+        assert d.display.get() == "100"
+    finally:
+        d.destroy()
+
+
 def test_limit_table_write_asks_first_and_reads_back(app, monkeypatch):
     from dexmart_hmi.pages import CalcDialog
 

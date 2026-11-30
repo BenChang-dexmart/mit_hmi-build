@@ -85,7 +85,6 @@ def test_oms2_table03_rows_resolve_as_a_hmi_does(oms2, key, mode, method, number
     ],
 )
 def test_mit_mode_past_the_files_table03_rows_shows_na_or_mit_mode(key, expected):
-    # OMS2MD1 V0100: Table03 has rows for modes 0..5 only; A_HMI shows '?' and the raw 'Table03' was shown
     v0100 = load_driver_file("OMS2", "MD1", 100)
     assert _resolve(v0100, key, 6, 0, 0) == expected
 

@@ -168,8 +168,7 @@ def resolve_op_source(item: DiagItem, raws: Sequence[int | None], optables: OpTa
 
 
 def _mit_mode(item: DiagItem, raws: Sequence[int | None]) -> bool:
-    """A Table03 row (OMS files: Table03[control mode][method]) for one of the five keys, at control mode 6."""
-    if item.source != "Table03" or item.arguments[-1] not in ("Speed", "Duty", "ACC", "DEC", "Torque"):
+    if item.source != "Table03" or item.arguments[-1] not in KEYS:
         return False
     try:
         return _number(item.arguments[0], raws) == _CONTROL_MODE_MIT

@@ -246,7 +246,7 @@ def test_a_monitor_section_the_firmware_lacks_over_can_shows_one_message_row(app
     _until(app, lambda: not monitor._pending and monitor.tree.exists("not-provided"))
     assert monitor.tree.get_children() == ("not-provided",)
     assert "UART" in monitor.tree.set("not-provided", "name")
-    assert monitor._backoff == 0  # not a link fault: no slower retries
+    assert monitor._backoff == 0
 
 
 def test_parse_nodes():
@@ -2552,7 +2552,6 @@ def test_first_read_failing_after_connect_shows_the_rows_with_question_marks(app
 
 
 def test_the_history_list_offers_alarm_and_com_error_only(app):
-    # Warning history had no names or descriptions in any .ddi2 (user 2026-11-30: not a feature yet)
     assert tuple(app.pages["monitor"].hist_box.cget("values")) == ("Alarm", "COM_Error")
 
 

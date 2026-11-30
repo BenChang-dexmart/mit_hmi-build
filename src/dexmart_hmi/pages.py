@@ -377,7 +377,7 @@ def pick_model(motor, ident) -> str:
 
 
 _UNKNOWN = "？"
-_OBJECT_MISSING = 0x06020000  # SDO abort: OMS2 V0100 has no 3049h (Engineer) over CAN, bench 2026-10-05
+_OBJECT_MISSING = 0x06020000
 
 
 def _shown_driver(page):
@@ -1313,7 +1313,7 @@ class MonitorPage(Page):
                 return
             if isinstance(result, SdoAbortError) and result.code == _OBJECT_MISSING:
                 self._backoff = 0
-                self._show_not_provided()  # the drive answered: this firmware has no such object
+                self._show_not_provided()
                 return
             if isinstance(result, BaseException):
                 self._backoff = min(self._backoff + 1, 5)  # keep trying, slower, until the link answers
@@ -1367,7 +1367,7 @@ class MonitorPage(Page):
         if self._log_file is not None:  # A_HMI §4.6: sample time, then Data01..DataN, tab-separated text
             now = datetime.now()
             row = [f"{now:%Y/%m/%d}", f"{now:%H:%M:%S}.{now.microsecond // 1000:03d}"]
-            row += [str(r if isinstance(r, int) else r.value) for r in readings.values()]
+            row += [str(r.value) for r in readings.values()]
             self._log_file.write("\t".join(row) + "\n")
             self._log_rows += 1
             self.log_info.configure(text=T("已紀錄 {n} 筆", n=self._log_rows))

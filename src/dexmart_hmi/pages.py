@@ -39,6 +39,7 @@ from dexmart.snapshot import Snapshot, load_pelb, save_pelb
 
 from . import log, theme
 from .i18n import T
+from .minimaster import RunKind
 from .param_search import param_matches
 from .worker import JobCancelled, MitStreamer, brief, describe
 
@@ -374,6 +375,8 @@ class CalcDialog(tk.Toplevel):
                 text += "\n\n" + T("這是控制模式：重新上電後驅動器以新的模式啟動。")
             if not app.ask(self.title(), text, parent=self, icon="warning"):
                 return
+        if not app.still_free_after_confirm(self.title(), m, gen, mit_only=mit_only):
+            return
         self.destroy()
 
         def write():
@@ -991,14 +994,15 @@ class FileWindow(tk.Toplevel):
         if self.app.locked((m.catalog or {}).get(pid)):  # the same rule as the parameter page
             self.app.require_level(T("寫入 {pid}", pid=pid))
             return
-        if self.app.refuse_while_controlled(T("寫入 {pid}", pid=pid), m, mit_only=pid != "01-11"):
+        title, mit_only = T("寫入 {pid}", pid=pid), pid != "01-11"
+        if self.app.refuse_while_controlled(title, m, mit_only=mit_only):
             return
         gen = self.app.stop_gen
         if not self.app.ask(
             T("寫入 {pid}: 數值", pid=pid), T("Node {n}：確定要寫入 {v} ?", n=m.node, v=raw), parent=self
         ):
             return
-        if self.app.stop_gen != gen:  # an emergency stop while the box was open calls the write off
+        if not self.app.still_free_after_confirm(title, m, gen, mit_only=mit_only):
             return
         self.app.run(
             lambda: m.write_raw(
@@ -2515,6 +2519,7 @@ class Cia402Page(ToolPage):
             return
         gen = self.app.stop_gen
         self._busy = True
+        self.app.minimaster.held.discard((m.node, RunKind.CIA402))
 
         self._hm_run = None  # a homing watch never outlives its Enable
 

@@ -4673,6 +4673,34 @@ def test_minimaster_stop_landing_while_switch_on_goes_out_ends_with_disable_volt
     assert drive.controlwords[-1] == 0x00 and not rec.errors
 
 
+@pytest.mark.parametrize("frame", ["006#FFFFFFFFFFFFFFFC", "606#2B40600007000000", "606#2B4060000F000000"])
+def test_minimaster_stop_during_prepare_sends_no_enable(app, monkeypatch, frame):
+    from dexmart import cia402, mit
+
+    rec = _recorder(app, monkeypatch)
+    _connect(app)
+    app.access_level = 3
+    win, drive, m = app.minimaster, _drive(app), app.motor
+    mit_frame = frame.startswith("006")
+    drive.ram[(1, 11)] = 6 if mit_frame else 5
+    obj = m if mit_frame else m.cia402()
+    real = obj.prepare
+
+    def prepare():
+        result = real()
+        app.stop_gen += 1
+        return result
+
+    monkeypatch.setattr(obj, "prepare", prepare)
+    words = list(drive.controlwords)
+    win.send_frame(frame)
+    _until(app, lambda: rec.errors and not win.in_flight)
+    assert "已按停止" in rec.errors.pop()
+    assert mit.ENTER_MOTOR_MODE not in drive.mit_frames and not m.mit_on
+    assert drive.controlwords == words and not m.cia402().enabled and not win.held
+    assert cia402.SWITCH_ON not in drive.controlwords
+
+
 def test_minimaster_level3_multidrive_frame_uses_the_sdk_limit_and_free_on_esc(app, monkeypatch):
     rec = _recorder(app, monkeypatch)
     _connect(app)
@@ -4724,6 +4752,39 @@ def test_minimaster_motion_is_refused_while_the_cia402_window_holds_the_node(app
     asked = len(rec.asked)
     win.send_frame("606#23FF600064000000")  # 60FFh = 100
     assert "CiA 402" in rec.errors.pop() and len(rec.asked) == asked
+
+
+def test_minimaster_keeps_its_own_cia402_run_with_the_cia402_window_open(app, monkeypatch):
+    from dexmart import cia402
+
+    rec = _recorder(app, monkeypatch)
+    drive = _ready(rec)
+    app.access_level = 3
+    win, m = app.minimaster, app.motor
+    assert app.cia402.state() != "withdrawn"
+    win.send_frame("606#2B40600006000000")
+    _until(app, lambda: drive.controlwords and not win.in_flight)
+    win.send_frame("606#2B40600007000000")
+    _until(
+        app, lambda: m.cia402().enabled and drive.controlwords[-1] == cia402.SWITCH_ON and not win.in_flight
+    )
+    assert app.control_holder(m) is Holder.MINI_MASTER
+    win.send_frame("606#2B40600000000000")
+    _until(app, lambda: not m.cia402().enabled and not win.in_flight)
+    assert drive.controlwords[-1] == cia402.DISABLE_VOLTAGE and not rec.errors
+    words = len(drive.controlwords)
+    win.send_frame("606#2B40600006000000")
+    _until(app, lambda: len(drive.controlwords) > words and not win.in_flight)
+    win.send_frame("606#2B40600007000000")
+    _until(app, lambda: m.cia402().enabled and not win.in_flight)
+    _page(app).do_disable_voltage()
+    _until(app, lambda: not m.cia402().enabled and not _page(app)._busy)
+    _enable(rec)
+    assert app.control_holder(m) is Holder.CIA402
+    asked = len(rec.asked)
+    win.send_frame("606#23FF600064000000")
+    assert "CiA 402" in rec.errors.pop() and len(rec.asked) == asked
+    app.emergency_stop()
 
 
 def test_minimaster_mit_frame_that_reencodes_differently_is_refused(app, monkeypatch):
@@ -4792,6 +4853,14 @@ def test_uart_minimaster_level3_multidrive_broadcast_and_free_on_esc(app, monkey
     mm.entry.set("11 06 01 0A 00 02")  # a write stays refused
     mm.send_frame()
     assert "FC3" in rec.errors.pop()
+    for text in ("00 65 01 06 14 00 00 00 01", "00 65 01 06 1E 00 00 00 00", "00 41 01 06 65 00 00 00 00"):
+        mm.entry.set(text)
+        mm.send_frame()
+        assert "指令碼" in rec.errors.pop() and len(rec.asked) == 1, text
+    app.md_window.page.limit.set("40000")
+    mm.entry.set("00 65 01 06 0A 00 00 00 32")
+    mm.send_frame()
+    assert "JG" in rec.errors.pop() and len(rec.asked) == 1
     app.emergency_stop()
     assert serial.broadcasts[-1].hex(" ").startswith("00 65 01 06 05") and not mm.free_subids
 
@@ -4932,7 +5001,29 @@ def test_minimaster_mit_run_is_reported_as_mit_until_fd(app, monkeypatch):
     assert app.control_holder(m) is None and not win.held
 
 
-@pytest.mark.parametrize("case", ["still enabled", "torque mode", "inverted net io"])
+def test_minimaster_job_refuses_6060h_on_a_node_its_switch_on_left_enabled(app, monkeypatch):
+    from dexmart import cia402
+
+    rec = _recorder(app, monkeypatch)
+    _connect(app)
+    app.access_level = 3
+    win, drive, m = app.minimaster, _drive(app), app.motor
+    drive.ram[(1, 11)] = 5
+    win.send_frame("606#2B40600006000000")
+    _until(app, lambda: drive.controlwords)
+    win.send_frame("606#2B40600007000000")
+    _until(
+        app, lambda: m.cia402().enabled and drive.controlwords[-1] == cia402.SWITCH_ON and not win.in_flight
+    )
+    monkeypatch.setattr(app, "control_holder", lambda m=None: None)
+    mode = drive.od[(0x6060, 0)]
+    win.send_frame("606#2F60600003000000")
+    _until(app, lambda: rec.errors)
+    assert "模式" in rec.errors.pop() and drive.od[(0x6060, 0)] == mode
+    app.emergency_stop()
+
+
+@pytest.mark.parametrize("case", ["torque mode", "inverted net io x = 0", "inverted net io x != 0"])
 def test_minimaster_shows_the_sdk_refusals_in_its_own_text(app, monkeypatch, case):
     from dexmart import cia402
     from dexmart_hmi.minimaster import _torque_refusal
@@ -4944,22 +5035,23 @@ def test_minimaster_shows_the_sdk_refusals_in_its_own_text(app, monkeypatch, cas
     drive.ram[(1, 11)] = 5
     c = m.cia402()
     c.prepare()
-    if case == "still enabled":
-        c.set_mode(cia402.PROFILE_POSITION, confirm=True)
-        c.enable_operation(confirm=True)
-        monkeypatch.setattr(app, "control_holder", lambda m=None: None)
-        frame, text = "606#2F60600003000000", "CiA 402 仍啟用：請先送 Disable Voltage（6040h = 0）。"
-    elif case == "torque mode":
+    inverted = "09-16 反相：X = 0 會打開設成反相的 Net IO 輸入，停止無法清除 X，不送出。"
+    if case == "torque mode":
         c.set_mode(cia402.PROFILE_TORQUE, confirm=True)
         frame, text = "606#2B4060000F000000", _torque_refusal()
-    else:
+    elif case == "inverted net io x = 0":
         drive.ram[(9, 16)] = 1
-        frame, text = "606#2B14300000000000", "09-16 反相：X = 0 會打開所有 Net IO 輸入，不送出。"
+        frame, text = "606#2B14300000000000", inverted
+    else:
+        drive.ram[(9, 1)] = FWD
+        drive.ram[(9, 16)] = 0b11
+        frame, text = "606#2B14300001000000", inverted
     words, mode = list(drive.controlwords), drive.od[(0x6060, 0)]
     win.send_frame(frame)
     _until(app, lambda: rec.errors)
     assert f"SafetyError: {text}" in rec.errors.pop()
-    assert drive.controlwords == words and drive.od[(0x6060, 0)] == mode
+    assert drive.controlwords == words and drive.od[(0x6060, 0)] == mode and drive.od[(0x3014, 0)] == 0
+    assert not win.held
 
 
 def test_minimaster_refused_write_leaves_no_hold(app, monkeypatch):
@@ -5251,6 +5343,74 @@ def test_language_change_is_refused_while_a_multidrive_window_drives_a_node(app,
     app.set_language("en")
     assert warned and "Multi-Drive" in warned[-1] and app.md_lite_window.page is page
     page.driven.clear()
+
+
+@pytest.mark.parametrize("path", ["configure", "tool", "calc", "file row"])
+def test_writes_are_refused_when_minimaster_takes_the_axis_while_their_confirm_is_open(
+    app, monkeypatch, path
+):
+    from dexmart_hmi.app import AdvancedDialog
+    from dexmart_hmi.minimaster import RunKind
+    from dexmart_hmi.pages import CalcDialog, FileWindow
+
+    _connect(app)
+    m, win = app.motor, app.minimaster
+    calls = []
+    monkeypatch.setattr(m, "configure", lambda **k: calls.append("configure"))
+    monkeypatch.setattr(m, "write_raw", lambda *a, **k: calls.append("write_raw"))
+
+    def answer(*a, **k):
+        win.pending.append((m.node, RunKind.NET_IO))
+        return True
+
+    monkeypatch.setattr(app, "confirm", answer)
+    monkeypatch.setattr(app, "ask", answer)
+    monkeypatch.setattr(app, "warn", lambda *a, **k: calls.append("refused"))
+    window = None
+    if path == "configure":
+        app.configure_drive()
+    elif path == "tool":
+        window = AdvancedDialog(app, app)
+        window._tool("tool", "text", lambda _m: calls.append("tool"))
+    elif path == "calc":
+        window = CalcDialog(app, "01-11", {"eep": 6, "ram": 6})
+        window.target.set("eep")
+        window._ok()
+    else:
+        window = FileWindow(app, "test.json", {"eep": m.read_all("eep")})
+        window.tree.selection_set("01-11")
+        window._write_one(None)
+    _pump(app, 0.3)
+    assert calls == ["refused"]
+    win.pending.clear()
+    if window is not None and window.winfo_exists():
+        window.destroy()
+
+
+def test_language_change_is_refused_while_minimaster_has_a_job_or_a_run(app, monkeypatch):
+    rec = _recorder(app, monkeypatch)
+    notes = []
+    monkeypatch.setattr(app, "warn", lambda title, text, *a, **k: notes.append(text))
+    _connect(app)
+    app.access_level = 3
+    win, drive = app.minimaster, _drive(app)
+    drive.ram[(9, 1)] = FWD
+    worker_busy = threading.Event()
+    app.worker.submit(lambda: worker_busy.wait(5))
+    win.send_frame("606#2B14300001000000")
+    app.set_language("en")
+    assert "Mini-Master" in notes.pop() and app.minimaster is win
+    worker_busy.set()
+    _until(app, lambda: drive.od[(0x3014, 0)] == 1 and not win.in_flight)
+    app.set_language("en")
+    assert "Mini-Master" in notes.pop() and app.minimaster is win and not rec.errors
+    app.emergency_stop()
+    _until(app, lambda: drive.od[(0x3014, 0)] == 0 and not win.busy())
+    app.set_language("en")
+    _pump(app, 0.2)
+    assert app.minimaster is not win
+    app.set_language("zh_TW")
+    _pump(app, 0.2)
 
 
 def test_multidrive_close_while_a_command_is_going_out_leaves_nothing_driven(multi, monkeypatch):

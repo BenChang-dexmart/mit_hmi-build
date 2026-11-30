@@ -552,18 +552,46 @@ def test_enable_zeroes_an_old_target_and_set_mode_refuses_while_operating(cia):
         c.set_mode(cia402.PROFILE_TORQUE, confirm=True)
 
 
-def test_set_mode_refuses_until_disable_voltage_is_acknowledged(cia):
+def test_set_mode_is_refused_only_while_operation_is_enabled(cia):
     controller, motor, drive, c = cia
     c.set_mode(cia402.PROFILE_VELOCITY, confirm=True)
     c.enable_operation(confirm=True)
+    with pytest.raises(SafetyError, match="operation is enabled"):
+        c.set_mode(cia402.PROFILE_POSITION, confirm=True)
     c.disable_operation()
     assert c.state() == "switched_on"
-    with pytest.raises(SafetyError, match="disable_voltage"):
-        c.set_mode(cia402.PROFILE_POSITION, confirm=True)
-    assert c.read_object(0x6060) == cia402.PROFILE_VELOCITY
-    c.disable_voltage()
     c.set_mode(cia402.PROFILE_POSITION, confirm=True)
     assert c.read_object(0x6060) == cia402.PROFILE_POSITION
+    c.disable_voltage()
+
+
+@pytest.mark.parametrize("mode", sorted(cia402.TORQUE_MODES))
+def test_enable_operation_without_allow_torque_reads_6060h_when_6061h_lags(cia, mode):
+    controller, motor, drive, c = cia
+    drive.od[(0x6060, 0)] = mode & 0xFF
+    drive.od[(0x6061, 0)] = cia402.PROFILE_POSITION
+    words = list(drive.controlwords)
+    with pytest.raises(SafetyError, match="allow_torque"):
+        c.enable_operation(confirm=True, allow_torque=False)
+    assert drive.controlwords == words and not c.enabled
+
+
+def test_enable_operation_without_allow_torque_checks_the_mode_again_before_the_enable_word(cia):
+    controller, motor, drive, c = cia
+    c.set_mode(cia402.PROFILE_POSITION, confirm=True)
+    real = motor._download
+
+    def download(index, sub, value, what, size=2):
+        real(index, sub, value, what, size=size)
+        if index == 0x6040 and value == cia402.SWITCH_ON:
+            drive.od[(0x6060, 0)] = cia402.PROFILE_TORQUE
+
+    motor._download = download
+    with pytest.raises(SafetyError, match="allow_torque"):
+        c.enable_operation(confirm=True, allow_torque=False)
+    assert cia402.ENABLE_OPERATION not in drive.controlwords and c.enabled
+    c.disable_voltage()
+    assert not c.enabled
 
 
 @pytest.mark.parametrize("mode", sorted(cia402.TORQUE_MODES))

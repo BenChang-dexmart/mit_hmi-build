@@ -14,7 +14,6 @@ from .errors import (
     SafetyError,
     SessionClosedError,
     StaleStateError,
-    StillEnabledError,
     TorqueModeError,
 )
 from .frame import Frame
@@ -376,16 +375,16 @@ class Cia402:
     ) -> None:
         """Walk shutdown -> switch on -> enable operation, checking the statusword after each step.
         allow_gains: Basic Joint Control with Kp or Ks set (bench measurements only). allow_torque=False:
-        refused in a torque mode (6061h in TORQUE_MODES), for callers that run no torque or speed guard."""
+        refused in a torque mode (6060h or 6061h in TORQUE_MODES), for callers that run no torque or speed
+        guard; checked again right before the enable word."""
         if not confirm:
             raise SafetyError("enable_operation energizes the motor: pass confirm=True")
         self._require_prepared()
-        if not allow_torque and self.mode_display() in TORQUE_MODES:
-            raise TorqueModeError(
-                "enable_operation in a torque mode needs allow_torque=True and a torque guard"
-            )
         # Before any controlword: a refusal leaves the drive as it was. 6060h too, in case 6061h lags it.
-        if not allow_gains and BASIC_JOINT in (self.read_object(0x6060), self.mode_display()):
+        modes = {self.read_object(0x6060), self.mode_display()}
+        if not allow_torque:
+            self._require_no_torque_mode(modes)
+        if not allow_gains and BASIC_JOINT in modes:
             self._require_no_gains()
         # Clear the stop record before the first read: a stop landing later is then seen by every step of
         # the walk (motion=True refuses the next write; a write racing the stop re-sends it).
@@ -412,6 +411,8 @@ class Cia402:
         # under the same lock) lands before the check or is refused, never in between
         with self._motor._op_lock:
             mode = self.mode_display()
+            if not allow_torque:
+                self._require_no_torque_mode({self.read_object(0x6060), mode})
             target = _ZERO_TARGET.get(mode)
             if target is not None:  # an old set-point must not act the moment operation is enabled
                 self._write(target, 0, 0, f"{target:04X}h = 0 before enable operation", motion=True)
@@ -427,6 +428,13 @@ class Cia402:
                 self._write(0x607A, 0, self.position(), "607Ah = 6064h before enable operation", motion=True)
             self._control(ENABLE_OPERATION, "controlword enable operation", motion=True)
         self._wait_state("operation_enabled", timeout)
+
+    @staticmethod
+    def _require_no_torque_mode(modes: set[int]) -> None:
+        if modes & TORQUE_MODES:
+            raise TorqueModeError(
+                "enable_operation in a torque mode needs allow_torque=True and a torque guard"
+            )
 
     def _require_no_gains(self) -> None:
         for pid in BASIC_JOINT_GAINS:
@@ -450,10 +458,6 @@ class Cia402:
     def set_mode(self, mode: int, *, confirm: bool = False) -> None:
         if not confirm:
             raise SafetyError("set_mode changes how the drive moves: pass confirm=True")
-        if self.enabled:
-            raise StillEnabledError(
-                "set_mode while enabled (no acknowledged disable voltage): call disable_voltage()"
-            )
         if mode not in MODES:
             raise ConfigError(f"mode {mode} not in {sorted(MODES)}")
         self._require_prepared()

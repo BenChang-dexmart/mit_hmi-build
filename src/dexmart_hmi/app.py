@@ -1088,7 +1088,14 @@ class AdvancedDialog(tk.Toplevel):
         access level, as in A_HMI."""
         app = self.app
         m = app.require_motor()
-        if m and not self._busy(title, m) and app.confirm(title, text):
+        gen = app.stop_gen
+        if (
+            m
+            and not self._busy(title, m)
+            and app.confirm(title, text)
+            and app.stop_gen == gen
+            and not self._busy(title, m)
+        ):
 
             def done(_result):
                 app.note(T("{what}：已送出", what=title), theme.OK)
@@ -1586,6 +1593,10 @@ class App(tk.Tk):
                 T("語言"),
                 T("Multi-Drive 視窗送過運轉指令或有指令未完成，請先關閉該視窗（會送 FREE）再切換語言。"),
             )
+            self.lang_var.set(lang())
+            return
+        if self.minimaster.busy():
+            self.warn(T("語言"), T("Mini-Master 有指令執行中或讓馬達運轉中，請先停止再切換語言。"))
             self.lang_var.set(lang())
             return
         if self.netio.page.motion_on():  # the new window would not know the input is on (as select_axis)
@@ -2369,12 +2380,14 @@ class App(tk.Tk):
 
     def configure_drive(self):
         m = self.require_motor()
+        gen = self.stop_gen
         if (
             m
             and not self.refuse_while_controlled("Configure", m)
             and self.confirm(
                 "Configure", T("送出 Configure？\nRAM 中生效方式為 C 的參數會生效（不會寫入 EEP）。")
             )
+            and self.still_free_after_confirm("Configure", m, gen)
         ):
             self.run(
                 lambda: m.configure(confirm=True),
@@ -2532,10 +2545,7 @@ class App(tk.Tk):
         if (
             m is self.motor
             and self.cia402.active()
-            and not (
-                self.cia402.state() == "withdrawn"
-                and (m.node, RunKind.CIA402) in {*self.minimaster.held, *self.minimaster.pending}
-            )
+            and (m.node, RunKind.CIA402) not in {*self.minimaster.held, *self.minimaster.pending}
         ):
             return Holder.CIA402
         for window, holder in (
@@ -2556,6 +2566,11 @@ class App(tk.Tk):
         log.info("refused while controlled", what=title, holder=w)  # bench 2026-11-16: left no trace
         self.warn(title, T("{w} 控制中：請先停止（Disable、Disable Voltage 或關閉該視窗）再執行。", w=w))
         return True
+
+    def still_free_after_confirm(self, title: str, m, gen: int, *, mit_only: bool = False) -> bool:
+        """After a confirm box opened at stop count gen: no stop since, and no window took m while it was open
+        (the Tk loop kept running a Mini-Master command list under the box)."""
+        return self.stop_gen == gen and not self.refuse_while_controlled(title, m, mit_only=mit_only)
 
     def _quit(self):
         self.save()

@@ -34,7 +34,7 @@ from typing import NamedTuple
 
 from dexmart import cia402, mit, modbus, sdo
 from dexmart import multidrive as md
-from dexmart.errors import NetIoInvertedError, SafetyError, StillEnabledError, TorqueModeError
+from dexmart.errors import NetIoInvertedError, SafetyError, TorqueModeError
 from dexmart.frame import Frame
 from dexmart.motor import ENGINEER_LEVEL, NET_IO_X
 from dexmart.nmt import NMT_ID
@@ -161,7 +161,8 @@ class Send(NamedTuple):
     refusal check, confirm, worker). nodes: those it may set running or stops. tx: the UART bytes shown with
     the reply (None on CAN, whose tap shows both directions). hold / release: the run it starts or ends on its
     nodes. mode: it changes the control mode (01-11, 6060h), refused on a node in motion. lite: a UART
-    Multi-Drive Lite broadcast."""
+    Multi-Drive Lite broadcast. prepare: the SDK reads call needs first; the job checks the stop count again
+    after them."""
 
     kind: str
     what: str
@@ -172,6 +173,7 @@ class Send(NamedTuple):
     release: RunKind | None = None
     mode: bool = False
     lite: bool = False
+    prepare: Callable[[], object] | None = None
 
 
 def _torque_refusal() -> str:
@@ -200,13 +202,14 @@ _CONTROLWORDS: dict[int, tuple[str, Callable]] = {
     cia402.QUICK_STOP: ("Quick Stop", lambda m: m.cia402().quick_stop()),
     cia402.SHUTDOWN: ("Shutdown", lambda m: m.cia402().shutdown()),
     cia402.ENABLE_OPERATION | cia402.HALT: ("Halt", lambda m: m.cia402().halt()),
-    cia402.SWITCH_ON: ("Switch On", lambda m: _prepared_cia402(m).switch_on(confirm=True)),
+    cia402.SWITCH_ON: ("Switch On", lambda m: m.cia402().switch_on(confirm=True)),
     cia402.ENABLE_OPERATION: (
         "Enable Operation",
-        lambda m: _prepared_cia402(m).enable_operation(confirm=True, allow_torque=False),
+        lambda m: m.cia402().enable_operation(confirm=True, allow_torque=False),
     ),
-    cia402.FAULT_RESET: ("Fault Reset", lambda m: _prepared_cia402(m).fault_reset()),
+    cia402.FAULT_RESET: ("Fault Reset", lambda m: m.cia402().fault_reset()),
 }
+_PREPARED_WORDS = frozenset({cia402.SWITCH_ON, cia402.ENABLE_OPERATION, cia402.FAULT_RESET})
 _CIA402_TARGETS: dict[int, Callable] = {
     0x6060: lambda c, v: c.set_mode(v, confirm=True),
     0x60FF: lambda c, v: c.set_velocity(v, confirm=True),
@@ -268,20 +271,17 @@ def _mit_motion(m, data: bytes) -> Send:
     """FC through prepare() + enable() (arms the watchdog), FE through set_zero(), a control frame through
     send_mit() with the ranges prepare() read (tau capped; the watchdog sends FD 0.1 s after the last one)."""
     if data == mit.ENTER_MOTOR_MODE:
-
-        def enter():
-            m.prepare()
-            m.enable()
-
-        return Send("motion", f"MIT FC（Node {m.node}）", enter, (m.node,), hold=RunKind.MIT)
+        return Send(
+            "motion", f"MIT FC（Node {m.node}）", m.enable, (m.node,), hold=RunKind.MIT, prepare=m.prepare
+        )
     if data == mit.SET_ZERO:
 
-        def zero():
+        def prepare():
             if m.limits is None:
                 m.prepare()
-            m.set_zero(confirm=True)
 
-        return Send("motion", f"MIT Set Zero（Node {m.node}）", zero, (m.node,))
+        what = f"MIT Set Zero（Node {m.node}）"
+        return Send("motion", what, lambda: m.set_zero(confirm=True), (m.node,), prepare=prepare)
 
     def command():
         limits = m.limits
@@ -374,6 +374,7 @@ def _sdo_motion(m, data: bytes) -> Send:
             nodes,
             hold=None if off else RunKind.CIA402,
             release=RunKind.CIA402 if off else None,
+            prepare=(lambda: _prepared_cia402(m)) if raw in _PREPARED_WORDS else None,
         )
     if (index, sub) == (0x6071, 0) or (
         (index, sub) == (0x6060, 0) and size == 1 and cia402.from_raw(raw, index) in cia402.TORQUE_MODES
@@ -384,10 +385,11 @@ def _sdo_motion(m, data: bytes) -> Send:
         return Send(
             "motion",
             f"CiA 402 {index:04X}h = {value}（Node {m.node}）",
-            lambda: target(_prepared_cia402(m), value),
+            lambda: target(m.cia402(), value),
             nodes,
             hold=RunKind.CIA402,
             mode=index == 0x6060,
+            prepare=lambda: _prepared_cia402(m),
         )
     raise ValueError(T("{w}：Mini-Master 不寫這個物件（參數請用 2B 寫 16 位元），不送出。", w=where))
 
@@ -400,9 +402,8 @@ def _prepared_cia402(m):
 
 
 _SDK_REFUSALS: dict[type[BaseException], Callable[[], str]] = {
-    StillEnabledError: lambda: T("CiA 402 仍啟用：請先送 Disable Voltage（6040h = 0）。"),
     TorqueModeError: _torque_refusal,
-    NetIoInvertedError: lambda: T("09-16 反相：X = 0 會打開所有 Net IO 輸入，不送出。"),
+    NetIoInvertedError: lambda: T("09-16 反相：X = 0 會打開設成反相的 Net IO 輸入，停止無法清除 X，不送出。"),
 }
 
 
@@ -464,15 +465,20 @@ def plan_uart_motion(
         raise ValueError(T("UART 只送讀取（FC3）與 Multi-Drive／Lite 廣播；參數請在參數頁寫入，不送出。"))
     lite, rows = parsed
     table = modbus.UART_LITE if lite else modbus.UART_MULTI_DRIVE
+    codes = set(table.values())
+    noecho = set() if lite else {c + modbus.NOECHO for c in codes}
     jogs = {table["JG"]} | (set() if lite else {table["JG"] + modbus.NOECHO})
+    label = "Multi-Drive Lite" if lite else "Multi-Drive"
     for sid, cmd, d1, d2 in rows:
         if sid not in controller.motors:
             raise ValueError(T("SubID {n} 未連線：急停無法停止它，不送出。", n=sid))
+        if cmd not in codes | noecho:
+            raise ValueError(T("{l} 沒有指令碼 {c}，不送出。", l=label, c=cmd))
         if cmd in jogs:
             speed = d1 if lite else d2
             speed = speed - 0x10000 if speed > 0x7FFF else speed
             typed = jog_limit(lite).strip()
-            limit = int(typed) if typed.isdecimal() else 0
+            limit = int(typed) if typed.isdecimal() and int(typed) <= 0x7FFF else 0
             if abs(speed) > limit:
                 raise ValueError(
                     T(
@@ -482,7 +488,6 @@ def plan_uart_motion(
                         m=limit,
                     )
                 )
-    label = "Multi-Drive Lite" if lite else "Multi-Drive"
     ids = tuple(sorted({sid for sid, *_ in rows}))
     return f"{label} SubID {', '.join(map(str, ids))}", lite, ids
 
@@ -740,6 +745,10 @@ class MiniMasterWindow(tk.Toplevel):
             for n in send.nodes if send.mode else ():
                 if self.holds(controller.motors[n], queued=False):
                     raise SafetyError(self._mode_refusal(n))
+            if send.prepare is not None:
+                send.prepare()
+                if self.app.stop_gen != gen:
+                    raise JobCancelled(T("已按停止，未送出"))
             log.info("Mini-Master motion", what=send.what, nodes=list(send.nodes))
             before = {n for n in send.nodes if send.hold and in_force(controller.motors[n], send.hold)}
             sent = False
@@ -812,6 +821,12 @@ class MiniMasterWindow(tk.Toplevel):
             return Holder.MIT
         driven = kinds or m.node in self.free_subids or m.node in self.lite_free_subids
         return Holder.MINI_MASTER if driven else None
+
+    def busy(self) -> bool:
+        """A send waits or runs on the worker, a command list runs, or a run this window started is on."""
+        controller = self.app.controller
+        motors = controller.motors.values() if controller is not None else ()
+        return bool(self.in_flight or self._script or any(self.holds(m) for m in motors))
 
     @staticmethod
     def _mode_refusal(n: int) -> str:

@@ -1763,11 +1763,15 @@ class Motor:
                 self._cond.wait(delay)
             delay = min(delay * 2, 0.1)
 
-    def set_zero(self, *, confirm: bool = False) -> None:
+    def set_zero(self, *, confirm: bool = False, in_motor_mode: bool = False) -> None:
+        """FE. Refused in motor mode (FC or a MIT frame sent, no FD since): with Kp set the new zero is a
+        position step. in_motor_mode=True: the caller sent a zero-gain MIT frame first (bench measurements)."""
         if not confirm:
             raise SafetyError("set_zero needs confirm=True")
         self._require_mit_id()
         with self._op_lock:
+            if self.mit_on and not in_motor_mode:
+                raise SafetyError(f"node {self.node}: set_zero in motor mode; send FD (disable) first")
             self._require_prepared()
             self._session.send(Frame(self.node, mit.SET_ZERO))
 

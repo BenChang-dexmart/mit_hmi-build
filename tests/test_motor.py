@@ -12,6 +12,7 @@ from dexmart.driverlist import scan_files
 from dexmart.errors import (
     ConfigError,
     MotorFaultError,
+    NetIoInvertedError,
     ReadbackMismatchError,
     SafetyError,
     SdoAbortError,
@@ -557,6 +558,21 @@ def test_set_zero_needs_confirm(bench):
     motor.prepare()
     with pytest.raises(SafetyError, match="confirm"):
         motor.set_zero()
+    motor.set_zero(confirm=True)
+    assert drive.mit_frames[-1] == mit.SET_ZERO
+
+
+def test_set_zero_is_refused_in_motor_mode_unless_asked_for(bench):
+    motor, drive, *_ = bench
+    motor.set_watchdog(5.0)
+    motor.prepare()
+    motor.enable()
+    with pytest.raises(SafetyError, match="motor mode"):
+        motor.set_zero(confirm=True)
+    assert mit.SET_ZERO not in drive.mit_frames
+    motor.set_zero(confirm=True, in_motor_mode=True)
+    assert drive.mit_frames[-1] == mit.SET_ZERO
+    motor.disable()
     motor.set_zero(confirm=True)
     assert drive.mit_frames[-1] == mit.SET_ZERO
 
@@ -1928,6 +1944,14 @@ def test_stop_net_io_clears_an_x_from_before_the_connection_under_the_write_gate
     drive.ram[(9, 16)] = 0
     motor.stop_net_io(confirm=True)
     assert drive.od[(0x3014, 0)] == 0
+
+
+def test_write_net_io_refuses_x_the_stop_could_not_clear_under_inverted_logic(rig):
+    controller, motor, drive = rig
+    drive.ram[(9, 16)] = 0b11
+    with pytest.raises(NetIoInvertedError, match="09-16"):
+        motor.write_net_io(0b1, confirm=True)
+    assert drive.od[(0x3014, 0)] == 0 and not motor.net_io_on
 
 
 def _downloads(transport, since=0):

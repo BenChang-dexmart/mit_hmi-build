@@ -17,16 +17,13 @@ class BusyError(SafetyError):
     """The motor's operation lock is held (an SDO exchange is running); nothing was sent."""
 
 
-class StillEnabledError(SafetyError):
-    """Cia402.set_mode with no acknowledged disable voltage since the last enable; nothing was sent."""
-
-
 class TorqueModeError(SafetyError):
     """Cia402.enable_operation(allow_torque=False) while 6061h shows a torque mode; nothing was sent."""
 
 
 class NetIoInvertedError(SafetyError):
-    """Motor.clear_net_io while RAM 09-16 is not 0 (X = 0 switches on each input whose bit is set); nothing was sent."""
+    """Net IO X while RAM 09-16 is not 0: X = 0 switches on each input whose bit is set, so the stop cannot clear
+    X. write_net_io refuses X != 0 and clear_net_io refuses X = 0; nothing was sent."""
 
 
 class TransportError(DexmartError):

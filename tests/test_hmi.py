@@ -6412,6 +6412,20 @@ def test_net_io_all_off_survives_the_emergency_stop(multi, monkeypatch):
     _until(multi, lambda: not page.motion_on())
 
 
+def test_net_io_all_off_unticks_x_while_the_write_waits(multi, monkeypatch):
+    """A queued X = 0 shows as X = 0: a second 送出訊號 must not queue X = 1 behind it."""
+    _quiet(monkeypatch, multi)
+    page, drive = _net_io(multi, {(9, 1): 1}, x=1)
+    gate = threading.Event()
+    multi.worker.submit(lambda: gate.wait(2.0))
+    page.all_off()
+    assert not any(v.get() for v in page.x_vars)
+    page.write()
+    gate.set()
+    _until(multi, lambda: not page._sending)
+    assert drive.od[(0x3014, 0)] == 0
+
+
 def test_net_io_send_on_its_way_counts_as_motion(multi, monkeypatch):
     """The axis and the language stay while a send is queued: the window would show another axis."""
     _quiet(monkeypatch, multi)

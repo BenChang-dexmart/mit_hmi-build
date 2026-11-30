@@ -3907,4 +3907,7 @@ class NetIoPage(ToolPage):
             return
         if not self.app.confirm(T("寫入 Net IO X"), T("Node {n}：全部取消（全部關閉）？", n=m.node)):
             return
+        for var in self.x_vars:
+            var.set(False)
+        self._mark()
         self._send(m, 0)

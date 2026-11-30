@@ -4787,6 +4787,28 @@ def test_minimaster_keeps_its_own_cia402_run_with_the_cia402_window_open(app, mo
     app.emergency_stop()
 
 
+def test_cia402_window_enable_is_refused_while_a_minimaster_cia402_job_is_queued(app, monkeypatch):
+    from dexmart import cia402
+
+    rec = _recorder(app, monkeypatch)
+    drive = _ready(rec)
+    app.access_level = 3
+    win, m = app.minimaster, app.motor
+    win.send_frame("606#2B40600006000000")
+    _until(app, lambda: drive.controlwords and not win.in_flight)
+    worker_busy = threading.Event()
+    app.worker.submit(lambda: worker_busy.wait(5))
+    win.send_frame("606#2B40600007000000")
+    _page(app).do_enable()
+    assert "Mini-Master" in rec.warnings.pop() and not _page(app)._busy
+    worker_busy.set()
+    _until(app, lambda: m.cia402().enabled and not win.in_flight)
+    _pump(app, 0.2)
+    assert cia402.ENABLE_OPERATION not in drive.controlwords
+    assert app.control_holder(m) is Holder.MINI_MASTER
+    app.emergency_stop()
+
+
 def test_minimaster_mit_frame_that_reencodes_differently_is_refused(app, monkeypatch):
     from dexmart import mit
 

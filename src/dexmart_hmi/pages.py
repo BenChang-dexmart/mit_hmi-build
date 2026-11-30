@@ -2491,6 +2491,9 @@ class Cia402Page(ToolPage):
             return self._warn(T("CiA 402 仍啟用：請先按 Disable Voltage。"))
         if not c.prepared:
             return self._warn(T("請先 Prepare"))
+        holder = self.app.minimaster.holds(m)
+        if holder:
+            return self._warn(T("Node {n}：{w} 控制中，不送出。", n=m.node, w=holder.value))
         key = self.mode_key
         _key, number, title, *_ = next(x for x in CIA402_MODES if x[0] == key)
         try:

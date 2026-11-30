@@ -1375,6 +1375,7 @@ class Motor:
         self._require_mit_id()
         with self._op_lock:
             self._require_prepared()
+            self._require_control()  # again at the action: the file may have changed since prepare()
             self.enable_attempted = True  # set before sending: the outcome may be unknown
             self._arm_watchdog(enabling=True)
             self._session.send(Frame(self.node, mit.ENTER_MOTOR_MODE))

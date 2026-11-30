@@ -155,6 +155,8 @@ class MultiDrive:
             if motion and self._stops != stops:
                 raise SafetyError(f"a stop was sent while {name} waited to be sent: it was not sent")
             if motion:
+                self._motor._require_control()  # again at the action: the file may have changed since prepare()
+            if motion:
                 self.motion_sent = True
             try:
                 self._motor._send_rpdo(

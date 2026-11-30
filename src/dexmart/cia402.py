@@ -192,6 +192,7 @@ class Cia402:
             self._require_prepared()  # under _op_lock: an SDK 01-11 write or configure() cannot slip in
             if motion and self._stopped:
                 raise SafetyError("a stop was sent: call enable_operation(confirm=True) to move again")
+            m._require_control()  # again at the action: the file may have changed since prepare(); stops skip _write
             m._check_writable()
             try:
                 m._download(index, sub, raw, what, size=size)

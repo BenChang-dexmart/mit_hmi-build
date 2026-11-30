@@ -5439,6 +5439,14 @@ def _gs_usb_adapters(app, monkeypatch, channels=("0", "1"), dead=("0",), drive_r
         drive.bitrate = drive_rate
         transport = MockTransport([drive], bitrate=bitrate)
         transport.fail_send = channel in dead
+        transport.tries = 0
+        send = transport.send
+
+        def counted(frame, transport=transport, send=send):
+            transport.tries += 1
+            send(frame)
+
+        transport.send = counted
         opened[channel].append(transport)
         return cls(transport, **kwargs)
 
@@ -5467,6 +5475,11 @@ def test_a_gs_usb_channel_off_the_motor_bus_searches_and_offers_the_other_channe
     assert app.connected_with["channel"] == "1" and app.settings["channel"] == "1"
     assert errors == []
     assert opened["0"] and all(t.closed for t in opened["0"])  # the dead adapter is released
+    # every bitrate is tried on the dead adapter, each ending at its third failed send in a row (not all 127)
+    from dexmart_hmi import theme
+
+    searched = opened["0"][1:]  # the first is the ✔ connect
+    assert len(searched) == len(theme.BITRATES) and all(t.tries == 3 for t in searched)
     app.disconnect()
     _until(app, lambda: app.controller is None)
 

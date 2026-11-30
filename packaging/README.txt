@@ -43,7 +43,7 @@ Dexmart 關節模組（PJI57／PJI78／PJI106）的參數、監視、診斷與 �
 連不上時（依序檢查）
   1. 找不到轉接器：換 USB 孔或線，拔插一次。
      gs_usb：Linux 用 ip -br link 確認有 can0；Windows 在裝置管理員確認轉接器用的是 WinUSB 驅動（不是時重新執行安裝檔並勾選驅動）。換了 USB 孔，Windows 可能要重綁一次。
-     gs_usb 在 Linux 是 DOWN：上面的 ip link 指令或規則沒做。
+     gs_usb 在 Linux 是 DOWN：執行 sudo ip link set can0 type can bitrate 1000000 && sudo ip link set can0 up。
      gs_usb 在 Windows 開不起來：WinUSB 同時只給一個程式用，先關掉其他 CAN 工具。
   2. is in use by another program：轉接器同時只能一個程式開。關掉其他 HMI、A_HMI、CAN 工具，或拔插 USB。
   3. 轉接器有開，但掃不到 node：

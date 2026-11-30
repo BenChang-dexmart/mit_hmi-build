@@ -2249,8 +2249,11 @@ def test_diagnosis_rows_without_a_parameter_explain_why_instead_of_opening_the_k
     from dexmart_hmi.pages import CalcDialog
 
     _connect(app)
-    # the mock drive runs MIT mode (01-11 = 6) and its file (OMS2MD1 V0100) has no table for it: no answer
     diag = _diag_refresh(app, lambda rows: "Diag10" in rows)
+    assert diag.tree.set("Diag10", "source") == "NA" and diag.tree.set("Diag12", "source") == "MIT_Mode"
+    # a setting method past Table03's columns (OMS2MD1 V0100 has 7): the file defines no answer
+    _drive(app).ram[(1, 11)], _drive(app).ram[(1, 12)] = 0, 7
+    diag = _diag_refresh(app, lambda rows: rows["Diag10"].resolved is None)
     assert diag.tree.set("Diag10", "source") == "Table03" and "link" not in diag.tree.item("Diag10", "tags")
     shown = []
     monkeypatch.setattr(pages.messagebox, "showinfo", lambda title, text, **k: shown.append(text))
@@ -3860,7 +3863,8 @@ def test_diagnosis_refusals_while_mit_streams_go_to_the_status_bar(app, monkeypa
     for kind in ("showwarning", "showinfo", "showerror"):
         monkeypatch.setattr(f"tkinter.messagebox.{kind}", lambda *a, kind=kind, **k: boxes.append(kind))
     _connect(app)
-    diag = _diag_refresh(app, lambda rows: "Diag10" in rows)
+    _drive(app).ram[(1, 11)], _drive(app).ram[(1, 12)] = 0, 7
+    diag = _diag_refresh(app, lambda rows: "Diag10" in rows and rows["Diag10"].resolved is None)
     monkeypatch.setattr(app, "mit_active", lambda: True)
     notes = []
     monkeypatch.setattr(app, "note", lambda text, *a: notes.append(text))

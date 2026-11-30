@@ -1528,7 +1528,7 @@ class Motor:
         if self._net_io_written and target in WRITE_TARGETS and _is_net_io_input_row(param):
             raise SafetyError(
                 f"node {self.node}: {param} is not written while Net IO X may be on; "
-                "stop first (the stop sends X = 0), then write"
+                "clear X first (an acknowledged X = 0, or a stop), then write"
             )
 
     def _check_row_writable(self, pid: str, raw: int, target: str) -> None:

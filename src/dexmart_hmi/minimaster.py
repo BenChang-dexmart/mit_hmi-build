@@ -34,7 +34,7 @@ from typing import NamedTuple
 
 from dexmart import cia402, mit, modbus, sdo
 from dexmart import multidrive as md
-from dexmart.errors import NetIoInvertedError, SafetyError, TorqueModeError
+from dexmart.errors import SafetyError, TorqueModeError
 from dexmart.frame import Frame
 from dexmart.motor import ENGINEER_LEVEL, NET_IO_X
 from dexmart.nmt import NMT_ID
@@ -402,7 +402,6 @@ def _prepared_cia402(m):
 
 _SDK_REFUSALS: dict[type[BaseException], Callable[[], str]] = {
     TorqueModeError: _torque_refusal,
-    NetIoInvertedError: lambda: T("09-16 反相：X = 0 會打開設成反相的 Net IO 輸入，停止無法清除 X，不送出。"),
 }
 
 
@@ -737,7 +736,8 @@ class MiniMasterWindow(tk.Toplevel):
         controller = self.app.controller
 
         def job():
-            if self.app.stop_gen != gen:
+            # stops still running: their Net IO X = 0 may already have gone out before this frame's X
+            if self.app.stop_pending_since(gen):
                 raise JobCancelled(T("已按停止，未送出"))
             if self.app.access_level < ENGINEER_LEVEL:
                 raise SafetyError(T("存取等級不是 3，未送出"))

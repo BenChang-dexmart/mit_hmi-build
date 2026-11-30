@@ -865,6 +865,26 @@ def test_net_io_refuses_inverted_logic_from_09_16(multi, monkeypatch):
     assert len(warned) == 2 and drive.od[(0x3014, 0)] == 0 and "09-16" in page.note.cget("text")
 
 
+@pytest.mark.parametrize("logic", [pytest.param(0x0020, id="x5-nc-only"), pytest.param(0x0001, id="x0-fwd")])
+def test_net_io_all_off_under_09_16_not_0_is_refused_and_leaves_the_stops_nothing_to_clear(
+    multi, monkeypatch, logic
+):
+    """Reviewer 1faa610 #3: a refused 全部取消 must not leave a Net IO mark that no stop can ever clear."""
+    monkeypatch.setattr("tkinter.messagebox.showwarning", lambda *a, **k: None)
+    monkeypatch.setattr(multi, "confirm", lambda *a, **k: True)
+    page, drive = _net_io(multi, {(9, 1): 1, (9, 16): logic}, x=1)
+    m = page.motor
+    sent = len(multi.controller.transport.sent)
+    page.all_off()
+    _pump(multi, 0.5)
+    assert drive.od[(0x3014, 0)] == 1 and not m.net_io_on
+    assert multi.controller.run_stops([m]) == {} and drive.od[(0x3014, 0)] == 1
+    downloads = [
+        f for f in multi.controller.transport.sent[sent:] if f.can_id == 0x606 and f.data[0] >> 5 == 1
+    ]
+    assert [f for f in downloads if f.data[1:3] == (0x3014).to_bytes(2, "little")] == []
+
+
 @pytest.mark.parametrize(
     "logic", [pytest.param(0x0020, id="x5-nc"), pytest.param(0x8000, id="bit15-no-input")]
 )
@@ -4593,6 +4613,29 @@ def test_minimaster_motion_frames_need_level_3_and_a_confirm(app, monkeypatch):
     assert drive.mit_frames[-1] == mit.EXIT_MOTOR_MODE and not win.held
 
 
+def test_minimaster_net_io_x_is_not_sent_while_the_emergency_stop_still_runs(app, monkeypatch):
+    _recorder(app, monkeypatch)
+    _connect(app)
+    app.access_level = 3
+    win, drive, m = app.minimaster, _drive(app), app.motor
+    drive.ram[(9, 1)] = 1  # X0 = FWD
+    gate, run_stops = threading.Event(), app.controller.run_stops
+
+    def slow_stops(motors):
+        gate.wait(3.0)
+        return run_stops(motors)
+
+    monkeypatch.setattr(app.controller, "run_stops", slow_stops)
+    app.emergency_stop()
+    try:
+        win.send_frame("606#2B14300001000000")
+        _until(app, lambda: not win.in_flight)
+        assert drive.od[(0x3014, 0)] == 0 and not m.net_io_on
+    finally:
+        gate.set()
+    _until(app, lambda: not app.stopping())
+
+
 def test_minimaster_level3_writes_go_through_the_sdk_rules_and_esc_stops_them(app, monkeypatch):
     rec = _recorder(app, monkeypatch)
     _connect(app)
@@ -5116,7 +5159,7 @@ def test_minimaster_job_refuses_6060h_on_a_node_its_switch_on_left_enabled(app, 
 
 
 @pytest.mark.parametrize("case", ["torque mode", "inverted net io x = 0", "inverted net io x != 0"])
-def test_minimaster_shows_the_sdk_refusals_in_its_own_text(app, monkeypatch, case):
+def test_minimaster_shows_why_the_sdk_refused(app, monkeypatch, case):
     from dexmart import cia402
     from dexmart_hmi.minimaster import _torque_refusal
 
@@ -5127,7 +5170,7 @@ def test_minimaster_shows_the_sdk_refusals_in_its_own_text(app, monkeypatch, cas
     drive.ram[(1, 11)] = 5
     c = m.cia402()
     c.prepare()
-    inverted = "09-16 反相：X = 0 會打開設成反相的 Net IO 輸入，停止無法清除 X，不送出。"
+    inverted = f"node {m.node}: 09-16 = "  # Motor.net_io_stop_refusal
     if case == "torque mode":
         c.set_mode(cia402.PROFILE_TORQUE, confirm=True)
         frame, text = "606#2B4060000F000000", _torque_refusal()

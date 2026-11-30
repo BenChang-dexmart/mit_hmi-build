@@ -22,11 +22,6 @@ class TorqueModeError(SafetyError):
     first controlword (nothing sent), or before the enable word after Shutdown and Switch On went out."""
 
 
-class NetIoInvertedError(SafetyError):
-    """Net IO X while RAM 09-16 is not 0: X = 0 switches on each input whose bit is set, so the stop cannot clear
-    X. write_net_io refuses X != 0 and clear_net_io refuses X = 0; nothing was sent."""
-
-
 class TransportError(DexmartError):
     """The CAN transport failed. The session then accepts only best-effort disable."""
 

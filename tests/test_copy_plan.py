@@ -189,7 +189,6 @@ def test_the_comparison_refuses_net_io_input_rows_of_a_target_whose_x_may_be_on(
         source, target = (controller.add_motor(n, "PJI106") for n in (6, 7))
         controller.access_level = 3
         target.write_net_io(0b10, confirm=True)
-        target.clear_net_io(confirm=True)
         excluded = set(source.catalog) - {"01-04", "09-05"}
         (view,) = read_comparison(source, [target], excluded).targets
         assert set(view.refused) == {"09-05"} and "Net IO X" in view.refused["09-05"]

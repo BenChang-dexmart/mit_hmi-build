@@ -93,7 +93,6 @@ TABLE: dict[str, str] = {
     "SubID {n} 未連線：急停無法停止它，不送出。": "SubID {n} is not connected: the emergency stop cannot stop it. Not sent.",
     "存取等級 3 可送：NMT、SYNC、MIT（FC、FE、控制幀）、已準備的 Multi-Drive／Lite RPDO，以及 SDO 快速寫入參數、Net IO（3014h）與 CiA 402 物件（6040h、6060h、607Ah、60FFh）。這一幀不屬於這些，不送出。": "Access level 3 sends: NMT, SYNC, MIT (FC, FE, control frames), a prepared Multi-Drive / Lite RPDO, and expedited SDO writes to parameters, Net IO (3014h) and CiA 402 objects (6040h, 6060h, 607Ah, 60FFh). This frame is none of these. Not sent.",
     "力矩模式（6060h = -1、4、10）與 6071h 只在 CiA 402 視窗送出（05-23 檢查與速度保護），Mini-Master 不送出。": "Torque modes (6060h = -1, 4, 10) and 6071h are sent only from the CiA 402 window (05-23 check and speed guard). Mini-Master does not send them.",
-    "09-16 反相：X = 0 會打開設成反相的 Net IO 輸入，停止無法清除 X，不送出。": "09-16 is inverted: X = 0 would switch the inverted Net IO inputs on, so a stop cannot clear X. Not sent.",
     "Node {n}：Mini-Master 送出的指令讓它運轉中，請先停止再改控制模式，不送出。": "Node {n}: a command from Mini-Master has it running. Stop it before changing the control mode. Not sent.",
     "全部 Node": "all nodes",
     "控制幀": "control frame",

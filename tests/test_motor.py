@@ -12,7 +12,6 @@ from dexmart.driverlist import scan_files
 from dexmart.errors import (
     ConfigError,
     MotorFaultError,
-    NetIoInvertedError,
     ReadbackMismatchError,
     SafetyError,
     SdoAbortError,
@@ -1961,9 +1960,7 @@ def test_net_io_input_rows_are_not_written_while_x_may_be_on(rig):
             write()
     assert _downloads(controller.transport, sent) == [] and drive.ram[(9, 16)] == 0
     motor.clear_net_io(confirm=True)
-    with pytest.raises(SafetyError, match="Net IO X"):
-        motor.write_raw("09-16", 1, "ram")
-    assert controller.run_stops([motor]) == {} and not motor.net_io_on
+    assert not motor.net_io_on
     assert motor.write_raw("09-16", 1, "ram") == 1
 
 
@@ -1971,7 +1968,6 @@ def test_batches_refuse_net_io_input_rows_before_the_first_frame_while_x_may_be_
     controller, motor, drive = rig
     motor.access_level = 3
     motor.write_net_io(0b10, confirm=True)
-    motor.clear_net_io(confirm=True)
     values = {"01-04": 3500, "09-05": 1}
     refused = motor.check_many(values, "eep")
     assert set(refused) == {"09-05"} and "Net IO X" in str(refused["09-05"])
@@ -1981,14 +1977,6 @@ def test_batches_refuse_net_io_input_rows_before_the_first_frame_while_x_may_be_
     assert _downloads(controller.transport, sent) == [] and drive.eep[(1, 4)] != 3500
     assert controller.run_stops([motor]) == {}
     assert motor.check_many(values, "eep") == {}
-
-
-def test_write_net_io_refuses_x_the_stop_could_not_clear_under_inverted_logic(rig):
-    controller, motor, drive = rig
-    drive.ram[(9, 16)] = 0b11
-    with pytest.raises(NetIoInvertedError, match="09-16"):
-        motor.write_net_io(0b1, confirm=True)
-    assert drive.od[(0x3014, 0)] == 0 and not motor.net_io_on
 
 
 def _downloads(transport, since=0):

@@ -1,0 +1,206 @@
+import ast
+from pathlib import Path
+
+import pytest
+
+SRC = Path(__file__).resolve().parents[1] / "src"
+CODECS = {"errors", "frame", "mit", "sdo", "pdo", "nmt", "modbus", "params"}
+HARDWARE_LIBRARIES = {"serial", "can", "usb", "gs_usb"}
+USES_A_SESSION = {"motor", "cia402", "multidrive", "monitor", "catalog", "snapshot"}
+ABOVE_TRANSPORT = {"motor", "controller", "session", "multidrive"}
+THREAD_OWNERS = {"session": "the only RX thread", "motor": "the MIT watchdog"}
+THREAD_NAMES = {"Thread", "Timer"}
+
+
+def type_checking_only(tree: ast.Module) -> set[int]:
+    """ids of the import nodes under `if TYPE_CHECKING:`: they run only in a type checker."""
+    skipped = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.If):
+            continue
+        test = node.test
+        name = test.id if isinstance(test, ast.Name) else test.attr if isinstance(test, ast.Attribute) else ""
+        if name == "TYPE_CHECKING":
+            skipped |= {id(inner) for stmt in node.body for inner in ast.walk(stmt)}
+    return skipped
+
+
+def absolute_imports(tree: ast.Module, package: str) -> set[str]:
+    found = set()
+    skipped = type_checking_only(tree)
+    for node in ast.walk(tree):
+        if id(node) in skipped:
+            continue
+        if isinstance(node, ast.Import):
+            found |= {alias.name for alias in node.names}
+        elif isinstance(node, ast.ImportFrom):
+            base = package.split(".")[: len(package.split(".")) - (node.level - 1)] if node.level else []
+            module = ".".join([*base, *([node.module] if node.module else [])])
+            found.add(module)
+            found |= {f"{module}.{alias.name}" for alias in node.names}
+    return found
+
+
+def thread_uses(tree: ast.Module) -> list[int]:
+    """Lines that use threading.Thread or threading.Timer (call, subclass, alias) outside type annotations and
+    `if TYPE_CHECKING:`."""
+    modules, names = set(), set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            modules |= {alias.asname or alias.name for alias in node.names if alias.name == "threading"}
+        elif isinstance(node, ast.ImportFrom) and node.module == "threading":
+            names |= {alias.asname or alias.name for alias in node.names if alias.name in THREAD_NAMES}
+    skipped = type_checking_only(tree)
+    for node in ast.walk(tree):
+        annotations = []
+        if isinstance(node, ast.AnnAssign):
+            annotations = [node.annotation]
+        elif isinstance(node, ast.arg) and node.annotation:
+            annotations = [node.annotation]
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.returns:
+            annotations = [node.returns]
+        skipped |= {id(inner) for annotation in annotations for inner in ast.walk(annotation)}
+    return [
+        node.lineno
+        for node in ast.walk(tree)
+        if id(node) not in skipped
+        and (
+            (
+                isinstance(node, ast.Attribute)
+                and node.attr in THREAD_NAMES
+                and isinstance(node.value, ast.Name)
+                and node.value.id in modules
+            )
+            or (isinstance(node, ast.Name) and node.id in names)
+        )
+    ]
+
+
+def public_names(init: Path) -> dict[str, str]:
+    """Names `dexmart/__init__.py` re-exports, mapped to the module that defines them."""
+    if not init.exists():
+        return {}
+    found = {}
+    for node in ast.parse(init.read_text(encoding="utf-8")).body:
+        if isinstance(node, ast.ImportFrom) and node.level == 1 and node.module:
+            found |= {alias.asname or alias.name: node.module.split(".")[0] for alias in node.names}
+    return found
+
+
+def layer_findings(src: Path) -> list[str]:
+    findings = []
+    sdk = src / "dexmart"
+    exports = public_names(sdk / "__init__.py")
+    for path in sorted(sdk.rglob("*.py")):
+        parts = path.relative_to(src).with_suffix("").parts
+        name = ".".join(parts[1:])
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        used = absolute_imports(tree, ".".join(parts[:-1]))
+        own = {m.removeprefix("dexmart.").split(".")[0] for m in used if m.startswith("dexmart.")}
+        own = {exports.get(m, m) for m in own}
+        tops = {m.split(".")[0] for m in used}
+
+        def refuse(what: str, instead: str) -> None:
+            findings.append(f"dexmart/{'/'.join(parts[1:])}.py imports {what}: {instead}")
+
+        if tops & {"dexmart_hmi", "tkinter"}:
+            refuse("the HMI or tkinter", "the SDK runs without a display; put window code in src/dexmart_hmi")
+        if tops & HARDWARE_LIBRARIES and parts[1] != "transport":
+            refuse(
+                "a hardware library", "only dexmart/transport/ talks to adapters; the SDK core is stdlib only"
+            )
+        if name in CODECS and own - {"errors"}:
+            refuse(
+                ", ".join(sorted(own - {"errors"})), "a codec is pure: it takes and returns bytes and values"
+            )
+        reaches_down = own & {"session", "controller", "transport"}
+        if name in USES_A_SESSION and reaches_down:
+            refuse(", ".join(sorted(reaches_down)), "these use the Session that Controller hands them")
+        if parts[1] == "transport" and own & ABOVE_TRANSPORT:
+            refuse(
+                ", ".join(sorted(own & ABOVE_TRANSPORT)),
+                "a transport moves frames and knows nothing above them",
+            )
+        threads = thread_uses(tree)
+        if threads and name not in THREAD_OWNERS:
+            owners = ", ".join(f"{module}.py ({why})" for module, why in THREAD_OWNERS.items())
+            findings.append(
+                f"dexmart/{'/'.join(parts[1:])}.py:{threads[0]} starts a thread: the SDK's threads live in {owners}"
+            )
+    return findings
+
+
+def test_sdk_layers_hold():
+    findings = layer_findings(SRC)
+    assert findings == [], "\n".join(findings)
+
+
+INIT = "from .controller import Controller\nfrom .motor import Motor\nfrom . import mit\n"
+
+
+@pytest.mark.parametrize(
+    ("module", "text", "finding"),
+    [
+        ("monitor.py", "import dexmart_hmi.app\n", "monitor.py imports the HMI or tkinter"),
+        ("monitor.py", "import tkinter\n", "monitor.py imports the HMI or tkinter"),
+        ("nmt.py", "import can\n", "nmt.py imports a hardware library"),
+        ("modbus.py", "import serial\n", "modbus.py imports a hardware library"),
+        ("catalog.py", "import usb.util\n", "catalog.py imports a hardware library"),
+        ("catalog.py", "from gs_usb.gs_usb import GsUsb\n", "catalog.py imports a hardware library"),
+        ("mit.py", "from .session import Session\n", "mit.py imports session: a codec is pure"),
+        ("motor.py", "from .session import Session\n", "motor.py imports session: these use the Session"),
+        ("catalog.py", "from dexmart import controller\n", "catalog.py imports controller: these use"),
+        ("catalog.py", "from dexmart import Controller\n", "catalog.py imports controller: these use"),
+        ("snapshot.py", "from .transport.socketcan import x\n", "snapshot.py imports transport: these use"),
+        (
+            "transport/mock.py",
+            "from ..controller import Controller\n",
+            "imports controller: a transport moves",
+        ),
+        ("transport/mock.py", "from .. import Motor\n", "transport/mock.py imports motor: a transport moves"),
+        ("transport/mock.py", "from ..session import Session\n", "imports session: a transport moves"),
+        ("transport/mock.py", "from ..multidrive import x\n", "imports multidrive: a transport moves"),
+        (
+            "cia402.py",
+            "from threading import Thread\nw = Thread(target=print)\n",
+            "cia402.py:2 starts a thread",
+        ),
+        ("multidrive.py", "import threading\nt = threading.Timer(1, print)\n", "multidrive.py:2 starts a"),
+        ("transport/pycan.py", "import threading\nr = threading.Thread()\n", "pycan.py:2 starts a thread"),
+        ("cia402.py", "import threading\nclass W(threading.Thread):\n    pass\n", "cia402.py:2 starts a"),
+        ("cia402.py", "from threading import Thread as Th\nw = Th()\n", "cia402.py:2 starts a thread"),
+        ("cia402.py", "import threading as t\nw = t.Timer(1, print)\n", "cia402.py:2 starts a thread"),
+    ],
+)
+def test_each_layer_rule_catches_its_violation(tmp_path, module, text, finding):
+    sdk = tmp_path / "dexmart"
+    (sdk / "transport").mkdir(parents=True)
+    (sdk / "__init__.py").write_text(INIT, encoding="utf-8")
+    (sdk / module).write_text(text, encoding="utf-8")
+    findings = layer_findings(tmp_path)
+    assert len(findings) == 1 and finding in findings[0], findings
+
+
+def test_allowed_imports_and_threads_pass(tmp_path):
+    sdk = tmp_path / "dexmart"
+    (sdk / "transport").mkdir(parents=True)
+    files = {
+        "__init__.py": INIT,
+        "errors.py": "",
+        "pdo.py": "from .errors import ConfigError\n",
+        "motor.py": "import threading\nfrom .mit import encode\nwatchdog = threading.Thread(target=print)\n",
+        "session.py": "import threading\nfrom . import sdo\nrx = threading.Thread(target=print)\n",
+        "monitor.py": (
+            "import threading\nfrom typing import TYPE_CHECKING\nif TYPE_CHECKING:\n"
+            "    from .session import Session\n    w: threading.Thread\n    t = threading.Timer(1, print)\n"
+        ),
+        "catalog.py": (
+            "import threading\nimport timeit\nclock = timeit.Timer('pass')\n"
+            "def wait(worker: threading.Thread) -> threading.Thread:\n    return worker\n"
+        ),
+        "transport/mock.py": "from ..cia402 import OBJECTS\nfrom ..frame import Frame\n",
+        "transport/socketcan.py": "import socket\nimport can\nfrom .. import mit\n",
+    }
+    for name, text in files.items():
+        (sdk / name).write_text(text, encoding="utf-8")
+    assert layer_findings(tmp_path) == []

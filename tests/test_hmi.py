@@ -5956,8 +5956,6 @@ def test_the_deep_search_runs_only_on_the_channels_that_opened(app, mock_search,
 
 
 def test_the_deep_search_keeps_to_the_first_search_after_the_interface_changes(app, mock_search, monkeypatch):
-    """The 介面 box stays live during a search: switching it to CAN before agreeing to slave ids 33-254 still
-    searches those ids on the serial ports the first search opened."""
     import dexmart_hmi.app as hmi_app
     from dexmart_hmi import search
 

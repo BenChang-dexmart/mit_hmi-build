@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from tkinter import messagebox, ttk
-from typing import Any, Literal
+from typing import Any, Literal, NamedTuple
 
 from dexmart import Controller, __version__
 from dexmart.models import get_model
@@ -93,6 +93,11 @@ def parse_nodes(text: str) -> list[int]:
             raise ValueError(f"node ids must be 1-127 in ascending ranges: {part!r}")
         nodes.update(range(a, b + 1))
     return sorted(nodes)
+
+
+class FirstSearch(NamedTuple):
+    backends: list[str]
+    saved: dict
 
 
 @dataclass
@@ -554,13 +559,12 @@ class ConnectDialog(tk.Toplevel):
                 pass
         return saved
 
-    def _search_clicked(self, first: tuple | None = None, only: frozenset | None = None):
+    def _search_clicked(self, first: FirstSearch | None = None, only: frozenset | None = None):
         """自動搜尋: every channel of the selected interface family (CAN or UART) at every setting (reads only).
         It runs on its own thread so the dialog keeps painting; the button becomes 停止, which ends the search
         between two attempts. The dialog cannot close meanwhile, because the search holds an adapter (gs_usb
-        opens once). first: the (backends, saved) of a first search that found nothing; this one then searches
-        the slave ids it left out (_search_done asks first), only on the (backend, channel) pairs in `only`
-        (the ones that opened), whatever the form shows now."""
+        opens once). With `first`, it searches the slave ids that search left out, only on the (backend,
+        channel) pairs in `only`."""
         if self._searching:
             self._stop.set()
             self.search_button.state(["disabled"])
@@ -572,7 +576,7 @@ class ConnectDialog(tk.Toplevel):
         s = {k: v.get() for k, v in self.vars.items()}
         failed, self.failed = self.failed, None
         deep = first is not None
-        if first is not None:
+        if deep:
             backends, saved = first
         else:
             backends = ["gs_usb"] if failed else search_backends(s["backend"])
@@ -614,7 +618,9 @@ class ConnectDialog(tk.Toplevel):
             self.search_button.state(["!disabled"])
             self.configure(cursor="")
             self.note.configure(text="")
-            self._search_done(out[0], None if deep or failed else (backends, saved), failed, sum(planned))
+            self._search_done(
+                out[0], None if deep or failed else FirstSearch(backends, saved), failed, sum(planned)
+            )
 
         self._searching = True
         self._progress = ""
@@ -628,9 +634,13 @@ class ConnectDialog(tk.Toplevel):
             super().destroy()
 
     def _search_done(
-        self, outcomes, more=None, failed: BaseException | None = None, channels_searched: int = 0
+        self,
+        outcomes,
+        more: FirstSearch | None = None,
+        failed: BaseException | None = None,
+        channels_searched: int = 0,
     ):
-        """more: (backends, saved) of a first search, so that one that found nothing can offer the rest."""
+        """With `more`, a search that found nothing offers the slave ids it left out."""
         title = T("自動搜尋")
         if isinstance(outcomes, Exception):
             log.info("search", error=f"{type(outcomes).__name__}: {outcomes}")

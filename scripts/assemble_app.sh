@@ -18,7 +18,7 @@ cp src/dexmart/data/eds/*.eds app/eds/
 cp scripts/99-dexmart-gsusb-can.rules scripts/install-linux.sh packaging/README.txt docs/manual/DexmartHMI-Manual.pdf app/
 cp packaging/LICENSE-customer.txt app/LICENSE  # customers get the customer terms; the repo LICENSE covers the source
 cp packaging/THIRD-PARTY-NOTICES.txt app/
-( cd packaging/third-party-sources && sha256sum --quiet -c SHA256SUMS.txt )  # LGPL sources of the Windows exe, unmodified upstream archives
+( cd packaging/third-party-sources && sha256sum --quiet -c SHA256SUMS.txt )
 cp -r packaging/third-party-sources app/
 sed -i "s/@VERSION@/$ver/g" app/README.txt
 ( cd app && sha256sum DexmartHMI-* $(find driverlist -type f | sort) eds/* 99-dexmart-*.rules $(find third-party-sources -type f | sort) > SHA256SUMS.txt && cat SHA256SUMS.txt )

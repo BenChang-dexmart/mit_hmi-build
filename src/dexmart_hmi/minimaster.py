@@ -5,10 +5,9 @@ form and goes into the diagnostics zip.
 At every access level (`plan`): an SDO upload request (600h+node, command 40h) and the stops the SDK already
 sends (MIT FD to a connected node, Multi-Drive / Lite FREE and ISTOP to a drive whose RPDO prepare() found).
 
-At access level 3 (user decision 2026-11-30, Chaim's item 16; it replaces the 11-11 rule that nothing else is
-sent): frames that can make a motor run (`plan_motion`). Each is decoded into the SDK call that sends the same
-frame (MIT enable / send_mit / set_zero, write_raw, write_net_io, the Cia402 and MultiDrive methods,
-Controller.nmt / send_sync), never sent as raw bytes: the SDK's ranges, caps, watchdog, unknown-result write
+At access level 3, also frames that can make a motor run (`plan_motion`). Each is decoded into the SDK call that
+sends the same frame (MIT enable / send_mit / set_zero, write_raw, write_net_io, the Cia402 and MultiDrive
+methods, Controller.nmt / send_sync), never sent as raw bytes: the SDK's ranges, caps, watchdog, unknown-result write
 block and stop registration apply, so 急停, Esc, disconnect and close stop what Mini-Master started through
 Controller.run_stops (FD for MIT). A frame with no such call, or for a node that is not connected, is refused.
 One confirm per frame or per command list; refused while MIT streams on any axis or another window controls
@@ -257,7 +256,7 @@ def _mit_motion(m, data: bytes) -> Motion:
         if limits is None:
             raise SafetyError(T("Node {n}：先送 FC（MIT 未準備）", n=m.node))
         values = mit.decode_command(data, limits)
-        if mit.encode_command(*values, limits) != data:  # send_mit would put other bytes on the bus
+        if mit.encode_command(*values, limits) != data:
             raise SafetyError(T("Node {n}：這個 MIT 幀重新編碼後不同，不送出。", n=m.node))
         m.send_mit(*values)
 
@@ -443,7 +442,7 @@ class MiniMasterWindow(tk.Toplevel):
         self._job = None
         self._script = None  # steps of the command list that is running
         self._at = 0
-        self._script_gen = 0  # App.stop_gen when the running list was confirmed
+        self._script_gen = 0
         self.sdo_stop_nodes: set[int] = set()
         self.free_subids: set[int] = set()
         self.lite_free_subids: set[int] = set()
@@ -615,13 +614,12 @@ class MiniMasterWindow(tk.Toplevel):
 
             def drive():
                 for m in motors:
-                    m._require_control()  # the control gate, as the Multi-Drive window's UART motion
-                # before the send: a stop after this covers them
+                    m._require_control()
                 (self.lite_free_subids if lite else self.free_subids).update(ids)
                 return transport.send_raw(frame)
 
             return Send("motion", what, drive, ids, frame)
-        if body[0] == modbus.BROADCAST:  # every row a stop
+        if body[0] == modbus.BROADCAST:
             return Send("stop", what, lambda: transport.send_raw(frame, listen=0.02), (), frame)
         return Send("read", what, lambda: transport.send_raw(frame), (), frame)
 
@@ -644,7 +642,7 @@ class MiniMasterWindow(tk.Toplevel):
         except ValueError as exc:
             return self._fail(str(exc), then)
         done = self._done(send, then)
-        if send.kind == "stop":  # now, on this thread, like the emergency stop: never behind the worker queue
+        if send.kind == "stop":
             try:
                 result = send.call()
             except Exception as exc:  # a full TX queue or BUS-OFF: a command list must hear of it

@@ -4551,8 +4551,8 @@ def test_session_tap_sees_rx_and_tx_and_a_failing_tap_is_harmless():
 
 
 def test_minimaster_motion_frames_need_level_3_and_a_confirm(app, monkeypatch):
-    """Chaim 11-30 item 16: level 3 sends frames that can make a motor run, through the SDK call that sends the
-    same frame; level 0 keeps the 11-11 rule."""
+    """Level 3 sends frames that can make a motor run, through the SDK call that sends the same frame; level 0
+    refuses them."""
     from dexmart import mit
 
     rec = _recorder(app, monkeypatch)
@@ -4564,13 +4564,13 @@ def test_minimaster_motion_frames_need_level_3_and_a_confirm(app, monkeypatch):
     rec.answer = False
     win.send_frame("006#FFFFFFFFFFFFFFFC")
     _pump(app, 0.2)
-    assert len(rec.asked) == 1 and "MIT FC（Node 6）" in rec.asked[0] and not rec.errors  # No: no box
+    assert len(rec.asked) == 1 and "MIT FC（Node 6）" in rec.asked[0] and not rec.errors
     assert mit.ENTER_MOTOR_MODE not in drive.mit_frames
     rec.answer = True
     win.send_frame("006#FFFFFFFFFFFFFFFC")
     _until(app, lambda: mit.ENTER_MOTOR_MODE in drive.mit_frames)
-    assert app.motor.enable_attempted and app.motor.limits is not None  # prepare() ran: the ranges are read
-    assert not win.sdo_stop_nodes  # MIT: the watchdog and FD stop it, no SDO stop to keep the bus free for
+    assert app.motor.enable_attempted and app.motor.limits is not None
+    assert not win.sdo_stop_nodes
     for text in (
         "007#FFFFFFFFFFFFFFFC",  # node 7 is not connected: no stop could reach it
         "186#0000",  # a TPDO id: a reply, not a command
@@ -4638,7 +4638,7 @@ def test_minimaster_stop_during_a_motion_send_is_sent_again_after_it(app, monkey
     assert not app._controlled()
     win.send_frame("606#2B14300001000000")
     _until(app, lambda: seen and not m._net_io_written)
-    assert seen == [1] and drive.od[(0x3014, 0)] == 0 and not rec.errors  # X = 0 went out after the X = 1
+    assert seen == [1] and drive.od[(0x3014, 0)] == 0 and not rec.errors
 
 
 def test_minimaster_stop_landing_while_switch_on_goes_out_ends_with_disable_voltage(app, monkeypatch):
@@ -4701,11 +4701,11 @@ def test_minimaster_motion_is_refused_under_another_holder_and_while_mit_streams
     notes = []
     monkeypatch.setattr(app, "note", lambda text, *a, **k: notes.append(text))
     win.send_frame("006#FFFFFFFFFFFFFFFC")
-    assert notes and "MIT" in notes[-1] and not rec.asked and not rec.errors  # status bar, no box
+    assert notes and "MIT" in notes[-1] and not rec.asked and not rec.errors
 
 
 def test_minimaster_motion_is_refused_while_the_cia402_window_holds_the_node(app, monkeypatch):
-    """Review: a level-3 frame that set no CiA 402 state must not waive the CiA 402 window's hold."""
+    """A level-3 frame that set no CiA 402 state must not waive the CiA 402 window's hold."""
     rec = _recorder(app, monkeypatch)
     _ready(rec)
     app.access_level = 3
@@ -4745,7 +4745,7 @@ def test_minimaster_motion_command_list_confirms_once_and_ends_on_esc(app, monke
     rec = _recorder(app, monkeypatch)
     _connect(app)
     win, drive = app.minimaster, _drive(app)
-    app.motor.set_watchdog(1.0)  # DELAY 30 + a busy test machine must not trip the 0.1 s watchdog
+    app.motor.set_watchdog(1.0)
     path = tmp_path / "mit.CL"
     path.write_text("CMD 006#FFFFFFFFFFFFFFFC\nDELAY 30\nCMD 006#7FFF7FF000000800\nDELAY 30\n")
     win.run_script(path)
@@ -4754,7 +4754,7 @@ def test_minimaster_motion_command_list_confirms_once_and_ends_on_esc(app, monke
     win.cycle.set(True)
     win.run_script(path)
     assert len(rec.asked) == 1 and "MIT FC" in rec.asked[0] and "控制幀" in rec.asked[0]
-    _until(app, lambda: drive.mit_frames.count(mit.ENTER_MOTOR_MODE) >= 2)  # looping, no second box
+    _until(app, lambda: drive.mit_frames.count(mit.ENTER_MOTOR_MODE) >= 2)
     assert len(rec.asked) == 1
     app.emergency_stop()
     assert win._script is None

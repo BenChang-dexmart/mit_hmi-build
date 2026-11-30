@@ -88,7 +88,6 @@ TABLE: dict[str, str] = {
     "cansend 格式，例如 603#4000100000000000。": "cansend form, e.g. 603#4000100000000000.",
     "監聽": "Listen",
     "{w}：回覆 {r}": "{w}: reply {r}",
-    # Mini-Master at access level 3
     "存取等級 3 可送會讓馬達運轉的幀。": "Access level 3 sends frames that can make a motor run.",
     "Node {n} 未連線：急停無法停止它，不送出。": "Node {n} is not connected: the emergency stop cannot stop it. Not sent.",
     "SubID {n} 未連線：急停無法停止它，不送出。": "SubID {n} is not connected: the emergency stop cannot stop it. Not sent.",

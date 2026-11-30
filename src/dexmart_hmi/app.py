@@ -1602,7 +1602,7 @@ class App(tk.Tk):
 
     def _rebuild(self):
         self._close_axis_windows()  # reopened in the new language on demand
-        old = self.minimaster  # the bus capture and what it drove outlive the window rebuild
+        old = self.minimaster
         for page in self._listeners:
             page.on_disconnected()
         for win in (
@@ -2415,8 +2415,8 @@ class App(tk.Tk):
             pass
         self.netio.page.clear_ticks()
         try:
-            self.minimaster.on_stop()  # its command list ends; on UART, FREE to the SubIDs it drove
-        except Exception as exc:  # nothing may skip the stops below
+            self.minimaster.on_stop()
+        except Exception as exc:
             log.error("emergency stop: Mini-Master stop failed", error=repr(exc))
         if controller is None:
             return

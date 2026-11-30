@@ -252,7 +252,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <p><span class="step">Step 1</span>　滑鼠雙擊要修改的參數，出現小算盤。</p>
 <p><span class="step">Step 2</span>　選擇寫入對象：「數值」寫 EEP，「Ram」寫 RAM。程式啟動後第一次是「數值」，之後沿用上一次寫入時選的對象，寫入前請看一眼。小算盤會先填入目前的值，第一個按鍵會取代它。「預設值」「最大值」「最小值」寫的是驅動器自己的預設值表與最大／最小值表，只有存取等級 3 可以選（見下方的說明框）；存取等級 0 時是灰色。</p>
 <p><span class="step">Step 3</span>　輸入數值（點擊數字或用鍵盤）。以 bit 定義的參數可以直接點 Bit 列的 0／1 切換；每一格上方的小字是 bit 編號，左邊是 bit 15、右邊是 bit 0，例如要改 bit 1 就點標著 1 的那一格（右邊數來第二格）。灰色的 bit 是不能寫的位元。上方顯示允許的範圍與 16 進位值。<span class="unv" data-mark="M11" data-step="無對應步驟（8.2「參數小算盤 Bit 列」）">尚未經實機驗證</span></p>
-<p><span class="step">Step 4</span>　點擊 OK。寫 EEP、預設值、最大值或最小值時會先出現確認框，寫出 Node、舊值與新值；按「是」才寫入。寫入後程式會讀回確認。</p>
+<p><span class="step">Step 4</span>　點擊 OK。寫 EEP、預設值、最大值或最小值時會先出現確認框，寫出 Node、舊值與新值；按「是」才寫入。寫預設值、最大值或最小值時，程式在送出前再讀一次該表：已經不是確認框上的舊值（例如被其他工具改過）就不寫入，請重新讀取後再改；數值也要在參數檔的最小值～最大值之內，選單裡有、但超出參數檔範圍的值（例如 01-11 的 6）不能寫進這三個表。寫入後程式會讀回確認；讀回失敗時狀態列寫「已寫入，但讀回失敗」，請重新讀取確認目前的值。</p>
 <p><span class="step">Step 5</span>　生效方式為 C 的參數，寫完要按工具列的 C（Configure）。</p>
 <figure><img src="img/calc.png" style="width:40%"><figcaption>圖 3-2　小算盤</figcaption></figure>
 <div class="info">寫入前程式會依參數檔與驅動器自己的最大／最小值檢查，超出範圍會拒絕。寫入結果不明時（例如逾時），之後的寫入會全部封鎖，需重新連線。寫入 01-11（控制模式）後，不論寫到 RAM 或 EEP，都要按 C、Reset Drive 或重新上電，才能再使用控制功能。MIT 控制中不能寫參數，控制中（MIT、CiA 402、Multi-Drive）不能按 C 或寫 01-11：先停止。</div>

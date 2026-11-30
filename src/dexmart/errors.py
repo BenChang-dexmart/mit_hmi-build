@@ -41,7 +41,11 @@ class SdoAbortError(DexmartError):
         super().__init__(f"node {node} {index:04X}h:{sub:02X}h SDO abort 0x{code:08X}: {text}")
 
 
-class ReadbackMismatchError(DexmartError):
+class ReadbackError(DexmartError):
+    """A write was acknowledged, so it was written, but reading it back failed: the value now held is unknown."""
+
+
+class ReadbackMismatchError(ReadbackError):
     """A write was acknowledged, but reading it back gave a different value."""
 
 

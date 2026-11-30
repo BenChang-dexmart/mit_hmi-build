@@ -27,6 +27,7 @@ from dexmart.cia402 import (
 from dexmart.driverlist import FileSet
 from dexmart.errors import (
     ConfigError,
+    ReadbackError,
     SafetyError,
     SdoAbortError,
     SdoProtocolError,
@@ -314,12 +315,14 @@ class CalcDialog(tk.Toplevel):
         self.display.set(value)
 
     def _ok(self):
+        target = self.target.get()
+        table = target in LIMIT_TABLES
         try:
-            raw = self.entry.check_raw(int(self.display.get()))
+            raw = self.entry.check_raw(int(self.display.get()), table=table)
         except Exception as exc:
             self.app.error(self.title(), str(exc), parent=self)
             return
-        target, pid, m, entry, file = self.target.get(), self.pid, self.motor, self.entry, self.file
+        pid, m, entry, file = self.pid, self.motor, self.entry, self.file
         app, on_written, gen = self.app, self.on_written, self.app.stop_gen
         changed = T("Node {n}：驅動器型號已變更，{pid} 未寫入，請重新開啟。", n=m.node, pid=pid)
         if m is not app.motor or m.driver is not file:
@@ -327,24 +330,34 @@ class CalcDialog(tk.Toplevel):
             app.warn(self.title(), changed if m is app.motor else moved, parent=self)
             self.destroy()
             return
-        table = target in LIMIT_TABLES
         mit_only = pid != "01-11" and not table
         if app.refuse_while_controlled(self.title(), m, mit_only=mit_only):
             return
+        old = self.values.get(target)
         if table:
-            old = self.values.get(target)
+            if old is None:  # the write compares the table with the value shown: there is none
+                app.warn(
+                    self.title(),
+                    T(
+                        "Node {n}：{pid} 的{table}未讀到，請重新讀取再寫入。",
+                        n=m.node,
+                        pid=pid,
+                        table=T(_TABLE_LABELS[target]),
+                    ),
+                    parent=self,
+                )
+                return
             text = T(
                 "Node {n}：把 {pid} 的{table}改為 {new}？\n{old} → {new}",
                 n=m.node,
                 pid=pid,
                 table=T(_TABLE_LABELS[target]),
-                old="?" if old is None else old,
+                old=old,
                 new=raw,
             )
             if not app.ask(self.title(), text, parent=self, icon="warning"):
                 return
         elif target == "eep":
-            old = self.values.get("eep")
             text = T(
                 "Node {n}：把 {pid} 寫入 EEP？\n{old} → {new}\n斷電後仍保留。",
                 n=m.node,
@@ -370,12 +383,17 @@ class CalcDialog(tk.Toplevel):
             log.info("parameter write", node=m.node, pid=pid, target=target, value=raw)
             if not table:
                 self.app.calc_target = target
-            m.write_raw(
-                pid, raw, target, confirm=target != "ram", driver=file, stop=lambda: app.stop_gen != gen
-            )
             try:
-                return m.read_raw(pid, target)
-            except Exception as exc:  # the write itself went through: say so, not "write failed"
+                return m.write_raw(
+                    pid,
+                    raw,
+                    target,
+                    confirm=target != "ram",
+                    driver=file,
+                    stop=lambda: app.stop_gen != gen,
+                    expected=old if table else None,  # compare-and-set against the value in the box
+                )
+            except ReadbackError as exc:  # the download was acknowledged: say so, not "write failed"
                 return exc
 
         def done(back):

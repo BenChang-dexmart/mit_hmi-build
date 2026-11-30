@@ -20,6 +20,7 @@ from .errors import (
     ConfigError,
     DexmartError,
     MotorFaultError,
+    ReadbackError,
     ReadbackMismatchError,
     SafetyError,
     SdoAbortError,
@@ -477,13 +478,16 @@ class Motor:
         confirm: bool = False,
         driver: DriverFile | None = None,
         stop=None,
+        expected: int | None = None,
     ) -> int:
         """Write a raw register value within the DRIVERLIST range, then read it back. With `driver` (the file
         whose name and range the caller showed), refused unless that file is still the one in use, checked under
         the same lock as the write: a file change or language reload cannot land between check and write.
         stop: optional callable checked right before the download; True refuses the write (SafetyError).
-        target may also be a limit table ('default', 'max', 'min'): see _check_limit_table()."""
-        return self._write(pid, raw, target, confirm=confirm, driver=driver, stop=stop)
+        target may also be a limit table ('default', 'max', 'min'): see _check_limit_table(). A table write
+        needs `expected`, the table value the caller showed: refused when the drive holds another one.
+        A failed read-back after the acknowledged download raises ReadbackError (written, value unknown)."""
+        return self._write(pid, raw, target, confirm=confirm, driver=driver, stop=stop, expected=expected)
 
     def _write(
         self,
@@ -496,6 +500,7 @@ class Motor:
         driver: DriverFile | None = None,
         page_select: bool = False,
         stop=None,
+        expected: int | None = None,
     ) -> int:
         if target not in WRITE_TARGETS + LIMIT_TABLES:
             raise ConfigError(f"writes go to {', '.join(WRITE_TARGETS + LIMIT_TABLES)}, not {target!r}")
@@ -503,6 +508,10 @@ class Motor:
             raise SafetyError("EEPROM write needs confirm=True")
         if target in LIMIT_TABLES and not confirm:
             raise SafetyError(f"a write to the {target} table needs confirm=True")
+        if target in LIMIT_TABLES and expected is None:
+            raise SafetyError(
+                f"a write to the {target} table needs expected=, the {target} value shown before the write"
+            )
         index, sub = ParamId.parse(pid).address(target)
         # 09-17 selects the dynamic page: never between read_dynamic()'s select and read
         page_lock = self._dynamic_lock if pid == "09-17" else contextlib.nullcontext()
@@ -513,14 +522,16 @@ class Motor:
             self._check_rule(entry, page_select=page_select)
             if target in LIMIT_TABLES:
                 self._check_limit_table(entry)
-            raw = entry.check_raw(raw)
+            raw = entry.check_raw(raw, table=target in LIMIT_TABLES)
             joint_gain = raw and (index, sub) in _JOINT_GAIN_OBJECTS
             if joint_gain and self._cia402 is not None and self._cia402.enabled:
                 # Basic Joint Control gains act at once: Ks >= 300 oscillated on the PJI106 (bench 2026-11-12),
                 # and Kp pulls the shaft back to the 607Ah recorded at enable. Under _op_lock, as the check in
                 # enable_operation(): a write waiting for the lock cannot land between that check and enable.
                 raise SafetyError(f"{pid} (Basic Joint Control gain) is not written while CiA 402 is enabled")
-            return self._write_locked(pid, entry, index, sub, raw, target, invalidate, stop, page_select)
+            return self._write_locked(
+                pid, entry, index, sub, raw, target, invalidate, stop, page_select, expected
+            )
 
     def _check_pinned_locked(self, driver: DriverFile | None, what: str) -> None:
         if driver is not None and self._driver is not driver:
@@ -626,11 +637,17 @@ class Motor:
                 "are not written"
             )
 
-    def _check_limit_order(self, pid: str, target: str, raw: int) -> None:
-        """With raw in its table the drive must keep Min <= Default, EEP, RAM <= Max: how it treats a value
-        outside its own range is UNKNOWN."""
+    def _check_limit_order(self, pid: str, target: str, raw: int, expected: int | None) -> None:
+        """The table must still hold `expected`, the value the caller showed (compare-and-set: these are the
+        last reads before the download), and with raw in its table the drive must keep
+        Min <= Default, EEP, RAM <= Max: how it treats a value outside its own range is UNKNOWN."""
         p = ParamId.parse(pid)
         now = {t: self._sdo.read_u16(*p.address(t)) for t in READ_TARGETS}
+        if now[target] != expected:
+            raise SafetyError(
+                f"node {self.node} {pid}: the {target} table now holds {now[target]}, not the {expected} "
+                f"shown; {raw} not sent. Re-read and try again"
+            )
         now[target] = raw
         lo, hi = now["min"], now["max"]
         for t, name in (("default", "Default"), ("eep", "EEP"), ("ram", "RAM")):
@@ -651,6 +668,7 @@ class Motor:
         invalidate: bool,
         stop,
         page_select: bool,
+        expected: int | None,
     ) -> int:
         """The last checks before the download, after the round-trip reads: a stop or a lower access level
         may have landed during them. The driver file cannot change: use_driver_file() waits for _op_lock."""
@@ -658,7 +676,7 @@ class Motor:
         self._check_mask(pid, entry.writable_mask, index, sub, raw)
         limit_table = target in LIMIT_TABLES
         if limit_table:
-            self._check_limit_order(pid, target, raw)
+            self._check_limit_order(pid, target, raw, expected)
         elif entry.check_drive_range:
             self._check_drive_range(pid, raw)
         if stop is not None and stop():
@@ -691,7 +709,12 @@ class Motor:
             raise
         if mode_write:  # again: a boot-up seen during the download must not clear it
             self._set_mode_pending()
-        back = self._sdo.read_u16(index, sub)
+        try:
+            back = self._sdo.read_u16(index, sub)
+        except DexmartError as exc:  # the download was acknowledged: written, as for a mismatch no block
+            raise ReadbackError(
+                f"node {self.node} {pid} {target}: {raw} written, read-back failed, value unknown: {exc}"
+            ) from exc
         if back != raw:
             raise ReadbackMismatchError(f"node {self.node} {pid} {target}: wrote {raw}, read back {back}")
         return raw

@@ -2223,6 +2223,78 @@ def test_limit_table_write_asks_first_and_reads_back(app, monkeypatch):
     assert app.calc_target == "eep"  # the next keypad does not start on a limit table
 
 
+def _table_keypad(app, monkeypatch, pid):
+    """A level-3 keypad on pid's Max table, opened with the drive's values; returns
+    (dialog, drive, asked texts, error boxes)."""
+    from dexmart_hmi.pages import CalcDialog
+
+    _connect(app)
+    app.access_level = 3
+    drive, asked, errors = _drive(app), [], []
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda title, text, **k: asked.append(text) or True)
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda title, text, **k: errors.append(text))
+    key = tuple(int(x) for x in pid.split("-"))
+    values = {t: getattr(drive, t)[key] for t in ("eep", "ram", "default", "max", "min")}
+    d = CalcDialog(app, pid, values)
+    d.target.set("max")
+    d._target_picked()
+    return d, drive, asked, errors
+
+
+def test_limit_table_write_keeps_an_enum_row_inside_the_files_range(app, monkeypatch):
+    """OMS2 01-11: file Max 5, MIT enum member 6: a Max-table 6 is refused before the confirm box."""
+    d, drive, asked, errors = _table_keypad(app, monkeypatch, "01-11")
+    try:
+        d.display.set("6")
+        d._ok()
+        _pump(app, 0.3)
+        assert asked == [] and errors and "0..5" in errors[0] and drive.max[(1, 11)] == 0xFFFF
+    finally:
+        d.destroy()
+
+
+def test_limit_table_write_is_refused_when_the_table_changed_behind_the_confirm_box(app, monkeypatch):
+    d, drive, asked, errors = _table_keypad(app, monkeypatch, "03-05")
+    shown = drive.max[(3, 5)]
+
+    def changed_meanwhile(title, text, **k):
+        asked.append(text)
+        drive.max[(3, 5)] = 950  # another tool wrote Max while the box was open
+        return True
+
+    monkeypatch.setattr("tkinter.messagebox.askyesno", changed_meanwhile)
+    d.display.set("900")
+    d._ok()
+    _until(app, lambda: errors, 30.0)
+    assert f"{shown} → 900" in asked[0] and "950" in errors[0] and drive.max[(3, 5)] == 950
+
+
+def test_limit_table_write_with_a_failed_read_back_says_written(app, monkeypatch):
+    from dexmart.errors import SdoTimeoutError
+
+    d, drive, asked, errors = _table_keypad(app, monkeypatch, "03-05")
+    m = app.motor
+    download, read_u16, downloaded = m._download, m._sdo.read_u16, []
+
+    def acked(*args, **kwargs):
+        download(*args, **kwargs)
+        downloaded.append(True)
+
+    def read(index, sub):
+        if len(downloaded) == 1:  # the first read after the download: the read-back
+            downloaded.append(True)
+            raise SdoTimeoutError("no reply")
+        return read_u16(index, sub)
+
+    monkeypatch.setattr(m, "_download", acked)
+    monkeypatch.setattr(m._sdo, "read_u16", read)
+    d.display.set("900")
+    d._ok()
+    _until(app, lambda: "03-05" in str(app.status_label.cget("text")), 30.0)
+    assert errors == [] and drive.max[(3, 5)] == 900
+    assert "已寫入，但讀回失敗" in str(app.status_label.cget("text"))
+
+
 def test_params_page_offline_view_shows_a_file_and_hides_when_connected(app):
     params = app.pages["params"]
     labels = params.offline_box.cget("values")

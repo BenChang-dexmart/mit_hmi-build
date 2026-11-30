@@ -154,7 +154,11 @@ class MitGroupPage(ttk.Frame):
             n = self.selected.get()
             if self._syncing or n not in self.rows:
                 return
-            self.rows[n][k].set(f"{snap_value(float(value), step, digits):g}")
+            scale = self.scales[k]  # its range follows the selected motor (tau)
+            snapped = snap_value(
+                float(value), step, digits, float(scale.cget("from")), float(scale.cget("to"))
+            )
+            self.rows[n][k].set(f"{snapped:g}")
             self.push(n)
 
         return snap

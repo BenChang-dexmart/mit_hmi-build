@@ -2006,12 +2006,39 @@ def _all_widgets(w):
 def test_mit_snap_value_keeps_the_step_and_drops_float_noise():
     from dexmart_hmi.pages import snap_value
 
-    assert snap_value(0.48684210526315796, 0.001, 4) == 0.487
-    assert snap_value(1.23456, 0.1, 2) == 1.2
-    assert snap_value(42.6, 1.0, 1) == 43.0
-    assert snap_value(-0.0001, 0.001, 4) == 0.0
-    assert str(snap_value(-0.0001, 0.001, 4)) == "0.0"  # no "-0.0"
-    assert snap_value(0.3, 0.1, 2) == 0.3  # 0.30000000000000004 before rounding
+    assert snap_value(0.48684210526315796, 0.001, 4, -12.0, 12.0) == 0.487
+    assert snap_value(1.23456, 0.1, 2, -12.0, 12.0) == 1.2
+    assert snap_value(42.6, 1.0, 1, 0.0, 100.0) == 43.0
+    assert snap_value(-0.0001, 0.001, 4, -12.0, 12.0) == 0.0
+    assert str(snap_value(-0.0001, 0.001, 4, -12.0, 12.0)) == "0.0"  # no "-0.0"
+    assert snap_value(0.3, 0.1, 2, -12.0, 12.0) == 0.3  # 0.30000000000000004 before rounding
+
+
+def test_mit_snap_value_never_leaves_the_range():
+    from dexmart_hmi.pages import MitPage, snap_value
+
+    assert snap_value(1.75, 0.1, 2, -1.75, 1.75) == 1.7
+    assert snap_value(-1.75, 0.1, 2, -1.75, 1.75) == -1.7
+    assert snap_value(1.2345, 0.1, 2, -1.75, 1.75) == 1.2
+    assert snap_value(2.005, 0.01, 3, -2.005, 2.005) == 2.0
+    assert snap_value(-2.005, 0.01, 3, -2.005, 2.005) == -2.0
+    for key, _label, lo, hi, _init, digits, step in MitPage.FIELDS:
+        for end in (lo, hi):
+            assert lo <= snap_value(end, step, digits, lo, hi) <= hi, key
+
+
+def test_mit_page_slider_dragged_to_an_end_stays_inside_the_field_range(app):
+    from dexmart_hmi.pages import MitPage
+
+    page = MitPage(app, app)
+    try:
+        scales = [w for w in _all_widgets(page) if w.winfo_class() == "TScale"]
+        for scale, (key, _label, lo, hi, _init, _digits, _step) in zip(scales, MitPage.FIELDS):
+            for end in (lo, hi):
+                scale.tk.call(scale.cget("command"), str(end))
+                assert lo <= page.vars[key].get() <= hi, (key, end)
+    finally:
+        page.destroy()
 
 
 def test_mit_page_fields_slider_snaps_and_feedback_digits(app):
@@ -7095,6 +7122,20 @@ def test_mit_group_tau_slider_range_is_the_smaller_of_5_and_the_peak_torque(mult
         lo_label, hi_label = page._range_labels["tau"]
         assert lo_label.cget("text") == f"{-limit:g}" and hi_label.cget("text") == f"{limit:g}"
     assert float(page.scales["kp"].cget("to")) == 100.0
+
+
+def test_mit_group_slider_dragged_to_an_end_stays_inside_the_slider_range(multi, monkeypatch):
+    import dataclasses
+
+    page, _asked = _group(multi, monkeypatch)
+    m = multi.controller.motors[7]
+    monkeypatch.setattr(m, "model", dataclasses.replace(m.model, peak_torque_nm=2.005))
+    _radio(page, 7).invoke()
+    for k, scale in page.scales.items():
+        lo, hi = float(scale.cget("from")), float(scale.cget("to"))
+        for end in (lo, hi):
+            scale.tk.call(scale.cget("command"), str(end))
+            assert lo <= float(page.rows[7][k].get()) <= hi, (k, end)
 
 
 def test_mit_group_slider_drag_writes_the_field_and_pushes_only_that_axis(multi, monkeypatch):

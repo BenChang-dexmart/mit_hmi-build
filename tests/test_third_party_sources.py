@@ -2,6 +2,7 @@ import hashlib
 import re
 import shutil
 import subprocess
+import tarfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -19,12 +20,22 @@ def _pins() -> dict[str, str]:
     return dict(re.findall(r"^([A-Za-z0-9_.-]+)==([^\s\\]+)", text, re.MULTILINE))
 
 
+def _archive_version(package: str, archive: Path) -> str:
+    with tarfile.open(archive) as tar:
+        if package == "python-can":
+            pkg_info = tar.extractfile(f"{archive.name.removesuffix('.tar.gz')}/PKG-INFO").read().decode()
+            return re.search(r"^Version: (\S+)$", pkg_info, re.MULTILINE).group(1)
+        header = tar.extractfile(f"{archive.name.removesuffix('.tar.bz2')}/libusb/version.h").read().decode()
+        parts = dict(re.findall(r"#define LIBUSB_(MAJOR|MINOR|MICRO) (\d+)", header))
+        return f"{parts['MAJOR']}.{parts['MINOR']}.{parts['MICRO']}"
+
+
 def test_each_lgpl_pin_of_the_windows_exe_has_its_source_archive():
     pins = _pins()
     for package, pattern in LGPL_ARCHIVES.items():
-        assert (SOURCES / pattern.format(pins[package])).is_file(), (
-            f"{package}=={pins[package]} has no source archive"
-        )
+        archive = SOURCES / pattern.format(pins[package])
+        assert archive.is_file(), f"{package}=={pins[package]} has no source archive"
+        assert _archive_version(package, archive) == pins[package], archive.name
 
 
 def test_the_manifest_lists_every_archive_with_its_hash():
@@ -70,12 +81,15 @@ def test_the_release_folder_carries_the_sources_with_their_hashes(tmp_path):
     tree = _assemble_tree(tmp_path)
     result = _assemble(tmp_path, tree)
     assert result.returncode == 0, result.stderr
-    app = tree / "app"
-    for name, digest in _sums(SOURCES / "SHA256SUMS.txt").items():
-        assert (app / "third-party-sources" / name).read_bytes() == (SOURCES / name).read_bytes()
-        assert _sums(app / "SHA256SUMS.txt")[f"third-party-sources/{name}"] == digest
-    assert (app / "third-party-sources/README.txt").is_file()
-    assert "third-party-sources/" in (app / "README.txt").read_text(encoding="utf-8")
+    shipped = tree / "app" / "third-party-sources"
+    assert sorted(p.name for p in shipped.iterdir()) == sorted(p.name for p in SOURCES.iterdir())
+    top_sums = _sums(tree / "app" / "SHA256SUMS.txt")
+    for source in SOURCES.iterdir():
+        assert (shipped / source.name).read_bytes() == source.read_bytes()
+        assert (
+            top_sums[f"third-party-sources/{source.name}"] == hashlib.sha256(source.read_bytes()).hexdigest()
+        )
+    assert "third-party-sources/" in (tree / "app" / "README.txt").read_text(encoding="utf-8")
 
 
 def test_a_changed_archive_stops_before_the_old_release_folder_is_touched(tmp_path):

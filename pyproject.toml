@@ -16,7 +16,7 @@ dev = ["pytest>=8", "ruff>=0.12"]
 where = ["src"]
 
 [tool.setuptools.package-data]
-dexmart = ["data/*.json", "data/driverlist/*", "data/eds/*.eds"]
+dexmart = ["data/*.json", "data/driverlist-trusted.txt", "data/driverlist/*", "data/eds/*.eds"]
 dexmart_hmi = ["assets/*.png"]
 
 [tool.pytest.ini_options]

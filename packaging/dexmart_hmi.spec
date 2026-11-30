@@ -34,6 +34,7 @@ if importlib.util.find_spec("libusb"):
 # exact lists: a glob such as "data/driverlist/*" would also ship untracked notes left in those folders
 DEXMART_DATA = ["data/models.json", "data/params.json", "data/driverlist/*.mdi2", "data/driverlist/*.ddi2"]
 DEXMART_DATA += ["data/eds/*.eds"]
+DEXMART_DATA += ["data/driverlist-trusted.txt"]
 HMI_DATA = ["assets/logo-28.png", "assets/logo-56.png"]
 
 a = Analysis(

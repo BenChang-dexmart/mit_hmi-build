@@ -1,6 +1,8 @@
 """A_HMI DRIVERLIST files (.mdi2 parameters, .ddi2 data pages) and the Modbus -> CANopen address rule."""
 
 import csv
+import functools
+import hashlib
 import io
 import itertools
 import re
@@ -156,6 +158,7 @@ class DriverFile:
     origin: str = ""  # "external" (EXTERNAL_DIR) or "bundled"
     source: str = ""  # the .mdi2 path, or its file name when bundled
     has_ddi2: bool = True
+    published: bool = True
     optables: OpTables = field(default_factory=OpTables)
 
 
@@ -422,6 +425,61 @@ def _text(path: Path | Traversable) -> str:
     return path.read_text(encoding="utf-8-sig")
 
 
+TRUSTED_LIST = "driverlist-trusted.txt"
+
+
+def _read_as_scanned(path: Path | Traversable, found: "FileSet") -> str:
+    """The file's text, refused (ValueError) when its header is no longer the one the scan matched."""
+    text = _text(path)
+    header = _header(list(itertools.islice(csv.reader(io.StringIO(text)), 8)))
+    if header != (found.model, found.fw, found.version):
+        raise ValueError(f"{path.name}: header {header} changed after the scan")
+    return text
+
+
+def _digest(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def content_hash(path: Path | Traversable) -> str:
+    """SHA-256 of the decoded text: a copy with a BOM or other line endings has the same hash, any edit does not."""
+    return _digest(_text(path))
+
+
+def _suffix(name: str) -> str:
+    return Path(name).suffix.lower()
+
+
+@functools.cache
+def published_hashes() -> dict[str, str]:
+    """Content hash -> the published file's suffix (.mdi2 or .ddi2)."""
+    text = files("dexmart").joinpath("data", TRUSTED_LIST).read_text(encoding="utf-8")
+    rows = (line.split(None, 1) for line in text.splitlines() if line.strip() and not line.startswith("#"))
+    return {digest: _suffix(name.strip()) for digest, name in rows}
+
+
+def _all_published(read: list[tuple[Path | Traversable, str]]) -> bool:
+    """Every (file, text) is a published file of the same kind. A list that cannot be read counts as not
+    published."""
+    try:
+        listed = published_hashes()
+    except _BAD_FILE:
+        return False
+    return all(listed.get(_digest(text)) == _suffix(path.name) for path, text in read)
+
+
+def is_published(found: "FileSet") -> bool:
+    """Bundled, or every file the set uses is a published file. A file that cannot be read counts as not
+    published. _load() decides from the text it parsed; this reads the files again, for listings."""
+    if found.origin == "bundled":
+        return True
+    used = (found.mdi2, found.ddi2, found.text_mdi2, found.text_ddi2)
+    try:
+        return _all_published([(p, _text(p)) for p in used if p is not None])
+    except _BAD_FILE:
+        return False
+
+
 @dataclass(frozen=True)
 class FileSet:
     """One DRIVERLIST file set: the .mdi2, and the .ddi2 with the same Model/FW/Version header, if any."""
@@ -608,10 +666,13 @@ def misaligned_groups(params: dict, groups: dict, texts: dict, titles: dict) -> 
     }
 
 
-def _localize(params: dict, groups: dict, data: dict, found: FileSet) -> None:
+def _localize(params: dict, groups: dict, data: dict, found: FileSet) -> list[tuple[Path | Traversable, str]]:
     """Replace names and descriptions with the chosen language's file, in these (copied) containers. Numbers
-    stay from the base."""
-    text = _text(found.text_mdi2)
+    stay from the base. Returns the (file, text) pairs it read."""
+    if found.text_mdi2 is None:
+        return []
+    text = _read_as_scanned(found.text_mdi2, found)
+    read: list[tuple[Path | Traversable, str]] = [(found.text_mdi2, text)]
     other = parse_mdi2(text)[1]
     titles = parse_group_titles(text)
     texts = {
@@ -626,8 +687,10 @@ def _localize(params: dict, groups: dict, data: dict, found: FileSet) -> None:
             params[pid] = q
     groups.update({g: t for g, t in titles.items() if g not in bad})
     if found.ddi2 is None or found.text_ddi2 is None:
-        return
-    odata = parse_ddi2(_text(found.text_ddi2))
+        return read
+    other_text = _read_as_scanned(found.text_ddi2, found)
+    read.append((found.text_ddi2, other_text))
+    odata = parse_ddi2(other_text)
     for key in ("monitor_user", "monitor_engineer", "alarm_history", "com_error_history", "diagnosis"):
         data[key] = _texts_from(data[key], odata[key])
     data["monitor"] = {
@@ -640,20 +703,28 @@ def _localize(params: dict, groups: dict, data: dict, found: FileSet) -> None:
         pg: _texts_from(items, odata["dynamic"].get(pg, [])) for pg, items in data["dynamic"].items()
     }
     data["optables"] = _localize_optables(data["optables"], odata["optables"])
+    return read
 
 
 def _load(found: FileSet) -> DriverFile:
     """Parse one file set. A broken file raises ConfigError naming it: the scan checked only the headers."""
     source = str(found.mdi2) if found.origin == "external" else found.mdi2.name
     try:
-        text = _text(found.mdi2)
-        data = parse_ddi2(_text(found.ddi2)) if found.ddi2 is not None else {}
+        # published is decided from the texts parsed here, not from a second read the file may change under
+        text = _read_as_scanned(found.mdi2, found)
+        read: list[tuple[Path | Traversable, str]] = [(found.mdi2, text)]
+        data = {}
+        if found.ddi2 is not None:
+            ddi2_text = _read_as_scanned(found.ddi2, found)
+            read.append((found.ddi2, ddi2_text))
+            data = parse_ddi2(ddi2_text)
         params, groups = parse_mdi2(text)[1], parse_group_titles(text)
         if found.text_mdi2 is not None:
             p2, g2, d2 = dict(params), dict(groups), dict(data)
             try:
-                _localize(p2, g2, d2, found)
+                translated = _localize(p2, g2, d2, found)
                 params, groups, data = p2, g2, d2
+                read += translated
             except _BAD_FILE:
                 pass  # a broken translation keeps the base (CH) texts; numbers never come from it
         return DriverFile(
@@ -666,6 +737,7 @@ def _load(found: FileSet) -> DriverFile:
             origin=found.origin,
             source=source,
             has_ddi2=found.ddi2 is not None,
+            published=found.origin == "bundled" or _all_published(read),
         )
     except _BAD_FILE as exc:
         raise ConfigError(

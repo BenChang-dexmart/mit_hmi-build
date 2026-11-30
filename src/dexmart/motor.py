@@ -277,6 +277,12 @@ class Motor:
                     f"node {self.node}: firmware {ident.firmware_version!r} is not in {self.model.name} "
                     "verified_firmware and has no DRIVERLIST file with a .ddi2; control is refused"
                 )
+            if not driver.published:
+                raise SafetyError(
+                    f"node {self.node}: firmware {ident.firmware_version!r} is not in {self.model.name} "
+                    f"verified_firmware and its DRIVERLIST file {driver.source} is not a published file; "
+                    "control is refused"
+                )
         if ident.device_name not in self.model.device_names and not self._name_warned:
             self._name_warned = True
             log.warning(
@@ -338,7 +344,8 @@ class Motor:
         # read, load and replace under one lock, as use_driver_file(): a file change cannot land in between,
         # and a write cannot land between its driver check and its download
         with self._op_lock:
-            if self._driver is _UNSET or self._driver is None:
+            current = self._driver
+            if not isinstance(current, DriverFile):  # not loaded yet, or no file
                 return
             try:
                 if self.forced_file is not None:
@@ -348,6 +355,11 @@ class Motor:
             except ConfigError:
                 return  # keep the file already in use
             if driver is not None:
+                if (driver.published, driver.has_ddi2) != (current.published, current.has_ddi2):
+                    # the file was edited: every prepare() passed the control gate with the old one
+                    with self._cond:
+                        self._limits = None
+                    self._invalidate_modes()
                 self._catalog = build_catalog(driver, self._params)
                 self._driver = driver
 
@@ -441,7 +453,10 @@ class Motor:
 
     def write_param(self, pid: str, value: float, target: str, *, confirm: bool = False) -> int:
         """Write an engineering value within the DRIVERLIST range, then read it back. Returns the raw value."""
-        return self._write(pid, self.param_info(pid).to_raw(value), target, confirm=confirm)
+        with self._op_lock:  # the file that converts the value is the file the write is checked against
+            driver = self._require_driver()
+            raw = self.param_info(pid).to_raw(value)
+        return self._write(pid, raw, target, confirm=confirm, driver=driver)
 
     def write_raw(
         self,
@@ -482,8 +497,7 @@ class Motor:
             self._check_pinned_locked(driver, pid)
             # under the lock: the file and the level in force when the write goes out
             entry = self.param_info(pid)
-            if not page_select:
-                self._check_rule(entry)
+            self._check_rule(entry, page_select=page_select)
             raw = entry.check_raw(raw)
             joint_gain = raw and (index, sub) in _JOINT_GAIN_OBJECTS
             if joint_gain and self._cia402 is not None and self._cia402.enabled:
@@ -491,8 +505,7 @@ class Motor:
                 # and Kp pulls the shaft back to the 607Ah recorded at enable. Under _op_lock, as the check in
                 # enable_operation(): a write waiting for the lock cannot land between that check and enable.
                 raise SafetyError(f"{pid} (Basic Joint Control gain) is not written while CiA 402 is enabled")
-            recheck_rule = None if page_select else entry
-            return self._write_locked(pid, entry, index, sub, raw, target, invalidate, stop, recheck_rule)
+            return self._write_locked(pid, entry, index, sub, raw, target, invalidate, stop, page_select)
 
     def _check_pinned_locked(self, driver: DriverFile | None, what: str) -> None:
         if driver is not None and self._driver is not driver:
@@ -500,7 +513,7 @@ class Motor:
                 f"node {self.node}: the driver file changed after {what} was shown; not written"
             )
 
-    def _check_writable(self) -> None:
+    def _check_writable(self, *, need_published: bool = True) -> None:
         """Gates shared by every gated SDO download: session not closing, no earlier unknown result, and a
         DRIVERLIST file or verified firmware (2026-10-16: the file enables SDO writes; motion paths go through
         _require_control()). Stop paths (CiA 402 stop words) do not come through here."""
@@ -511,10 +524,22 @@ class Motor:
                 f"node {self.node}: an earlier write ended with its result unknown; "
                 "create a new Controller and re-read before writing"
             )
-        if self.driver is None and not self.verified:
+        driver = self.driver
+        if driver is None and not self.verified:
             raise ConfigError(
                 f"node {self.node}: no DRIVERLIST file for firmware {self.identity.firmware_version!r} and "
                 "firmware not verified; SDO writes are refused"
+            )
+        if (
+            need_published
+            and driver is not None
+            and not driver.published
+            and self.access_level < ENGINEER_LEVEL
+            and not self.verified
+        ):
+            raise ConfigError(
+                f"node {self.node}: firmware not verified and its DRIVERLIST file {driver.source} is not a "
+                f"published file; SDO writes need access level {ENGINEER_LEVEL}"
             )
 
     def _download(self, index: int, sub: int, value: int, what: str, size: int = 2) -> None:
@@ -561,7 +586,7 @@ class Motor:
         target: str,
         invalidate: bool,
         stop,
-        recheck_rule: Entry | None,
+        page_select: bool,
     ) -> int:
         """The last checks before the download, after the round-trip reads: a stop or a lower access level
         may have landed during them. The driver file cannot change: use_driver_file() waits for _op_lock."""
@@ -571,8 +596,7 @@ class Motor:
             self._check_drive_range(pid, raw)
         if stop is not None and stop():
             raise _Stopped(f"node {self.node}: stopped before {pid} was sent; not written")
-        if recheck_rule is not None:
-            self._check_rule(recheck_rule)
+        self._check_rule(entry, page_select=page_select)
         # RAM or EEP: an EEP write also changed RAM 01-11 at once while the drive kept its power-on mode
         # (bench 2026-11-19, OMS2MD1 V100b and V101b)
         mode_write = pid == "01-11"
@@ -705,7 +729,7 @@ class Motor:
         if isinstance(level, bool) or level not in (0, 1, 2, 3):
             raise ConfigError(f"access level {level!r} outside 0..3")
         with self._op_lock:
-            self._check_writable()
+            self._check_writable(need_published=False)  # the level itself, not a parameter
             if stop is not None and stop():  # the stop may land while this waited for the lock
                 raise _Stopped(f"node {self.node}: stopped before the access level was sent; not written")
             self._download(ACCESS_LEVEL_INDEX, ACCESS_LEVEL_SUB, level, f"access level {level}")
@@ -789,9 +813,15 @@ class Motor:
         self._catalog["09-17"].check_raw(page)  # the file limits 09-17 to 0..3
         with self._dynamic_lock:  # another thread must not switch pages between select and read
             if self.read_raw("09-17", "ram") != page:
-                # past write_refusal: K04MDS2 and F02MDA2 files mark 09-17 reserved yet list dynamic pages
                 self._write(
-                    "09-17", page, "ram", confirm=False, invalidate=False, page_select=True, stop=stop
+                    "09-17",
+                    page,
+                    "ram",
+                    confirm=False,
+                    invalidate=False,
+                    driver=driver,
+                    page_select=True,
+                    stop=stop,
                 )
             return _monitor.read_items(self._sdo, driver.dynamic[page])
 
@@ -1153,6 +1183,7 @@ class Motor:
                     raise SafetyError(
                         f"RPDO{n} carries CiA 402 commands after a stop: enable_operation() first"
                     )
+                self._require_control()  # again at the action, as Cia402._write
             self.enable_attempted = True
             if cia is not None:
                 cia.enabled = True  # the RPDO can energize the drive: close() sends disable voltage
@@ -1218,8 +1249,16 @@ class Motor:
                 "two drives the same id after the power cycle; change the id alone with write_raw()"
             )
 
-    def _check_rule(self, entry: Entry) -> None:
-        reason = write_refusal(entry, self.access_level)
+    def _check_rule(self, entry: Entry, *, page_select: bool = False) -> None:
+        """page_select: read_dynamic()'s 09-17 write, past write_refusal (K04MDS2 and F02MDA2 files mark 09-17
+        reserved yet list dynamic pages) but not past the published-file rule: the pages come from the file."""
+        reason = None if page_select else write_refusal(entry, self.access_level)
+        driver = self._require_driver()
+        if reason is None and not driver.published and self.access_level < ENGINEER_LEVEL:
+            reason = (
+                f"{entry.id}: the parameter file {driver.source} is not a published file; "
+                f"writes from it need access level {ENGINEER_LEVEL}"
+            )
         if reason:
             raise SafetyError(f"node {self.node}: {reason}")
 
@@ -1349,6 +1388,7 @@ class Motor:
         self._require_mit_id()
         with self._op_lock:
             self._require_prepared()
+            self._require_control()  # again at the action: the file may have changed since prepare()
             self.enable_attempted = True  # set before sending: the outcome may be unknown
             self._arm_watchdog(enabling=True)
             self._session.send(Frame(self.node, mit.ENTER_MOTOR_MODE))

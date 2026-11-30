@@ -86,7 +86,7 @@ def _group_title(groups: dict[int, str], group: int) -> str:
 def offline_files() -> tuple[dict[str, FileSet], str]:
     """Parameter files for the offline view: {label: FileSet}, plus a problem text ("" when none).
     Reads the folders only; no interface is opened."""
-    from dexmart.driverlist import scan_files
+    from dexmart.driverlist import is_published, scan_files
 
     try:
         found = scan_files()
@@ -94,7 +94,7 @@ def offline_files() -> tuple[dict[str, FileSet], str]:
         return {}, brief(exc)
     labels = {}
     for (model, fw, version), fs in sorted(found.files.items()):
-        where = T("內建") if fs.origin == "bundled" else T("外部")
+        where = T("內建") if fs.origin == "bundled" else T("外部") if is_published(fs) else T("外部，未驗證")
         labels[f"{model}{fw} V{version:04d}（{where}）"] = fs
     return labels, ""
 

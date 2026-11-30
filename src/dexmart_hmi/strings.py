@@ -416,6 +416,7 @@ TABLE: dict[str, str] = {
     "離線檢視（未連線）：參數檔": "Offline view (not connected): parameter file",
     "內建": "bundled",
     "外部": "external",
+    "外部，未驗證": "external, not verified",
     "此列由 03／04 組參數決定，請到參數分頁修改 03-xx／04-xx。": "This row is set by the 03/04 parameter groups; edit 03-xx/04-xx on the Parameters tab.",
     "此項為量測值，無法修改。": "This is a measured value and cannot be edited.",
     "型號不同": "different model",

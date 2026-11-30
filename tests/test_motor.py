@@ -84,6 +84,226 @@ def test_unlisted_device_name_without_ddi2_or_verified_firmware_is_refused(bench
     assert drive.od[(0x3014, 0)] == 0
 
 
+def _edited_external_file(tmp_path, monkeypatch):
+    import dexmart.driverlist as driverlist
+
+    src = files("dexmart").joinpath("data", "driverlist")
+    for suffix in ("mdi2", "ddi2"):
+        text = src.joinpath(f"OMS2MD1_V0100_Note_CH.{suffix}").read_text(encoding="utf-8-sig")
+        if suffix == "mdi2":
+            text = text.replace("M1: 馬達極數", "M1: 馬達極數 (edited)", 1)
+        (tmp_path / f"OMS2MD1_V0100.{suffix}").write_text(text, encoding="utf-8")
+    monkeypatch.setattr(driverlist, "EXTERNAL_DIR", tmp_path)
+
+
+def test_an_unpublished_external_file_with_ddi2_never_gives_control(bench, tmp_path, monkeypatch):
+    _, drive, _, session = bench
+    _edited_external_file(tmp_path, monkeypatch)
+    motor = Motor(session, 6, replace(get_model("PJI106"), verified_firmware=()), load_params())
+    assert motor.driver.origin == "external" and motor.driver.has_ddi2 and not motor.driver.published
+    assert not motor.control_allowed
+    for call in (motor.prepare, lambda: motor.multidrive().prepare(), lambda: motor.cia402().prepare()):
+        with pytest.raises(SafetyError, match="not a published"):
+            call()
+    with pytest.raises((SafetyError, ConfigError), match="not a published"):
+        motor.write_net_io(0, confirm=True)
+    assert drive.mit_frames == [] and drive.od[(0x3014, 0)] == 0
+
+
+def test_an_unpublished_file_does_not_unlock_fixed_writes_on_unverified_firmware(
+    bench, tmp_path, monkeypatch
+):
+    _, drive, _, session = bench
+    _edited_external_file(tmp_path, monkeypatch)
+    motor = Motor(session, 6, replace(get_model("PJI106"), verified_firmware=()), load_params())
+    before = dict(drive.od)
+    for call in (
+        lambda: motor.reset_parameters(confirm=True),
+        lambda: motor.clear_alarm_history(confirm=True),
+    ):
+        with pytest.raises(ConfigError, match="not a published"):
+            call()
+    assert drive.od == before
+    motor.write_access_level(0)  # telling the drive a level is not a parameter write
+    motor.access_level = 3
+    motor.clear_alarm_history(confirm=True)
+
+
+def test_a_verified_firmware_still_gives_control_with_an_unpublished_file(bench, tmp_path, monkeypatch):
+    _, _, _, session = bench
+    _edited_external_file(tmp_path, monkeypatch)
+    motor = Motor(session, 6, get_model("PJI106"), load_params())
+    assert motor.verified and not motor.driver.published and motor.control_allowed
+
+
+def test_an_unpublished_external_file_needs_access_level_3_for_every_write(bench, tmp_path, monkeypatch):
+    _, drive, _, session = bench
+    _edited_external_file(tmp_path, monkeypatch)
+    motor = Motor(session, 6, get_model("PJI106"), load_params())
+    before = drive.ram[(1, 4)]
+    with pytest.raises(SafetyError, match="not a published"):
+        motor.write_raw("01-04", 4000, "ram")
+    with pytest.raises(SafetyError, match="not a published"):
+        motor.write_many({"01-04": 4000}, "ram")
+    assert drive.ram[(1, 4)] == before
+    motor.access_level = 3
+    assert motor.write_raw("01-04", 4000, "ram") == 4000
+
+
+def test_a_file_that_becomes_unpublished_on_reload_clears_prepare(bench, tmp_path, monkeypatch):
+    import dexmart.driverlist as driverlist
+
+    _, drive, _, session = bench
+    src = files("dexmart").joinpath("data", "driverlist")
+    for suffix in ("mdi2", "ddi2"):
+        text = src.joinpath(f"OMS2MD1_V0100_Note_CH.{suffix}").read_text(encoding="utf-8-sig")
+        (tmp_path / f"OMS2MD1_V0100.{suffix}").write_text(text, encoding="utf-8")
+    monkeypatch.setattr(driverlist, "EXTERNAL_DIR", tmp_path)
+    motor = Motor(session, 6, replace(get_model("PJI106"), verified_firmware=()), load_params())
+    assert motor.driver.published and motor.control_allowed
+    motor.prepare()
+    _edited_external_file(tmp_path, monkeypatch)
+    motor.reload_driver_texts()
+    assert not motor.driver.published
+    with pytest.raises(SafetyError, match="prepare"):
+        motor.enable()
+    assert drive.mit_frames == []
+
+
+def _published_external_pair(tmp_path, monkeypatch):
+    import dexmart.driverlist as driverlist
+
+    src = files("dexmart").joinpath("data", "driverlist")
+    for suffix in ("mdi2", "ddi2"):
+        text = src.joinpath(f"OMS2MD1_V0100_Note_CH.{suffix}").read_text(encoding="utf-8-sig")
+        (tmp_path / f"OMS2MD1_V0100.{suffix}").write_text(text, encoding="utf-8")
+    monkeypatch.setattr(driverlist, "EXTERNAL_DIR", tmp_path)
+
+
+@pytest.mark.parametrize("edit", ["unpublish", "remove ddi2"])
+def test_a_reload_that_loses_control_clears_every_prepare(bench, tmp_path, monkeypatch, edit):
+    _, drive, _, session = bench
+    _published_external_pair(tmp_path, monkeypatch)
+    motor = Motor(session, 6, replace(get_model("PJI106"), verified_firmware=()), load_params())
+    motor.prepare()
+    cia402, multidrive = motor.cia402(), motor.multidrive()
+    drive.ram[(1, 11)] = 0
+    multidrive.prepare()
+    drive.ram[(1, 11)] = 5  # CIA402_CAN
+    cia402.prepare()
+    assert multidrive.prepared and cia402.prepared
+    if edit == "unpublish":
+        _edited_external_file(tmp_path, monkeypatch)
+    else:
+        (tmp_path / "OMS2MD1_V0100.ddi2").unlink()
+    motor.reload_driver_texts()
+    assert not motor.control_allowed
+    assert not cia402.prepared and not multidrive.prepared
+    with pytest.raises(SafetyError, match="prepare"):
+        motor.enable()
+    assert drive.mit_frames == []
+
+
+@pytest.mark.parametrize("action", ["enable", "svon", "switch_on", "rpdo"])
+def test_motion_checks_the_file_again_when_it_is_sent(bench, tmp_path, monkeypatch, action):
+    from dexmart import pdo
+
+    _, drive, _, session = bench
+    _published_external_pair(tmp_path, monkeypatch)
+    motor = Motor(session, 6, replace(get_model("PJI106"), verified_firmware=()), load_params())
+    if action == "enable":
+        motor.prepare()
+        send = motor.enable
+    elif action == "svon":
+        drive.ram[(1, 11)] = 0
+        obj = motor.multidrive()
+        obj.prepare()
+        send = lambda: obj.svon(confirm=True)  # noqa: E731
+    elif action == "switch_on":
+        drive.ram[(1, 11)] = 5
+        obj = motor.cia402()
+        obj.prepare()
+        send = lambda: obj.switch_on(confirm=True)  # noqa: E731
+    else:
+        drive.ram[(1, 11)] = 5
+        entries = [pdo.MapEntry(0x6040, 0, 16), pdo.MapEntry(0x60FF, 0, 32)]
+        motor.set_pdo_mapping("rpdo", 2, entries, confirm=True)
+        motor.cia402().prepare()
+        send = lambda: motor.send_rpdo(2, [0x0F, 100], confirm=True)  # noqa: E731
+    _edited_external_file(tmp_path, monkeypatch)
+    motor._match_driver()  # a file installed without clearing prepare (the lazy first match)
+    motor.access_level = 3  # past the write gate: only the control gate is left to refuse
+    controlwords = list(drive.controlwords)
+    with pytest.raises(SafetyError, match="not a published"):
+        send()
+    assert drive.mit_frames == [] and drive.controlwords == controlwords
+
+
+@pytest.mark.parametrize("mode", ["multidrive", "cia402"])
+def test_a_file_reload_right_after_the_control_gate_fails_prepare(bench, mode):
+    _, drive, _, session = bench
+    motor = Motor(session, 6, get_model("PJI106"), load_params())
+    drive.ram[(1, 11)] = 0 if mode == "multidrive" else 5
+    obj = motor.multidrive() if mode == "multidrive" else motor.cia402()
+    gate = motor._require_control
+
+    def gate_then_reload():
+        out = gate()
+        motor._invalidate_modes()  # what reload_driver_texts does when the file loses control
+        return out
+
+    motor._require_control = gate_then_reload
+    with pytest.raises(SafetyError, match="call it again"):
+        obj.prepare()
+    assert not obj.prepared
+
+
+def test_write_param_is_refused_when_the_file_changes_after_the_value_was_converted(bench):
+    _, drive, _, session = bench
+    motor = Motor(session, 6, get_model("PJI106"), load_params())
+    before = drive.ram[(1, 4)]
+    param_info = motor.param_info
+
+    def convert_then_reload(pid):
+        entry = param_info(pid)
+        motor.reload_driver_texts()
+        return entry
+
+    motor.param_info = convert_then_reload
+    with pytest.raises(SafetyError, match="driver file changed"):
+        motor.write_param("01-04", 4000, "ram")
+    assert drive.ram[(1, 4)] == before
+
+
+def test_a_dynamic_page_is_not_selected_when_the_file_changes_after_the_page_check(bench):
+    _, drive, _, session = bench
+    motor = Motor(session, 6, get_model("PJI106"), load_params())
+    page = next(p for p in sorted(motor.driver.dynamic) if p != drive.ram[(9, 17)])
+    read_raw = motor.read_raw
+
+    def reload_then_read(pid, target):
+        motor.reload_driver_texts()  # a new DriverFile object, between the page check and the write
+        return read_raw(pid, target)
+
+    motor.read_raw = reload_then_read
+    with pytest.raises(SafetyError, match="driver file changed"):
+        motor.read_dynamic(page)
+    assert drive.ram[(9, 17)] != page
+
+
+def test_an_unpublished_file_selects_a_dynamic_page_only_at_access_level_3(bench, tmp_path, monkeypatch):
+    _, drive, _, session = bench
+    _edited_external_file(tmp_path, monkeypatch)
+    motor = Motor(session, 6, get_model("PJI106"), load_params())
+    page = next(p for p in sorted(motor.driver.dynamic) if p != drive.ram[(9, 17)])
+    with pytest.raises(SafetyError, match="not a published"):
+        motor.read_dynamic(page)
+    assert drive.ram[(9, 17)] != page
+    motor.access_level = 3
+    motor.read_dynamic(page)
+    assert drive.ram[(9, 17)] == page
+
+
 def test_unknown_firmware_without_file_refuses_every_write(bench, verified_model):
     _, _, _, session = bench
     from dexmart.transport.mock import MockDrive

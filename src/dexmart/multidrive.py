@@ -97,8 +97,8 @@ class MultiDrive:
         """Check firmware and control mode, find the RPDO that carries this command set. Returns its number."""
         m = self._motor
         m._require_can("Multi-Drive over RPDO")
+        generation = m._mode_generation()  # before the gate: a file reload after it bumps the generation
         m._require_control()
-        generation = m._mode_generation()
         m._require_mode_applied()
         mode = m.read_raw("01-11", "ram")
         if mode not in (0, 1, 2):
@@ -154,6 +154,8 @@ class MultiDrive:
             motion = name in MOTION or name == "ALM_RST"  # whether the drive resumes after ALM-RST is UNKNOWN
             if motion and self._stops != stops:
                 raise SafetyError(f"a stop was sent while {name} waited to be sent: it was not sent")
+            if motion:
+                self._motor._require_control()  # again at the action: the file may have changed since prepare()
             if motion:
                 self.motion_sent = True
             try:

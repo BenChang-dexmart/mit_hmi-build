@@ -556,6 +556,7 @@ TABLE: dict[str, str] = {
     "收到的資料格式不對": "Unexpected data from the drive",
     "可能有另一個程式同時在跟這顆驅動器通訊。": "Another program may be talking to the same drive.",
     "轉接器或 CAN 介面出錯": "Adapter or CAN interface error",
+    "可能選到沒接馬達匯流排的通道；自動搜尋其他通道也沒有找到驅動器。": "The channel picked may not be on the motor bus; the auto search found no drive on the other channels either.",
     "請按 ✖ 中斷連線，檢查轉接器後再按 ✔。": "Press ✖ to disconnect, check the adapter, then press ✔.",
     "安全檢查拒絕了這個操作": "A safety check refused this action",
     "已按停止，未執行": "Not run: stop was pressed",

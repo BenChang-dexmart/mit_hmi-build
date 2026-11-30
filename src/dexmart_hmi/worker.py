@@ -84,9 +84,12 @@ def _explain(exc: BaseException) -> tuple[str, str]:
     }.get(classify(exc), (T("發生未預期的錯誤"), T("請用 幫助 → 匯出診斷包… 回報。")))
 
 
-def describe(exc: BaseException) -> str:
-    """Text for an error box: what happened and what to do, then the SDK's own message for support."""
+def describe(exc: BaseException, more: str = "") -> str:
+    """Text for an error box: what happened and what to do (and `more`, a line the caller knows), then the
+    SDK's own message for support."""
     what, hint = _explain(exc)
+    if more:
+        hint = f"{hint}\n{more}"
     return f"{what}。{hint}\n\n{type(exc).__name__}: {exc}"
 
 

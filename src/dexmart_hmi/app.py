@@ -207,6 +207,19 @@ def channel_choices(backend: str, current: str, bitrate: int = 1_000_000) -> tup
     return values, pick.label, replaced + T("找到 {n} 個通道", n=len(found))
 
 
+def search_after_failure(s: dict, exc: BaseException) -> bool:
+    """A gs_usb connect that could not send (no ACK: the adapter is not on the motor bus) or that no node
+    answered: with two adapters plugged in, the drive may sit on the other channel, so the search runs."""
+    from dexmart.errors import SdoTimeoutError, TransportError
+
+    if s["backend"] != "gs_usb":
+        return False
+    text = str(exc)
+    return (isinstance(exc, TransportError) and "send failed" in text) or (
+        isinstance(exc, SdoTimeoutError) and text.startswith("no node answered")
+    )
+
+
 def user_backends() -> list[str]:
     """Interfaces offered in 連線設定: what works on this OS. mock and mock-uart stay command-line options for
     tests and demos; socketcan is Linux only, gs_usb is offered on Windows (on Linux it detaches can0)."""
@@ -333,8 +346,10 @@ class ConnectDialog(tk.Toplevel):
     _searching = False
     connect_requested = False  # the operator took a find in the chooser: connect once the dialog closes
 
-    def __init__(self, master, settings: dict):
+    def __init__(self, master, settings: dict, failed: BaseException | None = None):
+        """failed: the gs_usb connect error that opened this dialog; it searches the gs_usb channels at once."""
         super().__init__(master)
+        self.failed = failed
         self.title(T("連線設定"))
         self.resizable(False, False)
         self.configure(background=theme.BG)
@@ -420,6 +435,8 @@ class ConnectDialog(tk.Toplevel):
         self.protocol("WM_DELETE_WINDOW", self.destroy)
         theme.center(self, master)
         theme.modal(self, master)
+        if failed is not None:
+            self._search_clicked()
 
     def _backend_box(self, parent):
         """Shows labels (gs_usb（SocketCAN）); vars["backend"] keeps the backend name."""
@@ -551,7 +568,8 @@ class ConnectDialog(tk.Toplevel):
             self.search_button.state(["disabled"])
             return
         s = {k: v.get() for k, v in self.vars.items()}
-        backends, saved = search_backends(s["backend"]), self._saved_link(s)
+        backends = ["gs_usb"] if self.failed else search_backends(s["backend"])
+        saved = self._saved_link(s)
         out = []
         self._stop.clear()
 
@@ -588,7 +606,7 @@ class ConnectDialog(tk.Toplevel):
             self.search_button.state(["!disabled"])
             self.configure(cursor="")
             self.note.configure(text="")
-            self._search_done(out[0], None if deep else (backends, saved))
+            self._search_done(out[0], None if deep or self.failed else (backends, saved))
 
         self._searching = True
         self._progress = ""
@@ -606,7 +624,10 @@ class ConnectDialog(tk.Toplevel):
         title = T("自動搜尋")
         if isinstance(outcomes, Exception):
             log.info("search", error=f"{type(outcomes).__name__}: {outcomes}")
-            messagebox.showerror(title, describe(outcomes), parent=self)
+            if self.failed:
+                self._failed_error()
+            else:
+                messagebox.showerror(title, describe(outcomes), parent=self)
             return
         found = [o.found for o in outcomes if o.found]
         if found:  # what answered may not be a drive: only the operator's OK connects
@@ -623,6 +644,9 @@ class ConnectDialog(tk.Toplevel):
                 return
             if not all(f.candidate for f in found):
                 return
+        if self.failed:
+            self._failed_error()
+            return
         if self._stop.is_set():
             self.note.configure(text=T("已停止"))
             return
@@ -642,6 +666,14 @@ class ConnectDialog(tk.Toplevel):
         ask = T("站號 33～254 還沒有搜尋，約需 {n} 分鐘，可隨時按「停止」。要繼續嗎？", n=minutes)
         if messagebox.askyesno(title, text + "\n\n" + ask, parent=self):
             self._search_clicked(deep=True, only=opened)
+
+    def _failed_error(self):
+        """The search after a failed connect found nothing (or was stopped): the connect error, and with more
+        than one adapter the likely reason."""
+        assert self.failed is not None
+        several = len(self.channel_box.cget("values")) > 1 and not self._stop.is_set()
+        more = T("可能選到沒接馬達匯流排的通道；自動搜尋其他通道也沒有找到驅動器。") if several else ""
+        self.nametowidget(".").error(T("連線"), describe(self.failed, more), parent=self)
 
     def _apply(self, found: "search.Found"):
         values = search.form_values(found)
@@ -1786,18 +1818,18 @@ class App(tk.Tk):
         )
 
     # ------------------------------------------------------------------ connection
-    def edit_settings(self):
+    def edit_settings(self, failed: BaseException | None = None):
         if self.refuse_modal_while_mit(T("連線設定")):
             return
-        dialog = ConnectDialog(self, self.settings)
+        dialog = ConnectDialog(self, self.settings, failed)
         self.wait_window(dialog)
         if dialog.result:
             self.settings.update(dialog.result)
             self.save()
             if dialog.connect_requested:
-                self.connect()
+                self.connect(search_on_failure=False)  # the search just ran: its find failing ends here
 
-    def connect(self):
+    def connect(self, search_on_failure: bool = True):
         if self.controller is not None or self._connecting:
             return
         self._connecting = True
@@ -1856,8 +1888,13 @@ class App(tk.Tk):
             if isinstance(result, BaseException):
                 self._update_buttons()
                 self._set_status(READY, None)
-                if not isinstance(result, JobCancelled):
-                    log.info("connect", error=f"{type(result).__name__}: {result}")
+                if isinstance(result, JobCancelled):
+                    return
+                log.info("connect", error=f"{type(result).__name__}: {result}")
+                if search_on_failure and search_after_failure(s, result):
+                    # a find still waits for OK in the chooser; after(0): a dialog here would block the worker pump
+                    self.after(0, lambda: self.edit_settings(failed=result))
+                else:
                     messagebox.showerror(T("連線"), describe(result))
                 return
             # truncated to ms like the log's timestamps, so the connect record is included

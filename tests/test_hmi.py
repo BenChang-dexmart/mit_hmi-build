@@ -5344,7 +5344,7 @@ def test_search_found_at_a_non_default_bitrate_fills_the_form_and_connects(app, 
     mock_search(bitrate=250_000)
     real, made = hmi_app.ConnectDialog, []
 
-    def dialog_that_searches(master, settings):
+    def dialog_that_searches(master, settings, failed=None):
         dialog = real(master, settings)
         made.append(dialog)
         _chooser_driver(dialog, hmi_app, [], 0)
@@ -5412,6 +5412,96 @@ def test_search_with_several_finds_asks_which_one(app, mock_search):
     _until(app, lambda: dialog.result is not None, 30)
     assert len(seen) == 2 and seen[0].endswith("Node 6") and "RTU　鮑率 115200" in seen[1]
     assert dialog.result["backend"] == "mock-uart" and dialog.result["baud"] == 115200
+
+
+def _two_gs_usb_adapters(app, monkeypatch, drive_on_1=True):
+    """Windows 2026-11-30: two gs_usb adapters, channel 0 not on the motor bus (every send fails, as python-can
+    raises "The message could not be sent"), the drive on channel 1 (or, drive_on_1=False, a drive at another
+    bitrate that never answers). Returns the transports opened, by channel."""
+    import dexmart_hmi.app as hmi_app
+    from dexmart import Controller, MockDrive
+    from dexmart.transport.mock import MockTransport
+    from dexmart_hmi import detect
+
+    monkeypatch.setattr(hmi_app, "SCAN_WAIT", 0.02)
+    monkeypatch.setattr(
+        detect,
+        "channels",
+        lambda backend, **k: (
+            [detect.Channel("0", "0  SN A1  USB2CAN"), detect.Channel("1", "1  SN B2  USB2CAN")]
+            if backend == "gs_usb"
+            else []
+        ),
+    )
+    opened: dict[str, list] = {"0": [], "1": []}
+
+    def pycan(cls, interface, channel, bitrate, **kwargs):
+        drive = MockDrive(6)
+        if not drive_on_1:
+            drive.bitrate = 33_333
+        transport = MockTransport([drive], bitrate=bitrate)
+        transport.fail_send = channel == "0"
+        opened[channel].append(transport)
+        return cls(transport, **kwargs)
+
+    monkeypatch.setattr(Controller, "pycan", classmethod(pycan))
+    app.settings.update(backend="gs_usb", channel="0", nodes="6", bitrate=1_000_000)
+    app.deiconify()  # a transient of a withdrawn window is withdrawn too: the chooser would never show
+    real = hmi_app.ConnectDialog
+
+    def dialog(master, settings, failed=None):
+        made = real(master, settings, failed)
+        _chooser_driver(made, hmi_app, [], 0)
+        return made
+
+    monkeypatch.setattr(hmi_app, "ConnectDialog", dialog)
+    return opened
+
+
+def test_a_gs_usb_channel_off_the_motor_bus_searches_and_offers_the_other_channel(app, monkeypatch):
+    """✔ on the adapter that is not on the motor bus: the search finds the drive on the other adapter, and only
+    the operator's OK in the chooser connects (a search never connects by itself)."""
+    opened = _two_gs_usb_adapters(app, monkeypatch)
+    errors = []
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda title, text, **k: errors.append(text))
+    app.connect()
+    _until(app, lambda: app.motor is not None, 30)
+    assert app.connected_with["channel"] == "1" and app.settings["channel"] == "1"
+    assert errors == []
+    assert opened["0"] and all(t.closed for t in opened["0"])  # the dead adapter is released
+    app.disconnect()
+    _until(app, lambda: app.controller is None)
+
+
+def test_a_search_after_a_failed_connect_that_finds_nothing_shows_the_connect_error(app, monkeypatch):
+    _two_gs_usb_adapters(app, monkeypatch, drive_on_1=False)
+    errors = []
+
+    def show(title, text, parent=None, **k):
+        errors.append(text)
+        parent.after(10, parent.destroy)
+
+    monkeypatch.setattr("tkinter.messagebox.showerror", show)
+    app.connect()
+    _until(app, lambda: errors and not app._connecting, 30)
+    assert len(errors) == 1 and "CAN send failed" in errors[0]
+    assert "可能選到沒接馬達匯流排的通道" in errors[0] and app.controller is None
+
+
+def test_a_socketcan_connect_error_does_not_start_a_search(app, monkeypatch):
+    import dexmart_hmi.app as hmi_app
+
+    def fail(*a, **k):
+        raise TransportError("CAN send failed: No buffer space available")
+
+    monkeypatch.setattr(hmi_app, "_open_controller", fail)
+    monkeypatch.setattr(hmi_app, "ConnectDialog", lambda *a, **k: pytest.fail("no search on socketcan"))
+    errors = []
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda title, text, **k: errors.append(text))
+    app.settings.update(backend="socketcan", channel="can0")
+    app.connect()
+    _until(app, lambda: errors)
+    assert "可能選到" not in errors[0]
 
 
 def test_cancelling_the_chooser_leaves_the_dialog_open(app, mock_search):
@@ -5881,7 +5971,7 @@ def test_a_uart_find_connects_with_the_node_ids_field_blank(app, mock_search, mo
     real, seen, made = hmi_app.ConnectDialog, [], []
     errors = _refuse_on_error(monkeypatch, made)
 
-    def dialog_that_searches(master, settings):
+    def dialog_that_searches(master, settings, failed=None):
         dialog = real(master, {**settings, "backend": "mock-uart"})
         made.append(dialog)
         dialog.vars["nodes"].set("")
@@ -5904,7 +5994,7 @@ def test_a_can_find_connects_with_the_baud_field_blank(app, mock_search, monkeyp
     errors = _refuse_on_error(monkeypatch, made)
     baud = app.settings["baud"]
 
-    def dialog_that_searches(master, settings):
+    def dialog_that_searches(master, settings, failed=None):
         dialog = real(master, settings)
         made.append(dialog)
         dialog.vars["baud"].set("")

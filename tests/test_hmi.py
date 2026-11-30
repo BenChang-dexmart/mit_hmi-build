@@ -7785,3 +7785,31 @@ def test_about_and_drive_info_show_no_box_while_mit_streams(multi, monkeypatch):
     multi.show_about()
     assert boxes == []
     assert "關於" in multi.status_label.cget("text")
+
+
+def test_menu_refusals_and_results_show_no_box_while_mit_streams(app, tmp_path, monkeypatch):
+    """Access-level refusal, missing manual and a failed or saved diagnostics export, chosen during MIT."""
+    from tkinter import filedialog
+
+    import dexmart_hmi.app as app_module
+
+    boxes = []
+    for kind in ("askyesno", "showwarning", "showinfo", "showerror"):
+        monkeypatch.setattr(
+            f"tkinter.messagebox.{kind}", lambda title, text, **k: boxes.append(title) or True
+        )
+    monkeypatch.setattr(app, "mit_active", lambda: True)
+    app.set_access_level(0)
+    assert app.require_level("寫入") is False
+    assert "需要存取等級 3" in app.status_label.cget("text")
+    monkeypatch.setattr(app_module, "MANUAL_NAME", "no-such-manual.pdf")
+    app.open_manual()
+    assert "no-such-manual.pdf" in app.status_label.cget("text")
+    dest = tmp_path / "diag.zip"
+    monkeypatch.setattr(filedialog, "asksaveasfilename", lambda **kw: str(dest))
+    app.export_diagnostics_dialog()
+    assert str(dest) in app.status_label.cget("text")
+    monkeypatch.setattr(app, "export_diagnostics", lambda path: (_ for _ in ()).throw(OSError("disk full")))
+    app.export_diagnostics_dialog()
+    assert "disk full" in app.status_label.cget("text")
+    assert boxes == []

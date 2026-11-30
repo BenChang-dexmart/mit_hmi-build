@@ -8,7 +8,7 @@ from pathlib import Path
 HMI = Path(__file__).resolve().parents[1] / "src" / "dexmart_hmi"
 
 BASELINE = {
-    "app.py": 39,
+    "app.py": 24,
     "minimaster.py": 7,
     "mit_group_window.py": 1,
     "multidrive_window.py": 4,

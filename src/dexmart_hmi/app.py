@@ -504,7 +504,7 @@ class ConnectDialog(tk.Toplevel):
                 **{key: check(self.vars[key].get()) for key, check in used.items()},
             }
         except ValueError as exc:
-            messagebox.showerror(T("連線設定"), T("數值錯誤：{e}", e=exc), parent=self)
+            self.nametowidget(".").error(T("連線設定"), T("數值錯誤：{e}", e=exc), parent=self)
             return
         for key, check in unused.items():  # a bad value is left out: the saved setting stays
             try:
@@ -852,28 +852,29 @@ class LogExportDialog(tk.Toplevel):
         if not dest:
             return
 
+        app = self.nametowidget(".")
         dest_path = Path(dest).resolve()
         if dest_path.parent == self.directory.resolve() and LOG_NAME.match(dest_path.name):
-            messagebox.showerror(T("匯出日誌…"), T("不能覆寫來源日誌檔案"), parent=self)
+            app.error(T("匯出日誌…"), T("不能覆寫來源日誌檔案"), parent=self)
             return
 
         try:
             lines = self._collect_lines()
         except (OSError, ValueError) as exc:
-            messagebox.showerror(T("匯出日誌…"), str(exc), parent=self)
+            app.error(T("匯出日誌…"), str(exc), parent=self)
             return
 
         if not lines:
-            messagebox.showinfo(T("匯出日誌…"), T("沒有連線記錄可匯出"), parent=self)
+            app.info(T("匯出日誌…"), T("沒有連線記錄可匯出"), parent=self)
             return
 
         try:
             Path(dest).write_text("\n".join(lines) + "\n", encoding="utf-8")
         except OSError as exc:
-            messagebox.showerror(T("匯出日誌…"), str(exc), parent=self)
+            app.error(T("匯出日誌…"), str(exc), parent=self)
             return
 
-        messagebox.showinfo(T("匯出日誌…"), T("已存到 {p}", p=dest), parent=self)
+        app.info(T("匯出日誌…"), T("已存到 {p}", p=dest), parent=self)
         self.destroy()
 
     def _collect_lines(self) -> list[str]:
@@ -1076,9 +1077,7 @@ class AdvancedDialog(tk.Toplevel):
             return
         self.app.send_access_level()
         self._show()
-        if messagebox.askyesno(
-            T("存取等級"), T("存取等級已設為 {n}，是否關閉進階設定？", n=level), parent=self
-        ):
+        if self.app.ask(T("存取等級"), T("存取等級已設為 {n}，是否關閉進階設定？", n=level), parent=self):
             self.destroy()
 
     # ---------------------------------------------------------------- 進階工具
@@ -1156,7 +1155,7 @@ class TimingDialog(tk.Toplevel):
         try:
             self.app.settings["sdo_timeout"] = theme.sdo_timeout(self.sdo.get())
         except ValueError:
-            messagebox.showerror(T("連線與更新"), T("SDO 逾時要是 0.05～10 秒"), parent=self)
+            self.app.error(T("連線與更新"), T("SDO 逾時要是 0.05～10 秒"), parent=self)
             return
         self.app.save()
         self.destroy()
@@ -1240,7 +1239,7 @@ class App(tk.Tk):
     def require_level(self, title: str) -> bool:
         if self.access_level >= 3:
             return True
-        messagebox.showwarning(title, T("需要存取等級 3：到 進階 → 進階設定 輸入密碼。"))
+        self.warn(title, T("需要存取等級 3：到 進階 → 進階設定 輸入密碼。"))
         return False
 
     def set_access_level(self, level: int) -> bool:
@@ -1678,7 +1677,7 @@ class App(tk.Tk):
     # ------------------------------------------------------------------ helpers for pages
     def require_motor(self):
         if self.motor is None:
-            messagebox.showwarning(T("未連線"), T("請先連線"))
+            self.warn(T("未連線"), T("請先連線"))
             return None
         return self.motor
 
@@ -1915,7 +1914,7 @@ class App(tk.Tk):
         if self.controller is None or self.motor is None or node == self.motor.node:
             return
         if node not in self.online:
-            messagebox.showwarning(T("目前軸"), T("Node {n} 離線，不能切換。", n=node))
+            self.warn(T("目前軸"), T("Node {n} 離線，不能切換。", n=node))
             return
         if self.mit_active():
             self.warn(T("目前軸"), T("MIT 控制執行中，請先停止再切換軸。"))
@@ -1980,7 +1979,7 @@ class App(tk.Tk):
         """True, with a box, on a UART link: this function needs CAN frames."""
         if self.controller is None or self.controller.can_frames:
             return False
-        messagebox.showwarning(title, T("{w} 需要 CAN 連線，UART 連線不能使用。", w=title))
+        self.warn(title, T("{w} 需要 CAN 連線，UART 連線不能使用。", w=title))
         return True
 
     def open_mit(self):
@@ -2041,7 +2040,7 @@ class App(tk.Tk):
         if self.controller is None or node not in self.controller.motors:
             return
         if node not in self.online:
-            messagebox.showwarning(T("多軸總覽"), T("Node {n} 離線，不能切換。", n=node))
+            self.warn(T("多軸總覽"), T("Node {n} 離線，不能切換。", n=node))
             return
         key = node if kind == "monitor" else (node, kind)
         window = self.axis_windows.get(key)
@@ -2189,9 +2188,7 @@ class App(tk.Tk):
             if (folder / MANUAL_NAME).is_file():
                 webbrowser.open((folder / MANUAL_NAME).as_uri())
                 return
-        messagebox.showinfo(
-            T("使用說明書"), T("找不到 {f}，請從安裝資料夾或下載的壓縮檔開啟。", f=MANUAL_NAME)
-        )
+        self.info(T("使用說明書"), T("找不到 {f}，請從安裝資料夾或下載的壓縮檔開啟。", f=MANUAL_NAME))
 
     def export_diagnostics_dialog(self):
         from tkinter import filedialog
@@ -2207,9 +2204,9 @@ class App(tk.Tk):
         try:
             self.export_diagnostics(Path(dest))
         except OSError as exc:
-            messagebox.showerror(T("匯出診斷包…"), describe(exc))
+            self.error(T("匯出診斷包…"), describe(exc))
             return
-        messagebox.showinfo(T("匯出診斷包…"), T("已存到 {p}", p=dest))
+        self.info(T("匯出診斷包…"), T("已存到 {p}", p=dest))
 
     def export_diagnostics(self, dest: Path) -> Path:
         """A zip for a bug report: the log files, settings.json, and what the window knows right now."""

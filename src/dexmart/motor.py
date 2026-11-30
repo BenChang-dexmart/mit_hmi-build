@@ -544,8 +544,8 @@ class Motor:
         CiA 402 enabled so close() sends disable voltage, a PDO object drops the cached mapping. Refused while
         MIT is on, and while CiA 402, Net IO or a Multi-Drive run is on unless the object is that control's
         own. Values are not capped, except that a CiA 402 command meets the caps of the CiA 402 method that
-        writes it (Cia402.check_object_write): a nonzero 60FFh or CSP step needs set_velocity_limit(), a
-        nonzero 6071h the model's currents or torques. Otherwise what the drive does is the caller's to confirm.
+        writes it (Cia402.check_object_write): a nonzero 60FFh or any 607Ah in CSP operation (0 is a position)
+        needs set_velocity_limit(), a nonzero 6071h the model's currents or torques. Otherwise what the drive does is the caller's to confirm.
         stop: as in write_raw()."""
         where = f"{entry.index:04X}h:{entry.sub:02X}h"
         if not confirm:

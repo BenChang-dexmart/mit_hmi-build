@@ -170,6 +170,7 @@ class Cia402:
         self.max_velocity: int | None = None  # |60FFh| and 6081h cap in drive units; None refuses both
         self.csp_target: int | None = None  # last 607Ah written in CSP (set_position steps from it)
         self._csp_time = 0.0
+        self._enable_word = False  # the last controlword sent has bits 0..3 set (see _operating)
         self._last_stop: int | None = None
         self._stops = 0  # stop words sent: Motor.write_object compares it to see a stop that raced its write
         self._strong_stop = False  # quick stop / disable voltage sent: a halt word must not follow it
@@ -195,8 +196,12 @@ class Cia402:
                 raise SafetyError("a stop was sent: call enable_operation(confirm=True) to move again")
             m._require_control()  # again at the action: the file may have changed since prepare(); stops skip _write
             m._check_writable()
+            if index == 0x6040 and raw & ENABLE_OPERATION == ENABLE_OPERATION:
+                self._enable_word = True  # before the frame: the outcome may be unknown
             try:
                 m._download(index, sub, raw, what, size=size)
+                if index == 0x6040:
+                    self._sent_word(raw)
             finally:
                 if motion and self._stopped:
                     # a stop landed after the check above: this write may have followed it on the bus
@@ -237,8 +242,11 @@ class Cia402:
             self._last_stop = word
             self._stops += 1
             self._strong_stop = self._strong_stop or not halt_word
+            if word & ENABLE_OPERATION == ENABLE_OPERATION:
+                self._enable_word = True  # halt keeps operation enabled
             try:
                 m._sdo.write_u16(0x6040, 0, word)
+                self._sent_word(word)  # acknowledged; unacknowledged keeps the flag
                 if word == DISABLE_VOLTAGE:
                     self.enabled = False  # acknowledged; unacknowledged keeps enabled so close() retries
             except Exception:
@@ -416,9 +424,10 @@ class Cia402:
 
     def check_object_write(self, index: int, raw: int) -> None:
         """A CiA 402 command written as a plain object (Motor.write_object, under _op_lock) meets the rules of
-        the page method that writes it: refused, never changed. Unlike those methods, a target of 0 needs no
-        cap (the enable check asks for 0), and no prepare() or mode is required. The mode is 6060h and 6061h
-        both, since 6061h may lag 6060h."""
+        the page method that writes it: refused, never changed. Unlike those methods, a velocity or torque
+        target of 0 needs no cap (the enable check asks for 0; a 607Ah of 0 is a position and meets the CSP
+        step), and no prepare() or mode is required. The mode is 6060h and 6061h both, since 6061h may lag
+        6060h."""
         if index == 0x6060:
             self._require_not_operating()
             return
@@ -426,21 +435,33 @@ class Cia402:
             if raw & ENABLE_OPERATION == ENABLE_OPERATION:
                 self._check_enable_word(raw)
             return
-        value = from_raw(raw, index) if index in (0x60FF, 0x6071, 0x607A) else 0
+        if index == 0x607A:
+            if CSP in self._modes() and self._operating():
+                self._check_csp_step(from_raw(raw, index))
+            return
+        value = from_raw(raw, index) if index in (0x60FF, 0x6071) else 0
         if not value:
             return
         if index == 0x60FF:
             self._check_velocity(value)
-        elif index == 0x6071:
+        else:
             for mode in self._modes() & {PROFILE_TORQUE, CST, BASIC_JOINT} or {None}:
                 self._check_torque(value, mode)
-        elif CSP in self._modes() and self.state() == "operation_enabled":
-            self._check_csp_step(value)
 
     def object_written(self, index: int, raw: int) -> None:
-        """After Motor.write_object sent `raw` to `index`: a CSP target is the base of the next step."""
+        """After Motor.write_object sent `raw` to `index`: a CSP target is the base of the next step, a
+        controlword the last one sent."""
         if index == 0x607A and self.csp_target is not None:
             self.csp_target, self._csp_time = from_raw(raw, index), time.monotonic()
+        elif index == 0x6040:
+            self._sent_word(raw)
+
+    def _sent_word(self, word: int) -> None:
+        self._enable_word = word & ENABLE_OPERATION == ENABLE_OPERATION
+
+    def _operating(self) -> bool:
+        """Operation enabled, or the last controlword this SDK sent can enable it: 6041h may lag that word."""
+        return self._enable_word or self.state() == "operation_enabled"
 
     def _modes(self) -> set[int]:
         return {self.read_object(0x6060), self.mode_display()}
@@ -499,6 +520,11 @@ class Cia402:
     def _require_not_operating(self) -> None:
         if self.state() == "operation_enabled":
             raise SafetyError("a mode change while operation is enabled: disable operation first")
+        if self._enable_word:
+            raise SafetyError(
+                "a mode change after a controlword that can enable operation (6041h may not show it yet): "
+                "disable operation first"
+            )
 
     def mode_display(self) -> int:
         return self.read_object(0x6061)

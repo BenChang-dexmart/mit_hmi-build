@@ -304,6 +304,65 @@ def test_a_csp_target_is_held_to_the_cia402_page_step_and_moves_the_page_referen
     assert _written(controller, start, 0x607A) == [last + 10] and cia.csp_target == last + 10
 
 
+def test_a_csp_target_of_0_is_a_position_and_meets_the_step_too(od):
+    controller, motor, drive = od
+    drive.ram[(1, 11)] = 5
+    drive.od[(0x6064, 0)] = 50000
+    cia = motor.cia402()
+    cia.prepare()
+    cia.set_velocity_limit(1000)
+    cia.set_mode(8, confirm=True)
+    cia.enable_operation(confirm=True)
+    assert cia.csp_target == 50000
+    time.sleep(0.02)
+    start = len(controller.transport.sent)
+    with pytest.raises(SafetyError, match="more than 10 inc"):
+        motor.write_object(_entry(0x607A), 0, confirm=True)
+    assert _written(controller, start, 0x607A) == [] and cia.csp_target == 50000
+
+
+def test_a_csp_target_after_an_od_enable_is_refused_like_set_position_without_a_target(od):
+    controller, motor, drive = od
+    motor.cia402().set_velocity_limit(1000)
+    _enable_by_od(motor, drive, 8)  # CSP; 607Ah = 6064h = 0
+    start = len(controller.transport.sent)
+    for target in (0, 1):
+        with pytest.raises(SafetyError, match="no CSP target yet"):
+            motor.write_object(_entry(0x607A), target, confirm=True)
+    assert _written(controller, start, 0x607A) == []
+
+
+def test_a_velocity_or_torque_target_of_0_needs_no_cap(od):
+    controller, motor, drive = od
+    _enable_by_od(motor, drive, 9)  # CSV; no set_velocity_limit()
+    start = len(controller.transport.sent)
+    motor.write_object(_entry(0x60FF), 0, confirm=True)
+    motor.write_object(_entry(0x6071), 0, confirm=True)
+    assert _written(controller, start, 0x60FF) == [0] and _written(controller, start, 0x6071) == [0]
+
+
+def test_a_mode_change_after_an_od_enable_word_is_refused_before_the_statusword_shows_it(od):
+    controller, motor, drive = od
+    drive.ram[(1, 11)] = 5
+    drive.od[(0x6060, 0)] = drive.od[(0x6061, 0)] = 1  # PP
+    for word in (0x06, 0x07):
+        motor.write_object(_entry(0x6040), word, confirm=True)
+    drive.cia_frozen = True  # 6041h lags: still switched_on after 0x0F
+    motor.write_object(_entry(0x6040), 0x0F, confirm=True)
+    cia = motor.cia402()
+    assert cia.state() == "switched_on"
+    start = len(controller.transport.sent)
+    with pytest.raises(SafetyError, match="enable operation"):
+        motor.write_object(_entry(0x6060), 3, confirm=True)
+    cia.prepare()
+    with pytest.raises(SafetyError, match="enable operation"):
+        cia.set_mode(3, confirm=True)
+    assert _written(controller, start, 0x6060) == []
+    cia.disable_operation()
+    motor.write_object(_entry(0x6060), 3, confirm=True)
+    assert _written(controller, start, 0x6060) == [3]
+
+
 def test_a_csp_target_while_operation_is_disabled_is_not_a_step(od):
     controller, motor, drive = od
     drive.od[(0x6060, 0)] = drive.od[(0x6061, 0)] = 8

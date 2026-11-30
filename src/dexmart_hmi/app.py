@@ -22,7 +22,7 @@ from dexmart.motor import write_refusal
 from . import detect, log, search, theme
 from .daterange import LOG_NAME, MonthCalendar, RangePick, logged_days
 from .i18n import LANGS, T, lang, set_lang
-from .minimaster import RunKind
+from .minimaster import Holder, RunKind
 from .worker import (
     CANCELLED,
     CMD_DENY,
@@ -2520,16 +2520,15 @@ class App(tk.Tk):
             show = messagebox.showerror if failed.keys() & cia402 else self.error
             show(T("緊急停止"), T("停止命令沒有確認，請立即切斷馬達電源！\n（{e}）", e=detail))
 
-    def control_holder(self, m=None) -> str:
-        """Name of the window that controls motor m (default: the current axis) right now, else "". Mini-Master
-        last: a run it started on m that the SDK still has on, or a send of it that may start one is queued (any
-        axis); its MIT run is "MIT"."""
+    def control_holder(self, m=None) -> Holder | None:
+        """The window that controls motor m (default: the current axis) right now. Mini-Master last: a run it
+        started on m that the SDK still has on (any axis)."""
         m = m or self.motor
         if m is None:
-            return ""
+            return None
         own = self.minimaster.holds(m)
-        if (m is self.motor and self.mit.active()) or self.mit_group.page.holds(m) or own == "MIT":
-            return "MIT"
+        if (m is self.motor and self.mit.active()) or self.mit_group.page.holds(m) or own is Holder.MIT:
+            return Holder.MIT
         if (
             m is self.motor
             and self.cia402.active()
@@ -2538,20 +2537,24 @@ class App(tk.Tk):
                 and (m.node, RunKind.CIA402) in {*self.minimaster.held, *self.minimaster.pending}
             )
         ):
-            return "CiA 402"
-        for window, name in ((self.md_window, "Multi-Drive"), (self.md_lite_window, "Multi-Drive Lite")):
+            return Holder.CIA402
+        for window, holder in (
+            (self.md_window, Holder.MULTI_DRIVE),
+            (self.md_lite_window, Holder.MULTI_DRIVE_LITE),
+        ):
             if m.node in window.page.driven:
-                return name
+                return holder
         return own
 
     def refuse_while_controlled(self, title: str, m=None, *, mit_only: bool = False) -> bool:
         """True, with a box, when motor m is under control: a parameter write makes MIT stop sending (the
         watchdog then sends FD and a held load drops), and Configure or a 01-11 write changes the mode."""
         holder = self.control_holder(m)
-        if not holder or (mit_only and holder != "MIT"):
+        if not holder or (mit_only and holder is not Holder.MIT):
             return False
-        log.info("refused while controlled", what=title, holder=holder)  # bench 2026-11-16: left no trace
-        self.warn(title, T("{w} 控制中：請先停止（Disable、Disable Voltage 或關閉該視窗）再執行。", w=holder))
+        w = holder.value
+        log.info("refused while controlled", what=title, holder=w)  # bench 2026-11-16: left no trace
+        self.warn(title, T("{w} 控制中：請先停止（Disable、Disable Voltage 或關閉該視窗）再執行。", w=w))
         return True
 
     def _quit(self):

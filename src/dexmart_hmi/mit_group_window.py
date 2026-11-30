@@ -266,7 +266,7 @@ class MitGroupPage(ttk.Frame):
         for n, m in motors.items():
             holder = self.app.control_holder(m)
             if holder:
-                return T("Node {n} 由 {w} 控制中，請先停止。", n=n, w=holder)
+                return T("Node {n} 由 {w} 控制中，請先停止。", n=n, w=holder.value)
         return ""
 
     # ------------------------------------------------------------------ actions

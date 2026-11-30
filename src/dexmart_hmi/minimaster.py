@@ -144,6 +144,16 @@ class RunKind(Enum):
     CIA402 = "CiA 402"
     NET_IO = "Net IO"
     MULTI_DRIVE = "Multi-Drive"
+    UART_BROADCAST = "UART broadcast"
+
+
+class Holder(Enum):
+    MIT = "MIT"
+    CIA402 = "CiA 402"
+    MULTI_DRIVE = "Multi-Drive"
+    MULTI_DRIVE_LITE = "Multi-Drive Lite"
+    MINI_MASTER = "Mini-Master"
+    NET_IO = "Net IO"
 
 
 class Send(NamedTuple):
@@ -172,8 +182,7 @@ def _torque_refusal() -> str:
 
 def in_force(m, kind: RunKind) -> bool:
     """The SDK still has this run of m on: no acknowledged Disable Voltage, Net IO X not cleared, Multi-Drive
-    motion sent (FREE does not clear that flag; Mini-Master forgets its own on FREE or SVOFF), no FD since FC or
-    a MIT frame."""
+    motion sent (FREE does not clear that flag; Mini-Master forgets its own on FREE or SVOFF)."""
     if kind is RunKind.MIT:
         return m.mit_on
     if kind is RunKind.CIA402:
@@ -496,7 +505,7 @@ class MiniMasterWindow(tk.Toplevel):
         self._at = 0
         self._script_gen = 0
         self.held: set[tuple[int, RunKind]] = set()
-        self.pending: list[tuple[int, RunKind | None]] = []
+        self.pending: list[tuple[int, RunKind]] = []
         self.in_flight = 0
         self.free_subids: set[int] = set()
         self.lite_free_subids: set[int] = set()
@@ -743,7 +752,9 @@ class MiniMasterWindow(tk.Toplevel):
                 if self.app.stop_gen != gen:
                     self._stop_again(controller, send)
 
-        pending = [(n, send.hold) for n in send.nodes] if send.hold or send.tx else []
+        pending = (
+            [(n, send.hold or RunKind.UART_BROADCAST) for n in send.nodes] if send.hold or send.tx else []
+        )
 
         def finish(result):
             self.in_flight -= 1
@@ -790,17 +801,17 @@ class MiniMasterWindow(tk.Toplevel):
         if errors:
             raise SafetyError(T("停止沒有送出：{e}", e="; ".join(errors)))
 
-    def holds(self, m, *, queued: bool = True) -> str:
-        """The holder name "MIT" or "Mini-Master" when this window started a run on m that the SDK still has
-        on, a UART broadcast drove it (FREE on 急停), or (queued) a send that may start one waits or runs on the
-        worker; else "". No Tk calls: control_holder and the worker use it."""
-        kinds: set[RunKind | None] = {k for node, k in set(self.held) if node == m.node and in_force(m, k)}
+    def holds(self, m, *, queued: bool = True) -> Holder | None:
+        """This window started a run on m that the SDK still has on, a UART broadcast drove it (FREE on
+        急停), or (queued) a send that may start one waits or runs on the worker. No Tk calls: control_holder
+        and the worker use it."""
+        kinds = {k for node, k in set(self.held) if node == m.node and in_force(m, k)}
         if queued:
             kinds.update(kind for node, kind in list(self.pending) if node == m.node)
         if RunKind.MIT in kinds:
-            return "MIT"
+            return Holder.MIT
         driven = kinds or m.node in self.free_subids or m.node in self.lite_free_subids
-        return "Mini-Master" if driven else ""
+        return Holder.MINI_MASTER if driven else None
 
     @staticmethod
     def _mode_refusal(n: int) -> str:
@@ -841,8 +852,7 @@ class MiniMasterWindow(tk.Toplevel):
     def _refusal(self, nodes, mode: bool = False) -> str | None:
         """Why a motion frame to these nodes is not sent now: MIT streams (a box would hide its stop button),
         a window controls one of them, or it changes the mode (mode) of one this window set running. A run
-        this window started itself does not count otherwise (MIT past the first check is its own); a Net IO run
-        counts unless this window set X."""
+        this window started itself does not count otherwise; a Net IO run counts unless this window set X."""
         if self.app.mit_active():
             return T("MIT 控制執行中，請先停止。")
         motors = self.app.controller.motors
@@ -850,14 +860,14 @@ class MiniMasterWindow(tk.Toplevel):
         for n in nodes:
             m = motors[n]
             holder = self.app.control_holder(m)
-            if holder in ("Mini-Master", "MIT"):
+            if holder in (Holder.MINI_MASTER, Holder.MIT):
                 if mode:
                     return self._mode_refusal(n)
-                holder = ""
+                holder = None
             if not holder and netio.motor is m and netio.motion_on() and (n, RunKind.NET_IO) not in self.held:
-                holder = "Net IO"
+                holder = Holder.NET_IO
             if holder:
-                return T("Node {n}：{w} 控制中，不送出。", n=n, w=holder)
+                return T("Node {n}：{w} 控制中，不送出。", n=n, w=holder.value)
         return None
 
     def _confirm(self, lines: list[str], nodes) -> bool:

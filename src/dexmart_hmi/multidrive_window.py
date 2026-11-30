@@ -23,6 +23,7 @@ from dexmart.errors import ConfigError, SafetyError
 
 from . import theme
 from .i18n import T
+from .minimaster import Holder
 from .worker import JobCancelled, brief, describe
 
 log = logging.getLogger(__name__)
@@ -395,8 +396,8 @@ class MultiDrivePage(ttk.Frame):
             if r.node in busy:
                 self._refused(self._other_text(r.node))
                 return
-            if self.app.control_holder(self.app.controller.motors[r.node]) == "MIT":
-                self._refused(T("Node {n} 由 {w} 控制中，請先停止。", n=r.node, w="MIT"))
+            if self.app.control_holder(self.app.controller.motors[r.node]) is Holder.MIT:
+                self._refused(T("Node {n} 由 {w} 控制中，請先停止。", n=r.node, w=Holder.MIT.value))
                 return
         gen, own = self.app.stop_gen, self._gen
         counts = {r.node: self.app.net_io_stop_count(r.node) for r in rows}

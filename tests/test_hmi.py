@@ -18,6 +18,9 @@ from dexmart.errors import (
 )
 from dexmart.frame import Frame
 from dexmart_hmi import worker
+from dexmart_hmi.minimaster import Holder
+
+FWD = 1
 
 
 def test_status_mapping_follows_a_hmi():
@@ -771,7 +774,9 @@ def test_nodes_are_watched_without_the_overview_and_another_axis_does_not_change
 
 def test_nodes_are_not_watched_while_a_window_controls_an_axis(multi, monkeypatch):
     multi.WATCH_MS = 100
-    monkeypatch.setattr(multi, "control_holder", lambda m=None: "MIT")  # the stop buttons share the worker
+    monkeypatch.setattr(
+        multi, "control_holder", lambda m=None: Holder.MIT
+    )  # the stop buttons share the worker
     multi._watch()  # the timer started at the 2 s of the class: without this the guard is hardly exercised
     del multi.controller.transport.drives[7]
     _pump(multi, 5.0)
@@ -4695,10 +4700,10 @@ def test_minimaster_motion_is_refused_under_another_holder_and_while_mit_streams
     _connect(app)
     app.access_level = 3
     win = app.minimaster
-    monkeypatch.setattr(app, "control_holder", lambda m=None: "Multi-Drive")
+    monkeypatch.setattr(app, "control_holder", lambda m=None: Holder.MULTI_DRIVE)
     win.send_frame("006#FFFFFFFFFFFFFFFC")
     assert "Multi-Drive" in rec.errors.pop() and not rec.asked
-    monkeypatch.setattr(app, "control_holder", lambda m=None: "")
+    monkeypatch.setattr(app, "control_holder", lambda m=None: None)
     monkeypatch.setattr(app, "mit_active", lambda: True)
     notes = []
     monkeypatch.setattr(app, "note", lambda text, *a, **k: notes.append(text))
@@ -4866,11 +4871,11 @@ def test_minimaster_holds_a_node_it_set_running_and_refuses_its_own_mode_change(
     drive7.ram[(9, 1)] = 1  # X0 = FWD
     win.send_frame("607#2B14300001000000")
     _until(app, lambda: drive7.od[(0x3014, 0)] == 1 and app.control_holder(m7))
-    assert app.control_holder(m7) == "Mini-Master" and app.refuse_while_controlled("Configure", m7)
+    assert app.control_holder(m7) is Holder.MINI_MASTER and app.refuse_while_controlled("Configure", m7)
     asked = len(rec.asked)
     win.send_frame("607#2B3D300B05000000")  # RAM 01-11 = 5 on the running node
     assert "模式" in rec.errors.pop() and len(rec.asked) == asked and drive7.ram[(1, 11)] == 6
-    monkeypatch.setattr(app, "control_holder", lambda m=None: "")
+    monkeypatch.setattr(app, "control_holder", lambda m=None: None)
     win.send_frame("607#2B3D300B05000000")
     _until(app, lambda: rec.errors)
     assert "模式" in rec.errors.pop() and drive7.ram[(1, 11)] == 6
@@ -4882,33 +4887,31 @@ def test_minimaster_holds_a_node_it_set_running_and_refuses_its_own_mode_change(
 
 
 def test_minimaster_holds_a_node_while_its_motion_job_waits_in_the_queue(app, monkeypatch):
-    """A write clicked while Mini-Master's X = 1 still waits behind another job would land on a running axis."""
     rec = _recorder(app, monkeypatch)
     _connect(app)
     app.access_level = 3
     win, drive, m = app.minimaster, _drive(app), app.motor
-    drive.ram[(9, 1)] = 1  # X0 = FWD
-    gate = threading.Event()
-    app.worker.submit(lambda: gate.wait(5))  # a long parameter read holds the worker
+    drive.ram[(9, 1)] = FWD
+    worker_busy = threading.Event()
+    app.worker.submit(lambda: worker_busy.wait(5))
     win.send_frame("606#2B14300001000000")
     _pump(app, 0.1)
     assert drive.od[(0x3014, 0)] == 0 and rec.asked
-    assert app.control_holder(m) == "Mini-Master" and app.refuse_while_controlled("Configure", m)
-    gate.set()
+    assert app.control_holder(m) is Holder.MINI_MASTER and app.refuse_while_controlled("Configure", m)
+    worker_busy.set()
     _until(app, lambda: drive.od[(0x3014, 0)] == 1 and not win.in_flight)
-    assert app.control_holder(m) == "Mini-Master"
-    app.worker.submit(lambda: gate.wait(5))
-    gate.clear()
+    assert app.control_holder(m) is Holder.MINI_MASTER
+    app.worker.submit(lambda: worker_busy.wait(5))
+    worker_busy.clear()
     win.send_frame("606#2B14300000000000")
-    app.emergency_stop()  # the queued X = 0 is dropped; the run_stops X = 0 ends the run
-    gate.set()
+    app.emergency_stop()
+    worker_busy.set()
     _until(app, lambda: drive.od[(0x3014, 0)] == 0 and not win.in_flight)
     _pump(app, 0.1)
-    assert app.control_holder(m) == ""
+    assert app.control_holder(m) is None
 
 
 def test_minimaster_mit_run_is_reported_as_mit_until_fd(app, monkeypatch):
-    """FC and MIT frames from Mini-Master: a parameter write would delay them and the watchdog would send FD."""
     from dexmart import mit
 
     rec = _recorder(app, monkeypatch)
@@ -4918,15 +4921,15 @@ def test_minimaster_mit_run_is_reported_as_mit_until_fd(app, monkeypatch):
     m.set_watchdog(5.0)
     win.send_frame("006#FFFFFFFFFFFFFFFC")
     _until(app, lambda: mit.ENTER_MOTOR_MODE in drive.mit_frames and not win.in_flight)
-    assert m.mit_on and app.control_holder(m) == "MIT"
+    assert m.mit_on and app.control_holder(m) is Holder.MIT
     assert app.refuse_while_controlled("寫入 05-23", m, mit_only=True)
     sent = len(drive.mit_frames)
     win.send_frame("006#7FFF7FF000000800")
     _until(app, lambda: (len(drive.mit_frames) > sent or rec.errors) and not win.in_flight)
-    assert not rec.errors and app.control_holder(m) == "MIT"
+    assert not rec.errors and app.control_holder(m) is Holder.MIT
     win.send_frame("006#FFFFFFFFFFFFFFFD")
     assert drive.mit_frames[-1] == mit.EXIT_MOTOR_MODE and not m.mit_on
-    assert app.control_holder(m) == "" and not win.held
+    assert app.control_holder(m) is None and not win.held
 
 
 @pytest.mark.parametrize("case", ["still enabled", "torque mode", "inverted net io"])
@@ -4944,7 +4947,7 @@ def test_minimaster_shows_the_sdk_refusals_in_its_own_text(app, monkeypatch, cas
     if case == "still enabled":
         c.set_mode(cia402.PROFILE_POSITION, confirm=True)
         c.enable_operation(confirm=True)
-        monkeypatch.setattr(app, "control_holder", lambda m=None: "")
+        monkeypatch.setattr(app, "control_holder", lambda m=None: None)
         frame, text = "606#2F60600003000000", "CiA 402 仍啟用：請先送 Disable Voltage（6040h = 0）。"
     elif case == "torque mode":
         c.set_mode(cia402.PROFILE_TORQUE, confirm=True)
@@ -4988,7 +4991,7 @@ def test_minimaster_refused_command_after_an_earlier_run_leaves_no_hold(app, mon
     assert md.motion_sent
     win.send_frame("206#0A00006500")  # JG 101: above the limit
     _until(app, lambda: rec.errors)
-    assert rec.errors.pop() and not win.held and app.control_holder(m) == ""
+    assert rec.errors.pop() and not win.held and app.control_holder(m) is None
     drive.ram[(1, 11)] = 5
     win.send_frame("606#2F60600001000000")  # 6060h = 1: sent, nothing energized
     _until(app, lambda: drive.od[(0x6060, 0)] == 1)
@@ -6808,7 +6811,7 @@ def test_access_level_goes_to_every_free_drive_and_one_failure_does_not_stop_the
     multi.send_access_level()
     _until(multi, lambda: drives[6].access_level == 3 and drives[7].access_level == 3)
     monkeypatch.setattr(
-        multi, "control_holder", lambda m=None: "MIT" if m is multi.controller.motors[6] else ""
+        multi, "control_holder", lambda m=None: Holder.MIT if m is multi.controller.motors[6] else None
     )
     drives[7].inject = "sdo_abort"  # a firmware without the object: logged, no box, no note
     multi.set_access_level(0)
@@ -6816,7 +6819,7 @@ def test_access_level_goes_to_every_free_drive_and_one_failure_does_not_stop_the
     _pump(multi, 1.0)
     assert drives[6].access_level == 3 and drives[7].access_level == 3  # 6 is under control, 7 refused
     assert "沒有寫入驅動器" not in multi.status_label.cget("text")
-    monkeypatch.setattr(multi, "control_holder", lambda m=None: "")
+    monkeypatch.setattr(multi, "control_holder", lambda m=None: None)
 
     def broken(level):
         raise RuntimeError("no answer")
@@ -7934,7 +7937,7 @@ def test_mit_group_enables_and_disables_both_axes(multi, monkeypatch):
     assert all(s.running for _m, s in page.group.values()) and len(page.group) == 2
     _pump(multi, 0.5)  # the trip tick sees fresh feedback on both
     assert len(page.group) == 2
-    assert multi.control_holder(multi.controller.motors[7]) == "MIT"  # held, not the current axis
+    assert multi.control_holder(multi.controller.motors[7]) is Holder.MIT  # held, not the current axis
     multi.select_axis(7)
     _pump(multi, 0.2)
     assert multi.motor.node == 6  # axis switch refused
@@ -7950,7 +7953,7 @@ def test_mit_group_refuses_a_driver_change_on_another_axis_without_a_box(multi, 
     drives = multi.controller.transport.drives
     page.enable()
     _until(multi, lambda: not page._enabling)
-    assert multi.control_holder(multi.motor) == ""
+    assert multi.control_holder(multi.motor) is None
     dialog = AdvancedDialog(multi, multi)
     try:
         assert dialog._busy("x", multi.motor)  # its rebind would send FD to node 7
@@ -8232,7 +8235,7 @@ def test_mit_group_refuses_an_axis_taken_while_the_confirm_is_open(multi, monkey
     def confirm_then_take_node7(title, text, *a, **k):  # another window takes node 7 while the box is open
         asked.append(text)
         monkeypatch.setattr(
-            multi, "control_holder", lambda m=None: "Multi-Drive" if m is m7 else real_holder(m)
+            multi, "control_holder", lambda m=None: Holder.MULTI_DRIVE if m is m7 else real_holder(m)
         )
         return True
 
@@ -8702,7 +8705,7 @@ def test_params_double_click_while_mit_streams_refuses_in_the_status_bar(multi, 
         page.rows[7]["on"].set(True)  # another axis streams: the keypad on node 6 would still hide its stop
         page.enable()
         _until(multi, lambda: not page._enabling and multi.mit_group.active())
-        assert multi.control_holder(multi.motor) == ""
+        assert multi.control_holder(multi.motor) is None
     assert multi.mit_active()
     for pid in ("09-17", "01-11"):
         _double_click_param(multi, pid)

@@ -354,6 +354,16 @@ def test_rpdo_treats_m2_multidrive_like_m1(rig):
     assert len(drive.rpdo_log) == 1
 
 
+def test_rpdo_mapping_net_io_x_twice_is_refused(rig):
+    controller, motor, drive = rig
+    controller.nmt_pre_operational(6, confirm=True)
+    motor.set_pdo_mapping("rpdo", 2, [pdo.MapEntry(0x3014, 0, 16), pdo.MapEntry(0x3014, 0, 16)], confirm=True)
+    controller.nmt_start(6, confirm=True)
+    with pytest.raises(SafetyError, match=r"3014h\) more than once"):
+        motor.send_rpdo(2, [0, 1], confirm=True)
+    assert drive.rpdo_log == [] and drive.od[(0x3014, 0)] == 0
+
+
 def test_rpdo_with_net_io_x_follows_the_control_gate(rig):
     """Net IO X can start motion (FWD/REV/SERVO-ON): an RPDO carrying 3014h passes _require_control(), the
     same as write_net_io (user decision 2026-10-19)."""

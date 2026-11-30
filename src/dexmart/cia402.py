@@ -197,14 +197,19 @@ class Cia402:
             try:
                 m._download(index, sub, raw, what, size=size)
             finally:
-                last = self._last_stop
-                if motion and self._stopped and last is not None:
-                    # a stop landed after the check above: this write may have followed it on the bus
-                    # (controlword 0x0F re-enables from quick stop, clears halt), so send the stop again
-                    try:
-                        self._resend_stop(last)
-                    except Exception as exc:
-                        log.warning("node %d: stop resend after a racing write failed: %s", m.node, exc)
+                if motion:
+                    self.resend_stop_after_racing_write()
+
+    def resend_stop_after_racing_write(self) -> None:
+        """A stop that landed during a write (stops never take _op_lock) may precede it on the bus, and
+        controlword 0x0F re-enables from quick stop and clears halt: send that stop again."""
+        last = self._last_stop
+        if not (self._stopped and last is not None):
+            return
+        try:
+            self._resend_stop(last)
+        except Exception as exc:
+            log.warning("node %d: stop resend after a racing write failed: %s", self._motor.node, exc)
 
     @property
     def stopped(self) -> bool:

@@ -6534,26 +6534,29 @@ def test_emergency_stop_unticks_x_at_once_after_a_send_landed(multi, monkeypatch
     assert not any(v.get() for v in page.x_vars)
 
 
+FWD, ALM_RST = 1, 8
+X0 = 1 << 0
+
+
 def test_emergency_stop_during_the_read_after_a_send_keeps_x_unticked(multi, monkeypatch):
     """Esc while the re-read after X = 1 is on the worker (3014h read, 09-xx not yet): that read ends
     after Esc unticked X0 and must not tick it again, or ALM-RST + 送出訊號 would send FWD again."""
-    import dexmart_hmi.pages as pages_mod
-
     _quiet(monkeypatch, multi)
-    page, drive = _net_io(multi, {(9, 1): 1, (9, 4): 8}, x=0)  # X0 = FWD, X3 = ALM-RST
-    real = pages_mod._net_io_params
-    calls, in_read, read_gate, stops_read_gate = [], threading.Event(), threading.Event(), threading.Event()
+    page, drive = _net_io(multi, {(9, 1): FWD, (9, 4): ALM_RST}, x=0)
+    m = page.motor
+    read = m.read_net_io
+    in_read, read_gate, stops_read_gate = threading.Event(), threading.Event(), threading.Event()
 
-    def gated(m):
-        calls.append(None)
-        if len(calls) == 2:  # the re-read after the send
+    def gated():
+        x, y = read()
+        if x == X0:
             in_read.set()
             read_gate.wait(2.0)
-        elif len(calls) == 3:  # the emergency stop's own re-read: held until the asserts
+        else:
             stops_read_gate.wait(2.0)
-        return real(m)
+        return x, y
 
-    monkeypatch.setattr(pages_mod, "_net_io_params", gated)  # call 1: the send's own pre-write read
+    monkeypatch.setattr(m, "read_net_io", gated)
     page.x_vars[0].set(True)
     page.write()
     _until(multi, in_read.is_set)
@@ -6571,7 +6574,7 @@ def test_emergency_stop_after_the_send_check_refuses_the_first_net_io_write(mult
     """Esc lands after 送出訊號 passed the window's stop check and before the motor's write: X was never
     written this session, so the stop has no X = 0 to send; the write itself must not go out."""
     _quiet(monkeypatch, multi)
-    page, drive = _net_io(multi, {(9, 1): 1}, x=0)  # X0 = FWD
+    page, drive = _net_io(multi, {(9, 1): FWD}, x=0)
     m = page.motor
     assert not m._net_io_written
     reached, write = threading.Event(), m.write_net_io
@@ -6582,7 +6585,7 @@ def test_emergency_stop_after_the_send_check_refuses_the_first_net_io_write(mult
 
     monkeypatch.setattr(m, "write_net_io", past_the_check)
     sent = len(multi.controller.transport.sent)
-    with m._op_lock:  # the worker passes the check, then waits here for another operation on the motor
+    with m._op_lock:
         page.x_vars[0].set(True)
         page.write()
         _until(multi, reached.is_set)
@@ -6603,7 +6606,7 @@ def test_net_io_waits_for_the_emergency_stop_to_clear_x(multi, monkeypatch):
     """Esc bumps the stop before the stop thread writes X = 0. A 重新讀取 in between reads X0 = 1 and
     must not tick it, and ALM-RST + 送出訊號 must not go out (it would send FWD again)."""
     _quiet(monkeypatch, multi)
-    page, drive = _net_io(multi, {(9, 1): 1, (9, 4): 8}, x=0)  # X0 = FWD, X3 = ALM-RST
+    page, drive = _net_io(multi, {(9, 1): FWD, (9, 4): ALM_RST}, x=0)
     m = page.motor
     page.x_vars[0].set(True)
     page.write()
@@ -6613,7 +6616,7 @@ def test_net_io_waits_for_the_emergency_stop_to_clear_x(multi, monkeypatch):
     monkeypatch.setattr(m, "read_net_io", lambda: reads.append(None) or read())
     off_gate, logic = threading.Event(), m._net_io_logic
 
-    def held_logic():  # _net_io_off reads 09-16 right before it writes X = 0
+    def held_logic():
         if threading.current_thread().name == "hmi-estop":
             off_gate.wait(3.0)
         return logic()
@@ -6639,7 +6642,7 @@ def test_net_io_waits_for_the_emergency_stop_to_clear_x(multi, monkeypatch):
 
 def test_net_io_send_clicked_during_the_emergency_stop_is_refused_at_the_click(multi, monkeypatch):
     _quiet(monkeypatch, multi)
-    page, drive = _net_io(multi, {(9, 1): 1, (9, 4): 8}, x=0)  # X0 = FWD, X3 = ALM-RST
+    page, drive = _net_io(multi, {(9, 1): FWD, (9, 4): ALM_RST}, x=0)
     m = page.motor
     page.x_vars[0].set(True)
     page.write()
@@ -6673,7 +6676,7 @@ def test_net_io_all_off_is_not_queued_behind_the_reads_of_sends_it_superseded(mu
     import dexmart_hmi.pages as pages_mod
 
     _quiet(monkeypatch, multi)
-    page, drive = _net_io(multi, {(9, 1): 1}, x=0)  # X0 = FWD
+    page, drive = _net_io(multi, {(9, 1): FWD}, x=0)
     m = page.motor
     events: list = []
     real, write = pages_mod._net_io_params, m.write_net_io
@@ -6692,7 +6695,7 @@ def test_net_io_all_off_is_not_queued_behind_the_reads_of_sends_it_superseded(mu
 
 def test_net_io_send_refused_by_mit_disable_unticks_x(multi, monkeypatch):
     _quiet(monkeypatch, multi)
-    page, drive = _net_io(multi, {(9, 1): 1, (9, 4): 8}, x=0)  # X0 = FWD, X3 = ALM-RST
+    page, drive = _net_io(multi, {(9, 1): FWD, (9, 4): ALM_RST}, x=0)
     m = page.motor
     written = _net_io_writes(monkeypatch, m)
     read_gate, read = threading.Event(), m.read_net_io

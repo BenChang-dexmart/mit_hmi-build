@@ -579,16 +579,23 @@ class Motor:
         sdo = self._sdo_gated
         write = {1: sdo.write_u8, 2: sdo.write_u16, 4: sdo.write_u32}[size]
         try:
-            write(index, sub, value)
-        except SdoAbortError:
-            raise  # the drive refused the write: nothing was written
+            with self._unknown_result_blocks_writes():
+                write(index, sub, value)
         except SdoTimeoutError as exc:
-            self._write_blocked = True
             raise SdoTimeoutError(
                 f"node {self.node}: {what} timed out, result unknown; do not retry. Reconnect and re-read."
             ) from exc
+
+    @contextlib.contextmanager
+    def _unknown_result_blocks_writes(self):
+        """An SDO abort means the drive refused the write: nothing was written. Any other failure leaves the
+        result unknown and blocks writes."""
+        try:
+            yield
+        except SdoAbortError:
+            raise
         except BaseException:
-            self._write_blocked = True  # any other failure also leaves the write result unknown
+            self._write_blocked = True
             raise
 
     def _check_mask(self, pid: str, mask: int, index: int, sub: int, raw: int) -> None:
@@ -848,15 +855,19 @@ class Motor:
             self._require_net_io(x)
             with self._net_io_lock:
                 self._check_writable()
-                written = self._net_io_written
-                # before the stop check: a stop that begins after it finds this write and clears X
-                self._net_io_written = True
-                self._register_stop(self._net_io_off)
-                if stop is not None and stop():
-                    self._net_io_written = written
-                    raise _Stopped(f"node {self.node}: stopped before Net IO X was sent; not written")
+                self._claim_net_io_unless_stopped(stop)
                 self.enable_attempted = True  # X functions can start the motor; close() then sends FD
                 self._download(NET_IO_X, 0, x, f"Net IO X = {x:04X}h")
+
+    def _claim_net_io_unless_stopped(self, stop) -> None:
+        """Mark X as written and register its stop, then check stop(): a stop that begins after the mark
+        finds this write and clears X. A stop already begun rolls the mark back and refuses the write."""
+        written = self._net_io_written
+        self._net_io_written = True
+        self._register_stop(self._net_io_off)
+        if stop is not None and stop():
+            self._net_io_written = written
+            raise _Stopped(f"node {self.node}: stopped before Net IO X was sent; not written")
 
     def _require_net_io(self, x: int) -> None:
         """X can start motion (user decision 2026-10-19), so the control gate. An unpublished file also needs
@@ -881,9 +892,7 @@ class Motor:
         """Stop action: X = 0 after a write_net_io() of this session. FD does not stop a run that a Net IO
         input started (bench 2026-11-16, PJI106: FWD kept turning through five FDs, X = 0 stopped it).
         Ungated, like the CiA 402 stop words. Under inverted 09-16 logic 0 would switch inputs on (v8;
-        UNKNOWN on hardware), so X is left alone there and the caller is told. Waits for an X download in
-        flight (at most one SDO exchange). A failure other than an abort leaves X unknown and blocks writes,
-        as _download; the next stop sends X = 0 again."""
+        UNKNOWN on hardware), so X is left alone there and the caller is told."""
         with self._net_io_lock:
             if not self._net_io_written:
                 return
@@ -892,13 +901,8 @@ class Motor:
                 raise SafetyError(
                     f"node {self.node}: 09-16 = {logic:04X}h inverts Net IO inputs; X not cleared"
                 )
-            try:
+            with self._unknown_result_blocks_writes():
                 self._sdo.write_u16(NET_IO_X, 0, 0)
-            except SdoAbortError:
-                raise
-            except BaseException:
-                self._write_blocked = True
-                raise
             self._net_io_written = False
 
     # monitoring (.ddi2 pages)

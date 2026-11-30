@@ -1184,7 +1184,7 @@ class App(tk.Tk):
         self.stop_gen = (
             0  # bumped by every stop: a confirmed Enable that has not run yet must not run after it
         )
-        self.stop_threads: tuple[threading.Thread, ...] = ()  # replaced, never mutated: the worker reads it
+        self.stop_threads: tuple[threading.Thread, ...] = ()
         self._connecting = False
         self.calc_target = "eep"  # 小算盤 寫入對象: the last one written in this run (A_HMI's 數值 at start)
         self.retry_s = 10.0  # one offline node is read again this often (in turn when several are offline:
@@ -2433,7 +2433,6 @@ class App(tk.Tk):
         self.note(T("已送出停止（FD）"), theme.DANGER)
 
     def stopping(self) -> bool:
-        """True while an emergency stop's side thread runs: Net IO X = 0 may not have reached the drive."""
         return any(t.is_alive() for t in self.stop_threads)
 
     @staticmethod

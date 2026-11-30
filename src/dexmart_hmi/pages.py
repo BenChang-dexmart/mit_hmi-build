@@ -3841,9 +3841,7 @@ class NetIoPage(ToolPage):
             self.motion_bits = {
                 b for b, (raw, _n, known) in funcs.items() if raw in _MOTION_FUNCTIONS or not known
             }
-            # a queued send's ticks stay until it lands; a stop since this read began unticked X for good;
-            # during a stop the read may precede its X = 0 (the stop re-reads once it ends)
-            keep_ticks = self._sending or stopping or self.app.stop_gen != gen or self._all_off_gen != off
+            keep_ticks = self._sending or stopping or bool(self._stopped_since(m.node, gen, off))
             for bit in range(15):
                 if not keep_ticks:
                     self.x_vars[bit].set(bool(x >> bit & 1))
@@ -3874,24 +3872,26 @@ class NetIoPage(ToolPage):
             return None
         return m
 
+    def _stopped_since(self, node: int, gen: int, off: int) -> str:
+        """Why X read or chosen at (stop_gen, _all_off_gen) = (gen, off) is stale; "" when it is not. An
+        emergency stop still running counts: its X = 0 may not have reached the drive yet."""
+        if self.app.stop_gen != gen or self.app.stopping():
+            return T("已按緊急停止，Node {n} 的 Net IO 沒有送出。", n=node)
+        if self._all_off_gen != off:
+            return T("已按全部取消，Node {n} 的 Net IO 沒有送出。", n=node)
+        return ""
+
     def _send(self, m, x: int):
         """Write X only if 09-01..16 still match what the window shows (no stale labels). X = 0 (全部取消) is
         the stop of this window: the emergency stop neither drops it from the queue nor refuses it."""
-        if x and self.app.stopping():
-            self.app.warn(T("寫入 Net IO X"), T("已按緊急停止，Node {n} 的 Net IO 沒有送出。", n=m.node))
-            return
         snapshot, gen, off = self._snapshot, self.app.stop_gen, self._all_off_gen
-
-        def refusal() -> str:
-            if self.app.stop_gen != gen or self.app.stopping():  # never switch on before X = 0 lands
-                return T("已按緊急停止，Node {n} 的 Net IO 沒有送出。", n=m.node)
-            if self._all_off_gen != off:
-                return T("已按全部取消，Node {n} 的 Net IO 沒有送出。", n=m.node)
-            return ""
+        if x and (reason := self._stopped_since(m.node, gen, off)):
+            self.app.warn(T("寫入 Net IO X"), reason)
+            return
 
         def send():
-            if x and refusal():
-                raise SafetyError(refusal())
+            if x and (reason := self._stopped_since(m.node, gen, off)):
+                raise SafetyError(reason)
             if _net_io_params(m) != snapshot:  # also for 0: under inverted 09-16 logic 0 switches inputs on
                 raise ConfigError(
                     T(
@@ -3900,19 +3900,25 @@ class NetIoPage(ToolPage):
                     )
                 )
             log.info("net io write", node=m.node, x=f"{x:04X}h")
-            try:  # the motor checks again right before the download, in order with the stop's X = 0
-                m.write_net_io(x, confirm=True, stop=(lambda: bool(refusal())) if x else None)
+            stopped = ""
+
+            def stop() -> bool:
+                nonlocal stopped
+                stopped = self._stopped_since(m.node, gen, off)
+                return bool(stopped)
+
+            try:
+                m.write_net_io(x, confirm=True, stop=stop if x else None)
             except SafetyError as exc:
-                reason = refusal() if x else ""
-                if reason:
-                    raise SafetyError(reason) from exc
+                if stopped:
+                    raise SafetyError(stopped) from exc
                 raise
 
-        def ended(_result):  # done or failed: read what X is now, from the motor that was written
+        def ended(result):
             self._sending -= 1
-            if isinstance(_result, BaseException) and self.app.stop_gen != gen:
+            if isinstance(result, BaseException) and self.app.stop_gen != gen:
                 self.clear_ticks()
-            if not isinstance(_result, JobCancelled) and self.motor is m:
+            if not isinstance(result, JobCancelled) and self.motor is m:
                 self.refresh(m)
 
         self._sending += 1

@@ -1374,6 +1374,9 @@ def test_stops_clear_the_net_io_inputs_this_session_switched_on(rig):
     assert drive.od[(0x3014, 0)] == 0
 
 
+INVERTED_LOGIC = 1
+
+
 def _net_io_x_writes(controller, since=0) -> list[int]:
     return [
         int.from_bytes(f.data[4:6], "little")
@@ -1391,7 +1394,7 @@ def test_after_a_stop_during_a_net_io_download_the_last_x_written_is_0(rig, monk
         if index == 0x3014 and value:
             stopper = threading.Thread(target=lambda: stops.append(controller.run_stops([motor])))
             stopper.start()
-            time.sleep(0.2)  # the stop runs now, before X = 1 is on the bus
+            time.sleep(0.2)
             racing.stopper = stopper
         gated(index, sub, value)
 
@@ -1415,7 +1418,7 @@ def test_a_stop_before_the_first_net_io_download_refuses_it(rig):
         except SafetyError as exc:
             errors.append(exc)
 
-    with motor._op_lock:  # the stop lands while the write waits: X was never written this session
+    with motor._op_lock:
         thread = threading.Thread(target=writer)
         thread.start()
         time.sleep(0.2)
@@ -1423,7 +1426,7 @@ def test_a_stop_before_the_first_net_io_download_refuses_it(rig):
         assert controller.run_stops([motor]) == {}
     thread.join(5)
     assert errors and _net_io_x_writes(controller, sent) == [] and drive.od[(0x3014, 0)] == 0
-    drive.ram[(9, 16)] = 1  # the refused write left nothing for a stop to clear (no 09-16 error)
+    drive.ram[(9, 16)] = INVERTED_LOGIC
     assert controller.run_stops([motor]) == {}
 
 

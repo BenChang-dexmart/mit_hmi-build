@@ -2446,8 +2446,11 @@ class App(tk.Tk):
         def run(failed):
             for m in motors:
                 try:
-                    off(m) if off is not None else m._net_io_off()
-                except Exception as exc:  # every motor gets its X = 0
+                    if off is None:
+                        m._net_io_off()
+                    else:
+                        off(m)
+                except Exception as exc:
                     failed.setdefault(m.node, []).append(f"{type(exc).__name__}: {exc}")
 
         self._start_stops(run, motors)

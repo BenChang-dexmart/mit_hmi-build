@@ -3585,9 +3585,7 @@ class MitPage(ToolPage):
         except Exception as exc:
             log.error("mit disable: FD not sent", node=m.node, detail=f"{type(exc).__name__}: {exc}")
             text = T("停止命令沒有送出，請立即切斷馬達電源！\n（FD 送出失敗：{e}）", e=exc)
-            self.after(
-                0, lambda: messagebox.showerror("MIT", text, parent=self)
-            )  # after the Net IO stop starts
+            self.after(0, lambda: messagebox.showerror("MIT", text, parent=self))
             return False
 
     def hold_here(self):

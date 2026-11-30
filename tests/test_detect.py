@@ -303,7 +303,7 @@ def test_a_gs_usb_write_that_timed_out_is_told_apart_from_other_send_failures(mo
     assert not isinstance(raised.value, WriteTimeoutError)
     monkeypatch.delitem(sys.modules, "usb")
     monkeypatch.delitem(sys.modules, "usb.core")
-    bus.cause = USBTimeoutError("Operation timed out")  # no pyusb to compare with: a plain failure
+    bus.cause = USBTimeoutError("Operation timed out")
     with pytest.raises(OSError) as raised:
         t.send(Frame(0x601, bytes(8)))
     assert not isinstance(raised.value, WriteTimeoutError)

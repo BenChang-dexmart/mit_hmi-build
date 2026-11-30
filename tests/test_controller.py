@@ -300,7 +300,7 @@ def test_probe_nodes_asks_every_node_when_failed_sends_return_at_once():
 
 
 def test_probe_nodes_stops_sending_after_three_write_timeouts_in_a_row():
-    """A gs_usb adapter off the motor bus (Windows 2026-11-30): its queue fills, then every write fails after
+    """A gs_usb adapter off the motor bus: its queue fills, then every write fails after
     pyusb's 1 s timeout. The scan must not wait that out for all 127 nodes."""
 
     class Dead(MockTransport):

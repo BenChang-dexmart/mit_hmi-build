@@ -5444,7 +5444,7 @@ def _gs_usb_adapters(app, monkeypatch, channels=("0", "1"), dead=("0",), drive_r
 
         def counted(frame, transport=transport, send=send, dead=channel in dead):
             transport.tries += 1
-            if dead:  # pyusb's write timed out: python-can gives only this text
+            if dead:
                 raise WriteTimeoutError("The message could not be sent")
             send(frame)
 
@@ -5537,13 +5537,13 @@ def test_after_the_search_for_a_failed_connect_the_dialog_searches_as_usual(app,
         searched.append(list(backends))
         return plan(backends, *a, **k)
 
-    def own_search(dialog):  # the operator picks UART and presses 自動搜尋 in the dialog left open
+    def operator_searches_uart(dialog):
         dialog.vars["backend"].set("uart")
         dialog._search_clicked()
 
     def error(title, text, parent=None, **k):
         errors.append(text)
-        parent.after(10, (lambda: own_search(parent)) if len(errors) == 1 else parent.destroy)
+        parent.after(10, (lambda: operator_searches_uart(parent)) if len(errors) == 1 else parent.destroy)
 
     def info(title, text, parent=None, **k):
         shown.append(text)
@@ -5593,7 +5593,7 @@ def test_a_cancelled_chooser_with_a_drive_after_a_failed_connect_shows_no_error(
     _gs_usb_adapters(app, monkeypatch)
     seen = _cancel_the_chooser(monkeypatch, hmi_app)
 
-    def close_after_the_chooser(made):  # from the dialog's own loop: edit_settings waits on it
+    def close_after_the_chooser(made):
         if seen:
             made.after(200, made.destroy)
         else:
@@ -5614,7 +5614,7 @@ def test_a_cancelled_chooser_with_a_drive_after_a_failed_connect_shows_no_error(
 
 
 def test_a_search_after_a_failed_connect_that_ends_at_once_still_connects_the_pick(app, monkeypatch):
-    """Codex 2026-11-30: the search's worker ended before the dialog's first poll, so the chooser opened inside
+    """The search's worker ended before the dialog's first poll, so the chooser opened inside
     ConnectDialog.__init__, the pick destroyed the dialog and edit_settings never connected."""
     import dexmart_hmi.app as hmi_app
 
@@ -5632,7 +5632,7 @@ def test_a_search_after_a_failed_connect_that_ends_at_once_still_connects_the_pi
 
     real = hmi_app.ConnectDialog
     _gs_usb_adapters(app, monkeypatch)
-    monkeypatch.setattr(hmi_app, "ConnectDialog", real)  # no chooser driver: choose is patched
+    monkeypatch.setattr(hmi_app, "ConnectDialog", real)
     monkeypatch.setattr(hmi_app, "threading", SimpleNamespace(Thread=Instant, Event=threading.Event))
     monkeypatch.setattr(hmi_app.FoundChooser, "choose", pick_the_first)
     errors = []

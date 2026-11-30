@@ -70,16 +70,16 @@ class PyCanTransport:
 def _usb_timed_out(exc: BaseException) -> bool:
     """python-can's gs_usb raises CanOperationError from pyusb's USBError; pyusb's backends raise its subclass
     USBTimeoutError when the write timed out (libusb1: LIBUSB_ERROR_TIMEOUT with nothing transferred)."""
-    try:  # pyusb is optional, like python-can
+    try:
         USBTimeoutError = importlib.import_module("usb.core").USBTimeoutError
     except ImportError:
         return False
+    seen: set[int] = set()
     cause: BaseException | None = exc
-    for _ in range(5):  # bounded: a chain may loop
+    while cause is not None and id(cause) not in seen:
         if isinstance(cause, USBTimeoutError):
             return True
-        if cause is None:
-            return False
+        seen.add(id(cause))
         cause = cause.__cause__ or cause.__context__
     return False
 

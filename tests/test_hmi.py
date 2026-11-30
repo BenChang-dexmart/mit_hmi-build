@@ -4592,7 +4592,7 @@ def test_minimaster_level3_writes_go_through_the_sdk_rules_and_esc_stops_them(ap
     _connect(app)
     app.access_level = 3
     win, drive, m = app.minimaster, _drive(app), app.motor
-    win.send_frame("606#2B3D300B99000000")  # RAM 01-11 = 153
+    win.send_frame("606#2B3D300B99000000")
     _until(app, lambda: rec.errors)
     assert "01-11" in rec.errors.pop() and drive.ram[(1, 11)] == 6
     drive.ram[(9, 1)] = 1  # X0 = FWD
@@ -4878,6 +4878,36 @@ def test_minimaster_holds_a_node_it_set_running_and_refuses_its_own_mode_change(
     win.send_frame("607#2B14300000000000")  # X = 0: the run ends
     _until(app, lambda: drive7.od[(0x3014, 0)] == 0 and not win.held)
     assert not app.control_holder(m7)
+
+
+@pytest.mark.parametrize("case", ["still enabled", "torque mode", "inverted net io"])
+def test_minimaster_shows_the_sdk_refusals_in_its_own_text(app, monkeypatch, case):
+    from dexmart import cia402
+    from dexmart_hmi.minimaster import _torque_refusal
+
+    rec = _recorder(app, monkeypatch)
+    _connect(app)
+    app.access_level = 3
+    win, drive, m = app.minimaster, _drive(app), app.motor
+    drive.ram[(1, 11)] = 5
+    c = m.cia402()
+    c.prepare()
+    if case == "still enabled":
+        c.set_mode(cia402.PROFILE_POSITION, confirm=True)
+        c.enable_operation(confirm=True)
+        monkeypatch.setattr(app, "control_holder", lambda m=None: "")
+        frame, text = "606#2F60600003000000", "CiA 402 仍啟用：請先送 Disable Voltage（6040h = 0）。"
+    elif case == "torque mode":
+        c.set_mode(cia402.PROFILE_TORQUE, confirm=True)
+        frame, text = "606#2B4060000F000000", _torque_refusal()
+    else:
+        drive.ram[(9, 16)] = 1
+        frame, text = "606#2B14300000000000", "09-16 反相：X = 0 會打開所有 Net IO 輸入，不送出。"
+    words, mode = list(drive.controlwords), drive.od[(0x6060, 0)]
+    win.send_frame(frame)
+    _until(app, lambda: rec.errors)
+    assert f"SafetyError: {text}" in rec.errors.pop()
+    assert drive.controlwords == words and drive.od[(0x6060, 0)] == mode
 
 
 def test_minimaster_refused_write_leaves_no_hold(app, monkeypatch):

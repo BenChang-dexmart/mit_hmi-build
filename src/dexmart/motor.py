@@ -988,7 +988,7 @@ class Motor:
         return ""
 
     def _net_io_logic(self) -> int:
-        """RAM 09-16, read at its fixed object: not 0 inverts the Net IO inputs (v8)."""
+        """RAM 09-16, read at its fixed object: each set bit inverts one Net IO input (DRIVERLIST 09-16 NET-IO note)."""
         return self._sdo.read_u16(0x303C + 9, 16)
 
     def _net_io_off(self) -> bool:

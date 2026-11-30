@@ -548,7 +548,7 @@ def test_enable_zeroes_an_old_target_and_set_mode_refuses_while_operating(cia):
     drive.od[(0x60FF, 0)] = 500  # left over from an earlier session
     c.enable_operation(confirm=True)
     assert c.read_object(0x60FF) == 0
-    with pytest.raises(SafetyError, match="operation is enabled"):
+    with pytest.raises(SafetyError, match="enabled"):
         c.set_mode(cia402.PROFILE_TORQUE, confirm=True)
 
 

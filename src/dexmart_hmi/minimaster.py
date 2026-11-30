@@ -34,7 +34,7 @@ from typing import NamedTuple
 
 from dexmart import cia402, mit, modbus, sdo
 from dexmart import multidrive as md
-from dexmart.errors import SafetyError
+from dexmart.errors import NetIoInvertedError, SafetyError, StillEnabledError, TorqueModeError
 from dexmart.frame import Frame
 from dexmart.motor import ENGINEER_LEVEL, NET_IO_X
 from dexmart.nmt import NMT_ID
@@ -187,11 +187,14 @@ _CONTROLWORDS: dict[int, tuple[str, Callable]] = {
     cia402.SHUTDOWN: ("Shutdown", lambda m: m.cia402().shutdown()),
     cia402.ENABLE_OPERATION | cia402.HALT: ("Halt", lambda m: m.cia402().halt()),
     cia402.SWITCH_ON: ("Switch On", lambda m: _prepared_cia402(m).switch_on(confirm=True)),
-    cia402.ENABLE_OPERATION: ("Enable Operation", lambda m: _enable_operation(m)),
+    cia402.ENABLE_OPERATION: (
+        "Enable Operation",
+        lambda m: _prepared_cia402(m).enable_operation(confirm=True, allow_torque=False),
+    ),
     cia402.FAULT_RESET: ("Fault Reset", lambda m: _prepared_cia402(m).fault_reset()),
 }
 _CIA402_TARGETS: dict[int, Callable] = {
-    0x6060: lambda c, v: _set_mode(c, v),
+    0x6060: lambda c, v: c.set_mode(v, confirm=True),
     0x60FF: lambda c, v: c.set_velocity(v, confirm=True),
     0x607A: lambda c, v: c.set_position(v, confirm=True),
 }
@@ -344,7 +347,7 @@ def _sdo_motion(m, data: bytes) -> Send:
         what = f"Net IO X = {raw:04X}h（Node {m.node}）"
         if raw:
             return Send("motion", what, lambda: m.write_net_io(raw, confirm=True), nodes, hold=RunKind.NET_IO)
-        return Send("motion", what, lambda: _net_io_clear(m), nodes, release=RunKind.NET_IO)
+        return Send("motion", what, lambda: m.clear_net_io(confirm=True), nodes, release=RunKind.NET_IO)
     if (index, sub) == (0x6040, 0) and size == 2:
         if raw not in _CONTROLWORDS:
             raise ValueError(T("6040h = {v} 沒有對應的 CiA 402 指令，不送出。", v=f"{raw:04X}h"))
@@ -382,23 +385,11 @@ def _prepared_cia402(m):
     return cia
 
 
-def _set_mode(c, mode: int) -> None:
-    if c.enabled:
-        raise SafetyError(T("CiA 402 仍啟用：請先送 Disable Voltage（6040h = 0）。"))
-    c.set_mode(mode, confirm=True)
-
-
-def _enable_operation(m) -> None:
-    c = _prepared_cia402(m)
-    if c.mode_display() in cia402.TORQUE_MODES:
-        raise SafetyError(_torque_refusal())
-    c.enable_operation(confirm=True, allow_torque=False)
-
-
-def _net_io_clear(m) -> None:
-    if m.net_io_inverted():
-        raise SafetyError(T("09-16 反相：X = 0 會打開所有 Net IO 輸入，不送出。"))
-    m.clear_net_io(confirm=True)
+_SDK_REFUSALS: dict[type[BaseException], Callable[[], str]] = {
+    StillEnabledError: lambda: T("CiA 402 仍啟用：請先送 Disable Voltage（6040h = 0）。"),
+    TorqueModeError: _torque_refusal,
+    NetIoInvertedError: lambda: T("09-16 反相：X = 0 會打開所有 Net IO 輸入，不送出。"),
+}
 
 
 def parse_uart(text: str, add_check: bool, ascii: bool) -> tuple[bytes, bytes]:
@@ -742,7 +733,9 @@ class MiniMasterWindow(tk.Toplevel):
                 sent = True
                 return result
             finally:
-                self._record(controller, send, sent, before, gen)
+                self._record(controller, send, sent, before)
+                if self.app.stop_gen != gen:
+                    self._stop_again(controller, send)
 
         def finish(result):
             self.in_flight -= 1
@@ -751,14 +744,10 @@ class MiniMasterWindow(tk.Toplevel):
         self.in_flight += 1
         self.app.worker.submit(job, finish, finish)
 
-    def _record(
-        self, controller, send: Send, sent: bool, before: Collection[int] = (), gen: int | None = None
-    ) -> None:
+    def _record(self, controller, send: Send, sent: bool, before: Collection[int] = ()) -> None:
         """The run send started or ended on its nodes: a hold once the SDK has that run on, after a send that
         went out, or after one whose result is unknown when the run was off before it (before: the nodes
-        where it was already on; those SDK flags outlive earlier runs). Then, when a stop came after gen (the
-        stop count the job was confirmed under), the stops of its nodes once more: on_stop may have cleared
-        `held` before this hold went in. No Tk calls: the worker uses it."""
+        where it was already on; those SDK flags outlive earlier runs). No Tk calls: the worker uses it."""
         for n in send.nodes:
             if send.release is not None and sent:
                 self.held.discard((n, send.release))
@@ -768,8 +757,6 @@ class MiniMasterWindow(tk.Toplevel):
                 and (sent or n not in before)
             ):
                 self.held.add((n, send.hold))
-        if gen is not None and self.app.stop_gen != gen:
-            self._stop_again(controller, send)
 
     def _stop_again(self, controller, send: Send) -> None:
         """Worker thread, no Tk calls: the stops of this job's nodes once more (FD and Controller.run_stops;
@@ -811,6 +798,9 @@ class MiniMasterWindow(tk.Toplevel):
             if not self.winfo_exists():  # language rebuild while the job ran
                 return
             if isinstance(result, BaseException):
+                refusal = _SDK_REFUSALS.get(type(result))
+                if refusal is not None:
+                    result = SafetyError(refusal())
                 return self._fail(f"{send.what}\n\n{describe(result)}", then)
             if send.tx is not None:  # UART: both directions in the window
                 stamp = time.strftime("%H:%M:%S")

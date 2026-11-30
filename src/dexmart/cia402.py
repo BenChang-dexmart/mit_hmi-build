@@ -9,7 +9,14 @@ import logging
 import threading
 import time
 
-from .errors import ConfigError, SafetyError, SessionClosedError, StaleStateError
+from .errors import (
+    ConfigError,
+    SafetyError,
+    SessionClosedError,
+    StaleStateError,
+    StillEnabledError,
+    TorqueModeError,
+)
 from .frame import Frame
 from .sdo import TX_BASE, download_u16_request
 
@@ -374,7 +381,9 @@ class Cia402:
             raise SafetyError("enable_operation energizes the motor: pass confirm=True")
         self._require_prepared()
         if not allow_torque and self.mode_display() in TORQUE_MODES:
-            raise SafetyError("enable_operation in a torque mode needs allow_torque=True and a torque guard")
+            raise TorqueModeError(
+                "enable_operation in a torque mode needs allow_torque=True and a torque guard"
+            )
         # Before any controlword: a refusal leaves the drive as it was. 6060h too, in case 6061h lags it.
         if not allow_gains and BASIC_JOINT in (self.read_object(0x6060), self.mode_display()):
             self._require_no_gains()
@@ -441,15 +450,15 @@ class Cia402:
     def set_mode(self, mode: int, *, confirm: bool = False) -> None:
         if not confirm:
             raise SafetyError("set_mode changes how the drive moves: pass confirm=True")
+        if self.enabled:
+            raise StillEnabledError(
+                "set_mode while enabled (no acknowledged disable voltage): call disable_voltage()"
+            )
         if mode not in MODES:
             raise ConfigError(f"mode {mode} not in {sorted(MODES)}")
         self._require_prepared()
         if self.state() == "operation_enabled":
             raise SafetyError("set_mode while operation is enabled: disable operation first")
-        if self.enabled:
-            raise SafetyError(
-                "set_mode while enabled (no acknowledged disable voltage): call disable_voltage()"
-            )
         self._write(0x6060, 0, mode, f"modes of operation = {mode}")
 
     def mode_display(self) -> int:

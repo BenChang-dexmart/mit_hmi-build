@@ -151,6 +151,22 @@ def test_a_file_that_becomes_unpublished_on_reload_clears_prepare(bench, tmp_pat
     assert drive.mit_frames == []
 
 
+def test_a_dynamic_page_is_not_selected_when_the_file_changes_after_the_page_check(bench):
+    _, drive, _, session = bench
+    motor = Motor(session, 6, get_model("PJI106"), load_params())
+    page = next(p for p in sorted(motor.driver.dynamic) if p != drive.ram[(9, 17)])
+    read_raw = motor.read_raw
+
+    def reload_then_read(pid, target):
+        motor.reload_driver_texts()  # a new DriverFile object, between the page check and the write
+        return read_raw(pid, target)
+
+    motor.read_raw = reload_then_read
+    with pytest.raises(SafetyError, match="driver file changed"):
+        motor.read_dynamic(page)
+    assert drive.ram[(9, 17)] != page
+
+
 def test_an_unpublished_file_selects_a_dynamic_page_only_at_access_level_3(bench, tmp_path, monkeypatch):
     _, drive, _, session = bench
     _edited_external_file(tmp_path, monkeypatch)

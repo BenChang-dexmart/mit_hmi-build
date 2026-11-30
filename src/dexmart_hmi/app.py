@@ -185,7 +185,10 @@ def channel_choices(backend: str, current: str, bitrate: int = 1_000_000) -> tup
             why = detect.last_error()
             if sys.platform != "win32":
                 return values, current, why
-            note = T("找不到 gs_usb 轉接器：確認 USB 已插上。Windows 請重新執行安裝程式並勾選 WinUSB 驅動。")
+            note = T(
+                "找不到 gs_usb 轉接器：確認 USB 已插上。Windows 請重新執行安裝程式並勾選 WinUSB 驅動"
+                "（重裝會清空 driverlist 與 eds 資料夾，自己加的檔案先備份）。"
+            )
             return values, current, note + (f"\n{why}" if why else "")
         if backend == "socketcan":
             return values, current, T("找不到 CAN 介面（/sys/class/net）。")

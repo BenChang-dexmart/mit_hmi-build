@@ -198,7 +198,7 @@ TABLE: dict[str, str] = {
     "{c} 未啟用，請在終端機執行：": "{c} is down; run in a terminal:",
     "{c} 是 BUS-OFF，請在終端機執行：": "{c} is BUS-OFF; run in a terminal:",
     "找不到 CAN 介面（/sys/class/net）。": "No CAN interface found (/sys/class/net).",
-    "找不到 gs_usb 轉接器：確認 USB 已插上。Windows 請重新執行安裝程式並勾選 WinUSB 驅動。": "No gs_usb adapter found: check the USB cable. On Windows run the installer again and tick the WinUSB driver.",
+    "找不到 gs_usb 轉接器：確認 USB 已插上。Windows 請重新執行安裝程式並勾選 WinUSB 驅動（重裝會清空 driverlist 與 eds 資料夾，自己加的檔案先備份）。": "No gs_usb adapter found: check the USB cable. On Windows run the installer again and tick the WinUSB driver (reinstalling empties the driverlist and eds folders: back up files you added).",
     "例：6 或 1-4,6；MIT 只能用 1～15": "e.g. 6 or 1-4,6; MIT needs 1-15",
     "目前軸": "Axis",
     "（離線）": "(offline)",

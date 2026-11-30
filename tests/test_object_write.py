@@ -7,6 +7,7 @@ import time
 import pytest
 
 from dexmart import eds
+from dexmart.cia402 import CSP, CST, CSV, PROFILE_POSITION, PROFILE_TORQUE, PROFILE_VELOCITY
 from dexmart.errors import ConfigError, ReadbackMismatchError, SafetyError, SdoAbortError
 from dexmart.motor import ObjectRefusal, object_route
 
@@ -241,10 +242,10 @@ def test_a_stop_while_an_object_write_waits_for_the_lock_refuses_it_without_a_st
 @pytest.mark.parametrize(
     "mode, setup, message",
     [
-        (9, {(0x60FF, 0): 100}, "60FFh"),  # CSV: an old target velocity acts at once
-        (10, {(0x6071, 0): 50}, "6071h"),  # CST
-        (8, {(0x607A, 0): 1000}, "607Ah"),  # CSP: 607Ah differs from 6064h = 0, a step to it
-        (0xFF, {(0x60B2, 0): 5}, "60B2h"),  # Basic Joint: every term of the torque sum
+        (CSV, {(0x60FF, 0): 100}, "60FFh"),  # an old target velocity acts at once
+        (CST, {(0x6071, 0): 50}, "6071h"),
+        (CSP, {(0x607A, 0): 1000}, "607Ah"),  # 607Ah differs from 6064h = 0, a step to it
+        (0xFF, {(0x60B2, 0): 5}, "60B2h"),  # 0xFF is Basic Joint: every term of the torque sum
         (0xFF, {"07-22": 300}, "07-22"),  # Basic Joint gain: Ks 300 oscillated (bench 2026-11-12)
     ],
 )
@@ -272,7 +273,7 @@ def test_an_enable_operation_controlword_is_refused_where_the_cia402_page_would_
 def test_an_enable_operation_controlword_goes_out_once_the_targets_are_cleared(od):
     controller, motor, drive = od
     drive.ram[(1, 11)] = 5
-    drive.od[(0x6060, 0)] = drive.od[(0x6061, 0)] = 8  # CSP
+    drive.od[(0x6060, 0)] = drive.od[(0x6061, 0)] = CSP
     drive.od[(0x6064, 0)] = drive.od[(0x607A, 0)] = 1234
     motor.write_object(_entry(0x6040), 0x0F, confirm=True)
     assert drive.controlwords == [0x0F]
@@ -294,7 +295,7 @@ def _written(controller, start: int, index: int) -> list[int]:
 
 def test_modes_of_operation_is_refused_while_operation_is_enabled_as_on_the_cia402_page(od):
     controller, motor, drive = od
-    _enable_by_od(motor, drive, 1)  # PP
+    _enable_by_od(motor, drive, PROFILE_POSITION)
     start = len(controller.transport.sent)
     with pytest.raises(SafetyError, match="operation is enabled"):
         motor.write_object(_entry(0x6060), 3, confirm=True)
@@ -304,7 +305,7 @@ def test_modes_of_operation_is_refused_while_operation_is_enabled_as_on_the_cia4
     assert _written(controller, start, 0x6060) == [3]
 
 
-@pytest.mark.parametrize("mode", [3, 9, 0xFF])  # PV, CSV, Basic Joint
+@pytest.mark.parametrize("mode", [PROFILE_VELOCITY, CSV, 0xFF])  # 0xFF is Basic Joint
 def test_a_target_velocity_is_held_to_the_cia402_page_cap(od, mode):
     controller, motor, drive = od
     drive.od[(0x6060, 0)] = drive.od[(0x6061, 0)] = mode
@@ -319,7 +320,7 @@ def test_a_target_velocity_is_held_to_the_cia402_page_cap(od, mode):
     assert _written(controller, start, 0x60FF) == [0, -1000]
 
 
-@pytest.mark.parametrize("mode", [4, 10])  # PT, CST
+@pytest.mark.parametrize("mode", [PROFILE_TORQUE, CST])
 def test_a_target_torque_is_held_to_the_cia402_page_cap(od, mode):
     controller, motor, drive = od
     drive.od[(0x6060, 0)] = drive.od[(0x6061, 0)] = mode
@@ -381,7 +382,7 @@ def test_a_csp_target_of_0_is_a_position_and_meets_the_step_too(od):
 def test_a_csp_target_after_an_od_enable_is_refused_like_set_position_without_a_target(od):
     controller, motor, drive = od
     motor.cia402().set_velocity_limit(1000)
-    _enable_by_od(motor, drive, 8)  # CSP; 607Ah = 6064h = 0
+    _enable_by_od(motor, drive, CSP)  # 607Ah = 6064h = 0
     start = len(controller.transport.sent)
     for target in (0, 1):
         with pytest.raises(SafetyError, match="no CSP target yet"):
@@ -391,7 +392,7 @@ def test_a_csp_target_after_an_od_enable_is_refused_like_set_position_without_a_
 
 def test_a_velocity_or_torque_target_of_0_needs_no_cap(od):
     controller, motor, drive = od
-    _enable_by_od(motor, drive, 9)  # CSV; no set_velocity_limit()
+    _enable_by_od(motor, drive, CSV)  # no set_velocity_limit()
     start = len(controller.transport.sent)
     motor.write_object(_entry(0x60FF), 0, confirm=True)
     motor.write_object(_entry(0x6071), 0, confirm=True)
@@ -401,7 +402,7 @@ def test_a_velocity_or_torque_target_of_0_needs_no_cap(od):
 def test_a_mode_change_after_an_od_enable_word_is_refused_before_the_statusword_shows_it(od):
     controller, motor, drive = od
     drive.ram[(1, 11)] = 5
-    drive.od[(0x6060, 0)] = drive.od[(0x6061, 0)] = 1  # PP
+    drive.od[(0x6060, 0)] = drive.od[(0x6061, 0)] = PROFILE_POSITION
     for word in (0x06, 0x07):
         motor.write_object(_entry(0x6040), word, confirm=True)
     drive.cia_frozen = True  # 6041h lags: still switched_on after 0x0F
@@ -429,7 +430,7 @@ def test_a_csp_target_while_operation_is_disabled_is_not_a_step(od):
 
 def test_a_profile_position_set_point_needs_the_profile_velocity_within_the_page_cap(od):
     controller, motor, drive = od
-    _enable_by_od(motor, drive, 1)  # PP
+    _enable_by_od(motor, drive, PROFILE_POSITION)
     drive.od[(0x6081, 0)] = 2000
     with pytest.raises(SafetyError, match="set_velocity_limit"):
         motor.write_object(_entry(0x6040), 0x1F, confirm=True)

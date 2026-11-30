@@ -170,7 +170,6 @@ _PARAMETER_TABLES = frozenset((*range(EEP_BASE + 1, EEP_BASE + 10), *range(RAM_B
 # CiA 402 objects of the second axis (+800h, I04VDU1 V0503): the close stop writes disable voltage to 6040h only
 _SECOND_AXIS_COMMANDS = frozenset(index + 0x800 for index in _CIA402_COMMANDS)
 _PDO_OBJECTS = range(_pdo.COMM_BASE["rpdo"], _pdo.MAP_BASE["tpdo"] + 0x200)  # 1400h..1BFFh (v8 §8.1.2)
-# First match wins. Every object a stop must cover takes the path that registers that stop.
 _OBJECT_ROUTES: tuple[tuple[frozenset[int] | range, ObjectPath | ObjectRefusal], ...] = (
     (frozenset({MAINTENANCE_INDEX}), ObjectPath.MAINTENANCE),
     (frozenset({NET_IO_X}), ObjectPath.NET_IO),
@@ -546,7 +545,8 @@ class Motor:
         MIT is on, and while CiA 402, Net IO or a Multi-Drive run is on unless the object is that control's
         own. Values are not capped, except that a CiA 402 command meets the caps of the CiA 402 method that
         writes it (Cia402.check_object_write): a nonzero 60FFh or any 607Ah in CSP operation (0 is a position)
-        needs set_velocity_limit(), a nonzero 6071h the model's currents or torques. Otherwise what the drive does is the caller's to confirm.
+        needs set_velocity_limit(), a nonzero 6071h the model's currents or torques. Otherwise what the
+        drive does is the caller's to confirm.
         stop: as in write_raw()."""
         # first: a stop from here on refuses the write, even one that found nothing to stop
         gen, known = self._stop_gen, self._cia402
@@ -635,14 +635,7 @@ class Motor:
         self.write_raw(pid, raw, target, confirm=True, stop=gate)
 
     def _write_cia402_object(self, cia, entry: OdEntry, raw: int, where: str, stopped) -> None:
-        """A CiA 402 command by SDO. CiA 402 is marked enabled before the last stop check, so a stop from then
-        on sends disable voltage (the stop Cia402 registered): it refuses the download, or, landing during it,
-        is followed by a stop word so this write cannot undo it (the word it sent, or disable voltage when it
-        sent none: another control's stop, the caller's stop flag). The error says whether that word went out.
-        Unlike send_rpdo(), no prepare() is needed and an earlier stop does not refuse it: only a stop since
-        write_object() began. A controlword that enables operation is refused where the CiA 402 page would
-        first clear a target or a gain, and each command meets the rules of the page method that writes it
-        (Cia402.check_object_write)."""
+        """A CiA 402 command by SDO; it races with stops, see the write_object() docstring."""
         self._check_writable()
         self._require_control()
         cia.check_object_write(entry.index, raw)

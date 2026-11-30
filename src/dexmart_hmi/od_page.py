@@ -538,7 +538,8 @@ class OdPage(Page):
         if row.param is None:
             if row.write_range is not None:
                 current = row.entry.decode(data)
-                bounds, value = row.write_range, current if isinstance(current, int) else None
+                bounds = row.write_range
+                value = current if isinstance(current, int) else None
                 self._open_object(m, row, row.entry, bounds, value)
             return
         if row.param[0] not in (m.catalog or {}):

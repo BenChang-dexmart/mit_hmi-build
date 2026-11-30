@@ -663,7 +663,6 @@ class Cia402:
         """CSP 607Ah. The drive has no trajectory in CSP (§17.4.7), so each target may move at most
         set_velocity_limit() x min(time since the last target, 10 ms) from the last one (6064h at
         enable_operation). Callers ramp in steps of about 10 ms."""
-        self._check_velocity(0)
         self._require(CSP, confirm)
         self._check_csp_step(position)
         self._write(0x607A, 0, position, f"CSP target position {position}", motion=True)
@@ -674,7 +673,7 @@ class Cia402:
         last = self.csp_target
         if last is None:
             raise SafetyError("no CSP target yet: call enable_operation(confirm=True) in CSP first")
-        assert self.max_velocity is not None  # _check_velocity(0) refused None
+        assert self.max_velocity is not None
         allowed = self.max_velocity * min(time.monotonic() - self._csp_time, CSP_STEP_S)
         if isinstance(position, bool) or not isinstance(position, int) or abs(position - last) > allowed:
             raise SafetyError(f"CSP target {position!r} is more than {allowed:.0f} inc from the last {last}")

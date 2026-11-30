@@ -1285,6 +1285,9 @@ class MonitorPage(Page):
         self.items = {i.key: i for i in items}
         if self.motor is None and driver is not None and not _no_data_file(self.tree, driver, (2,)):
             self.show_unknown()
+        if self.motor is not None and self._job is not None:
+            self.after_cancel(self._job)  # a slow backoff tick would leave the cleared table empty
+            self._tick()
 
     def _reader(self):
         m, kind = self.motor, self.kind.get()

@@ -250,6 +250,7 @@ def test_a_monitor_section_the_firmware_lacks_over_can_shows_one_message_row(app
     monitor.user_box.set("User")
     monitor._source_changed()
     assert monitor._backoff == 0
+    _until(app, lambda: monitor.tree.exists("Data01"), 2.0)  # read now, not after the 8 s backoff tick
 
 
 def test_parse_nodes():

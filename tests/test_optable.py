@@ -74,6 +74,22 @@ def test_oms2_table03_rows_resolve_as_a_hmi_does(oms2, key, mode, method, number
     assert _resolve(oms2, key, mode, method, number) == expected
 
 
+@pytest.mark.parametrize(
+    "key, expected",
+    [
+        ("Diag10", "NA"),
+        ("Diag11", "NA"),
+        ("Diag12", "MIT_Mode"),
+        ("Diag13", "MIT_Mode"),
+        ("Diag14", "MIT_Mode"),
+    ],
+)
+def test_mit_mode_past_the_files_table03_rows_shows_na_or_mit_mode(key, expected):
+    # OMS2MD1 V0100: Table03 has rows for modes 0..5 only; A_HMI shows '?' and the raw 'Table03' was shown
+    v0100 = load_driver_file("OMS2", "MD1", 100)
+    assert _resolve(v0100, key, 6, 0, 0) == expected
+
+
 def test_oms1_cia402_modes_name_the_cia402_column(oms1):
     # Table03[4][*] = Table10 (OMS1 file): column 'Cia402' holds 'Speed, Duty, ACC, DEC, Torque' before Digit
     assert _resolve(oms1, "Diag12", 4, 0, 3) == "Cia402"
@@ -362,7 +378,8 @@ def test_the_rule_never_raises_on_any_bundled_file():
         if found.ddi2 is None:
             continue
         f = load_driver_file(*key)
-        known = {"NA"}  # an answer is one of the file's own words, never an invented one
+        # an answer is one of the file's own words, or NA / MIT_Mode for control mode 6 (user 2026-11-30)
+        known = {"NA", "MIT_Mode"}
         for t in f.optables.tables:
             known.update(t.columns)
             known.update(c for row in t.cells for c in row)

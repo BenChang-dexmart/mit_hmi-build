@@ -21,7 +21,8 @@ CODES = ("85", "91")
 KEYS = ("Speed", "Duty", "ACC", "DEC", "Torque")
 _NOT_AVAILABLE = "NA"
 _UNKNOWN = "?"  # A_HMI's own 'no such cell'
-_CONTROL_MODE_SPEED, _CONTROL_MODE_DUTY = 0, 1
+_CONTROL_MODE_SPEED, _CONTROL_MODE_DUTY, _CONTROL_MODE_MIT = 0, 1, 6
+_MIT_MODE = "MIT_Mode"
 _INT_MIN, _INT_MAX = -(2**31), 2**31 - 1  # A_HMI's C++ int: StrToInt and the Add sum
 _MAX_DEPTH = 300  # each nested table uses an argument; a longer row would reach Python's recursion limit
 
@@ -160,4 +161,17 @@ def resolve_op_source(item: DiagItem, raws: Sequence[int | None], optables: OpTa
         answer = _lookup(optables, _integer(item.source[5:7]) - 1, item.arguments, 0, raws)
     except _Unresolved:
         return None
+    if answer in (_UNKNOWN, "") and _mit_mode(item, raws):
+        # files older than OMS2MD1 V0101 end Table03 at mode 5; V0101's MIT row (Table11) says the same
+        return _NOT_AVAILABLE if item.arguments[-1] in ("Speed", "Duty") else _MIT_MODE
     return answer if answer not in (_UNKNOWN, "") else None
+
+
+def _mit_mode(item: DiagItem, raws: Sequence[int | None]) -> bool:
+    """A Table03 row (OMS files: Table03[control mode][method]) for one of the five keys, at control mode 6."""
+    if item.source != "Table03" or item.arguments[-1] not in ("Speed", "Duty", "ACC", "DEC", "Torque"):
+        return False
+    try:
+        return _number(item.arguments[0], raws) == _CONTROL_MODE_MIT
+    except _Unresolved:
+        return False

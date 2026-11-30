@@ -157,7 +157,6 @@
   "MonitorPage.__init__: reportAttributeAccessIssue: Cannot access attribute \"frame\" for class \"Treeview\"\n  Attribute \"frame\" is unknown",
   "MonitorPage._reader.<lambda>: reportOptionalMemberAccess: \"read_dynamic\" is not a known attribute of \"None\"",
   "MonitorPage._reader.<lambda>: reportOptionalMemberAccess: \"read_monitor\" is not a known attribute of \"None\"",
-  "MonitorPage._reader.<lambda>: reportOptionalMemberAccess: \"read_warning_history_raw\" is not a known attribute of \"None\"",
   "MonitorPage._reader: reportOptionalMemberAccess: \"read_alarm_history\" is not a known attribute of \"None\"",
   "MonitorPage._reader: reportOptionalMemberAccess: \"read_com_error_history\" is not a known attribute of \"None\"",
   "NoteWindow.__init__: reportArgumentType: Argument of type \"(first: str, last: str) -> None\" cannot be assigned to parameter \"yscrollcommand\" of type \"str | ((float, float) -> object)\" in function \"__init__\"\n  Type \"(first: str, last: str) -> None\" is not assignable to type \"str | ((float, float) -> object)\"\n    \"MethodType\" is not assignable to \"str\"\n    Type \"(first: str, last: str) -> None\" is not assignable to type \"(float, float) -> object\"\n      Parameter 1: type \"float\" is incompatible with type \"str\"\n        \"float\" is not assignable to \"str\"\n      Parameter 2: type \"float\" is incompatible with type \"str\"\n        \"float\" is not assignable to \"str\"",

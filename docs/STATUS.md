@@ -29,6 +29,7 @@
 
 ## 只在 mock
 
+- 2026-11-30：診斷頁 MIT 模式（01-11 = 6）在沒有 MIT 表的參數檔顯示 NA／MIT_Mode；監視頁拿掉 Warning 歷史；Engineer 監視經 CAN 物件不存在時顯示一列說明。實機上 OMS2 V0100 的 3049h abort 已在 2026-10-05 記錄（`docs/ACCEPTANCE.md`），新畫面本身只在 mock。
 - 2026-11-30：未驗證的外部參數檔（內容不在 `driverlist-trusted.txt`）可讀、寫入需等級 3、不給控制（`DriverFile.published`，`Motor._require_control`／`_check_rule`）；實機步驟 51 待操作員。EDS 檔（OD 分頁）沒有同樣的清單，下一版再看。
 - 2026-11-30：MIT 連續送出時不開對話框（App.warn／error／info／ask 改寫狀態列；設定、進階設定、連線與更新、匯出診斷包、Alarm Reset、Reset Drive 在 MIT 中拒絕），`tests/test_dialogs.py` 只准減少直接開框的次數；實機步驟 50 待操作員，MIT 中開檔案選擇視窗會不會擋住停止鈕 UNKNOWN。
 - 2026-11-26：`driverlist/` 依驅動器系列分資料夾（發布資料夾、Setup.exe、`.deb` 都是 `driverlist/<系列>/<檔案>`；程式讀最上層與一層子資料夾；同一檔頭兩份仍拒用全部）；實機步驟 47 待操作員。

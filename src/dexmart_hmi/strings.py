@@ -273,6 +273,10 @@ TABLE: dict[str, str] = {
     "型號來源：{s}": "Model from: {s}",
     "此韌體（{fw}）沒有對應的參數檔；把 A_HMI 的 .mdi2／.ddi2 放到 {d} 後重新連線": "No parameter file for this firmware ({fw}); put the A_HMI .mdi2/.ddi2 in {d} and reconnect",
     "沒有 .ddi2 資料檔：監視／診斷不可用": "No .ddi2 data file: monitor and diagnosis unavailable",
+    "此驅動器韌體經 CAN 不提供這組監視（物件不存在）；請改用 UART 連線讀取": (
+        "This drive firmware does not provide this monitor group over CAN (object does not exist); "
+        "read it over a UART link"
+    ),
     "參數說明檔：{f}": "Parameter file: {f}",
     "無（只能原始讀寫）": "none (raw access only)",
     "型號：{m}（峰值力矩 {t} Nm）": "Model: {m} (peak torque {t} Nm)",

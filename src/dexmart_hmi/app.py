@@ -227,9 +227,6 @@ def user_backends() -> list[str]:
 
 
 def search_backends(current: str) -> list[str]:
-    """What 自動搜尋 goes through: the interfaces the dialog offers of the selected one's family, CAN or UART (user
-    2026-11-30: a CAN search also tried every COM port, about 5 s an attempt on a Bluetooth port). A run on a
-    mock backend searches the mocks."""
     offered = list(search.MOCK_BACKENDS) if current in search.MOCK_BACKENDS else user_backends()
     uart = current in UART_BACKENDS
     return [b for b in offered if (b in UART_BACKENDS) == uart]

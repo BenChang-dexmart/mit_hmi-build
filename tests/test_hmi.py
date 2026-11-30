@@ -1926,8 +1926,6 @@ def test_connect_dialog_offers_only_this_os_interfaces(monkeypatch):
 
 
 def test_auto_search_keeps_to_the_interface_family_selected(monkeypatch):
-    """Chaim 2026-11-30: with CAN selected the search also went through every COM port (a Bluetooth HC-06 port
-    takes about 5 s an attempt). User: search only the interface selected in 連線設定."""
     from dexmart_hmi import app as hmi_app
 
     monkeypatch.setattr(hmi_app.sys, "platform", "win32")
@@ -1935,9 +1933,7 @@ def test_auto_search_keeps_to_the_interface_family_selected(monkeypatch):
     assert hmi_app.search_backends("uart") == ["uart"]
     monkeypatch.setattr(hmi_app.sys, "platform", "linux")
     assert hmi_app.search_backends("socketcan") == ["socketcan"]
-    assert hmi_app.search_backends("gs_usb") == [
-        "socketcan"
-    ]  # --backend gs_usb on Linux: can0 stays attached
+    assert hmi_app.search_backends("gs_usb") == ["socketcan"]
     assert hmi_app.search_backends("uart") == ["uart"]
     assert hmi_app.search_backends("mock") == ["mock"]
     assert hmi_app.search_backends("mock-uart") == ["mock-uart"]
@@ -5449,7 +5445,7 @@ def test_search_with_several_finds_asks_which_one(app, mock_search, monkeypatch)
     import dexmart_hmi.app as hmi_app
     from dexmart_hmi.detect import Channel
 
-    mock_search(bitrate=None)  # the drive on each mock CAN channel answers at the first attempt
+    mock_search(bitrate=None)
     monkeypatch.setattr(
         hmi_app.detect, "channels", lambda backend, **k: [Channel("0", "0  CH0"), Channel("1", "1  CH1")]
     )
@@ -5573,7 +5569,7 @@ def test_with_one_adapter_the_wrong_channel_line_is_left_out(app, monkeypatch):
 
 def test_after_the_search_for_a_failed_connect_the_dialog_searches_as_usual(app, monkeypatch):
     """The dialog stays open after the gs_usb search found nothing: the operator's own 自動搜尋 goes through
-    the interface the operator selected (here UART) and does not repeat the old connect error."""
+    the interface the operator selected and does not repeat the old connect error."""
     from dexmart_hmi import search
 
     _gs_usb_adapters(app, monkeypatch, drive_rate=33_333)

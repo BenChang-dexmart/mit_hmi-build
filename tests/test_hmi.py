@@ -247,6 +247,9 @@ def test_a_monitor_section_the_firmware_lacks_over_can_shows_one_message_row(app
     assert monitor.tree.get_children() == ("not-provided",)
     assert "UART" in monitor.tree.set("not-provided", "name")
     assert monitor._backoff == 5  # polled at the slowest rate while the drive keeps refusing
+    monitor.user_box.set("User")
+    monitor._source_changed()
+    assert monitor._backoff == 0
 
 
 def test_parse_nodes():

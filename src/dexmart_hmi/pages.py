@@ -1259,6 +1259,7 @@ class MonitorPage(Page):
 
     def _source_changed(self):
         self._stop_logger()  # columns would shift
+        self._backoff = 0
         if self.kind.get() == "dynamic" and not self._dynamic_ok and self.motor is not None:
             if self.app.mit_active():
                 self.app.warn("Dynamic", T("MIT 控制執行中，請先停止再切換到 Dynamic。"))

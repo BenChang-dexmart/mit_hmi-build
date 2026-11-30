@@ -1506,7 +1506,7 @@ class MonitorPage(Page):
         if not path:
             return
         self._log_file = open(path, "w", encoding="utf-8")
-        names = [f"{key} {r.name}" for key, r in self.readings.items()]  # A_HMI's title line
+        names = [f"{key} {i.name}" for key, i in self.items.items() if i.name != "-"]  # A_HMI's title line
         self._log_file.write("\t".join(["Date", "Time", *names]) + "\n")
         self._log_rows = 0
         self.log_btn.configure(text=T("結束"))

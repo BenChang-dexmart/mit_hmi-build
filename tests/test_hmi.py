@@ -2711,6 +2711,20 @@ def test_logger_file_starts_with_the_column_names(app, monkeypatch, tmp_path):
         assert not any(line[0] == "Date" for line in lines[1:])
 
 
+def test_logger_started_before_the_first_reading_still_has_every_column(app, monkeypatch, tmp_path):
+    _connect(app)
+    monitor = app.pages["monitor"]
+    _until(app, lambda: monitor.tree.exists("Data01") and not monitor._pending)
+    monitor.readings = {}
+    log = tmp_path / "log.txt"
+    monkeypatch.setattr("tkinter.filedialog.asksaveasfilename", lambda **k: str(log))
+    monitor.toggle_logger()
+    _until(app, lambda: monitor._log_rows >= 1)
+    monitor._stop_logger()
+    lines = [line.split("\t") for line in log.read_text(encoding="utf-8").splitlines()]
+    assert len(lines[0]) > 2 and all(len(line) == len(lines[0]) for line in lines[1:])
+
+
 def test_diagnosis_values_show_a_question_mark_after_a_failed_read_and_after_disconnect(app, monkeypatch):
     _connect(app)
     diag = _diag_refresh(app, lambda rows: len(rows) > 2)

@@ -5555,7 +5555,10 @@ def test_after_the_search_for_a_failed_connect_the_dialog_searches_as_usual(app,
     app.connect()
     _until(app, lambda: (shown or len(errors) > 1) and not app._connecting, 30)
     assert len(errors) == 1 and "CAN send failed" in errors[0]
-    assert shown[0].startswith("沒有通道找到驅動器。") and searched == [["gs_usb"], ["socketcan", "uart"]]
+    assert shown[0].startswith("沒有通道找到驅動器。")
+    from dexmart_hmi import app as hmi_app
+
+    assert searched == [["gs_usb"], hmi_app.search_backends("uart")]
 
 
 def _cancel_the_chooser(monkeypatch, hmi_app):

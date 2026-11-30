@@ -267,7 +267,7 @@ def test_a_closed_gs_usb_bus_releases_its_handle(monkeypatch):
 def test_a_gs_usb_write_that_timed_out_is_told_apart_from_other_send_failures(monkeypatch):
     """python-can's gs_usb raises CanOperationError("The message could not be sent") from pyusb's USBError; only
     a USBTimeoutError (pyusb's libusb1 backend: LIBUSB_ERROR_TIMEOUT) means the adapter took no frame."""
-    import can
+    can = pytest.importorskip("can")
 
     from dexmart.frame import Frame
     from dexmart.transport import WriteTimeoutError

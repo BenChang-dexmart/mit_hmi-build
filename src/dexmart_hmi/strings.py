@@ -651,7 +651,7 @@ TABLE: dict[str, str] = {
     "不能覆寫來源日誌檔案": "Cannot overwrite a source log file",
     "MIT 控制執行中，請先停止。": "Stop MIT control first.",
     # OD tab
-    "OD（物件字典）": "OD (Object Dictionary)",
+    "CANopen OD（物件字典）": "CANopen OD (Object Dictionary)",
     "索引": "Index",
     "名稱": "Name",
     "資料型別": "Data type",

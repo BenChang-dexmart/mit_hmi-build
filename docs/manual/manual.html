@@ -81,7 +81,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <li><a href="#s6">6. 控制功能<span class="dots"></span><span class="pn">20</span></a>
   <ol><li><a href="#s6-0">6.0 安全須知<span class="dots"></span><span class="pn">20</span></a></li><li><a href="#s6-1">6.1 MIT 控制<span class="dots"></span><span class="pn">20</span></a></li><li><a href="#s6-2">6.2 CiA 402 控制<span class="dots"></span><span class="pn">21</span></a></li><li><a href="#s6-3">6.3 Net IO<span class="dots"></span><span class="pn">26</span></a></li><li><a href="#s6-4">6.4 多軸總覽<span class="dots"></span><span class="pn">28</span></a></li><li><a href="#s6-5">6.5 Multi-Drive 與 Multi-Drive Lite<span class="dots"></span><span class="pn">28</span></a></li><li><a href="#s6-6">6.6 Mini-Master<span class="dots"></span><span class="pn">29</span></a></li><li><a href="#s6-7">6.7 MIT 多軸控制<span class="dots"></span><span class="pn">31</span></a></li></ol></li>
 <li><a href="#s7">7. 其他功能<span class="dots"></span><span class="pn">33</span></a>
-  <ol><li><a href="#s7-1">7.1 驅動器資料<span class="dots"></span><span class="pn">33</span></a></li><li><a href="#s7-2">7.2 進階設定<span class="dots"></span><span class="pn">33</span></a></li><li><a href="#s7-3">7.3 語言<span class="dots"></span><span class="pn">35</span></a></li><li><a href="#s7-4">7.4 日誌與回報問題<span class="dots"></span><span class="pn">35</span></a></li><li><a href="#s7-5">7.5 OD（物件字典）<span class="dots"></span><span class="pn">35</span></a></li></ol></li>
+  <ol><li><a href="#s7-1">7.1 驅動器資料<span class="dots"></span><span class="pn">33</span></a></li><li><a href="#s7-2">7.2 進階設定<span class="dots"></span><span class="pn">33</span></a></li><li><a href="#s7-3">7.3 語言<span class="dots"></span><span class="pn">35</span></a></li><li><a href="#s7-4">7.4 日誌與回報問題<span class="dots"></span><span class="pn">35</span></a></li><li><a href="#s7-5">7.5 CANopen OD（物件字典）<span class="dots"></span><span class="pn">35</span></a></li></ol></li>
 <li><a href="#s8">8. 已知限制與尚未測試的項目<span class="dots"></span><span class="pn">38</span></a></li>
 </ol>
 <div class="info"><b><span class="unv">尚未經實機驗證</span></b>：標有這個記號的功能或項目，還沒有在真實驅動器上驗證過。這些功能在模擬（mock）下運作正常，照現狀提供，使用前請空載、把速度與力矩上限設低。沒有記號不代表所有型號與情境都測過，測試範圍見第 8 章。</div>
@@ -109,7 +109,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <tr><td>多軸總覽</td><td>所有 Node 一覽，見 6.4</td></tr>
 <tr><td>監視資料（另開視窗）</td><td>把目前軸的監視資料開成獨立視窗，見 4.5</td></tr>
 <tr><td>診斷（另開視窗）</td><td>把目前軸的診斷開成獨立視窗</td></tr>
-<tr><td>OD（物件字典）</td><td>勾選後在診斷分頁旁顯示 OD 分頁，見 7.5</td></tr>
+<tr><td>CANopen OD（物件字典）</td><td>勾選後在診斷分頁旁顯示 CANopen OD 分頁，見 7.5</td></tr>
 <tr><td rowspan="9">工具</td><td>MIT 控制</td><td>開啟 MIT 控制視窗，見 6.1</td></tr>
 <tr><td>CiA 402 控制</td><td>開啟 CiA 402 控制視窗，見 6.2</td></tr>
 <tr><td>Net IO</td><td>開啟 Net IO 視窗，見 6.3</td></tr>
@@ -620,9 +620,9 @@ DELAY 500</pre>
 <li><b>日期範圍</b>：在月曆上點選日期，合併該日期範圍內的日誌檔：第一次點選為開始日，第二次點選為結束日（點在開始日之前時自動對調），第三次點選重新開始；◀ ▶ 切換月份。粗體日期表示當天有日誌檔，淡色日期沒有日誌（仍可選）；選取的範圍顯示在月曆下方。「近 3 天」「近 7 天」「近 30 天」快速設定範圍並跳到該月。開啟時預設為近 7 天。</li>
 </ul>
 <p><b>回報問題時</b>：點擊 幫助 → 匯出診斷包…，另存 zip（內含日誌、設定、版本、每個 Node 的識別資訊與 CiA 402 視窗的操作紀錄），連同操作步驟與發生時間一起交給 Dexmart 的聯絡窗口。</p>
-<h2 id="s7-5">7.5 OD（物件字典）</h2>
+<h2 id="s7-5">7.5 CANopen OD（物件字典）</h2>
 <p>物件字典（Object Dictionary）是 CANopen 驅動器對外提供的全部物件，每個物件以索引（例如 3001h）與子索引定址。OD 分頁依驅動器的 EDS 檔列出這些物件，並讀取驅動器目前的值。</p>
-<p><b>顯示分頁</b>：檢視 → OD（物件字典）。勾選後 OD 分頁出現在診斷分頁旁，再點一次取消；程式會記住這個選項。UART 連線沒有物件字典：連線期間這個項目停用，分頁不顯示。<span class="unv" data-mark="M30" data-step="48(i)">尚未經實機驗證</span></p>
+<p><b>顯示分頁</b>：檢視 → CANopen OD（物件字典）。勾選後「CANopen OD（物件字典）」分頁出現在診斷分頁旁，再點一次取消；程式會記住這個選項。UART 連線沒有物件字典：連線期間這個項目停用，分頁不顯示。<span class="unv" data-mark="M30" data-step="48(i)">尚未經實機驗證</span></p>
 <figure><img src="img/od.png" style="width:88%"><figcaption>圖 7-2　OD 分頁（展開 3001h，選取 01-11）</figcaption></figure>
 <ul>
 <li>每個物件一列。有子索引的物件前面有「+」：點「+」展開，點「−」收合。</li>

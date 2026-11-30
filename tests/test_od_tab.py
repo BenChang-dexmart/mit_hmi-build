@@ -22,7 +22,7 @@ from dexmart.errors import SdoAbortError
 from dexmart_hmi import od_page
 
 FW = "OMS2MD1V100b 2026070210T11"
-OD_LABEL = "OD（物件字典）"
+OD_LABEL = "CANopen OD（物件字典）"
 
 
 def _dictionary():
@@ -203,7 +203,7 @@ def test_the_tab_is_off_until_the_view_menu_shows_it_after_diagnosis(app):
     assert view.entrycget(index, "label") == OD_LABEL
     assert app.notebook.tab(od, "state") == "hidden" and not app.od_var.get()
     view.invoke(index)
-    assert app.notebook.tab(od, "state") == "normal" and app.notebook.tab(od, "text") == "OD"
+    assert app.notebook.tab(od, "state") == "normal" and app.notebook.tab(od, "text") == OD_LABEL
     assert app.notebook.index(od) == app.notebook.index(app.pages["diag"]) + 1
     assert theme.load_settings()["connection"]["od"] is True
     view.invoke(index)
@@ -554,9 +554,10 @@ def test_language_switch_keeps_the_tab_and_translates_names(app):
     app.set_language("en")
     _pump(app, 2.0)
     od = app.pages["od"]
-    assert app.notebook.tab(od, "state") == "normal" and app.notebook.tab(od, "text") == "OD"
+    english = "CANopen OD (Object Dictionary)"
+    assert app.notebook.tab(od, "state") == "normal" and app.notebook.tab(od, "text") == english
     view, index = _od_menu(app)
-    assert view.entrycget(index, "label") == "OD (Object Dictionary)"
+    assert view.entrycget(index, "label") == english
     assert od.tree.heading("name", "text") == "Name" and od.reread.cget("text") == "Read again"
     name = od.tree.set("3001:0B", "name")
     assert name.startswith("01-11  ") and name.isascii() and "Control Mode" in name

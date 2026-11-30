@@ -4570,7 +4570,7 @@ def test_minimaster_motion_frames_need_level_3_and_a_confirm(app, monkeypatch):
     win.send_frame("006#FFFFFFFFFFFFFFFC")
     _until(app, lambda: mit.ENTER_MOTOR_MODE in drive.mit_frames)
     assert app.motor.enable_attempted and app.motor.limits is not None  # prepare() ran: the ranges are read
-    assert win.driven == {6} and app._controlled()
+    assert not win.driven  # MIT: the watchdog and FD stop it, no SDO stop to keep the bus free for
     for text in (
         "007#FFFFFFFFFFFFFFFC",  # node 7 is not connected: no stop could reach it
         "186#0000",  # a TPDO id: a reply, not a command
@@ -4635,6 +4635,7 @@ def test_minimaster_stop_during_a_motion_send_is_sent_again_after_it(app, monkey
         seen.append(drive.od[(0x3014, 0)])
 
     monkeypatch.setattr(m, "write_net_io", raced)
+    assert not app._controlled()
     win.send_frame("606#2B14300001000000")
     _until(app, lambda: seen and not m._net_io_written)
     assert seen == [1] and drive.od[(0x3014, 0)] == 0 and not rec.errors  # X = 0 went out after the X = 1
@@ -4678,12 +4679,48 @@ def test_minimaster_motion_is_refused_under_another_holder_and_while_mit_streams
     assert notes and "MIT" in notes[-1] and not rec.asked and not rec.errors  # status bar, no box
 
 
+def test_minimaster_motion_is_refused_while_the_cia402_window_holds_the_node(app, monkeypatch):
+    """Review: a level-3 frame that set no CiA 402 state must not waive the CiA 402 window's hold."""
+    rec = _recorder(app, monkeypatch)
+    _ready(rec)
+    app.access_level = 3
+    win = app.minimaster
+    win.send_frame("606#2B413017F4010000")  # RAM 05-23 = 500: a parameter write, not CiA 402 state
+    _until(app, lambda: "已送出" in win.status.cget("text"))
+    assert not win.driven
+    _enable(rec)
+    asked = len(rec.asked)
+    win.send_frame("606#23FF600064000000")  # 60FFh = 100
+    assert "CiA 402" in rec.errors.pop() and len(rec.asked) == asked
+
+
+def test_minimaster_mit_frame_that_reencodes_differently_is_refused(app, monkeypatch):
+    from dexmart import mit
+
+    rec = _recorder(app, monkeypatch)
+    _connect(app)
+    app.access_level = 3
+    app.motor.set_watchdog(1.0)
+    drive, win = _drive(app), app.minimaster
+    win.send_frame("006#FFFFFFFFFFFFFFFC")
+    _until(app, lambda: mit.ENTER_MOTOR_MODE in drive.mit_frames)
+    limits = app.motor.limits
+    for data in (bytes.fromhex("7FFF7FF000000800"), bytes.fromhex("123456789ABCDEF0")):
+        same = mit.encode_command(*mit.decode_command(data, limits), limits) == data
+        sent = len(drive.mit_frames)
+        win.send_frame(f"006#{data.hex().upper()}")
+        _until(app, lambda: len(drive.mit_frames) > sent or rec.errors)
+        assert (drive.mit_frames[-1] == data) if same else ("重新編碼" in rec.errors.pop())
+    app.emergency_stop()
+
+
 def test_minimaster_motion_command_list_confirms_once_and_ends_on_esc(app, monkeypatch, tmp_path):
     from dexmart import mit
 
     rec = _recorder(app, monkeypatch)
     _connect(app)
     win, drive = app.minimaster, _drive(app)
+    app.motor.set_watchdog(1.0)  # DELAY 30 + a busy test machine must not trip the 0.1 s watchdog
     path = tmp_path / "mit.CL"
     path.write_text("CMD 006#FFFFFFFFFFFFFFFC\nDELAY 30\nCMD 006#7FFF7FF000000800\nDELAY 30\n")
     win.run_script(path)

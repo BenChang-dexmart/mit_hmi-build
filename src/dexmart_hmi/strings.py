@@ -96,6 +96,7 @@ TABLE: dict[str, str] = {
     "全部 Node": "all nodes",
     "控制幀": "control frame",
     "Node {n}：先送 FC（MIT 未準備）": "Node {n}: send FC first (MIT not prepared)",
+    "Node {n}：這個 MIT 幀重新編碼後不同，不送出。": "Node {n}: this MIT frame encodes differently when re-encoded. Not sent.",
     "{l} 沒有指令碼 {c}，不送出。": "{l} has no command code {c}. Not sent.",
     "{l} {c} 的 DATA 和 SDK 送出的不同，不送出。": "{l} {c}: the DATA differs from what the SDK sends. Not sent.",
     "Node {n} RPDO{p}：不是已準備的 Multi-Drive／Lite RPDO（先在 Multi-Drive 視窗送過一次指令），不送出。": "Node {n} RPDO{p}: not a prepared Multi-Drive / Lite RPDO (send one command from the Multi-Drive window first). Not sent.",

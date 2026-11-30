@@ -847,6 +847,7 @@ class Motor:
             self._check_writable()
             self._require_net_io(x)
             with self._net_io_lock:
+                self._check_writable()
                 written = self._net_io_written
                 # before the stop check: a stop that begins after it finds this write and clears X
                 self._net_io_written = True

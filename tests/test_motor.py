@@ -1382,7 +1382,7 @@ def _net_io_x_writes(controller, since=0) -> list[int]:
     ]
 
 
-def test_a_stop_during_a_net_io_download_clears_x_after_it(rig, monkeypatch):
+def test_after_a_stop_during_a_net_io_download_the_last_x_written_is_0(rig, monkeypatch):
     controller, motor, drive = rig
     motor.prepare()
     gated, stops = motor._sdo_gated.write_u16, []
@@ -1442,6 +1442,37 @@ def test_a_net_io_stop_whose_x_0_got_no_reply_blocks_writes_and_the_next_stop_re
         motor.write_net_io(0, confirm=True)
     monkeypatch.setattr(motor._sdo, "write_u16", ungated)
     assert controller.run_stops([motor]) == {} and drive.od[(0x3014, 0)] == 0
+
+
+def test_a_net_io_write_waiting_for_a_stop_whose_x_0_got_no_reply_is_refused(rig, monkeypatch):
+    controller, motor, drive = rig
+    motor.prepare()
+    motor.write_net_io(1, confirm=True)
+    in_stop = threading.Event()
+
+    def lost(index, sub, value):
+        in_stop.set()
+        time.sleep(0.3)  # the writer passed its first check and now waits for the Net IO lock
+        raise SdoTimeoutError("no reply")
+
+    monkeypatch.setattr(motor._sdo, "write_u16", lost)
+    stopper = threading.Thread(target=lambda: controller.run_stops([motor]))
+    stopper.start()
+    in_stop.wait(2.0)
+    errors: list = []
+
+    def writer():
+        try:
+            motor.write_net_io(0, confirm=True)
+        except SafetyError as exc:
+            errors.append(exc)
+
+    sent = len(controller.transport.sent)
+    thread = threading.Thread(target=writer)
+    thread.start()
+    stopper.join(5)
+    thread.join(5)
+    assert errors and "result unknown" in str(errors[0]) and _net_io_x_writes(controller, sent) == []
 
 
 def test_a_net_io_stop_the_drive_aborted_does_not_block_writes(rig, monkeypatch):

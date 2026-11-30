@@ -6637,6 +6637,91 @@ def test_net_io_waits_for_the_emergency_stop_to_clear_x(multi, monkeypatch):
     assert written == [] and not page.x_vars[0].get()
 
 
+def test_net_io_send_clicked_during_the_emergency_stop_is_refused_at_the_click(multi, monkeypatch):
+    """A click while the stop thread has not written X = 0 yet never queues: the job could run after it."""
+    _quiet(monkeypatch, multi)
+    page, drive = _net_io(multi, {(9, 1): 1, (9, 4): 8}, x=0)  # X0 = FWD, X3 = ALM-RST
+    m = page.motor
+    page.x_vars[0].set(True)
+    page.write()
+    _until(multi, lambda: drive.od[(0x3014, 0)] == 1 and not page._sending and page._drive_x == 1)
+    written = _net_io_writes(monkeypatch, m)
+    off_gate, logic = threading.Event(), m._net_io_logic
+
+    def held_logic():
+        if threading.current_thread().name == "hmi-estop":
+            off_gate.wait(3.0)
+        return logic()
+
+    monkeypatch.setattr(m, "_net_io_logic", held_logic)
+    monkeypatch.setattr(multi, "mit_active", lambda: True)
+    multi.emergency_stop()
+    gate = threading.Event()
+    multi.worker.submit(lambda: gate.wait(3.0))
+    try:
+        page.x_vars[3].set(True)
+        page.write()
+        assert not page._sending and "Net IO" in multi.status_label.cget("text")
+    finally:
+        off_gate.set()
+    _until(multi, lambda: not multi.stopping())
+    gate.set()
+    _until(multi, lambda: not page._sending and page._drive_x == 0)
+    assert written == [] and drive.od[(0x3014, 0)] == 0
+
+
+def test_net_io_all_off_is_not_queued_behind_the_reads_of_sends_it_superseded(multi, monkeypatch):
+    import dexmart_hmi.pages as pages_mod
+
+    _quiet(monkeypatch, multi)
+    page, drive = _net_io(multi, {(9, 1): 1}, x=0)  # X0 = FWD
+    m = page.motor
+    events: list = []
+    real, write = pages_mod._net_io_params, m.write_net_io
+    monkeypatch.setattr(pages_mod, "_net_io_params", lambda mm: events.append("read") or real(mm))
+    monkeypatch.setattr(m, "write_net_io", lambda x, **kw: events.append(x) or write(x, **kw))
+    gate = threading.Event()
+    multi.worker.submit(lambda: gate.wait(2.0))
+    page.x_vars[0].set(True)
+    for _ in range(3):
+        page.write()
+    page.all_off()
+    gate.set()
+    _until(multi, lambda: 0 in events)
+    assert events[: events.index(0) + 1] == ["read", 0] and drive.od[(0x3014, 0)] == 0
+
+
+def test_net_io_send_refused_by_mit_disable_unticks_x(multi, monkeypatch):
+    """MIT Disable raises the stop generation: the queued send is refused, and its ticks must not ride
+    along with the next 送出訊號."""
+    _quiet(monkeypatch, multi)
+    page, drive = _net_io(multi, {(9, 1): 1, (9, 4): 8}, x=0)  # X0 = FWD, X3 = ALM-RST
+    m = page.motor
+    written = _net_io_writes(monkeypatch, m)
+    read_gate, read = threading.Event(), m.read_net_io
+
+    def held_read():
+        read_gate.wait(3.0)
+        return read()
+
+    gate = threading.Event()
+    multi.worker.submit(lambda: gate.wait(2.0))
+    page.x_vars[0].set(True)
+    page.write()
+    multi.mit.page.disable()
+    monkeypatch.setattr(m, "read_net_io", held_read)  # the refresh after the refused send waits
+    gate.set()
+    try:
+        _until(multi, lambda: not page._sending)
+        assert not page.x_vars[0].get()
+        page.x_vars[3].set(True)
+        page.write()
+    finally:
+        read_gate.set()
+    _until(multi, lambda: not page._sending)
+    assert written == [8] and drive.od[(0x3014, 0)] == 8
+
+
 def test_inf_in_an_interval_field_keeps_the_page_polling(app, monkeypatch):
     errors = []
     monkeypatch.setattr(app, "report_callback_exception", lambda *a: errors.append(a[1]))

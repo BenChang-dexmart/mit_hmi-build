@@ -3877,6 +3877,9 @@ class NetIoPage(ToolPage):
     def _send(self, m, x: int):
         """Write X only if 09-01..16 still match what the window shows (no stale labels). X = 0 (全部取消) is
         the stop of this window: the emergency stop neither drops it from the queue nor refuses it."""
+        if x and self.app.stopping():
+            self.app.warn(T("寫入 Net IO X"), T("已按緊急停止，Node {n} 的 Net IO 沒有送出。", n=m.node))
+            return
         snapshot, gen, off = self._snapshot, self.app.stop_gen, self._all_off_gen
 
         def refusal() -> str:
@@ -3887,6 +3890,8 @@ class NetIoPage(ToolPage):
             return ""
 
         def send():
+            if x and refusal():
+                raise SafetyError(refusal())
             if _net_io_params(m) != snapshot:  # also for 0: under inverted 09-16 logic 0 switches inputs on
                 raise ConfigError(
                     T(
@@ -3894,8 +3899,6 @@ class NetIoPage(ToolPage):
                         n=m.node,
                     )
                 )
-            if x and refusal():
-                raise SafetyError(refusal())
             log.info("net io write", node=m.node, x=f"{x:04X}h")
             try:  # the motor checks again right before the download, in order with the stop's X = 0
                 m.write_net_io(x, confirm=True, stop=(lambda: bool(refusal())) if x else None)
@@ -3907,6 +3910,8 @@ class NetIoPage(ToolPage):
 
         def ended(_result):  # done or failed: read what X is now, from the motor that was written
             self._sending -= 1
+            if isinstance(_result, BaseException) and self.app.stop_gen != gen:
+                self.clear_ticks()
             if not isinstance(_result, JobCancelled) and self.motor is m:
                 self.refresh(m)
 

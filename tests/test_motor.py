@@ -85,7 +85,6 @@ def test_unlisted_device_name_without_ddi2_or_verified_firmware_is_refused(bench
 
 
 def _edited_external_file(tmp_path, monkeypatch):
-    """A copy of the bundled OMS2MD1 V0100 file set with one description changed: not a published file."""
     import dexmart.driverlist as driverlist
 
     src = files("dexmart").joinpath("data", "driverlist")
@@ -101,7 +100,7 @@ def test_an_unpublished_external_file_with_ddi2_never_gives_control(bench, tmp_p
     _, drive, _, session = bench
     _edited_external_file(tmp_path, monkeypatch)
     motor = Motor(session, 6, replace(get_model("PJI106"), verified_firmware=()), load_params())
-    assert motor.driver.origin == "external" and motor.driver.has_ddi2 and not motor.driver.trusted
+    assert motor.driver.origin == "external" and motor.driver.has_ddi2 and not motor.driver.published
     assert not motor.control_allowed
     for call in (motor.prepare, lambda: motor.multidrive().prepare(), lambda: motor.cia402().prepare()):
         with pytest.raises(SafetyError, match="not a published"):
@@ -115,7 +114,7 @@ def test_a_verified_firmware_still_gives_control_with_an_unpublished_file(bench,
     _, _, _, session = bench
     _edited_external_file(tmp_path, monkeypatch)
     motor = Motor(session, 6, get_model("PJI106"), load_params())
-    assert motor.verified and not motor.driver.trusted and motor.control_allowed
+    assert motor.verified and not motor.driver.published and motor.control_allowed
 
 
 def test_an_unpublished_external_file_needs_access_level_3_for_every_write(bench, tmp_path, monkeypatch):
@@ -130,6 +129,19 @@ def test_an_unpublished_external_file_needs_access_level_3_for_every_write(bench
     assert drive.ram[(1, 4)] == before
     motor.access_level = 3
     assert motor.write_raw("01-04", 4000, "ram") == 4000
+
+
+def test_an_unpublished_file_selects_a_dynamic_page_only_at_access_level_3(bench, tmp_path, monkeypatch):
+    _, drive, _, session = bench
+    _edited_external_file(tmp_path, monkeypatch)
+    motor = Motor(session, 6, get_model("PJI106"), load_params())
+    page = next(p for p in sorted(motor.driver.dynamic) if p != drive.ram[(9, 17)])
+    with pytest.raises(SafetyError, match="not a published"):
+        motor.read_dynamic(page)
+    assert drive.ram[(9, 17)] != page
+    motor.access_level = 3
+    motor.read_dynamic(page)
+    assert drive.ram[(9, 17)] == page
 
 
 def test_unknown_firmware_without_file_refuses_every_write(bench, verified_model):

@@ -2311,7 +2311,7 @@ class App(tk.Tk):
                     ),
                     T(
                         "參數檔來源：{p}",
-                        p=f"{driver.source} ({driver.origin if driver.trusted else T('外部，未驗證')})"
+                        p=f"{driver.source} ({driver.origin if driver.published else T('外部，未驗證')})"
                         if driver
                         else "-",
                     ),

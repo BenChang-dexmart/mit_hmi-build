@@ -158,9 +158,7 @@ class DriverFile:
     origin: str = ""  # "external" (EXTERNAL_DIR) or "bundled"
     source: str = ""  # the .mdi2 path, or its file name when bundled
     has_ddi2: bool = True
-    # bundled, or every file of the set is listed in data/driverlist-trusted.txt (user 2026-11-30): an untrusted
-    # file is read and shown, but never grants control and writes from it need access level 3
-    trusted: bool = True
+    published: bool = True
     optables: OpTables = field(default_factory=OpTables)
 
 
@@ -437,7 +435,6 @@ def content_hash(path: Path | Traversable) -> str:
 
 @functools.cache
 def published_hashes() -> frozenset[str]:
-    """The content hashes of the DRIVERLIST files the company published (scripts/driverlist_trusted.py)."""
     text = files("dexmart").joinpath("data", TRUSTED_LIST).read_text(encoding="utf-8")
     return frozenset(
         line.split()[0] for line in text.splitlines() if line.strip() and not line.startswith("#")
@@ -445,11 +442,15 @@ def published_hashes() -> frozenset[str]:
 
 
 def is_published(found: "FileSet") -> bool:
-    """Bundled, or the content of every file the set uses is in the published list."""
+    """Bundled, or the content of every file the set uses is in the published list. A list or file that
+    cannot be read counts as not published."""
+    if found.origin == "bundled":
+        return True
     used = (found.mdi2, found.ddi2, found.text_mdi2, found.text_ddi2)
-    return found.origin == "bundled" or all(
-        content_hash(p) in published_hashes() for p in used if p is not None
-    )
+    try:
+        return all(content_hash(p) in published_hashes() for p in used if p is not None)
+    except _BAD_FILE:
+        return False
 
 
 @dataclass(frozen=True)
@@ -696,7 +697,7 @@ def _load(found: FileSet) -> DriverFile:
             origin=found.origin,
             source=source,
             has_ddi2=found.ddi2 is not None,
-            trusted=is_published(found),
+            published=is_published(found),
         )
     except _BAD_FILE as exc:
         raise ConfigError(

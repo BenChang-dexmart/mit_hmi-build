@@ -3840,7 +3840,8 @@ class NetIoPage(ToolPage):
                 b for b, (raw, _n, known) in funcs.items() if raw in _MOTION_FUNCTIONS or not known
             }
             for bit in range(15):
-                self.x_vars[bit].set(bool(x >> bit & 1))
+                if not self._sending:  # a queued send's ticks (e.g. 全部取消) stay until it lands
+                    self.x_vars[bit].set(bool(x >> bit & 1))
                 self.functions[bit].set(funcs[bit][1] if bit in funcs else "")
             assigned = [b for b in range(15) if b in funcs and funcs[b][0] != 0]
             note = ""

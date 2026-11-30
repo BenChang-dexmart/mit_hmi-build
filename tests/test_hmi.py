@@ -6426,6 +6426,40 @@ def test_net_io_all_off_unticks_x_while_the_write_waits(multi, monkeypatch):
     assert drive.od[(0x3014, 0)] == 0
 
 
+def test_net_io_read_after_a_send_does_not_retick_x_behind_all_off(multi, monkeypatch):
+    """The re-read after X = 1 lands after 全部取消 cleared the ticks: X0 stays unticked, so a second
+    送出訊號 does not queue X = 1 behind the 0."""
+    _quiet(monkeypatch, multi)
+    page, drive = _net_io(multi, {(9, 1): 1}, x=0)
+    m = page.motor
+    read_gate, off_gate = threading.Event(), threading.Event()
+    read, write = m.read_net_io, m.write_net_io
+
+    def slow_read():
+        if drive.od[(0x3014, 0)]:
+            read_gate.wait(2.0)
+        return read()
+
+    def slow_write(x, **kw):
+        if not x:
+            off_gate.wait(2.0)
+        write(x, **kw)
+
+    monkeypatch.setattr(m, "read_net_io", slow_read)
+    monkeypatch.setattr(m, "write_net_io", slow_write)
+    page.x_vars[0].set(True)
+    page.write()
+    _until(multi, lambda: drive.od[(0x3014, 0)] == 1 and not page._sending)
+    page.all_off()
+    read_gate.set()
+    _until(multi, lambda: page._drive_x == 1)
+    assert not page.x_vars[0].get() and page.pending_bits() == {0}
+    page.write()
+    off_gate.set()
+    _until(multi, lambda: not page._sending and page._drive_x == 0)
+    assert drive.od[(0x3014, 0)] == 0
+
+
 def test_net_io_send_on_its_way_counts_as_motion(multi, monkeypatch):
     """The axis and the language stay while a send is queued: the window would show another axis."""
     _quiet(monkeypatch, multi)

@@ -1374,6 +1374,44 @@ def test_stops_clear_the_net_io_inputs_this_session_switched_on(rig):
     assert drive.od[(0x3014, 0)] == 0
 
 
+def _09_16_not_net_io(motor, monkeypatch):
+    row = motor.driver.params["09-16"]
+    monkeypatch.setitem(motor.driver.params, "09-16", replace(row, category="Common"))
+
+
+@pytest.mark.parametrize("case", ["0x0020", "0x8000", "not NET-IO", "no file"])
+def test_net_io_x_is_refused_where_the_stop_could_not_clear_it(rig, monkeypatch, case):
+    controller, motor, drive = rig
+    motor.prepare()
+    if case == "not NET-IO":
+        _09_16_not_net_io(motor, monkeypatch)
+    elif case == "no file":
+        monkeypatch.setattr(motor, "_driver", None)
+    else:
+        drive.ram[(9, 16)] = int(case, 16)
+    sent = len(controller.transport.sent)
+    with pytest.raises(SafetyError, match="09-16"):
+        motor.write_net_io(1, confirm=True)
+    assert _net_io_x_writes(controller, sent) == [] and controller.run_stops([motor]) == {}
+
+
+def test_net_io_x_0_where_09_16_is_another_parameter_leaves_the_stops_quiet(rig, monkeypatch):
+    controller, motor, drive = rig
+    motor.prepare()
+    _09_16_not_net_io(motor, monkeypatch)
+    drive.ram[(9, 16)] = 5
+    motor.write_net_io(0, confirm=True)
+    assert controller.run_stops([motor]) == {}
+
+
+def test_the_stop_clears_x_written_before_the_driver_file_changed(rig, monkeypatch):
+    controller, motor, drive = rig
+    motor.prepare()
+    motor.write_net_io(1, confirm=True)
+    _09_16_not_net_io(motor, monkeypatch)
+    assert controller.run_stops([motor]) == {} and drive.od[(0x3014, 0)] == 0
+
+
 INVERTED_LOGIC = 1
 
 

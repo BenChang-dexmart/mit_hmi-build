@@ -858,6 +858,33 @@ def test_net_io_refuses_inverted_logic_from_09_16(multi, monkeypatch):
     assert len(warned) == 2 and drive.od[(0x3014, 0)] == 0 and "09-16" in page.note.cget("text")
 
 
+@pytest.mark.parametrize("logic", [0x0020, 0x8000])  # X5 NC; bit 15 has no input
+def test_net_io_refuses_any_09_16_bit_also_on_inputs_it_does_not_show(multi, monkeypatch, logic):
+    warned = []
+    monkeypatch.setattr("tkinter.messagebox.showwarning", lambda *a, **k: warned.append(a))
+    page, drive = _net_io(multi, {(9, 1): 1, (9, 16): logic})
+    page.x_vars[0].set(True)
+    page.write()
+    _pump(multi, 0.5)
+    assert warned and drive.od[(0x3014, 0)] == 0 and "09-16" in page.note.cget("text")
+
+
+def test_net_io_refuses_to_send_where_09_16_is_not_the_net_io_logic(multi, monkeypatch):
+    from dataclasses import replace
+
+    warned = []
+    monkeypatch.setattr("tkinter.messagebox.showwarning", lambda *a, **k: warned.append(a))
+    page, drive = _net_io(multi, {(9, 1): 1})
+    m = page.motor
+    monkeypatch.setitem(m.driver.params, "09-16", replace(m.driver.params["09-16"], category="Common"))
+    page.refresh(m)
+    _pump(multi, 0.5)
+    page.x_vars[0].set(True)
+    page.write()
+    _pump(multi, 0.5)
+    assert warned and drive.od[(0x3014, 0)] == 0 and "09-16" in page.note.cget("text")
+
+
 def test_net_io_aborts_when_functions_changed_since_the_read(multi, monkeypatch):
     errors = []
     monkeypatch.setattr("tkinter.messagebox.showerror", lambda *a, **k: errors.append(a))

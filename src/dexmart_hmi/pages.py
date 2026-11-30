@@ -3827,12 +3827,13 @@ class NetIoPage(ToolPage):
                 for i, raw in enumerate(snapshot[0]):
                     names = _enum_from_text(m.catalog[f"09-{i + 1:02d}"].description)
                     funcs[i] = (raw, names.get(raw, f"{raw}（?）"), raw in names)
-            return x, funcs, snapshot
+            refused = snapshot is not None and bool(m.net_io_stop_refusal(snapshot[1]))
+            return x, funcs, snapshot, refused, m.net_io_logic_row
 
         def done(result):
             if self.motor is not m:
                 return  # the axis changed while this read was queued
-            x, funcs, snapshot = result
+            x, funcs, snapshot, refused, logic_row = result
             self._read_node = m.node
             self._drive_x = x
             self._snapshot = snapshot
@@ -3850,9 +3851,11 @@ class NetIoPage(ToolPage):
             note = ""
             if snapshot is None:
                 self._blocked = note = T("無法讀取輸入功能（沒有對應的參數檔），不能送出。")
-            elif snapshot[1] & sum(1 << b for b in assigned):
-                self._blocked = note = T(
-                    "參數 09-16 把部分輸入設成反向邏輯（不勾＝開啟），本視窗不支援，不能送出。"
+            elif refused:
+                self._blocked = note = (
+                    T("參數 09-16 不是 0（反向邏輯：不勾＝開啟），本視窗不支援，不能送出。")
+                    if logic_row
+                    else T("參數檔的 09-16 不是 Net IO 作動邏輯，停止時無法確定能關閉輸入，不能送出。")
                 )
             else:
                 self._blocked = ""

@@ -94,7 +94,7 @@ def test_mock_limits_dynamic_monitor_and_net_io():
 
 def test_mock_read_only_objects_abort_writes():
     drive = MockDrive(6)
-    for index, sub in ((0x301B, 23), (0x3046, 1), (0x301E, 0)):
+    for index, sub in ((0x3000, 1), (0x3046, 1), (0x301E, 0)):
         (reply,) = drive.handle(Frame(0x606, bytes([0x2B, index & 0xFF, index >> 8, sub, 1, 0, 0, 0])))
         assert reply.data[0] == 0x80 and reply.data[4:] == (0x06010002).to_bytes(4, "little")
 

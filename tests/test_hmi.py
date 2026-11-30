@@ -2194,6 +2194,186 @@ def test_keypad_has_no_bit_row_for_an_enum_row(app):
         d.destroy()
 
 
+def test_keypad_numbers_each_bit_above_its_cell(app):
+    """User 2026-11-30: without numbers, editing bit 1 meant counting cells from the right."""
+    from dexmart_hmi.pages import CalcDialog
+
+    _connect(app)
+    d = CalcDialog(app, "05-30", {"eep": 5, "ram": 1})
+    try:
+        assert sorted(d.bit_numbers) == list(range(16))
+        for b, number in d.bit_numbers.items():
+            cell = d.bit_labels[b].grid_info()
+            above = number.grid_info()
+            assert str(number.cget("text")) == str(b)
+            assert above["column"] == cell["column"] and above["row"] < cell["row"]
+        columns = [int(d.bit_numbers[b].grid_info()["column"]) for b in range(15, -1, -1)]
+        assert columns == sorted(columns)  # bit 15 on the left, bit 0 on the right
+    finally:
+        d.destroy()
+
+
+def test_keypad_limit_tables_are_writable_at_level_3_only(app):
+    from dexmart_hmi.pages import CalcDialog
+
+    _connect(app)
+    d = CalcDialog(app, "03-05", {"eep": 100, "ram": 100, "default": 100, "max": 1000, "min": 0})
+    try:
+        states = {k: str(b.cget("state")) for k, b in d.target_buttons.items()}
+        assert states == {
+            "eep": "normal",
+            "default": "disabled",
+            "max": "disabled",
+            "min": "disabled",
+            "ram": "normal",
+        }
+    finally:
+        d.destroy()
+    app.access_level = 3
+    d = CalcDialog(app, "03-05", {"eep": 100, "ram": 100, "default": 100, "max": 1000, "min": 0})
+    try:
+        assert {str(b.cget("state")) for b in d.target_buttons.values()} == {"normal"}
+    finally:
+        d.destroy()
+
+
+def test_limit_table_write_asks_first_and_reads_back(app, monkeypatch):
+    from dexmart_hmi.pages import CalcDialog
+
+    _connect(app)
+    app.access_level = 3
+    drive, asked, answer, written = _drive(app), [], [False], []
+    monkeypatch.setattr(
+        "tkinter.messagebox.askyesno", lambda title, text, **k: asked.append(text) or answer[0]
+    )
+    old = drive.max[(3, 5)]
+    values = {"eep": 100, "ram": 100, "default": 100, "max": old, "min": 0}
+    d = CalcDialog(app, "03-05", values, lambda *result: written.append(result))
+    d.target.set("max")
+    d._target_picked()
+    d.display.set("900")
+    d._ok()
+    _pump(app, 0.5)
+    assert "Node 6" in asked[0] and f"{old} → 900" in asked[0]
+    assert drive.max[(3, 5)] == old and d.winfo_exists()  # No: nothing written, the keypad stays open
+    answer[0] = True
+    d._ok()
+    _until(app, lambda: written, 30.0)
+    assert written == [("03-05", "max", 900)] and drive.max[(3, 5)] == 900  # the value read back
+    assert app.calc_target == "eep"  # the next keypad does not start on a limit table
+
+
+def _table_keypad(app, monkeypatch, pid):
+    """A level-3 keypad on pid's Max table, opened with the drive's values; returns
+    (dialog, drive, asked texts, error boxes)."""
+    from dexmart_hmi.pages import CalcDialog
+
+    _connect(app)
+    app.access_level = 3
+    drive, asked, errors = _drive(app), [], []
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda title, text, **k: asked.append(text) or True)
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda title, text, **k: errors.append(text))
+    key = tuple(int(x) for x in pid.split("-"))
+    values = {t: getattr(drive, t)[key] for t in ("eep", "ram", "default", "max", "min")}
+    d = CalcDialog(app, pid, values)
+    d.target.set("max")
+    d._target_picked()
+    return d, drive, asked, errors
+
+
+def test_limit_table_write_keeps_an_enum_row_inside_the_files_range(app, monkeypatch):
+    """OMS2 01-11: file Max 5, MIT enum member 6: a Max-table 6 is refused before the confirm box."""
+    d, drive, asked, errors = _table_keypad(app, monkeypatch, "01-11")
+    try:
+        d.display.set("6")
+        d._ok()
+        _pump(app, 0.3)
+        assert asked == [] and errors and "0..5" in errors[0] and drive.max[(1, 11)] == 0xFFFF
+    finally:
+        d.destroy()
+
+
+def test_limit_table_write_is_refused_when_the_table_changed_behind_the_confirm_box(app, monkeypatch):
+    d, drive, asked, errors = _table_keypad(app, monkeypatch, "03-05")
+    shown = drive.max[(3, 5)]
+
+    def changed_meanwhile(title, text, **k):
+        asked.append(text)
+        drive.max[(3, 5)] = 950  # another tool wrote Max while the box was open
+        return True
+
+    monkeypatch.setattr("tkinter.messagebox.askyesno", changed_meanwhile)
+    d.display.set("900")
+    d._ok()
+    _until(app, lambda: errors, 30.0)
+    assert f"{shown} → 900" in asked[0] and "950" in errors[0] and drive.max[(3, 5)] == 950
+
+
+def test_a_refused_limit_table_write_shows_the_tables_the_drive_holds(app, monkeypatch):
+    """Codex 2026-11-30: after a compare-and-set refusal the page kept the stale Max, so a retry was refused
+    again. The page and the next keypad show what the drive holds, and the retry goes through."""
+    from dexmart_hmi.pages import CalcDialog
+
+    _connect(app)
+    app.access_level = 3
+    params, drive, errors = app.pages["params"], _drive(app), []
+    _until(app, lambda: params.values.get("max", {}).get("03-05") == drive.max[(3, 5)], 10.0)
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda title, text, **k: errors.append(text))
+
+    def changed_meanwhile(title, text, **k):
+        drive.max[(3, 5)], drive.min[(3, 5)] = 950, 10  # another tool wrote both while the box was open
+        return True
+
+    monkeypatch.setattr("tkinter.messagebox.askyesno", changed_meanwhile)
+
+    def keypad():
+        params.edit("03-05")
+        d = next(w for w in app.winfo_children() if isinstance(w, CalcDialog))
+        d.target.set("max")
+        d._target_picked()
+        return d
+
+    d = keypad()
+    d.display.set("900")
+    d._ok()
+    _until(app, lambda: errors, 30.0)
+    _until(app, lambda: params.values["max"]["03-05"] == 950 and params.values["min"]["03-05"] == 10, 10.0)
+    assert str(params.tree.set("03-05", "max")) == "950"
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda title, text, **k: True)
+    d = keypad()
+    assert d.display.get() == "950"
+    d.display.set("900")
+    d._ok()
+    _until(app, lambda: drive.max[(3, 5)] == 900, 30.0)
+    assert len(errors) == 1
+
+
+def test_limit_table_write_with_a_failed_read_back_says_written(app, monkeypatch):
+    from dexmart.errors import SdoTimeoutError
+
+    d, drive, asked, errors = _table_keypad(app, monkeypatch, "03-05")
+    m = app.motor
+    download, read_u16, downloaded = m._download, m._sdo.read_u16, []
+
+    def acked(*args, **kwargs):
+        download(*args, **kwargs)
+        downloaded.append(True)
+
+    def read(index, sub):
+        if len(downloaded) == 1:  # the first read after the download: the read-back
+            downloaded.append(True)
+            raise SdoTimeoutError("no reply")
+        return read_u16(index, sub)
+
+    monkeypatch.setattr(m, "_download", acked)
+    monkeypatch.setattr(m._sdo, "read_u16", read)
+    d.display.set("900")
+    d._ok()
+    _until(app, lambda: "03-05" in str(app.status_label.cget("text")), 30.0)
+    assert errors == [] and drive.max[(3, 5)] == 900
+    assert "已寫入，但讀回失敗" in str(app.status_label.cget("text"))
+
+
 def test_params_page_offline_view_shows_a_file_and_hides_when_connected(app):
     params = app.pages["params"]
     labels = params.offline_box.cget("values")

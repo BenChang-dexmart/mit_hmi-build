@@ -27,12 +27,14 @@ from dexmart.cia402 import (
 from dexmart.driverlist import FileSet
 from dexmart.errors import (
     ConfigError,
+    ReadbackError,
     SafetyError,
     SdoAbortError,
     SdoProtocolError,
     SessionClosedError,
 )
-from dexmart.motor import NODE_ID_PARAM
+from dexmart.motor import ENGINEER_LEVEL, NODE_ID_PARAM
+from dexmart.params import LIMIT_TABLES
 from dexmart.snapshot import Snapshot, load_pelb, save_pelb
 
 from . import log, theme
@@ -107,11 +109,15 @@ def _desc_box(parent):
 
 
 # --------------------------------------------------------------------------- 小算盤 (A_HMI §3.2)
+_TABLE_LABELS = {"default": "預設值", "max": "最大值", "min": "最小值"}
+
+
 class CalcDialog(tk.Toplevel):
-    """Keypad dialog. 數值 writes EEP, Ram writes RAM; 預設值／最大值／最小值 are shown, not writable.
-    Rows without an enum get a bit row (bits 15..0) above the keypad, kept in step with the number; bits outside
-    the row's writable mask are disabled (Motor refuses to change them). The number starts at the chosen
-    target's current value, so a bit can be flipped without retyping the rest."""
+    """Keypad dialog. 數值 writes EEP, Ram writes RAM; 預設值／最大值／最小值 are writable at access level 3 only
+    (Motor enforces it at the download). Rows without an enum get a bit row (bits 15..0, each numbered above its
+    cell) above the keypad, kept in step with the number; bits outside the row's writable mask are disabled
+    (Motor refuses to change them). The number starts at the chosen target's current value, so a bit can be
+    flipped without retyping the rest."""
 
     def __init__(self, app, pid: str, values: dict, on_written=None, target: str | None = None):
         super().__init__(app)
@@ -131,23 +137,27 @@ class CalcDialog(tk.Toplevel):
         self.target = tk.StringVar(value=target or app.calc_target)
         left = ttk.LabelFrame(outer, text=T("寫入對象"), padding=8)
         left.grid(row=0, column=0, sticky="ns", padx=(0, 12))
+        tables = app.access_level >= ENGINEER_LEVEL
+        self.target_buttons: dict[str, ttk.Radiobutton] = {}
         for r, (key, label, writable) in enumerate(
             (
                 ("eep", T("數值"), True),
-                ("default", T("預設值"), False),
-                ("max", T("最大值"), False),
-                ("min", T("最小值"), False),
+                ("default", T(_TABLE_LABELS["default"]), tables),
+                ("max", T(_TABLE_LABELS["max"]), tables),
+                ("min", T(_TABLE_LABELS["min"]), tables),
                 ("ram", "Ram", True),
             )
         ):
-            ttk.Radiobutton(
+            button = ttk.Radiobutton(
                 left,
                 text=label,
                 variable=self.target,
                 value=key,
                 state="normal" if writable else "disabled",
                 command=self._target_picked,
-            ).grid(row=r, column=0, sticky="w", pady=5)
+            )
+            button.grid(row=r, column=0, sticky="w", pady=5)
+            self.target_buttons[key] = button
             ttk.Label(left, text=str(values.get(key, "—")), width=8, anchor="e").grid(
                 row=r, column=1, sticky="e"
             )
@@ -180,10 +190,16 @@ class CalcDialog(tk.Toplevel):
             bits.grid(row=2, column=0, columnspan=4, sticky="ew", pady=(0, 6))
             self.bits = [tk.IntVar(value=0) for _ in range(16)]
             self.bit_labels: dict[int, tk.Label] = {}
+            self.bit_numbers: dict[int, tk.Label] = {}
             for b in range(15, -1, -1):
                 col = (15 - b) + (15 - b) // 4  # a spacer column after every 4 bits
                 if b % 4 == 3 and b != 15:
                     tk.Frame(bits, width=8, bg=theme.BG).grid(row=1, column=col - 1)
+                number = tk.Label(
+                    bits, text=str(b), font=("TkSmallCaptionFont",), bg=theme.BG, fg=theme.MUTED
+                )
+                number.grid(row=0, column=col)
+                self.bit_numbers[b] = number
                 writable = bool(entry.writable_mask >> b & 1)
                 cell = tk.Label(
                     bits,
@@ -298,12 +314,14 @@ class CalcDialog(tk.Toplevel):
         self.display.set(value)
 
     def _ok(self):
+        target = self.target.get()
+        table = target in LIMIT_TABLES
         try:
-            raw = self.entry.check_raw(int(self.display.get()))
+            raw = self.entry.check_raw(int(self.display.get()), table=table)
         except Exception as exc:
             self.app.error(self.title(), str(exc), parent=self)
             return
-        target, pid, m, entry, file = self.target.get(), self.pid, self.motor, self.entry, self.file
+        pid, m, entry, file = self.pid, self.motor, self.entry, self.file
         app, on_written, gen = self.app, self.on_written, self.app.stop_gen
         changed = T("Node {n}：驅動器型號已變更，{pid} 未寫入，請重新開啟。", n=m.node, pid=pid)
         if m is not app.motor or m.driver is not file:
@@ -311,11 +329,34 @@ class CalcDialog(tk.Toplevel):
             app.warn(self.title(), changed if m is app.motor else moved, parent=self)
             self.destroy()
             return
-        # a write clears the MIT ranges (the stream stops, the watchdog sends FD); 01-11 changes the mode
-        if app.refuse_while_controlled(self.title(), m, mit_only=pid != "01-11"):
+        mit_only = pid != "01-11" and not table
+        if app.refuse_while_controlled(self.title(), m, mit_only=mit_only):
             return
-        if target == "eep":
-            old = self.values.get("eep")
+        old = self.values.get(target)
+        if table:
+            if old is None:  # the write compares the table with the value shown: there is none
+                app.warn(
+                    self.title(),
+                    T(
+                        "Node {n}：{pid} 的{table}未讀到，請重新讀取再寫入。",
+                        n=m.node,
+                        pid=pid,
+                        table=T(_TABLE_LABELS[target]),
+                    ),
+                    parent=self,
+                )
+                return
+            text = T(
+                "Node {n}：把 {pid} 的{table}改為 {new}？\n{old} → {new}",
+                n=m.node,
+                pid=pid,
+                table=T(_TABLE_LABELS[target]),
+                old=old,
+                new=raw,
+            )
+            if not app.ask(self.title(), text, parent=self, icon="warning"):
+                return
+        elif target == "eep":
             text = T(
                 "Node {n}：把 {pid} 寫入 EEP？\n{old} → {new}\n斷電後仍保留。",
                 n=m.node,
@@ -339,19 +380,40 @@ class CalcDialog(tk.Toplevel):
             if m.driver is not file:  # a driver-file change queued before this write ran first
                 raise SafetyError(changed)
             log.info("parameter write", node=m.node, pid=pid, target=target, value=raw)
-            self.app.calc_target = target
-            # the driver file is checked again under the lock
-            m.write_raw(
-                pid, raw, target, confirm=target == "eep", driver=file, stop=lambda: app.stop_gen != gen
-            )
+            if not table:
+                self.app.calc_target = target
             try:
-                return m.read_raw(pid, target)
-            except Exception as exc:  # the write itself went through: say so, not "write failed"
+                return m.write_raw(
+                    pid,
+                    raw,
+                    target,
+                    confirm=target != "ram",
+                    driver=file,
+                    stop=lambda: app.stop_gen != gen,
+                    expected=old if table else None,  # compare-and-set against the value in the box
+                )
+            except ReadbackError as exc:  # the download was acknowledged: say so, not "write failed"
                 return exc
+
+        def reread_tables(_exc=None):
+            """A table write that failed or was refused (the table changed since it was shown) leaves the
+            shown tables stale, and a retry would compare against them again."""
+            written = on_written
+            if not table or written is None:
+                return
+
+            def show(values):
+                if isinstance(values, BaseException) or app.motor is not m:
+                    return
+                for t, v in values.items():
+                    written(pid, t, v)
+
+            app.worker.submit(lambda: {t: m.read_raw(pid, t) for t in LIMIT_TABLES}, show, show)
 
         def done(back):
             if isinstance(back, BaseException):
                 app.note(T("{pid} 已寫入，但讀回失敗：{e}", pid=pid, e=brief(back)), theme.DANGER)
+                reread_tables()
                 return
             if on_written:
                 on_written(pid, target, back)
@@ -360,7 +422,7 @@ class CalcDialog(tk.Toplevel):
             else:
                 app.note(T("{pid} 已寫入 {v}", pid=pid, v=back), theme.OK)
 
-        app.run(write, done, T("寫入 {pid}", pid=pid))
+        app.run(write, done, T("寫入 {pid}", pid=pid), on_error=reread_tables)
 
 
 # --------------------------------------------------------------------------- 參數 (A_HMI §3)
@@ -540,8 +602,8 @@ class ParamsPage(Page):
         self._fill()
         m = motor
 
-        def read_constants():  # the drive's own default/max/min tables do not change
-            return {t: m.read_all(t).values for t in ("default", "max", "min")}
+        def read_tables():
+            return {t: m.read_all(t).values for t in LIMIT_TABLES}
 
         def done(values):
             if self.motor is not m:
@@ -549,9 +611,7 @@ class ParamsPage(Page):
             if isinstance(
                 values, JobCancelled
             ):  # dropped by an emergency stop: the columns must not stay empty
-                self.after(
-                    1000, lambda: self.motor is m and self.app.worker.submit(read_constants, done, done)
-                )
+                self.after(1000, lambda: self.motor is m and self.app.worker.submit(read_tables, done, done))
                 return
             if isinstance(values, BaseException):
                 return
@@ -559,7 +619,7 @@ class ParamsPage(Page):
             self._update_cells(("default", "max", "min"))
 
         if m.catalog is not None:
-            self.app.worker.submit(read_constants, done, done)
+            self.app.worker.submit(read_tables, done, done)
         self.read_all()
         if self._job is None:
             self._job = self.after(1000, self._tick)

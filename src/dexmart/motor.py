@@ -20,6 +20,7 @@ from .errors import (
     ConfigError,
     DexmartError,
     MotorFaultError,
+    ReadbackError,
     ReadbackMismatchError,
     SafetyError,
     SdoAbortError,
@@ -30,7 +31,17 @@ from .errors import (
 )
 from .frame import Frame
 from .models import ModelSpec, model_for_device
-from .params import EEP_BASE, MAX_BASE, MIN_BASE, RAM_BASE, READ_TARGETS, WRITE_TARGETS, ParamId, ParamSpec
+from .params import (
+    EEP_BASE,
+    LIMIT_TABLES,
+    MAX_BASE,
+    MIN_BASE,
+    RAM_BASE,
+    READ_TARGETS,
+    WRITE_TARGETS,
+    ParamId,
+    ParamSpec,
+)
 from .sdo import SdoClient
 from .snapshot import Snapshot
 
@@ -467,12 +478,16 @@ class Motor:
         confirm: bool = False,
         driver: DriverFile | None = None,
         stop=None,
+        expected: int | None = None,
     ) -> int:
         """Write a raw register value within the DRIVERLIST range, then read it back. With `driver` (the file
         whose name and range the caller showed), refused unless that file is still the one in use, checked under
         the same lock as the write: a file change or language reload cannot land between check and write.
-        stop: optional callable checked right before the download; True refuses the write (SafetyError)."""
-        return self._write(pid, raw, target, confirm=confirm, driver=driver, stop=stop)
+        stop: optional callable checked right before the download; True refuses the write (SafetyError).
+        target may also be a limit table ('default', 'max', 'min'): see _check_limit_table(). A table write
+        needs `expected`, the table value the caller showed: refused when the drive holds another one.
+        A failed read-back after the acknowledged download raises ReadbackError (written, value unknown)."""
+        return self._write(pid, raw, target, confirm=confirm, driver=driver, stop=stop, expected=expected)
 
     def _write(
         self,
@@ -485,11 +500,18 @@ class Motor:
         driver: DriverFile | None = None,
         page_select: bool = False,
         stop=None,
+        expected: int | None = None,
     ) -> int:
-        if target not in WRITE_TARGETS:
-            raise ConfigError(f"writes go to 'ram' or 'eep', not {target!r}")
+        if target not in WRITE_TARGETS + LIMIT_TABLES:
+            raise ConfigError(f"writes go to {', '.join(WRITE_TARGETS + LIMIT_TABLES)}, not {target!r}")
         if target == "eep" and not confirm:
             raise SafetyError("EEPROM write needs confirm=True")
+        if target in LIMIT_TABLES and not confirm:
+            raise SafetyError(f"a write to the {target} table needs confirm=True")
+        if target in LIMIT_TABLES and expected is None:
+            raise SafetyError(
+                f"a write to the {target} table needs expected=, the {target} value shown before the write"
+            )
         index, sub = ParamId.parse(pid).address(target)
         # 09-17 selects the dynamic page: never between read_dynamic()'s select and read
         page_lock = self._dynamic_lock if pid == "09-17" else contextlib.nullcontext()
@@ -498,14 +520,18 @@ class Motor:
             # under the lock: the file and the level in force when the write goes out
             entry = self.param_info(pid)
             self._check_rule(entry, page_select=page_select)
-            raw = entry.check_raw(raw)
+            if target in LIMIT_TABLES:
+                self._check_limit_table(entry)
+            raw = entry.check_raw(raw, table=target in LIMIT_TABLES)
             joint_gain = raw and (index, sub) in _JOINT_GAIN_OBJECTS
             if joint_gain and self._cia402 is not None and self._cia402.enabled:
                 # Basic Joint Control gains act at once: Ks >= 300 oscillated on the PJI106 (bench 2026-11-12),
                 # and Kp pulls the shaft back to the 607Ah recorded at enable. Under _op_lock, as the check in
                 # enable_operation(): a write waiting for the lock cannot land between that check and enable.
                 raise SafetyError(f"{pid} (Basic Joint Control gain) is not written while CiA 402 is enabled")
-            return self._write_locked(pid, entry, index, sub, raw, target, invalidate, stop, page_select)
+            return self._write_locked(
+                pid, entry, index, sub, raw, target, invalidate, stop, page_select, expected
+            )
 
     def _check_pinned_locked(self, driver: DriverFile | None, what: str) -> None:
         if driver is not None and self._driver is not driver:
@@ -576,6 +602,61 @@ class Motor:
         if not lo <= raw <= hi:
             raise ConfigError(f"node {self.node} {pid}: the drive's own range is {lo}..{hi}; {raw} not sent")
 
+    def _check_limit_table(self, entry: Entry) -> None:
+        """A Default/Max/Min write needs access level 3, a range from the parameter file (rows ranged by
+        params.json keep the drive's own Max/Min as their guard, bench 2026-10-05), unsigned values (the
+        order check reads u16) and no control in force. Multi-Drive and Net IO count from their first command
+        in this session. Whether the drive accepts these writes is UNKNOWN."""
+        if self.access_level < ENGINEER_LEVEL:
+            raise SafetyError(
+                f"node {self.node}: {entry.id} Default/Max/Min writes need access level {ENGINEER_LEVEL}"
+            )
+        if entry.check_drive_range:
+            raise SafetyError(
+                f"node {self.node}: {entry.id}'s range comes from params.json, not the parameter file; "
+                "its Default/Max/Min are not written"
+            )
+        if entry.raw_min < 0:
+            raise SafetyError(f"node {self.node}: {entry.id} is signed; its Default/Max/Min are not written")
+        with self._cond:
+            mit_on = self._mit_active
+        multidrive = (self._multidrive, self._multidrive_lite)
+        running = [
+            name
+            for name, on in (
+                ("MIT", mit_on),
+                ("CiA 402", self._cia402 is not None and self._cia402.enabled),
+                ("Multi-Drive", any(md is not None and md.motion_sent for md in multidrive)),
+                ("Net IO", self._net_io_written),
+            )
+            if on
+        ]
+        if running:
+            raise SafetyError(
+                f"node {self.node}: {', '.join(running)} control is in force; {entry.id}'s Default/Max/Min "
+                "are not written"
+            )
+
+    def _check_limit_order(self, pid: str, target: str, raw: int, expected: int | None) -> None:
+        """The table must still hold `expected`, the value the caller showed (compare-and-set: these are the
+        last reads before the download), and with raw in its table the drive must keep
+        Min <= Default, EEP, RAM <= Max: how it treats a value outside its own range is UNKNOWN."""
+        p = ParamId.parse(pid)
+        now = {t: self._sdo.read_u16(*p.address(t)) for t in READ_TARGETS}
+        if now[target] != expected:
+            raise SafetyError(
+                f"node {self.node} {pid}: the {target} table now holds {now[target]}, not the {expected} "
+                f"shown; {raw} not sent. Re-read and try again"
+            )
+        now[target] = raw
+        lo, hi = now["min"], now["max"]
+        for t, name in (("default", "Default"), ("eep", "EEP"), ("ram", "RAM")):
+            if not lo <= now[t] <= hi:
+                raise ConfigError(
+                    f"node {self.node} {pid}: {name} {now[t]} would be outside Min {lo}..Max {hi}; "
+                    f"{raw} not sent"
+                )
+
     def _write_locked(
         self,
         pid: str,
@@ -587,19 +668,25 @@ class Motor:
         invalidate: bool,
         stop,
         page_select: bool,
+        expected: int | None,
     ) -> int:
         """The last checks before the download, after the round-trip reads: a stop or a lower access level
         may have landed during them. The driver file cannot change: use_driver_file() waits for _op_lock."""
         self._check_writable()
         self._check_mask(pid, entry.writable_mask, index, sub, raw)
-        if entry.check_drive_range:
+        limit_table = target in LIMIT_TABLES
+        if limit_table:
+            self._check_limit_order(pid, target, raw, expected)
+        elif entry.check_drive_range:
             self._check_drive_range(pid, raw)
         if stop is not None and stop():
             raise _Stopped(f"node {self.node}: stopped before {pid} was sent; not written")
         self._check_rule(entry, page_select=page_select)
+        if limit_table:
+            self._check_limit_table(entry)
         # RAM or EEP: an EEP write also changed RAM 01-11 at once while the drive kept its power-on mode
         # (bench 2026-11-19, OMS2MD1 V100b and V101b)
-        mode_write = pid == "01-11"
+        mode_write = pid == "01-11" and not limit_table
         if mode_write:
             self._invalidate_modes()
         if invalidate:
@@ -622,7 +709,12 @@ class Motor:
             raise
         if mode_write:  # again: a boot-up seen during the download must not clear it
             self._set_mode_pending()
-        back = self._sdo.read_u16(index, sub)
+        try:
+            back = self._sdo.read_u16(index, sub)
+        except DexmartError as exc:  # the download was acknowledged: written, as for a mismatch no block
+            raise ReadbackError(
+                f"node {self.node} {pid} {target}: {raw} written, read-back failed, value unknown: {exc}"
+            ) from exc
         if back != raw:
             raise ReadbackMismatchError(f"node {self.node} {pid} {target}: wrote {raw}, read back {back}")
         return raw

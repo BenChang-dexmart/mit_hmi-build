@@ -35,7 +35,7 @@ if importlib.util.find_spec("libusb"):
 DEXMART_DATA = ["data/models.json", "data/params.json", "data/driverlist/*.mdi2", "data/driverlist/*.ddi2"]
 DEXMART_DATA += ["data/eds/*.eds"]
 DEXMART_DATA += ["data/driverlist-trusted.txt"]
-HMI_DATA = ["assets/logo-28.png", "assets/logo-56.png"]
+HMI_DATA = ["assets/logo-28.png", "assets/logo-56.png", "assets/icon-32.png", "assets/icon-256.png"]
 
 a = Analysis(
     [os.path.join(SPECPATH, "hmi_entry.py")],
@@ -71,6 +71,7 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
+    icon=os.path.join(SPECPATH, "windows", "DexmartHMI.ico"),
 )
 if ONEDIR:
     coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name="DexmartHMI")

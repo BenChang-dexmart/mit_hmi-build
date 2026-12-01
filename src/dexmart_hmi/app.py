@@ -1442,6 +1442,9 @@ class App(tk.Tk):
         header = tk.Frame(self.body, bg=theme.HEADER_BG)  # height follows the font, so scaling never clips it
         header.pack(side="top", fill="x")
         brand = ("TkHeadingFont", 15, "bold")
+        self._icons = theme.window_icons(self)
+        if self._icons:
+            self.iconphoto(True, *self._icons)
         self._logo = theme.logo(self, brand)
         if self._logo is not None:
             tk.Label(header, image=self._logo, bg=theme.HEADER_BG).pack(side="left", padx=(14, 0), pady=6)

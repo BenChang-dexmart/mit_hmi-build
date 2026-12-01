@@ -187,6 +187,14 @@ def logo(root, font) -> tk.PhotoImage | None:
         return None
 
 
+def window_icons(root) -> list[tk.PhotoImage]:
+    assets = Path(__file__).with_name("assets")
+    try:
+        return [tk.PhotoImage(master=root, file=str(assets / f"icon-{size}.png")) for size in (32, 256)]
+    except (tk.TclError, OSError):
+        return []
+
+
 def em(n: float) -> int:
     """Width of n CJK characters of the default font, in pixels. Wrap widths use it so lines break at the
     same text whatever the font size or screen scaling (a fixed pixel width breaks early when the font grows)."""

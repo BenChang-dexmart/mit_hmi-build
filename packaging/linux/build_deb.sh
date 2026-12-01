@@ -27,13 +27,14 @@ install -Dm755 /dev/stdin "$root/usr/bin/dexmart-hmi" <<'SH'
 #!/bin/sh
 exec /opt/dexmart-hmi/DexmartHMI "$@"
 SH
+install -Dm644 src/dexmart_hmi/assets/icon-256.png "$root/usr/share/icons/hicolor/256x256/apps/dexmart-hmi.png"
 install -Dm644 /dev/stdin "$root/usr/share/applications/dexmart-hmi.desktop" <<'DESKTOP'
 [Desktop Entry]
 Type=Application
 Name=Dexmart HMI
 Comment=Dexmart joint module parameters, monitor and MIT control
 Exec=/opt/dexmart-hmi/DexmartHMI
-Icon=utilities-terminal
+Icon=dexmart-hmi
 Terminal=false
 Categories=Development;Engineering;
 DESKTOP

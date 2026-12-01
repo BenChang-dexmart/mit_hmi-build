@@ -9094,6 +9094,29 @@ def test_header_shows_the_company_logo(app):
         assert image.height() == size
 
 
+def test_every_window_carries_the_company_icon(app):
+    assert [image.height() for image in app._icons] == [32, 256]
+    assert [image.width() for image in app._icons] == [32, 256]
+
+
+def test_icon_ships_in_the_exe_and_the_deb():
+    import struct
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    spec = (root / "packaging" / "dexmart_hmi.spec").read_text()
+    assert '"assets/icon-32.png", "assets/icon-256.png"' in spec
+    assert 'icon=os.path.join(SPECPATH, "windows", "DexmartHMI.ico")' in spec
+    ico = (root / "packaging" / "windows" / "DexmartHMI.ico").read_bytes()
+    reserved, kind, count = struct.unpack_from("<3H", ico)
+    assert (reserved, kind) == (0, 1)
+    sizes = [ico[6 + 16 * i] or 256 for i in range(count)]
+    assert sizes == [16, 24, 32, 48, 64, 128, 256]
+    deb = (root / "packaging" / "linux" / "build_deb.sh").read_text()
+    assert "Icon=dexmart-hmi\n" in deb
+    assert "usr/share/icons/hicolor/256x256/apps/dexmart-hmi.png" in deb
+
+
 def test_logo_ships_in_the_package_and_the_frozen_build():
     import tomllib
     from pathlib import Path
@@ -9102,7 +9125,7 @@ def test_logo_ships_in_the_package_and_the_frozen_build():
     data = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
     assert data["dexmart_hmi"] == ["assets/*.png"]
     spec = (root / "packaging" / "dexmart_hmi.spec").read_text()
-    assert 'HMI_DATA = ["assets/logo-28.png", "assets/logo-56.png"]' in spec
+    assert '"assets/logo-28.png", "assets/logo-56.png"' in spec
     assert '"data/driverlist/*.mdi2", "data/driverlist/*.ddi2"]' in spec
 
 

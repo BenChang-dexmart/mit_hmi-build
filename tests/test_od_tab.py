@@ -723,6 +723,33 @@ def test_a_stop_on_the_stop_thread_goes_out_before_the_rows_still_to_read(multi,
     assert all(od.tree.set(iid, "value") for iid in rows)
 
 
+def test_rows_wait_for_a_long_stop_without_spinning_the_worker_and_tk_keeps_running(app, boxes, monkeypatch):
+    import threading
+
+    od = _show(app)
+    _connect(app)
+    _settle(app)
+    stop_ends = threading.Event()
+    stop = threading.Thread(target=lambda: stop_ends.wait(5), daemon=True)
+    stop.start()
+    app.stop_threads = (*app.stop_threads, stop)
+    timer = threading.Timer(1.5, stop_ends.set)
+    timer.start()
+    submitted = []
+    submit = app.worker.submit
+    monkeypatch.setattr(app.worker, "submit", lambda *a, **k: (submitted.append(a[0]), submit(*a, **k))[1])
+    fired = []
+    try:
+        _expand(od, "1018")
+        app.after(300, lambda: fired.append(stop.is_alive()))
+        _until(app, lambda: fired, timeout=1.2)
+        assert fired == [True] and not submitted
+    finally:
+        stop_ends.set()
+        timer.cancel()
+    _until(app, lambda: all(od.tree.set(iid, "value") for iid in od.tree.get_children("1018")))
+
+
 def test_a_worker_queue_that_is_never_empty_does_not_starve_the_tab(app, boxes):
     import threading
 

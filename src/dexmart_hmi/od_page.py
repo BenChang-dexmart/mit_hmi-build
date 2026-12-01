@@ -152,6 +152,7 @@ class OdPage(Page):
         self._data: dict[str, bytes | BaseException] = {}  # what each row's last read gave
         self._wanted: dict[str, eds.OdEntry] = {}  # rows the next read job takes, in the order asked
         self._reading = False  # the page's one read job is queued or running
+        self._retry: str | None = None
         self._tree_gen = 0  # counts refresh(): a job started for an earlier tree ends and shows nothing
         self._edit_row = ""  # a parameter row whose keypad opens once its value has been read again
         self.refresh()
@@ -360,11 +361,16 @@ class OdPage(Page):
     def _start(self):
         """One worker job reads the waiting rows in order. An SDO abort is that row's value and the next row
         is still read. A silent drive ends the job at its first timeout (the status bar says so) and the
-        rows still waiting are dropped; an emergency stop does the same. The job also ends when the tree
+        rows still waiting are dropped; an emergency stop does the same. While a stop thread runs no job
+        starts: the rows wait and are read after it. The job also ends when the tree
         was filled again (another axis, a disconnect, the tab hidden): its values belong to the old tree.
         Motor.read_object takes no operation lock, so MIT frames are not held up."""
         m = self.motor
         if m is None or self._reading or not self._wanted:
+            return
+        if self.app.stopping():
+            if self._retry is None:
+                self._retry = self.app.after(100, self._retry_start)
             return
         batch, self._wanted = list(self._wanted.items()), {}
         self._reading = True
@@ -404,6 +410,11 @@ class OdPage(Page):
             self._start()  # rows asked for meanwhile, also those of the tree that replaced this job's
 
         self.app.worker.submit(read, done, done)
+
+    def _retry_start(self):
+        self._retry = None
+        if self.winfo_exists():
+            self._start()
 
     # ------------------------------------------------------------------ writing: the 參數 page's keypad only
     def _edit(self, event=None):

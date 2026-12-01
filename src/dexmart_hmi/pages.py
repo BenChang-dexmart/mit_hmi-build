@@ -3518,14 +3518,20 @@ class MitPage(ToolPage):
         def cancelled():
             return self.app.stop_gen != gen or streamer is not self.streamer
 
+        pended: list = []
+
+        def pend():
+            pended.append(m)
+            self.app.pend_net_io_stops([m])
+
         def go():
             if cancelled():
-                self.app.pend_net_io_stops([m])
+                pend()
                 return None
             m.prepare()
             seq = m.state.seq if m.state else 0
             if cancelled():
-                self.app.pend_net_io_stops([m])
+                pend()
                 return None
             m.enable()
             log.info("mit enable", node=m.node, kp=kp, kd=kd, tau=tau)
@@ -3535,29 +3541,36 @@ class MitPage(ToolPage):
                 streamer.start()
             if cancelled():  # a stop landed during the FC: undo
                 streamer.stop()
-                self.app.pend_net_io_stops([m])
+                pend()
                 m.disable()
                 return None
             return pos
+
+        def stop_net_io():
+            try:
+                self.app.stop_written_net_io([m])
+            finally:
+                self.app.end_net_io_stops([m])
 
         def done(pos):
             self._enabling = False
             if isinstance(pos, JobCancelled):
                 return  # dropped by the e-stop, which already sent FD and stopped the streamer
             if isinstance(pos, BaseException):
-                self.app.pend_net_io_stops([m])
-                self._stop_stream_for_fd(streamer)
-                self._send_fd(m)
-                self.app.stop_written_net_io([m])
-                self.app.end_net_io_stops([m])
+                if not pended:
+                    pend()
+                try:
+                    self._stop_stream_for_fd(streamer)
+                    self._send_fd(m)
+                finally:
+                    stop_net_io()
                 log.error(
                     "mit enable failed", node=m.node, error=brief(pos)
                 )  # bench 2026-11-16: left no trace
                 self.after(0, lambda: self.app.error("Enable", describe(pos), parent=self))
                 return
             if pos is None:
-                self.app.stop_written_net_io([m])
-                self.app.end_net_io_stops([m])
+                stop_net_io()
                 return
             self._enabled_gen, self._enabled_motor = gen, m
             self._check = ("ok", "")
@@ -3594,6 +3607,9 @@ class MitPage(ToolPage):
 
     def _send_fd(self, m) -> bool:
         """FD to m. A failed send is the one thing the operator must be told at once, in plain words."""
+        live = self.app.controller.motors if self.app.controller is not None else {}
+        if live.get(m.node) is not m:
+            return False
         try:
             m.disable()
             return True

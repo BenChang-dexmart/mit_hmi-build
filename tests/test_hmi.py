@@ -3,6 +3,7 @@
 import re
 import threading
 import time
+import tkinter
 from types import SimpleNamespace
 
 import pytest
@@ -7161,8 +7162,9 @@ def test_net_io_all_off_before_the_first_read_opens_no_box(multi, monkeypatch):
         monkeypatch.setattr(f"tkinter.messagebox.{name}", lambda *a, **k: boxes.append(a))
     page._read_node = None
     page.all_off()
-    assert multi.stopping() and boxes == [] and "Net IO" in multi.status_label.cget("text")
-    _until(multi, lambda: drive.od[(0x3014, 0)] == 0 and not m._net_io_written)
+    assert boxes == [] and "Net IO" in multi.status_label.cget("text")
+    _until(multi, lambda: drive.od[(0x3014, 0)] == 0 and not m._net_io_written and not multi.stopping())
+    assert boxes == []
 
 
 def test_mit_group_stop_after_a_disconnect_opens_no_fd_box(multi, monkeypatch):
@@ -7176,6 +7178,51 @@ def test_mit_group_stop_after_a_disconnect_opens_no_fd_box(multi, monkeypatch):
     multi.mit_group.page._stop_group({6: (m, streamer)})
     _pump(multi, 0.2)
     assert boxes == []
+
+
+def test_mit_fd_after_a_disconnect_opens_no_fd_box(multi, monkeypatch):
+    _quiet(monkeypatch, multi)
+    m = multi.controller.motors[6]
+    multi.disconnect()
+    _until(multi, lambda: not multi.worker.busy())
+    boxes: list = []
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda *a, **k: boxes.append(a))
+    multi.mit.page._send_fd(m)
+    _pump(multi, 0.2)
+    assert boxes == []
+
+
+def test_overlapping_net_io_stop_rollbacks_keep_the_axis_pending_until_both_end(multi):
+    m = multi.controller.motors[6]
+    multi.pend_net_io_stops([m])
+    multi.pend_net_io_stops([m])
+    multi.end_net_io_stops([m])
+    assert multi.net_io_stopping(m.node)
+    multi.end_net_io_stops([m])
+    assert not multi.net_io_stopping(m.node)
+
+
+@pytest.mark.parametrize("which", ["single", "group"])
+def test_a_failed_mit_enable_whose_fd_step_raises_still_clears_the_net_io_x_and_ends_its_stop(
+    multi, monkeypatch, which
+):
+    page, drive, m = _x_on(multi, monkeypatch, {(9, 1): FWD})
+    monkeypatch.setattr(multi, "report_callback_exception", lambda *a: None)
+
+    def no_state(*a, **k):
+        raise TimeoutError("no state")
+
+    def destroyed(*a, **k):
+        raise tkinter.TclError("page destroyed")
+
+    monkeypatch.setattr(m, "wait_state", no_state)
+    if which == "single":
+        monkeypatch.setattr(multi.mit.page, "_send_fd", destroyed)
+    else:
+        monkeypatch.setattr(multi.mit_group.page, "_stop_group", destroyed)
+    _mit_enable(multi, which)
+    _until(multi, lambda: drive.od[(0x3014, 0)] == 0 and not m._net_io_written and not multi.stopping())
+    assert not multi.net_io_stopping(m.node)
 
 
 def test_net_io_window_close_asks_no_box_while_mit_streams(multi, monkeypatch):

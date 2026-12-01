@@ -10,6 +10,7 @@ import threading
 import time
 import tkinter as tk
 import zipfile
+from collections import Counter
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -1188,7 +1189,8 @@ class App(tk.Tk):
         self.stop_threads: tuple[threading.Thread, ...] = ()
         self._net_io_stop_counts: dict[int, int] = {}
         self._net_io_stop_tickets = itertools.count(1)
-        self._net_io_stops_pending: set[int] = set()
+        self._net_io_stops_pending: Counter[int] = Counter()
+        self._net_io_stops_lock = threading.Lock()
         self._connecting = False
         self.calc_target = "eep"  # 小算盤 寫入對象: the last one written in this run (A_HMI's 數值 at start)
         self.retry_s = 10.0  # one offline node is read again this often (in turn when several are offline:
@@ -2473,10 +2475,13 @@ class App(tk.Tk):
     def pend_net_io_stops(self, motors) -> None:
         """From the worker: X = 0 for motors is due, scheduled later on Tk; end_net_io_stops after scheduling."""
         self.count_net_io_stops(motors)
-        self._net_io_stops_pending.update(m.node for m in motors)
+        with self._net_io_stops_lock:
+            self._net_io_stops_pending.update(m.node for m in motors)
 
     def end_net_io_stops(self, motors) -> None:
-        self._net_io_stops_pending.difference_update(m.node for m in motors)
+        with self._net_io_stops_lock:
+            self._net_io_stops_pending.subtract(m.node for m in motors)
+            self._net_io_stops_pending = +self._net_io_stops_pending
 
     def net_io_stopping(self, node: int) -> bool:
         return self.stopping() or node in self._net_io_stops_pending

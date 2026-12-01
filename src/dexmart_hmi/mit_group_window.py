@@ -338,10 +338,17 @@ class MitGroupPage(ttk.Frame):
         def cancelled():
             return self.app.stop_gen != gen or self._gen != own
 
+        axes = [m for m, _s in group.values()]
+        pended: list = []
+
+        def pend():
+            pended.append(axes)
+            self.app.pend_net_io_stops(axes)
+
         def go():
             for m, _s in group.values():  # every check before the first FC: one refusal sends nothing
                 if cancelled():
-                    self.app.pend_net_io_stops([m for m, _s in group.values()])
+                    pend()
                     raise JobCancelled()
                 m.prepare()
             held = {}
@@ -363,7 +370,7 @@ class MitGroupPage(ttk.Frame):
                 started[n] = (m, s)
                 held[n] = round(pos, 4)
             if cancelled():  # a stop landed during the FCs: undo here, not only in done
-                self.app.pend_net_io_stops([m for m, _s in group.values()])
+                pend()
                 for m, s in group.values():
                     s.stop()
                     m.disable()
@@ -373,10 +380,15 @@ class MitGroupPage(ttk.Frame):
         def done(result):
             self._job = self._enabling = False
             if isinstance(result, BaseException):  # FD to the whole group again: harmless after a stop
-                self.app.pend_net_io_stops([m for m, _s in group.values()])
-                self._stop_group(group)
-                self.app.stop_written_net_io([m for m, _s in group.values()])
-                self.app.end_net_io_stops([m for m, _s in group.values()])
+                if not pended:
+                    pend()
+                try:
+                    self._stop_group(group)
+                finally:
+                    try:
+                        self.app.stop_written_net_io(axes)
+                    finally:
+                        self.app.end_net_io_stops(axes)
                 if not isinstance(result, JobCancelled):
                     log.error("mit group enable failed", error=brief(result))
                     self.after(0, lambda: self.app.warn("Enable", describe(result), parent=self))

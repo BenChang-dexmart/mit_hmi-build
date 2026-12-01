@@ -2486,7 +2486,8 @@ class App(tk.Tk):
                 failed.setdefault(m.node, []).append("CiA 402 Disable Voltage not acknowledged")
 
     def _await_stops(self, thread, failed: dict, net_io=()) -> None:
-        """Tk thread: a box once the stop thread has ended with a stop that failed or was not acknowledged.
+        """Tk thread: a box (the status bar while MIT streams on another axis) once the stop thread has ended
+        with a stop that failed or was not acknowledged.
         net_io: the motors whose Net IO X this session wrote (the stops clear it)."""
         if thread.is_alive():
             self.after(100, lambda: self._await_stops(thread, failed, net_io))
@@ -2498,9 +2499,7 @@ class App(tk.Tk):
         if failed:
             detail = "; ".join(f"Node {n}: {', '.join(e)}" for n, e in sorted(failed.items()))
             log.error("emergency stop: stop not confirmed", detail=detail)
-            messagebox.showerror(
-                T("緊急停止"), T("停止命令沒有確認，請立即切斷馬達電源！\n（{e}）", e=detail)
-            )
+            self.error(T("緊急停止"), T("停止命令沒有確認，請立即切斷馬達電源！\n（{e}）", e=detail))
 
     def control_holder(self, m=None) -> str:
         """Name of the window that controls motor m (default: the current axis) right now, else ""."""

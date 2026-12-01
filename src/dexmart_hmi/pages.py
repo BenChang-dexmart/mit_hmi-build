@@ -3541,7 +3541,7 @@ class MitPage(ToolPage):
                 log.error(
                     "mit enable failed", node=m.node, error=brief(pos)
                 )  # bench 2026-11-16: left no trace
-                messagebox.showerror("Enable", describe(pos))
+                self.after(0, lambda: self.app.error("Enable", describe(pos), parent=self))
                 return
             if pos is None:
                 return
@@ -3917,7 +3917,9 @@ class NetIoPage(ToolPage):
 
         def ended(result):
             self._sending -= 1
-            if isinstance(result, BaseException) and self.app.stop_gen != gen:
+            if isinstance(result, BaseException) and (
+                self.app.stop_gen != gen or self.app.net_io_stop_count(m.node) != count
+            ):
                 self.clear_ticks()
             if not isinstance(result, JobCancelled) and self.motor is m:
                 self.refresh(m)

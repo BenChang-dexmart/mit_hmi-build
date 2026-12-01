@@ -6948,6 +6948,44 @@ def test_a_failed_mit_enable_switches_off_the_net_io_inputs(multi, monkeypatch, 
     _until(multi, lambda: drive.od[(0x3014, 0)] == 0 and not m._net_io_written)
 
 
+def test_net_io_send_refused_by_a_net_io_stop_clears_its_ticks(multi, monkeypatch):
+    _quiet(monkeypatch, multi)
+    page, drive = _net_io(multi, {(9, 1): FWD}, x=0)
+    gate, stop_ends = threading.Event(), threading.Event()
+    stop = threading.Thread(target=lambda: stop_ends.wait(5), daemon=True)
+    multi.worker.submit(lambda: gate.wait(5.0))
+    try:
+        page.x_vars[0].set(True)
+        page.write()
+        multi.stop_net_io([page.motor])
+        stop.start()
+        multi.stop_threads = (*multi.stop_threads, stop)
+        gate.set()
+        _until(multi, lambda: not page._sending and not multi.worker.busy())
+        _pump(multi, 0.2)
+        assert drive.od[(0x3014, 0)] == 0 and not page.x_vars[0].get()
+    finally:
+        gate.set()
+        stop_ends.set()
+
+
+def test_a_failed_mit_enable_whose_fd_also_failed_shows_the_cut_power_box_first(multi, monkeypatch):
+    _quiet(monkeypatch, multi)
+    m = multi.motor
+    boxes = []
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda title, *a, **k: boxes.append(title))
+
+    def lost():
+        raise OSError("bus off")
+
+    monkeypatch.setattr(m, "enable", lost)
+    monkeypatch.setattr(m, "disable", lost)
+    multi.run(m.prepare)
+    multi.mit.page.enable()
+    _until(multi, lambda: len(boxes) == 2)
+    assert boxes == ["MIT", "Enable"]
+
+
 def test_mit_disable_starts_the_net_io_stop_before_the_fd_failure_box(multi, monkeypatch):
     page, drive, m = _x_on(multi, monkeypatch, {(9, 1): FWD})
     gate = _hold_the_stop_thread(monkeypatch, m)
@@ -7079,6 +7117,20 @@ def test_net_io_all_off_clears_an_x_whose_racing_send_ended_with_its_result_unkn
         m._net_io_written = m._write_blocked = True
     _until(multi, lambda: not multi.stopping())
     assert drive.od[(0x3014, 0)] == 0 and not m._net_io_written
+
+
+def test_a_net_io_stop_that_fails_while_another_axis_streams_mit_goes_to_the_status_bar(multi, monkeypatch):
+    page, drive = _net_io(multi, {(9, 1): FWD}, x=1)
+    group, asked = _group(multi, monkeypatch, nodes=(7,))
+    group.enable()
+    _until(multi, lambda: not group._enabling)
+    asked.clear()
+    drive.ram[(9, 16)] = 1
+    page.all_off()
+    _until(multi, lambda: not multi.stop_threads)
+    assert asked == [] and "09-16" in multi.status_label.cget("text")
+    assert 7 in group.group and drive.od[(0x3014, 0)] == 1
+    group.disable()
 
 
 def test_mit_group_axis_switch_and_closing_it_idle_are_not_stops(multi):

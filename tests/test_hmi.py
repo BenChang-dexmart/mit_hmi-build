@@ -6930,6 +6930,24 @@ def test_mit_disable_leaves_the_net_io_x_0_to_the_stop_thread(multi, monkeypatch
     assert written == []
 
 
+@pytest.mark.parametrize("which", ["single", "group"])
+def test_a_failed_mit_enable_switches_off_the_net_io_inputs(multi, monkeypatch, which):
+    page, drive, m = _x_on(multi, monkeypatch, {(9, 1): FWD})
+
+    def fc_lost():
+        raise OSError("bus off")
+
+    monkeypatch.setattr(m, "enable", fc_lost)
+    if which == "single":
+        multi.run(m.prepare)
+        multi.mit.page.enable()
+    else:
+        multi.mit_group.show()
+        multi.mit_group.page.rows[m.node]["on"].set(True)
+        multi.mit_group.page.enable()
+    _until(multi, lambda: drive.od[(0x3014, 0)] == 0 and not m._net_io_written)
+
+
 def test_mit_disable_starts_the_net_io_stop_before_the_fd_failure_box(multi, monkeypatch):
     page, drive, m = _x_on(multi, monkeypatch, {(9, 1): FWD})
     gate = _hold_the_stop_thread(monkeypatch, m)

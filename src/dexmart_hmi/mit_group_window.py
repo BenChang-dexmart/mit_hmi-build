@@ -369,6 +369,7 @@ class MitGroupPage(ttk.Frame):
             if isinstance(result, BaseException):  # FD to the whole group again: harmless after a stop
                 self._stop_group(group)
                 if not isinstance(result, JobCancelled):
+                    self.app.stop_net_io([m for m, _s in group.values()])
                     log.error("mit group enable failed", error=brief(result))
                     self.after(0, lambda: self.app.warn("Enable", describe(result), parent=self))
                 self._show_selected()

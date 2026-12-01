@@ -3537,6 +3537,7 @@ class MitPage(ToolPage):
             if isinstance(pos, BaseException):
                 self._stop_stream_for_fd(streamer)
                 self._send_fd(m)
+                self.app.stop_net_io([m])
                 log.error(
                     "mit enable failed", node=m.node, error=brief(pos)
                 )  # bench 2026-11-16: left no trace

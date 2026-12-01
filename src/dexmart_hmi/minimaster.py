@@ -765,11 +765,19 @@ class MiniMasterWindow(tk.Toplevel):
             net_io_stop_counts = {n: self.app.net_io_stop_count(n) for n in send.nodes}
         else:
             net_io_stop_counts = {n: net_io_stop_counts[n] for n in send.nodes}
+
+        def stopped() -> bool:
+            return self.app.stop_pending_since(gen) or any(
+                self.app.net_io_stopped_since(n, gen, count) for n, count in net_io_stop_counts.items()
+            )
+
+        if refusal is None and self.app.stopping():
+            refusal = _stopped_unsent()
         if refusal is None and gen is None:
             gen = self.app.stop_gen
             if not self._confirm([send.what], send.nodes):
                 return
-        if refusal is None and self.app.stop_gen != gen:
+        if refusal is None and stopped():
             refusal = _stopped_unsent()
         if refusal is not None:
             return self._fail(refusal, then)
@@ -780,8 +788,7 @@ class MiniMasterWindow(tk.Toplevel):
                 raise SafetyError(T("存取等級不是 3，未送出"))
 
         def job():
-            earlier_stop_still_running = self.app.stop_pending_since(gen)
-            if earlier_stop_still_running:
+            if stopped():
                 raise JobCancelled(_stopped_unsent())
             require_level()
             for n in send.nodes if send.mode else ():
@@ -799,9 +806,7 @@ class MiniMasterWindow(tk.Toplevel):
             def stop() -> bool:
                 nonlocal refused
                 require_level()
-                refused = self.app.stop_pending_since(gen) or any(
-                    self.app.net_io_stopped_since(n, gen, count) for n, count in net_io_stop_counts.items()
-                )
+                refused = stopped()
                 return refused
 
             try:
@@ -858,9 +863,13 @@ class MiniMasterWindow(tk.Toplevel):
                 ids.difference_update(send.nodes)
         else:
             motors = [controller.motors[n] for n in send.nodes if n in controller.motors]
+            errors = []
             for m in motors:
-                m.disable()
-            errors = [e for errs in controller.run_stops(motors).values() for e in errs]
+                try:
+                    m.disable()
+                except Exception as exc:
+                    errors.append(f"Node {m.node}: {type(exc).__name__}: {exc}")
+            errors += [e for errs in controller.run_stops(motors).values() for e in errs]
             if not errors:
                 self.held.difference_update({h for h in set(self.held) if h[0] in send.nodes})
         if errors:

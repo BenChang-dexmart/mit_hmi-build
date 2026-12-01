@@ -750,6 +750,29 @@ def test_rows_wait_for_a_long_stop_without_spinning_the_worker_and_tk_keeps_runn
     _until(app, lambda: all(od.tree.set(iid, "value") for iid in od.tree.get_children("1018")))
 
 
+def test_a_rebuilt_tab_leaves_no_pending_retry_of_the_old_page(app, boxes):
+    import threading
+
+    od = _show(app)
+    _connect(app)
+    _settle(app)
+    stop_ends = threading.Event()
+    stop = threading.Thread(target=lambda: stop_ends.wait(5), daemon=True)
+    stop.start()
+    app.stop_threads = (*app.stop_threads, stop)
+    try:
+        _expand(od, "1018")
+        retry = od._retry
+        assert retry is not None
+        app.set_language("en")
+        app.update_idletasks()
+        assert not od.winfo_exists() and retry not in app.tk.splitlist(app.tk.call("after", "info"))
+    finally:
+        stop_ends.set()
+        app.set_language("zh_TW")
+        app.update()
+
+
 def test_a_worker_queue_that_is_never_empty_does_not_starve_the_tab(app, boxes):
     import threading
 

@@ -413,8 +413,13 @@ class OdPage(Page):
 
     def _retry_start(self):
         self._retry = None
-        if self.winfo_exists():
-            self._start()
+        self._start()
+
+    def destroy(self):
+        if self._retry is not None:
+            self.app.after_cancel(self._retry)
+            self._retry = None
+        super().destroy()
 
     # ------------------------------------------------------------------ writing: the 參數 page's keypad only
     def _edit(self, event=None):

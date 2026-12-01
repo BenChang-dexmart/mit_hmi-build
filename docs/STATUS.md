@@ -29,7 +29,7 @@
 
 ## 只在 mock
 
-- 2026-12-01：Mini-Master 在存取等級 3 送會讓馬達運轉的幀（Chaim 11-30 第 16 條，取代 11-11 的決定）：每一幀解讀成 SDK 裡送同一幀的呼叫（`minimaster.plan_motion`：`Controller.nmt`／`send_sync`、`Motor.prepare`+`enable`、`send_mit`、`set_zero`、`write_raw`、`write_net_io`、`Cia402` 與 `MultiDrive` 的方法），停止走既有的 `Controller.run_stops` 與 FD；每幀或每份清單確認一次；MIT 連續送出中、其他視窗控制該 Node、Node 未連線時拒送；UART 等級 3 另可送運轉的 Multi-Drive／Lite 廣播（急停送 FREE），FC6 仍不送。手打的 MIT FC 0.1 秒後由 watchdog 送 FD。實機步驟 57 待操作員。
+- 2026-12-01：Mini-Master 在存取等級 3 送會讓馬達運轉的幀（Chaim 11-30 第 16 條，取代 11-11 的決定）：每一幀解讀成 SDK 裡送同一幀的呼叫（`minimaster.plan_motion`：`Controller.nmt`／`send_sync`、`Motor.prepare`+`enable`、`send_mit`、`set_zero`、`write_raw`、`write_net_io`、`Cia402` 與 `MultiDrive` 的方法），停止走既有的 `Controller.run_stops` 與 FD；每幀或每份清單確認一次；MIT 連續送出中、其他視窗控制該 Node、Node 未連線時拒送；UART 等級 3 另可送運轉的 Multi-Drive／Lite 廣播（急停送 FREE），FC6 仍不送。手打的 MIT FC 0.1 秒後由 watchdog 送 FD。Mini-Master 的 Net IO 控制由 `Motor.net_io_writer` 判斷（最後一次 X ≠ 0 的寫入者；別人寫 X、確認過的 X = 0、任何停止都會清掉），確認框之後再檢查停止與其他視窗。實機步驟 57 待操作員。
 - 2026-11-30：診斷頁 MIT 模式（01-11 = 6）在沒有 MIT 表的參數檔顯示 NA／MIT_Mode；監視頁拿掉 Warning 歷史；Engineer 監視經 CAN 物件不存在時顯示一列說明。實機上 OMS2 V0100 的 3049h abort 已在 2026-10-05 記錄（`docs/ACCEPTANCE.md`），新畫面本身只在 mock。
 - 2026-11-30：小算盤的 Bit 列每格上方標 bit 編號（15～0）；存取等級 3 可從小算盤寫驅動器的預設值／最大值／最小值表（`Motor.write_raw` 的 `"default"`／`"max"`／`"min"`：要 confirm 與畫面上的舊值 `expected`（表值已被改過就拒絕）、等級 3、參數檔的 Min～Max（列舉列也是；有遮罩的 05-30 比較整個 word）、寫完仍 Min ≤ Default、EEP、RAM ≤ Max、控制中拒絕，同一把鎖內在下載前再查一次；被拒或失敗後重新讀取三個表）。批次寫入與參數複製仍只寫 EEP／RAM；OD 分頁與診斷頁開的是同一個小算盤。驅動器是否接受、是否斷電保留 UNKNOWN，實機步驟 52 待操作員。
 - 2026-11-30：未驗證的外部參數檔（內容不在 `driverlist-trusted.txt`）可讀、寫入需等級 3、不給控制、Net IO X 即使韌體已驗證也需等級 3（`DriverFile.published`，`Motor._require_control`／`_check_rule`／`_require_net_io`）；實機步驟 51 待操作員。EDS 檔（OD 分頁）沒有同樣的清單，下一版再看。

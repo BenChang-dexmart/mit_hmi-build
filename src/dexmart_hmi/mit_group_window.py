@@ -333,7 +333,6 @@ class MitGroupPage(ttk.Frame):
         self._enabling = self._job = True
         self._show_selected()
         self.app.mit.page._enabled_gen = None  # an earlier single-axis Enable is not reused after the group
-        undone = []
 
         def cancelled():
             return self.app.stop_gen != gen or self._gen != own
@@ -362,10 +361,10 @@ class MitGroupPage(ttk.Frame):
                 started[n] = (m, s)
                 held[n] = round(pos, 4)
             if cancelled():  # a stop landed during the FCs: undo here, not only in done
+                self.app.count_net_io_stops([m for m, _s in group.values()])
                 for m, s in group.values():
                     s.stop()
                     m.disable()
-                undone.append(True)
                 raise JobCancelled()
             return held
 
@@ -373,8 +372,7 @@ class MitGroupPage(ttk.Frame):
             self._job = self._enabling = False
             if isinstance(result, BaseException):  # FD to the whole group again: harmless after a stop
                 self._stop_group(group)
-                if undone or not isinstance(result, JobCancelled):
-                    self.app.stop_written_net_io([m for m, _s in group.values()])
+                self.app.stop_written_net_io([m for m, _s in group.values()])
                 if not isinstance(result, JobCancelled):
                     log.error("mit group enable failed", error=brief(result))
                     self.after(0, lambda: self.app.warn("Enable", describe(result), parent=self))

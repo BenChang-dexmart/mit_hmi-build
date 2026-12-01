@@ -2,6 +2,7 @@
 quick toolbar down the right edge, connection status bottom-left. MIT control, CiA 402 control and Net IO open
 as separate windows from the 工具 menu and the toolbar (MIT, 402, IO). 語言 switches the interface live."""
 
+import itertools
 import json
 import platform
 import sys
@@ -1186,6 +1187,7 @@ class App(tk.Tk):
         )
         self.stop_threads: tuple[threading.Thread, ...] = ()
         self._net_io_stop_counts: dict[int, int] = {}
+        self._net_io_stop_tickets = itertools.count(1)
         self._connecting = False
         self.calc_target = "eep"  # 小算盤 寫入對象: the last one written in this run (A_HMI's 數值 at start)
         self.retry_s = 10.0  # one offline node is read again this often (in turn when several are offline:
@@ -2438,7 +2440,8 @@ class App(tk.Tk):
     def stop_written_net_io(self, motors) -> None:
         """FD does not stop a run a Net IO input started (bench 2026-11-16): X = 0 where this session wrote X."""
         self.count_net_io_stops(motors)
-        motors = [m for m in motors if m._net_io_written]
+        live = self.controller.motors if self.controller is not None else {}
+        motors = [m for m in motors if m._net_io_written and live.get(m.node) is m]
         if self.netio.page.motor in motors:
             self.netio.page.clear_ticks()
         if motors:
@@ -2467,7 +2470,7 @@ class App(tk.Tk):
 
     def count_net_io_stops(self, motors) -> None:
         for m in motors:
-            self._net_io_stop_counts[m.node] = self.net_io_stop_count(m.node) + 1
+            self._net_io_stop_counts[m.node] = next(self._net_io_stop_tickets)
 
     def net_io_stop_count(self, node: int) -> int:
         return self._net_io_stop_counts.get(node, 0)

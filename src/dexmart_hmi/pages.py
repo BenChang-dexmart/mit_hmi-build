@@ -3228,13 +3228,13 @@ class NetIoWindow(ToolWindow):
         super().__init__(app, "Net IO", NetIoPage, "520x560")
 
     def _close(self):  # closing does not turn the inputs off (the emergency stop does not either)
-        if self.page.motion_on() and not messagebox.askyesno(
+        if self.page.motion_on() and not self.page.app.ask(
             "Net IO",
             T(
                 "Net IO 仍開著會讓馬達運轉的輸入，關閉視窗不會停止。\n要停請按「否」，再按「全部取消」。\n仍要關閉視窗？"
             ),
-            icon="warning",
             parent=self,
+            icon="warning",
         ):
             return
         self.withdraw()
@@ -3513,7 +3513,6 @@ class MitPage(ToolPage):
         _pos, _vel, kp, kd, tau = self._target()
         streamer = self.streamer = MitStreamer(m, self._rate())
         self._enabling = True
-        undone = []
 
         def cancelled():
             return self.app.stop_gen != gen or streamer is not self.streamer
@@ -3533,8 +3532,8 @@ class MitPage(ToolPage):
                 streamer.start()
             if cancelled():  # a stop landed during the FC: undo
                 streamer.stop()
+                self.app.count_net_io_stops([m])
                 m.disable()
-                undone.append(m)
                 return None
             return pos
 
@@ -3552,7 +3551,7 @@ class MitPage(ToolPage):
                 self.after(0, lambda: self.app.error("Enable", describe(pos), parent=self))
                 return
             if pos is None:
-                self.app.stop_written_net_io(undone)
+                self.app.stop_written_net_io([m])
                 return
             self._enabled_gen, self._enabled_motor = gen, m
             self._check = ("ok", "")
@@ -3947,10 +3946,11 @@ class NetIoPage(ToolPage):
         m = self.app.require_motor()
         if m is None:
             return
-        self.clear_ticks()
         self.app.count_net_io_stops([m])
         if self._writable() is None:
+            self.app.stop_written_net_io([m])
             return
+        self.clear_ticks()
         log.info("net io all off", node=m.node)
         self.app.stop_net_io([m])
 

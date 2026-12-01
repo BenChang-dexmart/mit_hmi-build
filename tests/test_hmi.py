@@ -4484,7 +4484,7 @@ def test_minimaster_runs_a_command_list_and_refuses_one_with_an_unsafe_frame(app
     monkeypatch.setattr(
         window,
         "send_frame",
-        lambda text=None, then=None, gen=None: (reads.append(text), real(text, then, gen)),
+        lambda text=None, then=None, *since: (reads.append(text), real(text, then, *since)),
     )
     window.run_script(bad)
     assert "3" in rec.errors.pop() and not reads and window._script is None  # not even the read of line 1
@@ -5110,7 +5110,6 @@ def test_uart_minimaster_subids_a_failed_free_left_do_not_hold_nodes_after_a_rec
 
 
 def _multidrive_frame(node: int, name: str, data2: int = 0) -> str:
-    """RPDO1 under the Multi-Drive mapping (3051h subs 1..3: CMD, DATA1 = 0, DATA2), as typed in Mini-Master."""
     body = bytes([multidrive.code(name)]) + (0).to_bytes(2, "little") + data2.to_bytes(2, "little")
     return f"{default_cob_id('rpdo', 1, node):03X}#{body.hex().upper()}"
 
@@ -5120,8 +5119,6 @@ def _net_io_x_download(node: int, x: int) -> str:
 
 
 def test_minimaster_rpdo_net_io_x_holds_the_node_through_free_and_svoff(app, monkeypatch):
-    from dexmart_hmi.minimaster import Holder
-
     rec = _recorder(app, monkeypatch)
     _connect(app)
     app.access_level = 3
@@ -8178,8 +8175,6 @@ def test_net_io_all_off_keeps_a_looping_minimaster_command_list_from_setting_x_a
 
 @pytest.mark.parametrize("stop", ["all_off", "mit_disable"])
 def test_net_io_stop_hands_a_minimaster_net_io_x_node_back_to_the_net_io_window(multi, monkeypatch, stop):
-    from dexmart_hmi.minimaster import Holder
-
     rec = _recorder(multi, monkeypatch)
     page, drive = _net_io(multi, {(9, 1): FWD}, x=0)
     multi.access_level = 3

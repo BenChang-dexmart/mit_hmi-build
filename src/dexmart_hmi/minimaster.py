@@ -180,8 +180,6 @@ UnreportedFreeErrors = NewType("UnreportedFreeErrors", list[str])
 
 
 class LinkSubIds:
-    """SubIDs a level-3 UART broadcast drove on one link, FREE on 急停. App gives each new link a new one."""
-
     def __init__(self) -> None:
         self.full: set[int] = set()
         self.lite: set[int] = set()
@@ -539,6 +537,7 @@ class MiniMasterWindow(tk.Toplevel):
         self._script = None  # steps of the command list that is running
         self._at = 0
         self._script_gen = 0
+        self._script_net_io_stop_counts: dict[int, int] = {}
         self.held: set[tuple[int, RunKind]] = set()
         self.pending: list[tuple[int, RunKind]] = []
         self.in_flight = 0
@@ -725,10 +724,10 @@ class MiniMasterWindow(tk.Toplevel):
     def _md_page(self, lite: bool):
         return (self.app.md_lite_window if lite else self.app.md_window).page
 
-    def send_frame(self, text=None, then=None, gen=None):
+    def send_frame(self, text=None, then=None, gen=None, net_io_stop_counts=None):
         """Sends the typed frame, or text for a command list: then(None) when it is done, then(why) when it
         was not sent or failed (no box). gen: App.stop_gen when the command list was confirmed, so its frames
-        open no box of their own."""
+        open no box of their own; net_io_stop_counts: each of its nodes' Net IO stop count at that confirm."""
         controller = self.app.controller
         if controller is None:
             if then is None:
@@ -751,19 +750,21 @@ class MiniMasterWindow(tk.Toplevel):
         elif send.kind == "read":
             self.app.worker.submit(send.call, done, done)
         else:
-            self._send_motion(send, done, then, gen)
+            self._send_motion(send, done, then, gen, net_io_stop_counts)
 
-    def _send_motion(self, send: Send, done, then, gen) -> None:
+    def _send_motion(self, send: Send, done, then, gen, net_io_stop_counts) -> None:
         """Level 3: refused while MIT streams or another window controls a node; one confirm unless a command
         list was confirmed (gen); the job checks the stop count and the level again right before the SDK call.
         Every enable path of the other windows is queued on the same worker, after this job. A mode change is
         checked against this window's own runs again in the job: one queued before it may have started a run.
         A stop that lands while the frame goes out is sent again after it."""
         refusal = self._refusal(send.nodes, send.mode)
-        # a Net IO 全部取消 or MIT Disable on the node cancels a queued X != 0, as in the Net IO window
-        net_io_stops = (
-            {n: self.app.net_io_stop_count(n) for n in send.nodes} if send.hold is RunKind.NET_IO else {}
-        )
+        if send.hold is not RunKind.NET_IO:
+            net_io_stop_counts = {}
+        elif net_io_stop_counts is None:
+            net_io_stop_counts = {n: self.app.net_io_stop_count(n) for n in send.nodes}
+        else:
+            net_io_stop_counts = {n: net_io_stop_counts[n] for n in send.nodes}
         if refusal is None and gen is None:
             gen = self.app.stop_gen
             if not self._confirm([send.what], send.nodes):
@@ -772,7 +773,7 @@ class MiniMasterWindow(tk.Toplevel):
             refusal = _stopped_unsent()
         if refusal is not None:
             return self._fail(refusal, then)
-        controller = self.app.controller
+        controller, subids = self.app.controller, self.subids
 
         def require_level():
             if self.app.access_level < ENGINEER_LEVEL:
@@ -799,7 +800,7 @@ class MiniMasterWindow(tk.Toplevel):
                 nonlocal refused
                 require_level()
                 refused = self.app.stop_pending_since(gen) or any(
-                    self.app.net_io_stopped_since(n, gen, count) for n, count in net_io_stops.items()
+                    self.app.net_io_stopped_since(n, gen, count) for n, count in net_io_stop_counts.items()
                 )
                 return refused
 
@@ -814,7 +815,7 @@ class MiniMasterWindow(tk.Toplevel):
             finally:
                 self._record(controller, send, sent, before)
                 if self.app.stop_gen != gen:
-                    self._stop_again(controller, send)
+                    self._stop_again(controller, send, subids)
 
         pending = (
             [(n, send.hold or RunKind.UART_BROADCAST) for n in send.nodes] if send.hold or send.tx else []
@@ -844,12 +845,12 @@ class MiniMasterWindow(tk.Toplevel):
             ):
                 self.held.add((n, send.hold))
 
-    def _stop_again(self, controller, send: Send) -> None:
+    def _stop_again(self, controller, send: Send, subids: LinkSubIds) -> None:
         """Worker thread, no Tk calls: the stops of this job's nodes once more (FD and Controller.run_stops;
         FREE to its SubIDs on UART: on_stop may have emptied the shared set before they went in). Raises when
         one did not go out."""
         if not controller.can_frames:
-            ids = self.subids.of(send.lite)
+            ids = subids.of(send.lite)
             errors = self._md_page(send.lite)._uart_stop("FREE", set(send.nodes), controller.transport)
             if errors:
                 ids.update(send.nodes)
@@ -1019,6 +1020,7 @@ class MiniMasterWindow(tk.Toplevel):
                 self._fail(_stopped_unsent(), None)
                 return
         self._script_gen = gen
+        self._script_net_io_stop_counts = {n: self.app.net_io_stop_count(n) for s in motion for n in s.nodes}
         self._set_script(steps)
         self._step(steps)
 
@@ -1048,7 +1050,12 @@ class MiniMasterWindow(tk.Toplevel):
         if kind == "DELAY":
             self.after(value, self._step, steps)
         else:  # the next line from the event loop: a list of stops must not hold the window
-            self.send_frame(value, lambda err: self.after(1, self._step, steps, err), self._script_gen)
+            self.send_frame(
+                value,
+                lambda err: self.after(1, self._step, steps, err),
+                self._script_gen,
+                self._script_net_io_stop_counts,
+            )
 
     # ---------------------------------------------------------------- window
     def show(self):

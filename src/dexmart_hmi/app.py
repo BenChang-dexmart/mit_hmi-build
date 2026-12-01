@@ -2439,11 +2439,13 @@ class App(tk.Tk):
         self._count_net_io_stops(motors)
         motors = [m for m in motors if m._net_io_written]
         if motors:
-            self.clear_net_io(motors, lambda m: m._net_io_off())
+            self._start_net_io_stops(motors, lambda m: m._net_io_off())
 
     def clear_net_io(self, motors, off) -> None:
         self._count_net_io_stops(motors)
+        self._start_net_io_stops(motors, off)
 
+    def _start_net_io_stops(self, motors, off) -> None:
         def run(failed):
             for m in motors:
                 try:
@@ -2464,11 +2466,9 @@ class App(tk.Tk):
             self._net_io_stop_counts[m.node] = self.net_io_stop_count(m.node) + 1
 
     def net_io_stop_count(self, node: int) -> int:
-        """Net IO stops started for this node so far (Disable, 全部取消, ...); stop_gen counts the global ones."""
         return self._net_io_stop_counts.get(node, 0)
 
     def net_io_stopped_since(self, node: int, gen: int, count: int) -> bool:
-        """A stop since (stop_gen, net_io_stop_count(node)) = (gen, count), or one still running."""
         return self.stop_pending_since(gen) or self.net_io_stop_count(node) != count
 
     @staticmethod

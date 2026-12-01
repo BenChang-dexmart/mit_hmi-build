@@ -862,10 +862,10 @@ class Motor:
             raise ConfigError(f"Net IO value {x!r} outside 0..65535")
         self._write_net_io(x, stop)
 
-    def _write_net_io(self, x: int, stop, logic: int | None = None) -> None:
+    def _write_net_io(self, x: int, stop, logic_read_under_lock: int | None = None) -> None:
         with self._op_lock:
             self._check_writable()
-            with self._net_io_x(x, stop, logic) as logic:
+            with self._net_io_x(x, stop, logic_read_under_lock) as logic:
                 try:
                     self._download(NET_IO_X, 0, x, f"Net IO X = {x:04X}h")
                 except _NOT_SENT:
@@ -884,22 +884,25 @@ class Motor:
         (net_io_stop_refusal): write_net_io(0) itself sends it there and keeps the mark."""
         if not confirm:
             raise SafetyError("clear_net_io needs confirm=True")
-        with self._op_lock:  # every 09-16 write takes it: none between this read and the X = 0 download
-            self._check_writable()
-            self._require_control()
-            logic = self._net_io_logic() if self.net_io_logic_row else None
-            refusal = self.net_io_stop_refusal(logic)
-            if refusal:
-                raise SafetyError(f"{refusal}; X = 0 not written")
-            self._write_net_io(0, None, logic)
+        with self._op_lock:
+            self._clear_net_io_locked()
+
+    def _clear_net_io_locked(self) -> None:
+        self._check_writable()
+        self._require_control()
+        logic_read_under_lock = self._net_io_logic() if self.net_io_logic_row else None
+        refusal = self.net_io_stop_refusal(logic_read_under_lock)
+        if refusal:
+            raise SafetyError(f"{refusal}; X = 0 not written")
+        self._write_net_io(0, None, logic_read_under_lock)
 
     @contextlib.contextmanager
-    def _net_io_x(self, x: int, stop=None, logic: int | None = None):
+    def _net_io_x(self, x: int, stop=None, logic_read_under_lock: int | None = None):
         with self._net_io_lock:
             self._net_io_owner = threading.get_ident()
             try:
                 self._check_writable()
-                logic = self._require_net_io(x, logic)
+                logic = self._require_net_io(x, logic_read_under_lock)
                 written = self._net_io_written
                 self._register_stop(self._net_io_off)
                 if x:
@@ -926,11 +929,11 @@ class Motor:
             return True
         return not (self._net_io_logic() if logic is None else logic)
 
-    def _require_net_io(self, x: int, logic: int | None = None) -> int | None:
-        """logic: RAM 09-16 already read under the caller's lock, else read here when needed."""
+    def _require_net_io(self, x: int, logic_read_under_lock: int | None = None) -> int | None:
         self._require_control()
         driver = self.driver
         gated = driver is not None and not driver.published and self.access_level < ENGINEER_LEVEL
+        logic = logic_read_under_lock
         if not (x or gated):
             return logic
         if logic is None and self.net_io_logic_row:

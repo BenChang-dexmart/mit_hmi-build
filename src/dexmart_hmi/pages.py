@@ -3879,8 +3879,6 @@ class NetIoPage(ToolPage):
         return m
 
     def _stopped_since(self, node: int, gen: int, count: int) -> str:
-        """Why X read or chosen at (stop_gen, net_io_stop_count(node)) = (gen, count) is stale; "" when it is
-        not. A stop still running counts: its X = 0 may not have reached the drive yet."""
         if self.app.net_io_stopped_since(node, gen, count):
             return self.app.net_io_stopped_text(node)
         return ""

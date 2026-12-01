@@ -1188,6 +1188,7 @@ class App(tk.Tk):
         self.stop_threads: tuple[threading.Thread, ...] = ()
         self._net_io_stop_counts: dict[int, int] = {}
         self._net_io_stop_tickets = itertools.count(1)
+        self._net_io_stops_pending: set[int] = set()
         self._connecting = False
         self.calc_target = "eep"  # 小算盤 寫入對象: the last one written in this run (A_HMI's 數值 at start)
         self.retry_s = 10.0  # one offline node is read again this often (in turn when several are offline:
@@ -2465,18 +2466,26 @@ class App(tk.Tk):
     def stopping(self) -> bool:
         return any(t.is_alive() for t in self.stop_threads)
 
-    def stop_pending_since(self, gen: int) -> bool:
-        return self.stop_gen != gen or self.stopping()
-
     def count_net_io_stops(self, motors) -> None:
         for m in motors:
             self._net_io_stop_counts[m.node] = next(self._net_io_stop_tickets)
+
+    def pend_net_io_stops(self, motors) -> None:
+        """From the worker: X = 0 for motors is due, scheduled later on Tk; end_net_io_stops after scheduling."""
+        self.count_net_io_stops(motors)
+        self._net_io_stops_pending.update(m.node for m in motors)
+
+    def end_net_io_stops(self, motors) -> None:
+        self._net_io_stops_pending.difference_update(m.node for m in motors)
+
+    def net_io_stopping(self, node: int) -> bool:
+        return self.stopping() or node in self._net_io_stops_pending
 
     def net_io_stop_count(self, node: int) -> int:
         return self._net_io_stop_counts.get(node, 0)
 
     def net_io_stopped_since(self, node: int, gen: int, count: int) -> bool:
-        return self.stop_pending_since(gen) or self.net_io_stop_count(node) != count
+        return self.stop_gen != gen or self.net_io_stopping(node) or self.net_io_stop_count(node) != count
 
     @staticmethod
     def net_io_stopped_text(node: int) -> str:

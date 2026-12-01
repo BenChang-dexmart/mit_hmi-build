@@ -181,6 +181,19 @@ def test_multidrive_net_io_with_an_unpublished_file_needs_access_level_3(bench, 
     md.net_io(1, confirm=True)
 
 
+def test_multidrive_net_io_0_under_inverted_09_16_is_refused(bench):
+    _, drive, _, session = bench
+    motor = Motor(session, 6, get_model("PJI106"), load_params())
+    drive.ram[(1, 11)] = 0
+    md = motor.multidrive()
+    md.prepare()
+    drive.ram[(9, 16)] = 1  # inverted logic: X = 0 would switch every input on
+    sent = len(drive.rpdo_log)
+    with pytest.raises(SafetyError, match="09-16"):
+        md.net_io(0, confirm=True)
+    assert drive.rpdo_log[sent:] == []
+
+
 def test_an_unpublished_external_file_needs_access_level_3_for_every_write(bench, tmp_path, monkeypatch):
     _, drive, _, session = bench
     _edited_external_file(tmp_path, monkeypatch)
@@ -1409,8 +1422,9 @@ def test_x_0_under_inverted_09_16_keeps_the_stop_reporting_x_not_cleared(rig):
     motor.prepare()
     motor.write_net_io(1, confirm=True)
     drive.ram[(9, 16)] = 1
-    motor.write_net_io(0, confirm=True)
-    assert "09-16" in controller.run_stops([motor])[6][0]
+    with pytest.raises(SafetyError, match="09-16"):
+        motor.write_net_io(0, confirm=True)
+    assert drive.od[(0x3014, 0)] == 1 and "09-16" in controller.run_stops([motor])[6][0]
     drive.ram[(9, 16)] = 0
 
 
@@ -1567,7 +1581,15 @@ def test_a_stop_x_0_without_a_reply_during_the_09_16_read_after_a_net_io_x_0_is_
     motor.prepare()
     motor.write_net_io(1, confirm=True)
     read, write = motor._net_io_logic, motor._sdo.write_u16
-    writer = threading.Thread(target=lambda: motor.write_net_io(0, confirm=True))
+    refused: list = []
+
+    def write_0():
+        try:
+            motor.write_net_io(0, confirm=True)
+        except SafetyError as exc:
+            refused.append(str(exc))
+
+    writer = threading.Thread(target=write_0)
 
     def lost(index, sub, value):
         raise SdoTimeoutError("no reply")
@@ -1587,7 +1609,7 @@ def test_a_stop_x_0_without_a_reply_during_the_09_16_read_after_a_net_io_x_0_is_
     monkeypatch.setattr(motor, "_net_io_logic", read)
     sent = len(controller.transport.sent)
     controller.run_stops([motor])
-    assert _net_io_x_writes(controller, sent) == [0]
+    assert _net_io_x_writes(controller, sent) == [0] and "result unknown" in refused[0]
 
 
 @pytest.mark.parametrize("stopper", ["run_stops", "close"])
@@ -1752,7 +1774,7 @@ def test_an_rpdo_x_0_leaves_the_stop_clearing_x_by_sdo(rig):
     assert controller.run_stops([motor]) == {} and _net_io_x_writes(controller, sent) == [0]
 
 
-def test_a_net_io_x_0_whose_09_16_read_failed_after_the_send_leaves_the_stop_clearing_x(rig, monkeypatch):
+def test_a_net_io_x_0_whose_09_16_read_failed_leaves_the_stop_clearing_x(rig, monkeypatch):
     controller, motor, drive = rig
     motor.prepare()
     motor.write_net_io(1, confirm=True)
@@ -1765,7 +1787,7 @@ def test_a_net_io_x_0_whose_09_16_read_failed_after_the_send_leaves_the_stop_cle
     with pytest.raises(SdoTimeoutError):
         motor.write_net_io(0, confirm=True)
     monkeypatch.undo()
-    assert _net_io_x_writes(controller, sent) == [0]
+    assert _net_io_x_writes(controller, sent) == []
     sent = len(controller.transport.sent)
     assert controller.run_stops([motor]) == {} and _net_io_x_writes(controller, sent) == [0]
 

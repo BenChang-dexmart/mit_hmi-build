@@ -881,7 +881,7 @@ class Motor:
 
     def clear_net_io(self, *, confirm: bool = False) -> None:
         """X = 0 as the Net IO stop, under the write gates. Refused where X = 0 might not switch every input off
-        (net_io_stop_refusal): write_net_io(0) itself sends it there and keeps the mark."""
+        (net_io_stop_refusal)."""
         if not confirm:
             raise SafetyError("clear_net_io needs confirm=True")
         with self._op_lock:
@@ -910,6 +910,8 @@ class Motor:
 
     @contextlib.contextmanager
     def _net_io_x(self, x: int, stop=None, logic_read_under_lock: int | None = None):
+        if not x and logic_read_under_lock is None and self.net_io_logic_row:
+            logic_read_under_lock = self._net_io_logic()
         with self._net_io_lock:
             self._net_io_owner = threading.get_ident()
             try:
@@ -946,19 +948,21 @@ class Motor:
         driver = self.driver
         gated = driver is not None and not driver.published and self.access_level < ENGINEER_LEVEL
         logic = logic_read_under_lock
-        if not (x or gated):
-            return logic
         if logic is None and self.net_io_logic_row:
             logic = self._net_io_logic()
         refusal = self.net_io_stop_refusal(logic)
         if x and refusal:
             raise SafetyError(refusal)
-        if driver is None or not gated or not (x or refusal):
-            return logic
-        raise SafetyError(
-            f"node {self.node}: the DRIVERLIST file {driver.source} is not a published file; "
-            f"Net IO X needs access level {ENGINEER_LEVEL}"
-        )
+        if driver is not None and gated and (x or refusal):
+            raise SafetyError(
+                f"node {self.node}: the DRIVERLIST file {driver.source} is not a published file; "
+                f"Net IO X needs access level {ENGINEER_LEVEL}"
+            )
+        if logic:
+            raise SafetyError(
+                f"node {self.node}: 09-16 = {logic:04X}h inverts Net IO inputs; X = 0 would switch them on, not written"
+            )
+        return logic
 
     @property
     def net_io_logic_row(self) -> bool:

@@ -386,7 +386,7 @@ class MultiDrivePage(ttk.Frame):
             return
         motion = [r for r in rows if r.motion]
         for r in rows:
-            if _sets_net_io_x(r) and self.app.stopping():
+            if _sets_net_io_x(r) and self.app.net_io_stopping(r.node):
                 self._refused(self.app.net_io_stopped_text(r.node))
                 return
         # one drive takes motion from one window: the other command set goes to another RPDO of the same drive

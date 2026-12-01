@@ -2427,7 +2427,7 @@ class Cia402Page(ToolPage):
 
     def _warn(self, text: str) -> None:
         log.info("cia402 warning", text=text)  # a box hidden behind another window still leaves a trace
-        messagebox.showwarning(T("CiA 402"), text, parent=self)
+        self.app.warn(T("CiA 402"), text, parent=self)
 
     def _error(self, title: str, exc: BaseException) -> None:
         messagebox.showerror(title, describe(exc), parent=self)
@@ -3505,6 +3505,7 @@ class MitPage(ToolPage):
             return
         if self.app.stop_gen != gen:  # Esc while the box was open: a stop outranks the yes
             log.info("mit enable cancelled by a stop during the confirm", node=m.node)
+            self.app.stop_written_net_io([m])
             return
         if self.app.stopping():
             self.app.warn("Enable", T("已按停止，未送出"))
@@ -3519,10 +3520,12 @@ class MitPage(ToolPage):
 
         def go():
             if cancelled():
+                self.app.pend_net_io_stops([m])
                 return None
             m.prepare()
             seq = m.state.seq if m.state else 0
             if cancelled():
+                self.app.pend_net_io_stops([m])
                 return None
             m.enable()
             log.info("mit enable", node=m.node, kp=kp, kd=kd, tau=tau)
@@ -3532,7 +3535,7 @@ class MitPage(ToolPage):
                 streamer.start()
             if cancelled():  # a stop landed during the FC: undo
                 streamer.stop()
-                self.app.count_net_io_stops([m])
+                self.app.pend_net_io_stops([m])
                 m.disable()
                 return None
             return pos
@@ -3542,9 +3545,11 @@ class MitPage(ToolPage):
             if isinstance(pos, JobCancelled):
                 return  # dropped by the e-stop, which already sent FD and stopped the streamer
             if isinstance(pos, BaseException):
+                self.app.pend_net_io_stops([m])
                 self._stop_stream_for_fd(streamer)
                 self._send_fd(m)
                 self.app.stop_written_net_io([m])
+                self.app.end_net_io_stops([m])
                 log.error(
                     "mit enable failed", node=m.node, error=brief(pos)
                 )  # bench 2026-11-16: left no trace
@@ -3552,6 +3557,7 @@ class MitPage(ToolPage):
                 return
             if pos is None:
                 self.app.stop_written_net_io([m])
+                self.app.end_net_io_stops([m])
                 return
             self._enabled_gen, self._enabled_motor = gen, m
             self._check = ("ok", "")
@@ -3878,13 +3884,15 @@ class NetIoPage(ToolPage):
         m = self.app.require_motor()
         if m is None:
             return None
-        if self._read_node != m.node:
-            self.app.warn(T("寫入 Net IO X"), T("請先讀取 Node {n} 的 Net IO。", n=m.node))
-            return None
-        if self._blocked:
-            self.app.warn(T("寫入 Net IO X"), self._blocked)
+        if reason := self._unwritable(m):
+            self.app.warn(T("寫入 Net IO X"), reason)
             return None
         return m
+
+    def _unwritable(self, m) -> str:
+        if self._read_node != m.node:
+            return T("請先讀取 Node {n} 的 Net IO。", n=m.node)
+        return self._blocked
 
     def _stopped_since(self, node: int, gen: int, count: int) -> str:
         if self.app.net_io_stopped_since(node, gen, count):
@@ -3946,9 +3954,9 @@ class NetIoPage(ToolPage):
         m = self.app.require_motor()
         if m is None:
             return
-        self.app.count_net_io_stops([m])
-        if self._writable() is None:
+        if reason := self._unwritable(m):
             self.app.stop_written_net_io([m])
+            self.app.note(f"{T('寫入 Net IO X')}：{reason}", theme.DANGER)
             return
         self.clear_ticks()
         log.info("net io all off", node=m.node)

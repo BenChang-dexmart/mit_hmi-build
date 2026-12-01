@@ -1412,6 +1412,8 @@ def test_net_io_writer_is_the_last_x_writer_and_any_stop_clears_it(rig):
         motor.write_net_io(2, confirm=True, stop=lambda: True)
     assert motor.net_io_writer is token
     motor.write_net_io(0, confirm=True)
+    assert motor.net_io_writer is None
+    motor.write_net_io(1, confirm=True, writer=token)
     motor.write_net_io(1, confirm=True)
     assert motor.net_io_writer is None
     motor.write_net_io(1, confirm=True, writer=token)

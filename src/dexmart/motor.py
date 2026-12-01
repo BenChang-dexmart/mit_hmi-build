@@ -241,7 +241,7 @@ class Motor:
         self._net_io_lock = threading.Lock()
         self._net_io_stops = 0
         self._net_io_owner: int | None = None
-        self.net_io_writer: object | None = None
+        self._net_io_writer: object | None = None
         self._multidrive = None
         self._cia402 = None
         self._multidrive_lite = None
@@ -862,8 +862,8 @@ class Motor:
         True refuses the write. Turn it True before the stops run, and their X = 0 never precedes this X.
         stop must only read state: it must not block, send, or run the stops (Controller.run_stops), which
         take the same lock; a stop that runs them gets a SafetyError from the Net IO stop.
-        writer: kept as net_io_writer once this X != 0 passes the stop check; another X != 0 write or a stop
-        sets it back to None.
+        writer: kept as net_io_writer once this X != 0 passes the stop check; another X != 0 write, an
+        acknowledged X = 0 or a stop sets it back to None.
         An X = 0 whose result is unknown (no reply, transport error) leaves the stops sending X = 0."""
         if not confirm:
             raise SafetyError("write_net_io needs confirm=True: X inputs can start the motor")
@@ -888,12 +888,17 @@ class Motor:
             if self._net_io_stop_done(x, logic):
                 with self._net_io_lock:
                     if self._net_io_stops == stops:
-                        self._net_io_written = False
+                        self._net_io_written, self._net_io_writer = False, None
 
     @property
     def net_io_on(self) -> bool:
         """X may be on: a write_net_io() set the mark and no acknowledged X = 0 cleared it; the stops send X = 0."""
         return self._net_io_written
+
+    @property
+    def net_io_writer(self) -> object | None:
+        """writer= of the X != 0 write that left X on; None once X = 0 was acknowledged or a stop ran."""
+        return self._net_io_writer
 
     def clear_net_io(self, *, confirm: bool = False) -> None:
         """X = 0 as the Net IO stop, under the write gates. Refused where X = 0 might not switch every input off
@@ -933,7 +938,7 @@ class Motor:
             try:
                 self._check_writable()
                 logic = self._require_net_io(x, logic_read_under_lock)
-                written, last_writer = self._net_io_written, self.net_io_writer
+                written, last_writer = self._net_io_written, self._net_io_writer
                 self._register_stop(self._net_io_off)
                 if x:
                     self._net_io_written = True
@@ -944,12 +949,12 @@ class Motor:
                     self._net_io_written = written
                     raise
                 if x:
-                    self.net_io_writer = writer
+                    self._net_io_writer = writer
                 self.enable_attempted = True
                 try:
                     yield logic
                 except _NOT_SENT:
-                    self._net_io_written, self.net_io_writer = written, last_writer
+                    self._net_io_written, self._net_io_writer = written, last_writer
                     raise
             finally:
                 self._net_io_owner = None
@@ -1013,7 +1018,7 @@ class Motor:
         hardware), so X is left alone there and the caller is told. False when this session wrote no X."""
         self._check_net_io_owner()
         with self._net_io_lock:
-            self.net_io_writer = None
+            self._net_io_writer = None
             if not self._net_io_written:
                 return False
             self._net_io_off_locked()

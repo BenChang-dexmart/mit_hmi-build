@@ -8284,7 +8284,7 @@ def test_net_io_stop_during_a_minimaster_net_io_x_download_leaves_no_hold(multi,
     _until(multi, lambda: not win.in_flight)
     stop_may_run.set()
     _until(multi, lambda: not multi.stopping() and drive.od[(0x3014, 0)] == 0)
-    assert (6, RunKind.NET_IO) not in win.held
+    assert multi.control_holder(m) is None
     page.refresh(m)
     _until(multi, lambda: not multi.worker.busy())
     page.x_vars[0].set(True)
@@ -8345,6 +8345,8 @@ def _stop_while_confirming(multi, rec, stop):
             multi.stop_gen += 1
         elif stop == "net_io":
             multi._count_net_io_stops([multi.controller.motors[6]])
+        elif stop == "disconnect":
+            multi.disconnect()
         else:
             multi.md_window.page.driven.add(6)
         return True
@@ -8352,7 +8354,7 @@ def _stop_while_confirming(multi, rec, stop):
     return confirm
 
 
-@pytest.mark.parametrize("stop", ["esc", "net_io", "multidrive"])
+@pytest.mark.parametrize("stop", ["esc", "net_io", "multidrive", "disconnect"])
 @pytest.mark.parametrize("script", [False, True])
 def test_minimaster_motion_is_not_sent_when_a_stop_or_another_window_came_during_its_confirm(
     multi, monkeypatch, tmp_path, stop, script
@@ -8360,7 +8362,7 @@ def test_minimaster_motion_is_not_sent_when_a_stop_or_another_window_came_during
     rec = _recorder(multi, monkeypatch)
     _page, drive = _net_io(multi, {(9, 1): FWD}, x=0)
     multi.access_level = 3
-    win = multi.minimaster
+    win, m = multi.minimaster, multi.controller.motors[6]
     monkeypatch.setattr(multi, "confirm", _stop_while_confirming(multi, rec, stop))
     try:
         if script:
@@ -8373,8 +8375,9 @@ def test_minimaster_motion_is_not_sent_when_a_stop_or_another_window_came_during
         _pump(multi, 0.3)
     finally:
         multi.md_window.page.driven.discard(6)
-    assert rec.asked and drive.od[(0x3014, 0)] == 0 and not multi.controller.motors[6].net_io_on
-    assert ("Multi-Drive 控制中" if stop == "multidrive" else "已按停止") in rec.errors.pop()
+    assert rec.asked and drive.od[(0x3014, 0)] == 0 and not m.net_io_on
+    why = "Multi-Drive 控制中" if stop == "multidrive" else "已按停止"
+    assert any(why in e for e in rec.errors)
 
 
 def test_mit_group_axis_switch_and_closing_it_idle_are_not_stops(multi):

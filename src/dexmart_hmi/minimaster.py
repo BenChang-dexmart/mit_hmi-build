@@ -779,8 +779,8 @@ class MiniMasterWindow(tk.Toplevel):
             gen = self.app.stop_gen
             if not self._confirm([send.what], send.nodes):
                 return
-            refusal = self._refusal(send.nodes, send.mode)
-        if refusal is None and stopped():
+            refusal = _stopped_unsent() if stopped() else self._refusal(send.nodes, send.mode)
+        elif refusal is None and stopped():
             refusal = _stopped_unsent()
         if refusal is not None:
             return self._fail(refusal, then)
@@ -1032,9 +1032,10 @@ class MiniMasterWindow(tk.Toplevel):
                 return
             if not self._confirm(list(dict.fromkeys(s.what for s in motion)), nodes):
                 return
-            refusal = self._refusal(nodes)
-            if refusal is None and any(self.app.net_io_stopped_since(n, gen, c) for n, c in counts.items()):
+            if any(self.app.net_io_stopped_since(n, gen, c) for n, c in counts.items()):
                 refusal = _stopped_unsent()
+            else:
+                refusal = self._refusal(nodes)
             if refusal is not None:
                 self._fail(refusal, None)
                 return

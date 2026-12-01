@@ -8397,6 +8397,23 @@ def test_minimaster_job_checks_the_other_windows_again_right_before_the_frame(mu
     assert any("Multi-Drive 控制中" in e for e in rec.errors)
 
 
+def test_minimaster_nmt_stop_after_its_net_io_x_leaves_an_esc_that_works(multi, monkeypatch):
+    """Gemini 66e5827 #1: X = 1, then NMT Stop from Mini-Master; the later Esc must not time out."""
+    rec = _recorder(multi, monkeypatch)
+    page, drive = _net_io(multi, {(9, 1): FWD}, x=0)
+    multi.access_level = 3
+    win = multi.minimaster
+    win.send_frame(_net_io_x_download(6, 1))
+    _until(multi, lambda: drive.od[(0x3014, 0)] == 1 and not win.in_flight)
+    win.send_frame("000#0206")
+    _until(multi, lambda: not win.in_flight and not multi.worker.busy())
+    assert drive.od[(0x3014, 0)] == 0
+    multi.emergency_stop()
+    _until(multi, lambda: not multi.stopping() and not multi.worker.busy())
+    _pump(multi, 0.5)
+    assert not any("切斷馬達電源" in e for e in rec.errors)
+
+
 def test_minimaster_command_list_is_refused_without_a_confirm_while_a_stop_runs(multi, monkeypatch, tmp_path):
     rec = _recorder(multi, monkeypatch)
     _page, drive = _net_io(multi, {(9, 1): FWD}, x=0)

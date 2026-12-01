@@ -1410,7 +1410,7 @@ def test_mit_group_enable_and_the_axis_wait_for_a_cia402_object_write_on_its_way
         gate.set()
         _until(app, lambda: app.param_writes == 0)
     app.motor.cia402().disable_voltage()
-    assert app.control_holder(app.motor) == ""
+    assert app.control_holder(app.motor) is None
 
 
 def test_a_stop_that_could_not_follow_an_object_write_is_a_box_even_while_mit_streams(

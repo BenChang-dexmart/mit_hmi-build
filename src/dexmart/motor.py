@@ -241,6 +241,7 @@ class Motor:
         self._net_io_lock = threading.Lock()
         self._net_io_stops = 0
         self._net_io_owner: int | None = None
+        self.net_io_writer: object | None = None
         self._multidrive = None
         self._cia402 = None
         self._multidrive_lite = None
@@ -855,23 +856,27 @@ class Motor:
         """(X input word 3014h, Y output word 301Eh)."""
         return self._sdo.read_u16(NET_IO_X, 0), self._sdo.read_u16(NET_IO_Y, 0)
 
-    def write_net_io(self, x: int, *, confirm: bool = False, stop=None) -> None:
+    def write_net_io(self, x: int, *, confirm: bool = False, stop=None, writer: object | None = None) -> None:
         """Set the Net IO X word. X functions can start motion (09-01..15: FWD, REV, SERVO-ON).
         stop: optional callable checked right before the download, under the lock the Net IO stop takes;
         True refuses the write. Turn it True before the stops run, and their X = 0 never precedes this X.
         stop must only read state: it must not block, send, or run the stops (Controller.run_stops), which
         take the same lock; a stop that runs them gets a SafetyError from the Net IO stop.
+        writer: kept as net_io_writer once this X != 0 passes the stop check; another X != 0 write or a stop
+        sets it back to None.
         An X = 0 whose result is unknown (no reply, transport error) leaves the stops sending X = 0."""
         if not confirm:
             raise SafetyError("write_net_io needs confirm=True: X inputs can start the motor")
         if isinstance(x, bool) or not isinstance(x, int) or not 0 <= x <= 0xFFFF:
             raise ConfigError(f"Net IO value {x!r} outside 0..65535")
-        self._write_net_io(x, stop)
+        self._write_net_io(x, stop, writer=writer)
 
-    def _write_net_io(self, x: int, stop, logic_read_under_lock: int | None = None) -> None:
+    def _write_net_io(
+        self, x: int, stop, logic_read_under_lock: int | None = None, writer: object | None = None
+    ) -> None:
         with self._op_lock:
             self._check_writable()
-            with self._net_io_x(x, stop, logic_read_under_lock) as logic:
+            with self._net_io_x(x, stop, logic_read_under_lock, writer) as logic:
                 try:
                     self._download(NET_IO_X, 0, x, f"Net IO X = {x:04X}h")
                 except _NOT_SENT:
@@ -920,13 +925,15 @@ class Motor:
         self._write_net_io(0, None, logic_read_under_lock)
 
     @contextlib.contextmanager
-    def _net_io_x(self, x: int, stop=None, logic_read_under_lock: int | None = None):
+    def _net_io_x(
+        self, x: int, stop=None, logic_read_under_lock: int | None = None, writer: object | None = None
+    ):
         with self._net_io_lock:
             self._net_io_owner = threading.get_ident()
             try:
                 self._check_writable()
                 logic = self._require_net_io(x, logic_read_under_lock)
-                written = self._net_io_written
+                written, last_writer = self._net_io_written, self.net_io_writer
                 self._register_stop(self._net_io_off)
                 if x:
                     self._net_io_written = True
@@ -936,11 +943,13 @@ class Motor:
                 except BaseException:
                     self._net_io_written = written
                     raise
+                if x:
+                    self.net_io_writer = writer
                 self.enable_attempted = True
                 try:
                     yield logic
                 except _NOT_SENT:
-                    self._net_io_written = written
+                    self._net_io_written, self.net_io_writer = written, last_writer
                     raise
             finally:
                 self._net_io_owner = None
@@ -1004,6 +1013,7 @@ class Motor:
         hardware), so X is left alone there and the caller is told. False when this session wrote no X."""
         self._check_net_io_owner()
         with self._net_io_lock:
+            self.net_io_writer = None
             if not self._net_io_written:
                 return False
             self._net_io_off_locked()

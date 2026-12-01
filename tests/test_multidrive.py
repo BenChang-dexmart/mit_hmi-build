@@ -219,7 +219,6 @@ def test_a_refused_multidrive_net_io_x_0_where_09_16_is_another_parameter_leaves
     row = motor.driver.params["09-16"]
     monkeypatch.setitem(motor.driver.params, "09-16", replace(row, category="Common"))
     drive.ram[(9, 16)] = 5
-    m.prepared = False
     with pytest.raises(SafetyError, match="Net IO ON logic"):
         m.net_io(0, confirm=True)
     assert controller.run_stops([motor]) == {}

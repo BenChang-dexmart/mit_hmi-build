@@ -760,6 +760,10 @@ class MiniMasterWindow(tk.Toplevel):
         checked against this window's own runs again in the job: one queued before it may have started a run.
         A stop that lands while the frame goes out is sent again after it."""
         refusal = self._refusal(send.nodes, send.mode)
+        # a Net IO 全部取消 or MIT Disable on the node cancels a queued X != 0, as in the Net IO window
+        net_io_stops = (
+            {n: self.app.net_io_stop_count(n) for n in send.nodes} if send.hold is RunKind.NET_IO else {}
+        )
         if refusal is None and gen is None:
             gen = self.app.stop_gen
             if not self._confirm([send.what], send.nodes):
@@ -794,7 +798,9 @@ class MiniMasterWindow(tk.Toplevel):
             def stop() -> bool:
                 nonlocal refused
                 require_level()
-                refused = self.app.stop_pending_since(gen)
+                refused = self.app.stop_pending_since(gen) or any(
+                    self.app.net_io_stopped_since(n, gen, count) for n, count in net_io_stops.items()
+                )
                 return refused
 
             try:

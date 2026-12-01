@@ -8132,6 +8132,29 @@ def test_mit_group_enable_is_refused_while_a_stop_thread_runs(multi, monkeypatch
             e.set()
 
 
+@pytest.mark.parametrize("frame", ["606#2B14300001000000", "206#1400000100"])
+def test_net_io_all_off_refuses_a_minimaster_net_io_x_queued_for_that_node(multi, monkeypatch, frame):
+    rec = _recorder(multi, monkeypatch)
+    page, drive = _net_io(multi, {(9, 1): FWD}, x=0)
+    drive.ram[(1, 11)] = 2
+    multi.controller.nmt_start(6, confirm=True)
+    page.motor.multidrive().prepare()
+    multi.access_level = 3
+    win = multi.minimaster
+    gate = threading.Event()
+    multi.worker.submit(lambda: gate.wait(5.0))
+    try:
+        win.send_frame(frame)
+        page.all_off()
+        _until(multi, lambda: not multi.stopping())
+    finally:
+        gate.set()
+    _until(multi, lambda: not win.in_flight)
+    assert "已按停止" in rec.errors.pop()
+    assert [v for _n, v in drive.rpdo_log if v.get((0x3051, 1)) == 0x14] == []
+    assert drive.od[(0x3014, 0)] == 0 and not page.motor.net_io_on
+
+
 def test_mit_group_axis_switch_and_closing_it_idle_are_not_stops(multi):
     gen = multi.stop_gen
     multi.mit_group.page.on_disconnected()

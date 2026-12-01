@@ -8754,3 +8754,10 @@ def test_hardware_version_shows_its_letter():
 def test_drive_info_shows_the_hardware_letter(app, monkeypatch):
     _connect(app)
     assert "Hardware (1009h): 02（B 版）" in _drive_info(app, monkeypatch)
+
+
+def test_drive_info_shows_the_serial_number_or_a_dash(app, monkeypatch):
+    _connect(app)
+    assert "SN (3082h): —" in _drive_info(app, monkeypatch)
+    _drive(app).strings[0x3082] = "2036I04A0020"
+    assert "SN (3082h): 2036I04A0020" in _drive_info(app, monkeypatch)

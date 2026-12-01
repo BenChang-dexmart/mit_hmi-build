@@ -17,7 +17,7 @@ from tkinter import messagebox, ttk
 from typing import Any, Literal, NamedTuple
 
 from dexmart import Controller, __version__
-from dexmart.errors import StopNotSentError
+from dexmart.errors import SdoAbortError, SdoProtocolError, SdoTimeoutError, StopNotSentError
 from dexmart.models import get_model
 from dexmart.motor import write_refusal
 
@@ -2396,6 +2396,10 @@ class App(tk.Tk):
             ident = m.identity
             driver = m.driver
             folder = EXTERNAL_DIR.resolve()
+            try:
+                serial = m.read_serial_number() or "—"
+            except (SdoAbortError, SdoProtocolError, SdoTimeoutError):
+                serial = "—"
             extra = [T("識別讀取失敗：{e}", e=f"{k} {v}") for k, v in m.identity_errors.items()]
             if m.driver_error:
                 extra.append(T("參數檔資料夾問題：{e}", e=m.driver_error))
@@ -2408,6 +2412,7 @@ class App(tk.Tk):
                     f"Device name (1008h): {ident.device_name}",
                     f"Hardware (1009h): {hardware_label(ident.hardware_version)}",
                     f"Firmware (100Ah): {ident.firmware_version}",
+                    f"SN (3082h): {serial}",
                     T(
                         "參數說明檔：{f}",
                         f=f"{driver.model}{driver.fw}_V{driver.version:04d}"

@@ -30,6 +30,7 @@
 ## 只在 mock
 
 - 2026-11-30：Chaim 回饋中不需決定的項目：OD 分頁與檢視選單改名「CANopen OD（物件字典）」；小算盤點數值直接帶入顯示欄；監視更新間隔預設 100 ms 且記住所選值；數據紀錄器檔案第一列為欄位名稱；診斷頁不列 Hide 狀態列，IOFunction 列顯示 ON／OFF 與功能名稱。只在 mock 測過。
+- 2026-11-30：MIT 多軸控制的速度欄與速度拉桿（Chaim 意見 14；範圍 ±1.75 rad/s、每格 0.1，與單軸相同；Enable 時速度從 0 開始；拖拉桿、Enter、送出目標都送該列速度）。測試與 verify（`run.sh mit_group`，解碼 MIT 幀的速度）只在 mock；實機步驟 42(s) 待操作員。
 - 2026-11-30：診斷頁 MIT 模式（01-11 = 6）在沒有 MIT 表的參數檔顯示 NA／MIT_Mode；監視頁拿掉 Warning 歷史；Engineer 監視經 CAN 物件不存在時顯示一列說明。實機上 OMS2 V0100 的 3049h abort 已在 2026-10-05 記錄（`docs/ACCEPTANCE.md`），新畫面本身只在 mock。
 - 2026-11-30：小算盤的 Bit 列每格上方標 bit 編號（15～0）；存取等級 3 可從小算盤寫驅動器的預設值／最大值／最小值表（`Motor.write_raw` 的 `"default"`／`"max"`／`"min"`：要 confirm 與畫面上的舊值 `expected`（表值已被改過就拒絕）、等級 3、參數檔的 Min～Max（列舉列也是；有遮罩的 05-30 比較整個 word）、寫完仍 Min ≤ Default、EEP、RAM ≤ Max、控制中拒絕，同一把鎖內在下載前再查一次；被拒或失敗後重新讀取三個表）。批次寫入與參數複製仍只寫 EEP／RAM；OD 分頁與診斷頁開的是同一個小算盤。驅動器是否接受、是否斷電保留 UNKNOWN，實機步驟 52 待操作員。
 - 2026-11-30：未驗證的外部參數檔（內容不在 `driverlist-trusted.txt`）可讀、寫入需等級 3、不給控制、Net IO X 即使韌體已驗證也需等級 3（`DriverFile.published`，`Motor._require_control`／`_check_rule`／`_require_net_io`）；實機步驟 51 待操作員。EDS 檔（OD 分頁）沒有同樣的清單，下一版再看。

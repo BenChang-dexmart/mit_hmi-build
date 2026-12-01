@@ -2035,12 +2035,39 @@ def _all_widgets(w):
 def test_mit_snap_value_keeps_the_step_and_drops_float_noise():
     from dexmart_hmi.pages import snap_value
 
-    assert snap_value(0.48684210526315796, 0.001, 4) == 0.487
-    assert snap_value(1.23456, 0.1, 2) == 1.2
-    assert snap_value(42.6, 1.0, 1) == 43.0
-    assert snap_value(-0.0001, 0.001, 4) == 0.0
-    assert str(snap_value(-0.0001, 0.001, 4)) == "0.0"  # no "-0.0"
-    assert snap_value(0.3, 0.1, 2) == 0.3  # 0.30000000000000004 before rounding
+    assert snap_value(0.48684210526315796, 0.001, 4, -12.0, 12.0) == 0.487
+    assert snap_value(1.23456, 0.1, 2, -12.0, 12.0) == 1.2
+    assert snap_value(42.6, 1.0, 1, 0.0, 100.0) == 43.0
+    assert snap_value(-0.0001, 0.001, 4, -12.0, 12.0) == 0.0
+    assert str(snap_value(-0.0001, 0.001, 4, -12.0, 12.0)) == "0.0"  # no "-0.0"
+    assert snap_value(0.3, 0.1, 2, -12.0, 12.0) == 0.3  # 0.30000000000000004 before rounding
+
+
+def test_mit_snap_value_never_leaves_the_range():
+    from dexmart_hmi.pages import MitPage, snap_value
+
+    assert snap_value(1.75, 0.1, 2, -1.75, 1.75) == 1.7
+    assert snap_value(-1.75, 0.1, 2, -1.75, 1.75) == -1.7
+    assert snap_value(1.2345, 0.1, 2, -1.75, 1.75) == 1.2
+    assert snap_value(2.005, 0.01, 3, -2.005, 2.005) == 2.0
+    assert snap_value(-2.005, 0.01, 3, -2.005, 2.005) == -2.0
+    for key, _label, lo, hi, _init, digits, step in MitPage.FIELDS:
+        for end in (lo, hi):
+            assert lo <= snap_value(end, step, digits, lo, hi) <= hi, key
+
+
+def test_mit_page_slider_dragged_to_an_end_stays_inside_the_field_range(app):
+    from dexmart_hmi.pages import MitPage
+
+    page = MitPage(app, app)
+    try:
+        scales = [w for w in _all_widgets(page) if w.winfo_class() == "TScale"]
+        for scale, (key, _label, lo, hi, _init, _digits, _step) in zip(scales, MitPage.FIELDS):
+            for end in (lo, hi):
+                scale.tk.call(scale.cget("command"), str(end))
+                assert lo <= page.vars[key].get() <= hi, (key, end)
+    finally:
+        page.destroy()
 
 
 def test_mit_page_fields_slider_snaps_and_feedback_digits(app):
@@ -7205,6 +7232,20 @@ def test_mit_group_tau_slider_range_is_the_smaller_of_5_and_the_peak_torque(mult
     assert float(page.scales["kp"].cget("to")) == 100.0
 
 
+def test_mit_group_slider_dragged_to_an_end_stays_inside_the_slider_range(multi, monkeypatch):
+    import dataclasses
+
+    page, _asked = _group(multi, monkeypatch)
+    m = multi.controller.motors[7]
+    monkeypatch.setattr(m, "model", dataclasses.replace(m.model, peak_torque_nm=2.005))
+    _radio(page, 7).invoke()
+    for k, scale in page.scales.items():
+        lo, hi = float(scale.cget("from")), float(scale.cget("to"))
+        for end in (lo, hi):
+            scale.tk.call(scale.cget("command"), str(end))
+            assert lo <= float(page.rows[7][k].get()) <= hi, (k, end)
+
+
 def test_mit_group_slider_drag_writes_the_field_and_pushes_only_that_axis(multi, monkeypatch):
     page, asked = _group(multi, monkeypatch)
     page.enable()
@@ -7270,6 +7311,45 @@ def test_mit_group_slider_without_a_running_group_only_edits_the_field(multi, mo
     assert page.rows[6]["kp"].get() == "40" and not page.group and not asked
     _press_enter(multi, _entry(page, 6, "kp"))
     assert not page.group and not asked and page.note.cget("text") == ""
+
+
+def test_mit_group_velocity_starts_at_zero_and_follows_the_row(multi, monkeypatch):
+    page, asked = _group(multi, monkeypatch)
+    scale = page.scales["vel"]
+    assert float(scale.cget("from")) == -1.75 and float(scale.cget("to")) == 1.75
+    page.rows[6]["vel"].set("0.5")
+    page.enable()
+    _until(multi, lambda: not page._enabling)
+    assert _target(page, 6)[1] == 0.0 and _target(page, 7)[1] == 0.0
+    assert page.rows[6]["vel"].get() == "0" and page.rows[7]["vel"].get() == "0"
+    _radio(page, 7).invoke()
+    before6 = _target(page, 6)
+    scale.set(0.33)
+    assert page.rows[7]["vel"].get() == "0.3" and _target(page, 7)[1] == pytest.approx(0.3)
+    assert _target(page, 6) == before6
+    page.rows[6]["vel"].set("-1.2")
+    _press_enter(multi, _entry(page, 6, "vel"))
+    assert _target(page, 6)[1] == pytest.approx(-1.2)
+    page.rows[6]["vel"].set("2")
+    _press_enter(multi, _entry(page, 6, "vel"))
+    assert "Node 6" in page.note.cget("text") and "2" in page.note.cget("text")
+    assert _target(page, 6)[1] == pytest.approx(-1.2)
+    page.rows[6]["vel"].set("1")
+    page.rows[7]["vel"].set("-0.5")
+    page.send_targets()
+    assert _target(page, 6)[1] == 1.0 and _target(page, 7)[1] == -0.5
+    assert len(asked) == 1
+    page.disable()
+    _pump(multi, 0.3)
+
+
+def test_mit_group_refuses_an_enable_with_a_velocity_out_of_range(multi, monkeypatch):
+    page, asked = _group(multi, monkeypatch)
+    page.rows[7]["vel"].set("-1.8")
+    page.enable()
+    _pump(multi, 0.3)
+    assert not page.active() and not any(d.enabled for d in multi.controller.transport.drives.values())
+    assert asked and not isinstance(asked[0], str) and "Node 7" in page.note.cget("text")
 
 
 def test_mit_sliders_take_no_keyboard_focus(multi, monkeypatch):

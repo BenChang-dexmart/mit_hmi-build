@@ -3261,9 +3261,15 @@ class NetIoWindow(ToolWindow):
 
 
 # --------------------------------------------------------------------------- MIT control
-def snap_value(value: float, step: float, digits: int) -> float:
-    """Nearest multiple of step, rounded to digits so it prints without float noise."""
-    return round(round(value / step) * step, digits) + 0.0  # + 0.0 turns -0.0 into 0.0
+def snap_value(value: float, step: float, digits: int, lo: float, hi: float) -> float:
+    """Nearest multiple of step inside [lo, hi], rounded to digits so it prints without float noise.
+    A multiple that overshoots an end steps back toward zero: a slider never writes a refused value."""
+    steps = round(value / step)
+    if round(steps * step, digits) > hi:
+        steps -= 1
+    elif round(steps * step, digits) < lo:
+        steps += 1
+    return round(steps * step, digits) + 0.0  # + 0.0 turns -0.0 into 0.0
 
 
 class MitPage(ToolPage):
@@ -3326,7 +3332,12 @@ class MitPage(ToolPage):
             ttk.Label(grid, text=T(label), width=14).grid(row=r, column=0, sticky="w", pady=3)
             ttk.Label(grid, text=f"{lo:g}", style="Muted.TLabel").grid(row=r, column=1, sticky="e")
             ttk.Scale(  # no keyboard focus: Tab would land on it and End jumps to the range end
-                grid, from_=lo, to=hi, variable=var, command=self._slid(var, step, digits), takefocus=False
+                grid,
+                from_=lo,
+                to=hi,
+                variable=var,
+                command=self._slid(var, step, digits, lo, hi),
+                takefocus=False,
             ).grid(row=r, column=2, sticky="ew", padx=6)
             ttk.Label(grid, text=f"{hi:g}", style="Muted.TLabel").grid(row=r, column=3, sticky="w")
             spin = ttk.Spinbox(
@@ -3402,11 +3413,11 @@ class MitPage(ToolPage):
         self.range_note.configure(text="")
         return target
 
-    def _slid(self, var, step, digits):
+    def _slid(self, var, step, digits, lo, hi):
         """Scale callback: snap the dragged value to the step so the field shows no long float."""
 
         def snap(value):
-            var.set(snap_value(float(value), step, digits))
+            var.set(snap_value(float(value), step, digits, lo, hi))
             self._push()
 
         return snap

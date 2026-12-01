@@ -610,7 +610,7 @@ def s_set_zero(m, log, args):
         with _disabled_after(m, log):
             m.enable()
             _zero_gain_pos(m)  # last command zero gain: FE cannot cause a jump
-            m.set_zero(confirm=True)
+            m.set_zero(confirm=True, in_motor_mode=True)
             time.sleep(0.2)
             log["pos_after_fe_enabled"] = p_new = _zero_gain_pos(m)
         log["fe_works_enabled"] = p_new is not None and abs(p_new) < 0.05
@@ -640,7 +640,7 @@ def s_set_zero(m, log, args):
         log["restore_error_rad"] = round(log["at_old_zero"] + p_old, 5)  # tracking error at the old zero
         _zero_gain_pos(m)  # replace the kp 100 command: neither FE nor a later FC can cause a jump
         if not fe_disabled:
-            m.set_zero(confirm=True)
+            m.set_zero(confirm=True, in_motor_mode=True)
             time.sleep(0.2)
     if fe_disabled:
         m.set_zero(confirm=True)  # disabled, at the old zero

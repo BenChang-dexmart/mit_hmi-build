@@ -1,35 +1,50 @@
-"""Mini-Master (A_HMI 工具 → Mini-Master, 迷你上控): on CAN, a bus monitor that can send a few raw frames.
-
-User decision 2026-11-11: every frame on the bus is shown (Session.tap), frames are typed in cansend form
-(603#4000100000000000), and only frames that cannot make a motor run are sent: an SDO upload request
-(600h+node, command 40h) and the stops the SDK already sends (MIT FD to a connected node, Multi-Drive / Lite
-FREE and ISTOP to a drive whose RPDO prepare() found). Those go through the SDK calls, never as raw bytes, so the
-SDK's own state (watchdog, SDO lock, segmented-transfer abort) stays right. The capture is saved in candump -l
+"""Mini-Master (A_HMI 工具 → Mini-Master, 迷你上控): on CAN, a bus monitor that sends frames typed in cansend
+form (603#4000100000000000). Every frame on the bus is shown (Session.tap); the capture is saved in candump -l
 form and goes into the diagnostics zip.
+
+At every access level (`plan`): an SDO upload request (600h+node, command 40h) and the stops the SDK already
+sends (MIT FD to a connected node, Multi-Drive / Lite FREE and ISTOP to a drive whose RPDO prepare() found).
+
+At access level 3, also frames that can make a motor run (`plan_motion`). Each is decoded into the SDK call that
+sends the same frame (MIT enable / send_mit / set_zero, write_raw, write_net_io, the Cia402 and MultiDrive
+methods, Controller.nmt / send_sync), never sent as raw bytes: the SDK's ranges, caps, watchdog, unknown-result write
+block and stop registration apply, so 急停, Esc, disconnect and close stop what Mini-Master started through
+Controller.run_stops (FD for MIT). A frame with no such call, or for a node that is not connected, is refused.
+One confirm per frame or per command list; refused while MIT streams on any axis or another window controls
+the node.
 
 On a UART link (user 2026-11-13: A_HMI's UART moved in) it is A_HMI's Mini-Master: hex bytes typed with spaces,
 the CRC (RTU) or ':' LRC CR LF (ASCII) added when 加檢查碼 is on, sent and received bytes shown in decimal
-(or the reply as characters). Only a read (FC3) and a Multi-Drive / Lite broadcast whose every row is a stop
-are sent, the same rule as on CAN; A_HMI sends anything.
+(or the reply as characters). A read (FC3) and a Multi-Drive / Lite broadcast whose every row is a stop are
+sent at every level; at level 3 also a broadcast with motion rows to connected SubIDs (FREE to them on 急停,
+disconnect and close). Writes (FC6) stay refused.
 
 Command list (A_HMI's .CL file, Mini_Master.h): `CMD <frame as typed>` and `DELAY <ms>` lines, run in order,
 again from the top with 循環. Every CMD is checked against the rules above before the first one goes out, and
-the run stops at the first frame that fails (A_HMI checks nothing and never stops)."""
+the run stops at the first frame that fails and at any stop (A_HMI checks nothing and never stops)."""
 
 import collections
 import re
+import threading
 import time
 import tkinter as tk
+from collections.abc import Callable, Collection
+from enum import Enum
 from tkinter import filedialog, messagebox, ttk
+from typing import NamedTuple, NewType
 
-from dexmart import mit, modbus, sdo
+from dexmart import cia402, mit, modbus, sdo
 from dexmart import multidrive as md
+from dexmart.errors import SafetyError, TorqueModeError
 from dexmart.frame import Frame
-from dexmart.pdo import default_cob_id
+from dexmart.motor import ENGINEER_LEVEL, NET_IO_X
+from dexmart.nmt import NMT_ID
+from dexmart.params import WRITE_TARGETS, parameter_at
+from dexmart.pdo import SYNC_ID, default_cob_id
 
-from . import theme
+from . import log, theme
 from .i18n import T
-from .worker import describe
+from .worker import JobCancelled, describe
 
 CAPTURE_MAX = 200_000  # frames kept for saving (a 1 Mbit/s bus fills it in a few minutes)
 SHOWN_MAX = 2000  # lines kept in the window
@@ -83,8 +98,8 @@ def candump_line(t: float, frame: Frame, channel: str = "can0") -> str:
     return f"({t:.6f}) {channel} {frame.can_id:03X}#{frame.data.hex().upper()}"
 
 
-def plan(controller, frame: Frame):
-    """(is_stop, what, call) for a frame this window may send; ValueError naming why not otherwise."""
+def plan(controller, frame: Frame) -> "Send":
+    """The read or stop this window may send at any level; ValueError naming why not otherwise."""
     node = frame.can_id - sdo.TX_BASE
     if 1 <= node <= 0x7F and len(frame.data) == 8 and frame.data[0] == 0x40:
         session = controller.session
@@ -98,12 +113,13 @@ def plan(controller, frame: Frame):
                     session.sdo_send(node, sdo.abort_request(index, sub, 0x08000000))
             return reply
 
-        return False, T("SDO 讀取 Node {n}", n=node), read
+        return Send("read", T("SDO 讀取 Node {n}", n=node), read)
     motors = controller.motors
     if frame.data == mit.EXIT_MOTOR_MODE:
         m = motors.get(frame.can_id)
         if m is not None and m.mit_capable:
-            return True, T("MIT FD（Node {n}）", n=frame.can_id), m.disable
+            what = T("MIT FD（Node {n}）", n=frame.can_id)
+            return Send("stop", what, m.disable, (m.node,), release=RunKind.MIT)
         raise ValueError(T("FD 只能送給已連線、可用 MIT 的 Node"))
     for n, m in motors.items():
         for obj in (m.multidrive(), m.multidrive_lite()):
@@ -114,13 +130,326 @@ def plan(controller, frame: Frame):
                     if frame.data == obj._mapping.pack(obj._values(name, echo, 0, 0), md.SIGNED):
                         call = getattr(obj, name.lower())
                         what = f"{'Multi-Drive Lite' if obj.lite else 'Multi-Drive'} {name}（Node {n}）"
-                        return True, what, (lambda c=call, e=echo: c(echo=e))
+                        release = RunKind.MULTI_DRIVE if name == "FREE" else None
+                        return Send("stop", what, (lambda c=call, e=echo: c(echo=e)), (n,), release=release)
     raise ValueError(
         T(
             "只能送 SDO 讀取請求（600h+Node，第一個位元組 40）、MIT FD，以及已準備的 Multi-Drive／Lite FREE、ISTOP。"
             "其他幀可能讓馬達運轉，不送出。"
         )
     )
+
+
+class RunKind(Enum):
+    MIT = "MIT"
+    CIA402 = "CiA 402"
+    NET_IO = "Net IO"
+    MULTI_DRIVE = "Multi-Drive"
+    UART_BROADCAST = "UART broadcast"
+
+
+class Holder(Enum):
+    MIT = "MIT"
+    CIA402 = "CiA 402"
+    MULTI_DRIVE = "Multi-Drive"
+    MULTI_DRIVE_LITE = "Multi-Drive Lite"
+    MINI_MASTER = "Mini-Master"
+    NET_IO = "Net IO"
+
+
+class Send(NamedTuple):
+    """A frame the window sends now. kind: "stop" (on the Tk thread), "read" (worker), "motion" (level 3:
+    refusal check, confirm, worker; call(stop) with the job's stop predicate, the SDK's Net IO stop= for an
+    X != 0). nodes: those it may set running or stops. tx: the UART bytes shown with
+    the reply (None on CAN, whose tap shows both directions). hold / release: the run it starts or ends on its
+    nodes. mode: it changes the control mode (01-11, 6060h), refused on a node in motion. lite: a UART
+    Multi-Drive Lite broadcast. net_io_stops: refused once a Net IO stop reached one of its nodes since the
+    click or the list's confirm (SYNC applies an RPDO X that 全部取消 cleared)."""
+
+    kind: str
+    what: str
+    call: Callable[..., object]
+    nodes: tuple[int, ...] = ()
+    tx: bytes | None = None
+    hold: RunKind | None = None
+    release: RunKind | None = None
+    mode: bool = False
+    lite: bool = False
+    prepare: Callable[[], object] | None = None
+    net_io_stops: bool = False
+
+
+UnreportedFreeErrors = NewType("UnreportedFreeErrors", list[str])
+
+
+class LinkSubIds:
+    def __init__(self) -> None:
+        self.full: set[int] = set()
+        self.lite: set[int] = set()
+
+    def of(self, lite: bool) -> set[int]:
+        return self.lite if lite else self.full
+
+
+def _torque_refusal() -> str:
+    return T(
+        "力矩模式（6060h = -1、4、10）與 6071h 只在 CiA 402 視窗送出（05-23 檢查與速度保護），Mini-Master 不送出。"
+    )
+
+
+def in_force(m, kind: RunKind) -> bool:
+    """The SDK still has this run of m on: no acknowledged Disable Voltage, Net IO X not cleared, Multi-Drive
+    motion sent (FREE does not clear that flag; Mini-Master forgets its own on FREE or SVOFF)."""
+    if kind is RunKind.MIT:
+        return m.mit_on
+    if kind is RunKind.CIA402:
+        return m.cia402().enabled
+    if kind is RunKind.NET_IO:
+        return m.net_io_on and m.net_io_writer is Holder.MINI_MASTER
+    return any(o.motion_sent for o in (m.multidrive(), m.multidrive_lite()))
+
+
+_NMT = {0x01: "Start", 0x02: "Stop", 0x80: "Pre-operational", 0x81: "Reset Node", 0x82: "Reset Communication"}
+_RPDO_BASES = {0x200: 1, 0x300: 2, 0x400: 3, 0x500: 4}
+_EXPEDITED = {0x2F: 1, 0x2B: 2, 0x27: 3, 0x23: 4}  # SDO initiate download, expedited, size indicated: bytes
+_CONTROLWORDS: dict[int, tuple[str, Callable]] = {
+    cia402.DISABLE_VOLTAGE: ("Disable Voltage", lambda m, _s: m.cia402().disable_voltage()),
+    cia402.QUICK_STOP: ("Quick Stop", lambda m, _s: m.cia402().quick_stop()),
+    cia402.SHUTDOWN: ("Shutdown", lambda m, _s: m.cia402().shutdown()),
+    cia402.ENABLE_OPERATION | cia402.HALT: ("Halt", lambda m, _s: m.cia402().halt()),
+    cia402.SWITCH_ON: ("Switch On", lambda m, s: m.cia402().switch_on(confirm=True, stop=s)),
+    cia402.ENABLE_OPERATION: (
+        "Enable Operation",
+        lambda m, s: m.cia402().enable_operation(confirm=True, allow_torque=False, stop=s),
+    ),
+    cia402.FAULT_RESET: ("Fault Reset", lambda m, _s: m.cia402().fault_reset()),
+}
+_PREPARED_WORDS = frozenset({cia402.SWITCH_ON, cia402.ENABLE_OPERATION, cia402.FAULT_RESET})
+_CIA402_TARGETS: dict[int, Callable] = {
+    0x6060: lambda c, v: c.set_mode(v, confirm=True),
+    0x60FF: lambda c, v: c.set_velocity(v, confirm=True),
+    0x607A: lambda c, v: c.set_position(v, confirm=True),
+}
+# Multi-Drive command -> (DATA the SDK sends, method). "none": DATA1 = DATA2 = 0; "value": DATA1 = 0, DATA2 the
+# value; "position": DATA1:DATA2 one signed 32-bit value (§15.1)
+_MD_CALLS: dict[str, tuple[str, Callable]] = {
+    "SVON": ("none", lambda o, _v, e, _s: o.svon(confirm=True, echo=e)),
+    "ALM_RST": ("none", lambda o, _v, e, _s: o.alarm_reset(confirm=True, echo=e)),
+    "NULL": ("none", lambda o, _v, e, _s: o.null(echo=e)),
+    "SVOFF": ("none", lambda o, _v, e, _s: o.svoff(echo=e)),
+    "BRAKE": ("none", lambda o, _v, e, _s: o.brake(echo=e)),
+    "JG": ("value", lambda o, v, e, _s: o.jog(v, confirm=True, echo=e)),
+    "NET_IO": (
+        "value",
+        lambda o, v, e, s: o.net_io(
+            x := v & 0xFFFF, confirm=True, echo=e, stop=s if x else None, writer=Holder.MINI_MASTER
+        ),
+    ),
+    "CMA": ("position", lambda o, v, e, _s: o.move_absolute(v, confirm=True, echo=e)),
+    "CMR": ("position", lambda o, v, e, _s: o.move_relative(v, confirm=True, echo=e)),
+    "IMR": ("position", lambda o, v, e, _s: o.interrupt_move(v, confirm=True, echo=e)),
+    "CS": ("position", lambda o, v, e, _s: o.set_position(v, confirm=True, echo=e)),
+    "SO": ("position", lambda o, v, e, _s: o.set_origin(v, confirm=True, echo=e)),
+}
+
+
+def plan_motion(controller, frame: Frame) -> Send:
+    """A frame that `plan` refuses, decoded into the SDK call that sends it (access level 3 only: the caller
+    checks the level). ValueError naming why not: no SDK call sends it, or 急停 could not stop its node."""
+    cid, data = frame.can_id, frame.data
+    motors = controller.motors
+    if cid == NMT_ID and len(data) == 2 and data[0] in _NMT:
+        command, node = data
+        if node and node not in motors:
+            raise ValueError(T("Node {n} 未連線：急停無法停止它，不送出。", n=node))
+        nodes = tuple(sorted(motors)) if node == 0 else (node,)
+        what = f"NMT {_NMT[command]}（{T('全部 Node') if node == 0 else f'Node {node}'}）"
+        return Send(
+            "motion",
+            what,
+            lambda _stop: controller.nmt(command, node, confirm=True),
+            nodes,
+            net_io_stops=True,
+        )
+    if cid == SYNC_ID and not data:
+        return Send(
+            "motion",
+            "SYNC",
+            lambda _stop: controller.send_sync(confirm=True),
+            tuple(sorted(motors)),
+            net_io_stops=True,
+        )
+    node = cid if cid <= 0x7F else cid & 0x7F
+    base = cid - node
+    m = motors.get(node)
+    if node and m is None and (base == 0 or base in _RPDO_BASES or base == sdo.TX_BASE):
+        raise ValueError(T("Node {n} 未連線：急停無法停止它，不送出。", n=node))
+    if base == 0 and m is not None and m.mit_capable and len(data) == 8:
+        return _mit_motion(m, data)
+    if base in _RPDO_BASES and m is not None:
+        return _rpdo_motion(m, _RPDO_BASES[base], data)
+    if base == sdo.TX_BASE and m is not None and len(data) == 8:
+        return _sdo_motion(m, data)
+    raise ValueError(
+        T(
+            "存取等級 3 可送：NMT、SYNC、MIT（FC、FE、控制幀）、已準備的 Multi-Drive／Lite RPDO，"
+            "以及 SDO 快速寫入參數、Net IO（3014h）與 CiA 402 物件（6040h、6060h、607Ah、60FFh）。"
+            "這一幀不屬於這些，不送出。"
+        )
+    )
+
+
+def _mit_motion(m, data: bytes) -> Send:
+    """FC through prepare() + enable() (arms the watchdog), FE through set_zero(), a control frame through
+    send_mit() with the ranges prepare() read (tau capped; the watchdog sends FD 0.1 s after the last one)."""
+    if data == mit.ENTER_MOTOR_MODE:
+        return Send(
+            "motion",
+            f"MIT FC（Node {m.node}）",
+            lambda _stop: m.enable(),
+            (m.node,),
+            hold=RunKind.MIT,
+            prepare=m.prepare,
+        )
+    if data == mit.SET_ZERO:
+
+        def prepare():
+            if m.limits is None:
+                m.prepare()
+
+        what = f"MIT Set Zero（Node {m.node}）"
+        return Send("motion", what, lambda _stop: m.set_zero(confirm=True), (m.node,), prepare=prepare)
+
+    def command(_stop):
+        limits = m.limits
+        if limits is None:
+            raise SafetyError(T("Node {n}：先送 FC（MIT 未準備）", n=m.node))
+        values = mit.decode_command(data, limits)
+        if mit.encode_command(*values, limits) != data:
+            raise SafetyError(T("Node {n}：這個 MIT 幀重新編碼後不同，不送出。", n=m.node))
+        m.send_mit(*values)
+
+    return Send("motion", f"MIT {T('控制幀')}（Node {m.node}）", command, (m.node,), hold=RunKind.MIT)
+
+
+def _rpdo_motion(m, n: int, data: bytes) -> Send:
+    """A Multi-Drive / Lite command on the RPDO its prepare() found, through the MultiDrive method that sends
+    the same frame (its speed limit, confirm and FREE on 急停 apply)."""
+    for obj in (m.multidrive(), m.multidrive_lite()):
+        if obj.rpdo != n or not obj.prepared or len(data) != obj._mapping.length:
+            continue
+        values = list(obj._mapping.unpack(data, md.SIGNED).values())
+        cmd, d1, d2 = (values[0], 0, values[1]) if obj.lite else values
+        table = md.LITE if obj.lite else md.MULTI_DRIVE
+        names = {v: k for k, v in table.items()}
+        echo = cmd in names
+        name = names.get(cmd) if echo else None if obj.lite else names.get(cmd - md.NOECHO_OFFSET)
+        label = "Multi-Drive Lite" if obj.lite else "Multi-Drive"
+        if name not in _MD_CALLS:
+            raise ValueError(T("{l} 沒有指令碼 {c}，不送出。", l=label, c=cmd))
+        shape, call = _MD_CALLS[name]
+        if shape == "position":
+            value = (d1 & 0xFFFF) << 16 | d2 & 0xFFFF
+            value -= (1 << 32) if value & (1 << 31) else 0
+        elif d1 or (shape == "none" and d2):
+            raise ValueError(T("{l} {c} 的 DATA 和 SDK 送出的不同，不送出。", l=label, c=name))
+        else:
+            value = d2
+        what = f"{label} {name}" + ("" if shape == "none" else f" {value}") + f"（Node {m.node}）"
+        if name == "NET_IO" and value & 0xFFFF:
+            hold = RunKind.NET_IO
+        else:
+            hold = RunKind.MULTI_DRIVE if md.starts_motion(name) else None
+        return Send(
+            "motion",
+            what,
+            lambda stop: call(obj, value, echo, stop),
+            (m.node,),
+            hold=hold,
+            release=RunKind.MULTI_DRIVE if name == "SVOFF" else None,
+        )
+    raise ValueError(
+        T(
+            "Node {n} RPDO{p}：不是已準備的 Multi-Drive／Lite RPDO（先在 Multi-Drive 視窗送過一次指令），不送出。",
+            n=m.node,
+            p=n,
+        )
+    )
+
+
+def _sdo_motion(m, data: bytes) -> Send:
+    """An expedited SDO download to a parameter (write_raw: range, level, read-back), to Net IO X
+    (write_net_io: X = 0 on 急停) or to a CiA 402 object (the Cia402 method: prepare, caps, Disable Voltage
+    on 急停). No torque mode and no 6071h: the CiA 402 window's 05-23 check and torque guard live there."""
+    size = _EXPEDITED.get(data[0])
+    if size is None:
+        raise ValueError(T("只送快速 SDO 寫入（第一個位元組 2F、2B、27、23），不送出。"))
+    index, sub = int.from_bytes(data[1:3], "little"), data[3]
+    raw = int.from_bytes(data[4 : 4 + size], "little")
+    where = f"{index:04X}h sub {sub:02X}h = {raw}（Node {m.node}）"
+    nodes = (m.node,)
+    param = parameter_at(index, sub)
+    if param is not None and param[1] in WRITE_TARGETS and size == 2:
+        pid, target = param
+        return Send(
+            "motion",
+            f"{target.upper()} {pid} = {raw}（Node {m.node}）",
+            lambda stop: m.write_raw(pid, raw, target, confirm=True, stop=stop),
+            nodes,
+            mode=pid == "01-11",
+        )
+    if (index, sub) == (NET_IO_X, 0) and size == 2:
+        what = f"Net IO X = {raw:04X}h（Node {m.node}）"
+        if raw:
+            return Send(
+                "motion",
+                what,
+                lambda stop: m.write_net_io(raw, confirm=True, stop=stop, writer=Holder.MINI_MASTER),
+                nodes,
+                hold=RunKind.NET_IO,
+            )
+        return Send("motion", what, lambda _stop: m.clear_net_io(confirm=True), nodes)
+    if (index, sub) == (0x6040, 0) and size == 2:
+        if raw not in _CONTROLWORDS:
+            raise ValueError(T("6040h = {v} 沒有對應的 CiA 402 指令，不送出。", v=f"{raw:04X}h"))
+        name, word = _CONTROLWORDS[raw]
+        off = raw == cia402.DISABLE_VOLTAGE
+        return Send(
+            "motion",
+            f"CiA 402 {name}（Node {m.node}）",
+            lambda stop: word(m, stop),
+            nodes,
+            hold=None if off else RunKind.CIA402,
+            release=RunKind.CIA402 if off else None,
+            prepare=(lambda: _prepared_cia402(m)) if raw in _PREPARED_WORDS else None,
+        )
+    if (index, sub) == (0x6071, 0) or (
+        (index, sub) == (0x6060, 0) and size == 1 and cia402.from_raw(raw, index) in cia402.TORQUE_MODES
+    ):
+        raise ValueError(_torque_refusal())
+    if sub == 0 and index in _CIA402_TARGETS and size == cia402.OBJECTS[index][0]:
+        value, target = cia402.from_raw(raw, index), _CIA402_TARGETS[index]
+        return Send(
+            "motion",
+            f"CiA 402 {index:04X}h = {value}（Node {m.node}）",
+            lambda _stop: target(m.cia402(), value),
+            nodes,
+            hold=RunKind.CIA402,
+            mode=index == 0x6060,
+            prepare=lambda: _prepared_cia402(m),
+        )
+    raise ValueError(T("{w}：Mini-Master 不寫這個物件（參數請用 2B 寫 16 位元），不送出。", w=where))
+
+
+def _prepared_cia402(m):
+    cia = m.cia402()
+    if not cia.prepared:
+        cia.prepare()
+    return cia
+
+
+def _stopped_unsent() -> str:
+    return T("已按停止，未送出")
 
 
 def parse_uart(text: str, add_check: bool, ascii: bool) -> tuple[bytes, bytes]:
@@ -170,6 +499,44 @@ def plan_uart(body: bytes) -> str:
     )
 
 
+def plan_uart_motion(
+    controller, body: bytes, jog_limit: Callable[[bool], str]
+) -> tuple[str, bool, tuple[int, ...]]:
+    """(what, lite, SubIDs) of a Multi-Drive / Lite broadcast with motion rows (access level 3). Every SubID must
+    be a connected node (FREE goes to it on 急停); a JG stays within the Multi-Drive (lite: Lite) window's JG
+    速度上限, jog_limit(lite) as typed there (empty: no JG). ValueError naming why not; writes (FC6) are refused."""
+    parsed = modbus.parse_multidrive(body)
+    if parsed is None:
+        raise ValueError(T("UART 只送讀取（FC3）與 Multi-Drive／Lite 廣播；參數請在參數頁寫入，不送出。"))
+    lite, rows = parsed
+    table = modbus.UART_LITE if lite else modbus.UART_MULTI_DRIVE
+    codes = set(table.values())
+    noecho = set() if lite else {c + modbus.NOECHO for c in codes}
+    jogs = {table["JG"]} | ({table["JG"] + modbus.NOECHO} & noecho)
+    label = "Multi-Drive Lite" if lite else "Multi-Drive"
+    for sid, cmd, d1, d2 in rows:
+        if sid not in controller.motors:
+            raise ValueError(T("SubID {n} 未連線：急停無法停止它，不送出。", n=sid))
+        if cmd not in codes | noecho:
+            raise ValueError(T("{l} 沒有指令碼 {c}，不送出。", l=label, c=cmd))
+        if cmd in jogs:
+            speed = d1 if lite else d2
+            speed = speed - 0x10000 if speed > 0x7FFF else speed
+            typed = jog_limit(lite).strip()
+            limit = int(typed) if typed.isdecimal() and int(typed) <= 0x7FFF else 0
+            if abs(speed) > limit:
+                raise ValueError(
+                    T(
+                        "SubID {n}：JG {v} 超過 Multi-Drive 視窗的 JG 速度上限（{m}），不送出。",
+                        n=sid,
+                        v=speed,
+                        m=limit,
+                    )
+                )
+    ids = tuple(sorted({sid for sid, *_ in rows}))
+    return f"{label} SubID {', '.join(map(str, ids))}", lite, ids
+
+
 class MiniMasterWindow(tk.Toplevel):
     """Hidden until opened. The tap runs while the window is shown and 監聽 is on."""
 
@@ -186,6 +553,13 @@ class MiniMasterWindow(tk.Toplevel):
         self._job = None
         self._script = None  # steps of the command list that is running
         self._at = 0
+        self._script_gen = 0
+        self._script_net_io_stop_counts: dict[int, int] = {}
+        self.held: set[tuple[int, RunKind]] = set()
+        self.pending: list[tuple[int, RunKind]] = []
+        self.in_flight = 0
+        self.subids = LinkSubIds()
+        self.uart_send_lock = threading.Lock()
         outer = ttk.Frame(self, padding=12)
         outer.pack(fill="both", expand=True)
         self.hint = ttk.Label(outer, style="Muted.TLabel", wraplength=theme.em(44), justify="left")
@@ -244,14 +618,12 @@ class MiniMasterWindow(tk.Toplevel):
     def _layout(self):
         """CAN: cansend form and the bus monitor; UART: A_HMI's hex form and its two check boxes."""
         if self.uart:
-            self.hint.configure(text=T("16 進位位元組，以空白分開，例如 11 03 80 00 00 05。只送讀取與停止。"))
+            self.hint.configure(text=T("16 進位位元組，以空白分開，例如 11 03 80 00 00 05。"))
             self.uart_bar.pack(fill="x", pady=(4, 0), before=self.text)
             self.listen_box.state(["disabled"])
         else:
             self.hint.configure(
-                text=T(
-                    "cansend 格式，例如 603#4000100000000000。只送不會讓馬達運轉的幀：SDO 讀取、FD、FREE／ISTOP。"
-                )
+                text=T("cansend 格式，例如 603#4000100000000000。")
                 + "\n"
                 + T("視窗開著並勾選「監聽」時才記錄；關閉視窗就停止記錄。")
             )
@@ -323,14 +695,66 @@ class MiniMasterWindow(tk.Toplevel):
 
     # ---------------------------------------------------------------- send
     def _fail(self, text: str, then) -> None:
+        """A box (the status bar while MIT streams), or then(text) for a command list."""
         if then is None:
-            messagebox.showerror("Mini-Master", text, parent=self)
+            self.app.error("Mini-Master", text, parent=self)
         else:
             then(text)
 
-    def send_frame(self, text=None, then=None):
+    def _check(self, controller, text: str) -> Send:
+        """What `text` sends now, under the rules of the module docstring; ValueError naming why not."""
+        if self.uart:
+            return self._check_uart(controller, text)
+        frame = parse_cansend(text)
+        try:
+            return plan(controller, frame)
+        except ValueError as exc:
+            self._require_motion_level(exc)
+        return plan_motion(controller, frame)
+
+    def _require_motion_level(self, refused: ValueError) -> None:
+        """Re-raise `refused` with the level-3 hint below level 3; at level 3 return, the caller tries motion."""
+        if self.app.access_level < ENGINEER_LEVEL:
+            raise ValueError(f"{refused}\n{T('存取等級 3 可送會讓馬達運轉的幀。')}") from None
+
+    def _check_uart(self, controller, text: str) -> Send:
+        transport = controller.transport
+        frame, body = parse_uart(text, self.add_check.get(), transport.ascii)
+        try:
+            what = plan_uart(body)
+        except ValueError as exc:
+            self._require_motion_level(exc)
+            what, lite, ids = plan_uart_motion(controller, body, lambda lite: self._md_page(lite).limit.get())
+            motors = [controller.motors[i] for i in ids]
+            subids, lock = self.subids, self.uart_send_lock
+
+            def drive(stop):
+                with lock:
+                    for m in motors:
+                        m._require_control()
+                    driven = subids.of(lite)
+                    new = set(ids) - driven
+                    driven.update(ids)
+                    try:
+                        if stop():
+                            raise SafetyError(_stopped_unsent())
+                    except BaseException:
+                        driven.difference_update(new)
+                        raise
+                    return transport.send_raw(frame)
+
+            return Send("motion", what, drive, ids, frame, lite=lite)
+        if body[0] == modbus.BROADCAST:
+            return Send("stop", what, lambda: transport.send_raw(frame, listen=0.02), (), frame)
+        return Send("read", what, lambda: transport.send_raw(frame), (), frame)
+
+    def _md_page(self, lite: bool):
+        return (self.app.md_lite_window if lite else self.app.md_window).page
+
+    def send_frame(self, text=None, then=None, gen=None, net_io_stop_counts=None):
         """Sends the typed frame, or text for a command list: then(None) when it is done, then(why) when it
-        was not sent or failed (no box)."""
+        was not sent or failed (no box). gen: App.stop_gen when the command list was confirmed, so its frames
+        open no box of their own; net_io_stop_counts: each of its nodes' Net IO stop count at that confirm."""
         controller = self.app.controller
         if controller is None:
             if then is None:
@@ -338,73 +762,301 @@ class MiniMasterWindow(tk.Toplevel):
             else:
                 then(T("請先連線"))
             return
-        if text is None:
-            text = self.entry.get()
-        if self.uart:
-            self._send_uart(controller, text, then)
-            return
         try:
-            frame = parse_cansend(text)
-            stop, what, call = plan(controller, frame)
+            send = self._check(controller, self.entry.get() if text is None else text)
         except ValueError as exc:
             return self._fail(str(exc), then)
-        if stop:
+        done = self._done(send, then)
+        if send.kind == "stop":
             try:
-                call()  # stops go out now, on this thread, like the emergency stop
+                result = send.call()
+                self._record(controller, send, True)
             except Exception as exc:  # a full TX queue or BUS-OFF: a command list must hear of it
-                return self._fail(f"{what}\n\n{describe(exc)}", then)
-            self.status.configure(text=T("已送出：{w}", w=what))
-            if then is not None:
-                then(None)
-            return
+                result = exc
+            if send.release is RunKind.MIT:
+                self.app.stop_written_net_io([controller.motors[n] for n in send.nodes])
+            done(result)
+        elif send.kind == "read":
+            self.app.worker.submit(send.call, done, done)
+        else:
+            self._send_motion(send, done, then, gen, net_io_stop_counts)
 
-        def done(result):
-            if not self.winfo_exists():  # language rebuild while the job ran
-                return
-            if isinstance(result, BaseException):
-                return self._fail(f"{what}\n\n{describe(result)}", then)
-            self.status.configure(text=T("{w}：回覆 {r}", w=what, r=result.hex(" ").upper()))
-            if then is not None:
-                then(None)
+    def _send_motion(self, send: Send, done, then, gen, net_io_stop_counts) -> None:
+        """Level 3: refused while MIT streams or another window controls a node; one confirm unless a command
+        list was confirmed (gen); the job checks the stop count and the level again right before the SDK call.
+        Every enable path of the other windows is queued on the same worker, after this job. A mode change is
+        checked against this window's own runs again in the job: one queued before it may have started a run.
+        A stop that lands while the frame goes out is sent again after it."""
+        refusal = self._refusal(send.nodes, send.mode)
+        if send.hold is not RunKind.NET_IO and not send.net_io_stops:
+            net_io_stop_counts = {}
+        elif net_io_stop_counts is None:
+            net_io_stop_counts = {n: self.app.net_io_stop_count(n) for n in send.nodes}
+        else:
+            net_io_stop_counts = {n: net_io_stop_counts[n] for n in send.nodes}
 
-        self.app.worker.submit(call, done, done)
-
-    def _send_uart(self, controller, text, then=None):
-        transport = controller.transport
-        try:
-            frame, body = parse_uart(text, self.add_check.get(), transport.ascii)
-            what = plan_uart(body)
-        except ValueError as exc:
-            return self._fail(str(exc), then)
-
-        def done(result):
-            if not self.winfo_exists():  # language rebuild while the job ran
-                return
-            if isinstance(result, BaseException):
-                return self._fail(f"{what}\n\n{describe(result)}", then)
-            stamp = time.strftime("%H:%M:%S")
-            shown = (
-                result.decode("ascii", errors="replace").strip()
-                if self.as_chars.get()
-                else " ".join(f"{b:02X}" for b in result)
+        def stopped() -> bool:
+            return self.app.stop_pending_since(gen) or any(
+                self.app.net_io_stopped_since(n, gen, count) for n, count in net_io_stop_counts.items()
             )
-            self._append(
-                [
-                    f"{stamp}  TX  " + " ".join(f"{b:02X}" for b in frame),
-                    f"{stamp}  RX  {shown or T('無回應')}",
-                ]
-            )
-            self.status.configure(text=what)
-            if then is not None:
-                then(None)
 
-        if body[0] == modbus.BROADCAST:  # a stop: now, on this thread, never behind the worker queue
+        if refusal is None and self.app.stopping():
+            refusal = _stopped_unsent()
+        if refusal is None and gen is None:
+            gen = self.app.stop_gen
+            if not self._confirm([send.what], send.nodes):
+                return
+            refusal = _stopped_unsent() if stopped() else self._refusal(send.nodes, send.mode)
+        elif refusal is None and stopped():
+            refusal = _stopped_unsent()
+        if refusal is not None:
+            return self._fail(refusal, then)
+        controller, subids = self.app.controller, self.subids
+
+        def require_level():
+            if self.app.access_level < ENGINEER_LEVEL:
+                raise SafetyError(T("存取等級不是 3，未送出"))
+
+        def require_free():
             try:
-                done(transport.send_raw(frame, listen=0.02))
+                refusal = self._refusal(send.nodes, motors=controller.motors)
             except Exception as exc:
-                done(exc)
-            return
-        self.app.worker.submit(lambda: transport.send_raw(frame), done, done)
+                log.error("Mini-Master window check failed", error=repr(exc))
+                refusal = T("其他視窗的狀態正在改變，未送出；請再送一次。")
+            if refusal is not None:
+                raise SafetyError(refusal)
+
+        def job():
+            if stopped():
+                raise JobCancelled(_stopped_unsent())
+            require_level()
+            for n in send.nodes if send.mode else ():
+                if self.holds(controller.motors[n], queued=False):
+                    raise SafetyError(self._mode_refusal(n))
+            require_free()
+            if send.prepare is not None:
+                send.prepare()
+                if self.app.stop_gen != gen:
+                    raise JobCancelled(_stopped_unsent())
+                require_level()
+                require_free()
+            log.info("Mini-Master motion", what=send.what, nodes=list(send.nodes))
+            before = {n for n in send.nodes if send.hold and in_force(controller.motors[n], send.hold)}
+            sent = refused = False
+
+            def stop() -> bool:
+                nonlocal refused
+                require_level()
+                refused = stopped()
+                return refused
+
+            try:
+                result = send.call(stop)
+                sent = True
+                return result
+            except SafetyError as exc:
+                if refused:
+                    raise JobCancelled(_stopped_unsent()) from exc
+                raise
+            finally:
+                self._record(controller, send, sent, before)
+                if self.app.stop_gen != gen:
+                    self._stop_again(controller, send, subids)
+
+        pending = (
+            [(n, send.hold or RunKind.UART_BROADCAST) for n in send.nodes] if send.hold or send.tx else []
+        )
+
+        def finish(result):
+            self.in_flight -= 1
+            for entry in pending:
+                self.pending.remove(entry)
+            done(result)
+
+        self.in_flight += 1
+        self.pending.extend(pending)
+        self.app.worker.submit(job, finish, finish)
+
+    def _record(self, controller, send: Send, sent: bool, before: Collection[int] = ()) -> None:
+        """The run send started or ended on its nodes: a hold once the SDK has that run on, after a send that
+        went out, or after one whose result is unknown when the run was off before it (before: the nodes
+        where it was already on; those SDK flags outlive earlier runs). Net IO is not held here: the SDK's
+        net_io_writer says whether this window wrote the X that is on. No Tk calls: the worker uses it."""
+        for n in send.nodes:
+            if send.release is not None and sent:
+                self.held.discard((n, send.release))
+            if (
+                send.hold not in (None, RunKind.NET_IO)
+                and in_force(controller.motors[n], send.hold)
+                and (sent or n not in before)
+            ):
+                self.held.add((n, send.hold))
+
+    def _stop_again(self, controller, send: Send, subids: LinkSubIds) -> None:
+        """Worker thread, no Tk calls: the stops of this job's nodes once more (FD and Controller.run_stops;
+        FREE to its SubIDs on UART: on_stop may have emptied the shared set before they went in). Raises when
+        one did not go out."""
+        if not controller.can_frames:
+            ids = subids.of(send.lite)
+            errors = self._md_page(send.lite)._uart_stop("FREE", set(send.nodes), controller.transport)
+            if errors:
+                ids.update(send.nodes)
+            else:
+                ids.difference_update(send.nodes)
+        else:
+            motors = [controller.motors[n] for n in send.nodes if n in controller.motors]
+            errors = []
+            for m in motors:
+                try:
+                    m.disable()
+                except Exception as exc:
+                    errors.append(f"Node {m.node}: {type(exc).__name__}: {exc}")
+            errors += [e for errs in controller.run_stops(motors).values() for e in errs]
+            if not errors:
+                self.held.difference_update({h for h in set(self.held) if h[0] in send.nodes})
+        if errors:
+            raise SafetyError(T("停止沒有送出：{e}", e="; ".join(errors)))
+
+    def holds(self, m, *, queued: bool = True) -> Holder | None:
+        """This window started a run on m that the SDK still has on, a UART broadcast drove it (FREE on
+        急停), or (queued) a send that may start one waits or runs on the worker. No Tk calls: control_holder
+        and the worker use it."""
+        kinds = {k for node, k in set(self.held) if node == m.node and in_force(m, k)}
+        if in_force(m, RunKind.NET_IO):
+            kinds.add(RunKind.NET_IO)
+        if queued:
+            kinds.update(kind for node, kind in list(self.pending) if node == m.node)
+        if RunKind.MIT in kinds:
+            return Holder.MIT
+        driven = kinds or m.node in self.subids.full or m.node in self.subids.lite
+        return Holder.MINI_MASTER if driven else None
+
+    def busy(self) -> bool:
+        controller = self.app.controller
+        motors = controller.motors.values() if controller is not None else ()
+        return bool(self.in_flight or self._script or any(self.holds(m) for m in motors))
+
+    def hand_back_cia402(self, node: int) -> None:
+        """The CiA 402 window's Enable takes over a CiA 402 run this window started on node."""
+        self.held.discard((node, RunKind.CIA402))
+
+    @staticmethod
+    def _mode_refusal(n: int) -> str:
+        return T("Node {n}：Mini-Master 送出的指令讓它運轉中，請先停止再改控制模式，不送出。", n=n)
+
+    def _done(self, send: Send, then):
+        def done(result):
+            if not self.winfo_exists():
+                return
+            if isinstance(result, BaseException):
+                if isinstance(result, TorqueModeError):
+                    result = SafetyError(_torque_refusal())
+                return self._fail(f"{send.what}\n\n{describe(result)}", then)
+            if send.tx is not None:  # UART: both directions in the window
+                stamp = time.strftime("%H:%M:%S")
+                shown = (
+                    result.decode("ascii", errors="replace").strip()
+                    if self.as_chars.get()
+                    else " ".join(f"{b:02X}" for b in result)
+                )
+                self._append(
+                    [
+                        f"{stamp}  TX  " + " ".join(f"{b:02X}" for b in send.tx),
+                        f"{stamp}  RX  {shown or T('無回應')}",
+                    ]
+                )
+                self.status.configure(text=send.what)
+            elif isinstance(result, bytes):
+                self.status.configure(text=T("{w}：回覆 {r}", w=send.what, r=result.hex(" ").upper()))
+            else:
+                self.status.configure(text=T("已送出：{w}", w=send.what))
+            if then is not None:
+                then(None)
+
+        return done
+
+    def _refusal(self, nodes, mode: bool = False, motors=None) -> str | None:
+        """Why a motion frame to these nodes is not sent now: MIT streams (a box would hide its stop button),
+        another window controls one of them or is open for it, or it changes the mode (mode) of one this
+        window set running. A Net IO X counts unless this window set it. No Tk calls: the job checks again on
+        the worker, after the jobs the other windows queued before it."""
+        app = self.app
+        if app.mit_active():
+            return T("MIT 控制執行中，請先停止。")
+        motors = app.controller.motors if motors is None else motors
+        netio = app.netio.page
+        for n in nodes:
+            m = motors[n]
+            holder = app.control_holder(m, own=False)
+            if holder is None and m.net_io_on and m.net_io_writer is not Holder.MINI_MASTER:
+                holder = Holder.NET_IO
+            if holder is None and netio.motor is m and netio.motion_on() and not in_force(m, RunKind.NET_IO):
+                holder = Holder.NET_IO
+            if holder is not None:
+                return T("Node {n}：{w} 控制中，不送出。", n=n, w=holder.value)
+            window = self._open_window(m)
+            if window is not None:
+                return T("Node {n}：{w} 視窗開著，不送出；請先關閉該視窗。", n=n, w=window)
+            if mode and self.holds(m):
+                return self._mode_refusal(n)
+        return None
+
+    def _open_window(self, m) -> str | None:
+        """The name of a control window that is open for m: Multi-Drive, Multi-Drive Lite and MIT 多軸 cover
+        every node, Net IO the axis it shows. A plain flag each (no Tk call)."""
+        app = self.app
+        for window, name in (
+            (app.md_window, "Multi-Drive"),
+            (app.md_lite_window, "Multi-Drive Lite"),
+            (app.mit_group, T("MIT 多軸控制")),
+        ):
+            if window.shown:
+                return name
+        if app.netio.shown and app.netio.page.motor is m:
+            return "Net IO"
+        return None
+
+    def _confirm(self, lines: list[str], nodes) -> bool:
+        motor = self.app.controller.motors[nodes[0]] if len(nodes) == 1 else None
+        shown = lines if len(lines) <= 12 else [*lines[:12], "…"]
+        text = T("以下幀可能讓馬達運轉：\n{l}\n\n請確認軸周圍淨空。", l="\n".join(shown))
+        return self.app.confirm("Mini-Master", text, motor, name=motor is not None)
+
+    def on_stop(self) -> UnreportedFreeErrors:
+        """App.emergency_stop (Esc, 急停, disconnect, quit): the command list ends; on UART, FREE to every SubID
+        a level-3 broadcast drove (CAN runs stop through Controller.run_stops)."""
+        self.stop_script()
+        self.held.clear()
+        controller = self.app.controller
+        if controller is None or controller.can_frames:
+            return UnreportedFreeErrors([])
+        return UnreportedFreeErrors(self._free_uart(controller.transport))
+
+    def free_after_broadcast(self, transport) -> list[str]:
+        """Quit, before the port closes: waits for a broadcast on its way (its SubIDs registered after on_stop
+        freed the set), then FREE to every SubID still driven; the errors."""
+        if not self.uart_send_lock.acquire(timeout=2.0):
+            return [T("Mini-Master 的廣播沒有在 2 秒內結束")]
+        try:
+            return self._free_uart(transport)
+        finally:
+            self.uart_send_lock.release()
+
+    def report_free_failed(self, failed: UnreportedFreeErrors) -> None:
+        self.app.error("Mini-Master", T("FREE 沒有送出，請立即切斷馬達電源！\n（{e}）", e="; ".join(failed)))
+
+    def _free_uart(self, transport) -> list[str]:
+        """FREE to every SubID a level-3 broadcast drove (forgotten once it went out); the errors. No Tk calls:
+        the worker uses it too."""
+        failed = []
+        for lite in (False, True):
+            ids = self.subids.of(lite)
+            freed = set(ids)
+            errors = self._md_page(lite)._uart_stop("FREE", freed, transport) if freed else []
+            if not errors:
+                ids.difference_update(freed)
+            failed += errors
+        return failed
 
     # ---------------------------------------------------------------- command list
     def run_dialog(self):
@@ -415,7 +1067,8 @@ class MiniMasterWindow(tk.Toplevel):
             self.run_script(path)
 
     def run_script(self, path) -> None:
-        """Checks the whole file against the send rules, then runs it; nothing goes out when a line fails."""
+        """Checks the whole file against the send rules, then runs it; nothing goes out when a line fails.
+        Motion frames (level 3) get one confirm for the whole list; any stop ends the list."""
         controller = self.app.controller
         if controller is None:
             messagebox.showwarning(T("未連線"), T("請先連線"), parent=self)
@@ -424,21 +1077,40 @@ class MiniMasterWindow(tk.Toplevel):
             with open(path, encoding="utf-8", errors="replace") as f:
                 steps = parse_command_list(f.read())
         except (OSError, ValueError) as exc:
-            messagebox.showerror(
-                "Mini-Master", str(exc) if isinstance(exc, ValueError) else describe(exc), parent=self
-            )
+            self._fail(str(exc) if isinstance(exc, ValueError) else describe(exc), None)
             return
+        motion: list[Send] = []
         for n, kind, value in steps:
             if kind != "CMD":
                 continue
             try:
-                if self.uart:
-                    plan_uart(parse_uart(value, self.add_check.get(), controller.transport.ascii)[1])
-                else:
-                    plan(controller, parse_cansend(value))
+                send = self._check(controller, str(value))
             except ValueError as exc:
-                messagebox.showerror("Mini-Master", T("第 {n} 行：{e}", n=n, e=exc), parent=self)
+                self._fail(T("第 {n} 行：{e}", n=n, e=exc), None)
                 return
+            if send.kind == "motion":
+                motion.append(send)
+        gen = self.app.stop_gen
+        counts = {n: self.app.net_io_stop_count(n) for s in motion for n in s.nodes}
+        if motion:
+            nodes = tuple(sorted(counts))
+            refusal = self._refusal(nodes)
+            if refusal is None and self.app.stopping():
+                refusal = _stopped_unsent()
+            if refusal is not None:
+                self._fail(refusal, None)
+                return
+            if not self._confirm(list(dict.fromkeys(s.what for s in motion)), nodes):
+                return
+            if any(self.app.net_io_stopped_since(n, gen, c) for n, c in counts.items()):
+                refusal = _stopped_unsent()
+            else:
+                refusal = self._refusal(nodes)
+            if refusal is not None:
+                self._fail(refusal, None)
+                return
+        self._script_gen = gen
+        self._script_net_io_stop_counts = counts
         self._set_script(steps)
         self._step(steps)
 
@@ -456,9 +1128,7 @@ class MiniMasterWindow(tk.Toplevel):
         if error is not None:
             line = steps[self._at - 1][0]
             self._set_script(None)
-            messagebox.showerror(
-                "Mini-Master", T("指令清單停在第 {n} 行。", n=line) + f"\n\n{error}", parent=self
-            )
+            self._fail(T("指令清單停在第 {n} 行。", n=line) + f"\n\n{error}", None)
             return
         if self._at >= len(steps):
             if not self.cycle.get():
@@ -470,7 +1140,12 @@ class MiniMasterWindow(tk.Toplevel):
         if kind == "DELAY":
             self.after(value, self._step, steps)
         else:  # the next line from the event loop: a list of stops must not hold the window
-            self.send_frame(value, lambda err: self.after(1, self._step, steps, err))
+            self.send_frame(
+                value,
+                lambda err: self.after(1, self._step, steps, err),
+                self._script_gen,
+                self._script_net_io_stop_counts,
+            )
 
     # ---------------------------------------------------------------- window
     def show(self):

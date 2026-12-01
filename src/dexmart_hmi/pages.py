@@ -392,6 +392,8 @@ class CalcDialog(tk.Toplevel):
                 text += "\n\n" + T("這是控制模式：重新上電後驅動器以新的模式啟動。")
             if not app.ask(self.title(), text, parent=self, icon="warning"):
                 return
+        if not app.still_free_after_confirm(self.title(), m, gen, mit_only=mit_only):
+            return
         self.destroy()
 
         def write():
@@ -1009,14 +1011,15 @@ class FileWindow(tk.Toplevel):
         if self.app.locked((m.catalog or {}).get(pid)):  # the same rule as the parameter page
             self.app.require_level(T("寫入 {pid}", pid=pid))
             return
-        if self.app.refuse_while_controlled(T("寫入 {pid}", pid=pid), m, mit_only=pid != "01-11"):
+        title, mit_only = T("寫入 {pid}", pid=pid), pid != "01-11"
+        if self.app.refuse_while_controlled(title, m, mit_only=mit_only):
             return
         gen = self.app.stop_gen
         if not self.app.ask(
             T("寫入 {pid}: 數值", pid=pid), T("Node {n}：確定要寫入 {v} ?", n=m.node, v=raw), parent=self
         ):
             return
-        if self.app.stop_gen != gen:  # an emergency stop while the box was open calls the write off
+        if not self.app.still_free_after_confirm(title, m, gen, mit_only=mit_only):
             return
         self.app.run(
             lambda: m.write_raw(
@@ -2522,6 +2525,9 @@ class Cia402Page(ToolPage):
             return self._warn(T("CiA 402 仍啟用：請先按 Disable Voltage。"))
         if not c.prepared:
             return self._warn(T("請先 Prepare"))
+        holder = self.app.minimaster.holds(m)
+        if holder:
+            return self._warn(T("Node {n}：{w} 控制中，不送出。", n=m.node, w=holder.value))
         key = self.mode_key
         _key, number, title, *_ = next(x for x in CIA402_MODES if x[0] == key)
         try:
@@ -2537,6 +2543,7 @@ class Cia402Page(ToolPage):
             torque = _int_in(self.torque_pm.get(), 1, TORQUE_MAX, T("力矩上限 (‰)")) if key == "pt" else None
         except ValueError as exc:
             return self._warn(str(exc))
+        gen = self.app.stop_gen
         if not self.app.confirm(
             T("CiA 402 Enable"),
             T(
@@ -2546,10 +2553,10 @@ class Cia402Page(ToolPage):
                 limits=self._limits_text(key, vmax, acc, torque),
             ),
             m,
-        ):
+        ) or not self.app.still_free_after_confirm(T("CiA 402 Enable"), m, gen):
             return
-        gen = self.app.stop_gen
         self._busy = True
+        self.app.minimaster.hand_back_cia402(m.node)
 
         self._hm_run = None  # a homing watch never outlives its Enable
 
@@ -3165,7 +3172,7 @@ class AxisMonitorWindow(tk.Toplevel):
         self.destroy()
 
 
-class ToolWindow(tk.Toplevel):
+class ToolWindow(theme.ShownToplevel):
     """A hidden window that lives as long as the app; show() raises it, closing only hides it."""
 
     def __init__(self, app, title, page_cls, geometry):
@@ -3275,6 +3282,8 @@ class NetIoWindow(ToolWindow):
         self.withdraw()
 
     def show(self):
+        if self.page.app.refuse_beside_minimaster("Net IO", [self.page.motor]):
+            return
         super().show()
         if self.page.motor is not None:
             self.page.refresh()
@@ -3849,6 +3858,10 @@ class NetIoPage(ToolPage):
         """True while the drive's last read X has an input on whose function runs the motor, and while a
         send is on its way (the axis, the language and the driver file stay as they are until it ends)."""
         return bool(self._sending) or any(self._drive_x >> b & 1 for b in self.motion_bits)
+
+    def sending_to(self, m) -> bool:
+        """A send of this window to motor m is queued or on the wire: it controls m until the send ends."""
+        return bool(self._sending) and self.motor is m
 
     def pending_bits(self) -> set[int]:
         """Inputs ticked differently from the drive's last read value (not sent yet)."""

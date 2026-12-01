@@ -574,6 +574,21 @@ def test_set_zero_needs_confirm(bench):
     assert drive.mit_frames[-1] == mit.SET_ZERO
 
 
+def test_set_zero_is_refused_in_motor_mode_unless_asked_for(bench):
+    motor, drive, *_ = bench
+    motor.set_watchdog(5.0)
+    motor.prepare()
+    motor.enable()
+    with pytest.raises(SafetyError, match="motor mode"):
+        motor.set_zero(confirm=True)
+    assert mit.SET_ZERO not in drive.mit_frames
+    motor.set_zero(confirm=True, in_motor_mode=True)
+    assert drive.mit_frames[-1] == mit.SET_ZERO
+    motor.disable()
+    motor.set_zero(confirm=True)
+    assert drive.mit_frames[-1] == mit.SET_ZERO
+
+
 def test_fault_and_stale(bench):
     motor, drive, *_ = bench
     motor.prepare()
@@ -725,6 +740,19 @@ def test_watchdog_sends_fd_when_mit_stops(bench):
     motor.enable()  # re-arms and clears the trip
     assert drive.enabled and not motor.watchdog_tripped
     motor.disable()
+
+
+def test_mit_on_from_fc_until_an_fd(bench):
+    motor, drive, *_ = bench
+    motor.prepare()
+    assert not motor.mit_on
+    motor.enable()
+    assert motor.mit_on
+    time.sleep(0.3)
+    assert motor.watchdog_tripped and not motor.mit_on
+    motor.enable()
+    motor.disable()
+    assert not motor.mit_on
 
 
 def test_watchdog_fed_by_send_mit_and_disarmed_by_disable(bench):
@@ -1389,6 +1417,54 @@ def test_stops_clear_the_net_io_inputs_this_session_switched_on(rig):
     assert drive.od[(0x3014, 0)] == 0
 
 
+def test_net_io_writer_is_the_last_x_writer_and_any_stop_clears_it(rig):
+    controller, motor, drive = rig
+    motor.prepare()
+    token = object()
+    motor.write_net_io(1, confirm=True, writer=token)
+    assert motor.net_io_writer is token
+    with pytest.raises(SafetyError):
+        motor.write_net_io(2, confirm=True, stop=lambda: True)
+    assert motor.net_io_writer is token
+    motor.write_net_io(0, confirm=True)
+    assert motor.net_io_writer is None
+    motor.write_net_io(1, confirm=True, writer=token)
+    motor.write_net_io(1, confirm=True)
+    assert motor.net_io_writer is None
+    motor.write_net_io(1, confirm=True, writer=token)
+    drive.ram[(9, 16)] = 1
+    assert "09-16" in controller.run_stops([motor])[6][0]
+    assert motor.net_io_on and motor.net_io_writer is None
+    drive.ram[(9, 16)] = 0
+
+
+@pytest.mark.parametrize("inverted", [False, True])
+@pytest.mark.parametrize("stop", ["stop_net_io", "run_stops", "clear_net_io"])
+def test_every_net_io_stop_clears_the_writer(rig, stop, inverted):
+    controller, motor, drive = rig
+    motor.prepare()
+    token = object()
+    motor.write_net_io(1, confirm=True, writer=token)
+    assert motor.net_io_on and motor.net_io_writer is token
+    if inverted:
+        drive.ram[(9, 16)] = 1
+    try:
+        {
+            "stop_net_io": lambda: motor.stop_net_io(confirm=True),
+            "run_stops": lambda: controller.run_stops([motor]),
+            "clear_net_io": lambda: motor.clear_net_io(confirm=True),
+        }[stop]()
+    except SafetyError:
+        assert inverted
+    if inverted and stop == "clear_net_io":
+        assert motor.net_io_on and motor.net_io_writer is token
+    elif inverted:
+        assert motor.net_io_on and motor.net_io_writer is None
+    else:
+        assert drive.od[(0x3014, 0)] == 0 and not motor.net_io_on and motor.net_io_writer is None
+    drive.ram[(9, 16)] = 0
+
+
 def _09_16_not_net_io(motor, monkeypatch):
     row = motor.driver.params["09-16"]
     monkeypatch.setitem(motor.driver.params, "09-16", replace(row, category="Common"))
@@ -1849,7 +1925,7 @@ def test_a_net_io_stop_the_drive_aborted_does_not_block_writes(rig, monkeypatch)
 def test_clear_net_io_writes_x_0_under_normal_logic(rig):
     controller, motor, drive = rig
     motor.write_net_io(0b1, confirm=True)
-    assert motor._net_io_written
+    assert motor.net_io_on
     with pytest.raises(SafetyError, match="confirm"):
         motor.clear_net_io()
     motor.clear_net_io(confirm=True)
@@ -1862,7 +1938,7 @@ def test_clear_net_io_is_refused_under_inverted_logic_and_x_is_kept(rig):
     drive.ram[(9, 16)] = 1
     with pytest.raises(SafetyError, match="09-16"):
         motor.clear_net_io(confirm=True)
-    assert drive.od[(0x3014, 0)] == 1 and motor._net_io_written
+    assert drive.od[(0x3014, 0)] == 1 and motor.net_io_on
 
 
 def test_clear_net_io_checks_confirm_before_any_frame(rig):
@@ -1939,6 +2015,40 @@ def test_stop_net_io_clears_an_x_from_before_the_connection_under_the_write_gate
     drive.ram[(9, 16)] = 0
     motor.stop_net_io(confirm=True)
     assert drive.od[(0x3014, 0)] == 0
+
+
+def test_net_io_input_rows_are_not_written_while_x_may_be_on(rig):
+    controller, motor, drive = rig
+    motor.access_level = 3
+    motor.write_net_io(0b10, confirm=True)
+    sent = len(controller.transport.sent)
+    for write in (
+        lambda: motor.write_raw("09-16", 1, "ram"),
+        lambda: motor.write_raw("09-16", 1, "eep", confirm=True),
+        lambda: motor.write_param("09-16", 1, "ram"),
+        lambda: motor.write_raw("09-05", 1, "ram"),
+    ):
+        with pytest.raises(SafetyError, match="Net IO X"):
+            write()
+    assert _downloads(controller.transport, sent) == [] and drive.ram[(9, 16)] == 0
+    motor.clear_net_io(confirm=True)
+    assert not motor.net_io_on
+    assert motor.write_raw("09-16", 1, "ram") == 1
+
+
+def test_batches_refuse_net_io_input_rows_before_the_first_frame_while_x_may_be_on(rig):
+    controller, motor, drive = rig
+    motor.access_level = 3
+    motor.write_net_io(0b10, confirm=True)
+    values = {"01-04": 3500, "09-05": 1}
+    refused = motor.check_many(values, "eep")
+    assert set(refused) == {"09-05"} and "Net IO X" in str(refused["09-05"])
+    sent = len(controller.transport.sent)
+    with pytest.raises(SafetyError, match="Net IO X"):
+        motor.write_many(values, "eep", confirm=True)
+    assert _downloads(controller.transport, sent) == [] and drive.eep[(1, 4)] != 3500
+    assert controller.run_stops([motor]) == {}
+    assert motor.check_many(values, "eep") == {}
 
 
 def _downloads(transport, since=0):

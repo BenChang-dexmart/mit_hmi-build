@@ -23,6 +23,11 @@ class BusyError(SafetyError):
     """The motor's operation lock is held (an SDO exchange is running); nothing was sent."""
 
 
+class TorqueModeError(SafetyError):
+    """Cia402.enable_operation(allow_torque=False) while 6060h or 6061h shows a torque mode. Raised before the
+    first controlword (nothing sent), or before the enable word after Shutdown and Switch On went out."""
+
+
 class TransportError(DexmartError):
     """The CAN transport failed. The session then accepts only best-effort disable."""
 

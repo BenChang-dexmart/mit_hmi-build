@@ -41,6 +41,13 @@ LITE = {
 STOPS = frozenset({"ISTOP", "FREE", "SVOFF", "BRAKE"})
 MOTION = frozenset({"SVON", "JG", "IMR", "CS", "CMR", "CMA", "NET_IO", "SO"})
 
+
+def starts_motion(name: str) -> bool:
+    """The command may set the drive running: MOTION, and ALM_RST (whether the drive resumes after it is
+    UNKNOWN). Such a command sets motion_sent and is gated like motion."""
+    return name in MOTION or name == "ALM_RST"
+
+
 MULTI_DRIVE_MAPPING = PdoMapping((MapEntry(0x3051, 1, 8), MapEntry(0x3051, 2, 16), MapEntry(0x3051, 3, 16)))
 LITE_MAPPING = PdoMapping((MapEntry(0x305B, 1, 8), MapEntry(0x305B, 2, 16)))
 DUTY_MODE = 1  # 01-11 = 1 (Duty, §16): Lite JG DATA is PWM duty in 0.1 % (§15.2)
@@ -151,7 +158,7 @@ class MultiDrive:
         values = self._values(name, echo, data1, data2)
         with self._motor._op_lock:  # an SDK 01-11 write or configure() cannot slip in before the send
             n = self._require_prepared()
-            motion = name in MOTION or name == "ALM_RST"  # whether the drive resumes after ALM-RST is UNKNOWN
+            motion = starts_motion(name)
             if motion and self._stops != stops:
                 raise SafetyError(f"a stop was sent while {name} waited to be sent: it was not sent")
             if motion:
@@ -238,16 +245,26 @@ class MultiDrive:
             raise SafetyError(f"jog {rpm} exceeds 100.0 % duty (0.1 % units, §15.2)")
         self._send("JG", 0, rpm, stops=self._stops, echo=echo)
 
-    def net_io(self, bits: int, *, confirm: bool = False, echo: bool = True, stop=None) -> None:
-        """NET_IO: set the Net IO X word. stop: as Motor.write_net_io, checked under the Net IO lock; it must
-        only read state, never block, send, or run the stops (Controller.run_stops)."""
+    def net_io(
+        self, bits: int, *, confirm: bool = False, echo: bool = True, stop=None, writer: object | None = None
+    ) -> None:
+        """NET_IO: set the Net IO X word. stop, writer: as Motor.write_net_io, checked under the Net IO lock; stop
+        must only read state, never block, send, or run the stops (Controller.run_stops). 0 is refused where it
+        might not switch every input off, as Motor.clear_net_io."""
         self._need(confirm, "NET-IO")
         if isinstance(bits, bool) or not isinstance(bits, int) or not 0 <= bits <= 0xFFFF:
             raise ConfigError(f"net io bits {bits!r} do not fit 16 bits")
         m, stops = self._motor, self._stops
-        with m._op_lock, m._net_io_x(bits, stop):
-            data2 = bits - 0x10000 if bits & 0x8000 else bits  # DATA2 is signed16
-            self._send("NET_IO", 0, data2, stops=stops, echo=echo)
+        with m._op_lock:
+            self._require_prepared()
+            m._check_writable()
+            m._require_control()
+            logic = m._net_io_logic() if not bits and m.net_io_logic_row else None
+            if not bits and (refusal := m.net_io_stop_refusal(logic)):
+                raise SafetyError(f"{refusal}; X = 0 not written")
+            with m._net_io_x(bits, stop, logic, writer):
+                data2 = bits - 0x10000 if bits & 0x8000 else bits  # DATA2 is signed16
+                self._send("NET_IO", 0, data2, stops=stops, echo=echo)
 
     def _position(self, name: str, value: int, confirm: bool, echo: bool) -> None:
         if self.lite:

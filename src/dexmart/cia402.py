@@ -9,7 +9,13 @@ import logging
 import threading
 import time
 
-from .errors import ConfigError, SafetyError, SessionClosedError, StaleStateError
+from .errors import (
+    ConfigError,
+    SafetyError,
+    SessionClosedError,
+    StaleStateError,
+    TorqueModeError,
+)
 from .frame import Frame
 from .sdo import TX_BASE, download_u16_request
 
@@ -22,6 +28,7 @@ PROFILE_POSITION, PROFILE_VELOCITY, PROFILE_TORQUE, HOMING, CSP, CSV, CST = 1, 3
 # Ks = 300 and 1000 made the velocity loop oscillate at +/-600 per mille of current with no torque asked.
 BASIC_JOINT = -1
 BASIC_JOINT_GAINS = ("07-21", "07-22")  # Kp, Ks: enable_operation() refuses unless both read 0
+TORQUE_MODES = frozenset({BASIC_JOINT, PROFILE_TORQUE, CST})
 CSP_STEP_S = 0.01  # set_position: one step of the velocity cap per 10 ms at most
 MODES = {
     -1: "basic joint control",
@@ -140,6 +147,11 @@ def to_raw(value: int, index: int) -> int:
     return value & ((1 << bits) - 1)
 
 
+def _require_not_stopped(stop, node: int, what: str) -> None:
+    if stop is not None and stop():
+        raise SafetyError(f"node {node}: stopped before {what}; not written")
+
+
 def from_raw(raw: int, index: int) -> int:
     size, signed = _spec(index)
     bits = 8 * size
@@ -184,7 +196,7 @@ class Cia402:
         raw = {1: sdo.read_u8, 2: sdo.read_u16, 4: sdo.read_u32}[size](index, sub)
         return from_raw(raw, index)
 
-    def _write(self, index: int, sub: int, value: int, what: str, *, motion: bool = False) -> None:
+    def _write(self, index: int, sub: int, value: int, what: str, *, motion: bool = False, stop=None) -> None:
         size, _ = _spec(index)
         raw = to_raw(value, index)
         m = self._motor
@@ -194,6 +206,7 @@ class Cia402:
             self._require_prepared()  # under _op_lock: an SDK 01-11 write or configure() cannot slip in
             if motion and self._stopped:
                 raise SafetyError("a stop was sent: call enable_operation(confirm=True) to move again")
+            _require_not_stopped(stop, m.node, what)
             m._require_control()  # again at the action: the file may have changed since prepare(); stops skip _write
             m._check_writable()
             if index == 0x6040 and raw & ENABLE_OPERATION == ENABLE_OPERATION:
@@ -301,8 +314,8 @@ class Cia402:
                 )
             time.sleep(0.01)
 
-    def _control(self, word: int, what: str, *, motion: bool = False) -> None:
-        self._write(0x6040, 0, word, what, motion=motion)
+    def _control(self, word: int, what: str, *, motion: bool = False, stop=None) -> None:
+        self._write(0x6040, 0, word, what, motion=motion, stop=stop)
 
     def _stop_down(self, word: int) -> None:
         """Ungated stop word, but never from a lower state where it would advance the state machine
@@ -337,13 +350,21 @@ class Cia402:
         """Stop-like (operation enabled -> ready to switch on): ungated, like disable_voltage()."""
         self._stop_down(SHUTDOWN)
 
-    def switch_on(self, *, confirm: bool = False) -> None:
-        """Transition 3 switches the power stage on (§17.1.4.1)."""
+    def switch_on(self, *, confirm: bool = False, stop=None) -> None:
+        """Transition 3 switches the power stage on (§17.1.4.1). stop: as in enable_operation()."""
         if not confirm:
             raise SafetyError("switch_on energizes the power stage: pass confirm=True")
         self._require_prepared()
+        _require_not_stopped(stop, self._motor.node, "controlword switch on")
         self.enabled = True  # set before the frame: close() must disable voltage
-        self._control(SWITCH_ON, "controlword switch on")
+        try:
+            self._control(SWITCH_ON, "controlword switch on", stop=stop)
+        finally:
+            self._resend_disable_voltage_if_stopped()
+
+    def _resend_disable_voltage_if_stopped(self) -> None:
+        if not self.enabled:
+            self._stop_word(DISABLE_VOLTAGE)
 
     def disable_operation(self) -> None:
         """Stop-like (operation enabled -> switched on): ungated, like disable_voltage()."""
@@ -377,15 +398,26 @@ class Cia402:
             self._stop_word(QUICK_STOP)
 
     def enable_operation(
-        self, *, confirm: bool = False, timeout: float = 1.0, allow_gains: bool = False
+        self,
+        *,
+        confirm: bool = False,
+        timeout: float = 1.0,
+        allow_gains: bool = False,
+        allow_torque: bool = True,
+        stop=None,
     ) -> None:
         """Walk shutdown -> switch on -> enable operation, checking the statusword after each step.
-        allow_gains: Basic Joint Control with Kp or Ks set (bench measurements only)."""
+        allow_gains: Basic Joint Control with Kp or Ks set (bench measurements only). allow_torque=False:
+        refused in a torque mode (6060h or 6061h in TORQUE_MODES), for callers that run no torque or speed
+        guard; checked again right before the enable word. stop: called right before each write after
+        Shutdown; True (or a raise) refuses that write and the rest of the walk."""
         if not confirm:
             raise SafetyError("enable_operation energizes the motor: pass confirm=True")
         self._require_prepared()
-        # Before any controlword: a refusal leaves the drive as it was. 6060h too, in case 6061h lags it.
-        if not allow_gains and BASIC_JOINT in (self.read_object(0x6060), self.mode_display()):
+        modes = {self.read_object(0x6060), self.mode_display()}
+        if not allow_torque:
+            self._require_no_torque_mode(modes)
+        if not allow_gains and BASIC_JOINT in modes:
             self._require_no_gains()
         self._enable_starts()
         state = self.state()
@@ -400,12 +432,14 @@ class Cia402:
             self._control(SHUTDOWN, "controlword shutdown", motion=True)
             self._wait_state("ready_to_switch_on", timeout)
         if self.state() == "ready_to_switch_on":
-            self._control(SWITCH_ON, "controlword switch on", motion=True)
+            self._control(SWITCH_ON, "controlword switch on", motion=True, stop=stop)
             self._wait_state("switched_on", timeout)
         # _op_lock from the gain check to the enable word: a 07-21/07-22 write (Motor._write checks `enabled`
         # under the same lock) lands before the check or is refused, never in between
         with self._motor._op_lock:
             mode = self.mode_display()
+            if not allow_torque:
+                self._require_no_torque_mode({self.read_object(0x6060), mode})
             target = _ZERO_TARGET.get(mode)
             if target is not None:  # an old set-point must not act the moment operation is enabled
                 self._write(target, 0, 0, f"{target:04X}h = 0 before enable operation", motion=True)
@@ -419,7 +453,7 @@ class Cia402:
                 for index in (0x6071, 0x60B2, 0x60FF):
                     self._write(index, 0, 0, f"{index:04X}h = 0 before enable operation", motion=True)
                 self._write(0x607A, 0, self.position(), "607Ah = 6064h before enable operation", motion=True)
-            self._control(ENABLE_OPERATION, "controlword enable operation", motion=True)
+            self._control(ENABLE_OPERATION, "controlword enable operation", motion=True, stop=stop)
         self._wait_state("operation_enabled", timeout)
 
     def _enable_starts(self, stopped=None) -> bool:
@@ -431,6 +465,13 @@ class Cia402:
             self._strong_stop = False
         self.csp_target = None
         return True
+
+    @staticmethod
+    def _require_no_torque_mode(modes: set[int]) -> None:
+        if modes & TORQUE_MODES:
+            raise TorqueModeError(
+                "enable_operation in a torque mode needs allow_torque=True and a torque guard"
+            )
 
     def _require_no_gains(self) -> None:
         for pid in BASIC_JOINT_GAINS:

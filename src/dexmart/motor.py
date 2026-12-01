@@ -94,6 +94,10 @@ def write_refusal(entry: Entry, access_level: int) -> str | None:
     return None
 
 
+def _is_net_io_input_row(param: ParamId) -> bool:
+    return param.group == 9 and param.item <= 16
+
+
 def _monitor_signed(driver: DriverFile):
     """(index, sub) of signed monitor registers, from the .ddi2 file."""
     from .driverlist import modbus_to_sdo
@@ -300,6 +304,7 @@ class Motor:
         self._net_io_lock = threading.Lock()
         self._net_io_stops = 0
         self._net_io_owner: int | None = None
+        self._net_io_writer: object | None = None
         self._multidrive = None
         self._cia402 = None
         self._multidrive_lite = None
@@ -793,7 +798,8 @@ class Motor:
             raise SafetyError(
                 f"a write to the {target} table needs expected=, the {target} value shown before the write"
             )
-        index, sub = ParamId.parse(pid).address(target)
+        param = ParamId.parse(pid)
+        index, sub = param.address(target)
         # 09-17 selects the dynamic page: never between read_dynamic()'s select and read
         page_lock = self._dynamic_lock if pid == "09-17" else contextlib.nullcontext()
         with page_lock, self._op_lock:
@@ -810,6 +816,7 @@ class Motor:
                 # and Kp pulls the shaft back to the 607Ah recorded at enable. Under _op_lock, as the check in
                 # enable_operation(): a write waiting for the lock cannot land between that check and enable.
                 raise SafetyError(f"{pid} (Basic Joint Control gain) is not written while CiA 402 is enabled")
+            self._check_net_io_row(param, target)
             return self._write_locked(
                 pid, entry, index, sub, raw, target, invalidate, stop, page_select, expected
             )
@@ -1128,7 +1135,7 @@ class Motor:
         """(X input word 3014h, Y output word 301Eh)."""
         return self._sdo.read_u16(NET_IO_X, 0), self._sdo.read_u16(NET_IO_Y, 0)
 
-    def write_net_io(self, x: int, *, confirm: bool = False, stop=None) -> None:
+    def write_net_io(self, x: int, *, confirm: bool = False, stop=None, writer: object | None = None) -> None:
         """Set the Net IO X word. X functions can start motion (09-01..15: FWD, REV, SERVO-ON).
         A stop for this motor since the call began (stop_count) refuses the write, checked with stop, unless X = 0
         and net_io_stop_refusal() is empty: that X = 0 is itself the Net IO stop.
@@ -1136,6 +1143,8 @@ class Motor:
         True refuses the write. Turn it True before the stops run, and their X = 0 never precedes this X.
         stop must only read state: it must not block, send, or run the stops (Controller.run_stops), which
         take the same lock; a stop that runs them gets a SafetyError from the Net IO stop.
+        writer: kept as net_io_writer once this X != 0 passes the stop check; another X != 0 write, an
+        acknowledged X = 0 or a stop sets it back to None.
         An X = 0 whose result is unknown (no reply, transport error) leaves the stops sending X = 0."""
         gen = self._stop_gen  # first: a stop from here on refuses the write
         if not confirm:
@@ -1149,12 +1158,14 @@ class Motor:
             # X = 0 is itself the Net IO stop, except where it might not switch every input off
             return self._stop_gen != gen and (x != 0 or bool(self.net_io_stop_refusal()))
 
-        self._write_net_io(x, stopped)
+        self._write_net_io(x, stopped, writer=writer)
 
-    def _write_net_io(self, x: int, stop, logic_read_under_lock: int | None = None) -> None:
+    def _write_net_io(
+        self, x: int, stop, logic_read_under_lock: int | None = None, writer: object | None = None
+    ) -> None:
         with self._op_lock:
             self._check_writable()
-            with self._net_io_x(x, stop, logic_read_under_lock) as logic:
+            with self._net_io_x(x, stop, logic_read_under_lock, writer) as logic:
                 try:
                     self._download(NET_IO_X, 0, x, f"Net IO X = {x:04X}h")
                 except _NOT_SENT:
@@ -1166,7 +1177,17 @@ class Motor:
             if self._net_io_stop_done(x, logic):
                 with self._net_io_lock:
                     if self._net_io_stops == stops:
-                        self._net_io_written = False
+                        self._net_io_written, self._net_io_writer = False, None
+
+    @property
+    def net_io_on(self) -> bool:
+        """X may be on: a write_net_io() set the mark and no acknowledged X = 0 cleared it; the stops send X = 0."""
+        return self._net_io_written
+
+    @property
+    def net_io_writer(self) -> object | None:
+        """writer= of the X != 0 write that left X on; None once X = 0 was acknowledged or a stop ran."""
+        return self._net_io_writer
 
     def clear_net_io(self, *, confirm: bool = False) -> None:
         """X = 0 as the Net IO stop, under the write gates. Refused where X = 0 might not switch every input off
@@ -1198,7 +1219,9 @@ class Motor:
         self._write_net_io(0, None, logic_read_under_lock)
 
     @contextlib.contextmanager
-    def _net_io_x(self, x: int, stop=None, logic_read_under_lock: int | None = None):
+    def _net_io_x(
+        self, x: int, stop=None, logic_read_under_lock: int | None = None, writer: object | None = None
+    ):
         if not x and logic_read_under_lock is None and self.net_io_logic_row:
             logic_read_under_lock = self._net_io_logic()
         with self._net_io_lock:
@@ -1206,7 +1229,7 @@ class Motor:
             try:
                 self._check_writable()
                 logic = self._require_net_io(x, logic_read_under_lock)
-                written = self._net_io_written
+                written, last_writer = self._net_io_written, self._net_io_writer
                 self._register_stop(self._net_io_off)
                 if x:
                     self._net_io_written = True
@@ -1216,11 +1239,13 @@ class Motor:
                 except BaseException:
                     self._net_io_written = written
                     raise
+                if x:
+                    self._net_io_writer = writer
                 self.enable_attempted = True
                 try:
                     yield logic
                 except _NOT_SENT:
-                    self._net_io_written = written
+                    self._net_io_written, self._net_io_writer = written, last_writer
                     raise
             finally:
                 self._net_io_owner = None
@@ -1276,16 +1301,18 @@ class Motor:
         return ""
 
     def _net_io_logic(self) -> int:
-        """RAM 09-16, read at its fixed object: not 0 inverts the Net IO inputs (v8)."""
+        """RAM 09-16, read at its fixed object: each set bit inverts one Net IO input (DRIVERLIST 09-16 NET-IO note)."""
         return self._sdo.read_u16(0x303C + 9, 16)
 
     def _net_io_off(self) -> bool:
         """Stop action: X = 0 after a write_net_io() of this session. FD does not stop a run that a Net IO
         input started (bench 2026-11-16, PJI106: FWD kept turning through five FDs, X = 0 stopped it).
         Ungated, like the CiA 402 stop words. Under inverted logic 0 would switch inputs on (v8; UNKNOWN on
-        hardware), so X is left alone there and the caller is told. False when this session wrote no X."""
+        hardware), so X is left alone there and the caller is told; net_io_writer is cleared even then. False
+        when this session wrote no X."""
         self._check_net_io_owner()
         with self._net_io_lock:
+            self._net_io_writer = None
             if not self._net_io_written:
                 return False
             self._net_io_off_locked()
@@ -1825,11 +1852,20 @@ class Motor:
         if reason:
             raise SafetyError(f"node {self.node}: {reason}")
 
+    def _check_net_io_row(self, param: ParamId, target: str) -> None:
+        if self._net_io_written and target in WRITE_TARGETS and _is_net_io_input_row(param):
+            raise SafetyError(
+                f"node {self.node}: {param} is not written while Net IO X may be on; "
+                "clear X first (an acknowledged X = 0, or a stop), then write"
+            )
+
     def _check_row_writable(self, pid: str, raw: int, target: str) -> None:
         entry = self.param_info(pid)
         self._check_rule(entry)
         raw = entry.check_raw(raw)
-        index, sub = ParamId.parse(pid).address(target)
+        param = ParamId.parse(pid)
+        self._check_net_io_row(param, target)
+        index, sub = param.address(target)
         self._check_mask(pid, entry.writable_mask, index, sub, raw)
         if entry.check_drive_range:
             self._check_drive_range(pid, raw)
@@ -1976,6 +2012,12 @@ class Motor:
                 self.watchdog_tripped = False  # the zero-gain MIT while disabled is allowed again
             self._cond.notify_all()
 
+    @property
+    def mit_on(self) -> bool:
+        """FC or a MIT frame sent and no FD since (disable() or the watchdog's)."""
+        with self._cond:
+            return self._mit_active
+
     # watchdog: the drive's own CAN timeout (05-23) is off by default and any SDO traffic resets it
     @property
     def watchdog(self) -> float | None:
@@ -2066,11 +2108,15 @@ class Motor:
                 self._cond.wait(delay)
             delay = min(delay * 2, 0.1)
 
-    def set_zero(self, *, confirm: bool = False) -> None:
+    def set_zero(self, *, confirm: bool = False, in_motor_mode: bool = False) -> None:
+        """FE. Refused in motor mode (FC or a MIT frame sent, no FD since): with Kp set the new zero is a
+        position step. in_motor_mode=True: the caller sent a zero-gain MIT frame first (bench measurements)."""
         if not confirm:
             raise SafetyError("set_zero needs confirm=True")
         self._require_mit_id()
         with self._op_lock:
+            if self.mit_on and not in_motor_mode:
+                raise SafetyError(f"node {self.node}: set_zero in motor mode; send FD (disable) first")
             self._require_prepared()
             self._session.send(Frame(self.node, mit.SET_ZERO))
 

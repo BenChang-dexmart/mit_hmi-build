@@ -287,6 +287,7 @@ class Controller:
                 for motor in affected:
                     if motor._cia402 is not None and motor._cia402.enabled:
                         motor._cia402.disable_voltage()  # SDO: not processed in Stopped (CiA 301)
+                    motor._net_io_off()
             comm = command == NmtCommand.RESET_COMMUNICATION
             if comm:  # before the send: the boot-up may be handled before send() returns
                 for motor in affected:

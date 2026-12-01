@@ -23,6 +23,7 @@ from dexmart.errors import ConfigError, SafetyError
 
 from . import theme
 from .i18n import T
+from .minimaster import Holder
 from .worker import JobCancelled, brief, describe
 
 log = logging.getLogger(__name__)
@@ -179,6 +180,7 @@ class MultiDrivePage(ttk.Frame):
         self._gen = 0  # raised by 全部 ISTOP and by closing the window: a running send stops sending motion
         self._undo = "free"  # the stop a motion command that raced that stop gets afterwards
         self.driven: set[int] = set()  # nodes this window sent motion to since it was last closed (worker)
+        self.queued: set[int] = set()
         self.commands = LITE_COMMANDS if lite else MD_COMMANDS
         top = ttk.Frame(self)
         top.pack(fill="x")
@@ -395,8 +397,8 @@ class MultiDrivePage(ttk.Frame):
             if r.node in busy:
                 self._refused(self._other_text(r.node))
                 return
-            if self.app.control_holder(self.app.controller.motors[r.node]) == "MIT":
-                self._refused(T("Node {n} 由 {w} 控制中，請先停止。", n=r.node, w="MIT"))
+            if self.app.control_holder(self.app.controller.motors[r.node]) is Holder.MIT:
+                self._refused(T("Node {n} 由 {w} 控制中，請先停止。", n=r.node, w=Holder.MIT.value))
                 return
         gen, own = self.app.stop_gen, self._gen
         counts = {r.node: self.app.net_io_stop_count(r.node) for r in rows}
@@ -420,6 +422,7 @@ class MultiDrivePage(ttk.Frame):
                 return
         lite = self.lite
         self._busy = True
+        self.queued = {r.node for r in motion}
 
         def stopped():
             return self.app.stop_gen != gen or self._gen != own
@@ -476,6 +479,7 @@ class MultiDrivePage(ttk.Frame):
 
         def done(result):
             self._busy = False
+            self.queued = set()
             if isinstance(result, JobCancelled):
                 self.app.note(str(result) or T("已按停止"), theme.DANGER)
                 return
@@ -560,9 +564,9 @@ class MultiDrivePage(ttk.Frame):
                 return
         gen, own = self.app.stop_gen, self._gen
         motor = self.motor
-        self._busy = True
-
         ids = {r.sub_id for r in motion}
+        self._busy = True
+        self.queued = set(ids)
 
         def stopped():
             return self.app.stop_gen != gen or self._gen != own
@@ -588,6 +592,7 @@ class MultiDrivePage(ttk.Frame):
 
         def done(result):
             self._busy = False
+            self.queued = set()
             if isinstance(result, JobCancelled):
                 self.app.note(str(result) or T("已按停止"), theme.DANGER)
                 return
@@ -719,7 +724,7 @@ class MultiDrivePage(ttk.Frame):
             )
 
 
-class MultiDriveWindow(tk.Toplevel):
+class MultiDriveWindow(theme.ShownToplevel):
     """Hidden until opened; closing sends FREE to drives that got a motion command (as MIT closing sends FD)."""
 
     def __init__(self, app, lite: bool):
@@ -732,6 +737,11 @@ class MultiDriveWindow(tk.Toplevel):
         self.withdraw()
 
     def show(self):
+        app = self.page.app
+        if app.refuse_beside_minimaster(
+            self.title(), app.controller.motors.values() if app.controller else ()
+        ):
+            return
         self.deiconify()
         self.lift()
         theme.keep_content_size(self)

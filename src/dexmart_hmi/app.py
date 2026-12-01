@@ -26,6 +26,7 @@ from dexmart.motor import write_refusal
 from . import detect, log, search, theme
 from .daterange import LOG_NAME, MonthCalendar, RangePick, logged_days
 from .i18n import LANGS, T, lang, set_lang
+from .minimaster import Holder, LinkSubIds, RunKind, UnreportedFreeErrors
 from .worker import (
     CANCELLED,
     CMD_DENY,
@@ -1120,10 +1121,11 @@ class AdvancedDialog(tk.Toplevel):
     def _allowed(self) -> bool:
         return self.app.motor is None or not self._busy(T("驅動器型號"), self.app.motor)
 
-    def _busy(self, title: str, m) -> bool:
+    def _busy(self, title: str, m, gen: int | None = None) -> bool:
         """True, with a box, while a control window or a Net IO run input holds motor m (the change clears
-        prepare() and the pages are bound again)."""
-        if self.app.refuse_while_controlled(title, m):
+        prepare() and the pages are bound again). gen: also True, silently, after a stop since stop count gen."""
+        app = self.app
+        if not app.still_free_after_confirm(title, m, app.stop_gen if gen is None else gen):
             return True
         if self.app.mit_group.active():  # driver_file_changed rebinds every page: the group would get FD
             self.app.warn(title, T("MIT 多軸控制執行中，請先停止。"), parent=self)
@@ -1182,7 +1184,8 @@ class AdvancedDialog(tk.Toplevel):
         access level, as in A_HMI."""
         app = self.app
         m = app.require_motor()
-        if m and not self._busy(title, m) and app.confirm(title, text):
+        gen = app.stop_gen
+        if m and not self._busy(title, m) and app.confirm(title, text) and not self._busy(title, m, gen):
 
             def done(_result):
                 app.note(T("{what}：已送出", what=title), theme.OK)
@@ -1698,6 +1701,10 @@ class App(tk.Tk):
             )
             self.lang_var.set(lang())
             return
+        if self.minimaster.busy():
+            self.warn(T("語言"), T("Mini-Master 有指令執行中或讓馬達運轉中，請先停止再切換語言。"))
+            self.lang_var.set(lang())
+            return
         if self.netio.page.motion_on():  # the new window would not know the input is on (as select_axis)
             messagebox.showwarning(
                 T("語言"), T("Net IO 仍開著會讓馬達運轉的輸入：請先在 Net IO 視窗按「全部取消」再切換語言。")
@@ -1713,7 +1720,7 @@ class App(tk.Tk):
 
     def _rebuild(self):
         self._close_axis_windows()  # reopened in the new language on demand
-        capture = self.minimaster.capture  # the bus capture outlives the window rebuild
+        old = self.minimaster
         for page in self._listeners:
             page.on_disconnected()
         for win in (
@@ -1730,7 +1737,12 @@ class App(tk.Tk):
         self._label_menu()
         self._build()
         self._retitle()
-        self.minimaster.capture = capture
+        self.minimaster.capture, self.minimaster.held, self.minimaster.pending, self.minimaster.subids = (
+            old.capture,
+            old.held,
+            old.pending,
+            old.subids,
+        )
         if self.motor is not None:
             self._show_connection()
             for page in self._listeners:
@@ -1984,6 +1996,7 @@ class App(tk.Tk):
             log.info("connect", backend=s["backend"], channel=s["channel"], online=list(result[1]))
             controller, online, current, self.model_source = result
             controller.access_level = self.access_level
+            self.minimaster.subids = LinkSubIds()
             self.controller = controller
             self.online = set(online)
             self._last_retry, self._tried = 0.0, {}
@@ -2055,6 +2068,8 @@ class App(tk.Tk):
             messagebox.showwarning(
                 T("目前軸"), T("Net IO 仍開著會讓馬達運轉的輸入：請先在 Net IO 視窗按「全部取消」再切換軸。")
             )
+            return
+        if self.netio.shown and self.refuse_beside_minimaster(T("目前軸"), [self.controller.motors[node]]):
             return
         for page in self._listeners:
             page.on_disconnected()
@@ -2212,7 +2227,11 @@ class App(tk.Tk):
         at a time (Session._sdo_lock), so a CiA 402 stop word or the Net IO clear would wait behind that read
         for its timeout (review 2026-11-16: the stops themselves do not use the worker)."""
         motors = self.controller.motors.values()
-        return any(self.control_holder(m) for m in motors) or self.netio.page.motion_on()
+        return (
+            any(self.control_holder(m) for m in motors)
+            or self.netio.page.motion_on()
+            or bool(self.minimaster.in_flight)
+        )
 
     def probe(self, node: int, read=None, then=None) -> bool:
         """Queue one read of a connected node: an SDO timeout marks it offline, an answer from an offline node
@@ -2461,12 +2480,14 @@ class App(tk.Tk):
 
     def configure_drive(self):
         m = self.require_motor()
+        gen = self.stop_gen
         if (
             m
             and not self.refuse_while_controlled("Configure", m)
             and self.confirm(
                 "Configure", T("送出 Configure？\nRAM 中生效方式為 C 的參數會生效（不會寫入 EEP）。")
             )
+            and self.still_free_after_confirm("Configure", m, gen)
         ):
             self.run(
                 lambda: m.configure(confirm=True),
@@ -2504,6 +2525,11 @@ class App(tk.Tk):
         return self._stops_all, self._stops_axis[m.node], m.stop_count
 
     def emergency_stop(self):
+        failed = self._emergency_stop()
+        if failed:
+            self.after(0, self.minimaster.report_free_failed, failed)
+
+    def _emergency_stop(self) -> UnreportedFreeErrors:
         """FD to every motor right now on the Tk thread (disable() is lock-free), then the registered
         Multi-Drive / CiA 402 stops on a side thread so a slow SDO never delays an FD."""
         self.count_stop()
@@ -2524,11 +2550,12 @@ class App(tk.Tk):
             pass
         self.netio.page.clear_ticks()
         if controller is None:
-            return
+            return self._stop_minimaster()
         motors = list(controller.motors.values())
-        net_io = [m for m in motors if m._net_io_written]
+        net_io = [m for m in motors if m.net_io_on]
         cia402 = {m.node for m in motors if m._cia402 is not None}
         self._start_stops(lambda failed: self._run_stops(controller, motors, failed), net_io, cia402)
+        free_failed = self._stop_minimaster()
         if fd_errors:
             detail = "; ".join(f"Node {n}: {', '.join(e)}" for n, e in sorted(fd_errors.items()))
             log.error("emergency stop: FD not sent", detail=detail)
@@ -2539,8 +2566,16 @@ class App(tk.Tk):
             for window in (self.md_window, self.md_lite_window):  # FREE to the SubIDs they drove
                 window.page.close_stop()
             self.note(T("UART 連線沒有停止命令：Net IO 請按「全部取消」，必要時切斷電源。"), theme.DANGER)
-            return
+            return free_failed
         self.note(T("已送出停止（FD）"), theme.DANGER)
+        return free_failed
+
+    def _stop_minimaster(self) -> UnreportedFreeErrors:
+        try:
+            return self.minimaster.on_stop()
+        except Exception as exc:
+            log.error("emergency stop: Mini-Master stop failed", error=repr(exc))
+            return UnreportedFreeErrors([])
 
     def _start_stops(self, run, net_io, cia402: AbstractSet[int] = frozenset()) -> None:
         failed: dict[int, list[str]] = {}
@@ -2634,38 +2669,72 @@ class App(tk.Tk):
             show = messagebox.showerror if failed.keys() & cia402 else self.error
             show(T("緊急停止"), T("停止命令沒有確認，請立即切斷馬達電源！\n（{e}）", e=detail))
 
-    def control_holder(self, m=None) -> str:
-        """Name of the window that controls motor m (default: the current axis) right now, else ""."""
+    def control_holder(self, m=None, *, own: bool = True) -> Holder | None:
+        """The window that controls motor m (default: the current axis) right now. Mini-Master last: a run it
+        started on m that the SDK still has on (any axis); own=False leaves Mini-Master out (it asks)."""
         m = m or self.motor
         if m is None:
-            return ""
-        if (m is self.motor and self.mit.active()) or self.mit_group.page.holds(m):
-            return "MIT"
-        if m is self.motor and self.cia402.active():
-            return "CiA 402"
-        for window, name in ((self.md_window, "Multi-Drive"), (self.md_lite_window, "Multi-Drive Lite")):
-            if m.node in window.page.driven:
-                return name
-        return ""
+            return None
+        mine = self.minimaster.holds(m) if own else None
+        if (m is self.motor and self.mit.active()) or self.mit_group.page.holds(m) or mine is Holder.MIT:
+            return Holder.MIT
+        if self.netio.page.sending_to(m):
+            return Holder.NET_IO
+        if (
+            m is self.motor
+            and self.cia402.active()
+            and (m.node, RunKind.CIA402) not in {*self.minimaster.held, *self.minimaster.pending}
+        ):
+            return Holder.CIA402
+        for window, holder in (
+            (self.md_window, Holder.MULTI_DRIVE),
+            (self.md_lite_window, Holder.MULTI_DRIVE_LITE),
+        ):
+            if m.node in window.page.driven or m.node in window.page.queued:
+                return holder
+        return mine
+
+    def refuse_beside_minimaster(self, title: str, motors) -> bool:
+        """True, with a note, when Mini-Master runs one of motors or has a send for it queued: a control
+        window does not open beside it (Mini-Master refuses motion while one is open)."""
+        nodes = [m.node for m in motors if m is not None and self.minimaster.holds(m)]
+        if not nodes:
+            return False
+        self.warn(
+            title,
+            T(
+                "Mini-Master 讓 Node {n} 運轉中或有指令未完成，請先停止再開啟這個視窗。",
+                n=", ".join(map(str, nodes)),
+            ),
+        )
+        return True
 
     def refuse_while_controlled(self, title: str, m=None, *, mit_only: bool = False) -> bool:
         """True, with a box, when motor m is under control: a parameter write makes MIT stop sending (the
         watchdog then sends FD and a held load drops), and Configure or a 01-11 write changes the mode."""
         holder = self.control_holder(m)
-        if not holder or (mit_only and holder != "MIT"):
+        if not holder or (mit_only and holder is not Holder.MIT):
             return False
-        log.info("refused while controlled", what=title, holder=holder)  # bench 2026-11-16: left no trace
-        self.warn(title, T("{w} 控制中：請先停止（Disable、Disable Voltage 或關閉該視窗）再執行。", w=holder))
+        w = holder.value
+        log.info("refused while controlled", what=title, holder=w)  # bench 2026-11-16: left no trace
+        self.warn(title, T("{w} 控制中：請先停止（Disable、Disable Voltage 或關閉該視窗）再執行。", w=w))
         return True
+
+    def still_free_after_confirm(self, title: str, m, gen: int, *, mit_only: bool = False) -> bool:
+        return self.stop_gen == gen and not self.refuse_while_controlled(title, m, mit_only=mit_only)
 
     def _quit(self):
         self.save()
         if self.controller is not None:
-            self.emergency_stop()
+            free_failed = self._emergency_stop()
             controller = self.controller
+            if not controller.can_frames:
+                free_failed.extend(self.minimaster.free_after_broadcast(controller.transport))
             self.controller = None
             try:
                 controller.close()
             except Exception:
                 pass
+            if free_failed:
+                self.minimaster.report_free_failed(free_failed)
         self.destroy()

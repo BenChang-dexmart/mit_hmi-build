@@ -115,7 +115,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <tr><td>Net IO</td><td>開啟 Net IO 視窗，見 6.3</td></tr>
 <tr><td>Multi-Drive</td><td>一次對多顆驅動器送 Multi-Drive 指令，見 6.5</td></tr>
 <tr><td>Multi-Drive Lite</td><td>Multi-Drive 的精簡指令集，見 6.5</td></tr>
-<tr><td>Mini-Master</td><td>顯示匯流排上的每一幀，並可送出 SDO 讀取與停止幀，見 6.6</td></tr>
+<tr><td>Mini-Master</td><td>顯示匯流排上的每一幀，並可送出 SDO 讀取與停止幀；存取等級 3 可送會讓馬達運轉的幀，見 6.6</td></tr>
 <tr><td>參數複製到多顆馬達…</td><td>把目前軸的 EEP 參數複製到其他馬達，見 3.6</td></tr>
 <tr><td>清除歷史紀錄</td><td>清除 Alarm、COM_Error 與 1003h 錯誤歷史（無法復原）</td></tr>
 <tr><td>Reset Drive（NMT Reset Node）</td><td>驅動器重新開機，放掉出力，RAM 回到 EEP 的值</td></tr>
@@ -237,7 +237,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <p>UART 上的不同處：</p>
 <ul>
 <li><b>Multi-Drive／Lite</b>：送一個廣播幀（站號 0）給所有 SubID，指令表與 A_HMI 相同（多了 JGF、JGR、JGS、JG0、MR、MA，少了 CAN 版的 ALM-RST、BRAKE、NET-IO、SO）。SubID 可以直接輸入。Data1／Data2 照輸入送出。不勾 Echo 時指令碼加 100。Lite 的 Echo 勾選表示回傳全部項目。送出區與接收區的位元組以 16 進位顯示。運轉指令送出前會確認；關閉視窗與緊急停止會對送過運轉指令的 SubID 送 FREE。</li>
-<li><b>Mini-Master</b>：輸入以空白分開的 16 進位位元組，例如 <code>FF 03 80 00 00 05</code>。勾選「加檢查碼」時自動加上 CRC（RTU）或 <code>:</code>、LRC、CR LF（ASCII）。送出與收到的位元組以 16 進位顯示。只送讀取（FC3）與停止指令。</li>
+<li><b>Mini-Master</b>：輸入以空白分開的 16 進位位元組，例如 <code>FF 03 80 00 00 05</code>。勾選「加檢查碼」時自動加上 CRC（RTU）或 <code>:</code>、LRC、CR LF（ASCII）。送出與收到的位元組以 16 進位顯示。送讀取（FC3）與停止指令；存取等級 3 另外可送含運轉指令的 Multi-Drive／Lite 廣播（見 6.6）。</li>
 <li><b>Reset Drive</b>：送 DTR 重置訊號（同 A_HMI 的「重置驅動器」）。一般只有 A／B 兩線的 USB 轉 RS-485 轉接器沒有接 DTR，按了驅動器不會重開：這時請把驅動器斷電再上電。</li>
 </ul>
 <p><b>UART 上沒有通用的停止命令。</b>按緊急停止時，只對 Multi-Drive 送過運轉指令的 SubID 送 FREE；狀態列會提示 Net IO 要按「全部取消」，必要時切斷電源。</p>
@@ -476,6 +476,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <tr><td>重新讀取</td><td>重讀驅動器的輸入狀態與 09-01～09-16。切換目前軸後要先讀取才能送出。</td></tr>
 </table>
 <p>不能送出的情況：沒有參數檔（讀不到功能）；09-16 不是 0（反向邏輯，任一位元都算，包括沒有指定功能的輸入）；參數檔的 09-16 不是 Net IO 作動邏輯（部分型號把 09-16 用在 RS485 設定、通訊 ID 等，這時停止無法確定能關閉輸入）；按了緊急停止、MIT 的 Disable 或「全部取消」，而停止還沒做完。前三種情況下「全部取消」也不能送出，請切斷電源。不要用把 09-16 改回 0 的方式取消：X 中已是 1 的輸入可能在改回的當下變成 ON。</p>
+<p>本程式這次連線送出開啟輸入的 Net IO 值之後（任何視窗，包括 Mini-Master），到驅動器回覆了把輸入設為 0 的寫入（「全部取消」或緊急停止）為止，09-01～09-16 的 RAM 與 EEP 都不寫（參數頁、小算盤、參數複製、Mini-Master 都拒絕）：輸入開著時改功能或改成反向邏輯可能讓馬達運轉，反向邏輯也會讓緊急停止清不掉輸入。先按「全部取消」或緊急停止（■／Esc），或中斷連線，再寫。</p>
 
 <h3>輸入功能代碼（參數 09-01～09-15）</h3>
 <p>代碼與名稱取自 PJI106、PJI78 參數檔的 09-01 說明。各功能的詳細動作請以驅動器手冊為準；本程式只送出 ON／OFF。</p>
@@ -529,13 +530,26 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <tr><td>循環</td><td>勾選時，清單跑完後從第一行重新開始，直到按「停止執行」。</td></tr>
 <tr><td>停止執行</td><td>停止正在執行的指令清單。關閉視窗、中斷連線、切換軸或切換語言也會停止。</td></tr>
 </table>
-<p><b>只會送出不會讓馬達運轉的幀</b>，其他一律拒送並說明原因：</p>
+<p><b>任何存取等級都可以送</b>（不跳確認框）：</p>
 <ul>
 <li>SDO 讀取請求：ID = 600h + Node，第一個位元組 40h。</li>
 <li>MIT 的 FD（停止），只能送給已連線的 Node。</li>
 <li>Multi-Drive／Lite 的 FREE 與 ISTOP，只能送給已在 Multi-Drive 視窗準備好的 Node。</li>
 </ul>
-<p class="small">SDO 寫入、NMT、MIT 命令、Enable 等都不能從這裡送出。</p>
+<p><b>存取等級 3 才能送、會讓馬達運轉的幀</b>（進階 → 進階設定輸入密碼）。每一幀送出前確認一次；指令清單整份只確認一次。程式把幀解讀成對應的操作，經過和其他視窗相同的檢查再送出，所以送出的幀和輸入的相同，但超出範圍或缺少準備時會拒送並說明原因：</p>
+<table>
+<tr><th style="width:30%">幀</th><th>經過的檢查與停止方式</th></tr>
+<tr><td>NMT（<code>000#cc nn</code>）、SYNC（<code>080#</code>）</td><td>和 進階 的 NMT 相同：NMT Stop／Reset 前先停止 Multi-Drive 與 CiA 402。</td></tr>
+<tr><td>MIT FC（<code>00n#FFFFFFFFFFFFFFFC</code>）</td><td>先讀 RAM 01-11 要是 6，並讀取 07-23～07-25 的範圍，再送 FC。送出後程式的保護計時開始：0.1 秒內沒有下一個 MIT 控制幀就自動送 FD。所以手動一幀一幀輸入時，馬達只會短暫啟用；要連續控制請用指令清單（DELAY 小於 100 ms）或 MIT 控制視窗。</td></tr>
+<tr><td>MIT 控制幀（<code>00n#</code>…）</td><td>要先送過 FC（程式要用 FC 前讀到的範圍編碼）。力矩照 MIT 視窗的上限處理。急停送 FD。</td></tr>
+<tr><td>MIT Set Zero（<code>00n#FFFFFFFFFFFFFFFE</code>）</td><td>不需要先送 FC（沒讀過範圍時程式先讀）。和 MIT 視窗的 Set Zero 相同，MIT 啟用中（送過 FC 或控制幀、還沒送 FD）不送：先送 FD。零點會永久保留。</td></tr>
+<tr><td>Multi-Drive／Lite 指令（RPDO，<code>2nn#</code>…）</td><td>只送到已在 Multi-Drive 視窗準備好的 RPDO。JG 要先在 Multi-Drive 視窗填過速度上限，且不能超過。急停送 FREE。</td></tr>
+<tr><td>SDO 快速寫入參數（第一個位元組 2B，物件 3001h～3009h EEP、303Dh～3045h RAM）</td><td>和參數頁的寫入相同：參數檔範圍、Lv、寫入後讀回。Mini-Master 讓該 Node 運轉中時不寫 01-11。</td></tr>
+<tr><td>SDO 寫入 Net IO（3014h）</td><td>經過和 Net IO 視窗相同的控制檢查（驅動器型號、參數檔與存取等級）。急停把 X 清為 0。09-16 不是 0（有輸入設成反相）時，X = 0 會打開那些輸入，急停清不掉 X，所以 X = 0 與 X 不是 0 都不送。Net IO 視窗寫 X 不是 0 時也一樣拒送。</td></tr>
+<tr><td>SDO 寫入 CiA 402（6040h、6060h、607Ah、60FFh）</td><td>01-11 要是 5；60FFh、607Ah 要有速度上限：在 CiA 402 視窗填 vmax 並按過 Enable（按 Enable 時才把上限交給程式，只填欄位不算）；CiA 402 仍啟用時不改 6060h。急停送 Disable Voltage。力矩模式（6060h = -1、4、10）與 6071h 不送，驅動器停在力矩模式時也不送 Enable Operation：力矩只能在 CiA 402 視窗送（那裡才有 05-23 檢查與速度保護）。</td></tr>
+</table>
+<p>以下情況拒送：Node 沒有連線（急停無法停止它）；MIT 控制視窗或 MIT 多軸控制正在連續送出（任何一軸）；該 Node 正被 CiA 402、Multi-Drive 或 Net IO 視窗控制（Mini-Master 自己啟用的 CiA 402 不算，CiA 402 視窗開著也一樣；在 CiA 402 視窗按 Enable 後就算那個視窗的）；Multi-Drive、Multi-Drive Lite 或 MIT 多軸控制視窗開著（任何一軸），或 Net IO 視窗開著並顯示這個 Node（狀態列寫「…視窗開著，不送出」，先關閉該視窗）；在 Mini-Master 讓它運轉的期間改控制模式（01-11、6060h）；其他種類的幀（例如分段 SDO 寫入、TPDO 與回覆的 ID）。按 Esc、■ 急停或中斷連線時，正在執行的指令清單會停止，並送出上表的停止命令。Mini-Master 讓一個 Node 運轉的期間（送過 MIT FC 或控制幀到送出 FD 為止，包括 0.1 秒沒有下一幀時自動送出的 FD；CiA 402 啟用、Mini-Master 送過 Multi-Drive 運轉指令，到 Mini-Master 自己送 FREE、SVOFF 或按 Esc 為止；Mini-Master 送出的 Net IO X 不是 0，到驅動器回覆了 X = 0、其他視窗再寫 X（該 Node 改由那個視窗控制），或按了「全部取消」、MIT Disable、Esc、■ 急停為止；UART 的廣播到按 Esc 為止；這些幀排隊等待或正在送出時也算），其他功能把它當成 Mini-Master 控制中，例如參數複製、Configure 與 01-11 的寫入會拒絕（確認框開著時清單開始讓它運轉，按「是」之後也拒絕）；MIT 的期間當成 MIT 控制中，其他參數的寫入也拒絕。這段期間與 Mini-Master 有幀排隊或正在送出、指令清單執行中時，不能切換語言。Mini-Master 讓任何 Node 運轉或有幀排隊時，Multi-Drive、Multi-Drive Lite 與 MIT 多軸控制視窗不會開啟；Net IO 視窗不會開在那個 Node 上，開著時也不能切換到那個軸。一個 Node 同一時間只由一個控制視窗操作。</p>
+<p class="small">UART：任何等級都可以送讀取（FC3）與每一列都是停止指令的 Multi-Drive／Lite 廣播；存取等級 3 另外可以送含運轉指令的 Multi-Drive／Lite 廣播，每個 SubID 都要已連線，JG 不能超過 Multi-Drive 視窗的速度上限，急停時對這些 SubID 送 FREE。寫入（FC6）一律不送，請用參數頁。</p>
 <h3>指令清單</h3>
 <p>指令清單是純文字檔（副檔名 .CL，格式同 A_HMI），一行一個指令，只有兩種：</p>
 <table>
@@ -671,7 +685,7 @@ DELAY 500</pre>
 <tr><th style="width:24%">功能</th><th>現況</th></tr>
 <tr><td>CiA 402 PT</td><td>以 Basic Joint Control（6060h = −1）送出力矩，限速由本程式執行（見 6.2）。只測過 PJI106、空載、正方向、50‰。</td></tr>
 <tr><td>CiA 402 Homing</td><td>驗證過 method 37、33、34（PJI106，空載；33／34 以測試腳本、Homing 速度 10000 inc/s 執行；本視窗的按鈕以 vmax 1000 送過 33 與 34，都完成（34 走了約 17700 inc，用了 73 秒））。method 1、2、3 以 Net IO 的輸入當限位與原點開關測過（PJI106，空載，vmax 4000，各一到兩次）；method 4、5、17 以 Net IO 的輸入當開關測過並完成；18、19、7 沒有完成或結果不明（18 與 7 曾在開關 ON 後停住不動，原因 UNKNOWN）；其餘 method 4～30、實體開關、帶負載未測。<span class="unv" data-mark="M32" data-step="39(d)；8.1 CiA 402 Homing">尚未經實機驗證</span>Homing 的逾時與行程上限由本程式執行（視窗要開著），已在實機驗證（步驟 38，2026-11-17，PJI106，空載，vmax 4000）：行程上限（200000 inc，沒有測 20000）與逾時 10 秒都送出 Quick stop 並跳出警告，正常完成的 method 34 與 method 1 不受影響，同一次 Enable 內第二次 Homing 被拒絕（要先 Disable Voltage 再 Enable）；method 37 確認框的文字沒有記錄。程式關閉或 CAN 斷線時馬達會繼續找原點。</td></tr>
-<tr><td>UART（RS-485、Modbus）</td><td>一個序列埠只連一台驅動器（Multi-Drive 廣播除外）；MIT、CiA 402 只能用 CAN（見 2.5）。Mini-Master 的指令清單只送讀取與停止，含其他幀的 A_HMI 指令清單不能執行，且只在模擬下測過；不能開啟 .PEL2、.PEL 參數檔；Lite 的 Echo 只能全選或不選。</td></tr>
+<tr><td>UART（RS-485、Modbus）</td><td>一個序列埠只連一台驅動器（Multi-Drive 廣播除外）；MIT、CiA 402 只能用 CAN（見 2.5）。Mini-Master 不送寫入（FC6），含寫入的 A_HMI 指令清單不能執行；存取等級 3 的運轉廣播只在模擬下測過；不能開啟 .PEL2、.PEL 參數檔；Lite 的 Echo 只能全選或不選。</td></tr>
 <tr><td>Net IO 未測的功能</td><td>實機用過的輸入功能：Speed 模式的 1、2、5、6、7（煞車）、8（ALM-RST，取消輸入時清掉警報 15）、13（煞車）、17（停止）、21（產生警報 15）；01-11 = 5 的 25、26、27（Homing 開關訊號，在 PV 只擋往該方向的運轉）。14（SERVO-ON）轉動中送出沒有變化，作用未知；10、11（D0、D1）未測。改了 09-01～09-15 要按 Configure 才生效。25、26、27 在 01-11 不是 5 時有沒有作用未測。</td></tr>
 <tr><td>存取等級</td><td>只有等級 0 與 3（同 A_HMI），控制功能不分等級。按 Ok 時等級也會寫入驅動器（見「存取等級寫入驅動器」）。</td></tr>
 <tr><td>分頁拖出</td><td>監視、診斷只能從選單另開視窗，分頁不能用滑鼠拖出。</td></tr>

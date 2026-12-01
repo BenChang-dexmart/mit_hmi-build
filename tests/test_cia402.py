@@ -63,6 +63,16 @@ def test_enable_operation_walks_the_state_machine(cia):
     assert c.state() == "switch_on_disabled"
 
 
+def test_enable_operation_sends_no_word_above_shutdown_once_stop_says_so(cia):
+    controller, motor, drive, c = cia
+    with pytest.raises(SafetyError, match="stop"):
+        c.enable_operation(confirm=True, stop=lambda: drive.controlwords[-1:] == [0x07])
+    assert drive.controlwords == [0x06, 0x07] and c.state() == "switched_on"
+    with pytest.raises(SafetyError, match="stop"):
+        c.switch_on(confirm=True, stop=lambda: True)
+    assert drive.controlwords == [0x06, 0x07]
+
+
 def test_enable_refuses_in_fault_and_fault_reset_recovers(cia):
     controller, motor, drive, c = cia
     drive.od[(0x6041, 0)] = 0x0008
@@ -297,6 +307,22 @@ def test_stop_landing_between_the_check_and_the_download_is_sent_again_after_the
     assert drive.controlwords[-1] == 0x02  # the stop was not left undone by the controlword that followed it
 
 
+def test_a_stop_landing_while_switch_on_goes_out_ends_with_disable_voltage(cia):
+    controller, motor, drive, c = cia
+    real = motor._download
+    fired = []
+
+    def download(index, sub, value, what, size=2):
+        if index == 0x6040 and value == cia402.SWITCH_ON and not fired:
+            fired.append(1)
+            controller.run_stops([motor])
+        real(index, sub, value, what, size=size)
+
+    motor._download = download
+    c.switch_on(confirm=True)
+    assert fired and drive.controlwords[-1] == 0x00 and not c.enabled
+
+
 def test_halt_falls_back_to_quick_stop_when_the_state_cannot_be_read(cia):
     controller, motor, drive, c = cia
 
@@ -448,8 +474,8 @@ def test_stop_down_reading_a_stale_lower_state_after_an_enable_still_stops(cia):
     c.set_mode(cia402.PROFILE_VELOCITY, confirm=True)
     real = c._control
 
-    def control(word, what, *, motion=False):
-        real(word, what, motion=motion)
+    def control(word, what, *, motion=False, stop=None):
+        real(word, what, motion=motion, stop=stop)
         if word == cia402.ENABLE_OPERATION:  # after the write and its resend check: another thread's stop
             c.state = lambda: "switched_on"  # 6041h has not caught up with the 0x0F
             c.disable_operation()
@@ -533,8 +559,67 @@ def test_enable_zeroes_an_old_target_and_set_mode_refuses_while_operating(cia):
     drive.od[(0x60FF, 0)] = 500  # left over from an earlier session
     c.enable_operation(confirm=True)
     assert c.read_object(0x60FF) == 0
-    with pytest.raises(SafetyError, match="operation is enabled"):
+    with pytest.raises(SafetyError, match="enabled"):
         c.set_mode(cia402.PROFILE_TORQUE, confirm=True)
+
+
+def test_set_mode_is_refused_only_while_operation_is_enabled(cia):
+    controller, motor, drive, c = cia
+    c.set_mode(cia402.PROFILE_VELOCITY, confirm=True)
+    c.enable_operation(confirm=True)
+    with pytest.raises(SafetyError, match="operation is enabled"):
+        c.set_mode(cia402.PROFILE_POSITION, confirm=True)
+    c.disable_operation()
+    assert c.state() == "switched_on"
+    c.set_mode(cia402.PROFILE_POSITION, confirm=True)
+    assert c.read_object(0x6060) == cia402.PROFILE_POSITION
+    c.disable_voltage()
+
+
+@pytest.mark.parametrize("mode", sorted(cia402.TORQUE_MODES))
+def test_enable_operation_without_allow_torque_reads_6060h_when_6061h_lags(cia, mode):
+    controller, motor, drive, c = cia
+    drive.od[(0x6060, 0)] = mode & 0xFF
+    drive.od[(0x6061, 0)] = cia402.PROFILE_POSITION
+    words = list(drive.controlwords)
+    with pytest.raises(SafetyError, match="allow_torque"):
+        c.enable_operation(confirm=True, allow_torque=False)
+    assert drive.controlwords == words and not c.enabled
+
+
+def test_enable_operation_without_allow_torque_checks_the_mode_again_before_the_enable_word(cia):
+    controller, motor, drive, c = cia
+    c.set_mode(cia402.PROFILE_POSITION, confirm=True)
+    real = motor._download
+
+    def download(index, sub, value, what, size=2):
+        real(index, sub, value, what, size=size)
+        if index == 0x6040 and value == cia402.SWITCH_ON:
+            drive.od[(0x6060, 0)] = cia402.PROFILE_TORQUE
+
+    motor._download = download
+    with pytest.raises(SafetyError, match="allow_torque"):
+        c.enable_operation(confirm=True, allow_torque=False)
+    assert cia402.ENABLE_OPERATION not in drive.controlwords and c.enabled
+    c.disable_voltage()
+    assert not c.enabled
+
+
+@pytest.mark.parametrize("mode", sorted(cia402.TORQUE_MODES))
+def test_enable_operation_without_allow_torque_leaves_a_torque_mode_drive_as_it_was(cia, mode):
+    controller, motor, drive, c = cia
+    c.set_mode(mode, confirm=True)
+    words = list(drive.controlwords)
+    with pytest.raises(SafetyError, match="allow_torque"):
+        c.enable_operation(confirm=True, allow_torque=False)
+    assert drive.controlwords == words and not c.enabled and c.state() == "switch_on_disabled"
+
+
+def test_enable_operation_without_allow_torque_enables_a_position_mode(cia):
+    controller, motor, drive, c = cia
+    c.set_mode(cia402.PROFILE_POSITION, confirm=True)
+    c.enable_operation(confirm=True, allow_torque=False)
+    assert c.state() == "operation_enabled"
 
 
 def test_stop_down_in_a_lower_state_still_stops_a_racing_enable(cia):

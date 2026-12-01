@@ -7069,6 +7069,18 @@ def test_net_io_all_off_refuses_a_multidrive_net_io_queued_for_that_node(multi, 
     assert drive.od[(0x3014, 0)] == 0 and not page.motor._net_io_written
 
 
+def test_net_io_all_off_clears_an_x_whose_racing_send_ended_with_its_result_unknown(multi, monkeypatch):
+    _quiet(monkeypatch, multi)
+    page, drive = _net_io(multi, {(9, 1): FWD}, x=0)
+    m = page.motor
+    with m._net_io_lock:
+        page.all_off()
+        drive.od[(0x3014, 0)] = 1
+        m._net_io_written = m._write_blocked = True
+    _until(multi, lambda: not multi.stopping())
+    assert drive.od[(0x3014, 0)] == 0 and not m._net_io_written
+
+
 def test_mit_group_axis_switch_and_closing_it_idle_are_not_stops(multi):
     gen = multi.stop_gen
     multi.mit_group.page.on_disconnected()

@@ -1871,6 +1871,30 @@ def test_clear_net_io_sends_x_0_before_a_09_16_write_from_another_thread(rig, mo
     assert order == [0x3014, 0x303C + 9] and drive.ram[(9, 16)] == 1
 
 
+def test_stop_net_io_sends_x_0_after_a_net_io_write_with_unknown_result(rig):
+    controller, motor, drive = rig
+    motor.write_net_io(0b1, confirm=True)
+    motor._write_blocked = True
+    with pytest.raises(SafetyError, match="unknown"):
+        motor.clear_net_io(confirm=True)
+    with pytest.raises(SafetyError, match="confirm"):
+        motor.stop_net_io()
+    motor.stop_net_io(confirm=True)
+    assert drive.od[(0x3014, 0)] == 0 and not motor._net_io_written
+
+
+def test_stop_net_io_clears_an_x_from_before_the_connection_under_the_write_gates(rig):
+    controller, motor, drive = rig
+    drive.od[(0x3014, 0)] = 1
+    drive.ram[(9, 16)] = 1
+    with pytest.raises(SafetyError, match="09-16"):
+        motor.stop_net_io(confirm=True)
+    assert drive.od[(0x3014, 0)] == 1
+    drive.ram[(9, 16)] = 0
+    motor.stop_net_io(confirm=True)
+    assert drive.od[(0x3014, 0)] == 0
+
+
 def _downloads(transport, since=0):
     return [f for f in transport.sent[since:] if f.can_id == 0x606 and f.data[0] >> 5 == 1]
 

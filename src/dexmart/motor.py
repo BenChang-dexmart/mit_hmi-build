@@ -887,6 +887,18 @@ class Motor:
         with self._op_lock:
             self._clear_net_io_locked()
 
+    def stop_net_io(self, *, confirm: bool = False) -> None:
+        """X = 0 as a stop: ungated (_net_io_off) when this session wrote X, else clear_net_io. The mark is read
+        under the Net IO lock, so a send that passed its stop= check before the caller's stop counted is seen."""
+        if not confirm:
+            raise SafetyError("stop_net_io needs confirm=True")
+        self._check_net_io_owner()
+        with self._net_io_lock:
+            if self._net_io_written:
+                self._net_io_off_locked()
+                return
+        self.clear_net_io(confirm=True)
+
     def _clear_net_io_locked(self) -> None:
         self._check_writable()
         self._require_control()
@@ -979,27 +991,30 @@ class Motor:
         input started (bench 2026-11-16, PJI106: FWD kept turning through five FDs, X = 0 stopped it).
         Ungated, like the CiA 402 stop words. Under inverted logic 0 would switch inputs on (v8; UNKNOWN on
         hardware), so X is left alone there and the caller is told."""
+        self._check_net_io_owner()
+        with self._net_io_lock:
+            if self._net_io_written:
+                self._net_io_off_locked()
+
+    def _check_net_io_owner(self) -> None:
         if self._net_io_owner == threading.get_ident():
             raise SafetyError(
                 f"node {self.node}: a Net IO stop= check ran the stops; it must only read state, X not cleared"
             )
-        with self._net_io_lock:
-            if not self._net_io_written:
-                return
-            logic = self._net_io_logic()
-            if logic and not self.net_io_logic_row:
-                raise SafetyError(
-                    f"node {self.node}: 09-16 = {logic:04X}h and the DRIVERLIST file does not name 09-16 the "
-                    "Net IO ON logic; X not cleared"
-                )
-            if logic:
-                raise SafetyError(
-                    f"node {self.node}: 09-16 = {logic:04X}h inverts Net IO inputs; X not cleared"
-                )
-            self._net_io_stops += 1
-            with self._unknown_result_blocks_writes():
-                self._sdo.write_u16(NET_IO_X, 0, 0)
-            self._net_io_written = False
+
+    def _net_io_off_locked(self) -> None:
+        logic = self._net_io_logic()
+        if logic and not self.net_io_logic_row:
+            raise SafetyError(
+                f"node {self.node}: 09-16 = {logic:04X}h and the DRIVERLIST file does not name 09-16 the "
+                "Net IO ON logic; X not cleared"
+            )
+        if logic:
+            raise SafetyError(f"node {self.node}: 09-16 = {logic:04X}h inverts Net IO inputs; X not cleared")
+        self._net_io_stops += 1
+        with self._unknown_result_blocks_writes():
+            self._sdo.write_u16(NET_IO_X, 0, 0)
+        self._net_io_written = False
 
     # monitoring (.ddi2 pages)
     def read_monitor(

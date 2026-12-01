@@ -3938,10 +3938,7 @@ class NetIoPage(ToolPage):
             return
         self.clear_ticks()
         log.info("net io all off", node=m.node)
-        if m._net_io_written:
-            self.app.stop_net_io([m])
-        else:
-            self.app.clear_net_io([m], lambda m: m.clear_net_io(confirm=True))
+        self.app.clear_net_io([m], lambda m: m.stop_net_io(confirm=True))
 
     def clear_ticks(self):
         for var in self.x_vars:

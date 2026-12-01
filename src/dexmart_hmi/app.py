@@ -70,6 +70,36 @@ def status_text(status: str) -> tuple[str, str]:
     return table.get(status, (status, theme.DANGER))
 
 
+def _tooltip(widget: tk.Widget, text: str, delay_ms: int = 500) -> None:
+    """`text` in a small box left of `widget` while the pointer rests on it; gone on leave or click."""
+    shown: dict = {}
+
+    def show():
+        shown.pop("job", None)
+        win = tk.Toplevel(widget)
+        win.wm_overrideredirect(True)
+        tk.Label(win, text=text, bg=theme.PANEL, fg=theme.TEXT, relief="solid", bd=1, padx=6, pady=2).pack()
+        win.update_idletasks()
+        x = widget.winfo_rootx() - win.winfo_reqwidth() - 4
+        y = widget.winfo_rooty() + (widget.winfo_height() - win.winfo_reqheight()) // 2
+        win.wm_geometry(f"+{x}+{y}")
+        shown["win"] = win
+
+    def hide(_event=None):
+        if job := shown.pop("job", None):
+            widget.after_cancel(job)
+        if win := shown.pop("win", None):
+            win.destroy()
+
+    def enter(_event):
+        hide()
+        shown["job"] = widget.after(delay_ms, show)
+
+    widget.bind("<Enter>", enter, add="+")
+    widget.bind("<Leave>", hide, add="+")
+    widget.bind("<ButtonPress>", hide, add="+")
+
+
 def driver_files() -> dict[str, dict[int, tuple[str, str, int]]]:
     """{"OMS2MD1": {100: ("OMS2", "MD1", 100), 101: ...}}: every DRIVERLIST Model+FW with its versions, the
     two lists of A_HMI's 驅動器型號. Empty when the folders cannot be read (the offline view says why)."""
@@ -1422,7 +1452,7 @@ class App(tk.Tk):
         tools = tk.Frame(self.body, bg=theme.PANEL, highlightthickness=1, highlightbackground=theme.BORDER)
         tools.pack(side="right", fill="y")
 
-        def tool(text, cmd, fg, bg=theme.BG, width=2):
+        def tool(text, tip, cmd, fg, bg=theme.BG, width=2):
             b = tk.Button(
                 tools,
                 text=text,
@@ -1440,25 +1470,26 @@ class App(tk.Tk):
                 highlightbackground=theme.BORDER,
                 cursor="hand2",
             )
+            _tooltip(b, tip)
             return b
 
-        self.btn_connect = tool("✔", self.connect, theme.OK)
-        self.btn_disconnect = tool("✖", self.disconnect, theme.DANGER)
+        self.btn_connect = tool("✔", T("連線"), self.connect, theme.OK)
+        self.btn_disconnect = tool("✖", T("中斷連線"), self.disconnect, theme.DANGER)
         top = [
             self.btn_connect,
             self.btn_disconnect,
-            tool("MIT", self.open_mit, theme.ON_ACCENT, theme.ACCENT, width=3),
-            tool("402", self.open_cia402, theme.ON_ACCENT, theme.ACCENT, width=3),
-            tool("IO", self.open_netio, theme.ON_ACCENT, theme.ACCENT),
-            tool("▦", self.open_overview, theme.ACCENT),
-            tool("⚙", self.edit_settings, theme.ACCENT),
+            tool("MIT", T("MIT 控制"), self.open_mit, theme.ON_ACCENT, theme.ACCENT, width=3),
+            tool("402", T("CiA 402 控制"), self.open_cia402, theme.ON_ACCENT, theme.ACCENT, width=3),
+            tool("IO", T("Net IO"), self.open_netio, theme.ON_ACCENT, theme.ACCENT),
+            tool("╬", T("多軸總覽"), self.open_overview, theme.ACCENT),
+            tool("⚙", T("連線設定"), self.edit_settings, theme.ACCENT),
         ]
         for b in top:
             b.pack(side="top", pady=(6, 0), padx=6, ipadx=4, ipady=4)
         bottom = [
-            tool("■", self.emergency_stop, theme.ON_ACCENT, theme.STOP_BG),
-            tool("C", self.configure_drive, theme.ON_ACCENT, theme.ACCENT),
-            tool("R", self.alarm_reset, theme.ON_ACCENT, theme.DANGER),
+            tool("■", T("緊急停止 (Esc)"), self.emergency_stop, theme.ON_ACCENT, theme.STOP_BG),
+            tool("C", "Configure", self.configure_drive, theme.ON_ACCENT, theme.ACCENT),
+            tool("R", "Alarm Reset", self.alarm_reset, theme.ON_ACCENT, theme.DANGER),
         ]
         for b in bottom:
             b.pack(side="bottom", pady=(0, 6), padx=6, ipadx=4, ipady=4)

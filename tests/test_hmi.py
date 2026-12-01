@@ -8653,3 +8653,47 @@ def test_alarm_reset_and_reset_drive_are_refused_while_mit_streams(multi, monkey
     multi.reset_node()
     _until(multi, lambda: len(sent) == 2)
     assert boxes == ["Alarm Reset", "Reset Drive"] and sent == ["alarm reset", "reset node"]
+
+
+def _toolbar_tip(app, text):
+    """The tooltip shown after the pointer rests on the right toolbar's button `text`, or None."""
+    import tkinter as tk
+
+    frames = [w for w in app.body.winfo_children() if isinstance(w, tk.Frame)]
+    button = next(
+        b for f in frames for b in f.winfo_children() if isinstance(b, tk.Button) and b.cget("text") == text
+    )
+    app.deiconify()
+    _pump(app, 0.2)
+    button.event_generate("<Enter>")
+    _pump(app, 0.8)
+    tips = [
+        label.cget("text")
+        for w in button.winfo_children()
+        if isinstance(w, tk.Toplevel)
+        for label in w.winfo_children()
+    ]
+    button.event_generate("<Leave>")
+    _pump(app, 0.1)
+    app.withdraw()
+    assert not [w for w in button.winfo_children() if isinstance(w, tk.Toplevel)]
+    return tips[0] if tips else None
+
+
+def test_right_toolbar_buttons_name_their_function_on_hover(app):
+    names = {
+        "✔": "連線",
+        "✖": "中斷連線",
+        "MIT": "MIT 控制",
+        "402": "CiA 402 控制",
+        "IO": "Net IO",
+        "╬": "多軸總覽",
+        "⚙": "連線設定",
+        "■": "緊急停止 (Esc)",
+        "C": "Configure",
+        "R": "Alarm Reset",
+    }
+    assert {text: _toolbar_tip(app, text) for text in names} == names
+    app.set_language("en")
+    _pump(app, 1.0)
+    assert _toolbar_tip(app, "■") == "E-STOP (Esc)" and _toolbar_tip(app, "╬") == "All axes"

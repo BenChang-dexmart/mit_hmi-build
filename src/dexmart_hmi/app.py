@@ -2380,7 +2380,6 @@ class App(tk.Tk):
         m = self.require_motor()
         if m is None:
             return
-        can_frames = self.controller.can_frames  # here: self.controller is None once a disconnect starts
 
         def read():
             from dexmart.driverlist import EXTERNAL_DIR, scan_files
@@ -2388,9 +2387,6 @@ class App(tk.Tk):
             ident = m.identity
             driver = m.driver
             folder = EXTERNAL_DIR.resolve()
-            source = {"device_name": "device name (1008h)", "none": T("未辨識") + "（Auto）"}.get(
-                self.model_source.get(m.node), "--model"
-            )
             extra = [T("識別讀取失敗：{e}", e=f"{k} {v}") for k, v in m.identity_errors.items()]
             if m.driver_error:
                 extra.append(T("參數檔資料夾問題：{e}", e=m.driver_error))
@@ -2419,22 +2415,7 @@ class App(tk.Tk):
                         "外部參數檔資料夾：{d}",
                         d=f"{folder}" + ("" if folder.is_dir() else " " + T("（不存在）")),
                     ),
-                    T("型號：{m}（峰值力矩 {t} Nm）", m=m.model.name, t=m.model.peak_torque_nm),
-                    T("型號來源：{s}", s=source),
-                    T(
-                        "韌體已驗證：{v}",
-                        v=T("是") if ident.firmware_version in m.model.verified_firmware else T("否"),
-                    ),
-                    T("可控制（MIT 等）：{v}", v=T("是") if m.control_allowed else T("否")),
                     *extra,
-                    *(  # a UART link has neither object
-                        [
-                            f"Error register (1001h): {m.read_error_register():#04x}",
-                            f"Heartbeat (1017h): {m.read_heartbeat_time()} ms",
-                        ]
-                        if can_frames
-                        else []
-                    ),
                 ]
             )
 

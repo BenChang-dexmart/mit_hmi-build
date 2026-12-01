@@ -8725,3 +8725,19 @@ def test_parameter_write_tells_how_a_c_or_d_row_takes_effect(app, monkeypatch):
     assert [t for t in write("01-23", "eep") if "請重新上電後生效" in t and "01-23" in t]
     assert write("01-23", "ram") == []
     assert write("03-05", "eep") == []
+
+
+def _drive_info(app, monkeypatch):
+    infos = []
+    monkeypatch.setattr("tkinter.messagebox.showinfo", lambda title, text, **k: infos.append(text))
+    app.show_info()
+    _until(app, lambda: infos, 30.0)
+    return infos[0]
+
+
+def test_drive_info_leaves_out_the_support_rows(app, monkeypatch):
+    _connect(app)
+    text = _drive_info(app, monkeypatch)
+    assert "Device name (1008h)" in text and "Firmware (100Ah)" in text
+    for row in ("型號：", "型號來源", "韌體已驗證", "可控制", "Error register", "Heartbeat"):
+        assert row not in text

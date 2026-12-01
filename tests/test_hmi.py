@@ -8241,8 +8241,9 @@ def test_net_io_stop_hands_a_minimaster_net_io_x_node_back_to_the_net_io_window(
     win.send_frame(_net_io_x_download(6, 1))
     _until(multi, lambda: drive.od[(0x3014, 0)] == 1 and not win.in_flight)
     assert multi.control_holder(m) is Holder.MINI_MASTER
-    page.all_off() if stop == "all_off" else multi.stop_net_io([m])
+    page.all_off() if stop == "all_off" else multi.stop_written_net_io([m])
     _until(multi, lambda: not multi.stopping() and drive.od[(0x3014, 0)] == 0)
+    assert m.net_io_writer is None and multi.control_holder(m) is None
     page.refresh(m)
     _until(multi, lambda: not multi.worker.busy())
     page.x_vars[0].set(True)

@@ -1423,6 +1423,33 @@ def test_net_io_writer_is_the_last_x_writer_and_any_stop_clears_it(rig):
     drive.ram[(9, 16)] = 0
 
 
+@pytest.mark.parametrize("inverted", [False, True])
+@pytest.mark.parametrize("stop", ["stop_net_io", "run_stops", "clear_net_io"])
+def test_every_net_io_stop_clears_the_writer(rig, stop, inverted):
+    controller, motor, drive = rig
+    motor.prepare()
+    token = object()
+    motor.write_net_io(1, confirm=True, writer=token)
+    assert motor.net_io_on and motor.net_io_writer is token
+    if inverted:
+        drive.ram[(9, 16)] = 1
+    try:
+        {
+            "stop_net_io": lambda: motor.stop_net_io(confirm=True),
+            "run_stops": lambda: controller.run_stops([motor]),
+            "clear_net_io": lambda: motor.clear_net_io(confirm=True),
+        }[stop]()
+    except SafetyError:
+        assert inverted
+    if inverted and stop == "clear_net_io":
+        assert motor.net_io_on and motor.net_io_writer is token
+    elif inverted:
+        assert motor.net_io_on and motor.net_io_writer is None
+    else:
+        assert drive.od[(0x3014, 0)] == 0 and not motor.net_io_on and motor.net_io_writer is None
+    drive.ram[(9, 16)] = 0
+
+
 def _09_16_not_net_io(motor, monkeypatch):
     row = motor.driver.params["09-16"]
     monkeypatch.setitem(motor.driver.params, "09-16", replace(row, category="Common"))

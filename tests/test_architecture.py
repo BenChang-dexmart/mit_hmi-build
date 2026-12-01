@@ -204,3 +204,94 @@ def test_allowed_imports_and_threads_pass(tmp_path):
     for name, text in files.items():
         (sdk / name).write_text(text, encoding="utf-8")
     assert layer_findings(tmp_path) == []
+
+
+def stop_gen_writes(source: str) -> list[tuple[str, int]]:
+    """(enclosing function, line) of each assignment to an attribute named stop_gen."""
+    found = []
+
+    def visit(node: ast.AST, function: str) -> None:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            function = node.name
+        if isinstance(node, ast.Assign):
+            targets = node.targets
+        elif isinstance(node, (ast.AugAssign, ast.AnnAssign)):
+            targets = [node.target]
+        else:
+            targets = []
+        for target in targets:
+            if any(isinstance(t, ast.Attribute) and t.attr == "stop_gen" for t in ast.walk(target)):
+                found.append((function, node.lineno))
+        for child in ast.iter_child_nodes(node):
+            visit(child, function)
+
+    visit(ast.parse(source), "")
+    return found
+
+
+def test_every_hmi_stop_says_which_axis_it_is_for():
+    """App.count_stop is the one place that moves App.stop_gen. A stop that bumps it directly is missing from
+    App.stops_for: an OD write it overlaps would not be followed by its stop."""
+    writes = {
+        (path.name, function)
+        for path in sorted((SRC / "dexmart_hmi").glob("*.py"))
+        for function, _line in stop_gen_writes(path.read_text(encoding="utf-8"))
+    }
+    assert writes == {("app.py", "__init__"), ("app.py", "count_stop")}
+
+
+def test_a_direct_bump_of_the_stop_count_is_found():
+    source = "class Page:\n    def disable(self):\n        self.app.stop_gen += 1\n"
+    assert stop_gen_writes(source) == [("disable", 3)]
+
+
+def _sends_a_stop(call: ast.Call) -> bool:
+    name = call.func.attr if isinstance(call.func, ast.Attribute) else ""
+    if name == "send_best_effort":
+        return True
+    if name not in ("write_u16", "_download", "download") or len(call.args) < 3:
+        return False
+    index, value = call.args[0], call.args[2]
+    if isinstance(index, ast.Constant) and index.value == 0x6040:
+        return True
+    is_net_io = isinstance(index, ast.Name) and index.id == "NET_IO_X"
+    return is_net_io and isinstance(value, ast.Constant) and value.value == 0
+
+
+def uncounted_stop_senders(source: str) -> list[str]:
+    found = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            calls = [call for call in ast.walk(node) if isinstance(call, ast.Call)]
+            counts = any(isinstance(c.func, ast.Attribute) and c.func.attr == "_count_stop" for c in calls)
+            if any(_sends_a_stop(call) for call in calls) and not counts:
+                found.append(node.name)
+    return found
+
+
+def test_every_stop_frame_the_sdk_sends_counts_for_its_motor():
+    senders = {
+        (path.name, function)
+        for path in sorted((SRC / "dexmart").glob("*.py"))
+        for function in uncounted_stop_senders(path.read_text(encoding="utf-8"))
+    }
+    assert senders == {("controller.py", "probe_nodes"), ("session.py", "sdo_send")}
+
+
+def test_a_stop_frame_sent_without_counting_is_found():
+    source = "class Motor:\n    def disable(self):\n        self._session.send_best_effort(frame)\n"
+    assert uncounted_stop_senders(source) == ["disable"]
+
+
+@pytest.mark.parametrize(
+    "call, found",
+    [
+        ("self._sdo.write_u16(NET_IO_X, 0, 0)", True),
+        ("m._sdo.write_u16(0x6040, 0, word)", True),
+        ("self._download(NET_IO_X, 0, x, 'what')", False),
+        ("self._sdo.write_u16(0x3045, 0x11, 0)", False),
+    ],
+)
+def test_an_sdo_stop_sent_without_counting_is_found(call, found):
+    source = f"class Motor:\n    def clear(self):\n        {call}\n"
+    assert uncounted_stop_senders(source) == (["clear"] if found else [])

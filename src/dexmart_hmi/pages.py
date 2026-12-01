@@ -2053,6 +2053,7 @@ class Cia402Page(ToolPage):
         # set on the worker at the end of a successful Enable; cleared when Enable starts and by Disable Voltage
         self.center: int | None = None
         self._busy = False  # an Enable or Move is queued or running
+        self._od_writes = 0
         self._pending = False
         self._job = None
         self._backoff = 0
@@ -2304,9 +2305,17 @@ class Cia402Page(ToolPage):
         self._show(None)
 
     def active(self) -> bool:
-        """True while the drive may be energized: an Enable or Move is queued or running, or the SDK's enabled
-        flag is set (only an acknowledged Disable voltage clears it). Axis switch and language change wait for this."""
-        return self._busy or (self.motor is not None and self.motor.cia402().enabled)
+        if self._busy or self._od_writes:
+            return True
+        return self.motor is not None and self.motor.cia402().enabled
+
+    def hold_for_od_write(self):
+        self._od_writes += 1
+
+        def release(_result=None):
+            self._od_writes -= 1
+
+        return release
 
     # polling: no SDO read while the tab is hidden or the motor is gone
     def _tick(self):
@@ -3005,7 +3014,7 @@ class Cia402Page(ToolPage):
         if m is None:
             return
         clicked = datetime.now()
-        self.app.stop_gen += 1
+        self.app.count_stop(m)
         self._hm_run = None  # a stopped homing run is no longer watched
         c = m.cia402()
 
@@ -3581,7 +3590,7 @@ class MitPage(ToolPage):
 
     def disable(self):
         self._enabled_gen = None
-        self.app.stop_gen += 1
+        self.app.count_stop(self.motor)
         self._stop_stream_for_fd()
         if self.app.mit_group.page.holds(self.motor):  # never one axis of a group: FD to all of them
             self.app.mit_group.page.disable()

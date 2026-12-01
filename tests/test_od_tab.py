@@ -2,12 +2,14 @@
 frames it can cause on a write go through the 參數 page's keypad. Mock only."""
 # ruff: noqa: F811  (the `app` fixture is imported from test_hmi and named again as each test's argument)
 
+import threading
 import time
 
 import pytest
 from test_hmi import (  # noqa: F401  (app and multi are fixtures)
     _connect,
     _drive,
+    _group,
     _net_io,
     _pump,
     _quiet,
@@ -20,6 +22,7 @@ from dexmart import eds
 from dexmart.driverlist import driver_file_for
 from dexmart.errors import SdoAbortError
 from dexmart_hmi import od_page
+from dexmart_hmi.i18n import T
 
 FW = "OMS2MD1V100b 2026070210T11"
 OD_LABEL = "CANopen OD（物件字典）"
@@ -249,7 +252,10 @@ def test_offline_the_tree_shows_the_picked_dictionary_without_values(app):
     assert len(od.tree.get_children("3001")) == 33 and not od.tree.item("3001", "open")
     assert od.tree.item("3001", "text") == "3001h" and od.tree.item("3001:0B", "text") == "3001h:0B"
     assert od.tree.set("3001:0B", "name") == "01-11  M1: 控制模式"
-    assert od.tree.set("3001:0B", "type") == "UNSIGNED16" and od.tree.set("3001:0B", "access") == "rww"
+    assert (
+        od.tree.set("3001:0B", "type") == "UNSIGNED16"
+        and od.tree.set("3001:0B", "access") == "讀寫（可對應 RPDO）"
+    )
     assert od.tree.set("6040", "name") == "Controlword" and od.tree.set("6040", "value") == ""
     _expand(od, "3001")  # nothing to read from
     od.reread.invoke()
@@ -947,3 +953,344 @@ def test_disconnect_clears_the_values_and_keeps_the_dictionary(app):
     _until(app, lambda: app.controller is None)
     assert len(od.tree.get_children()) == 156 and od.tree.set("3001:20", "value") == ""
     assert str(od.eds_box.cget("state")) == "readonly" and od.eds_box.get() == "OMS2MD1 V0100"
+
+
+# --------------------------------------------------------------------------- writing any object at level 3
+def _object_dialogs(app):
+    return [w for w in app.winfo_children() if isinstance(w, od_page.ObjectDialog) and w.winfo_exists()]
+
+
+def _write_object(app, od, iid, text, monkeypatch, answer=True):
+    """Double-click the row, type `text` in the dialog and press OK; returns the confirm texts asked."""
+    asked = []
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda *a, **k: asked.append(a[1]) or answer)
+    if ":" in iid:
+        _expand(od, iid[:4])
+    _double_click(app, od, iid)
+    _until(app, lambda: _object_dialogs(app))
+    [dialog] = _object_dialogs(app)
+    dialog.value.set(text)
+    dialog._ok()
+    _pump(app, 0.3)
+    return asked
+
+
+def test_the_access_column_says_what_the_access_type_means(app):
+    od = _show(app)
+    _connect(app)
+    texts = {od.tree.set(iid, "access") for iid in ("6040", "6041", "300A")}
+    assert texts == {"讀寫（可對應 RPDO）", "唯讀", "唯寫"}
+    assert od_page.access_text("rwr") == "讀寫（可對應 TPDO）" and od_page.access_text("xyz") == "xyz"
+
+
+def test_writable_objects_are_marked_only_at_access_level_3(app):
+    od = _show(app)
+    _connect(app)
+    assert "link" not in od.tree.item("6040", "tags")
+    app.set_access_level(3)
+    assert "link" in od.tree.item("6040", "tags") and "link" in od.tree.item("1017", "tags")
+    assert "link" not in od.tree.item("6041", "tags")  # read only
+    app.set_access_level(0)
+    assert "link" not in od.tree.item("6040", "tags")
+
+
+def test_at_level_3_a_cia402_object_is_written_after_a_strong_warning_and_read_back(app, boxes, monkeypatch):
+    od = _show(app)
+    _connect(app)
+    app.set_access_level(3)
+    drive = _drive(app)
+    drive.ram[(1, 11)] = 5
+    start = _settle(app)
+    asked = _write_object(app, od, "6060", "-1", monkeypatch)
+    _until(app, lambda: od.tree.set("6060", "value") == "-1 (0xFF)")
+    [text] = asked
+    assert text.startswith("Node 6") and "6060h" in text and T("此物件可能讓馬達運轉或出力。") in text
+    assert [r for r in _sdo(app, start) if r[0] == "down"] == [("down", 0x6060, 0)] and not boxes
+    assert app.motor.cia402().enabled  # the emergency stop and close() now send disable voltage
+
+
+def test_answering_no_writes_nothing_and_a_value_outside_the_type_is_refused(app, boxes, monkeypatch):
+    od = _show(app)
+    _connect(app)
+    app.set_access_level(3)
+    start = _settle(app)
+    assert _write_object(app, od, "1017", "70000", monkeypatch) == []  # UNSIGNED16: refused before the ask
+    assert [b[0] for b in boxes] == ["showerror"] and "65535" in boxes[0][2]
+    for dialog in _object_dialogs(app):
+        dialog.destroy()
+    boxes.clear()
+    assert len(_write_object(app, od, "1017", "0x20", monkeypatch, answer=False)) == 1
+    _pump(app, 0.3)
+    assert [r for r in _sdo(app, start) if r[0] == "down"] == [] and not boxes
+
+
+def test_the_dialog_range_is_the_eds_limits_and_a_value_outside_them_is_refused(app, boxes, monkeypatch):
+    od = _show(app)
+    _connect(app)
+    app.set_access_level(3)
+    start = _settle(app)
+    assert _write_object(app, od, "1600:00", "9", monkeypatch) == []  # UNSIGNED8 with HighLimit 8 in the file
+    assert [b[0] for b in boxes] == ["showerror"] and "0～8" in boxes[0][2]
+    assert [r for r in _sdo(app, start) if r[0] == "down"] == []
+
+
+def test_a_write_only_maintenance_object_sends_its_command_without_a_read(app, boxes, monkeypatch):
+    od = _show(app)
+    _connect(app)
+    app.set_access_level(3)
+    start = _settle(app)
+    _write_object(app, od, "300A", "0x27", monkeypatch)
+    _until(app, lambda: _drive(app).maintenance == [0x27])
+    assert [r for r in _sdo(app, start) if r[1] == 0x300A] == [("down", 0x300A, 0)] and not boxes
+
+
+def test_at_level_3_a_write_is_refused_while_mit_streams_without_a_box(app, boxes, monkeypatch):
+    od = _show(app)
+    _connect(app)
+    app.set_access_level(3)
+    start = _settle(app)
+    monkeypatch.setattr(app, "mit_active", lambda: True)
+    app._note_until = 0.0
+    _double_click(app, od, "1017")
+    _pump(app, 0.3)
+    assert not _object_dialogs(app) and not boxes and "MIT" in app.status_label.cget("text")
+    assert [r for r in _sdo(app, start) if r[0] == "down"] == []
+
+
+def test_a_control_that_is_on_refuses_the_dialog_in_the_status_bar(app, boxes, monkeypatch):
+    od = _show(app)
+    _connect(app)
+    app.set_access_level(3)
+    app.motor.write_net_io(1, confirm=True)
+    start = _settle(app)
+    app._note_until = 0.0
+    _double_click(app, od, "1017")
+    _pump(app, 0.3)
+    assert not _object_dialogs(app) and "Net IO" in app.status_label.cget("text")
+    assert [r for r in _sdo(app, start) if r[0] == "down"] == []
+    app.motor.write_net_io(0, confirm=True)
+
+
+def test_the_dialog_starts_from_the_value_the_drive_has_now(app, boxes):
+    od = _show(app)
+    _connect(app)
+    app.set_access_level(3)
+    od.tree.selection_set("1017")
+    _until(app, lambda: od.tree.set("1017", "value") != "")
+    _drive(app).od[(0x1017, 0)] = 42  # changed by someone else after the tab read it
+    _double_click(app, od, "1017")
+    _until(app, lambda: _object_dialogs(app))
+    [dialog] = _object_dialogs(app)
+    assert dialog.value.get() == "42"
+    dialog.destroy()
+
+
+def test_a_read_back_that_differs_says_written_not_failed(app, boxes, monkeypatch):
+    od = _show(app)
+    _connect(app)
+    app.set_access_level(3)
+    _settle(app)
+    app._note_until = 0.0
+    _drive(app).inject = "readback_mismatch"
+    _write_object(app, od, "1017", "7", monkeypatch)
+    _until(app, lambda: "讀回不符" in app.status_label.cget("text"))
+    assert not boxes
+
+
+def test_an_emergency_stop_while_the_confirm_is_open_writes_nothing(app, monkeypatch):
+    shown = []
+    monkeypatch.setattr("tkinter.messagebox.showwarning", lambda *a, **k: shown.append(a))
+    od = _show(app)
+    _connect(app)
+    app.set_access_level(3)
+    start = _settle(app)
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda *a, **k: app.emergency_stop() or True)
+    _double_click(app, od, "1017")
+    _until(app, lambda: _object_dialogs(app))
+    [dialog] = _object_dialogs(app)
+    dialog.value.set("5")
+    dialog._ok()
+    _pump(app, 0.5)
+    assert not _object_dialogs(app) and shown and "1017h" in shown[0][1]
+    assert [r for r in _sdo(app, start) if r[0] == "down" and r[1] == 0x1017] == []
+
+
+_STOP_OBJECTS = {"3014": ("0", 0), "6040": ("2", 0x02)}
+
+
+@pytest.mark.parametrize("iid", sorted(_STOP_OBJECTS))
+def test_an_emergency_stop_while_the_confirm_is_open_still_sends_an_object_that_is_itself_a_stop(
+    app, monkeypatch, iid
+):
+    shown = []
+    monkeypatch.setattr("tkinter.messagebox.showwarning", lambda *a, **k: shown.append(a))
+    od = _show(app)
+    _connect(app)
+    app.set_access_level(3)
+    drive = _drive(app)
+    start = _settle(app)
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda *a, **k: app.emergency_stop() or True)
+    _double_click(app, od, iid)
+    _until(app, lambda: _object_dialogs(app))
+    [dialog] = _object_dialogs(app)
+    text, value = _STOP_OBJECTS[iid]
+    dialog.value.set(text)
+    dialog._ok()
+    _until(app, lambda: app.param_writes == 0)
+    assert not shown and ("down", int(iid, 16), 0) in _sdo(app, start)
+    assert drive.od[(0x3014, 0)] == 0 if iid == "3014" else drive.controlwords[-1:] == [value]
+
+
+@pytest.mark.parametrize("iid", sorted(_STOP_OBJECTS))
+def test_an_emergency_stop_keeps_a_queued_object_write_that_is_itself_a_stop(app, boxes, monkeypatch, iid):
+    od = _show(app)
+    _connect(app)
+    app.set_access_level(3)
+    start = _settle(app)
+    gate = _queue_object_write(app, od, iid, _STOP_OBJECTS[iid][0], monkeypatch)
+    app.emergency_stop()
+    gate.set()
+    _until(app, lambda: app.param_writes == 0)
+    assert ("down", int(iid, 16), 0) in _sdo(app, start)
+
+
+def _hold_download(motor, monkeypatch, index: int = 0x6040):
+    """The next download of `index` to `motor` goes out and then waits: (went out, let it return)."""
+    in_flight, release = threading.Event(), threading.Event()
+    real = motor._download
+
+    def held(at, sub, value, what, size=2):
+        real(at, sub, value, what, size)
+        if at == index:
+            in_flight.set()
+            release.wait(5)
+
+    monkeypatch.setattr(motor, "_download", held)
+    return in_flight, release
+
+
+def _queue_object_write(app, od, iid: str, text: str, monkeypatch) -> threading.Event:
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda *a, **k: True)
+    _double_click(app, od, iid)
+    _until(app, lambda: _object_dialogs(app))
+    [dialog] = _object_dialogs(app)
+    gate = threading.Event()
+    app.worker.submit(lambda: gate.wait(5))
+    dialog.value.set(text)
+    dialog._ok()
+    return gate
+
+
+@pytest.mark.parametrize("pressed_for", [6, 7])
+def test_mit_disable_is_followed_by_a_stop_only_on_the_axis_it_was_pressed_for(
+    multi, boxes, monkeypatch, pressed_for
+):
+    app = multi
+    od = _show(app)
+    app.set_access_level(3)
+    drive = app.controller.transport.drives[6]
+    drive.ram[(1, 11)] = 5
+    _settle(app)
+    in_flight, release = _hold_download(app.motor, monkeypatch)
+    gate = _queue_object_write(app, od, "6040", "15", monkeypatch)
+    group, _asked = _group(app, monkeypatch, nodes=(7,))
+    if pressed_for == 7:
+        group.enable()
+        assert group.holds(app.controller.motors[7])
+    gate.set()
+    _until(app, in_flight.is_set)
+    if pressed_for == 7:
+        group.disable()
+    else:
+        app.mit.page.disable()
+    release.set()
+    _until(app, lambda: app.param_writes == 0)
+    assert drive.controlwords == ([0x0F, 0x00] if pressed_for == 6 else [0x0F])
+
+
+def _multidrive_ready(app, node: int = 6, *, moved: bool = False) -> None:
+    app.controller.transport.drives[node].ram[(1, 11)] = 2
+    app.controller.nmt_start(node, confirm=True)
+    md = app.controller.motors[node].multidrive()
+    md.prepare()
+    if moved:
+        md.svon(confirm=True)
+        md.istop()
+
+
+_AXIS_STOPS = {
+    "Multi-Drive ISTOP all": lambda app: app.md_window.page.stop_all(),
+    "Multi-Drive window closes": lambda app: app.md_window._close(),
+    "MIT group Disable": lambda app: app.mit_group.page.disable(),
+}
+
+
+@pytest.mark.parametrize("stop", sorted(_AXIS_STOPS))
+@pytest.mark.parametrize("when", ["queued", "on the wire"])
+def test_a_stop_another_window_sends_the_axis_is_followed_by_the_object_writes_own_stop(
+    multi, boxes, monkeypatch, stop, when
+):
+    app = multi
+    od = _show(app)
+    app.set_access_level(3)
+    _multidrive_ready(app, moved=stop == "Multi-Drive window closes")
+    drive = app.controller.transport.drives[6]
+    start = _settle(app)
+    in_flight, release = _hold_download(app.motor, monkeypatch, 0x3014)
+    gate = _queue_object_write(app, od, "3014", "1", monkeypatch)
+    if stop == "MIT group Disable":
+        group, _asked = _group(app, monkeypatch, nodes=(6,))
+        group.enable()
+        assert group.holds(app.motor)
+    if when == "on the wire":
+        gate.set()
+        _until(app, in_flight.is_set)
+    _AXIS_STOPS[stop](app)
+    gate.set()
+    release.set()
+    _until(app, lambda: app.param_writes == 0)
+    x_downloads = [r for r in _sdo(app, start) if r == ("down", 0x3014, 0)]
+    assert drive.od[(0x3014, 0)] == 0 and len(x_downloads) == (2 if when == "on the wire" else 0)
+
+
+def test_mit_group_enable_and_the_axis_wait_for_a_cia402_object_write_on_its_way(multi, boxes, monkeypatch):
+    app = multi
+    od = _show(app)
+    app.set_access_level(3)
+    _settle(app)
+    gate = _queue_object_write(app, od, "6040", "6", monkeypatch)
+    group, _asked = _group(app, monkeypatch, nodes=(6,))
+    try:
+        group.enable()
+        assert not group.active() and "Node 6" in group.note.cget("text")
+        app.select_axis(7)
+        assert app.motor.node == 6
+    finally:
+        gate.set()
+        _until(app, lambda: app.param_writes == 0)
+    app.motor.cia402().disable_voltage()
+    assert app.control_holder(app.motor) == ""
+
+
+def test_a_stop_that_could_not_follow_an_object_write_is_a_box_even_while_mit_streams(
+    app, boxes, monkeypatch
+):
+    od = _show(app)
+    _connect(app)
+    app.set_access_level(3)
+    _drive(app).ram[(1, 11)] = 5
+    _settle(app)
+    in_flight, release = _hold_download(app.motor, monkeypatch)
+    _write_object(app, od, "6040", "15", monkeypatch)
+    _until(app, in_flight.is_set)
+    app.mit.page.disable()
+    transport = app.controller.transport
+    transport.fail_send = True
+    monkeypatch.setattr(app, "mit_active", lambda: True)  # a stream runs: other errors go to the status bar
+    release.set()
+    try:
+        _until(app, lambda: app.param_writes == 0)
+    finally:
+        transport.fail_send = False
+    cut_power = [b for b in boxes if b[0] == "showerror" and T("請立即切斷馬達電源！") in b[2]]
+    assert cut_power and "6040h" in cut_power[0][2]

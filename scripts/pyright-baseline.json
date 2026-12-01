@@ -1,7 +1,6 @@
 {
  "src/dexmart/cia402.py": [
-  "Cia402._check_drive_velocity: reportOperatorIssue: Operator \">\" not supported for types \"int\" and \"int | None\"\n  Operator \">\" not supported for types \"int\" and \"None\"",
-  "Cia402.set_position: reportOptionalOperand: Operator \"*\" not supported for \"None\""
+  "Cia402._check_drive_velocity: reportOperatorIssue: Operator \">\" not supported for types \"int\" and \"int | None\"\n  Operator \">\" not supported for types \"int\" and \"None\""
  ],
  "src/dexmart/models.py": [
   "_model: reportArgumentType: Argument of type \"tuple[Unknown, ...] | Unknown\" cannot be assigned to parameter \"gear_ratio\" of type \"float | None\" in function \"__init__\"\n  Type \"tuple[Unknown, ...] | Unknown\" is not assignable to type \"float | None\"\n    Type \"tuple[Unknown, ...]\" is not assignable to type \"float | None\"\n      \"tuple[Unknown, ...]\" is not assignable to \"float\"\n      \"tuple[Unknown, ...]\" is not assignable to \"None\"",

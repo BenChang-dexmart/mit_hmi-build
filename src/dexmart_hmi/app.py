@@ -2,6 +2,7 @@
 quick toolbar down the right edge, connection status bottom-left. MIT control, CiA 402 control and Net IO open
 as separate windows from the 工具 menu and the toolbar (MIT, 402, IO). 語言 switches the interface live."""
 
+import collections
 import json
 import platform
 import sys
@@ -16,6 +17,7 @@ from tkinter import messagebox, ttk
 from typing import Any, Literal, NamedTuple
 
 from dexmart import Controller, __version__
+from dexmart.errors import StopNotSentError
 from dexmart.models import get_model
 from dexmart.motor import write_refusal
 
@@ -1242,6 +1244,8 @@ class App(tk.Tk):
         self.stop_gen = (
             0  # bumped by every stop: a confirmed Enable that has not run yet must not run after it
         )
+        self._stops_all = 0
+        self._stops_axis: collections.Counter[int] = collections.Counter()
         self._connecting = False
         self.calc_target = "eep"  # 小算盤 寫入對象: the last one written in this run (A_HMI's 數值 at start)
         self.retry_s = 10.0  # one offline node is read again this often (in turn when several are offline:
@@ -1747,7 +1751,7 @@ class App(tk.Tk):
             return None
         return self.motor
 
-    def submit_write(self, fn, done, error) -> None:
+    def submit_write(self, fn, done, error, *, keep: bool = False) -> None:
         """Queue a job that writes a batch of parameters. set_access_level refuses from here until the job's
         done or error callback has run (a job the emergency stop drops gets its error callback too)."""
         self.param_writes += 1
@@ -1759,7 +1763,7 @@ class App(tk.Tk):
 
             return call
 
-        self.worker.submit(fn, ended(done), ended(error))
+        self.worker.submit(fn, ended(done), ended(error), keep=keep)
 
     def run(
         self, fn, done=None, what: str = "", *, keep: bool = False, on_error=None, writes_params: bool = False
@@ -1778,7 +1782,8 @@ class App(tk.Tk):
                     )
                 return
             log.info("action", what=what, error=f"{type(exc).__name__}: {exc}")
-            if self.mit_active():  # no modal box while MIT runs: it would hide the stop button
+            # no modal box while MIT runs: it would hide the stop button
+            if self.mit_active() and not isinstance(exc, StopNotSentError):
                 self._set_status(T("{what} 失敗", what=what or T("錯誤")), exc)
                 return
             messagebox.showerror(what or T("錯誤"), describe(exc))
@@ -1790,7 +1795,7 @@ class App(tk.Tk):
                 done(result)
 
         if writes_params:
-            self.submit_write(fn, ok, error)
+            self.submit_write(fn, ok, error, keep=keep)
         else:
             self.worker.submit(fn, ok, error, keep=keep)
 
@@ -2450,10 +2455,22 @@ class App(tk.Tk):
             self.mit.stop_stream()
             self.run(lambda: controller.nmt_reset_node(m.node, confirm=True), None, "Reset Drive")
 
+    def count_stop(self, m=None) -> None:
+        """Every stop button counts here, at the press. m: the one axis it was pressed for (MIT Disable, a
+        CiA 402 stop word); None when it stops every axis (the emergency stop)."""
+        self.stop_gen += 1
+        if m is None:
+            self._stops_all += 1
+        else:
+            self._stops_axis[m.node] += 1
+
+    def stops_for(self, m) -> tuple[int, int, int]:
+        return self._stops_all, self._stops_axis[m.node], m.stop_count
+
     def emergency_stop(self):
         """FD to every motor right now on the Tk thread (disable() is lock-free), then the registered
         Multi-Drive / CiA 402 stops on a side thread so a slow SDO never delays an FD."""
-        self.stop_gen += 1
+        self.count_stop()
         self.worker.clear()  # dropped jobs get JobCancelled: their pending flags and buttons reset themselves
         controller = self.controller
         self.mit._enabling = False

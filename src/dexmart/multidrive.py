@@ -87,6 +87,7 @@ class MultiDrive:
         self.rpdo: int | None = None  # kept for stops even after prepared is cleared
         self.prepared = False  # cleared by a reset, boot-up or 01-11 write: motion needs prepare() again
         self.motion_sent = False
+        self.running = False  # a motion command went out and no stop since (Motor.write_object refuses)
         self._stops = 0  # bumped by every stop: a motion command racing one re-sends it (see _send)
         self._last_stop: str | None = None
         self.max_jog: int | None = None  # |JG DATA| cap set by the caller; None refuses jog
@@ -157,7 +158,7 @@ class MultiDrive:
             if motion:
                 self._motor._require_control()  # again at the action: the file may have changed since prepare()
             if motion:
-                self.motion_sent = True
+                self.motion_sent = self.running = True
             try:
                 self._motor._send_rpdo(
                     n, values, confirm=True, expect_mapping=self._mapping, signed=SIGNED, multidrive=True
@@ -171,11 +172,13 @@ class MultiDrive:
     def _stop(self, name: str, echo: bool = True) -> None:
         """Stop commands bypass confirm and write gates: they must work when everything else is refused,
         also after prepared was cleared (the RPDO number found by prepare() is kept)."""
+        self._motor._count_stop()
         n = self.rpdo
         if n is None:
             raise SafetyError("call prepare() first: no RPDO is known for this command set")
         data = self._mapping.pack(self._values(name, echo, 0, 0), SIGNED)
         self._last_stop, self._stops = name, self._stops + 1
+        self.running = False
         m = self._motor
         m._session.send_best_effort(Frame(default_cob_id("rpdo", n, m.node), data))
 

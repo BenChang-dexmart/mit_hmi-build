@@ -369,6 +369,7 @@ def test_halt_never_follows_a_stronger_stop(cia):
     drive.od[(0x6041, 0)] = 0x0227  # reads as operating again
     c.halt()
     assert 0x10F not in drive.controlwords  # halt word re-enables from quick stop (transition 16)
+    assert drive.controlwords == [0x02, 0x02]
 
 
 def test_velocity_needs_a_limit_and_respects_it(rig):

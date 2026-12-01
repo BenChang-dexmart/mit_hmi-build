@@ -30,6 +30,7 @@
 
 ## 只在 mock
 
+- 2026-11-30：OD 分頁存取等級 3 寫入任何可寫物件（`Motor.write_object`、`object_route`，`ObjectDialog`）；控制中只准寫該控制自己的物件，CiA 402 命令物件讓停止送 Disable Voltage、3014h 讓停止清 X；第二軸 CiA 402 命令與 SDO 的 Multi-Drive 命令拒絕。實機步驟 56 待操作員；驅動器收到 OD 寫入的 6040h、6060h、PDO 設定等之後怎麼動作 UNKNOWN。
 - 2026-11-30：Chaim 回饋中不需決定的項目：OD 分頁與檢視選單改名「CANopen OD（物件字典）」；小算盤點數值直接帶入顯示欄；監視更新間隔預設 100 ms 且記住所選值；數據紀錄器檔案第一列為欄位名稱；診斷頁不列 Hide 狀態列，IOFunction 列顯示 ON／OFF 與功能名稱。只在 mock 測過。
 - 2026-11-30：MIT 多軸控制的速度欄與速度拉桿（Chaim 意見 14；範圍 ±1.75 rad/s、每格 0.1，與單軸相同；Enable 時速度從 0 開始；拖拉桿、Enter、送出目標都送該列速度）。測試與 verify（`run.sh mit_group`，解碼 MIT 幀的速度）只在 mock；實機步驟 42(s) 待操作員。
 - 2026-11-30：診斷頁 MIT 模式（01-11 = 6）在沒有 MIT 表的參數檔顯示 NA／MIT_Mode；監視頁拿掉 Warning 歷史；Engineer 監視經 CAN 物件不存在時顯示一列說明。實機上 OMS2 V0100 的 3049h abort 已在 2026-10-05 記錄（`docs/ACCEPTANCE.md`），新畫面本身只在 mock。

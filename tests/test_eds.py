@@ -11,7 +11,7 @@ import pytest
 
 from dexmart import eds
 from dexmart.driverlist import driver_file_for
-from dexmart.errors import SdoAbortError
+from dexmart.errors import ConfigError, SdoAbortError
 from dexmart.params import ParamId, parameter_at
 
 FW = "OMS2MD1V100b 2026070210T11"
@@ -363,6 +363,56 @@ def test_decode_follows_the_data_type():
     assert (
         entry(0x0008).decode(b"\x00\x00\x80\x3f") == b"\x00\x00\x80\x3f"
     )  # a type this reader does not decode
+
+
+def test_the_write_range_is_the_data_type_narrowed_by_the_files_limits():
+    d = eds.dictionary_for(FW)
+
+    def bounds(index, sub=0):
+        return next(e for e in d.objects[index].entries if e.sub == sub).value_range()
+
+    assert bounds(0x1017) == (0, 0xFFFF)  # no limits in the file: the type's range
+    assert bounds(0x1600) == (0, 8)
+    assert bounds(0x1005) == (1, 0xFFFFFFFF)  # LowLimit alone
+    assert bounds(0x1400, 1) == (1, 0xFFFFFFFF)
+    assert bounds(0x6060) == (-128, 127)
+
+
+_LIMITED = """
+[2000]
+ParameterName=x
+DataType={type}
+AccessType=rw
+LowLimit={low}
+HighLimit={high}
+"""
+
+
+@pytest.mark.parametrize(
+    ("data_type", "low", "high", "want"),
+    [
+        ("0x0005", "0x02", "0x05", (2, 5)),
+        ("0x0003", "-100", "100", (-100, 100)),
+        ("0x0005", "5", "5", (5, 5)),
+        ("0x0005", "6", "5", None),  # no value fits
+        ("0x0005", "0", "256", None),  # a limit the type cannot hold
+        ("0x0003", "0x8000", "0xFFFF", None),  # whether hex means two's complement here is not known
+        ("0x0005", "$NODEID+1", "8", None),  # not a number
+        ("0x0009", "0", "8", None),  # not an integer type
+    ],
+)
+def test_limits_that_give_no_range_make_the_entry_unwritable_and_keep_it_readable(data_type, low, high, want):
+    objects, problems = eds.parse(_LIMITED.format(type=data_type, low=low, high=high))
+    [entry] = objects[0x2000].entries
+    assert problems == [] and entry.readable and entry.value_range() == want
+    if want is None:
+        with pytest.raises(ConfigError):
+            entry.encode(5)
+    else:
+        assert entry.encode(want[0]) == want[0] & 0xFFFF
+        for outside in (want[0] - 1, want[1] + 1):
+            with pytest.raises(ConfigError, match="outside"):
+                entry.encode(outside)
 
 
 def test_parameter_at_is_the_inverse_of_the_address_rule():

@@ -15,6 +15,7 @@ from importlib.resources.abc import Traversable
 from pathlib import Path, PurePath
 
 from .driverlist import DriverFile
+from .errors import ConfigError
 from .params import WRITE_TARGETS, parameter_at
 
 DATA_TYPES = {  # CiA 301 §7.4.7
@@ -43,11 +44,12 @@ _INTEGERS = {  # data type -> (bytes, signed)
     0x0006: (2, False),
     0x0007: (4, False),
 }
-VISIBLE_STRING = 0x0009
+BOOLEAN, VISIBLE_STRING = 0x0001, 0x0009
 VAR, ARRAY, RECORD = 0x7, 0x8, 0x9
 OBJECT_TYPES = {VAR: "VAR", ARRAY: "ARRAY", RECORD: "RECORD"}
 _READABLE = frozenset({"ro", "rw", "rww", "rwr", "const"})
-_WRITABLE = frozenset({"rw", "rww", "rwr"})
+_PARAMETER_WRITABLE = frozenset({"rw", "rww", "rwr"})
+_OBJECT_WRITABLE = _PARAMETER_WRITABLE | {"wo"}
 
 # The folder next to the frozen exe (the release folder ships the files there for the customer's CANopen
 # master); when run from source, eds/ under the working directory.
@@ -94,10 +96,16 @@ class OdEntry:
     access: str  # as the file says: ro, rw, rww, wo, const
     default: str = ""  # the file's DefaultValue text, not a drive value
     notes: tuple[str, ...] = ()  # remark lines the file has under the entry ("Reserved", the mapped object)
+    low: str = ""  # the file's LowLimit and HighLimit texts; "" when it gives none
+    high: str = ""
 
     @property
     def readable(self) -> bool:
         return self.access in _READABLE
+
+    @property
+    def writable(self) -> bool:
+        return self.access in _OBJECT_WRITABLE
 
     @property
     def size(self) -> int:
@@ -107,6 +115,51 @@ class OdEntry:
     @property
     def type_name(self) -> str:
         return DATA_TYPES.get(self.data_type, f"0x{self.data_type:04X}")
+
+    def _type_range(self) -> tuple[int, int] | None:
+        if self.data_type not in _INTEGERS:
+            return None
+        if self.data_type == BOOLEAN:
+            return 0, 1
+        size, signed = _INTEGERS[self.data_type]
+        bits = size * 8
+        return (-(1 << bits - 1), (1 << bits - 1) - 1) if signed else (0, (1 << bits) - 1)
+
+    def value_range(self) -> tuple[int, int] | None:
+        """(lowest, highest) value that is written: an integer type's range, narrowed by the file's LowLimit
+        and HighLimit. None for the other types, and when a limit is not a number, lies outside the type or
+        leaves no value (how the file means such a limit is not known, so nothing is written)."""
+        bounds = self._type_range()
+        if bounds is None:
+            return None
+        try:
+            low = int(self.low, 0) if self.low else bounds[0]
+            high = int(self.high, 0) if self.high else bounds[1]
+        except ValueError:
+            return None
+        return (low, high) if bounds[0] <= low <= high <= bounds[1] else None
+
+    def encode(self, value: int) -> int:
+        """The unsigned word an SDO download of `value` carries, `size` bytes. Raises ConfigError for an
+        entry the file does not call writable, a type that is not an integer, limits that give no range, or
+        a value outside value_range()."""
+        if not self.writable:
+            raise ConfigError(f"{self.index:04X}h:{self.sub:02X}h is not writable (access {self.access!r})")
+        bounds = self.value_range()
+        if bounds is None and self._type_range() is not None:
+            raise ConfigError(
+                f"{self.index:04X}h:{self.sub:02X}h {self.type_name}: the file's limits {self.low!r}.."
+                f"{self.high!r} give no range of the type; not written"
+            )
+        if bounds is None:
+            raise ConfigError(
+                f"{self.index:04X}h:{self.sub:02X}h is {self.type_name}: only integer types are written"
+            )
+        if isinstance(value, bool) or not isinstance(value, int) or not bounds[0] <= value <= bounds[1]:
+            raise ConfigError(
+                f"{self.index:04X}h:{self.sub:02X}h {self.type_name}: {value!r} outside {bounds[0]}..{bounds[1]}"
+            )
+        return value & (1 << self.size * 8) - 1
 
     def decode(self, data: bytes) -> int | str | bytes:
         """An uploaded value by this entry's data type: int for the integer types, str for VISIBLE_STRING.
@@ -226,6 +279,8 @@ def _entry(index: int, sub: int, fields: dict[str, str], remarks: list[str]) -> 
         fields["accesstype"].lower(),
         fields.get("defaultvalue", ""),
         tuple(remarks),
+        fields.get("lowlimit", ""),
+        fields.get("highlimit", ""),
     )
 
 
@@ -356,7 +411,12 @@ def writable_parameter(entry: OdEntry, driver: DriverFile | None) -> tuple[str, 
     Communication objects, CiA 402 objects, the maintenance command (300Ah), Net IO, the Default/Max/Min
     tables, monitor data and the Multi-Drive commands are never parameters."""
     found = parameter_at(entry.index, entry.sub)
-    if found is None or found[1] not in WRITE_TARGETS or entry.access not in _WRITABLE or driver is None:
+    if (
+        found is None
+        or found[1] not in WRITE_TARGETS
+        or entry.access not in _PARAMETER_WRITABLE
+        or driver is None
+    ):
         return None
     row = driver.params.get(found[0])
     return None if row is None or row.reserved else found

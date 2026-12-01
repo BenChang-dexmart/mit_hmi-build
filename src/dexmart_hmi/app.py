@@ -1185,6 +1185,7 @@ class App(tk.Tk):
             0  # bumped by every stop: a confirmed Enable that has not run yet must not run after it
         )
         self.stop_threads: tuple[threading.Thread, ...] = ()
+        self._net_io_stop_counts: dict[int, int] = {}
         self._connecting = False
         self.calc_target = "eep"  # 小算盤 寫入對象: the last one written in this run (A_HMI's 數值 at start)
         self.retry_s = 10.0  # one offline node is read again this often (in turn when several are offline:
@@ -2435,11 +2436,14 @@ class App(tk.Tk):
 
     def stop_net_io(self, motors) -> None:
         """FD does not stop a run a Net IO input started (bench 2026-11-16)."""
+        self._count_net_io_stops(motors)
         motors = [m for m in motors if m._net_io_written]
         if motors:
             self.clear_net_io(motors, lambda m: m._net_io_off())
 
     def clear_net_io(self, motors, off) -> None:
+        self._count_net_io_stops(motors)
+
         def run(failed):
             for m in motors:
                 try:
@@ -2454,6 +2458,18 @@ class App(tk.Tk):
 
     def stop_pending_since(self, gen: int) -> bool:
         return self.stop_gen != gen or self.stopping()
+
+    def _count_net_io_stops(self, motors) -> None:
+        for m in motors:
+            self._net_io_stop_counts[m.node] = self.net_io_stop_count(m.node) + 1
+
+    def net_io_stop_count(self, node: int) -> int:
+        """Net IO stops started for this node so far (Disable, 全部取消, ...); stop_gen counts the global ones."""
+        return self._net_io_stop_counts.get(node, 0)
+
+    def net_io_stopped_since(self, node: int, gen: int, count: int) -> bool:
+        """A stop since (stop_gen, net_io_stop_count(node)) = (gen, count), or one still running."""
+        return self.stop_pending_since(gen) or self.net_io_stop_count(node) != count
 
     @staticmethod
     def net_io_stopped_text(node: int) -> str:

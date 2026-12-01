@@ -399,6 +399,7 @@ class MultiDrivePage(ttk.Frame):
                 self._refused(T("Node {n} 由 {w} 控制中，請先停止。", n=r.node, w="MIT"))
                 return
         gen, own = self.app.stop_gen, self._gen
+        counts = {r.node: self.app.net_io_stop_count(r.node) for r in rows}
         controller = self.app.controller
         if motion:
             lines = "\n".join(
@@ -423,8 +424,8 @@ class MultiDrivePage(ttk.Frame):
         def stopped():
             return self.app.stop_gen != gen or self._gen != own
 
-        def net_io_stopped():
-            return self.app.stop_pending_since(gen) or self._gen != own
+        def net_io_stopped(node: int) -> bool:
+            return self.app.net_io_stopped_since(node, gen, counts[node]) or self._gen != own
 
         def job():
             objs = {}
@@ -446,7 +447,7 @@ class MultiDrivePage(ttk.Frame):
                 try:
                     if r.motion and r.node in self._other_driven():  # checked again on the worker queue
                         raise SafetyError(self._other_text(r.node))
-                    send_row(obj, r, net_io_stopped)
+                    send_row(obj, r, lambda n=r.node: net_io_stopped(n))
                     if r.motion:
                         self.driven.add(r.node)
                 except Exception as exc:  # refused or failed: report what went out, send nothing after it

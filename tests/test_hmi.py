@@ -6999,6 +6999,27 @@ def test_net_io_all_off_of_an_x_from_before_the_connection_refuses_where_09_16_c
     assert written == [] and drive.od[(0x3014, 0)] == 1 and "09-16" in str(boxes[0])
 
 
+def test_net_io_all_off_refuses_a_multidrive_net_io_queued_for_that_node(multi, monkeypatch):
+    _quiet(monkeypatch, multi)
+    page, drive = _net_io(multi, {(9, 1): FWD}, x=0)
+    drive.ram[(1, 11)] = 2
+    multi.controller.nmt_start(6, confirm=True)
+    md = multi.md_window.page
+    md.rows[0]["cmd"].set(dict(md.commands)["NET_IO"])
+    md.rows[0]["d2"].set("1")
+    gate = threading.Event()
+    multi.worker.submit(lambda: gate.wait(5.0))
+    try:
+        md.send_commands()
+        page.all_off()
+        _until(multi, lambda: not multi.stopping())
+    finally:
+        gate.set()
+    _until(multi, lambda: not md._busy)
+    assert [v for _n, v in drive.rpdo_log if v.get((0x3051, 1)) == 0x14] == []
+    assert drive.od[(0x3014, 0)] == 0 and not page.motor._net_io_written
+
+
 def test_mit_group_axis_switch_and_closing_it_idle_are_not_stops(multi):
     gen = multi.stop_gen
     multi.mit_group.page.on_disconnected()

@@ -3747,7 +3747,6 @@ class NetIoPage(ToolPage):
         self.motion_bits: set[int] = set()
         self._drive_x = 0
         self._sending = 0  # sends queued or on the wire: what X will be is not known until they end
-        self._all_off_gen = 0
         self._read_node = None
         self._snapshot = None  # (09-01..15, 09-16) as read; a send re-reads them and aborts on any change
         self._blocked = ""  # why sending is refused for the axis that was read
@@ -3826,7 +3825,7 @@ class NetIoPage(ToolPage):
         m = m or self.app.require_motor()
         if m is None:
             return
-        gen, off, stopping = self.app.stop_gen, self._all_off_gen, self.app.stopping()
+        gen, count, stopping = self.app.stop_gen, self.app.net_io_stop_count(m.node), self.app.stopping()
 
         def read():
             x, _y = m.read_net_io()
@@ -3851,7 +3850,7 @@ class NetIoPage(ToolPage):
             self.motion_bits = {
                 b for b, (raw, _n, known) in funcs.items() if raw in _MOTION_FUNCTIONS or not known
             }
-            keep_ticks = self._sending or stopping or bool(self._stopped_since(m.node, gen, off))
+            keep_ticks = self._sending or stopping or bool(self._stopped_since(m.node, gen, count))
             for bit in range(15):
                 if not keep_ticks:
                     self.x_vars[bit].set(bool(x >> bit & 1))
@@ -3884,24 +3883,22 @@ class NetIoPage(ToolPage):
             return None
         return m
 
-    def _stopped_since(self, node: int, gen: int, off: int) -> str:
-        """Why X read or chosen at (stop_gen, _all_off_gen) = (gen, off) is stale; "" when it is not. An
-        emergency stop still running counts: its X = 0 may not have reached the drive yet."""
-        if self.app.stop_pending_since(gen):
+    def _stopped_since(self, node: int, gen: int, count: int) -> str:
+        """Why X read or chosen at (stop_gen, net_io_stop_count(node)) = (gen, count) is stale; "" when it is
+        not. A stop still running counts: its X = 0 may not have reached the drive yet."""
+        if self.app.net_io_stopped_since(node, gen, count):
             return self.app.net_io_stopped_text(node)
-        if self._all_off_gen != off:
-            return T("已按全部取消，Node {n} 的 Net IO 沒有送出。", n=node)
         return ""
 
     def _send(self, m, x: int):
         """Write X only if 09-01..16 still match what the window shows (no stale labels)."""
-        snapshot, gen, off = self._snapshot, self.app.stop_gen, self._all_off_gen
-        if x and (reason := self._stopped_since(m.node, gen, off)):
+        snapshot, gen, count = self._snapshot, self.app.stop_gen, self.app.net_io_stop_count(m.node)
+        if x and (reason := self._stopped_since(m.node, gen, count)):
             self.app.warn(T("寫入 Net IO X"), reason)
             return
 
         def send():
-            if x and (reason := self._stopped_since(m.node, gen, off)):
+            if x and (reason := self._stopped_since(m.node, gen, count)):
                 raise SafetyError(reason)
             if _net_io_params(m) != snapshot:  # also for 0: under inverted 09-16 logic 0 switches inputs on
                 raise ConfigError(
@@ -3915,7 +3912,7 @@ class NetIoPage(ToolPage):
 
             def stop() -> bool:
                 nonlocal stopped
-                stopped = self._stopped_since(m.node, gen, off)
+                stopped = self._stopped_since(m.node, gen, count)
                 return bool(stopped)
 
             try:
@@ -3946,7 +3943,6 @@ class NetIoPage(ToolPage):
         m = self._writable()
         if m is None:
             return
-        self._all_off_gen += 1
         self.clear_ticks()
         log.info("net io all off", node=m.node)
         if m._net_io_written:

@@ -889,15 +889,15 @@ class Motor:
 
     def stop_net_io(self, *, confirm: bool = False) -> None:
         """X = 0 as a stop: ungated (_net_io_off) when this session wrote X, else clear_net_io. The mark is read
-        under the Net IO lock, so a send that passed its stop= check before the caller's stop counted is seen."""
+        under the Net IO lock, so a send that passed its stop= check before the caller's stop counted is seen,
+        and read again under _op_lock, which every X write holds, so one that ended in between is seen too."""
         if not confirm:
             raise SafetyError("stop_net_io needs confirm=True")
-        self._check_net_io_owner()
-        with self._net_io_lock:
-            if self._net_io_written:
-                self._net_io_off_locked()
-                return
-        self.clear_net_io(confirm=True)
+        if self._net_io_off():
+            return
+        with self._op_lock:
+            if not self._net_io_off():
+                self._clear_net_io_locked()
 
     def _clear_net_io_locked(self) -> None:
         self._check_writable()
@@ -986,15 +986,17 @@ class Motor:
         """RAM 09-16, read at its fixed object: not 0 inverts the Net IO inputs (v8)."""
         return self._sdo.read_u16(0x303C + 9, 16)
 
-    def _net_io_off(self) -> None:
+    def _net_io_off(self) -> bool:
         """Stop action: X = 0 after a write_net_io() of this session. FD does not stop a run that a Net IO
         input started (bench 2026-11-16, PJI106: FWD kept turning through five FDs, X = 0 stopped it).
         Ungated, like the CiA 402 stop words. Under inverted logic 0 would switch inputs on (v8; UNKNOWN on
-        hardware), so X is left alone there and the caller is told."""
+        hardware), so X is left alone there and the caller is told. False when this session wrote no X."""
         self._check_net_io_owner()
         with self._net_io_lock:
-            if self._net_io_written:
-                self._net_io_off_locked()
+            if not self._net_io_written:
+                return False
+            self._net_io_off_locked()
+            return True
 
     def _check_net_io_owner(self) -> None:
         if self._net_io_owner == threading.get_ident():

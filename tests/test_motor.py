@@ -1883,6 +1883,28 @@ def test_stop_net_io_sends_x_0_after_a_net_io_write_with_unknown_result(rig):
     assert drive.od[(0x3014, 0)] == 0 and not motor._net_io_written
 
 
+def test_stop_net_io_clears_ungated_an_x_written_with_unknown_result_while_it_waited_for_the_writer(rig):
+    controller, motor, drive = rig
+    drive.od[(0x3014, 0)] = 1
+    errors = []
+    stopper = threading.Thread(target=lambda: _record(errors, lambda: motor.stop_net_io(confirm=True)))
+    with motor._op_lock:
+        stopper.start()
+        time.sleep(0.3)
+        assert stopper.is_alive()
+        motor._net_io_written = True
+        motor._write_blocked = True
+    stopper.join(5.0)
+    assert errors == [] and drive.od[(0x3014, 0)] == 0 and not motor._net_io_written
+
+
+def _record(errors, fn):
+    try:
+        fn()
+    except Exception as exc:
+        errors.append(exc)
+
+
 def test_stop_net_io_clears_an_x_from_before_the_connection_under_the_write_gates(rig):
     controller, motor, drive = rig
     drive.od[(0x3014, 0)] = 1

@@ -19,7 +19,7 @@ from tkinter import messagebox, ttk
 from typing import AbstractSet, Any, Literal, NamedTuple
 
 from dexmart import Controller, __version__
-from dexmart.errors import StopNotSentError
+from dexmart.errors import SdoAbortError, SdoProtocolError, SdoTimeoutError, StopNotSentError
 from dexmart.models import get_model
 from dexmart.motor import write_refusal
 
@@ -70,6 +70,45 @@ def status_text(status: str) -> tuple[str, str]:
         REFUSED: (T("拒絕執行"), theme.WARN),
     }
     return table.get(status, (status, theme.DANGER))
+
+
+def hardware_label(version: str) -> str:
+    """1009h with its board letter, 1 = A as the .ddi2 HWInfor page writes it; whether 1009h uses the same
+    numbering is UNKNOWN (docs/ACCEPTANCE.md step 60)."""
+    text = version.strip()
+    if text.isascii() and text.isdigit() and 1 <= int(text) <= 26:
+        return T("{v}（{c} 版）", v=text, c=chr(ord("A") + int(text) - 1))
+    return version
+
+
+def _tooltip(widget: tk.Widget, text: str, delay_ms: int = 500) -> None:
+    """`text` in a small box left of `widget` while the pointer rests on it; gone on leave or click."""
+    shown: dict = {}
+
+    def show():
+        shown.pop("job", None)
+        win = tk.Toplevel(widget)
+        win.wm_overrideredirect(True)
+        tk.Label(win, text=text, bg=theme.PANEL, fg=theme.TEXT, relief="solid", bd=1, padx=6, pady=2).pack()
+        win.update_idletasks()
+        x = widget.winfo_rootx() - win.winfo_reqwidth() - 4
+        y = widget.winfo_rooty() + (widget.winfo_height() - win.winfo_reqheight()) // 2
+        win.wm_geometry(f"+{x}+{y}")
+        shown["win"] = win
+
+    def hide(_event=None):
+        if job := shown.pop("job", None):
+            widget.after_cancel(job)
+        if win := shown.pop("win", None):
+            win.destroy()
+
+    def enter(_event):
+        hide()
+        shown["job"] = widget.after(delay_ms, show)
+
+    widget.bind("<Enter>", enter, add="+")
+    widget.bind("<Leave>", hide, add="+")
+    widget.bind("<ButtonPress>", hide, add="+")
 
 
 def driver_files() -> dict[str, dict[int, tuple[str, str, int]]]:
@@ -1429,7 +1468,7 @@ class App(tk.Tk):
         tools = tk.Frame(self.body, bg=theme.PANEL, highlightthickness=1, highlightbackground=theme.BORDER)
         tools.pack(side="right", fill="y")
 
-        def tool(text, cmd, fg, bg=theme.BG, width=2):
+        def tool(text, tip, cmd, fg, bg=theme.BG, width=2):
             b = tk.Button(
                 tools,
                 text=text,
@@ -1447,25 +1486,26 @@ class App(tk.Tk):
                 highlightbackground=theme.BORDER,
                 cursor="hand2",
             )
+            _tooltip(b, tip)
             return b
 
-        self.btn_connect = tool("✔", self.connect, theme.OK)
-        self.btn_disconnect = tool("✖", self.disconnect, theme.DANGER)
+        self.btn_connect = tool("✔", T("連線"), self.connect, theme.OK)
+        self.btn_disconnect = tool("✖", T("中斷連線"), self.disconnect, theme.DANGER)
         top = [
             self.btn_connect,
             self.btn_disconnect,
-            tool("MIT", self.open_mit, theme.ON_ACCENT, theme.ACCENT, width=3),
-            tool("402", self.open_cia402, theme.ON_ACCENT, theme.ACCENT, width=3),
-            tool("IO", self.open_netio, theme.ON_ACCENT, theme.ACCENT),
-            tool("▦", self.open_overview, theme.ACCENT),
-            tool("⚙", self.edit_settings, theme.ACCENT),
+            tool("MIT", T("MIT 控制"), self.open_mit, theme.ON_ACCENT, theme.ACCENT, width=3),
+            tool("402", T("CiA 402 控制"), self.open_cia402, theme.ON_ACCENT, theme.ACCENT, width=3),
+            tool("IO", T("Net IO"), self.open_netio, theme.ON_ACCENT, theme.ACCENT),
+            tool("╬", T("多軸總覽"), self.open_overview, theme.ACCENT),
+            tool("⚙", T("連線設定"), self.edit_settings, theme.ACCENT),
         ]
         for b in top:
             b.pack(side="top", pady=(6, 0), padx=6, ipadx=4, ipady=4)
         bottom = [
-            tool("■", self.emergency_stop, theme.ON_ACCENT, theme.STOP_BG),
-            tool("C", self.configure_drive, theme.ON_ACCENT, theme.ACCENT),
-            tool("R", self.alarm_reset, theme.ON_ACCENT, theme.DANGER),
+            tool("■", T("緊急停止 (Esc)"), self.emergency_stop, theme.ON_ACCENT, theme.STOP_BG),
+            tool("C", "Configure", self.configure_drive, theme.ON_ACCENT, theme.ACCENT),
+            tool("R", "Alarm Reset", self.alarm_reset, theme.ON_ACCENT, theme.DANGER),
         ]
         for b in bottom:
             b.pack(side="bottom", pady=(0, 6), padx=6, ipadx=4, ipady=4)
@@ -2356,7 +2396,6 @@ class App(tk.Tk):
         m = self.require_motor()
         if m is None:
             return
-        can_frames = self.controller.can_frames  # here: self.controller is None once a disconnect starts
 
         def read():
             from dexmart.driverlist import EXTERNAL_DIR, scan_files
@@ -2364,9 +2403,10 @@ class App(tk.Tk):
             ident = m.identity
             driver = m.driver
             folder = EXTERNAL_DIR.resolve()
-            source = {"device_name": "device name (1008h)", "none": T("未辨識") + "（Auto）"}.get(
-                self.model_source.get(m.node), "--model"
-            )
+            try:
+                serial = m.read_serial_number() or "—"
+            except (SdoAbortError, SdoProtocolError, SdoTimeoutError):
+                serial = "—"
             extra = [T("識別讀取失敗：{e}", e=f"{k} {v}") for k, v in m.identity_errors.items()]
             if m.driver_error:
                 extra.append(T("參數檔資料夾問題：{e}", e=m.driver_error))
@@ -2377,8 +2417,9 @@ class App(tk.Tk):
             return "\n".join(
                 [
                     f"Device name (1008h): {ident.device_name}",
-                    f"Hardware (1009h): {ident.hardware_version}",
+                    f"Hardware (1009h): {hardware_label(ident.hardware_version)}",
                     f"Firmware (100Ah): {ident.firmware_version}",
+                    f"SN (3082h): {serial}",
                     T(
                         "參數說明檔：{f}",
                         f=f"{driver.model}{driver.fw}_V{driver.version:04d}"
@@ -2395,22 +2436,7 @@ class App(tk.Tk):
                         "外部參數檔資料夾：{d}",
                         d=f"{folder}" + ("" if folder.is_dir() else " " + T("（不存在）")),
                     ),
-                    T("型號：{m}（峰值力矩 {t} Nm）", m=m.model.name, t=m.model.peak_torque_nm),
-                    T("型號來源：{s}", s=source),
-                    T(
-                        "韌體已驗證：{v}",
-                        v=T("是") if ident.firmware_version in m.model.verified_firmware else T("否"),
-                    ),
-                    T("可控制（MIT 等）：{v}", v=T("是") if m.control_allowed else T("否")),
                     *extra,
-                    *(  # a UART link has neither object
-                        [
-                            f"Error register (1001h): {m.read_error_register():#04x}",
-                            f"Heartbeat (1017h): {m.read_heartbeat_time()} ms",
-                        ]
-                        if can_frames
-                        else []
-                    ),
                 ]
             )
 

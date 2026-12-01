@@ -84,6 +84,17 @@ def _group_title(groups: dict[int, str], group: int) -> str:
     return groups.get(group) or f"P{group}"
 
 
+def apply_notice(apply: str, target: str) -> str | None:
+    """A_HMI's NeedConfigNotice / NeedRePowerNotice after a value or RAM write; none for a limit table. A D row
+    written to RAM only gets none: power-on reloads RAM from EEP."""
+    kind = apply.strip().upper()
+    if kind == "C" and target in ("eep", "ram"):
+        return T("請按 C (Configure) 生效")
+    if kind == "D" and target == "eep":
+        return T("請重新上電後生效")
+    return None
+
+
 def offline_files() -> tuple[dict[str, FileSet], str]:
     """Parameter files for the offline view: {label: FileSet}, plus a problem text ("" when none).
     Reads the folders only; no interface is opened."""
@@ -424,10 +435,10 @@ class CalcDialog(tk.Toplevel):
                 return
             if on_written:
                 on_written(pid, target, back)
-            if entry.apply == "C":
-                app.note(T("{pid} 已寫入 {v}：生效方式 C，請按 C (Configure)", pid=pid, v=back))
-            else:
-                app.note(T("{pid} 已寫入 {v}", pid=pid, v=back), theme.OK)
+            written = T("{pid} 已寫入 {v}", pid=pid, v=back)
+            app.note(written, theme.OK)
+            if notice := apply_notice(entry.apply, target):
+                app.after(0, lambda: app.info(T("提示資訊"), f"{written}\n{notice}"))
 
         app.run(write, done, T("寫入 {pid}", pid=pid), on_error=reread_tables)
 

@@ -1499,6 +1499,11 @@ class Motor:
     def read_error_register(self) -> int:
         return self._sdo.read_u8(0x1001, 0)
 
+    def read_serial_number(self) -> str:
+        """3082h sub 0, ASCII (the CANopen v8 segmented-upload example). Whether a PJI drive answers it is
+        UNKNOWN (docs/ACCEPTANCE.md step 60); the UART link has no such register and aborts."""
+        return self._sdo.read_string(0x3082, 0)
+
     def read_error_history(self) -> list["_nmt.ErrorHistoryEntry"]:
         """1003h entries, newest first. The count is capped at 16 sub-indices (01h..10h)."""
         count = min(self._sdo.read_u8(0x1003, 0), 16)

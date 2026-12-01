@@ -156,6 +156,12 @@ def app(tmp_path, monkeypatch):
     except tk.TclError:
         pytest.skip("no display")
     window.withdraw()
+    from dexmart_hmi import theme
+
+    show = theme._show_dialog
+    monkeypatch.setattr(
+        theme, "_show_dialog", lambda *a, **k: "ok" if a[2:] == ("info", "ok") else show(*a, **k)
+    )
     import sys
 
     hooks = sys.excepthook, threading.excepthook
@@ -9806,3 +9812,117 @@ def test_alarm_reset_and_reset_drive_are_refused_while_mit_streams(multi, monkey
     multi.reset_node()
     _until(multi, lambda: len(sent) == 2)
     assert boxes == ["Alarm Reset", "Reset Drive"] and sent == ["alarm reset", "reset node"]
+
+
+def _toolbar_tip(app, text):
+    """The tooltip shown after the pointer rests on the right toolbar's button `text`, or None."""
+    import tkinter as tk
+
+    frames = [w for w in app.body.winfo_children() if isinstance(w, tk.Frame)]
+    button = next(
+        b for f in frames for b in f.winfo_children() if isinstance(b, tk.Button) and b.cget("text") == text
+    )
+    app.deiconify()
+    _pump(app, 0.2)
+    button.event_generate("<Enter>")
+    _pump(app, 0.8)
+    tips = [
+        label.cget("text")
+        for w in button.winfo_children()
+        if isinstance(w, tk.Toplevel)
+        for label in w.winfo_children()
+    ]
+    button.event_generate("<Leave>")
+    _pump(app, 0.1)
+    app.withdraw()
+    assert not [w for w in button.winfo_children() if isinstance(w, tk.Toplevel)]
+    return tips[0] if tips else None
+
+
+def test_right_toolbar_buttons_name_their_function_on_hover(app):
+    names = {
+        "✔": "連線",
+        "✖": "中斷連線",
+        "MIT": "MIT 控制",
+        "402": "CiA 402 控制",
+        "IO": "Net IO",
+        "╬": "多軸總覽",
+        "⚙": "連線設定",
+        "■": "緊急停止 (Esc)",
+        "C": "Configure",
+        "R": "Alarm Reset",
+    }
+    assert {text: _toolbar_tip(app, text) for text in names} == names
+    app.set_language("en")
+    _pump(app, 1.0)
+    try:
+        assert _toolbar_tip(app, "■") == "E-STOP (Esc)" and _toolbar_tip(app, "╬") == "All axes"
+    finally:
+        app.set_language("zh_TW")
+        _pump(app, 1.0)
+
+
+def test_parameter_write_tells_how_a_c_or_d_row_takes_effect(app, monkeypatch):
+    """OMS2 V0100 05-23 is apply C, 01-02 apply D, 03-05 apply A (A_HMI NeedConfigNotice / NeedRePowerNotice)."""
+    from dexmart_hmi.pages import CalcDialog
+
+    _connect(app)
+    drive, infos, errors = _drive(app), [], []
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda *a, **k: True)
+    monkeypatch.setattr("tkinter.messagebox.showinfo", lambda title, text, **k: infos.append(text))
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda title, text, **k: errors.append(text))
+
+    def write(pid, target):
+        key = tuple(int(x) for x in pid.split("-"))
+        infos.clear()
+        app.status_label.configure(text="")
+        d = CalcDialog(app, pid, {"eep": drive.eep[key], "ram": drive.ram[key]})
+        d.target.set(target)
+        d.display.set(str(drive.eep[key]))
+        d._ok()
+        _until(app, lambda: f"{pid} 已寫入" in app.status_label.cget("text"), 30.0)
+        _pump(app, 0.3)
+        return infos[:]
+
+    assert [t for t in write("05-23", "ram") if "請按 C (Configure) 生效" in t and "05-23" in t]
+    assert [t for t in write("05-23", "eep") if "請按 C (Configure) 生效" in t]
+    assert [t for t in write("01-02", "eep") if "請重新上電後生效" in t and "01-02" in t]
+    assert write("01-02", "ram") == []
+    assert write("03-05", "eep") == []
+    assert errors == []
+
+
+def _drive_info(app, monkeypatch):
+    infos = []
+    monkeypatch.setattr("tkinter.messagebox.showinfo", lambda title, text, **k: infos.append(text))
+    app.show_info()
+    _until(app, lambda: infos, 30.0)
+    return infos[0]
+
+
+def test_drive_info_leaves_out_the_support_rows(app, monkeypatch):
+    _connect(app)
+    text = _drive_info(app, monkeypatch)
+    assert "Device name (1008h)" in text and "Firmware (100Ah)" in text
+    for row in ("型號：", "型號來源", "韌體已驗證", "可控制", "Error register", "Heartbeat"):
+        assert row not in text
+
+
+def test_hardware_version_shows_its_letter():
+    from dexmart_hmi.app import hardware_label
+
+    assert hardware_label("01") == "01（A 版）" and hardware_label("2") == "2（B 版）"
+    assert hardware_label("26") == "26（Z 版）"
+    assert [hardware_label(v) for v in ("0", "27", "UNKNOWN", "B", "")] == ["0", "27", "UNKNOWN", "B", ""]
+
+
+def test_drive_info_shows_the_hardware_letter(app, monkeypatch):
+    _connect(app)
+    assert "Hardware (1009h): 02（B 版）" in _drive_info(app, monkeypatch)
+
+
+def test_drive_info_shows_the_serial_number_or_a_dash(app, monkeypatch):
+    _connect(app)
+    assert "SN (3082h): —" in _drive_info(app, monkeypatch)
+    _drive(app).strings[0x3082] = "2036I04A0020"
+    assert "SN (3082h): 2036I04A0020" in _drive_info(app, monkeypatch)

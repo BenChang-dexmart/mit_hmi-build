@@ -363,9 +363,9 @@ class OdPage(Page):
         rows still waiting are dropped; an emergency stop does the same. The job also ends when the tree
         was filled again (another axis, a disconnect, the tab hidden): its values belong to the old tree.
         Motor.read_object takes no operation lock, so MIT frames are not held up.
-        Some stops are worker jobs (Net IO X = 0, a Multi-Drive stop row, a CiA 402 zero set-point, the
-        disconnect): once another job waits, this one ends after the row on its way and the rows it left
-        are read by the next job, behind the one that waited."""
+        Some stops are worker jobs (a Multi-Drive stop row, a CiA 402 zero set-point, the disconnect), others
+        run on a stop thread (Net IO X = 0): once another job waits or a stop thread runs, this one ends after
+        the row on its way and the rows it left are read by a later job, after that stop."""
         m = self.motor
         if m is None or self._reading or not self._wanted:
             return
@@ -376,7 +376,7 @@ class OdPage(Page):
 
         def read():
             for iid, entry in batch:
-                if self._tree_gen != tree or self.app.stop_gen != stop:
+                if self._tree_gen != tree or self.app.stop_gen != stop or self.app.stopping():
                     return
                 # one row first: a queue that is never empty must not starve the tab
                 if got and self.app.worker.busy():

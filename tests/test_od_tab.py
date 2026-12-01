@@ -650,8 +650,10 @@ def test_rows_asked_for_after_an_axis_switch_are_read_when_the_old_axis_job_ends
     assert not _keypads(app)
 
 
-def _hold_read(app, monkeypatch, where):
-    """The motor's next read of `where` (index, sub) waits in the worker. Returns (reached, release)."""
+def _hold_read(app, monkeypatch, where, *, node_busy: bool = False):
+    """The motor's next read of `where` (index, sub) waits in the worker, holding the node's SDO lock if
+    node_busy (the request is on the bus). Returns (reached, release)."""
+    import contextlib
     import threading
 
     reached, release = threading.Event(), threading.Event()
@@ -659,8 +661,10 @@ def _hold_read(app, monkeypatch, where):
 
     def slow(index, sub):
         if (index, sub) == where and not reached.is_set():
-            reached.set()
-            release.wait(5)
+            with app.motor._sdo._lock if node_busy else contextlib.nullcontext():
+                reached.set()
+                release.wait(5)
+                return read(index, sub)
         return read(index, sub)
 
     monkeypatch.setattr(app.motor, "read_object", slow)
@@ -695,7 +699,7 @@ def test_hiding_the_tab_ends_the_read_that_is_running(app, boxes, monkeypatch):
 
 
 def test_a_stop_in_the_worker_queue_goes_out_before_the_rows_still_to_read(multi, monkeypatch):
-    """Net IO 全部取消 (X = 0, the only stop of a run a Net IO input started) is a worker job, as the reads are."""
+    """Net IO 全部取消 (X = 0, the only stop of a run a Net IO input started) runs on a stop thread."""
     app = multi
     _quiet(monkeypatch, app)
     od = _show(app)
@@ -704,7 +708,7 @@ def test_a_stop_in_the_worker_queue_goes_out_before_the_rows_still_to_read(multi
     for iid in tables:
         od.tree.item(iid, open=True)
     _settle(app)
-    reached, release = _hold_read(app, monkeypatch, (0x3001, 0x03))
+    reached, release = _hold_read(app, monkeypatch, (0x3001, 0x03), node_busy=True)
     od.reread.invoke()
     _until(app, reached.is_set)
     start = len(app.controller.transport.sent)

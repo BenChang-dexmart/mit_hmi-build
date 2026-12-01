@@ -8295,6 +8295,88 @@ def test_net_io_stop_during_a_minimaster_net_io_x_download_leaves_no_hold(multi,
     assert multi.control_holder(m) is None
 
 
+@pytest.mark.parametrize("zero_first", [True, False])
+def test_net_io_window_x_after_a_minimaster_x_takes_the_node_from_minimaster(multi, monkeypatch, zero_first):
+    """Gemini ca8026f #1A: the Net IO window writes X itself, no stop in between."""
+    rec = _recorder(multi, monkeypatch)
+    page, drive = _net_io(multi, {(9, 1): FWD}, x=0)
+    multi.access_level = 3
+    win, m = multi.minimaster, page.motor
+    win.send_frame(_net_io_x_download(6, 1))
+    _until(multi, lambda: drive.od[(0x3014, 0)] == 1 and not win.in_flight)
+    page.refresh(m)
+    _until(multi, lambda: not multi.worker.busy() and page.motion_on())
+    for x in (0, 1) if zero_first else (1,):
+        page.x_vars[0].set(bool(x))
+        page.write()
+        _until(multi, lambda x=x: drive.od[(0x3014, 0)] == x and not multi.worker.busy())
+    page.refresh(m)
+    _until(multi, lambda: not multi.worker.busy() and page.motion_on())
+    assert multi.control_holder(m) is None
+    win.send_frame(_net_io_x_download(6, 2))
+    assert "Net IO 控制中" in rec.errors.pop()
+    assert drive.od[(0x3014, 0)] == 1
+
+
+def test_minimaster_command_list_is_refused_without_a_confirm_while_a_stop_runs(multi, monkeypatch, tmp_path):
+    rec = _recorder(multi, monkeypatch)
+    _page, drive = _net_io(multi, {(9, 1): FWD}, x=0)
+    multi.access_level = 3
+    path = tmp_path / "netio.CL"
+    path.write_text(f"DELAY 300\nCMD {_net_io_x_download(6, 1)}\n")
+    gate = threading.Event()
+    stop = threading.Thread(target=gate.wait, args=(5.0,), daemon=True)
+    stop.start()
+    multi.stop_threads = (*multi.stop_threads, stop)
+    try:
+        multi.minimaster.run_script(path)
+    finally:
+        gate.set()
+        stop.join(5.0)
+    _pump(multi, 0.5)
+    assert not rec.asked and "已按停止" in rec.errors.pop()
+    assert multi.minimaster._script is None and drive.od[(0x3014, 0)] == 0
+
+
+def _stop_while_confirming(multi, rec, stop):
+    def confirm(title, text, motor=None, **k):
+        rec.asked.append(text)
+        if stop == "esc":
+            multi.stop_gen += 1
+        elif stop == "net_io":
+            multi._count_net_io_stops([multi.controller.motors[6]])
+        else:
+            multi.md_window.page.driven.add(6)
+        return True
+
+    return confirm
+
+
+@pytest.mark.parametrize("stop", ["esc", "net_io", "multidrive"])
+@pytest.mark.parametrize("script", [False, True])
+def test_minimaster_motion_is_not_sent_when_a_stop_or_another_window_came_during_its_confirm(
+    multi, monkeypatch, tmp_path, stop, script
+):
+    rec = _recorder(multi, monkeypatch)
+    _page, drive = _net_io(multi, {(9, 1): FWD}, x=0)
+    multi.access_level = 3
+    win = multi.minimaster
+    monkeypatch.setattr(multi, "confirm", _stop_while_confirming(multi, rec, stop))
+    try:
+        if script:
+            path = tmp_path / "netio.CL"
+            path.write_text(f"CMD {_net_io_x_download(6, 1)}\n")
+            win.run_script(path)
+        else:
+            win.send_frame(_net_io_x_download(6, 1))
+        _until(multi, lambda: rec.errors and not win.in_flight)
+        _pump(multi, 0.3)
+    finally:
+        multi.md_window.page.driven.discard(6)
+    assert rec.asked and drive.od[(0x3014, 0)] == 0 and not multi.controller.motors[6].net_io_on
+    assert ("Multi-Drive 控制中" if stop == "multidrive" else "已按停止") in rec.errors.pop()
+
+
 def test_mit_group_axis_switch_and_closing_it_idle_are_not_stops(multi):
     gen = multi.stop_gen
     multi.mit_group.page.on_disconnected()

@@ -225,6 +225,14 @@ def test_a_refused_multidrive_net_io_x_0_where_09_16_is_another_parameter_leaves
     assert controller.run_stops([motor]) == {}
 
 
+def test_a_multidrive_net_io_x_0_before_prepare_reads_nothing(md_rig):
+    controller, motor, drive = md_rig
+    sent = len(controller.transport.sent)
+    with pytest.raises(SafetyError, match="prepare"):
+        motor.multidrive().net_io(0, confirm=True)
+    assert controller.transport.sent[sent:] == []
+
+
 @pytest.mark.parametrize("lite", [False, True])
 def test_a_multidrive_net_io_x_0_is_refused_under_inverted_09_16_logic(md_rig, lite):
     controller, motor, drive = md_rig

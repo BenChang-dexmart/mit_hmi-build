@@ -778,7 +778,7 @@ def test_nodes_are_watched_without_the_overview_and_another_axis_does_not_change
 def test_nodes_are_not_watched_while_a_window_controls_an_axis(multi, monkeypatch):
     multi.WATCH_MS = 100
     monkeypatch.setattr(
-        multi, "control_holder", lambda m=None: Holder.MIT
+        multi, "control_holder", lambda m=None, own=True: Holder.MIT
     )  # the stop buttons share the worker
     multi._watch()  # the timer started at the 2 s of the class: without this the guard is hardly exercised
     del multi.controller.transport.drives[7]
@@ -799,13 +799,16 @@ def test_toolbar_has_no_hover_tip(app):
     assert not hasattr(app, "_tip")  # user 2026-10-07: no tooltip box next to the right-hand buttons
 
 
-def _net_io(multi, ram=None, x=0):
+def _net_io(multi, ram=None, x=0, shown=True):
+    """shown=False: the page read the drive, the window is closed again (Mini-Master refuses beside it)."""
     drive = multi.controller.transport.drives[6]
     for (g, i), v in (ram or {}).items():
         drive.ram[(g, i)] = v
     drive.od[(0x3014, 0)] = x
     multi.netio.show()
     _pump(multi, 1.0)
+    if not shown:
+        multi.netio.withdraw()
     return multi.netio.page, drive
 
 
@@ -4744,6 +4747,35 @@ def test_minimaster_stop_landing_while_switch_on_goes_out_ends_with_disable_volt
     assert drive.controlwords[-1] == 0x00 and not rec.errors
 
 
+@pytest.mark.parametrize("event", ["logout", "stop"])
+def test_minimaster_enable_operation_sends_no_enable_word_after_a_logout_or_stop_during_the_walk(
+    app, monkeypatch, event
+):
+    """Codex 581a80a (1): the level or a stop changes while enable_operation waits for switched_on."""
+    from dexmart import cia402
+
+    _recorder(app, monkeypatch)
+    _connect(app)
+    app.access_level = 3
+    win, drive, m = app.minimaster, _drive(app), app.motor
+    drive.ram[(1, 11)] = 5
+    real = m._download
+
+    def download(index, sub, value, what, size=2):
+        real(index, sub, value, what, size=size)
+        if index == 0x6040 and value == cia402.SWITCH_ON:
+            if event == "logout":
+                app._access_level = 0
+            else:
+                app.stop_gen += 1
+
+    monkeypatch.setattr(m, "_download", download)
+    win.send_frame("606#2B4060000F000000")
+    _until(app, lambda: not win.in_flight and not app.worker.busy())
+    assert cia402.SWITCH_ON in drive.controlwords
+    assert cia402.ENABLE_OPERATION not in drive.controlwords
+
+
 @pytest.mark.parametrize("frame", ["006#FFFFFFFFFFFFFFFC", "606#2B40600007000000", "606#2B4060000F000000"])
 def test_minimaster_stop_during_prepare_sends_no_enable(app, monkeypatch, frame):
     from dexmart import cia402, mit
@@ -4799,10 +4831,10 @@ def test_minimaster_motion_is_refused_under_another_holder_and_while_mit_streams
     _connect(app)
     app.access_level = 3
     win = app.minimaster
-    monkeypatch.setattr(app, "control_holder", lambda m=None: Holder.MULTI_DRIVE)
+    monkeypatch.setattr(app, "control_holder", lambda m=None, own=True: Holder.MULTI_DRIVE)
     win.send_frame("006#FFFFFFFFFFFFFFFC")
     assert "Multi-Drive" in rec.errors.pop() and not rec.asked
-    monkeypatch.setattr(app, "control_holder", lambda m=None: None)
+    monkeypatch.setattr(app, "control_holder", lambda m=None, own=True: None)
     monkeypatch.setattr(app, "mit_active", lambda: True)
     notes = []
     monkeypatch.setattr(app, "note", lambda text, *a, **k: notes.append(text))
@@ -5135,7 +5167,6 @@ def test_minimaster_rpdo_net_io_x_holds_the_node_through_free_and_svoff(app, mon
         assert app.control_holder(m) is Holder.MINI_MASTER, frame
     assert not rec.errors
     drive.od[(0x3014, 0)] = 1
-    app.netio.show()
     app.netio.page.refresh(m)
     _until(app, lambda: app.netio.page.motion_on() and not app.netio.page._sending)
     win.send_frame(_net_io_x_download(6, 0))
@@ -5244,7 +5275,7 @@ def test_minimaster_holds_a_node_it_set_running_and_refuses_its_own_mode_change(
     asked = len(rec.asked)
     win.send_frame("607#2B3D300B05000000")  # RAM 01-11 = 5 on the running node
     assert "模式" in rec.errors.pop() and len(rec.asked) == asked and drive7.ram[(1, 11)] == 6
-    monkeypatch.setattr(app, "control_holder", lambda m=None: None)
+    monkeypatch.setattr(app, "control_holder", lambda m=None, own=True: None)
     win.send_frame("607#2B3D300B05000000")
     _until(app, lambda: rec.errors)
     assert "模式" in rec.errors.pop() and drive7.ram[(1, 11)] == 6
@@ -5315,7 +5346,7 @@ def test_minimaster_job_refuses_6060h_on_a_node_its_switch_on_left_enabled(app, 
     _until(
         app, lambda: m.cia402().enabled and drive.controlwords[-1] == cia402.SWITCH_ON and not win.in_flight
     )
-    monkeypatch.setattr(app, "control_holder", lambda m=None: None)
+    monkeypatch.setattr(app, "control_holder", lambda m=None, own=True: None)
     mode = drive.od[(0x6060, 0)]
     win.send_frame("606#2F60600003000000")
     _until(app, lambda: rec.errors)
@@ -7271,7 +7302,9 @@ def test_access_level_goes_to_every_free_drive_and_one_failure_does_not_stop_the
     multi.send_access_level()
     _until(multi, lambda: drives[6].access_level == 3 and drives[7].access_level == 3)
     monkeypatch.setattr(
-        multi, "control_holder", lambda m=None: Holder.MIT if m is multi.controller.motors[6] else None
+        multi,
+        "control_holder",
+        lambda m=None, own=True: Holder.MIT if m is multi.controller.motors[6] else None,
     )
     drives[7].inject = "sdo_abort"  # a firmware without the object: logged, no box, no note
     multi.set_access_level(0)
@@ -7279,7 +7312,7 @@ def test_access_level_goes_to_every_free_drive_and_one_failure_does_not_stop_the
     _pump(multi, 1.0)
     assert drives[6].access_level == 3 and drives[7].access_level == 3  # 6 is under control, 7 refused
     assert "沒有寫入驅動器" not in multi.status_label.cget("text")
-    monkeypatch.setattr(multi, "control_holder", lambda m=None: None)
+    monkeypatch.setattr(multi, "control_holder", lambda m=None, own=True: None)
 
     def broken(level):
         raise RuntimeError("no answer")
@@ -8132,7 +8165,7 @@ def test_mit_group_enable_is_refused_while_a_stop_thread_runs(multi, monkeypatch
 @pytest.mark.parametrize("frame", ["606#2B14300001000000", "206#1400000100"])
 def test_net_io_all_off_refuses_a_minimaster_net_io_x_queued_for_that_node(multi, monkeypatch, frame):
     rec = _recorder(multi, monkeypatch)
-    page, drive = _net_io(multi, {(9, 1): FWD}, x=0)
+    page, drive = _net_io(multi, {(9, 1): FWD}, x=0, shown=False)
     drive.ram[(1, 11)] = 2
     multi.controller.nmt_start(6, confirm=True)
     page.motor.multidrive().prepare()
@@ -8158,7 +8191,7 @@ def test_net_io_all_off_refuses_a_minimaster_net_io_x_queued_for_that_node(multi
 
 def test_minimaster_motion_frame_is_refused_without_a_confirm_while_a_stop_runs(multi, monkeypatch):
     rec = _recorder(multi, monkeypatch)
-    _page, drive = _net_io(multi, {(9, 1): FWD}, x=0)
+    _page, drive = _net_io(multi, {(9, 1): FWD}, x=0, shown=False)
     multi.access_level = 3
     gate = threading.Event()
     stop = threading.Thread(target=gate.wait, args=(5.0,), daemon=True)
@@ -8193,7 +8226,7 @@ def test_minimaster_stop_again_runs_every_stop_when_one_fd_fails(multi, monkeypa
 @pytest.mark.parametrize("window", ["minimaster", "multidrive"])
 def test_rpdo_net_io_0_is_refused_under_inverted_09_16_logic(multi, monkeypatch, window):
     rec = _recorder(multi, monkeypatch)
-    page, drive = _net_io(multi, {(9, 1): FWD, (9, 16): 1}, x=0)
+    page, drive = _net_io(multi, {(9, 1): FWD, (9, 16): 1}, x=0, shown=False)
     drive.ram[(1, 11)] = 2
     multi.controller.nmt_start(6, confirm=True)
     page.motor.multidrive().prepare()
@@ -8215,7 +8248,7 @@ def test_net_io_all_off_keeps_a_looping_minimaster_command_list_from_setting_x_a
     multi, monkeypatch, tmp_path
 ):
     rec = _recorder(multi, monkeypatch)
-    page, drive = _net_io(multi, {(9, 1): FWD}, x=0)
+    page, drive = _net_io(multi, {(9, 1): FWD}, x=0, shown=False)
     multi.access_level = 3
     win = multi.minimaster
     path = tmp_path / "netio.CL"
@@ -8235,7 +8268,7 @@ def test_net_io_all_off_keeps_a_looping_minimaster_command_list_from_setting_x_a
 @pytest.mark.parametrize("stop", ["all_off", "mit_disable"])
 def test_net_io_stop_hands_a_minimaster_net_io_x_node_back_to_the_net_io_window(multi, monkeypatch, stop):
     rec = _recorder(multi, monkeypatch)
-    page, drive = _net_io(multi, {(9, 1): FWD}, x=0)
+    page, drive = _net_io(multi, {(9, 1): FWD}, x=0, shown=False)
     multi.access_level = 3
     win, m = multi.minimaster, page.motor
     win.send_frame(_net_io_x_download(6, 1))
@@ -8260,7 +8293,7 @@ def test_net_io_stop_hands_a_minimaster_net_io_x_node_back_to_the_net_io_window(
 def test_net_io_stop_during_a_minimaster_net_io_x_download_leaves_no_hold(multi, monkeypatch):
     """Reviewer ca8026f R2: 全部取消 while Mini-Master's X = 1 download is in flight, its X = 0 after the send."""
     _recorder(multi, monkeypatch)
-    page, drive = _net_io(multi, {(9, 1): FWD}, x=0)
+    page, drive = _net_io(multi, {(9, 1): FWD}, x=0, shown=False)
     multi.access_level = 3
     win, m = multi.minimaster, page.motor
     in_download, go_on, stop_may_run = threading.Event(), threading.Event(), threading.Event()
@@ -8300,7 +8333,7 @@ def test_net_io_stop_during_a_minimaster_net_io_x_download_leaves_no_hold(multi,
 def test_net_io_window_x_after_a_minimaster_x_takes_the_node_from_minimaster(multi, monkeypatch, zero_first):
     """Gemini ca8026f #1A: the Net IO window writes X itself, no stop in between."""
     rec = _recorder(multi, monkeypatch)
-    page, drive = _net_io(multi, {(9, 1): FWD}, x=0)
+    page, drive = _net_io(multi, {(9, 1): FWD}, x=0, shown=False)
     multi.access_level = 3
     win, m = multi.minimaster, page.motor
     win.send_frame(_net_io_x_download(6, 1))
@@ -8329,7 +8362,7 @@ def _hold_worker(multi) -> threading.Event:
 def test_minimaster_x_after_a_queued_net_io_window_send_is_refused(multi, monkeypatch, tmp_path, script):
     """Reviewer 66e5827 (1): the Net IO window's send is queued, not run, when Mini-Master's next X goes."""
     rec = _recorder(multi, monkeypatch)
-    page, drive = _net_io(multi, {(9, 1): FWD}, x=0)
+    page, drive = _net_io(multi, {(9, 1): FWD}, x=0, shown=False)
     multi.access_level = 3
     win = multi.minimaster
     if script:
@@ -8380,7 +8413,7 @@ def test_minimaster_frame_after_a_queued_multidrive_send_is_refused(multi, monke
 def test_minimaster_job_checks_the_other_windows_again_right_before_the_frame(multi, monkeypatch):
     """A window that took the node after the click and before the job ran: the job refuses on the worker."""
     rec = _recorder(multi, monkeypatch)
-    _page, drive = _net_io(multi, {(9, 1): FWD}, x=0)
+    _page, drive = _net_io(multi, {(9, 1): FWD}, x=0, shown=False)
     multi.access_level = 3
     win = multi.minimaster
     gate = _hold_worker(multi)
@@ -8397,10 +8430,232 @@ def test_minimaster_job_checks_the_other_windows_again_right_before_the_frame(mu
     assert any("Multi-Drive 控制中" in e for e in rec.errors)
 
 
+def test_minimaster_x_after_a_net_io_window_send_and_before_its_refresh_is_refused(multi, monkeypatch):
+    """Reviewer 581a80a (1): the Net IO send ended and its refresh read has not shown the drive's X yet."""
+    rec = _recorder(multi, monkeypatch)
+    page, drive = _net_io(multi, {(9, 1): FWD}, x=0, shown=False)
+    multi.access_level = 3
+    win = multi.minimaster
+    page.x_vars[0].set(True)
+    page.write()
+    gate = _hold_worker(multi)
+    try:
+        _until(multi, lambda: drive.od[(0x3014, 0)] == 1 and not page._sending)
+        assert not page.motion_on()
+        win.send_frame(_net_io_x_download(6, 2))
+        gate.set()
+        time.sleep(0.5)
+    finally:
+        gate.set()
+    _until(multi, lambda: not win.in_flight and not multi.worker.busy())
+    assert drive.od[(0x3014, 0)] == 1
+    assert any("Net IO 控制中" in e for e in rec.errors)
+
+
+def _queued_minimaster_fc(multi, monkeypatch):
+    rec = _recorder(multi, monkeypatch)
+    multi.controller.transport.drives[6].ram[(1, 11)] = 6
+    multi.access_level = 3
+    return rec, multi.minimaster, multi.controller.transport.drives[6], multi.controller.motors[6]
+
+
+def test_minimaster_own_queued_fc_does_not_hide_a_multidrive_send_queued_after_it(multi, monkeypatch):
+    """Gemini 581a80a (2): Mini-Master's own pending MIT entry answered control_holder before Multi-Drive."""
+    from dexmart import mit
+
+    rec, win, drive, m = _queued_minimaster_fc(multi, monkeypatch)
+    gate = _hold_worker(multi)
+    try:
+        win.send_frame("006#FFFFFFFFFFFFFFFC")
+        assert win.in_flight and not rec.errors
+        multi.md_window.page.queued.add(6)
+        gate.set()
+        _until(multi, lambda: not win.in_flight)
+    finally:
+        gate.set()
+        multi.md_window.page.queued.discard(6)
+    assert mit.ENTER_MOTOR_MODE not in drive.mit_frames and not m.mit_on
+    assert any("Multi-Drive 控制中" in e for e in rec.errors)
+
+
+def test_minimaster_checks_the_other_windows_again_after_prepare(multi, monkeypatch):
+    """Gemini 581a80a (3): prepare() reads on the worker while Tk is free; a window takes the node meanwhile."""
+    from dexmart import mit
+
+    rec, win, drive, m = _queued_minimaster_fc(multi, monkeypatch)
+    real = m.prepare
+
+    def prepare():
+        result = real()
+        multi.md_window.page.driven.add(6)
+        return result
+
+    monkeypatch.setattr(m, "prepare", prepare)
+    try:
+        win.send_frame("006#FFFFFFFFFFFFFFFC")
+        _until(multi, lambda: not win.in_flight)
+    finally:
+        multi.md_window.page.driven.discard(6)
+    assert mit.ENTER_MOTOR_MODE not in drive.mit_frames and not m.mit_on
+    assert any("Multi-Drive 控制中" in e for e in rec.errors)
+
+
+def test_minimaster_job_refuses_cleanly_when_a_window_changes_under_its_check(multi, monkeypatch):
+    """Gemini 581a80a (4): a Tk change while the worker reads the windows' state refuses with a reason."""
+    from dexmart import mit
+
+    rec, win, drive, m = _queued_minimaster_fc(multi, monkeypatch)
+    real, tk_thread = multi.control_holder, threading.current_thread()
+
+    def holder(*a, **k):
+        if threading.current_thread() is not tk_thread:
+            raise RuntimeError("Set changed size during iteration")
+        return real(*a, **k)
+
+    monkeypatch.setattr(multi, "control_holder", holder)
+    win.send_frame("006#FFFFFFFFFFFFFFFC")
+    _until(multi, lambda: not win.in_flight)
+    assert mit.ENTER_MOTOR_MODE not in drive.mit_frames
+    assert any("未送出" in e and "RuntimeError" not in e for e in rec.errors)
+
+
+@pytest.mark.parametrize("window", ["multidrive", "multidrive_lite", "mit_group", "net_io"])
+def test_minimaster_motion_is_refused_while_another_control_window_is_open(multi, monkeypatch, window):
+    """Coarse rule (2026-12-01): no Mini-Master motion beside an open control window for that node."""
+    rec = _recorder(multi, monkeypatch)
+    drive = multi.controller.transport.drives[6]
+    drive.ram[(9, 1)] = FWD
+    multi.access_level = 3
+    win = {
+        "multidrive": multi.md_window,
+        "multidrive_lite": multi.md_lite_window,
+        "mit_group": multi.mit_group,
+        "net_io": multi.netio,
+    }[window]
+    win.show()
+    _pump(multi, 0.3)
+    mm = multi.minimaster
+    mm.send_frame(_net_io_x_download(6, 1))
+    assert rec.errors and "視窗開著" in rec.errors[-1] and not mm.in_flight
+    gate = _hold_worker(multi)
+    try:
+        win.withdraw()
+        mm.send_frame(_net_io_x_download(6, 1))
+        assert mm.in_flight
+        win.deiconify()
+        gate.set()
+        _until(multi, lambda: not mm.in_flight)
+    finally:
+        gate.set()
+        win.withdraw()
+    assert drive.od[(0x3014, 0)] == 0 and "視窗開著" in rec.errors[-1]
+
+
+@pytest.mark.parametrize("window", ["multidrive", "mit_group", "net_io"])
+def test_a_control_window_does_not_open_while_minimaster_holds_a_node(multi, monkeypatch, window):
+    rec = _recorder(multi, monkeypatch)
+    drive = multi.controller.transport.drives[6]
+    drive.ram[(9, 1)] = FWD
+    multi.access_level = 3
+    mm = multi.minimaster
+    mm.send_frame(_net_io_x_download(6, 1))
+    _until(multi, lambda: drive.od[(0x3014, 0)] == 1 and not mm.in_flight)
+    win = {"multidrive": multi.md_window, "mit_group": multi.mit_group, "net_io": multi.netio}[window]
+    win.show()
+    _pump(multi, 0.2)
+    assert win.state() == "withdrawn"
+    assert any("Mini-Master" in w for w in rec.warnings + rec.errors)
+    multi.emergency_stop()
+    _until(multi, lambda: drive.od[(0x3014, 0)] == 0 and not multi.stopping())
+
+
+def test_minimaster_list_sync_after_a_net_io_stop_on_its_rpdo_x_node_is_refused(app, monkeypatch, tmp_path):
+    """Codex 581a80a (4): 全部取消 during the DELAY; the list's SYNC would apply the buffered RPDO X = 1."""
+    rec = _recorder(app, monkeypatch)
+    _connect(app)
+    app.access_level = 3
+    win, drive, m = app.minimaster, _drive(app), app.motor
+    drive.ram[(9, 1)] = FWD
+    drive.ram[(1, 11)] = 2
+    app.controller.nmt_start(6, confirm=True)
+    m.multidrive().prepare()
+    syncs = []
+    monkeypatch.setattr(app.controller, "send_sync", lambda **k: syncs.append(1))
+    path = tmp_path / "sync.CL"
+    path.write_text(f"CMD {_multidrive_frame(6, 'NET_IO', data2=1)}\nDELAY 800\nCMD 080#\n")
+    win.run_script(path)
+    _until(app, lambda: m.net_io_on and not win.in_flight)
+    app.stop_net_io([m])
+    _until(app, lambda: win._script is None)
+    assert not syncs
+    assert any("已按停止" in e for e in rec.errors)
+
+
+def test_minimaster_fd_clears_a_written_net_io_x_as_a_stop(multi, monkeypatch):
+    """Codex (Net IO branch): Mini-Master's FD called m.disable() only; FD does not stop a Net IO run."""
+    rec = _recorder(multi, monkeypatch)
+    drive = multi.controller.transport.drives[6]
+    drive.ram[(9, 1)] = FWD
+    multi.access_level = 3
+    win, m = multi.minimaster, multi.controller.motors[6]
+    win.send_frame(_net_io_x_download(6, 1))
+    _until(multi, lambda: drive.od[(0x3014, 0)] == 1 and not win.in_flight)
+    count = multi.net_io_stop_count(6)
+    win.send_frame("006#FFFFFFFFFFFFFFFD")
+    _until(multi, lambda: drive.od[(0x3014, 0)] == 0 and not multi.stopping())
+    assert multi.net_io_stop_count(6) == count + 1
+    assert not m.net_io_on and multi.control_holder(m) is None and not rec.errors
+
+
+def test_uart_minimaster_quit_while_a_broadcast_job_waits_leaves_no_broadcast_without_free(app, monkeypatch):
+    """Codex 581a80a (2): quit's FREE found no SubID (the job had not registered it yet) and the port closed
+    right after the job's broadcast, so the job's own FREE failed."""
+    _recorder(app, monkeypatch)
+    app.settings.update(backend="mock-uart", channel="mock", nodes="6")
+    _connect(app)
+    app.access_level = 3
+    controller = app.controller
+    serial = controller.transport._port
+    m = controller.motors[6]
+    entered, go, written = threading.Event(), threading.Event(), threading.Event()
+    real_control, real_write, real_close = m._require_control, serial.write, controller.close
+
+    def paused():
+        entered.set()
+        go.wait(2.0)
+        return real_control()
+
+    def write(data):
+        if serial.closed:
+            raise OSError("port closed")
+        count = real_write(data)
+        if bytes(data).hex(" ").startswith("00 65 01 06 06"):
+            written.set()
+        return count
+
+    monkeypatch.setattr(m, "_require_control", paused)
+    monkeypatch.setattr(serial, "write", write)
+    monkeypatch.setattr(controller, "close", lambda: written.wait(1.0) and None or real_close())
+    app.minimaster.entry.set("00 65 01 06 06 00 00 00 00")  # SVON to SubID 6
+    app.minimaster.send_frame()
+    _until(app, entered.is_set)
+    threading.Timer(0.3, go.set).start()
+    app.destroy = lambda: None
+    try:
+        app._quit()
+    finally:
+        go.set()
+        del app.destroy
+    time.sleep(0.5)
+    sent = [b.hex(" ")[:14] for b in serial.broadcasts]
+    if "00 65 01 06 06" in sent:
+        assert "00 65 01 06 05" in sent[sent.index("00 65 01 06 06") :]
+
+
 def test_minimaster_nmt_stop_after_its_net_io_x_leaves_an_esc_that_works(multi, monkeypatch):
     """Gemini 66e5827 #1: X = 1, then NMT Stop from Mini-Master; the later Esc must not time out."""
     rec = _recorder(multi, monkeypatch)
-    page, drive = _net_io(multi, {(9, 1): FWD}, x=0)
+    page, drive = _net_io(multi, {(9, 1): FWD}, x=0, shown=False)
     multi.access_level = 3
     win = multi.minimaster
     win.send_frame(_net_io_x_download(6, 1))
@@ -8416,7 +8671,7 @@ def test_minimaster_nmt_stop_after_its_net_io_x_leaves_an_esc_that_works(multi, 
 
 def test_minimaster_command_list_is_refused_without_a_confirm_while_a_stop_runs(multi, monkeypatch, tmp_path):
     rec = _recorder(multi, monkeypatch)
-    _page, drive = _net_io(multi, {(9, 1): FWD}, x=0)
+    _page, drive = _net_io(multi, {(9, 1): FWD}, x=0, shown=False)
     multi.access_level = 3
     path = tmp_path / "netio.CL"
     path.write_text(f"DELAY 300\nCMD {_net_io_x_download(6, 1)}\n")
@@ -8456,7 +8711,7 @@ def test_minimaster_motion_is_not_sent_when_a_stop_or_another_window_came_during
     multi, monkeypatch, tmp_path, stop, script
 ):
     rec = _recorder(multi, monkeypatch)
-    _page, drive = _net_io(multi, {(9, 1): FWD}, x=0)
+    _page, drive = _net_io(multi, {(9, 1): FWD}, x=0, shown=False)
     multi.access_level = 3
     win, m = multi.minimaster, multi.controller.motors[6]
     monkeypatch.setattr(multi, "confirm", _stop_while_confirming(multi, rec, stop))
@@ -9042,7 +9297,9 @@ def test_mit_group_refuses_an_axis_taken_while_the_confirm_is_open(multi, monkey
     def confirm_then_take_node7(title, text, *a, **k):  # another window takes node 7 while the box is open
         asked.append(text)
         monkeypatch.setattr(
-            multi, "control_holder", lambda m=None: Holder.MULTI_DRIVE if m is m7 else real_holder(m)
+            multi,
+            "control_holder",
+            lambda m=None, own=True: Holder.MULTI_DRIVE if m is m7 else real_holder(m),
         )
         return True
 

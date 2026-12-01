@@ -63,6 +63,16 @@ def test_enable_operation_walks_the_state_machine(cia):
     assert c.state() == "switch_on_disabled"
 
 
+def test_enable_operation_sends_no_word_above_shutdown_once_stop_says_so(cia):
+    controller, motor, drive, c = cia
+    with pytest.raises(SafetyError, match="stop"):
+        c.enable_operation(confirm=True, stop=lambda: drive.controlwords[-1:] == [0x07])
+    assert drive.controlwords == [0x06, 0x07] and c.state() == "switched_on"
+    with pytest.raises(SafetyError, match="stop"):
+        c.switch_on(confirm=True, stop=lambda: True)
+    assert drive.controlwords == [0x06, 0x07]
+
+
 def test_enable_refuses_in_fault_and_fault_reset_recovers(cia):
     controller, motor, drive, c = cia
     drive.od[(0x6041, 0)] = 0x0008
@@ -463,8 +473,8 @@ def test_stop_down_reading_a_stale_lower_state_after_an_enable_still_stops(cia):
     c.set_mode(cia402.PROFILE_VELOCITY, confirm=True)
     real = c._control
 
-    def control(word, what, *, motion=False):
-        real(word, what, motion=motion)
+    def control(word, what, *, motion=False, stop=None):
+        real(word, what, motion=motion, stop=stop)
         if word == cia402.ENABLE_OPERATION:  # after the write and its resend check: another thread's stop
             c.state = lambda: "switched_on"  # 6041h has not caught up with the 0x0F
             c.disable_operation()

@@ -8155,6 +8155,53 @@ def test_net_io_all_off_refuses_a_minimaster_net_io_x_queued_for_that_node(multi
     assert drive.od[(0x3014, 0)] == 0 and not page.motor.net_io_on
 
 
+def test_net_io_all_off_keeps_a_looping_minimaster_command_list_from_setting_x_again(
+    multi, monkeypatch, tmp_path
+):
+    rec = _recorder(multi, monkeypatch)
+    page, drive = _net_io(multi, {(9, 1): FWD}, x=0)
+    multi.access_level = 3
+    win = multi.minimaster
+    path = tmp_path / "netio.CL"
+    path.write_text(f"CMD {_net_io_x_download(6, 1)}\nDELAY 50\nCMD {_net_io_x_download(6, 0)}\nDELAY 50\n")
+    win.cycle.set(True)
+    win.run_script(path)
+    _until(multi, lambda: drive.od[(0x3014, 0)] == 1)
+    page.all_off()
+    _until(multi, lambda: not multi.stopping() and drive.od[(0x3014, 0)] == 0)
+    end = time.monotonic() + 0.6
+    while time.monotonic() < end:
+        _pump(multi, 0.01)
+        assert drive.od[(0x3014, 0)] == 0
+    assert win._script is None and "已按停止" in rec.errors.pop()
+
+
+@pytest.mark.parametrize("stop", ["all_off", "mit_disable"])
+def test_net_io_stop_hands_a_minimaster_net_io_x_node_back_to_the_net_io_window(multi, monkeypatch, stop):
+    from dexmart_hmi.minimaster import Holder
+
+    rec = _recorder(multi, monkeypatch)
+    page, drive = _net_io(multi, {(9, 1): FWD}, x=0)
+    multi.access_level = 3
+    win, m = multi.minimaster, page.motor
+    win.send_frame(_net_io_x_download(6, 1))
+    _until(multi, lambda: drive.od[(0x3014, 0)] == 1 and not win.in_flight)
+    assert multi.control_holder(m) is Holder.MINI_MASTER
+    page.all_off() if stop == "all_off" else multi.stop_net_io([m])
+    _until(multi, lambda: not multi.stopping() and drive.od[(0x3014, 0)] == 0)
+    page.refresh(m)
+    _until(multi, lambda: not multi.worker.busy())
+    page.x_vars[0].set(True)
+    page.write()
+    _until(multi, lambda: drive.od[(0x3014, 0)] == 1 and not multi.worker.busy())
+    page.refresh(m)
+    _until(multi, lambda: not multi.worker.busy() and page.motion_on())
+    assert multi.control_holder(m) is None
+    win.send_frame(_net_io_x_download(6, 2))
+    assert "Net IO 控制中" in rec.errors.pop()
+    assert drive.od[(0x3014, 0)] == 1
+
+
 def test_mit_group_axis_switch_and_closing_it_idle_are_not_stops(multi):
     gen = multi.stop_gen
     multi.mit_group.page.on_disconnected()

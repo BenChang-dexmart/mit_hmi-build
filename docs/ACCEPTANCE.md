@@ -666,6 +666,11 @@ SERVO-ON（14）補測：操作員又在轉動中送 X0＋X6，仍沒有變化�
 - 同步型 RPDO：SDK 不檢查 RPDO transmission type，`Controller.send_sync` 也不檢查停機紀錄；同步型 RPDO 在下一個 SYNC 才生效，會晚於停機重送。（PJI106 預設 RPDO1～4 都是 FEh 非同步，預設設定下不成立。）
 - Multi-Drive 停機計數：計數在送出停機幀之前增加，兩個停機同時執行時 `+1` 不是原子操作；依 §15，FREE／ISTOP／SVOFF／BRAKE 都不會激磁，實機行為 UNKNOWN。
 - Net IO 視窗不支援 09-16 反向邏輯（遇到就拒送）；Y 輸出（301Eh）各位元功能手冊未列，HMI 不顯示。
+- 2026-12-02 夜間審查列出、候選版已有、本版不修（只在 mock 與靜態閱讀確認，實機 UNKNOWN）：
+  - Mini-Master 指令清單只在主視窗的停止（停止鈕、Esc、清單內或手打的停止幀、Net IO 停止）後停下；SDK 看門狗送出的 FD 不會停下清單。`CMD FC`、`DELAY`、`CMD FC` 這種清單在 DELAY 期間看門狗跳脫後，下一行 FC 照樣送出（清單照寫的內容執行，與 A_HMI 相同）。
+  - `Cia402.halt()` 先讀狀態再送 0x10F：讀到 Operation Enabled 之後、送出之前驅動器若已掉到 Switched On，0x10F 是否讓它重新 Enable：UNKNOWN。PJI 在 CSP／CSV／CST 模式是否照 Halt 位元停止：UNKNOWN。
+  - `Motor.enable()` 與 `Motor.disable()` 不互斥：已通過檢查的 FC 可能在同時送出的 FD 之後才送出，之後沒有第二個 FD。
+  - `set_zero(in_motor_mode=True)` 不檢查別的視窗是否正在送 MIT 幀；Fault Reset 的 6040h = 0 與只對應 6040h 的 RPDO 停止字不計入停止次數。
 - HMI 的 SDO 全部在同一條工作執行緒依序執行：離線的 node 每次重試要等滿 `sdo_timeout`（預設 1 s），這段期間其他視窗的更新會延後。
 - HMI 不能自己重新啟動 CAN 介面（Linux 要 root）。2026-11-16 起：連線狀態改變時用 `ip -details link show` 讀介面狀態寫進日誌（`link` 行的 `can_state`），BUS-OFF 時狀態列顯示 `sudo ip link set canX down && sudo ip link set canX up`；ERROR-PASSIVE 只記錄（照 CAN 規格仍可通訊，會自己回到 ERROR-ACTIVE；實機沒有單獨確認，2026-10-07 那次是 down／up 後恢復）。只在模擬下測過（`ip` 的輸出格式照 iproute2，沒有在實機擷取）；每次狀態改變只讀一次，之後才進 BUS-OFF 不會顯示；Windows gs_usb 讀不到介面狀態。
 - `PdoMapping.pack(values, signed=None)` 與沒傳 `signed` 的 `send_rpdo` 接受有號與無號範圍的聯集（i16 欄位可寫 40000，會以 -25536 送出）；只有 Multi-Drive 路徑傳入 `SIGNED` 做嚴格檢查（ledger C 核對，2026-10-07 仍開放）。

@@ -8256,6 +8256,45 @@ def test_net_io_stop_hands_a_minimaster_net_io_x_node_back_to_the_net_io_window(
     assert drive.od[(0x3014, 0)] == 1
 
 
+def test_net_io_stop_during_a_minimaster_net_io_x_download_leaves_no_hold(multi, monkeypatch):
+    """Reviewer ca8026f R2: 全部取消 while Mini-Master's X = 1 download is in flight, its X = 0 after the send."""
+    _recorder(multi, monkeypatch)
+    page, drive = _net_io(multi, {(9, 1): FWD}, x=0)
+    multi.access_level = 3
+    win, m = multi.minimaster, page.motor
+    in_download, go_on, stop_may_run = threading.Event(), threading.Event(), threading.Event()
+    download, net_io_off = m._download, m._net_io_off
+
+    def held_download(index, sub, value, *args, **kwargs):
+        if index == NET_IO_X and value:
+            in_download.set()
+            go_on.wait(3.0)
+        return download(index, sub, value, *args, **kwargs)
+
+    def late_net_io_off():
+        stop_may_run.wait(3.0)
+        return net_io_off()
+
+    monkeypatch.setattr(m, "_download", held_download)
+    monkeypatch.setattr(m, "_net_io_off", late_net_io_off)
+    win.send_frame(_net_io_x_download(6, 1))
+    _until(multi, in_download.is_set)
+    page.all_off()
+    go_on.set()
+    _until(multi, lambda: not win.in_flight)
+    stop_may_run.set()
+    _until(multi, lambda: not multi.stopping() and drive.od[(0x3014, 0)] == 0)
+    assert (6, RunKind.NET_IO) not in win.held
+    page.refresh(m)
+    _until(multi, lambda: not multi.worker.busy())
+    page.x_vars[0].set(True)
+    page.write()
+    _until(multi, lambda: drive.od[(0x3014, 0)] == 1 and not multi.worker.busy())
+    page.refresh(m)
+    _until(multi, lambda: not multi.worker.busy() and page.motion_on())
+    assert multi.control_holder(m) is None
+
+
 def test_mit_group_axis_switch_and_closing_it_idle_are_not_stops(multi):
     gen = multi.stop_gen
     multi.mit_group.page.on_disconnected()

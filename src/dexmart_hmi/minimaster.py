@@ -27,7 +27,7 @@ import collections
 import re
 import time
 import tkinter as tk
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Mapping
 from enum import Enum
 from tkinter import filedialog, messagebox, ttk
 from typing import NamedTuple, NewType
@@ -818,7 +818,7 @@ class MiniMasterWindow(tk.Toplevel):
                     raise JobCancelled(_stopped_unsent()) from exc
                 raise
             finally:
-                self._record(controller, send, sent, before)
+                self._record(controller, send, sent, before, net_io_stop_counts)
                 if self.app.stop_gen != gen:
                     self._stop_again(controller, send, subids)
 
@@ -836,10 +836,20 @@ class MiniMasterWindow(tk.Toplevel):
         self.pending.extend(pending)
         self.app.worker.submit(job, finish, finish)
 
-    def _record(self, controller, send: Send, sent: bool, before: Collection[int] = ()) -> None:
+    def _record(
+        self,
+        controller,
+        send: Send,
+        sent: bool,
+        before: Collection[int] = (),
+        net_io_stop_counts: Mapping[int, int] | None = None,
+    ) -> None:
         """The run send started or ended on its nodes: a hold once the SDK has that run on, after a send that
         went out, or after one whose result is unknown when the run was off before it (before: the nodes
-        where it was already on; those SDK flags outlive earlier runs). No Tk calls: the worker uses it."""
+        where it was already on; those SDK flags outlive earlier runs). No hold on a node whose Net IO stop
+        count moved past the job's (net_io_stop_counts): that stop drops the hold, before or after the add.
+        No Tk calls: the worker uses it."""
+        counts = net_io_stop_counts or {}
         for n in send.nodes:
             if send.release is not None and sent:
                 self.held.discard((n, send.release))
@@ -849,6 +859,8 @@ class MiniMasterWindow(tk.Toplevel):
                 and (sent or n not in before)
             ):
                 self.held.add((n, send.hold))
+                if n in counts and self.app.net_io_stop_count(n) != counts[n]:
+                    self.held.discard((n, send.hold))
 
     def _stop_again(self, controller, send: Send, subids: LinkSubIds) -> None:
         """Worker thread, no Tk calls: the stops of this job's nodes once more (FD and Controller.run_stops;

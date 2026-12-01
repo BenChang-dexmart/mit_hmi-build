@@ -9408,6 +9408,89 @@ def test_a_control_window_does_not_open_while_minimaster_holds_a_node(multi, mon
     _until(multi, lambda: drive.od[(0x3014, 0)] == 0 and not multi.stopping())
 
 
+def _on_node_7(multi, monkeypatch, kind):
+    """Node 7 is the current axis and the other control path is active on it."""
+    rec = _recorder(multi, monkeypatch)
+    multi.select_axis(7)
+    drive7 = multi.controller.transport.drives[7]
+    if kind == "cia402":
+        _ready(rec)
+        _enable(rec)
+    elif kind == "net_io_window":
+        multi.netio.show()
+        _pump(multi, 0.5)
+    else:
+        drive7.ram[(9, 1)] = FWD
+        multi.netio.show()
+        _pump(multi, 0.5)
+        page = multi.netio.page
+        page.x_vars[0].set(True)
+        page.write()
+        _until(multi, lambda: drive7.od[(0x3014, 0)] == 1 and not page._sending)
+        multi.netio.withdraw()
+    return rec
+
+
+@pytest.mark.parametrize("kind", ["cia402", "net_io_window", "net_io_x"])
+def test_minimaster_motion_to_node_6_is_refused_while_another_path_controls_node_7(multi, monkeypatch, kind):
+    """D1 (user 2026-12-01): one control path in the whole program while Mini-Master drives a node."""
+    rec = _on_node_7(multi, monkeypatch, kind)
+    drive6 = multi.controller.transport.drives[6]
+    drive6.ram[(9, 1)] = FWD
+    multi.access_level = 3
+    mm = multi.minimaster
+    asked = len(rec.asked)
+    mm.send_frame(_net_io_x_download(6, 1))
+    _pump(multi, 0.3)
+    assert drive6.od[(0x3014, 0)] == 0 and not mm.in_flight and len(rec.asked) == asked
+    assert rec.errors and ("Node 7" in rec.errors[-1] or "Net IO" in rec.errors[-1])
+
+
+def _minimaster_holds_node_6(multi, monkeypatch):
+    rec = _recorder(multi, monkeypatch)
+    drive6 = multi.controller.transport.drives[6]
+    drive6.ram[(9, 1)] = FWD
+    multi.access_level = 3
+    mm = multi.minimaster
+    mm.send_frame(_net_io_x_download(6, 1))
+    _until(multi, lambda: drive6.od[(0x3014, 0)] == 1 and not mm.in_flight)
+    assert mm.holds(multi.controller.motors[6])
+    return rec
+
+
+@pytest.mark.parametrize("action", ["net_io_window", "cia402_enable", "mit_enable", "mit_group_window"])
+def test_no_other_control_path_starts_on_node_7_while_minimaster_holds_node_6(multi, monkeypatch, action):
+    from dexmart import mit
+
+    rec = _recorder(multi, monkeypatch)
+    multi.select_axis(7)
+    drive7 = multi.controller.transport.drives[7]
+    if action == "cia402_enable":
+        _ready(rec)
+    rec = _minimaster_holds_node_6(multi, monkeypatch)
+    asked, words = len(rec.asked), list(drive7.controlwords)
+    if action == "net_io_window":
+        multi.netio.show()
+        _pump(multi, 0.2)
+        assert multi.netio.state() == "withdrawn"
+    elif action == "mit_group_window":
+        multi.mit_group.show()
+        _pump(multi, 0.2)
+        assert multi.mit_group.state() == "withdrawn"
+    elif action == "cia402_enable":
+        _page(multi).do_enable()
+        _pump(multi, 0.3)
+        assert not multi.motor.cia402().enabled and drive7.controlwords == words
+    else:
+        multi.mit.page.enable()
+        _pump(multi, 0.3)
+        assert not multi.mit.page.active() and mit.ENTER_MOTOR_MODE not in drive7.mit_frames
+    assert len(rec.asked) == asked
+    assert any("Mini-Master" in w for w in rec.warnings + rec.errors)
+    multi.emergency_stop()
+    _until(multi, lambda: not multi.stopping())
+
+
 def test_minimaster_list_sync_after_a_net_io_stop_on_its_rpdo_x_node_is_refused(app, monkeypatch, tmp_path):
     """Codex 581a80a (4): 全部取消 during the DELAY; the list's SYNC would apply the buffered RPDO X = 1."""
     rec = _recorder(app, monkeypatch)

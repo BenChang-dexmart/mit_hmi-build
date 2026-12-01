@@ -2,6 +2,7 @@
 frames it can cause on a write go through the 參數 page's keypad. Mock only."""
 # ruff: noqa: F811  (the `app` fixture is imported from test_hmi and named again as each test's argument)
 
+import contextlib
 import time
 
 import pytest
@@ -651,9 +652,6 @@ def test_rows_asked_for_after_an_axis_switch_are_read_when_the_old_axis_job_ends
 
 
 def _hold_read(app, monkeypatch, where, *, node_busy: bool = False):
-    """The motor's next read of `where` (index, sub) waits in the worker, holding the node's SDO lock if
-    node_busy (the request is on the bus). Returns (reached, release)."""
-    import contextlib
     import threading
 
     reached, release = threading.Event(), threading.Event()
@@ -698,8 +696,7 @@ def test_hiding_the_tab_ends_the_read_that_is_running(app, boxes, monkeypatch):
     assert _uploads_of_3045_after(app, monkeypatch, od, lambda: view.invoke(index)) == [("up", 0x3045, 3)]
 
 
-def test_a_stop_in_the_worker_queue_goes_out_before_the_rows_still_to_read(multi, monkeypatch):
-    """Net IO 全部取消 (X = 0, the only stop of a run a Net IO input started) runs on a stop thread."""
+def test_a_stop_on_the_stop_thread_goes_out_before_the_rows_still_to_read(multi, monkeypatch):
     app = multi
     _quiet(monkeypatch, app)
     od = _show(app)

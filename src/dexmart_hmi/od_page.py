@@ -362,10 +362,7 @@ class OdPage(Page):
         is still read. A silent drive ends the job at its first timeout (the status bar says so) and the
         rows still waiting are dropped; an emergency stop does the same. The job also ends when the tree
         was filled again (another axis, a disconnect, the tab hidden): its values belong to the old tree.
-        Motor.read_object takes no operation lock, so MIT frames are not held up.
-        Some stops are worker jobs (a Multi-Drive stop row, a CiA 402 zero set-point, the disconnect), others
-        run on a stop thread (Net IO X = 0): once another job waits or a stop thread runs, this one ends after
-        the row on its way and the rows it left are read by a later job, after that stop."""
+        Motor.read_object takes no operation lock, so MIT frames are not held up."""
         m = self.motor
         if m is None or self._reading or not self._wanted:
             return

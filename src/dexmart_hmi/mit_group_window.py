@@ -200,7 +200,7 @@ class MitGroupPage(ttk.Frame):
             self._build_rows()
 
     def on_disconnected(self):
-        self.disable()
+        self._stop_group(self.group)
         self._build_rows()
 
     # ------------------------------------------------------------------ state
@@ -274,6 +274,9 @@ class MitGroupPage(ttk.Frame):
         self.note.configure(text=text)
         self.app.warn(T("MIT 多軸控制"), text, parent=self)
 
+    def _stopping_refusal(self) -> str:
+        return T("已按停止，未送出") if self.app.stopping() else ""
+
     def _held_refusal(self, motors: dict) -> str:
         """The refusal for the first picked axis that another window controls now; "" when none is held."""
         for n, m in motors.items():
@@ -292,7 +295,7 @@ class MitGroupPage(ttk.Frame):
             self._refuse(T("請勾選要控制的軸"))
             return
         motors = {n: controller.motors[n] for n in picked}
-        refusal = self._held_refusal(motors)
+        refusal = self._held_refusal(motors) or self._stopping_refusal()
         if refusal:
             self._refuse(refusal)
             return
@@ -330,8 +333,9 @@ class MitGroupPage(ttk.Frame):
             return
         if self.app.stop_gen != gen:  # Esc while the box was open: a stop outranks the yes
             log.info("mit group enable cancelled by a stop during the confirm")
+            self.app.stop_written_net_io(list(motors.values()))
             return
-        refusal = self._held_refusal(motors)  # an axis taken while the box was open: nothing starts
+        refusal = self._held_refusal(motors) or self._stopping_refusal()  # an axis taken or a stop meanwhile
         if refusal:
             self._refuse(refusal)
             return
@@ -350,9 +354,17 @@ class MitGroupPage(ttk.Frame):
         def cancelled():
             return self.app.stop_gen != gen or self._gen != own
 
+        axes = [m for m, _s in group.values()]
+        pended: list = []
+
+        def pend():
+            pended.append(axes)
+            self.app.pend_net_io_stops(axes)
+
         def go():
             for m, _s in group.values():  # every check before the first FC: one refusal sends nothing
                 if cancelled():
+                    pend()
                     raise JobCancelled()
                 m.prepare()
             held = {}
@@ -374,6 +386,7 @@ class MitGroupPage(ttk.Frame):
                 started[n] = (m, s)
                 held[n] = round(pos, 4)
             if cancelled():  # a stop landed during the FCs: undo here, not only in done
+                pend()
                 for m, s in group.values():
                     s.stop()
                     m.disable()
@@ -383,7 +396,15 @@ class MitGroupPage(ttk.Frame):
         def done(result):
             self._job = self._enabling = False
             if isinstance(result, BaseException):  # FD to the whole group again: harmless after a stop
-                self._stop_group(group)
+                if not pended:
+                    pend()
+                try:
+                    self._stop_group(group)
+                finally:
+                    try:
+                        self.app.stop_written_net_io(axes)
+                    finally:
+                        self.app.end_net_io_stops(axes)
                 if not isinstance(result, JobCancelled):
                     log.error("mit group enable failed", error=brief(result))
                     self.after(0, lambda: self.app.warn("Enable", describe(result), parent=self))
@@ -430,7 +451,12 @@ class MitGroupPage(ttk.Frame):
         _stop_streams(group)
 
     def disable(self):
-        self._stop_group(self.group)
+        group = self.group
+        motors = [m for m, _s in group.values()]
+        for m in motors or [None]:
+            self.app.count_stop(m)
+        self._stop_group(group)
+        self.app.stop_written_net_io(motors)
 
     def _stop_group(self, group):
         """Streams stop, then FD to every axis of the group, on the Tk thread (disable() is lock-free)."""
@@ -439,7 +465,10 @@ class MitGroupPage(ttk.Frame):
             self.group = {}
         _stop_streams(group)
         failed = []
+        live = self.app.controller.motors if self.app.controller is not None else {}
         for n, (m, _s) in group.items():
+            if live.get(n) is not m:
+                continue
             try:
                 m.disable()
                 log.info("mit group disable", node=n)
@@ -514,7 +543,8 @@ class MitGroupWindow(tk.Toplevel):
         return self.page.active()
 
     def _close(self):
-        self.page.disable()
+        if self.page.active():
+            self.page.disable()
         self.withdraw()
 
     def on_connected(self, motor):

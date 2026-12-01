@@ -3,6 +3,7 @@
 import re
 import threading
 import time
+import tkinter
 from types import SimpleNamespace
 
 import pytest
@@ -555,10 +556,9 @@ def test_net_io_follows_the_axis_switch_and_names_the_node(multi, monkeypatch):
     multi.select_axis(7)
     _until(multi, lambda: page._read_node == 7)
     assert not page.x_vars[3].get()  # node 7's word, not node 6's
-    asked = []
-    monkeypatch.setattr(multi, "confirm", lambda title, text, motor=None, **k: asked.append(text) or False)
     page.write()
-    assert asked and "Node 7" in asked[0]
+    _until(multi, lambda: not page._sending)
+    assert drives[7].od[(0x3014, 0)] == 0 and drives[6].od[(0x3014, 0)] == 0b1000
 
 
 def test_file_window_refuses_to_write_after_an_axis_switch(multi, monkeypatch):
@@ -812,17 +812,42 @@ def test_net_io_names_each_x_function_and_marks_motion(multi):
     assert "12" in page.note.cget("text")  # the 12 unassigned inputs are named, not listed
 
 
+def test_net_io_send_goes_out_without_a_confirm_box(multi, monkeypatch):
+    def no_box(*a, **k):
+        raise AssertionError("送出訊號 opened a confirm box")
+
+    monkeypatch.setattr(multi, "confirm", no_box)
+    page, drive = _net_io(multi, {(9, 1): 1, (9, 4): 8})  # X0 FWD, X3 ALM-RST
+    page.x_vars[0].set(True)
+    page.write()
+    _until(multi, lambda: drive.od[(0x3014, 0)] == 1 and page._drive_x == 1)
+    assert page.motion_on() and page.pending_bits() == set()
+
+
+def test_net_io_refusal_goes_to_the_status_bar_while_mit_streams(multi, monkeypatch):
+    boxes = []
+    monkeypatch.setattr("tkinter.messagebox.showwarning", lambda *a, **k: boxes.append(a))
+    page, drive = _net_io(multi, {(9, 1): 1, (9, 16): 1})  # inverted 09-16: refused
+    monkeypatch.setattr(multi, "mit_active", lambda: True)
+    page.x_vars[0].set(True)
+    page.write()
+    _pump(multi, 0.3)
+    assert not boxes and "09-16" in multi.status_label.cget("text") and drive.od[(0x3014, 0)] == 0
+
+
 def test_net_io_marks_unwritten_changes_and_all_off_clears_x(multi, monkeypatch):
     page, drive = _net_io(multi, x=0b101)
     assert page.pending_bits() == set()
     page.x_vars[1].set(True)
     assert page.pending_bits() == {1}
-    asked = []
-    monkeypatch.setattr(multi, "confirm", lambda title, text, motor=None, **k: asked.append(text) or True)
+
+    def no_box(*a, **k):
+        raise AssertionError("全部取消 opened a confirm box")
+
+    monkeypatch.setattr(multi, "confirm", no_box)
     page.all_off()
-    _pump(multi, 1.0)
-    assert drive.od[(0x3014, 0)] == 0 and "Node 6" in asked[0]
     assert not any(v.get() for v in page.x_vars)
+    _until(multi, lambda: drive.od[(0x3014, 0)] == 0 and page._drive_x == 0)
 
 
 def test_net_io_refuses_inverted_logic_from_09_16(multi, monkeypatch):
@@ -833,7 +858,36 @@ def test_net_io_refuses_inverted_logic_from_09_16(multi, monkeypatch):
     page.all_off()
     page.write()
     _pump(multi, 0.5)
-    assert len(warned) == 2 and drive.od[(0x3014, 0)] == 0 and "09-16" in page.note.cget("text")
+    assert len(warned) == 1 and drive.od[(0x3014, 0)] == 0 and "09-16" in page.note.cget("text")
+
+
+@pytest.mark.parametrize(
+    "logic", [pytest.param(0x0020, id="x5-nc"), pytest.param(0x8000, id="bit15-no-input")]
+)
+def test_net_io_refuses_any_09_16_bit_also_on_inputs_it_does_not_show(multi, monkeypatch, logic):
+    warned = []
+    monkeypatch.setattr("tkinter.messagebox.showwarning", lambda *a, **k: warned.append(a))
+    page, drive = _net_io(multi, {(9, 1): 1, (9, 16): logic})
+    page.x_vars[0].set(True)
+    page.write()
+    _pump(multi, 0.5)
+    assert warned and drive.od[(0x3014, 0)] == 0 and "09-16" in page.note.cget("text")
+
+
+def test_net_io_refuses_to_send_where_09_16_is_not_the_net_io_logic(multi, monkeypatch):
+    from dataclasses import replace
+
+    warned = []
+    monkeypatch.setattr("tkinter.messagebox.showwarning", lambda *a, **k: warned.append(a))
+    page, drive = _net_io(multi, {(9, 1): 1})
+    m = page.motor
+    monkeypatch.setitem(m.driver.params, "09-16", replace(m.driver.params["09-16"], category="Common"))
+    page.refresh(m)
+    _pump(multi, 0.5)
+    page.x_vars[0].set(True)
+    page.write()
+    _pump(multi, 0.5)
+    assert warned and drive.od[(0x3014, 0)] == 0 and "09-16" in page.note.cget("text")
 
 
 def test_net_io_aborts_when_functions_changed_since_the_read(multi, monkeypatch):
@@ -1655,6 +1709,15 @@ def test_cia402_fault_reset_sends_the_two_word_sequence_without_asking(cia):
     sent = len(drive.controlwords)
     _page(app).do_fault_reset()
     assert cia.warnings[-1] == "請先 Prepare" and len(drive.controlwords) == sent
+
+
+def test_cia402_prepare_first_refusal_opens_no_box_while_mit_streams(cia, monkeypatch):
+    app = cia.app
+    _ready(cia)
+    app.motor.cia402().prepared = False
+    monkeypatch.setattr(app, "mit_active", lambda: True)
+    _page(app).do_fault_reset()
+    assert cia.warnings == [] and "請先 Prepare" in app.status_label.cget("text")
 
 
 def test_cia402_estimated_angle_uses_the_stated_factors():
@@ -4404,6 +4467,96 @@ def test_multidrive_lite_window_offers_only_lite_commands_and_istop_all(app, mon
     assert "Node 6  ISTOP" in page.sent.get("1.0", "end")
 
 
+def test_multidrive_net_io_row_is_not_sent_once_a_stop_began_at_its_net_io_check(app, monkeypatch):
+    _quiet(monkeypatch, app)
+    _connect(app)
+    drive = _drive(app)
+    drive.ram[(1, 11)] = 2
+    app.controller.nmt_start(6, confirm=True)
+    motor = app.motor
+    real = motor._require_net_io
+
+    def stop_lands(x):
+        app.stop_gen += 1
+        return real(x)
+
+    monkeypatch.setattr(motor, "_require_net_io", stop_lands)
+    page = app.md_window.page
+    page.rows[0]["cmd"].set(dict(page.commands)["NET_IO"])
+    page.rows[0]["d2"].set("1")
+    page.send_commands()
+    _until(app, lambda: not page._busy)
+    assert [v for _n, v in drive.rpdo_log if v.get((0x3051, 1)) == 0x14] == []
+    assert not motor._net_io_written
+
+
+def test_multidrive_net_io_row_is_refused_while_the_emergency_stop_still_runs(app, monkeypatch):
+    _quiet(monkeypatch, app)
+    _connect(app)
+    drive = _drive(app)
+    drive.ram[(1, 11)] = 2
+    app.controller.nmt_start(6, confirm=True)
+    gate, run_stops = threading.Event(), app.controller.run_stops
+
+    def slow_stops(motors):
+        gate.wait(3.0)
+        return run_stops(motors)
+
+    monkeypatch.setattr(app.controller, "run_stops", slow_stops)
+    confirms = []
+
+    def esc_in_the_box(*a, **k):
+        confirms.append(a[1])
+        if len(confirms) == 1:
+            app.emergency_stop()
+        return True
+
+    monkeypatch.setattr(app, "confirm", esc_in_the_box)
+    page = app.md_window.page
+    page.rows[0]["cmd"].set(dict(page.commands)["NET_IO"])
+    page.rows[0]["d2"].set("1")
+    try:
+        page.send_commands()
+        _until(app, lambda: not page._busy)
+        page.send_commands()
+        assert len(confirms) == 1 and not page._busy
+    finally:
+        gate.set()
+    _until(app, lambda: not app.stopping())
+    assert [v for _n, v in drive.rpdo_log if v.get((0x3051, 1)) == 0x14] == []
+    assert not app.motor._net_io_written
+
+
+@pytest.mark.parametrize("during", ["emergency stop", "disconnect"])
+def test_multidrive_net_io_row_confirmed_after_a_stop_in_the_box_is_not_sent(app, monkeypatch, during):
+    _quiet(monkeypatch, app)
+    errors = []
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda *a, **k: errors.append(a))
+    _connect(app)
+    drive = _drive(app)
+    drive.ram[(1, 11)] = 2
+    app.controller.nmt_start(6, confirm=True)
+
+    def stop_in_the_box(*a, **k):
+        if during == "disconnect":
+            app.disconnect()
+        else:
+            app.emergency_stop()
+            for thread in app.stop_threads:
+                thread.join(5)
+        return True
+
+    monkeypatch.setattr(app, "confirm", stop_in_the_box)
+    page = app.md_window.page
+    page.rows[0]["cmd"].set(dict(page.commands)["NET_IO"])
+    page.rows[0]["d2"].set("1")
+    page.send_commands()
+    _until(app, lambda: not page._busy and not app.stopping())
+    app.update()
+    assert [v for _n, v in drive.rpdo_log if v.get((0x3051, 1)) == 0x14] == []
+    assert errors == []
+
+
 def test_minimaster_parses_cansend_and_sends_only_safe_frames(app):
     from dexmart.frame import Frame
     from dexmart_hmi.minimaster import candump_line, parse_cansend, plan
@@ -4612,8 +4765,8 @@ def _md_two_axes(multi, monkeypatch):
     gate = threading.Event()  # after node 6's command is out, the send blocks until the test lets it go
     real = multidrive_window.send_row
 
-    def send_then_wait(obj, row):
-        real(obj, row)
+    def send_then_wait(obj, row, stop=None):
+        real(obj, row, stop)
         if row.node == 6:
             gate.wait(5)
 
@@ -4818,8 +4971,8 @@ def test_multidrive_close_while_a_command_is_going_out_leaves_nothing_driven(mul
     inside, go = threading.Event(), threading.Event()
     real = multidrive_window.send_row
 
-    def slow(obj, row):
-        real(obj, row)
+    def slow(obj, row, stop=None):
+        real(obj, row, stop)
         inside.set()
         go.wait(5)  # the window closes between the frame and the bookkeeping
 
@@ -6886,6 +7039,50 @@ def test_net_io_all_off_survives_the_emergency_stop(multi, monkeypatch):
     _until(multi, lambda: not page.motion_on())
 
 
+def test_net_io_all_off_is_not_queued_behind_the_worker(multi, monkeypatch):
+    _quiet(monkeypatch, multi)
+    page, drive = _net_io(multi, {(9, 1): 1}, x=1)
+    gate = threading.Event()
+    multi.worker.submit(lambda: gate.wait(5.0))
+    try:
+        page.all_off()
+        assert not any(v.get() for v in page.x_vars)
+        _until(multi, lambda: drive.od[(0x3014, 0)] == 0, timeout=4.0)
+    finally:
+        gate.set()
+
+
+def test_net_io_read_after_a_send_does_not_retick_x_behind_all_off(multi, monkeypatch):
+    """The re-read after X = 1 lands after 全部取消 cleared the ticks: X0 stays unticked, so a second
+    送出訊號 does not queue X = 1 behind the 0."""
+    _quiet(monkeypatch, multi)
+    page, drive = _net_io(multi, {(9, 1): 1}, x=0)
+    m = page.motor
+    read_gate, read = threading.Event(), m.read_net_io
+
+    def slow_read():
+        if drive.od[(0x3014, 0)]:
+            read_gate.wait(2.0)
+        return read()
+
+    monkeypatch.setattr(m, "read_net_io", slow_read)
+    page.x_vars[0].set(True)
+    page.write()
+    _until(multi, lambda: drive.od[(0x3014, 0)] == 1 and not page._sending)
+    written = _net_io_writes(monkeypatch, m)
+    off_gate = _hold_the_stop_thread(monkeypatch, m)
+    try:
+        page.all_off()
+        read_gate.set()
+        _until(multi, lambda: page._drive_x == 1)
+        assert not page.x_vars[0].get() and page.pending_bits() == {0}
+        page.write()
+    finally:
+        off_gate.set()
+    _until(multi, lambda: not page._sending and not multi.stopping() and page._drive_x == 0)
+    assert drive.od[(0x3014, 0)] == 0 and 1 not in written
+
+
 def test_net_io_send_on_its_way_counts_as_motion(multi, monkeypatch):
     """The axis and the language stay while a send is queued: the window would show another axis."""
     _quiet(monkeypatch, multi)
@@ -6903,6 +7100,962 @@ def test_net_io_send_on_its_way_counts_as_motion(multi, monkeypatch):
     multi.set_language("en")  # refused: the rebuilt window would not know X0 is on
     _pump(multi, 0.3)
     assert multi.netio.page is page and page.motion_on()
+
+
+def _net_io_writes(monkeypatch, m) -> list[int]:
+    written: list[int] = []
+    write = m._write_net_io
+
+    def logged(x, *a, **kw):
+        written.append(x)
+        write(x, *a, **kw)
+
+    monkeypatch.setattr(m, "_write_net_io", logged)
+    return written
+
+
+def test_net_io_all_off_refuses_a_send_queued_before_it(multi, monkeypatch):
+    _quiet(monkeypatch, multi)
+    page, drive = _net_io(multi, {(9, 1): 1}, x=0)  # X0 = FWD
+    written = _net_io_writes(monkeypatch, page.motor)
+    gate = threading.Event()
+    multi.worker.submit(lambda: gate.wait(2.0))
+    page.x_vars[0].set(True)
+    page.write()
+    page.all_off()
+    gate.set()
+    _until(multi, lambda: not page._sending)
+    assert written == [0] and drive.od[(0x3014, 0)] == 0
+
+
+def test_emergency_stop_unticks_x_of_a_send_it_cancelled(multi, monkeypatch):
+    _quiet(monkeypatch, multi)
+    page, drive = _net_io(multi, {(9, 1): 1, (9, 4): 8}, x=0)  # X0 = FWD, X3 = ALM-RST
+    written = _net_io_writes(monkeypatch, page.motor)
+    gate = threading.Event()
+    multi.worker.submit(lambda: gate.wait(2.0))
+    page.x_vars[0].set(True)
+    page.write()
+    multi.emergency_stop()
+    gate.set()
+    _until(multi, lambda: not page._sending)
+    _pump(multi, 0.3)
+    assert not page.x_vars[0].get()
+    page.x_vars[3].set(True)
+    page.write()
+    _until(multi, lambda: not page._sending)
+    assert written == [8] and drive.od[(0x3014, 0)] == 8
+
+
+def test_emergency_stop_unticks_x_at_once_after_a_send_landed(multi, monkeypatch):
+    _quiet(monkeypatch, multi)
+    page, drive = _net_io(multi, {(9, 1): 1, (9, 4): 8}, x=0)
+    page.x_vars[0].set(True)
+    page.write()
+    _until(multi, lambda: drive.od[(0x3014, 0)] == 1 and not page._sending)
+    multi.emergency_stop()
+    assert not any(v.get() for v in page.x_vars)
+
+
+FWD, ALM_RST = 1, 8
+X0 = 1 << 0
+
+
+def test_emergency_stop_during_the_read_after_a_send_keeps_x_unticked(multi, monkeypatch):
+    """Esc while the re-read after X = 1 is on the worker (3014h read, 09-xx not yet): that read ends
+    after Esc unticked X0 and must not tick it again, or ALM-RST + 送出訊號 would send FWD again."""
+    _quiet(monkeypatch, multi)
+    page, drive = _net_io(multi, {(9, 1): FWD, (9, 4): ALM_RST}, x=0)
+    m = page.motor
+    read = m.read_net_io
+    in_read, read_gate, stops_read_gate = threading.Event(), threading.Event(), threading.Event()
+
+    def gated():
+        x, y = read()
+        if x == X0:
+            in_read.set()
+            read_gate.wait(2.0)
+        else:
+            stops_read_gate.wait(2.0)
+        return x, y
+
+    monkeypatch.setattr(m, "read_net_io", gated)
+    page.x_vars[0].set(True)
+    page.write()
+    _until(multi, in_read.is_set)
+    assert drive.od[(0x3014, 0)] == 1
+    multi.emergency_stop()
+    read_gate.set()
+    _until(multi, lambda: page._drive_x == 1)
+    try:
+        assert not page.x_vars[0].get() and page.pending_bits() == {0}
+    finally:
+        stops_read_gate.set()
+
+
+def test_emergency_stop_after_the_send_check_refuses_the_first_net_io_write(multi, monkeypatch):
+    """Esc lands after 送出訊號 passed the window's stop check and before the motor's write: X was never
+    written this session, so the stop has no X = 0 to send; the write itself must not go out."""
+    _quiet(monkeypatch, multi)
+    page, drive = _net_io(multi, {(9, 1): FWD}, x=0)
+    m = page.motor
+    assert not m._net_io_written
+    reached, write = threading.Event(), m.write_net_io
+
+    def past_the_check(x, **kw):
+        reached.set()
+        write(x, **kw)
+
+    monkeypatch.setattr(m, "write_net_io", past_the_check)
+    sent = len(multi.controller.transport.sent)
+    with m._op_lock:
+        page.x_vars[0].set(True)
+        page.write()
+        _until(multi, reached.is_set)
+        _pump(multi, 0.2)
+        multi.emergency_stop()
+        _until(multi, lambda: not multi.stopping())
+    _until(multi, lambda: not page._sending)
+    x_downloads = [
+        f
+        for f in multi.controller.transport.sent[sent:]
+        if f.can_id == 0x606 and f.data[0] >> 5 == 1 and f.data[1:3] == b"\x14\x30"
+    ]
+    assert [int.from_bytes(f.data[4:6], "little") for f in x_downloads] == []
+    assert drive.od[(0x3014, 0)] == 0 and not page.x_vars[0].get()
+
+
+def test_net_io_waits_for_the_emergency_stop_to_clear_x(multi, monkeypatch):
+    """Esc bumps the stop before the stop thread writes X = 0. A 重新讀取 in between reads X0 = 1 and
+    must not tick it, and ALM-RST + 送出訊號 must not go out (it would send FWD again)."""
+    _quiet(monkeypatch, multi)
+    page, drive = _net_io(multi, {(9, 1): FWD, (9, 4): ALM_RST}, x=0)
+    m = page.motor
+    page.x_vars[0].set(True)
+    page.write()
+    _until(multi, lambda: drive.od[(0x3014, 0)] == 1 and not page._sending and page._drive_x == 1)
+    written = _net_io_writes(monkeypatch, m)
+    reads, read = [], m.read_net_io
+    monkeypatch.setattr(m, "read_net_io", lambda: reads.append(None) or read())
+    off_gate, logic = threading.Event(), m._net_io_logic
+
+    def held_logic():
+        if threading.current_thread().name == "hmi-estop":
+            off_gate.wait(3.0)
+        return logic()
+
+    monkeypatch.setattr(m, "_net_io_logic", held_logic)
+    multi.emergency_stop()
+    try:
+        page.refresh()
+        _until(multi, lambda: reads)
+        _pump(multi, 0.3)
+        assert drive.od[(0x3014, 0)] == 1 and page._drive_x == 1
+        assert not page.x_vars[0].get() and page.pending_bits() == {0}
+        page.x_vars[3].set(True)
+        page.write()
+        _until(multi, lambda: not page._sending)
+        assert written == []
+    finally:
+        off_gate.set()
+    _until(multi, lambda: drive.od[(0x3014, 0)] == 0)
+    _until(multi, lambda: page._drive_x == 0 and not page.motion_on())
+    assert written == [] and not page.x_vars[0].get()
+
+
+def test_net_io_send_clicked_during_the_emergency_stop_is_refused_at_the_click(multi, monkeypatch):
+    _quiet(monkeypatch, multi)
+    page, drive = _net_io(multi, {(9, 1): FWD, (9, 4): ALM_RST}, x=0)
+    m = page.motor
+    page.x_vars[0].set(True)
+    page.write()
+    _until(multi, lambda: drive.od[(0x3014, 0)] == 1 and not page._sending and page._drive_x == 1)
+    written = _net_io_writes(monkeypatch, m)
+    off_gate, logic = threading.Event(), m._net_io_logic
+
+    def held_logic():
+        if threading.current_thread().name == "hmi-estop":
+            off_gate.wait(3.0)
+        return logic()
+
+    monkeypatch.setattr(m, "_net_io_logic", held_logic)
+    monkeypatch.setattr(multi, "mit_active", lambda: True)
+    multi.emergency_stop()
+    gate = threading.Event()
+    multi.worker.submit(lambda: gate.wait(3.0))
+    try:
+        page.x_vars[3].set(True)
+        page.write()
+        assert not page._sending and "Net IO" in multi.status_label.cget("text")
+    finally:
+        off_gate.set()
+    _until(multi, lambda: not multi.stopping())
+    gate.set()
+    _until(multi, lambda: not page._sending and page._drive_x == 0)
+    assert written == [] and drive.od[(0x3014, 0)] == 0
+
+
+def test_net_io_all_off_is_not_queued_behind_the_reads_of_sends_it_superseded(multi, monkeypatch):
+    import dexmart_hmi.pages as pages_mod
+
+    _quiet(monkeypatch, multi)
+    page, drive = _net_io(multi, {(9, 1): FWD}, x=0)
+    m = page.motor
+    events: list = []
+    real, write = pages_mod._net_io_params, m._write_net_io
+    monkeypatch.setattr(pages_mod, "_net_io_params", lambda mm: events.append("read") or real(mm))
+    monkeypatch.setattr(m, "_write_net_io", lambda x, *a: events.append(x) or write(x, *a))
+    gate = threading.Event()
+    multi.worker.submit(lambda: gate.wait(2.0))
+    page.x_vars[0].set(True)
+    for _ in range(3):
+        page.write()
+    try:
+        page.all_off()
+        _until(multi, lambda: 0 in events)
+        assert events[0] == 0 and drive.od[(0x3014, 0)] == 0
+    finally:
+        gate.set()
+    _until(multi, lambda: not page._sending)
+    assert events.count(0) == 1 and 1 not in events
+
+
+def test_net_io_send_refused_by_mit_disable_unticks_x(multi, monkeypatch):
+    _quiet(monkeypatch, multi)
+    page, drive = _net_io(multi, {(9, 1): FWD, (9, 4): ALM_RST}, x=0)
+    m = page.motor
+    written = _net_io_writes(monkeypatch, m)
+    read_gate, read = threading.Event(), m.read_net_io
+
+    def held_read():
+        read_gate.wait(3.0)
+        return read()
+
+    gate = threading.Event()
+    multi.worker.submit(lambda: gate.wait(2.0))
+    page.x_vars[0].set(True)
+    page.write()
+    multi.mit.page.disable()
+    monkeypatch.setattr(m, "read_net_io", held_read)
+    gate.set()
+    try:
+        _until(multi, lambda: not page._sending)
+        assert not page.x_vars[0].get()
+        page.x_vars[3].set(True)
+        page.write()
+    finally:
+        read_gate.set()
+    _until(multi, lambda: not page._sending)
+    assert written == [8] and drive.od[(0x3014, 0)] == 8
+
+
+@pytest.mark.parametrize("stop", ["disable", "close", "trip"])
+def test_net_io_send_queued_before_a_mit_group_stop_is_refused(multi, monkeypatch, stop):
+    _quiet(monkeypatch, multi)
+    page, drive = _net_io(multi, {(9, 1): FWD}, x=0)
+    written = _net_io_writes(monkeypatch, page.motor)
+    gate = threading.Event()
+    multi.worker.submit(lambda: gate.wait(2.0))
+    page.x_vars[0].set(True)
+    page.write()
+    group = multi.mit_group
+    streamer = SimpleNamespace(error=OSError("link") if stop == "trip" else None, running=True, sent=1)
+    streamer.stop = lambda: None
+    monkeypatch.setattr(group.page, "group", {7: (multi.controller.motors[7], streamer)})
+    {"disable": group.page.disable, "close": group._close, "trip": group.page._tick}[stop]()
+    gate.set()
+    _until(multi, lambda: not page._sending)
+    assert written == [] and drive.od[(0x3014, 0)] == 0
+
+
+def _x_on(multi, monkeypatch, ram):
+    _quiet(monkeypatch, multi)
+    page, drive = _net_io(multi, ram, x=0)
+    page.x_vars[0].set(True)
+    page.write()
+    _until(multi, lambda: drive.od[(0x3014, 0)] == 1 and not page._sending and page._drive_x == 1)
+    return page, drive, page.motor
+
+
+def _hold_the_stop_thread(monkeypatch, m) -> threading.Event:
+    gate, logic = threading.Event(), m._net_io_logic
+
+    def held():
+        if threading.current_thread().name == "hmi-estop":
+            gate.wait(3.0)
+        return logic()
+
+    monkeypatch.setattr(m, "_net_io_logic", held)
+    return gate
+
+
+def _mit_stop(multi, monkeypatch, m, stop):
+    if stop == "single":
+        multi.mit.page.disable()
+        return
+    group = multi.mit_group
+    streamer = SimpleNamespace(error=OSError("link") if stop == "trip" else None, running=True, sent=1)
+    streamer.stop = lambda: None
+    monkeypatch.setattr(group.page, "group", {m.node: (m, streamer)})
+    {"disable": group.page.disable, "close": group._close, "trip": group.page._tick}[stop]()
+
+
+@pytest.mark.parametrize("stop", ["single", "disable", "close", "trip"])
+def test_mit_disable_switches_off_the_net_io_inputs_after_its_fd(multi, monkeypatch, stop):
+    """Bench 2026-11-16: a Net IO FWD kept turning through five FDs. MIT Disable also writes X = 0."""
+    page, drive, m = _x_on(multi, monkeypatch, {(9, 1): FWD})
+    sent = len(multi.controller.transport.sent)
+    _mit_stop(multi, monkeypatch, m, stop)
+    _until(multi, lambda: drive.od[(0x3014, 0)] == 0)
+    frames = multi.controller.transport.sent[sent:]
+    fd = [i for i, f in enumerate(frames) if f.can_id == m.node and f.data == b"\xff" * 7 + b"\xfd"]
+    x0 = [
+        i
+        for i, f in enumerate(frames)
+        if f.can_id == 0x600 + m.node and f.data[0] >> 5 == 1 and f.data[1:3] == b"\x14\x30"
+    ]
+    assert fd and x0 and fd[0] < x0[0]
+    _until(multi, lambda: page._drive_x == 0 and not page.motion_on() and not page.x_vars[0].get())
+
+
+def test_mit_disable_leaves_the_net_io_x_0_to_the_stop_thread(multi, monkeypatch):
+    page, drive, m = _x_on(multi, monkeypatch, {(9, 1): FWD, (9, 4): ALM_RST})
+    written = _net_io_writes(monkeypatch, m)
+    gate = _hold_the_stop_thread(monkeypatch, m)
+    monkeypatch.setattr(multi, "mit_active", lambda: True)
+    t0 = time.monotonic()
+    multi.mit.page.disable()
+    try:
+        assert time.monotonic() - t0 < 1.0 and multi.stopping() and drive.od[(0x3014, 0)] == 1
+        page.x_vars[3].set(True)
+        page.write()
+        assert not page._sending and "Net IO" in multi.status_label.cget("text")
+    finally:
+        gate.set()
+    _until(multi, lambda: drive.od[(0x3014, 0)] == 0 and not multi.stopping())
+    assert written == []
+
+
+@pytest.mark.parametrize("which", ["single", "group"])
+def test_a_failed_mit_enable_switches_off_the_net_io_inputs(multi, monkeypatch, which):
+    page, drive, m = _x_on(multi, monkeypatch, {(9, 1): FWD})
+
+    def fc_lost():
+        raise OSError("bus off")
+
+    monkeypatch.setattr(m, "enable", fc_lost)
+    if which == "single":
+        multi.run(m.prepare)
+        multi.mit.page.enable()
+    else:
+        multi.mit_group.show()
+        multi.mit_group.page.rows[m.node]["on"].set(True)
+        multi.mit_group.page.enable()
+    _until(multi, lambda: drive.od[(0x3014, 0)] == 0 and not m._net_io_written)
+
+
+@pytest.mark.parametrize("which", ["single", "group"])
+def test_an_mit_enable_undone_by_a_disable_on_another_axis_switches_off_its_net_io(multi, monkeypatch, which):
+    page, drive, m = _x_on(multi, monkeypatch, {(9, 1): FWD})
+    gate, fc = threading.Event(), threading.Event()
+    wait_state = m.wait_state
+
+    def after_the_fc(*a, **k):
+        fc.set()
+        gate.wait(5.0)
+        return wait_state(*a, **k)
+
+    monkeypatch.setattr(m, "wait_state", after_the_fc)
+    try:
+        if which == "single":
+            multi.run(m.prepare)
+            multi.mit.page.enable()
+            _until(multi, fc.is_set)
+            _mit_stop(multi, monkeypatch, multi.controller.motors[7], "disable")
+        else:
+            multi.mit_group.show()
+            multi.mit_group.page.rows[m.node]["on"].set(True)
+            multi.mit_group.page.enable()
+            _until(multi, fc.is_set)
+            monkeypatch.setattr(multi.mit.page, "motor", multi.controller.motors[7])
+            multi.mit.page.disable()
+    finally:
+        gate.set()
+    _until(multi, lambda: drive.od[(0x3014, 0)] == 0 and not m._net_io_written)
+
+
+def _hold(monkeypatch, m, name) -> tuple[threading.Event, threading.Event]:
+    gate, reached, call = threading.Event(), threading.Event(), getattr(m, name)
+
+    def held(*a, **k):
+        reached.set()
+        gate.wait(5.0)
+        return call(*a, **k)
+
+    monkeypatch.setattr(m, name, held)
+    return gate, reached
+
+
+def _mit_enable(multi, which, nodes=(6,)):
+    if which == "single":
+        multi.mit.page.enable()
+        return
+    multi.mit_group.show()
+    for n in nodes:
+        multi.mit_group.page.rows[n]["on"].set(True)
+    multi.mit_group.page.enable()
+
+
+def test_net_io_all_off_before_the_first_read_clears_an_x_this_session_wrote(multi, monkeypatch):
+    page, drive, m = _x_on(multi, monkeypatch, {(9, 1): FWD})
+    page._read_node = None
+    page.all_off()
+    _until(multi, lambda: drive.od[(0x3014, 0)] == 0 and not m._net_io_written)
+
+
+def test_net_io_all_off_refused_under_inverted_logic_keeps_the_ticks_the_drive_has(multi, monkeypatch):
+    _quiet(monkeypatch, multi)
+    page, drive = _net_io(multi, {(9, 1): FWD, (9, 16): 1}, x=1)
+    assert page._blocked and page.x_vars[0].get()
+    page.all_off()
+    _pump(multi, 0.3)
+    assert page.x_vars[0].get() and drive.od[(0x3014, 0)] == 1
+
+
+@pytest.mark.parametrize("which", ["single", "group"])
+def test_an_mit_enable_cancelled_before_its_fc_switches_off_the_net_io_x_this_session_wrote(
+    multi, monkeypatch, which
+):
+    page, drive, m = _x_on(multi, monkeypatch, {(9, 1): FWD})
+    multi.run(m.prepare)
+    _until(multi, lambda: not multi.worker.busy())
+    gate, reached = _hold(monkeypatch, m, "prepare")
+    try:
+        _mit_enable(multi, which, nodes=(6, 7))
+        _until(multi, reached.is_set)
+        if which == "single":
+            _mit_stop(multi, monkeypatch, multi.controller.motors[7], "disable")
+        else:
+            monkeypatch.setattr(multi.mit.page, "motor", multi.controller.motors[8])
+            multi.mit.page.disable()
+    finally:
+        gate.set()
+    _until(multi, lambda: not multi.mit_active() and not multi.worker.busy())
+    _until(multi, lambda: drive.od[(0x3014, 0)] == 0 and not m._net_io_written)
+
+
+@pytest.mark.parametrize("which", ["single", "group"])
+def test_a_net_io_send_queued_behind_an_undone_mit_enable_does_not_follow_its_fd(multi, monkeypatch, which):
+    _quiet(monkeypatch, multi)
+    page, _drive = _net_io(multi, {(9, 1): FWD}, x=0)
+    m = page.motor
+    multi.run(m.prepare)
+    _until(multi, lambda: not multi.worker.busy())
+    events: list = []
+    disable, write = m.disable, m._write_net_io
+
+    def fd():
+        events.append("FD")
+        disable()
+
+    def logged(x, *a, **kw):
+        events.append(x)
+        write(x, *a, **kw)
+
+    monkeypatch.setattr(m, "disable", fd)
+    monkeypatch.setattr(m, "_write_net_io", logged)
+    gate, reached = _hold(monkeypatch, m, "wait_state")
+    try:
+        _mit_enable(multi, which)
+        _until(multi, reached.is_set)
+        if which == "single":
+            _mit_stop(multi, monkeypatch, multi.controller.motors[7], "disable")
+        else:
+            monkeypatch.setattr(multi.mit.page, "motor", multi.controller.motors[7])
+            multi.mit.page.disable()
+        page.x_vars[0].set(True)
+        page.write()
+    finally:
+        gate.set()
+    _until(multi, lambda: not page._sending and not multi.worker.busy() and not multi.stopping())
+    assert "FD" in events
+    assert [e for e in events[events.index("FD") :] if e not in ("FD", 0)] == []
+
+
+@pytest.mark.parametrize("which", ["single", "group"])
+def test_a_net_io_click_after_an_undone_mit_enable_counted_its_stop_is_refused(multi, monkeypatch, which):
+    _quiet(monkeypatch, multi)
+    page, _drive = _net_io(multi, {(9, 1): FWD}, x=0)
+    m = page.motor
+    multi.run(m.prepare)
+    _until(multi, lambda: not multi.worker.busy())
+    events: list = []
+    write = m._write_net_io
+    monkeypatch.setattr(m, "_write_net_io", lambda x, *a, **kw: events.append(x) or write(x, *a, **kw))
+    gate, reached = _hold(monkeypatch, m, "wait_state")
+    fd_gate, fd_reached = _hold(monkeypatch, m, "disable")
+    try:
+        _mit_enable(multi, which)
+        _until(multi, reached.is_set)
+        if which == "single":
+            _mit_stop(multi, monkeypatch, multi.controller.motors[7], "disable")
+        else:
+            monkeypatch.setattr(multi.mit.page, "motor", multi.controller.motors[7])
+            multi.mit.page.disable()
+        gate.set()
+        assert fd_reached.wait(3.0)
+        page.x_vars[0].set(True)
+        page.write()
+    finally:
+        gate.set()
+        fd_gate.set()
+    _until(multi, lambda: not page._sending and not multi.worker.busy() and not multi.stopping())
+    assert [x for x in events if x] == []
+    _until(multi, lambda: not multi.net_io_stopping(m.node))
+    page.x_vars[0].set(True)
+    page.write()
+    _until(multi, lambda: not page._sending and not multi.worker.busy())
+    assert [x for x in events if x] == [1]
+
+
+@pytest.mark.parametrize("which", ["single", "group"])
+def test_a_failed_mit_enable_counts_the_net_io_stop_before_its_fd(multi, monkeypatch, which):
+    _quiet(monkeypatch, multi)
+    page, _drive = _net_io(multi, {(9, 1): FWD}, x=0)
+    m = page.motor
+    seen: list = []
+    disable = m.disable
+    monkeypatch.setattr(m, "disable", lambda: seen.append(multi.net_io_stopping(m.node)) or disable())
+
+    def no_state(*a, **k):
+        raise TimeoutError("no state")
+
+    monkeypatch.setattr(m, "wait_state", no_state)
+    _mit_enable(multi, which)
+    _until(multi, lambda: seen and not multi.worker.busy())
+    assert seen[0]
+
+
+@pytest.mark.parametrize("which", ["single", "group"])
+def test_an_mit_enable_cancelled_during_its_confirm_switches_off_the_net_io_x_this_session_wrote(
+    multi, monkeypatch, which
+):
+    page, drive, m = _x_on(multi, monkeypatch, {(9, 1): FWD})
+
+    def stopped_meanwhile(*a, **k):
+        multi.stop_gen += 1
+        return True
+
+    monkeypatch.setattr(multi, "confirm", stopped_meanwhile)
+    _mit_enable(multi, which)
+    _until(multi, lambda: drive.od[(0x3014, 0)] == 0 and not m._net_io_written)
+
+
+def test_net_io_all_off_before_the_first_read_opens_no_box(multi, monkeypatch):
+    page, drive, m = _x_on(multi, monkeypatch, {(9, 1): FWD})
+    boxes: list = []
+    for name in ("showerror", "showwarning", "showinfo"):
+        monkeypatch.setattr(f"tkinter.messagebox.{name}", lambda *a, **k: boxes.append(a))
+    page._read_node = None
+    page.all_off()
+    assert boxes == [] and "Net IO" in multi.status_label.cget("text")
+    _until(multi, lambda: drive.od[(0x3014, 0)] == 0 and not m._net_io_written and not multi.stopping())
+    assert boxes == []
+
+
+def test_mit_group_stop_after_a_disconnect_opens_no_fd_box(multi, monkeypatch):
+    _quiet(monkeypatch, multi)
+    m = multi.controller.motors[6]
+    streamer = SimpleNamespace(error=None, running=False, sent=0, stop=lambda: None)
+    multi.disconnect()
+    _until(multi, lambda: not multi.worker.busy())
+    boxes: list = []
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda *a, **k: boxes.append(a))
+    multi.mit_group.page._stop_group({6: (m, streamer)})
+    _pump(multi, 0.2)
+    assert boxes == []
+
+
+def test_mit_fd_after_a_disconnect_opens_no_fd_box(multi, monkeypatch):
+    _quiet(monkeypatch, multi)
+    m = multi.controller.motors[6]
+    multi.disconnect()
+    _until(multi, lambda: not multi.worker.busy())
+    boxes: list = []
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda *a, **k: boxes.append(a))
+    multi.mit.page._send_fd(m)
+    _pump(multi, 0.2)
+    assert boxes == []
+
+
+def test_overlapping_net_io_stop_rollbacks_keep_the_axis_pending_until_both_end(multi):
+    m = multi.controller.motors[6]
+    multi.pend_net_io_stops([m])
+    multi.pend_net_io_stops([m])
+    multi.end_net_io_stops([m])
+    assert multi.net_io_stopping(m.node)
+    multi.end_net_io_stops([m])
+    assert not multi.net_io_stopping(m.node)
+
+
+@pytest.mark.parametrize("which", ["single", "group"])
+def test_a_failed_mit_enable_whose_fd_step_raises_still_clears_the_net_io_x_and_ends_its_stop(
+    multi, monkeypatch, which
+):
+    page, drive, m = _x_on(multi, monkeypatch, {(9, 1): FWD})
+    monkeypatch.setattr(multi, "report_callback_exception", lambda *a: None)
+
+    def no_state(*a, **k):
+        raise TimeoutError("no state")
+
+    def destroyed(*a, **k):
+        raise tkinter.TclError("page destroyed")
+
+    monkeypatch.setattr(m, "wait_state", no_state)
+    if which == "single":
+        monkeypatch.setattr(multi.mit.page, "_send_fd", destroyed)
+    else:
+        monkeypatch.setattr(multi.mit_group.page, "_stop_group", destroyed)
+    _mit_enable(multi, which)
+    _until(multi, lambda: drive.od[(0x3014, 0)] == 0 and not m._net_io_written and not multi.stopping())
+    assert not multi.net_io_stopping(m.node)
+
+
+def test_net_io_window_close_asks_no_box_while_mit_streams(multi, monkeypatch):
+    _quiet(monkeypatch, multi)
+    _net_io(multi, {(9, 1): FWD}, x=1)
+    asked = []
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda *a, **k: asked.append(a) or True)
+    monkeypatch.setattr(multi, "mit_active", lambda: True)
+    multi.netio._close()
+    multi.update()
+    assert asked == [] and multi.netio.state() != "withdrawn"
+    assert "Net IO" in multi.status_label.cget("text")
+
+
+def test_net_io_send_refused_by_a_net_io_stop_clears_its_ticks(multi, monkeypatch):
+    _quiet(monkeypatch, multi)
+    page, drive = _net_io(multi, {(9, 1): FWD}, x=0)
+    gate, stop_ends = threading.Event(), threading.Event()
+    stop = threading.Thread(target=lambda: stop_ends.wait(5), daemon=True)
+    multi.worker.submit(lambda: gate.wait(5.0))
+    try:
+        page.x_vars[0].set(True)
+        page.write()
+        multi.stop_written_net_io([page.motor])
+        stop.start()
+        multi.stop_threads = (*multi.stop_threads, stop)
+        gate.set()
+        _until(multi, lambda: not page._sending and not multi.worker.busy())
+        _pump(multi, 0.2)
+        assert drive.od[(0x3014, 0)] == 0 and not page.x_vars[0].get()
+    finally:
+        gate.set()
+        stop_ends.set()
+
+
+def test_net_io_send_refused_by_another_axis_stop_clears_its_ticks(multi, monkeypatch):
+    _quiet(monkeypatch, multi)
+    page, drive = _net_io(multi, {(9, 1): FWD}, x=0)
+    gate = threading.Event()
+    multi.worker.submit(lambda: gate.wait(5.0))
+    ends = threading.Event()
+    try:
+        page.x_vars[0].set(True)
+        page.write()
+        ends = _start_a_stop_thread(multi)
+        gate.set()
+        _until(multi, lambda: not page._sending and not multi.worker.busy())
+        _pump(multi, 0.2)
+        assert drive.od[(0x3014, 0)] == 0 and not page.x_vars[0].get()
+    finally:
+        gate.set()
+        ends.set()
+
+
+def test_a_failed_mit_enable_whose_fd_also_failed_shows_the_cut_power_box_first(multi, monkeypatch):
+    _quiet(monkeypatch, multi)
+    m = multi.motor
+    boxes = []
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda title, *a, **k: boxes.append(title))
+
+    def lost():
+        raise OSError("bus off")
+
+    monkeypatch.setattr(m, "enable", lost)
+    monkeypatch.setattr(m, "disable", lost)
+    multi.run(m.prepare)
+    multi.mit.page.enable()
+    _until(multi, lambda: len(boxes) == 2)
+    assert boxes == ["MIT", "Enable"]
+
+
+def test_mit_disable_starts_the_net_io_stop_before_the_fd_failure_box(multi, monkeypatch):
+    page, drive, m = _x_on(multi, monkeypatch, {(9, 1): FWD})
+    gate = _hold_the_stop_thread(monkeypatch, m)
+    boxes = []
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda *a, **k: boxes.append(multi.stopping()))
+
+    def fd_lost():
+        raise OSError("bus off")
+
+    monkeypatch.setattr(m, "disable", fd_lost)
+    multi.mit.page.disable()
+    try:
+        _until(multi, lambda: boxes)
+        assert boxes == [True]
+    finally:
+        gate.set()
+    _until(multi, lambda: drive.od[(0x3014, 0)] == 0)
+
+
+def test_net_io_send_clicked_while_all_off_runs_is_refused_at_the_click(multi, monkeypatch):
+    page, drive, m = _x_on(multi, monkeypatch, {(9, 1): FWD, (9, 4): ALM_RST})
+    written = _net_io_writes(monkeypatch, m)
+    gate = _hold_the_stop_thread(monkeypatch, m)
+    monkeypatch.setattr(multi, "mit_active", lambda: True)
+    gen = multi.stop_gen
+    page.all_off()
+    try:
+        page.x_vars[3].set(True)
+        page.write()
+        assert not page._sending and "Net IO" in multi.status_label.cget("text")
+    finally:
+        gate.set()
+    _until(multi, lambda: drive.od[(0x3014, 0)] == 0 and not multi.stopping())
+    _until(multi, lambda: page._drive_x == 0)
+    assert written == [] and multi.stop_gen == gen
+
+
+def test_net_io_all_off_without_a_reply_blocks_writes_and_esc_resends_x_0(multi, monkeypatch):
+    page, drive, m = _x_on(multi, monkeypatch, {(9, 1): FWD})
+    ungated = m._sdo.write_u16
+
+    def lost(index, sub, value):
+        raise SdoTimeoutError("no reply")
+
+    monkeypatch.setattr(m._sdo, "write_u16", lost)
+    boxes = []
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda *a, **k: boxes.append(a))
+    page.all_off()
+    _until(multi, lambda: boxes and not multi.stopping())
+    assert m._net_io_written and drive.od[(0x3014, 0)] == 1
+    with pytest.raises(SafetyError, match="result unknown"):
+        m.write_net_io(0, confirm=True)
+    monkeypatch.setattr(m._sdo, "write_u16", ungated)
+    multi.emergency_stop()
+    _until(multi, lambda: drive.od[(0x3014, 0)] == 0 and not m._net_io_written)
+
+
+def test_net_io_all_off_of_an_x_from_before_the_connection_refuses_where_09_16_changed(multi, monkeypatch):
+    _quiet(monkeypatch, multi)
+    page, drive = _net_io(multi, {(9, 1): FWD}, x=1)
+    written = _net_io_writes(monkeypatch, page.motor)
+    drive.ram[(9, 16)] = 1
+    boxes = []
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda *a, **k: boxes.append(a))
+    page.all_off()
+    _until(multi, lambda: boxes and not multi.stopping())
+    assert written == [] and drive.od[(0x3014, 0)] == 1 and "09-16" in str(boxes[0])
+
+
+def test_net_io_all_off_of_an_x_from_before_the_connection_waits_for_a_09_16_write_and_refuses(
+    multi, monkeypatch
+):
+    _quiet(monkeypatch, multi)
+    page, drive = _net_io(multi, {(9, 1): FWD}, x=1)
+    m = page.motor
+    m.access_level = 3
+    entered, gate, write = threading.Event(), threading.Event(), m._sdo_gated.write_u16
+
+    def held(index, sub, value):
+        if index == 0x303C + 9:
+            entered.set()
+            gate.wait(3.0)
+        return write(index, sub, value)
+
+    monkeypatch.setattr(m._sdo_gated, "write_u16", held)
+    boxes = []
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda *a, **k: boxes.append(a))
+    writer = threading.Thread(target=lambda: m.write_raw("09-16", 1, "ram"))
+    writer.start()
+    try:
+        assert entered.wait(3.0)
+        page.all_off()
+        _pump(multi, 0.3)
+    finally:
+        gate.set()
+        writer.join(5.0)
+    _until(multi, lambda: boxes and not multi.stopping())
+    assert drive.ram[(9, 16)] == 1 and drive.od[(0x3014, 0)] == 1 and "09-16" in str(boxes[0])
+
+
+def test_net_io_all_off_refuses_a_multidrive_net_io_queued_for_that_node(multi, monkeypatch):
+    _quiet(monkeypatch, multi)
+    page, drive = _net_io(multi, {(9, 1): FWD}, x=0)
+    drive.ram[(1, 11)] = 2
+    multi.controller.nmt_start(6, confirm=True)
+    md = multi.md_window.page
+    md.rows[0]["cmd"].set(dict(md.commands)["NET_IO"])
+    md.rows[0]["d2"].set("1")
+    gate = threading.Event()
+    multi.worker.submit(lambda: gate.wait(5.0))
+    try:
+        md.send_commands()
+        page.all_off()
+        _until(multi, lambda: not multi.stopping())
+    finally:
+        gate.set()
+    _until(multi, lambda: not md._busy)
+    assert [v for _n, v in drive.rpdo_log if v.get((0x3051, 1)) == 0x14] == []
+    assert drive.od[(0x3014, 0)] == 0 and not page.motor._net_io_written
+
+
+def test_net_io_all_off_before_the_first_read_still_refuses_a_queued_multidrive_net_io(multi, monkeypatch):
+    _quiet(monkeypatch, multi)
+    page, drive = _net_io(multi, {(9, 1): FWD}, x=0)
+    page._read_node = None
+    drive.ram[(1, 11)] = 2
+    multi.controller.nmt_start(6, confirm=True)
+    md = multi.md_window.page
+    md.rows[0]["cmd"].set(dict(md.commands)["NET_IO"])
+    md.rows[0]["d2"].set("1")
+    gate = threading.Event()
+    multi.worker.submit(lambda: gate.wait(5.0))
+    try:
+        md.send_commands()
+        page.all_off()
+    finally:
+        gate.set()
+    _until(multi, lambda: not md._busy)
+    assert [v for _n, v in drive.rpdo_log if v.get((0x3051, 1)) == 0x14] == []
+    assert drive.od[(0x3014, 0)] == 0
+
+
+def test_multidrive_net_io_stop_refusal_goes_to_the_status_bar_while_mit_streams(multi, monkeypatch):
+    _quiet(monkeypatch, multi)
+    boxes = []
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda *a, **k: boxes.append(a))
+    monkeypatch.setattr(multi, "mit_active", lambda: True)
+    md = multi.md_window.page
+    md.rows[0]["cmd"].set(dict(md.commands)["NET_IO"])
+    md.rows[0]["d2"].set("1")
+    ends = _start_a_stop_thread(multi)
+    try:
+        md.send_commands()
+    finally:
+        ends.set()
+    assert boxes == [] and "Net IO" in multi.status_label.cget("text")
+
+
+def test_mit_disable_unticks_the_net_io_window_of_its_axis_at_once(multi, monkeypatch):
+    page, drive, m = _x_on(multi, monkeypatch, {(9, 1): FWD})
+    gate = _hold_the_stop_thread(monkeypatch, m)
+    try:
+        multi.mit.page.disable()
+        assert not page.x_vars[0].get()
+    finally:
+        gate.set()
+    _until(multi, lambda: drive.od[(0x3014, 0)] == 0 and not multi.stopping())
+
+
+def test_net_io_all_off_clears_an_x_whose_racing_send_ended_with_its_result_unknown(multi, monkeypatch):
+    _quiet(monkeypatch, multi)
+    page, drive = _net_io(multi, {(9, 1): FWD}, x=0)
+    m = page.motor
+    with m._net_io_lock:
+        page.all_off()
+        drive.od[(0x3014, 0)] = 1
+        m._net_io_written = m._write_blocked = True
+    _until(multi, lambda: not multi.stopping())
+    assert drive.od[(0x3014, 0)] == 0 and not m._net_io_written
+
+
+def test_a_net_io_stop_that_fails_while_another_axis_streams_mit_goes_to_the_status_bar(multi, monkeypatch):
+    page, drive = _net_io(multi, {(9, 1): FWD}, x=1)
+    group, asked = _group(multi, monkeypatch, nodes=(7,))
+    group.enable()
+    _until(multi, lambda: not group._enabling)
+    asked.clear()
+    drive.ram[(9, 16)] = 1
+    page.all_off()
+    _until(multi, lambda: not multi.stop_threads)
+    assert asked == [] and "09-16" in multi.status_label.cget("text")
+    assert 7 in group.group and drive.od[(0x3014, 0)] == 1
+    group.disable()
+
+
+@pytest.mark.parametrize("cia402", [True, False])
+def test_a_failed_stop_box_stays_modal_only_on_a_cia402_axis_while_mit_streams(multi, monkeypatch, cia402):
+    boxes = []
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda title, *a, **k: boxes.append(title))
+    if cia402:
+        multi.controller.motors[7].cia402()
+    monkeypatch.setattr(multi.controller, "run_stops", lambda motors: {7: ["OSError: link down"]})
+    multi.emergency_stop()
+    monkeypatch.setattr(multi, "mit_active", lambda: True)
+    _until(multi, lambda: not multi.stop_threads)
+    _pump(multi, 0.2)
+    assert boxes == (["緊急停止"] if cia402 else [])
+    assert ("link down" in multi.status_label.cget("text")) is not cia402
+
+
+def _start_a_stop_thread(multi) -> threading.Event:
+    ends = threading.Event()
+    stop = threading.Thread(target=lambda: ends.wait(5), daemon=True)
+    stop.start()
+    multi.stop_threads = (*multi.stop_threads, stop)
+    return ends
+
+
+@pytest.mark.parametrize("during_confirm", [False, True])
+def test_mit_enable_is_refused_while_a_stop_thread_runs(multi, monkeypatch, during_confirm):
+    _quiet(monkeypatch, multi)
+    warned, ends = [], []
+    monkeypatch.setattr(multi, "warn", lambda title, text, parent=None: warned.append(text))
+    if during_confirm:
+        monkeypatch.setattr(
+            multi, "confirm", lambda *a, **k: ends.append(_start_a_stop_thread(multi)) or True
+        )
+    else:
+        ends.append(_start_a_stop_thread(multi))
+    multi.run(multi.motor.prepare)
+    try:
+        multi.mit.page.enable()
+        _pump(multi, 0.3)
+        assert warned == ["已按停止，未送出"] and not multi.mit.page.active()
+        assert not any(d.enabled for d in multi.controller.transport.drives.values())
+    finally:
+        for e in ends:
+            e.set()
+
+
+@pytest.mark.parametrize("during_confirm", [False, True])
+def test_mit_group_enable_is_refused_while_a_stop_thread_runs(multi, monkeypatch, during_confirm):
+    page, _asked = _group(multi, monkeypatch)
+    warned, ends = [], []
+    monkeypatch.setattr(multi, "warn", lambda title, text, parent=None: warned.append(text))
+    if during_confirm:
+        monkeypatch.setattr(
+            multi, "confirm", lambda *a, **k: ends.append(_start_a_stop_thread(multi)) or True
+        )
+    else:
+        ends.append(_start_a_stop_thread(multi))
+    try:
+        page.enable()
+        _pump(multi, 0.3)
+        assert warned == ["已按停止，未送出"] and not page.active() and not page.group
+        assert not any(d.enabled for d in multi.controller.transport.drives.values())
+    finally:
+        for e in ends:
+            e.set()
+
+
+def test_mit_group_axis_switch_and_closing_it_idle_are_not_stops(multi):
+    gen = multi.stop_gen
+    multi.mit_group.page.on_disconnected()
+    multi.mit_group._close()
+    assert multi.stop_gen == gen
 
 
 def test_inf_in_an_interval_field_keeps_the_page_polling(app, monkeypatch):

@@ -161,10 +161,17 @@ def test_diagnosis_item_without_mapping():
     assert reading.raw is None and reading.value is None
 
 
-def test_maintenance_and_net_io_follow_the_unknown_result_block(bench):
+def test_maintenance_and_net_io_follow_the_unknown_result_block(bench, monkeypatch):
     motor, drive, *_ = bench
     motor.identity
-    drive.inject = "sdo_timeout"
+    logic = motor._net_io_logic
+
+    def then_time_out():
+        value = logic()
+        drive.inject = "sdo_timeout"
+        return value
+
+    monkeypatch.setattr(motor, "_net_io_logic", then_time_out)
     with pytest.raises(SdoTimeoutError):
         motor.write_net_io(1, confirm=True)
     for call in (

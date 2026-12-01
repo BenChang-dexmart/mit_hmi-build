@@ -148,6 +148,199 @@ def test_net_io_bitmask_is_sent_as_its_signed_word(md_rig):
         m.net_io(0x10000, confirm=True)
 
 
+def _md_net_io_frames(drive, lite):
+    key = (0x305B, 1) if lite else (0x3051, 1)
+    return [v for _, v in drive.rpdo_log if v.get(key) == 0x14]
+
+
+def _sdo_x_writes(controller, since=0):
+    return [
+        int.from_bytes(f.data[4:6], "little")
+        for f in controller.transport.sent[since:]
+        if f.can_id == 0x606 and f.data[0] >> 5 == 1 and f.data[1:3] == (0x3014).to_bytes(2, "little")
+    ]
+
+
+@pytest.mark.parametrize("lite", [False, True])
+def test_a_multidrive_net_io_waiting_for_a_stop_whose_x_0_got_no_reply_is_refused(md_rig, monkeypatch, lite):
+    import threading
+    import time
+
+    from dexmart.errors import SdoTimeoutError
+
+    controller, motor, drive = md_rig
+    m = motor.multidrive_lite() if lite else motor.multidrive()
+    m.prepare()
+    motor.write_net_io(1, confirm=True)
+    in_stop = threading.Event()
+
+    def lost(index, sub, value):
+        in_stop.set()
+        time.sleep(0.3)
+        raise SdoTimeoutError("no reply")
+
+    monkeypatch.setattr(motor._sdo, "write_u16", lost)
+    stopper = threading.Thread(target=lambda: controller.run_stops([motor]))
+    stopper.start()
+    in_stop.wait(2.0)
+    errors: list = []
+
+    def sender():
+        try:
+            m.net_io(1, confirm=True)
+        except SafetyError as exc:
+            errors.append(exc)
+
+    thread = threading.Thread(target=sender)
+    thread.start()
+    stopper.join(5)
+    thread.join(5)
+    assert errors and "result unknown" in str(errors[0]) and _md_net_io_frames(drive, lite) == []
+
+
+@pytest.mark.parametrize("lite", [False, True])
+def test_the_stops_clear_x_a_multidrive_net_io_switched_on(md_rig, lite):
+    controller, motor, drive = md_rig
+    m = motor.multidrive_lite() if lite else motor.multidrive()
+    m.prepare()
+    m.net_io(1, confirm=True)
+    sent = len(controller.transport.sent)
+    assert controller.run_stops([motor]) == {} and _sdo_x_writes(controller, sent) == [0]
+
+
+def test_a_refused_multidrive_net_io_x_0_where_09_16_is_another_parameter_leaves_the_stops_quiet(
+    md_rig, monkeypatch
+):
+    from dataclasses import replace
+
+    controller, motor, drive = md_rig
+    m = motor.multidrive()
+    m.prepare()
+    row = motor.driver.params["09-16"]
+    monkeypatch.setitem(motor.driver.params, "09-16", replace(row, category="Common"))
+    drive.ram[(9, 16)] = 5
+    m.prepared = False
+    with pytest.raises(SafetyError, match="prepare"):
+        m.net_io(0, confirm=True)
+    assert controller.run_stops([motor]) == {}
+
+
+@pytest.mark.parametrize("lite", [False, True])
+def test_a_multidrive_net_io_x_0_leaves_the_stop_clearing_x_by_sdo(md_rig, lite):
+    controller, motor, drive = md_rig
+    m = motor.multidrive_lite() if lite else motor.multidrive()
+    m.prepare()
+    motor.write_net_io(1, confirm=True)
+    m.net_io(0, confirm=True)
+    sent = len(controller.transport.sent)
+    assert controller.run_stops([motor]) == {} and _sdo_x_writes(controller, sent) == [0]
+
+
+def test_a_multidrive_net_io_the_transport_failed_blocks_writes(md_rig, monkeypatch):
+    from dexmart.errors import TransportError
+
+    controller, motor, drive = md_rig
+    m = motor.multidrive()
+    m.prepare()
+    motor.write_net_io(1, confirm=True)
+
+    def failed(frame):
+        raise TransportError("ENOBUFS")
+
+    monkeypatch.setattr(motor._session, "send", failed)
+    with pytest.raises(TransportError):
+        m.net_io(0, confirm=True)
+    monkeypatch.undo()
+    with pytest.raises(SafetyError, match="result unknown"):
+        m.net_io(1, confirm=True)
+    assert _md_net_io_frames(drive, False) == []
+
+
+def test_a_multidrive_stop_during_the_net_io_09_16_read_refuses_it(md_rig, monkeypatch):
+    controller, motor, drive = md_rig
+    m = motor.multidrive()
+    m.prepare()
+    read = motor._net_io_logic
+
+    def stopped_meanwhile():
+        m.free()
+        return read()
+
+    monkeypatch.setattr(motor, "_net_io_logic", stopped_meanwhile)
+    with pytest.raises(SafetyError, match="stop was sent"):
+        m.net_io(1, confirm=True)
+    monkeypatch.undo()
+    assert _md_net_io_frames(drive, False) == []
+    assert controller.run_stops([motor]) == {} and _sdo_x_writes(controller) == []
+
+
+def test_a_multidrive_net_io_refused_by_a_closing_session_leaves_no_x_for_the_stop(md_rig, monkeypatch):
+    from dexmart.errors import SessionClosedError
+
+    controller, motor, drive = md_rig
+    m = motor.multidrive()
+    m.prepare()
+    read = motor._net_io_logic
+
+    def closing_meanwhile():
+        motor._session._control_stopped.set()
+        return read()
+
+    monkeypatch.setattr(motor, "_net_io_logic", closing_meanwhile)
+    with pytest.raises(SessionClosedError):
+        m.net_io(1, confirm=True)
+    monkeypatch.undo()
+    motor._session._control_stopped.clear()
+    assert _md_net_io_frames(drive, False) == []
+    assert controller.run_stops([motor]) == {} and _sdo_x_writes(controller) == []
+
+
+def test_a_multidrive_net_io_that_failed_after_its_frame_went_out_leaves_x_for_the_stop(md_rig, monkeypatch):
+    from dexmart.errors import SessionClosedError
+
+    controller, motor, drive = md_rig
+    m = motor.multidrive()
+    m.prepare()
+    send = motor._session.send
+
+    def stopped_after_the_send(frame):
+        send(frame)
+        m.free()
+
+        def closed(frame):
+            raise SessionClosedError("session is closed")
+
+        monkeypatch.setattr(motor._session, "send_best_effort", closed)
+
+    monkeypatch.setattr(motor._session, "send", stopped_after_the_send)
+    with pytest.raises(SessionClosedError):
+        m.net_io(1, confirm=True)
+    monkeypatch.undo()
+    assert _md_net_io_frames(drive, False) != []
+    sent = len(controller.transport.sent)
+    assert controller.run_stops([motor]) == {} and _sdo_x_writes(controller, sent) == [0]
+
+
+@pytest.mark.parametrize("bits", [0, 1])
+def test_a_lite_net_io_refused_before_sending_leaves_no_x_for_the_stop(md_rig, bits):
+    controller, motor, drive = md_rig
+    m = motor.multidrive_lite()
+    m.prepare()
+    with pytest.raises(ConfigError, match="NoEcho"):
+        m.net_io(bits, confirm=True, echo=False)
+    assert controller.run_stops([motor]) == {} and _sdo_x_writes(controller) == []
+
+
+def test_a_multidrive_net_io_after_its_stop_began_is_not_sent(md_rig):
+    controller, motor, drive = md_rig
+    m = motor.multidrive()
+    m.prepare()
+    with pytest.raises(SafetyError, match="stopped"):
+        m.net_io(1, confirm=True, stop=lambda: True)
+    assert _md_net_io_frames(drive, False) == []
+    assert controller.run_stops([motor]) == {} and _sdo_x_writes(controller) == []
+
+
 def test_motion_refused_when_the_rpdo_mapping_changed_after_prepare(md_rig):
     controller, motor, drive = md_rig
     m = motor.multidrive()

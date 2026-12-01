@@ -19,6 +19,7 @@ from .driverlist import DriverFile, driver_file_for, firmware_matches, load_driv
 from .eds import OdEntry
 from .errors import (
     BusyError,
+    ClosedBeforeSendError,
     ConfigError,
     DexmartError,
     MotorFaultError,
@@ -76,6 +77,10 @@ _UNSET = object()
 
 class _Stopped(SafetyError):
     pass
+
+
+# SafetyError and ConfigError mean nothing was sent (errors.py); an SDO abort means the drive refused it
+_NOT_SENT = (SafetyError, ConfigError, ClosedBeforeSendError, SdoAbortError)
 
 
 def write_refusal(entry: Entry, access_level: int) -> str | None:
@@ -290,7 +295,11 @@ class Motor:
         self._stop_gen = 0
         self._stop_gen_lock = threading.Lock()
         self._net_io_written = False  # write_net_io() was called: the stops clear X (_net_io_off)
-        self._net_io_on = False  # the last X this session wrote was not 0, or its result is unknown
+        # One X download at a time, write or stop: a stop's X = 0 always follows an X write that passed its
+        # stop check. Taken after _op_lock, before the node's SDO lock; _net_io_off never takes _op_lock.
+        self._net_io_lock = threading.Lock()
+        self._net_io_stops = 0
+        self._net_io_owner: int | None = None
         self._multidrive = None
         self._cia402 = None
         self._multidrive_lite = None
@@ -560,7 +569,7 @@ class Motor:
         readable: returns the value read back, None for a write-only object. Size, sign and range come from
         the entry's data type and the file's limits (OdEntry.value_range). Each object takes the path that
         owns its rules and its stop (object_route): a parameter write_raw(), 300Ah its command's method, 3014h
-        write_net_io() (refused while RAM 09-16 is not 0, as its stop is), a CiA 402 command marks CiA 402
+        write_net_io() (refused where net_io_stop_refusal() refuses its stop), a CiA 402 command marks CiA 402
         enabled so close() sends disable voltage, a PDO object drops the cached mapping. Refused while
         MIT is on, and while CiA 402, Net IO or a Multi-Drive run is on unless the object is that control's
         own. Values are not capped, except that a CiA 402 command meets the caps of the CiA 402 method that
@@ -608,9 +617,7 @@ class Motor:
             if route is ObjectPath.MAINTENANCE:
                 self._MAINTENANCE_COMMANDS[raw](self, confirm=True)
             elif route is ObjectPath.NET_IO:
-                # the stop's own rule (_net_io_off): it must be able to clear whatever this write sets
-                self._require_plain_net_io_logic(f"{where} not written")
-                self.write_net_io(raw, confirm=True, stop=stopped)
+                self._write_net_io_object(raw, where, stopped)
             elif cia is not None:
                 self._write_cia402_object(cia, entry, raw, where, stopped)
             else:
@@ -647,7 +654,7 @@ class Motor:
                 and self._cia402 is not None
                 and self._cia402.enabled,
             ),
-            ("Net IO", route is not ObjectPath.NET_IO and self._net_io_on),
+            ("Net IO", route is not ObjectPath.NET_IO and self._net_io_written),
             ("Multi-Drive", any(md.running for md in multidrive)),
         )
         return next((f"{name} control is on: stop it first" for name, on in running if on), None)
@@ -669,6 +676,31 @@ class Motor:
         # no outer _op_lock: write_raw takes _dynamic_lock before _op_lock for 09-17
         pid, target = found
         self.write_raw(pid, raw, target, confirm=True, stop=gate)
+
+    def _write_net_io_object(self, raw: int, where: str, stopped) -> None:
+        """3014h through write_net_io. Refused where its stop (_net_io_off) could not clear what it sets. A stop
+        that does not clear X itself (FD, a Multi-Drive stop) landing while X != 0 went out is followed by the
+        Net IO stop, also when the download failed."""
+        refusal = self.net_io_stop_refusal()
+        if refusal:
+            raise SafetyError(f"{refusal}; {where} not written")
+        failure: BaseException | None = None
+        try:
+            self.write_net_io(raw, confirm=True, stop=stopped)
+        except _NOT_SENT:
+            raise
+        except BaseException as exc:
+            failure = exc  # X may have gone out all the same: the X = 0 below still follows it
+        if raw and stopped():
+            sent, why = True, ""
+            try:
+                self._net_io_off()
+            except Exception as exc:
+                sent, why = False, str(exc)
+                log.warning("node %d: X = 0 after a racing Net IO write failed: %s", self.node, exc)
+            raise self._stop_overlapped("Net IO X", "X = 0", sent, failure, why)
+        if failure is not None:
+            raise failure
 
     def _write_cia402_object(self, cia, entry: OdEntry, raw: int, where: str, stopped) -> None:
         self._check_writable()
@@ -793,7 +825,7 @@ class Motor:
         DRIVERLIST file or verified firmware (2026-10-16: the file enables SDO writes; motion paths go through
         _require_control()). Stop paths (CiA 402 stop words) do not come through here."""
         if self._session.control_stopped:
-            raise SessionClosedError("session is closing; SDO writes are refused")
+            raise ClosedBeforeSendError("session is closing; SDO writes are refused")
         if self._write_blocked:
             raise SafetyError(
                 f"node {self.node}: an earlier write ended with its result unknown; "
@@ -823,16 +855,23 @@ class Motor:
         sdo = self._sdo_gated
         write = {1: sdo.write_u8, 2: sdo.write_u16, 4: sdo.write_u32}[size]
         try:
-            write(index, sub, value)
-        except SdoAbortError:
-            raise  # the drive refused the write: nothing was written
+            with self._unknown_result_blocks_writes():
+                write(index, sub, value)
         except SdoTimeoutError as exc:
-            self._write_blocked = True
             raise SdoTimeoutError(
                 f"node {self.node}: {what} timed out, result unknown; do not retry. Reconnect and re-read."
             ) from exc
+
+    @contextlib.contextmanager
+    def _unknown_result_blocks_writes(self):
+        """An SDO abort means the drive refused the write: nothing was written. Any other failure leaves the
+        result unknown and blocks writes."""
+        try:
+            yield
+        except SdoAbortError:
+            raise
         except BaseException:
-            self._write_blocked = True  # any other failure also leaves the write result unknown
+            self._write_blocked = True
             raise
 
     def _check_mask(self, pid: str, mask: int, index: int, sub: int, raw: int) -> None:
@@ -1090,13 +1129,14 @@ class Motor:
         return self._sdo.read_u16(NET_IO_X, 0), self._sdo.read_u16(NET_IO_Y, 0)
 
     def write_net_io(self, x: int, *, confirm: bool = False, stop=None) -> None:
-        """Set the Net IO X word. X functions can start motion (09-01..15: FWD, REV, SERVO-ON). A stop for
-        this motor during the call (stop_count) refuses the download or, landing during it, is followed by
-        X = 0, also when the download itself failed. StopNotSentError when that X = 0 could not be sent.
-        X = 0 is itself the Net IO stop: an overlapping stop never refuses it, except under inverted 09-16
-        logic, where 0 switches inputs on.
-        stop: optional callable, True once a stop for this motor ran that the SDK did not send itself: a
-        stop of another axis must not turn it True (X = 0 would go to this one)."""
+        """Set the Net IO X word. X functions can start motion (09-01..15: FWD, REV, SERVO-ON).
+        A stop for this motor since the call began (stop_count) refuses the write, checked with stop, unless X = 0
+        and net_io_stop_refusal() is empty: that X = 0 is itself the Net IO stop.
+        stop: optional callable checked right before the download, under the lock the Net IO stop takes;
+        True refuses the write. Turn it True before the stops run, and their X = 0 never precedes this X.
+        stop must only read state: it must not block, send, or run the stops (Controller.run_stops), which
+        take the same lock; a stop that runs them gets a SafetyError from the Net IO stop.
+        An X = 0 whose result is unknown (no reply, transport error) leaves the stops sending X = 0."""
         gen = self._stop_gen  # first: a stop from here on refuses the write
         if not confirm:
             raise SafetyError("write_net_io needs confirm=True: X inputs can start the motor")
@@ -1104,78 +1144,173 @@ class Motor:
             raise ConfigError(f"Net IO value {x!r} outside 0..65535")
 
         def stopped() -> bool:
-            return self._stop_gen != gen or (stop is not None and stop())
+            if stop is not None and stop():
+                return True
+            # X = 0 is itself the Net IO stop, except where it might not switch every input off
+            return self._stop_gen != gen and (x != 0 or bool(self.net_io_stop_refusal()))
 
+        self._write_net_io(x, stopped)
+
+    def _write_net_io(self, x: int, stop, logic_read_under_lock: int | None = None) -> None:
         with self._op_lock:
             self._check_writable()
-            self._require_net_io(x)
-            # all three before the last stop check: a stop from then on finds X to clear
-            self.enable_attempted = True  # X functions can start the motor; close() then sends FD
-            self._net_io_written = True  # its result may stay unknown
-            self._register_stop(self._net_io_off)
-            if stopped():
-                if x:
-                    raise _Stopped(f"node {self.node}: stopped before Net IO X was sent; not written")
-                self._require_plain_net_io_logic("X = 0 not sent after a stop")
-            self._net_io_on = self._net_io_on or x != 0  # until the drive took it: an unknown result stays on
-            failure: BaseException | None = None
-            try:
-                self._download(NET_IO_X, 0, x, f"Net IO X = {x:04X}h")
-            except BaseException as exc:
-                failure = exc  # X may have gone out all the same: the X = 0 below still follows it
-            if x and stopped():  # the stop's X = 0 may have gone out before this X
-                sent, why = True, ""
+            with self._net_io_x(x, stop, logic_read_under_lock) as logic:
                 try:
-                    self._clear_net_io()
-                except Exception as exc:
-                    sent, why = False, str(exc)
-                    # the stop itself may have cleared both after its own X = 0: the next stop tries again
+                    self._download(NET_IO_X, 0, x, f"Net IO X = {x:04X}h")
+                except _NOT_SENT:
+                    raise
+                except BaseException:
                     self._net_io_written = True
-                    self._net_io_on = self._net_io_on or x != 0
-                    log.warning("node %d: X = 0 after a racing Net IO write failed: %s", self.node, exc)
-                raise self._stop_overlapped("Net IO X", "X = 0", sent, failure, why)
-            if failure is not None:
-                raise failure
-            self._net_io_on = x != 0
+                    raise
+                stops = self._net_io_stops
+            if self._net_io_stop_done(x, logic):
+                with self._net_io_lock:
+                    if self._net_io_stops == stops:
+                        self._net_io_written = False
 
-    def _require_net_io(self, x: int) -> None:
-        """X can start motion (user decision 2026-10-19), so the control gate. An unpublished file also needs
-        access level 3 on verified firmware (user 2026-11-30): its 09-xx rows label what each X bit does.
-        X = 0 under normal 09-16 logic is the Net IO stop and is never refused for the level."""
+    def clear_net_io(self, *, confirm: bool = False) -> None:
+        """X = 0 as the Net IO stop, under the write gates. Refused where X = 0 might not switch every input off
+        (net_io_stop_refusal)."""
+        if not confirm:
+            raise SafetyError("clear_net_io needs confirm=True")
+        with self._op_lock:
+            self._clear_net_io_locked()
+
+    def stop_net_io(self, *, confirm: bool = False) -> None:
+        """X = 0 as a stop: ungated (_net_io_off) when this session wrote X, else clear_net_io. The mark is read
+        under the Net IO lock, so a send that passed its stop= check before the caller's stop counted is seen,
+        and read again under _op_lock, which every X write holds, so one that ended in between is seen too."""
+        if not confirm:
+            raise SafetyError("stop_net_io needs confirm=True")
+        if self._net_io_off():
+            return
+        with self._op_lock:
+            if not self._net_io_off():
+                self._clear_net_io_locked()
+
+    def _clear_net_io_locked(self) -> None:
+        self._check_writable()
+        self._require_control()
+        logic_read_under_lock = self._net_io_logic() if self.net_io_logic_row else None
+        refusal = self.net_io_stop_refusal(logic_read_under_lock)
+        if refusal:
+            raise SafetyError(f"{refusal}; X = 0 not written")
+        self._write_net_io(0, None, logic_read_under_lock)
+
+    @contextlib.contextmanager
+    def _net_io_x(self, x: int, stop=None, logic_read_under_lock: int | None = None):
+        if not x and logic_read_under_lock is None and self.net_io_logic_row:
+            logic_read_under_lock = self._net_io_logic()
+        with self._net_io_lock:
+            self._net_io_owner = threading.get_ident()
+            try:
+                self._check_writable()
+                logic = self._require_net_io(x, logic_read_under_lock)
+                written = self._net_io_written
+                self._register_stop(self._net_io_off)
+                if x:
+                    self._net_io_written = True
+                try:
+                    if stop is not None and stop():
+                        raise _Stopped(f"node {self.node}: stopped before Net IO X was sent; not written")
+                except BaseException:
+                    self._net_io_written = written
+                    raise
+                self.enable_attempted = True
+                try:
+                    yield logic
+                except _NOT_SENT:
+                    self._net_io_written = written
+                    raise
+            finally:
+                self._net_io_owner = None
+
+    def _net_io_stop_done(self, x: int, logic: int | None) -> bool:
+        if x:
+            return False
+        if not self.net_io_logic_row:
+            return True
+        return not (self._net_io_logic() if logic is None else logic)
+
+    def _require_net_io(self, x: int, logic_read_under_lock: int | None = None) -> int | None:
         self._require_control()
         driver = self.driver
-        if driver is None or driver.published or self.access_level >= ENGINEER_LEVEL:
-            return
-        if x == 0 and self._net_io_logic() == 0:
-            return
-        raise SafetyError(
-            f"node {self.node}: the DRIVERLIST file {driver.source} is not a published file; "
-            f"Net IO X needs access level {ENGINEER_LEVEL}"
-        )
+        gated = driver is not None and not driver.published and self.access_level < ENGINEER_LEVEL
+        logic = logic_read_under_lock
+        if logic is None and self.net_io_logic_row:
+            logic = self._net_io_logic()
+        refusal = self.net_io_stop_refusal(logic)
+        if x and refusal:
+            raise SafetyError(refusal)
+        if driver is not None and gated and (x or refusal):
+            raise SafetyError(
+                f"node {self.node}: the DRIVERLIST file {driver.source} is not a published file; "
+                f"Net IO X needs access level {ENGINEER_LEVEL}"
+            )
+        if logic:
+            raise SafetyError(
+                f"node {self.node}: 09-16 = {logic:04X}h inverts Net IO inputs; X = 0 would switch them on, not written"
+            )
+        return logic
+
+    @property
+    def net_io_logic_row(self) -> bool:
+        """The DRIVERLIST file names 09-16 the Net IO ON logic (category NET-IO). Other files use 09-16 for
+        the RS485 or RS232 setting, the communication ID, the APP password, Fake Battery, or reserve it."""
+        driver = self.driver
+        row = driver.params.get("09-16") if driver is not None else None
+        return row is not None and row.category == "NET-IO"
+
+    def net_io_stop_refusal(self, logic: int | None = None) -> str:
+        """Why X = 0 might not switch every Net IO input off; "" when it does. logic: RAM 09-16 already read,
+        else read here."""
+        if not self.net_io_logic_row:
+            return (
+                f"node {self.node}: the DRIVERLIST file does not name 09-16 the Net IO ON logic; "
+                "X = 0 may not switch the inputs off"
+            )
+        if logic is None:
+            logic = self._net_io_logic()
+        if logic:
+            return f"node {self.node}: 09-16 = {logic:04X}h inverts Net IO inputs; X = 0 would not switch them off"
+        return ""
 
     def _net_io_logic(self) -> int:
         """RAM 09-16, read at its fixed object: not 0 inverts the Net IO inputs (v8)."""
         return self._sdo.read_u16(0x303C + 9, 16)
 
-    def _net_io_off(self) -> None:
+    def _net_io_off(self) -> bool:
         """Stop action: X = 0 after a write_net_io() of this session. FD does not stop a run that a Net IO
         input started (bench 2026-11-16, PJI106: FWD kept turning through five FDs, X = 0 stopped it).
-        Ungated, like the CiA 402 stop words."""
-        if self._net_io_written:
-            self._clear_net_io()
+        Ungated, like the CiA 402 stop words. Under inverted logic 0 would switch inputs on (v8; UNKNOWN on
+        hardware), so X is left alone there and the caller is told. False when this session wrote no X."""
+        self._check_net_io_owner()
+        with self._net_io_lock:
+            if not self._net_io_written:
+                return False
+            self._net_io_off_locked()
+            return True
 
-    def _clear_net_io(self) -> None:
-        self._require_plain_net_io_logic("X not cleared")
-        self._count_stop()
-        self._sdo.write_u16(NET_IO_X, 0, 0)
-        self._net_io_written = self._net_io_on = False
+    def _check_net_io_owner(self) -> None:
+        if self._net_io_owner == threading.get_ident():
+            raise SafetyError(
+                f"node {self.node}: a Net IO stop= check ran the stops; it must only read state, X not cleared"
+            )
 
-    def _require_plain_net_io_logic(self, refused: str) -> None:
-        """Under inverted 09-16 logic an X of 0 would switch inputs on (v8; UNKNOWN on hardware): the stop
-        leaves X alone there and tells the caller, and write_object() does not set an X no stop could clear."""
+    def _net_io_off_locked(self) -> None:
         logic = self._net_io_logic()
+        if logic and not self.net_io_logic_row:
+            raise SafetyError(
+                f"node {self.node}: 09-16 = {logic:04X}h and the DRIVERLIST file does not name 09-16 the "
+                "Net IO ON logic; X not cleared"
+            )
         if logic:
-            raise SafetyError(f"node {self.node}: 09-16 = {logic:04X}h inverts Net IO inputs; {refused}")
+            raise SafetyError(f"node {self.node}: 09-16 = {logic:04X}h inverts Net IO inputs; X not cleared")
+        self._net_io_stops += 1
+        self._count_stop()
+        with self._unknown_result_blocks_writes():
+            self._sdo.write_u16(NET_IO_X, 0, 0)
+        self._net_io_written = False
 
     # monitoring (.ddi2 pages)
     def read_monitor(
@@ -1582,9 +1717,6 @@ class Motor:
                     "apply the speed limit and send FREE before NMT and at close()"
                 )
             self._check_writable()
-            for e, v in zip(known[0].entries, values):
-                if e.index == NET_IO_X:
-                    self._require_net_io(v)
             cia = None
             if any(e.index in _CIA402_COMMANDS for e in known[0].entries):
                 cia = self.cia402()
@@ -1597,15 +1729,21 @@ class Motor:
                         f"RPDO{n} carries CiA 402 commands after a stop: enable_operation() first"
                     )
                 self._require_control()  # again at the action, as Cia402._write
-            self.enable_attempted = True
-            if cia is not None:
-                cia.enabled = True  # the RPDO can energize the drive: close() sends disable voltage
-                self._register_stop(cia._stop_on_close)
-            try:
-                self._session.send(Frame(_pdo.default_cob_id("rpdo", n, self.node), data))
-            finally:
-                if cia is not None and cia._stopped:  # a stop landed after the check above
-                    cia._resend_last_stop("RPDO")
+            x = [v for e, v in zip(known[0].entries, values) if e.index == NET_IO_X]
+            if len(x) > 1:
+                raise SafetyError(f"RPDO{n} maps Net IO X (3014h) more than once: remap the RPDO first")
+            with self._net_io_x(x[0]) if x else contextlib.nullcontext():
+                self.enable_attempted = True
+                if cia is not None:
+                    # 6040h can switch on and enable operation (CANopen v8 §17.1.4.1): close() sends disable voltage
+                    cia.enabled = True
+                    self._register_stop(cia._stop_on_close)
+                try:
+                    with self._unknown_result_blocks_writes():
+                        self._session.send(Frame(_pdo.default_cob_id("rpdo", n, self.node), data))
+                finally:
+                    if cia is not None:
+                        cia.resend_stop_after_racing_write()
 
     # Multi-Drive (CANopen v8 §15)
     def multidrive(self):

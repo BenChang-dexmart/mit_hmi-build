@@ -2,6 +2,7 @@
 frames it can cause on a write go through the 參數 page's keypad. Mock only."""
 # ruff: noqa: F811  (the `app` fixture is imported from test_hmi and named again as each test's argument)
 
+import contextlib
 import threading
 import time
 
@@ -657,8 +658,7 @@ def test_rows_asked_for_after_an_axis_switch_are_read_when_the_old_axis_job_ends
     assert not _keypads(app)
 
 
-def _hold_read(app, monkeypatch, where):
-    """The motor's next read of `where` (index, sub) waits in the worker. Returns (reached, release)."""
+def _hold_read(app, monkeypatch, where, *, node_busy: bool = False):
     import threading
 
     reached, release = threading.Event(), threading.Event()
@@ -666,8 +666,10 @@ def _hold_read(app, monkeypatch, where):
 
     def slow(index, sub):
         if (index, sub) == where and not reached.is_set():
-            reached.set()
-            release.wait(5)
+            with app.motor._sdo._lock if node_busy else contextlib.nullcontext():
+                reached.set()
+                release.wait(5)
+                return read(index, sub)
         return read(index, sub)
 
     monkeypatch.setattr(app.motor, "read_object", slow)
@@ -701,8 +703,7 @@ def test_hiding_the_tab_ends_the_read_that_is_running(app, boxes, monkeypatch):
     assert _uploads_of_3045_after(app, monkeypatch, od, lambda: view.invoke(index)) == [("up", 0x3045, 3)]
 
 
-def test_a_stop_in_the_worker_queue_goes_out_before_the_rows_still_to_read(multi, monkeypatch):
-    """Net IO 全部取消 (X = 0, the only stop of a run a Net IO input started) is a worker job, as the reads are."""
+def test_a_stop_on_the_stop_thread_goes_out_before_the_rows_still_to_read(multi, monkeypatch):
     app = multi
     _quiet(monkeypatch, app)
     od = _show(app)
@@ -711,7 +712,7 @@ def test_a_stop_in_the_worker_queue_goes_out_before_the_rows_still_to_read(multi
     for iid in tables:
         od.tree.item(iid, open=True)
     _settle(app)
-    reached, release = _hold_read(app, monkeypatch, (0x3001, 0x03))
+    reached, release = _hold_read(app, monkeypatch, (0x3001, 0x03), node_busy=True)
     od.reread.invoke()
     _until(app, reached.is_set)
     start = len(app.controller.transport.sent)
@@ -727,6 +728,56 @@ def test_a_stop_in_the_worker_queue_goes_out_before_the_rows_still_to_read(multi
     read = [f"{index:04X}:{sub:02X}" for _up, index, sub in requests if f"{index:04X}" in tables]
     assert read == rows[rows.index("3001:03") :]  # the rows left are read afterwards, each once
     assert all(od.tree.set(iid, "value") for iid in rows)
+
+
+def test_rows_wait_for_a_long_stop_without_spinning_the_worker_and_tk_keeps_running(app, boxes, monkeypatch):
+    import threading
+
+    od = _show(app)
+    _connect(app)
+    _settle(app)
+    stop_ends = threading.Event()
+    stop = threading.Thread(target=lambda: stop_ends.wait(5), daemon=True)
+    stop.start()
+    app.stop_threads = (*app.stop_threads, stop)
+    timer = threading.Timer(1.5, stop_ends.set)
+    timer.start()
+    submitted = []
+    submit = app.worker.submit
+    monkeypatch.setattr(app.worker, "submit", lambda *a, **k: (submitted.append(a[0]), submit(*a, **k))[1])
+    fired = []
+    try:
+        _expand(od, "1018")
+        app.after(300, lambda: fired.append(stop.is_alive()))
+        _until(app, lambda: fired, timeout=1.2)
+        assert fired == [True] and not submitted
+    finally:
+        stop_ends.set()
+        timer.cancel()
+    _until(app, lambda: all(od.tree.set(iid, "value") for iid in od.tree.get_children("1018")))
+
+
+def test_a_rebuilt_tab_leaves_no_pending_retry_of_the_old_page(app, boxes):
+    import threading
+
+    od = _show(app)
+    _connect(app)
+    _settle(app)
+    stop_ends = threading.Event()
+    stop = threading.Thread(target=lambda: stop_ends.wait(5), daemon=True)
+    stop.start()
+    app.stop_threads = (*app.stop_threads, stop)
+    try:
+        _expand(od, "1018")
+        retry = od._retry
+        assert retry is not None
+        app.set_language("en")
+        app.update_idletasks()
+        assert not od.winfo_exists() and retry not in app.tk.splitlist(app.tk.call("after", "info"))
+    finally:
+        stop_ends.set()
+        app.set_language("zh_TW")
+        app.update()
 
 
 def test_a_worker_queue_that_is_never_empty_does_not_starve_the_tab(app, boxes):
@@ -1152,6 +1203,22 @@ def test_an_emergency_stop_keeps_a_queued_object_write_that_is_itself_a_stop(app
     gate.set()
     _until(app, lambda: app.param_writes == 0)
     assert ("down", int(iid, 16), 0) in _sdo(app, start)
+
+
+def test_net_io_all_off_drops_an_x_queued_from_the_od_tab(app, boxes, monkeypatch):
+    """全部取消 is a stop for its axis (user 2026-12-01): an X other than 0 queued before it does not go out."""
+    od = _show(app)
+    _connect(app)
+    app.set_access_level(3)
+    page, drive = _net_io(app)
+    _settle(app)
+    gate = _queue_object_write(app, od, "3014", "1", monkeypatch)
+    page.all_off()
+    _until(app, lambda: not app.stopping())
+    gate.set()
+    _until(app, lambda: app.param_writes == 0)
+    _pump(app, 0.3)
+    assert drive.od[(0x3014, 0)] == 0
 
 
 def _hold_download(motor, monkeypatch, index: int = 0x6040):

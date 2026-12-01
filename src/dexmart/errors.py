@@ -36,6 +36,10 @@ class SessionClosedError(DexmartError):
     """The controller is closed or closing; the call was cancelled."""
 
 
+class ClosedBeforeSendError(SessionClosedError):
+    """The controller started closing before the request was sent; nothing was sent."""
+
+
 class SdoTimeoutError(DexmartError):
     """No SDO reply in time. For a write, the result is unknown."""
 

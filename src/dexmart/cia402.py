@@ -203,10 +203,14 @@ class Cia402:
                 if index == 0x6040:
                     self._sent_word(raw)
             finally:
-                if motion and self._stopped:
-                    # a stop landed after the check above: this write may have followed it on the bus
-                    # (controlword 0x0F re-enables from quick stop, clears halt), so send the stop again
-                    self._resend_last_stop("write")
+                if motion:
+                    self.resend_stop_after_racing_write()
+
+    def resend_stop_after_racing_write(self) -> None:
+        """A stop that landed during a write (stops never take _op_lock) may precede it on the bus, and
+        controlword 0x0F re-enables from quick stop and clears halt: send that stop again."""
+        if self._stopped:
+            self._resend_last_stop("write")
 
     @property
     def stopped(self) -> bool:

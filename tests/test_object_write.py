@@ -611,13 +611,15 @@ def test_the_net_io_object_goes_through_write_net_io_and_its_stop(od):
     assert controller.run_stops([motor]) == {} and drive.od[(0x3014, 0)] == 0
 
 
-def test_a_net_io_object_write_of_0_still_makes_the_stop_clear_x(od):
-    """ACCEPTANCE step 56(e): after any X write the stop sends X = 0 again."""
-    controller, motor, _ = od
+def test_an_acknowledged_net_io_object_write_of_0_leaves_the_stop_nothing_to_clear(od):
+    """ACCEPTANCE step 56(e): X = 0 acknowledged under 09-16 = 0 is the last X; the stop does not send it again."""
+    controller, motor, drive = od
+    motor.write_object(_entry(0x3014), 1, confirm=True)
     motor.write_object(_entry(0x3014), 0, confirm=True)
     start = len(controller.transport.sent)
     assert controller.run_stops([motor]) == {}
-    assert (0x3014, 0, b"\x00\x00") in _downloads(controller, start)
+    assert [d for d in _downloads(controller, start) if d[0] == 0x3014] == []
+    assert drive.od[(0x3014, 0)] == 0
 
 
 @pytest.mark.parametrize("x", [1, 0])
@@ -973,8 +975,8 @@ def _multidrive_axis(controller, motor, drive) -> None:
 _STOP_WRITE_HOOKS = [
     (write, hook)
     for write in sorted(_STOP_WRITES)
-    for hook in ("_check_object_write", "_require_plain_net_io_logic", "_require_control", "_download")
-    if hook != "_require_plain_net_io_logic" or write == "X = 0"
+    for hook in ("_check_object_write", "net_io_stop_refusal", "_require_control", "_download")
+    if hook != "net_io_stop_refusal" or write == "X = 0"
 ]
 
 

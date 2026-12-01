@@ -39,6 +39,8 @@ from ..frame import Frame
 SDO_TX, SDO_RX = 0x600, 0x580
 QUIET_S, DRAIN_MAX_S = 0.05, 0.5  # after a request with no whole answer: line silent this long, at most that
 CACHE_S = 0.2  # a block read is reused this long; ponytail: time-based, not event-based (any write clears it)
+WRITE_TIMEOUT_S = 1.0
+MAX_FRAME = {"rtu": 256, "ascii": 513}
 _FD = b"\xff" * 7 + b"\xfd"
 _NO_OBJECT, _WRITE_ONLY, _BAD_LENGTH = 0x06020000, 0x06010001, 0x06070010
 _ABORT_OF_EXCEPTION = {1: 0x06010000, 2: _NO_OBJECT, 3: 0x06090030, 4: 0x08000000}
@@ -89,9 +91,16 @@ class ModbusSerialTransport:
                 import serial
             except ImportError as exc:
                 raise OSError("pyserial is not installed: pip install pyserial") from exc
+            char_bits = 1 + bytesize + (parity != "N") + stopbits
             try:
                 serial_port = serial.Serial(
-                    port, baudrate, bytesize=bytesize, parity=parity, stopbits=stopbits, timeout=0.02
+                    port,
+                    baudrate,
+                    bytesize=bytesize,
+                    parity=parity,
+                    stopbits=stopbits,
+                    timeout=0.02,
+                    write_timeout=WRITE_TIMEOUT_S + MAX_FRAME[protocol] * char_bits / baudrate,
                 )
             except Exception as exc:  # pyserial raises SerialException (an OSError) or ValueError
                 raise OSError(f"cannot open serial port {port}: {exc}") from exc
@@ -149,6 +158,7 @@ class ModbusSerialTransport:
                 self._stale = True
                 raise
             except Exception as exc:  # the port failed (adapter unplugged): the link is gone
+                self._stale = True
                 raise OSError(f"serial port failed: {exc}") from exc
             finally:
                 self._last = time.monotonic()
@@ -424,7 +434,6 @@ class ModbusSerialTransport:
 
 PROBE_WAIT_S = 0.06  # s LineProbe waits for a reply to begin: the PJI106 sent its whole reply within 18 ms
 _PROBE_KEEP = 128
-PROBE_WRITE_TIMEOUT_S = 1.0  # a write that never ends would keep 停止 from being asked
 
 
 def probe_seconds(baudrate: int, ascii: bool) -> float:
@@ -461,7 +470,7 @@ class LineProbe:
                     parity=parity,
                     stopbits=stopbits,
                     timeout=0.005,
-                    write_timeout=PROBE_WRITE_TIMEOUT_S,
+                    write_timeout=WRITE_TIMEOUT_S,
                 )
                 return
             port = self._port

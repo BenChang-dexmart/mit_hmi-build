@@ -3,6 +3,7 @@ quick toolbar down the right edge, connection status bottom-left. MIT control, C
 as separate windows from the 工具 menu and the toolbar (MIT, 402, IO). 語言 switches the interface live."""
 
 import collections
+import itertools
 import json
 import platform
 import sys
@@ -10,11 +11,12 @@ import threading
 import time
 import tkinter as tk
 import zipfile
+from collections import Counter
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from tkinter import messagebox, ttk
-from typing import Any, Literal, NamedTuple
+from typing import AbstractSet, Any, Literal, NamedTuple
 
 from dexmart import Controller, __version__
 from dexmart.errors import StopNotSentError
@@ -1246,6 +1248,11 @@ class App(tk.Tk):
         )
         self._stops_all = 0
         self._stops_axis: collections.Counter[int] = collections.Counter()
+        self.stop_threads: tuple[threading.Thread, ...] = ()
+        self._net_io_stop_counts: dict[int, int] = {}
+        self._net_io_stop_tickets = itertools.count(1)
+        self._net_io_stops_pending: Counter[int] = Counter()
+        self._net_io_stops_lock = threading.Lock()
         self._connecting = False
         self.calc_target = "eep"  # 小算盤 寫入對象: the last one written in this run (A_HMI's 數值 at start)
         self.retry_s = 10.0  # one offline node is read again this often (in turn when several are offline:
@@ -2486,16 +2493,13 @@ class App(tk.Tk):
             self.mit_group.page.stop_streams()
         except Exception:
             pass
+        self.netio.page.clear_ticks()
         if controller is None:
             return
         motors = list(controller.motors.values())
-        failed: dict[int, list[str]] = {}
-        thread = threading.Thread(
-            target=self._run_stops, args=(controller, motors, failed), name="hmi-estop", daemon=True
-        )
         net_io = [m for m in motors if m._net_io_written]
-        thread.start()
-        self.after(100, lambda: self._await_stops(thread, failed, net_io))
+        cia402 = {m.node for m in motors if m._cia402 is not None}
+        self._start_stops(lambda failed: self._run_stops(controller, motors, failed), net_io, cia402)
         if fd_errors:
             detail = "; ".join(f"Node {n}: {', '.join(e)}" for n, e in sorted(fd_errors.items()))
             log.error("emergency stop: FD not sent", detail=detail)
@@ -2509,6 +2513,69 @@ class App(tk.Tk):
             return
         self.note(T("已送出停止（FD）"), theme.DANGER)
 
+    def _start_stops(self, run, net_io, cia402: AbstractSet[int] = frozenset()) -> None:
+        failed: dict[int, list[str]] = {}
+        thread = threading.Thread(target=run, args=(failed,), name="hmi-estop", daemon=True)
+        thread.start()
+        self.stop_threads = (*self.stop_threads, thread)
+        self.after(100, lambda: self._await_stops(thread, failed, net_io, cia402))
+
+    def stop_written_net_io(self, motors) -> None:
+        """FD does not stop a run a Net IO input started (bench 2026-11-16): X = 0 where this session wrote X."""
+        self.count_net_io_stops(motors)
+        live = self.controller.motors if self.controller is not None else {}
+        motors = [m for m in motors if m._net_io_written and live.get(m.node) is m]
+        if self.netio.page.motor in motors:
+            self.netio.page.clear_ticks()
+        if motors:
+            self._start_net_io_stops(motors, lambda m: m._net_io_off())
+
+    def stop_net_io(self, motors) -> None:
+        """Motor.stop_net_io for each motor: also an X from before the connection."""
+        self.count_net_io_stops(motors)
+        self._start_net_io_stops(motors, lambda m: m.stop_net_io(confirm=True))
+
+    def _start_net_io_stops(self, motors, off) -> None:
+        def run(failed):
+            for m in motors:
+                try:
+                    off(m)
+                except Exception as exc:
+                    failed.setdefault(m.node, []).append(f"{type(exc).__name__}: {exc}")
+
+        self._start_stops(run, motors)
+
+    def stopping(self) -> bool:
+        return any(t.is_alive() for t in self.stop_threads)
+
+    def count_net_io_stops(self, motors) -> None:
+        for m in motors:
+            self._net_io_stop_counts[m.node] = next(self._net_io_stop_tickets)
+
+    def pend_net_io_stops(self, motors) -> None:
+        """From the worker: X = 0 for motors is due, scheduled later on Tk; end_net_io_stops after scheduling."""
+        self.count_net_io_stops(motors)
+        with self._net_io_stops_lock:
+            self._net_io_stops_pending.update(m.node for m in motors)
+
+    def end_net_io_stops(self, motors) -> None:
+        with self._net_io_stops_lock:
+            self._net_io_stops_pending.subtract(m.node for m in motors)
+            self._net_io_stops_pending = +self._net_io_stops_pending
+
+    def net_io_stopping(self, node: int) -> bool:
+        return self.stopping() or node in self._net_io_stops_pending
+
+    def net_io_stop_count(self, node: int) -> int:
+        return self._net_io_stop_counts.get(node, 0)
+
+    def net_io_stopped_since(self, node: int, gen: int, count: int) -> bool:
+        return self.stop_gen != gen or self.net_io_stopping(node) or self.net_io_stop_count(node) != count
+
+    @staticmethod
+    def net_io_stopped_text(node: int) -> str:
+        return T("已按停止，Node {n} 的 Net IO 沒有送出。", n=node)
+
     @staticmethod
     def _run_stops(controller, motors, failed: dict) -> None:
         """Side thread of the emergency stop: FD does not stop a drive in CiA 402 or Multi-Drive mode, these
@@ -2519,21 +2586,24 @@ class App(tk.Tk):
             if c is not None and c.enabled:
                 failed.setdefault(m.node, []).append("CiA 402 Disable Voltage not acknowledged")
 
-    def _await_stops(self, thread, failed: dict, net_io=()) -> None:
+    def _await_stops(self, thread, failed: dict, net_io=(), cia402: AbstractSet[int] = frozenset()) -> None:
         """Tk thread: a box once the stop thread has ended with a stop that failed or was not acknowledged.
-        net_io: the motors whose Net IO X this session wrote (the stops clear it)."""
+        It stays modal when a failed node had a CiA 402 object (src/dexmart_hmi/CLAUDE.md); otherwise it goes
+        to the status bar while MIT streams on another axis.
+        net_io: the motors whose Net IO X this session wrote (the stops clear it).
+        cia402: the nodes that had a CiA 402 object when the stop started."""
         if thread.is_alive():
-            self.after(100, lambda: self._await_stops(thread, failed, net_io))
+            self.after(100, lambda: self._await_stops(thread, failed, net_io, cia402))
             return
+        self.stop_threads = tuple(t for t in self.stop_threads if t is not thread)
         page = self.netio.page
         if self.controller is not None and page.motor in net_io:
             page.refresh(page.motor)  # the stops set X = 0 (Motor._net_io_off): show what the drive has now
         if failed:
             detail = "; ".join(f"Node {n}: {', '.join(e)}" for n, e in sorted(failed.items()))
             log.error("emergency stop: stop not confirmed", detail=detail)
-            messagebox.showerror(
-                T("緊急停止"), T("停止命令沒有確認，請立即切斷馬達電源！\n（{e}）", e=detail)
-            )
+            show = messagebox.showerror if failed.keys() & cia402 else self.error
+            show(T("緊急停止"), T("停止命令沒有確認，請立即切斷馬達電源！\n（{e}）", e=detail))
 
     def control_holder(self, m=None) -> str:
         """Name of the window that controls motor m (default: the current axis) right now, else ""."""

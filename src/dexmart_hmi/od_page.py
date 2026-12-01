@@ -190,6 +190,7 @@ class OdPage(Page):
         self._data: dict[str, bytes | BaseException] = {}  # what each row's last read gave
         self._wanted: dict[str, eds.OdEntry] = {}  # rows the next read job takes, in the order asked
         self._reading = False  # the page's one read job is queued or running
+        self._retry: str | None = None
         self._tree_gen = 0  # counts refresh(): a job started for an earlier tree ends and shows nothing
         self._edit_row = ""  # a row whose keypad or ObjectDialog opens once its value has been read again
         self.refresh()
@@ -405,14 +406,16 @@ class OdPage(Page):
     def _start(self):
         """One worker job reads the waiting rows in order. An SDO abort is that row's value and the next row
         is still read. A silent drive ends the job at its first timeout (the status bar says so) and the
-        rows still waiting are dropped; an emergency stop does the same. The job also ends when the tree
+        rows still waiting are dropped; an emergency stop does the same. While a stop thread runs no job
+        starts: the rows wait and are read after it. The job also ends when the tree
         was filled again (another axis, a disconnect, the tab hidden): its values belong to the old tree.
-        Motor.read_object takes no operation lock, so MIT frames are not held up.
-        Some stops are worker jobs (Net IO X = 0, a Multi-Drive stop row, a CiA 402 zero set-point, the
-        disconnect): once another job waits, this one ends after the row on its way and the rows it left
-        are read by the next job, behind the one that waited."""
+        Motor.read_object takes no operation lock, so MIT frames are not held up."""
         m = self.motor
         if m is None or self._reading or not self._wanted:
+            return
+        if self.app.stopping():
+            if self._retry is None:
+                self._retry = self.app.after(100, self._retry_start)
             return
         batch, self._wanted = list(self._wanted.items()), {}
         self._reading = True
@@ -421,7 +424,7 @@ class OdPage(Page):
 
         def read():
             for iid, entry in batch:
-                if self._tree_gen != tree or self.app.stop_gen != stop:
+                if self._tree_gen != tree or self.app.stop_gen != stop or self.app.stopping():
                     return
                 # one row first: a queue that is never empty must not starve the tab
                 if got and self.app.worker.busy():
@@ -452,6 +455,16 @@ class OdPage(Page):
             self._start()  # rows asked for meanwhile, also those of the tree that replaced this job's
 
         self.app.worker.submit(read, done, done)
+
+    def _retry_start(self):
+        self._retry = None
+        self._start()
+
+    def destroy(self):
+        if self._retry is not None:
+            self.app.after_cancel(self._retry)
+            self._retry = None
+        super().destroy()
 
     # ------------------------------------------------------------------ writing: the keypad or ObjectDialog
     def _edit(self, event=None):
@@ -574,6 +587,7 @@ class ObjectDialog(tk.Toplevel):
         self.app, self.motor, self.row, self.entry, self.on_written = app, m, row, entry, on_written
         self.bounds = bounds
         self.stops = app.stops_for(m)
+        self.net_io_stops = app.net_io_stop_count(m.node)  # 全部取消 stops only Net IO X
         self.title(f"{row.label}  {row.name}")
         self.resizable(False, False)
         self.configure(background=theme.BG)
@@ -630,7 +644,6 @@ class ObjectDialog(tk.Toplevel):
         if not answer or self._gone(is_stop):
             return
         self.destroy()
-        seen = self.stops
         release = (
             app.cia402.page.hold_for_od_write() if route is ObjectPath.CIA402 else (lambda _result=None: None)
         )
@@ -638,9 +651,7 @@ class ObjectDialog(tk.Toplevel):
         def write() -> Written | ReadbackDiffers:
             log.info("object write", node=m.node, object=row.label, value=value)
             try:
-                return Written(
-                    m.write_object(entry, value, confirm=True, stop=lambda: app.stops_for(m) != seen)
-                )
+                return Written(m.write_object(entry, value, confirm=True, stop=self._stopped))
             except ReadbackMismatchError as exc:
                 return ReadbackDiffers(exc)
 
@@ -652,8 +663,15 @@ class ObjectDialog(tk.Toplevel):
             write, written, T("寫入 {o}", o=row.label), keep=is_stop, on_error=release, writes_params=True
         )
 
+    def _stopped(self) -> bool:
+        app, m = self.app, self.motor
+        net_io = object_route(self.entry.index) is ObjectPath.NET_IO
+        return app.stops_for(m) != self.stops or (
+            net_io and app.net_io_stop_count(m.node) != self.net_io_stops
+        )
+
     def _gone(self, is_stop: bool) -> bool:
-        stopped = not is_stop and self.app.stops_for(self.motor) != self.stops
+        stopped = not is_stop and self._stopped()
         if self.motor is self.app.motor and not stopped:
             return False
         self.app.warn(self.title(), T("目前軸已切換或已按停止，{o} 未寫入。", o=self.row.label), parent=self)

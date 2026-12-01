@@ -2069,8 +2069,6 @@ class App(tk.Tk):
                 T("目前軸"), T("Net IO 仍開著會讓馬達運轉的輸入：請先在 Net IO 視窗按「全部取消」再切換軸。")
             )
             return
-        if self.netio.shown and self.refuse_beside_minimaster(T("目前軸"), [self.controller.motors[node]]):
-            return
         for page in self._listeners:
             page.on_disconnected()
         self.motor = self.controller.motors[node]
@@ -2697,19 +2695,11 @@ class App(tk.Tk):
                 return holder
         return mine
 
-    def refuse_beside_minimaster(self, title: str, motors) -> bool:
-        """True, with a note, when Mini-Master runs one of motors or has a send for it queued: a control
-        window does not open beside it (Mini-Master refuses motion while one is open)."""
-        nodes = [m.node for m in motors if m is not None and self.minimaster.holds(m)]
-        if not nodes:
+    def refuse_beside_minimaster(self, title: str) -> bool:
+        """Any node: Mini-Master refuses motion beside another control path, so none opens beside it."""
+        if not self.minimaster.drives():
             return False
-        self.warn(
-            title,
-            T(
-                "Mini-Master 讓 Node {n} 運轉中或有指令未完成，請先停止再開啟這個視窗。",
-                n=", ".join(map(str, nodes)),
-            ),
-        )
+        self.warn(title, T("Mini-Master 讓馬達運轉中或有指令未完成，請先在 Mini-Master 停止。"))
         return True
 
     def refuse_while_controlled(self, title: str, m=None, *, mit_only: bool = False) -> bool:

@@ -533,10 +533,7 @@ class MitGroupWindow(theme.ShownToplevel):
         self.withdraw()
 
     def show(self):
-        app = self.page.app
-        if app.refuse_beside_minimaster(
-            T("MIT 多軸控制"), app.controller.motors.values() if app.controller else ()
-        ):
+        if self.page.app.refuse_beside_minimaster(T("MIT 多軸控制")):
             return
         if not self.page.active():
             self.page._build_rows()  # nodes that came online since

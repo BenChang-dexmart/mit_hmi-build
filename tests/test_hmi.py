@@ -9237,6 +9237,7 @@ def test_minimaster_frame_after_a_queued_multidrive_send_is_refused(multi, monke
     gate = _hold_worker(multi)
     try:
         page.send_commands()
+        multi.md_window.withdraw()  # an open window refuses on its own; the queued send must refuse too
         win.send_frame(_net_io_x_download(6, 1))
         gate.set()
         _until(multi, lambda: not win.in_flight and not multi.worker.busy() and not page._busy)
@@ -9408,8 +9409,7 @@ def test_a_control_window_does_not_open_while_minimaster_holds_a_node(multi, mon
     _until(multi, lambda: drive.od[(0x3014, 0)] == 0 and not multi.stopping())
 
 
-def _on_node_7(multi, monkeypatch, kind):
-    """Node 7 is the current axis and the other control path is active on it."""
+def _other_path_controls_node_7(multi, monkeypatch, kind):
     rec = _recorder(multi, monkeypatch)
     multi.select_axis(7)
     drive7 = multi.controller.transport.drives[7]
@@ -9433,8 +9433,7 @@ def _on_node_7(multi, monkeypatch, kind):
 
 @pytest.mark.parametrize("kind", ["cia402", "net_io_window", "net_io_x"])
 def test_minimaster_motion_to_node_6_is_refused_while_another_path_controls_node_7(multi, monkeypatch, kind):
-    """D1 (user 2026-12-01): one control path in the whole program while Mini-Master drives a node."""
-    rec = _on_node_7(multi, monkeypatch, kind)
+    rec = _other_path_controls_node_7(multi, monkeypatch, kind)
     drive6 = multi.controller.transport.drives[6]
     drive6.ram[(9, 1)] = FWD
     multi.access_level = 3
@@ -9617,7 +9616,7 @@ def _stop_while_confirming(multi, rec, stop):
         if stop == "esc":
             multi.stop_gen += 1
         elif stop == "net_io":
-            multi._count_net_io_stops([multi.controller.motors[6]])
+            multi.count_net_io_stops([multi.controller.motors[6]])
         elif stop == "disconnect":
             multi.disconnect()
         else:

@@ -931,10 +931,14 @@ class MiniMasterWindow(tk.Toplevel):
         driven = kinds or m.node in self.subids.full or m.node in self.subids.lite
         return Holder.MINI_MASTER if driven else None
 
-    def busy(self) -> bool:
+    def drives(self) -> bool:
+        """No Tk calls. Reads do not count: they never raise in_flight."""
         controller = self.app.controller
         motors = controller.motors.values() if controller is not None else ()
-        return bool(self.in_flight or self._script or any(self.holds(m) for m in motors))
+        return bool(self.in_flight) or any(self.holds(m) for m in motors)
+
+    def busy(self) -> bool:
+        return bool(self._script) or self.drives()
 
     def hand_back_cia402(self, node: int) -> None:
         """The CiA 402 window's Enable takes over a CiA 402 run this window started on node."""
@@ -976,44 +980,33 @@ class MiniMasterWindow(tk.Toplevel):
         return done
 
     def _refusal(self, nodes, mode: bool = False, motors=None) -> str | None:
-        """Why a motion frame to these nodes is not sent now: MIT streams (a box would hide its stop button),
-        another window controls one of them or is open for it, or it changes the mode (mode) of one this
-        window set running. A Net IO X counts unless this window set it. No Tk calls: the job checks again on
-        the worker, after the jobs the other windows queued before it."""
+        """Why a motion frame is not sent now. Windows and holders count on every node, not only these: one
+        control path in the program. No Tk calls: the job checks again on the worker, after the jobs the
+        other windows queued before it."""
         app = self.app
         if app.mit_active():
             return T("MIT 控制執行中，請先停止。")
+        for window, name in (
+            (app.md_window, "Multi-Drive"),
+            (app.md_lite_window, "Multi-Drive Lite"),
+            (app.mit_group, T("MIT 多軸控制")),
+            (app.netio, "Net IO"),
+        ):
+            if window.shown:
+                return T("{w} 視窗開著，不送出；請先關閉該視窗。", w=name)
         motors = app.controller.motors if motors is None else motors
         netio = app.netio.page
-        for n in nodes:
-            m = motors[n]
+        for m in motors.values():
             holder = app.control_holder(m, own=False)
             if holder is None and m.net_io_on and m.net_io_writer is not Holder.MINI_MASTER:
                 holder = Holder.NET_IO
             if holder is None and netio.motor is m and netio.motion_on() and not in_force(m, RunKind.NET_IO):
                 holder = Holder.NET_IO
             if holder is not None:
-                return T("Node {n}：{w} 控制中，不送出。", n=n, w=holder.value)
-            window = self._open_window(m)
-            if window is not None:
-                return T("Node {n}：{w} 視窗開著，不送出；請先關閉該視窗。", n=n, w=window)
-            if mode and self.holds(m):
+                return T("Node {n}：{w} 控制中，不送出。", n=m.node, w=holder.value)
+        for n in nodes if mode else ():
+            if self.holds(motors[n]):
                 return self._mode_refusal(n)
-        return None
-
-    def _open_window(self, m) -> str | None:
-        """The name of a control window that is open for m: Multi-Drive, Multi-Drive Lite and MIT 多軸 cover
-        every node, Net IO the axis it shows. A plain flag each (no Tk call)."""
-        app = self.app
-        for window, name in (
-            (app.md_window, "Multi-Drive"),
-            (app.md_lite_window, "Multi-Drive Lite"),
-            (app.mit_group, T("MIT 多軸控制")),
-        ):
-            if window.shown:
-                return name
-        if app.netio.shown and app.netio.page.motor is m:
-            return "Net IO"
         return None
 
     def _confirm(self, lines: list[str], nodes) -> bool:

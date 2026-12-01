@@ -2525,9 +2525,8 @@ class Cia402Page(ToolPage):
             return self._warn(T("CiA 402 仍啟用：請先按 Disable Voltage。"))
         if not c.prepared:
             return self._warn(T("請先 Prepare"))
-        holder = self.app.minimaster.holds(m)
-        if holder:
-            return self._warn(T("Node {n}：{w} 控制中，不送出。", n=m.node, w=holder.value))
+        if self.app.refuse_beside_minimaster(T("CiA 402 Enable")):
+            return
         key = self.mode_key
         _key, number, title, *_ = next(x for x in CIA402_MODES if x[0] == key)
         try:
@@ -2554,6 +2553,8 @@ class Cia402Page(ToolPage):
             ),
             m,
         ) or not self.app.still_free_after_confirm(T("CiA 402 Enable"), m, gen):
+            return
+        if self.app.refuse_beside_minimaster(T("CiA 402 Enable")):
             return
         self._busy = True
         self.app.minimaster.hand_back_cia402(m.node)
@@ -3282,7 +3283,7 @@ class NetIoWindow(ToolWindow):
         self.withdraw()
 
     def show(self):
-        if self.page.app.refuse_beside_minimaster("Net IO", [self.page.motor]):
+        if self.page.app.refuse_beside_minimaster("Net IO"):
             return
         super().show()
         if self.page.motor is not None:
@@ -3539,6 +3540,8 @@ class MitPage(ToolPage):
         if self.app.mit_group.page.holds(m):
             self.app.warn("Enable", T("Node {n} 由 {w} 控制中，請先停止。", n=m.node, w=T("MIT 多軸控制")))
             return
+        if self.app.refuse_beside_minimaster("Enable"):
+            return
         if self.app.stopping():
             self.app.warn("Enable", T("已按停止，未送出"))
             return
@@ -3564,6 +3567,8 @@ class MitPage(ToolPage):
             return
         if self.app.stopping():
             self.app.warn("Enable", T("已按停止，未送出"))
+            return
+        if self.app.refuse_beside_minimaster("Enable"):
             return
         self.stop_stream()
         _pos, _vel, kp, kd, tau = self._target()

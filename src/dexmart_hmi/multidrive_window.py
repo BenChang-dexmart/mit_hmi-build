@@ -646,7 +646,7 @@ class MultiDrivePage(ttk.Frame):
     def _refused(self, text: str) -> None:
         """A refusal or failure: in the log first (the bench record), then the dialog."""
         log.warning("%s refused: %s", self.label, text)
-        messagebox.showerror(self.label, text, parent=self)
+        self.app.error(self.label, text, parent=self)
 
     def stop_all(self):
         """ISTOP right away, on the Tk thread (best-effort frames, no queue), to every connected drive this

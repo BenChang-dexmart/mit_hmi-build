@@ -2437,14 +2437,16 @@ class App(tk.Tk):
 
     def stop_written_net_io(self, motors) -> None:
         """FD does not stop a run a Net IO input started (bench 2026-11-16): X = 0 where this session wrote X."""
-        self._count_net_io_stops(motors)
+        self.count_net_io_stops(motors)
         motors = [m for m in motors if m._net_io_written]
+        if self.netio.page.motor in motors:
+            self.netio.page.clear_ticks()
         if motors:
             self._start_net_io_stops(motors, lambda m: m._net_io_off())
 
     def stop_net_io(self, motors) -> None:
         """Motor.stop_net_io for each motor: also an X from before the connection."""
-        self._count_net_io_stops(motors)
+        self.count_net_io_stops(motors)
         self._start_net_io_stops(motors, lambda m: m.stop_net_io(confirm=True))
 
     def _start_net_io_stops(self, motors, off) -> None:
@@ -2463,7 +2465,7 @@ class App(tk.Tk):
     def stop_pending_since(self, gen: int) -> bool:
         return self.stop_gen != gen or self.stopping()
 
-    def _count_net_io_stops(self, motors) -> None:
+    def count_net_io_stops(self, motors) -> None:
         for m in motors:
             self._net_io_stop_counts[m.node] = self.net_io_stop_count(m.node) + 1
 

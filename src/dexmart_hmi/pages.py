@@ -3787,6 +3787,10 @@ class NetIoPage(ToolPage):
         send is on its way (the axis, the language and the driver file stay as they are until it ends)."""
         return bool(self._sending) or any(self._drive_x >> b & 1 for b in self.motion_bits)
 
+    def sending_to(self, m) -> bool:
+        """A send of this window to motor m is queued or on the wire: it controls m until the send ends."""
+        return bool(self._sending) and self.motor is m
+
     def pending_bits(self) -> set[int]:
         """Inputs ticked differently from the drive's last read value (not sent yet)."""
         return {b for b, v in enumerate(self.x_vars) if v.get() != bool(self._drive_x >> b & 1)}

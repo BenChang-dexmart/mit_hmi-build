@@ -797,6 +797,9 @@ class MiniMasterWindow(tk.Toplevel):
             for n in send.nodes if send.mode else ():
                 if self.holds(controller.motors[n], queued=False):
                     raise SafetyError(self._mode_refusal(n))
+            refusal = self._refusal(send.nodes, motors=controller.motors)
+            if refusal is not None:
+                raise SafetyError(refusal)
             if send.prepare is not None:
                 send.prepare()
                 if self.app.stop_gen != gen:
@@ -937,13 +940,14 @@ class MiniMasterWindow(tk.Toplevel):
 
         return done
 
-    def _refusal(self, nodes, mode: bool = False) -> str | None:
+    def _refusal(self, nodes, mode: bool = False, motors=None) -> str | None:
         """Why a motion frame to these nodes is not sent now: MIT streams (a box would hide its stop button),
         a window controls one of them, or it changes the mode (mode) of one this window set running. A run
-        this window started itself does not count otherwise; a Net IO run counts unless this window set X."""
+        this window started itself does not count otherwise; a Net IO run counts unless this window set X.
+        No Tk calls: the job checks again on the worker, after the jobs the other windows queued before it."""
         if self.app.mit_active():
             return T("MIT 控制執行中，請先停止。")
-        motors = self.app.controller.motors
+        motors = self.app.controller.motors if motors is None else motors
         netio = self.app.netio.page
         for n in nodes:
             m = motors[n]

@@ -2548,6 +2548,8 @@ class App(tk.Tk):
         own = self.minimaster.holds(m)
         if (m is self.motor and self.mit.active()) or self.mit_group.page.holds(m) or own is Holder.MIT:
             return Holder.MIT
+        if self.netio.page.sending_to(m):
+            return Holder.NET_IO
         if (
             m is self.motor
             and self.cia402.active()
@@ -2558,7 +2560,7 @@ class App(tk.Tk):
             (self.md_window, Holder.MULTI_DRIVE),
             (self.md_lite_window, Holder.MULTI_DRIVE_LITE),
         ):
-            if m.node in window.page.driven:
+            if m.node in window.page.driven or m.node in window.page.queued:
                 return holder
         return own
 

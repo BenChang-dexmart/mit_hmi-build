@@ -11,9 +11,11 @@ from test_hmi import (  # noqa: F401  (app and multi are fixtures)
     _connect,
     _drive,
     _group,
+    _minimaster_holds_node_6,
     _net_io,
     _pump,
     _quiet,
+    _recorder,
     _until,
     app,
     multi,
@@ -1266,6 +1268,46 @@ def _hold_download(motor, monkeypatch, index: int = 0x6040):
 
     monkeypatch.setattr(motor, "_download", held)
     return in_flight, release
+
+
+@pytest.mark.parametrize("when", ["click", "confirm"])
+@pytest.mark.parametrize("iid,text", [("3014", "1"), ("6040", "15")])
+def test_minimaster_beside_an_od_write_that_can_move_refuses_it(multi, monkeypatch, when, iid, text):
+    """Reviewer + Codex 5bee864 (F1): Mini-Master drives node 6; an OD 3014h or 6040h write on node 7 went out."""
+    app = multi
+    od = _show(app)
+    app.set_access_level(3)
+    app.select_axis(7)
+    _pump(app, 0.3)
+    drive7 = app.controller.transport.drives[7]
+    drive7.ram[(1, 11)] = 5
+    start = _settle(app)
+    mm = app.minimaster
+    if when == "click":
+        _minimaster_holds_node_6(app, monkeypatch)
+        monkeypatch.setattr("tkinter.messagebox.askyesno", lambda *a, **k: True)
+    else:
+        _recorder(app, monkeypatch)
+
+        def yes(*a, **k):
+            monkeypatch.setattr(mm, "drives", lambda: True)
+            return True
+
+        monkeypatch.setattr("tkinter.messagebox.askyesno", yes)
+    _double_click(app, od, iid)
+    _pump(app, 0.5)
+    dialogs = _object_dialogs(app)
+    assert not dialogs if when == "click" else len(dialogs) == 1
+    for dialog in dialogs:
+        dialog.value.set(text)
+        dialog._ok()
+    _until(app, lambda: app.param_writes == 0)
+    _pump(app, 0.3)
+    assert [r for r in _sdo(app, start) if r == ("down", int(iid, 16), 0)] == []
+    assert drive7.od.get((0x3014, 0), 0) == 0 and not app.motor.cia402().enabled
+    monkeypatch.setattr(mm, "drives", lambda: False)
+    app.emergency_stop()
+    _until(app, lambda: not app.stopping())
 
 
 def _queue_object_write(app, od, iid: str, text: str, monkeypatch) -> threading.Event:

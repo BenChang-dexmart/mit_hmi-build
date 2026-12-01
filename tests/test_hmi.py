@@ -9490,6 +9490,238 @@ def test_no_other_control_path_starts_on_node_7_while_minimaster_holds_node_6(mu
     _until(multi, lambda: not multi.stopping())
 
 
+def _md_jog_ready(app, monkeypatch):
+    rec = _recorder(app, monkeypatch)
+    _connect(app)
+    app.access_level = 3
+    drive, m = _drive(app), app.motor
+    drive.ram[(1, 11)] = 2
+    app.controller.nmt_start(6, confirm=True)
+    md = m.multidrive()
+    md.prepare()
+    md.set_speed_limit(100)
+    return rec, app.minimaster, drive
+
+
+@pytest.mark.parametrize("stop", ["FREE", "ISTOP"])
+def test_minimaster_typed_stop_drops_a_jg_queued_before_it(app, monkeypatch, stop):
+    """Codex 5bee864 (F2): the typed stop went out at once and the JG queued before it followed it."""
+    rec, win, drive = _md_jog_ready(app, monkeypatch)
+    gate = _hold_worker(app)
+    try:
+        win.send_frame("206#0A00003200")
+        assert win.in_flight
+        win.send_frame(_multidrive_frame(6, stop))
+        gate.set()
+        _until(app, lambda: not win.in_flight)
+    finally:
+        gate.set()
+    _pump(app, 0.2)
+    assert not _jg_sent(drive)
+    assert drive.rpdo_log[-1][1].get((0x3051, 1)) == multidrive.code(stop)
+
+
+def test_minimaster_typed_fd_drops_an_fc_queued_before_it(multi, monkeypatch):
+    from dexmart import mit
+
+    _rec, win, drive, m = _queued_minimaster_fc(multi, monkeypatch)
+    gate = _hold_worker(multi)
+    try:
+        win.send_frame("006#FFFFFFFFFFFFFFFC")
+        assert win.in_flight
+        win.send_frame("006#FFFFFFFFFFFFFFFD")
+        gate.set()
+        _until(multi, lambda: not win.in_flight)
+    finally:
+        gate.set()
+    _pump(multi, 0.2)
+    assert mit.ENTER_MOTOR_MODE not in drive.mit_frames and not m.mit_on
+
+
+def test_uart_minimaster_typed_free_drops_a_broadcast_queued_before_it(app, monkeypatch):
+    _recorder(app, monkeypatch)
+    app.settings.update(backend="mock-uart", channel="mock", nodes="6")
+    _connect(app)
+    app.access_level = 3
+    serial = app.controller.transport._port
+    mm = app.minimaster
+    gate = _hold_worker(app)
+    try:
+        mm.entry.set("00 65 01 06 06 00 00 00 00")  # SVON to SubID 6
+        mm.send_frame()
+        assert mm.in_flight
+        mm.entry.set("00 65 01 06 05 00 00 00 00")  # FREE
+        mm.send_frame()
+        gate.set()
+        _until(app, lambda: not mm.in_flight)
+    finally:
+        gate.set()
+    _pump(app, 0.2)
+    sent = [b.hex(" ")[:14] for b in serial.broadcasts]
+    assert "00 65 01 06 06" not in sent and sent[-1] == "00 65 01 06 05" and not mm.subids.full
+
+
+def test_minimaster_command_list_runs_on_after_its_own_stop_line(app, monkeypatch, tmp_path):
+    rec, win, drive = _md_jog_ready(app, monkeypatch)
+    path = tmp_path / "jog.CL"
+    free = _multidrive_frame(6, "FREE")
+    path.write_text(
+        f"CMD 206#0A00003200\nDELAY 50\nCMD {free}\nDELAY 50\nCMD 206#0A00003200\nDELAY 50\nCMD {free}\n"
+    )
+    win.run_script(path)
+    _until(app, lambda: win._script is None)
+    _pump(app, 0.2)
+    assert not rec.errors and len(_jg_sent(drive)) == 2
+    assert drive.rpdo_log[-1][1].get((0x3051, 1)) == multidrive.code("FREE")
+
+
+def _download_count(app, node):
+    return sum(1 for f in app.controller.transport.sent if f.can_id == 0x600 + node and f.data[0] >> 5 == 1)
+
+
+def test_cia402_velocity_is_refused_while_minimaster_enabled_the_node(cia):
+    """Codex 5bee864 (F3): Enable PV, Disable Voltage, Mini-Master enables; the page kept its velocity cap."""
+    app = cia.app
+    drive = _ready(cia)
+    page = _page(app)
+    _enable_mode(cia, "pv")
+    page.do_disable_voltage()
+    c = app.motor.cia402()
+    _until(app, lambda: not c.enabled and not page._busy)
+    app.access_level = 3
+    mm = app.minimaster
+    mm.send_frame("606#2B4060000F000000")  # Enable Operation
+    _until(app, lambda: not mm.in_flight)
+    assert c.enabled and mm.drives(), cia.errors
+    before, velocity = _download_count(app, 6), drive.od.get((0x60FF, 0))
+    app._note_until = 0.0
+    _set(page.inputs["pv"], 100)
+    page.do_setpoint()
+    _pump(app, 0.3)
+    assert _download_count(app, 6) == before and drive.od.get((0x60FF, 0)) == velocity
+    assert "Mini-Master" in app.status_label.cget("text")
+    app.emergency_stop()
+    _until(app, lambda: not app.stopping())
+
+
+@pytest.mark.parametrize("when", ["click", "confirm"])
+@pytest.mark.parametrize("action", ["pv", "pt", "hm", "pp"])
+def test_cia402_motion_sends_are_refused_beside_minimaster(cia, monkeypatch, action, when):
+    app = cia.app
+    _ready(cia)
+    page = _page(app)
+    _enable_mode(cia, action)
+    mm = app.minimaster
+    if when == "click":
+        monkeypatch.setattr(mm, "drives", lambda: True)
+    else:
+        real = app.confirm
+
+        def confirm(*a, **k):
+            monkeypatch.setattr(mm, "drives", lambda: True)
+            return real(*a, **k)
+
+        monkeypatch.setattr(app, "confirm", confirm)
+    before = _download_count(app, 6)
+    app._note_until = 0.0
+    if action == "pv":
+        _set(page.inputs["pv"], 100)
+        page.do_setpoint()
+    elif action == "pt":
+        _set(page.inputs["pt"], 10)
+        page.do_setpoint()
+    elif action == "hm":
+        _set(page.inputs["hm"], 37)
+        page.do_homing()
+    else:
+        _set(page.target, page.center)
+        page.do_move()
+    _pump(app, 0.3)
+    assert _download_count(app, 6) == before and not page._tq_running
+    assert "Mini-Master" in app.status_label.cget("text")
+    monkeypatch.setattr(mm, "drives", lambda: False)
+    page.do_disable_voltage()
+    _until(app, lambda: not app.motor.cia402().enabled)
+
+
+def test_mit_page_stream_is_refused_while_minimaster_drives_the_node(app, monkeypatch):
+    """Codex 5bee864 (F4): Mini-Master's FC cleared the trip latch, and Start Stream ran beside its run."""
+    from dexmart import mit
+
+    _recorder(app, monkeypatch)
+    _connect(app)
+    page, m, drive = app.mit.page, app.motor, _drive(app)
+    app.run(m.prepare)
+    page.enable()
+    _until(app, lambda: page.streamer is not None and page.streamer.running)
+    page.toggle_stream()
+    _until(app, lambda: m.watchdog_tripped)
+    app.access_level = 3
+    mm = app.minimaster
+    m.set_watchdog(1.0)
+    mm.send_frame("006#FFFFFFFFFFFFFFFC")
+    _until(app, lambda: not mm.in_flight and m.mit_on)
+    assert mm.drives()
+    frames = len(drive.mit_frames)
+    app._note_until = 0.0
+    page.toggle_stream()
+    page.send_once()
+    _pump(app, 0.3)
+    assert page.streamer is None or not page.streamer.running
+    assert [f for f in drive.mit_frames[frames:] if f != mit.EXIT_MOTOR_MODE] == []
+    assert "Mini-Master" in app.status_label.cget("text")
+    app.emergency_stop()
+    _until(app, lambda: not app.stopping())
+
+
+def test_minimaster_keeps_a_cia402_hold_its_unacknowledged_disable_voltage_left_on(cia, monkeypatch):
+    """Failed-stop (c): the Disable Voltage SDO timed out, the SDK resent it unacknowledged and kept enabled;
+    Mini-Master dropped its hold, so the CiA 402 window or another path could take the node."""
+    app = cia.app
+    _ready(cia)
+    app.access_level = 3
+    mm, m = app.minimaster, app.motor
+    c = m.cia402()
+    mm.send_frame("606#2B4060000F000000")
+    _until(app, lambda: not mm.in_flight)
+    assert c.enabled and mm.holds(m)
+    real = m._sdo.write_u16
+
+    def lost(index, sub, value):
+        if (index, value) == (0x6040, 0):
+            raise SdoTimeoutError("no reply")
+        return real(index, sub, value)
+
+    monkeypatch.setattr(m._sdo, "write_u16", lost)
+    mm.send_frame("606#2B40600000000000")  # Disable Voltage
+    _until(app, lambda: not mm.in_flight)
+    assert c.enabled and mm.holds(m) and mm.drives()
+    monkeypatch.setattr(m._sdo, "write_u16", real)
+    app.emergency_stop()
+    _until(app, lambda: not app.stopping() and not c.enabled)
+
+
+def test_minimaster_holds_mit_until_the_watchdog_fd_went_out(app, monkeypatch):
+    """Failed-stop (d): the watchdog cleared mit_on before its FD; while that FD fails, Mini-Master's MIT run
+    still counts, so no other control path starts."""
+    _recorder(app, monkeypatch)
+    _connect(app)
+    app.access_level = 3
+    mm, m = app.minimaster, app.motor
+    m.set_watchdog(1.0)
+    mm.send_frame("006#FFFFFFFFFFFFFFFC")
+    _until(app, lambda: not mm.in_flight and m.mit_on)
+    transport = app.controller.transport
+    transport.fail_send = True
+    try:
+        _until(app, lambda: m.watchdog_tripped)
+        _pump(app, 0.3)
+        assert mm.holds(m) is Holder.MIT and mm.drives()
+    finally:
+        transport.fail_send = False
+    _until(app, lambda: not mm.drives() and not m.mit_on)
+
+
 def test_minimaster_list_sync_after_a_net_io_stop_on_its_rpdo_x_node_is_refused(app, monkeypatch, tmp_path):
     """Codex 581a80a (4): 全部取消 during the DELAY; the list's SYNC would apply the buffered RPDO X = 1."""
     rec = _recorder(app, monkeypatch)

@@ -755,6 +755,22 @@ def test_mit_on_from_fc_until_an_fd(bench):
     assert not motor.mit_on
 
 
+def test_mit_on_stays_while_the_watchdog_fd_cannot_go_out(bench):
+    """Codex 5bee864 (failed-stop d): no FD went out, so motor mode may still be on."""
+    motor, drive, transport, _ = bench
+    motor.set_watchdog(0.1)
+    motor.prepare()
+    motor.enable()
+    transport.fail_send = True
+    try:
+        time.sleep(0.4)
+        assert motor.watchdog_tripped and motor.mit_on
+    finally:
+        transport.fail_send = False
+    time.sleep(0.4)
+    assert not motor.mit_on and drive.mit_frames[-1] == mit.EXIT_MOTOR_MODE
+
+
 def test_watchdog_fed_by_send_mit_and_disarmed_by_disable(bench):
     motor, drive, *_ = bench
     motor.set_watchdog(0.3)  # wide margin against a loaded CI machine

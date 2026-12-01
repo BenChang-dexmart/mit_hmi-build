@@ -8741,3 +8741,16 @@ def test_drive_info_leaves_out_the_support_rows(app, monkeypatch):
     assert "Device name (1008h)" in text and "Firmware (100Ah)" in text
     for row in ("型號：", "型號來源", "韌體已驗證", "可控制", "Error register", "Heartbeat"):
         assert row not in text
+
+
+def test_hardware_version_shows_its_letter():
+    from dexmart_hmi.app import hardware_label
+
+    assert hardware_label("01") == "01（A 版）" and hardware_label("2") == "2（B 版）"
+    assert hardware_label("26") == "26（Z 版）"
+    assert [hardware_label(v) for v in ("0", "27", "UNKNOWN", "B", "")] == ["0", "27", "UNKNOWN", "B", ""]
+
+
+def test_drive_info_shows_the_hardware_letter(app, monkeypatch):
+    _connect(app)
+    assert "Hardware (1009h): 02（B 版）" in _drive_info(app, monkeypatch)

@@ -280,6 +280,7 @@ TABLE: dict[str, str] = {
     "此驅動器韌體不提供這組監視（物件不存在）": "This drive firmware does not provide this monitor group (object does not exist)",
     "參數說明檔：{f}": "Parameter file: {f}",
     "無（只能原始讀寫）": "none (raw access only)",
+    "{v}（{c} 版）": "{v} (rev {c})",
     "是": "yes",
     "送出 Alarm Reset？\n警報解除後，先前的運轉指令可能繼續執行：請確認軸周圍淨空。\n通訊逾時（alarm 21）無法用此解除：CiA 402 模式用 CiA 402 視窗的 Fault reset，其他模式需 Reset Drive。": "Send Alarm Reset?\nA run command given before the alarm may resume once it is cleared: make sure the axis is clear.\nA CAN timeout (alarm 21) is not cleared by this: in CiA 402 mode use Fault reset in the CiA 402 window, in other modes use Reset Drive.",
     "送出 Configure？\nRAM 中生效方式為 C 的參數會生效（不會寫入 EEP）。": "Send Configure?\nRAM parameters with apply type C take effect (nothing is written to EEP).",

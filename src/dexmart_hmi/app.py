@@ -70,6 +70,15 @@ def status_text(status: str) -> tuple[str, str]:
     return table.get(status, (status, theme.DANGER))
 
 
+def hardware_label(version: str) -> str:
+    """1009h with its board letter, 1 = A as the .ddi2 HWInfor page writes it; whether 1009h uses the same
+    numbering is UNKNOWN (docs/ACCEPTANCE.md step 57)."""
+    text = version.strip()
+    if text.isascii() and text.isdigit() and 1 <= int(text) <= 26:
+        return T("{v}（{c} 版）", v=text, c=chr(ord("A") + int(text) - 1))
+    return version
+
+
 def _tooltip(widget: tk.Widget, text: str, delay_ms: int = 500) -> None:
     """`text` in a small box left of `widget` while the pointer rests on it; gone on leave or click."""
     shown: dict = {}
@@ -2397,7 +2406,7 @@ class App(tk.Tk):
             return "\n".join(
                 [
                     f"Device name (1008h): {ident.device_name}",
-                    f"Hardware (1009h): {ident.hardware_version}",
+                    f"Hardware (1009h): {hardware_label(ident.hardware_version)}",
                     f"Firmware (100Ah): {ident.firmware_version}",
                     T(
                         "參數說明檔：{f}",

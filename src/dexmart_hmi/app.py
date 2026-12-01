@@ -1158,6 +1158,12 @@ class TimingDialog(tk.Toplevel):
         except ValueError:
             self.app.error(T("連線與更新"), T("SDO 逾時要是 0.05～10 秒"), parent=self)
             return
+        try:
+            ms = theme.monitor_ms(self.app.pages["monitor"].interval.get())
+        except (tk.TclError, ValueError):
+            self.app.error(T("連線與更新"), T("監視資料更新間隔要是 100～5000 ms"), parent=self)
+            return
+        self.app.settings["monitor_ms"] = ms
         self.app.save()
         self.destroy()
 
@@ -1420,7 +1426,7 @@ class App(tk.Tk):
             ("params", T("參數"), ParamsPage),
             ("monitor", T("監視資料"), MonitorPage),
             ("diag", T("診斷"), DiagnosisPage),
-            ("od", "OD", OdPage),
+            ("od", T("CANopen OD（物件字典）"), OdPage),
         ):
             page = cls(self.notebook, self)
             self.notebook.add(page, text=title)
@@ -1492,9 +1498,10 @@ class App(tk.Tk):
             ],
         )
         self.od_var = tk.BooleanVar(value=self.settings.get("od") is True)
-        view.add_checkbutton(label=T("OD（物件字典）"), variable=self.od_var, command=self._od_toggled)
+        od_label = "CANopen OD（物件字典）"
+        view.add_checkbutton(label=T(od_label), variable=self.od_var, command=self._od_toggled)
         self._view_menu = view  # show_od() switches its last entry, this one
-        self._menu_labels.append((view, view.index("end"), "OD（物件字典）"))
+        self._menu_labels.append((view, view.index("end"), od_label))
         cascade(
             "工具",
             [

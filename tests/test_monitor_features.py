@@ -106,6 +106,52 @@ def test_diagnosis_reads_mapped_registers(bench):
     assert diag["Diag16"].raw == 3  # 4200h = RAM 06-01, the STO1 function setting
 
 
+class _Registers:
+    """read_u16 over Modbus addresses; every other register reads 0."""
+
+    def __init__(self, values: dict[int, int]):
+        from dexmart.driverlist import modbus_to_sdo
+
+        self.values = {modbus_to_sdo(address): value for address, value in values.items()}
+
+    def read_u16(self, index, sub):
+        return self.values.get((index, sub), 0)
+
+
+def test_io_rows_carry_the_state_bit_and_the_function_list():
+    """A_HMI FormManage.cpp, IOFunction: arguments are the status row, its bit and the function list; the
+    row's own value is the function code. OMS2MD1 V0101: Diag15 (4605h) is the X status, Diag18 (4611h) Y."""
+    from dexmart.driverlist import load_driver_file
+    from dexmart.monitor import read_diagnosis
+
+    f = load_driver_file("OMS2", "MD1", 101)
+    registers = _Registers({0x4605: 0b10, 0x4611: 0b1, 0x4200: 23, 0x4201: 24, 0x4210: 1, 0x4211: 2})
+    rows = {r.key: r for r in read_diagnosis(registers, f.diagnosis, f.optables)}
+    assert {k for k, r in rows.items() if r.hidden} == {"Diag15", "Diag18"}
+    assert (rows["Diag16"].state, rows["Diag16"].value) == (False, 23)  # STO1: X bit 0
+    assert (rows["Diag17"].state, rows["Diag17"].value) == (True, 24)  # STO2: X bit 1
+    assert (rows["Diag19"].state, rows["Diag20"].state) == (True, False)  # Y0, Y1: Y bits 0 and 1
+    assert rows["Diag16"].functions == "23 = STO1, 24 = STO2 "
+    assert rows["Diag19"].functions.startswith("0 = NC, 1 = SPD-OUT, 2 = ALM-OUT")
+    assert (rows["Diag07"].state, rows["Diag07"].functions) == (None, "")
+
+
+@pytest.mark.parametrize(
+    ("model", "fw", "version", "key"),
+    [
+        ("K04", "MDS2", 402, "Diag20"),  # names Diag18, an IO row of its own, not a status row
+        ("RMS1", "MD1", 101, "Diag22"),  # names 'Dia21'; A_HMI's substr(4, 2) would read Diag01
+    ],
+)
+def test_an_io_row_whose_status_row_is_not_a_hidden_status_row_has_no_state(model, fw, version, key):
+    from dexmart.driverlist import load_driver_file
+    from dexmart.monitor import read_diagnosis
+
+    f = load_driver_file(model, fw, version)
+    rows = {r.key: r for r in read_diagnosis(_Registers({}), f.diagnosis, f.optables)}
+    assert rows[key].state is None and rows[key].functions
+
+
 def test_diagnosis_item_without_mapping():
     from dexmart.driverlist import DiagItem
     from dexmart.monitor import read_diagnosis

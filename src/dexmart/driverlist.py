@@ -115,6 +115,10 @@ class DiagItem:
     def signed(self) -> bool:
         return self.data_type == "Signed"
 
+    @property
+    def hidden(self) -> bool:
+        return self.data_type == "Hide"
+
 
 @dataclass(frozen=True)
 class DiagTable:

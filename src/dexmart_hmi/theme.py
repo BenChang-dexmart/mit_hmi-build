@@ -19,6 +19,16 @@ def sdo_timeout(value) -> float:
     return seconds
 
 
+MONITOR_MS = 100
+
+
+def monitor_ms(value) -> int:
+    ms = int(str(value).strip())
+    if not 100 <= ms <= 5000:
+        raise ValueError(f"monitor interval {value} ms outside 100..5000")
+    return ms
+
+
 BAUDS = (230400, 115200, 57600, 38400, 19200, 9600)
 
 

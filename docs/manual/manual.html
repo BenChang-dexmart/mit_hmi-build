@@ -81,7 +81,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <li><a href="#s6">6. 控制功能<span class="dots"></span><span class="pn">20</span></a>
   <ol><li><a href="#s6-0">6.0 安全須知<span class="dots"></span><span class="pn">20</span></a></li><li><a href="#s6-1">6.1 MIT 控制<span class="dots"></span><span class="pn">20</span></a></li><li><a href="#s6-2">6.2 CiA 402 控制<span class="dots"></span><span class="pn">21</span></a></li><li><a href="#s6-3">6.3 Net IO<span class="dots"></span><span class="pn">26</span></a></li><li><a href="#s6-4">6.4 多軸總覽<span class="dots"></span><span class="pn">28</span></a></li><li><a href="#s6-5">6.5 Multi-Drive 與 Multi-Drive Lite<span class="dots"></span><span class="pn">28</span></a></li><li><a href="#s6-6">6.6 Mini-Master<span class="dots"></span><span class="pn">29</span></a></li><li><a href="#s6-7">6.7 MIT 多軸控制<span class="dots"></span><span class="pn">31</span></a></li></ol></li>
 <li><a href="#s7">7. 其他功能<span class="dots"></span><span class="pn">33</span></a>
-  <ol><li><a href="#s7-1">7.1 驅動器資料<span class="dots"></span><span class="pn">33</span></a></li><li><a href="#s7-2">7.2 進階設定<span class="dots"></span><span class="pn">33</span></a></li><li><a href="#s7-3">7.3 語言<span class="dots"></span><span class="pn">35</span></a></li><li><a href="#s7-4">7.4 日誌與回報問題<span class="dots"></span><span class="pn">35</span></a></li><li><a href="#s7-5">7.5 OD（物件字典）<span class="dots"></span><span class="pn">35</span></a></li></ol></li>
+  <ol><li><a href="#s7-1">7.1 驅動器資料<span class="dots"></span><span class="pn">33</span></a></li><li><a href="#s7-2">7.2 進階設定<span class="dots"></span><span class="pn">33</span></a></li><li><a href="#s7-3">7.3 語言<span class="dots"></span><span class="pn">35</span></a></li><li><a href="#s7-4">7.4 日誌與回報問題<span class="dots"></span><span class="pn">35</span></a></li><li><a href="#s7-5">7.5 CANopen OD（物件字典）<span class="dots"></span><span class="pn">35</span></a></li></ol></li>
 <li><a href="#s8">8. 已知限制與尚未測試的項目<span class="dots"></span><span class="pn">38</span></a></li>
 </ol>
 <div class="info"><b><span class="unv">尚未經實機驗證</span></b>：標有這個記號的功能或項目，還沒有在真實驅動器上驗證過。這些功能在模擬（mock）下運作正常，照現狀提供，使用前請空載、把速度與力矩上限設低。沒有記號不代表所有型號與情境都測過，測試範圍見第 8 章。</div>
@@ -109,7 +109,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <tr><td>多軸總覽</td><td>所有 Node 一覽，見 6.4</td></tr>
 <tr><td>監視資料（另開視窗）</td><td>把目前軸的監視資料開成獨立視窗，見 4.5</td></tr>
 <tr><td>診斷（另開視窗）</td><td>把目前軸的診斷開成獨立視窗</td></tr>
-<tr><td>OD（物件字典）</td><td>勾選後在診斷分頁旁顯示 OD 分頁，見 7.5</td></tr>
+<tr><td>CANopen OD（物件字典）</td><td>勾選後在診斷分頁旁顯示 CANopen OD 分頁，見 7.5</td></tr>
 <tr><td rowspan="9">工具</td><td>MIT 控制</td><td>開啟 MIT 控制視窗，見 6.1</td></tr>
 <tr><td>CiA 402 控制</td><td>開啟 CiA 402 控制視窗，見 6.2</td></tr>
 <tr><td>Net IO</td><td>開啟 Net IO 視窗，見 6.3</td></tr>
@@ -249,7 +249,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 
 <h2 id="s3-2">3.2 參數寫入</h2>
 <p><span class="step">Step 1</span>　滑鼠雙擊要修改的參數，出現小算盤。</p>
-<p><span class="step">Step 2</span>　選擇寫入對象：「數值」寫 EEP，「Ram」寫 RAM。程式啟動後第一次是「數值」，之後沿用上一次寫入時選的對象，寫入前請看一眼。小算盤會先填入目前的值，第一個按鍵會取代它。「預設值」「最大值」「最小值」寫的是驅動器自己的預設值表與最大／最小值表，只有存取等級 3 可以選（見下方的說明框）；存取等級 0 時是灰色。</p>
+<p><span class="step">Step 2</span>　選擇寫入對象：「數值」寫 EEP，「Ram」寫 RAM。程式啟動後第一次是「數值」，之後沿用上一次寫入時選的對象，寫入前請看一眼。小算盤會先填入目前的值，第一個按鍵會取代它。點左側任一個數字（數值、預設值、最大值、最小值、Ram），那個數字會填進顯示欄，例如點預設值就是改回預設值；寫入對象不變，仍要按 OK 才寫入。「預設值」「最大值」「最小值」寫的是驅動器自己的預設值表與最大／最小值表，只有存取等級 3 可以選（見下方的說明框）；存取等級 0 時是灰色。</p>
 <p><span class="step">Step 3</span>　輸入數值（點擊數字或用鍵盤）。以 bit 定義的參數可以直接點 Bit 列的 0／1 切換；每一格上方的小字是 bit 編號，左邊是 bit 15、右邊是 bit 0，例如要改 bit 1 就點標著 1 的那一格（右邊數來第二格）。灰色的 bit 是不能寫的位元。上方顯示允許的範圍與 16 進位值。<span class="unv" data-mark="M11" data-step="無對應步驟（8.2「參數小算盤 Bit 列」）">尚未經實機驗證</span></p>
 <p><span class="step">Step 4</span>　點擊 OK。寫 EEP、預設值、最大值或最小值時會先出現確認框，寫出 Node、舊值與新值；按「是」才寫入。寫預設值、最大值或最小值時，程式在送出前再讀一次該表：已經不是確認框上的舊值（例如被其他工具改過）就不寫入，請重新讀取後再改；數值也要在參數檔的最小值～最大值之內，選單裡有、但超出參數檔範圍的值（例如 01-11 的 6）不能寫進這三個表；只能改部分位元的參數（例如 05-30 只能改 bit 0）寫這三個表時，整個數值都要在參數檔範圍內（05-30 是 0～1）。沒寫入或寫入失敗時，程式會重新讀取這個參數的三個表，畫面與下次開的小算盤顯示驅動器目前的值。寫入後程式會讀回確認；讀回失敗時狀態列寫「已寫入，但讀回失敗」，請重新讀取確認目前的值。</p>
 <p><span class="step">Step 5</span>　生效方式為 C 的參數，寫完要按工具列的 C（Configure）。</p>
@@ -313,7 +313,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <!-- ================================================================ 4 -->
 <h1 id="s4">4. 監視資料</h1>
 <h2 id="s4-1">4.1 介面</h2>
-<p>左側是資料表（位址、代碼、項目、數值、說明），右側是「監視項目」選擇、暫停更新與數據紀錄器。連線後持續更新（預設 500 ms，可在 進階 → 連線與更新 修改）。未連線、斷線、軸離線或讀取失敗時，數值欄全部顯示「？」，直到下一次讀取成功；圖表與數據紀錄器不會記入「？」。還沒連線時，表格列出參數分頁「離線檢視」所選參數檔的監視項目，數值欄顯示「？」，換參數檔或監視項目時清單跟著換。</p>
+<p>左側是資料表（位址、代碼、項目、數值、說明），右側是「監視項目」選擇、暫停更新與數據紀錄器。連線後持續更新（預設 100 ms，可在 進階 → 連線與更新 修改，程式會記住）。未連線、斷線、軸離線或讀取失敗時，數值欄全部顯示「？」，直到下一次讀取成功；圖表與數據紀錄器不會記入「？」。還沒連線時，表格列出參數分頁「離線檢視」所選參數檔的監視項目，數值欄顯示「？」，換參數檔或監視項目時清單跟著換。</p>
 <figure><img src="img/monitor.png" style="width:85%"><figcaption>圖 4-1　監視資料分頁</figcaption></figure>
 <h2 id="s4-2">4.2 監視項目</h2>
 <ul>
@@ -326,13 +326,14 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <p>雙擊資料表中的項目，開啟該項目的圖表視窗。功能：從原點（Y 軸含 0）、暫停／繼續、存圖、清除。</p>
 <figure><img src="img/chart.png" style="width:60%"><figcaption>圖 4-2　圖表視窗</figcaption></figure>
 <h2 id="s4-4">4.4 數據紀錄器</h2>
-<p>點擊右下的「開始」，選擇存檔位置後開始紀錄目前顯示的資料；按「結束」停止。檔案為 tab 分隔的 .txt，可用 Excel 開啟。</p>
+<p>點擊右下的「開始」，選擇存檔位置後開始紀錄目前顯示的資料；按「結束」停止。檔案為 tab 分隔的 .txt，可用 Excel 開啟。第一行是欄位名稱：Date、Time，接著每個項目的代碼與名稱（例如「Data01 M1: 馬達狀態」），之後每行是一次讀取的日期、時間與數值。切換監視項目會停止紀錄，所以一個檔案只有一組欄位。</p>
 <h2 id="s4-5">4.5 另開視窗</h2>
 <p>檢視 → 監視資料（另開視窗）／診斷（另開視窗）：把目前軸的監視或診斷開成獨立視窗，可以和主視窗並排。視窗綁定開啟時的 Node，切換目前軸不影響它。分頁本身不能用滑鼠拖出來。</p>
 
 <!-- ================================================================ 5 -->
 <h1 id="s5">5. 診斷</h1>
 <p>診斷頁把驅動器比較重要的參數與監視資料整合在一頁（Motor State、Monitor Data、OP Data、IO State Input…），持續更新，方便分析驅動器狀態與行為。未連線、斷線、軸離線或讀取失敗時，「狀態 / 數值 / 功能」欄全部顯示「？」，直到下一次讀取成功；讀取成功時驅動器沒有的值顯示 NA。還沒連線時列出參數分頁「離線檢視」所選參數檔的診斷列，數值欄顯示「？」。</p>
+<p>IO 列（例如 STO1、實體IO Y0）的「狀態 / 數值 / 功能」欄先寫 ON 或 OFF（該輸入或輸出目前的狀態），再寫設定的功能碼與名稱，例如「ON  24: STO2」；功能碼不在參數檔的清單裡時只顯示數字。參數檔裡只供 IO 列讀狀態用的輔助列（例如「實體IO X」「實體IO Y」）不列出。<span class="unv" data-mark="M38" data-step="54">尚未經實機驗證</span></p>
 <ul>
 <li>青綠色的「參數 xx-xx」列：雙擊直接開小算盤修改該參數。</li>
 <li>量測值列：雙擊時提示「此項為量測值，無法修改」。</li>
@@ -608,7 +609,7 @@ DELAY 500</pre>
 <ul>
 <li>SDO 逾時（秒，0.05～10，下次連線生效）</li>
 <li>參數頁更新間隔（秒）</li>
-<li>監視資料更新間隔（ms）</li>
+<li>監視資料更新間隔（ms，100～5000，預設 100；按 OK 後程式會記住）</li>
 </ul>
 <h2 id="s7-3">7.3 語言</h2>
 <p>語言 (Language) 選單：中文(繁)、English。切換時連線不中斷；MIT 執行中、CiA 402 仍啟用、或 Multi-Drive 視窗送過運轉指令（先關閉該視窗）時不能切換。參數、監視、診斷的名稱與說明來自參數檔，跟著介面語言：內建的驅動器參數檔都有英文。預設值與最大／最小值一律取自繁體中文檔，切換語言不會改變寫入範圍。語言與連線設定存在 <code>~/.config/dexmart_hmi/settings.json</code>（Windows：<code>%APPDATA%\dexmart_hmi\</code>）。</p>
@@ -620,9 +621,9 @@ DELAY 500</pre>
 <li><b>日期範圍</b>：在月曆上點選日期，合併該日期範圍內的日誌檔：第一次點選為開始日，第二次點選為結束日（點在開始日之前時自動對調），第三次點選重新開始；◀ ▶ 切換月份。粗體日期表示當天有日誌檔，淡色日期沒有日誌（仍可選）；選取的範圍顯示在月曆下方。「近 3 天」「近 7 天」「近 30 天」快速設定範圍並跳到該月。開啟時預設為近 7 天。</li>
 </ul>
 <p><b>回報問題時</b>：點擊 幫助 → 匯出診斷包…，另存 zip（內含日誌、設定、版本、每個 Node 的識別資訊與 CiA 402 視窗的操作紀錄），連同操作步驟與發生時間一起交給 Dexmart 的聯絡窗口。</p>
-<h2 id="s7-5">7.5 OD（物件字典）</h2>
+<h2 id="s7-5">7.5 CANopen OD（物件字典）</h2>
 <p>物件字典（Object Dictionary）是 CANopen 驅動器對外提供的全部物件，每個物件以索引（例如 3001h）與子索引定址。OD 分頁依驅動器的 EDS 檔列出這些物件，並讀取驅動器目前的值。</p>
-<p><b>顯示分頁</b>：檢視 → OD（物件字典）。勾選後 OD 分頁出現在診斷分頁旁，再點一次取消；程式會記住這個選項。UART 連線沒有物件字典：連線期間這個項目停用，分頁不顯示。<span class="unv" data-mark="M30" data-step="48(i)">尚未經實機驗證</span></p>
+<p><b>顯示分頁</b>：檢視 → CANopen OD（物件字典）。勾選後「CANopen OD（物件字典）」分頁出現在診斷分頁旁，再點一次取消；程式會記住這個選項。UART 連線沒有物件字典：連線期間這個項目停用，分頁不顯示。<span class="unv" data-mark="M30" data-step="48(i)">尚未經實機驗證</span></p>
 <figure><img src="img/od.png" style="width:88%"><figcaption>圖 7-2　OD 分頁（展開 3001h，選取 01-11）</figcaption></figure>
 <ul>
 <li>每個物件一列。有子索引的物件前面有「+」：點「+」展開，點「−」收合。</li>

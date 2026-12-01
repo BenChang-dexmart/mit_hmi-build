@@ -1028,6 +1028,35 @@ def test_settings_dialogs_refuse_a_bad_sdo_timeout(app, monkeypatch, value):
     assert dialog.result is None and len(errors) == 3
 
 
+def test_monitor_interval_starts_at_100_ms_and_keeps_the_chosen_value(app, monkeypatch):
+    from types import SimpleNamespace
+
+    from dexmart_hmi import theme
+    from dexmart_hmi.__main__ import merge_settings
+    from dexmart_hmi.app import TimingDialog
+
+    monitor = app.pages["monitor"]
+    assert monitor.interval.get() == 100
+    errors = []
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda *a, **k: errors.append(a))
+    dialog = SimpleNamespace(app=app, sdo=SimpleNamespace(get=lambda: "0.5"), destroy=lambda: None)
+    monitor.interval.set(300)
+    TimingDialog._ok(dialog)
+    assert theme.load_settings()["connection"]["monitor_ms"] == 300 and not errors
+    for bad in (50, 6000):
+        monitor.interval.set(bad)
+        TimingDialog._ok(dialog)
+        assert app.settings["monitor_ms"] == 300 and len(errors) == 1
+        errors.clear()
+    defaults = {"backend": "mock", "channel": "can0", "nodes": "6"}
+    assert merge_settings(defaults, {"connection": {"monitor_ms": 300}}, {})["monitor_ms"] == 300
+    for junk in (True, "300", 50, 6000, 2.5, None):
+        assert "monitor_ms" not in merge_settings(defaults, {"connection": {"monitor_ms": junk}}, {})
+    app.set_language("en")
+    _pump(app, 0.5)
+    assert app.pages["monitor"].interval.get() == 300
+
+
 def test_saved_backend_that_no_longer_exists_falls_back_to_defaults(monkeypatch):
     from dexmart_hmi.__main__ import main, merge_settings
 
@@ -2237,6 +2266,31 @@ def test_keypad_limit_tables_are_writable_at_level_3_only(app):
         d.destroy()
 
 
+def test_keypad_click_on_a_value_puts_it_in_the_display(app):
+    """A_HMI Pa_Modifier LB_Pa_*_Click: the number goes into the display; the target stays, OK still writes."""
+    from dexmart_hmi.pages import CalcDialog
+
+    _connect(app)
+    d = CalcDialog(app, "03-05", {"eep": 100, "ram": 100, "default": 50, "max": 1000, "min": 0})
+    try:
+        d.update()
+        d.value_labels["max"].event_generate("<Button-1>")
+        assert d.display.get() == "1000" and d.target.get() == "eep"
+        d.value_labels["default"].event_generate("<Button-1>")
+        assert d.display.get() == "50"
+        d._key("7")
+        assert d.display.get() == "7"
+    finally:
+        d.destroy()
+    d = CalcDialog(app, "03-05", {"eep": 100, "ram": 100})
+    try:
+        d.update()
+        d.value_labels["max"].event_generate("<Button-1>")
+        assert d.display.get() == "100"
+    finally:
+        d.destroy()
+
+
 def test_limit_table_write_asks_first_and_reads_back(app, monkeypatch):
     from dexmart_hmi.pages import CalcDialog
 
@@ -2449,6 +2503,23 @@ def _diag_refresh(app, until):
     return diag
 
 
+def test_diagnosis_hides_status_rows_and_shows_io_state_with_the_function(app):
+    """A_HMI: Hide rows are not listed; an IOFunction row shows ON/OFF and its function code and name."""
+    _connect(app)
+    drive = _drive(app)
+    drive.od[(0x3046, 6)] = 0b10  # 4605h, X status: bit 1 (STO2) on
+    drive.ram[(6, 1)], drive.ram[(6, 2)] = 23, 24  # 4200h / 4201h: the STO1 / STO2 function codes
+    diag = _diag_refresh(app, lambda rows: "Diag17" in rows and rows["Diag17"].state)
+    assert not diag.tree.exists("Diag15") and not diag.tree.exists("Diag18")
+    assert "Diag15" not in diag.rows and "Diag18" not in diag.rows
+    assert diag.tree.set("Diag16", "value") == "OFF  23: STO1"
+    assert diag.tree.set("Diag17", "value") == "ON  24: STO2"
+    assert diag.tree.set("Diag23", "value").startswith("OFF  ")
+    diag.tree.delete(*diag.tree.get_children())
+    diag.show_unknown()
+    assert diag.tree.exists("Diag16") and not diag.tree.exists("Diag15")
+
+
 def test_diagnosis_rows_without_a_parameter_explain_why_instead_of_opening_the_keypad(app, monkeypatch):
     from dexmart_hmi import pages
     from dexmart_hmi.pages import CalcDialog
@@ -2622,6 +2693,38 @@ def test_monitor_chart_and_logger_never_get_a_question_mark(app, monkeypatch, tm
     assert "？" not in log.read_text()
 
 
+def test_logger_file_starts_with_the_column_names(app, monkeypatch, tmp_path):
+    """A_HMI writes a title line first. A source change stops the logger, so one file has one set of columns."""
+    _connect(app)
+    monitor = app.pages["monitor"]
+    _until(app, lambda: monitor.tree.exists("Data01") and not monitor._pending)
+    names = {key: r.name for key, r in monitor.readings.items()}
+    log = tmp_path / "log.txt"
+    monkeypatch.setattr("tkinter.filedialog.asksaveasfilename", lambda **k: str(log))
+    for _file in range(2):
+        monitor.toggle_logger()
+        _until(app, lambda: monitor._log_rows >= 2)
+        monitor._stop_logger()
+        lines = [line.split("\t") for line in log.read_text(encoding="utf-8").splitlines()]
+        assert lines[0] == ["Date", "Time", *(f"{key} {name}" for key, name in names.items())]
+        assert len(lines) >= 3 and all(len(line) == len(lines[0]) for line in lines[1:])
+        assert not any(line[0] == "Date" for line in lines[1:])
+
+
+def test_logger_started_before_the_first_reading_still_has_every_column(app, monkeypatch, tmp_path):
+    _connect(app)
+    monitor = app.pages["monitor"]
+    _until(app, lambda: monitor.tree.exists("Data01") and not monitor._pending)
+    monitor.readings = {}
+    log = tmp_path / "log.txt"
+    monkeypatch.setattr("tkinter.filedialog.asksaveasfilename", lambda **k: str(log))
+    monitor.toggle_logger()
+    _until(app, lambda: monitor._log_rows >= 1)
+    monitor._stop_logger()
+    lines = [line.split("\t") for line in log.read_text(encoding="utf-8").splitlines()]
+    assert len(lines[0]) > 2 and all(len(line) == len(lines[0]) for line in lines[1:])
+
+
 def test_diagnosis_values_show_a_question_mark_after_a_failed_read_and_after_disconnect(app, monkeypatch):
     _connect(app)
     diag = _diag_refresh(app, lambda rows: len(rows) > 2)
@@ -2739,7 +2842,7 @@ def test_first_read_failing_after_connect_shows_the_rows_with_question_marks(app
     _connect(app)
     monitor, diag = app.pages["monitor"], app.pages["diag"]
     items = list(monitor.items)
-    keys = [d.key for d in app.motor.driver.diagnosis]
+    keys = _listed(app.motor.driver.diagnosis)
     assert items and keys
     _until(app, lambda: list(_values(monitor, "value")) == items)
     assert set(_values(monitor, "value").values()) == {"？"}
@@ -2783,7 +2886,7 @@ def test_diagnosis_disconnect_before_the_first_read_shows_the_rows_with_question
         _connect(app)
         diag = app.pages["diag"]
         _until(app, lambda: diag._pending)
-        keys = [d.key for d in app.motor.driver.diagnosis]
+        keys = _listed(app.motor.driver.diagnosis)
         assert keys and not diag.tree.get_children()
         app.disconnect()
         _pump(app, 0.2)
@@ -2800,13 +2903,18 @@ def test_diagnosis_marked_offline_before_the_first_read_shows_question_marks(mul
     try:
         multi.select_axis(7)
         _until(multi, lambda: diag._pending)
-        keys = [d.key for d in multi.motor.driver.diagnosis]
+        keys = _listed(multi.motor.driver.diagnosis)
         assert keys and not diag.tree.get_children()
         multi.mark_offline(7)
         assert list(_values(diag, "value")) == keys
         assert set(_values(diag, "value").values()) == {"？"}
     finally:
         gate.set()
+
+
+def _listed(diagnosis):
+    """The diagnosis rows the page lists: A_HMI does not list the Hide (status) rows."""
+    return [d.key for d in diagnosis if not d.hidden]
 
 
 def _pick_offline_file(app, prefix):
@@ -2824,13 +2932,13 @@ def test_before_the_first_connect_monitor_and_diagnosis_list_the_offline_files_r
 
     params, monitor, diag = app.pages["params"], app.pages["monitor"], app.pages["diag"]
     shown = _load(params._offline_files[params.offline_box.get()])
-    assert list(_values(diag, "value")) == [d.key for d in shown.diagnosis]
+    assert list(_values(diag, "value")) == _listed(shown.diagnosis)
     driver = _pick_offline_file(app, "OMS2MD1 V0101")
     items = driver.monitor["User"]
     assert list(_values(monitor, "value")) == [i.key for i in items]
     assert set(_values(monitor, "value").values()) == {"？"}
     assert monitor.tree.set(items[0].key, "name") == items[0].name
-    assert list(_values(diag, "value")) == [d.key for d in driver.diagnosis]
+    assert list(_values(diag, "value")) == _listed(driver.diagnosis)
     assert set(_values(diag, "value").values()) == {"？"}
     assert app.controller is None
 
@@ -2880,7 +2988,7 @@ def test_changing_the_offline_file_changes_the_monitor_and_diagnosis_lists(app):
     driver = _pick_offline_file(app, "I04VDU1 V0503")
     assert monitor.user_box.cget("values") == ("Motor1", "Motor2")
     assert list(_values(monitor, "value")) == [i.key for i in driver.monitor["Motor1"]]
-    assert list(_values(diag, "value")) == [d.key for d in driver.diagnosis]
+    assert list(_values(diag, "value")) == _listed(driver.diagnosis)
     assert set(_values(monitor, "value").values()) == set(_values(diag, "value").values()) == {"？"}
 
 
@@ -2903,7 +3011,7 @@ def test_connecting_after_the_offline_rows_shows_only_the_drives_rows_with_real_
     _until(app, lambda: not monitor._pending and monitor.tree.exists("Data01"))
     _until(app, lambda: not monitor._pending and "？" not in _values(monitor, "value").values())
     assert list(_values(monitor, "value")) == list(monitor.readings)
-    keys = [d.key for d in app.motor.driver.diagnosis]
+    keys = _listed(app.motor.driver.diagnosis)
     diag = _diag_refresh(app, lambda rows: len(rows) == len(keys))
     assert list(_values(diag, "value")) == keys and "？" not in _values(diag, "value").values()
 

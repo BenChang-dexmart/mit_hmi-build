@@ -1,5 +1,6 @@
 """Read data registers described by a DRIVERLIST .ddi2 file: monitor, history, dynamic pages, diagnosis."""
 
+import re
 from dataclasses import dataclass, replace
 
 from .driverlist import DataItem, DiagItem, OpTables, modbus_to_sdo
@@ -26,6 +27,9 @@ class DiagReading:
     description: str
     source: str
     resolved: str | None = None  # a ReadOpTable row's Source for the current values (optable.py)
+    hidden: bool = False  # DataType Hide: a status register the IO rows read; A_HMI does not list it
+    state: bool | None = None  # an IOFunction row's input/output bit; None when the file does not name it
+    functions: str = ""  # an IOFunction row's function list, "0 = NC, 1 = SPD-OUT, ..."; `value` is the code
 
     @property
     def shown_source(self) -> str:
@@ -43,21 +47,41 @@ def read_items(sdo, items: list[DataItem]) -> dict[str, Reading]:
 
 
 def read_diagnosis(sdo, items: list[DiagItem], optables: OpTables | None = None) -> list[DiagReading]:
-    """One reading per item. With the file's `optables`, a ReadOpTable row also carries its resolved Source."""
+    """One reading per item, Hide rows included (the IO rows read them). An IOFunction row carries its state
+    and function list; with the file's `optables`, a ReadOpTable row also carries its resolved Source."""
     out = []
     for d in items:
+        hidden = d.hidden
         try:
             address = modbus_to_sdo(d.modbus)
         except ConfigError:
-            out.append(DiagReading(d.key, d.name, d.group, None, None, d.description, d.source))
+            out.append(
+                DiagReading(d.key, d.name, d.group, None, None, d.description, d.source, hidden=hidden)
+            )
             continue
         raw = sdo.read_u16(*address)
         value = raw - 0x10000 if d.signed and raw & 0x8000 else raw
-        out.append(DiagReading(d.key, d.name, d.group, raw, value, d.description, d.source))
-    if optables is None:
-        return out
+        out.append(DiagReading(d.key, d.name, d.group, raw, value, d.description, d.source, hidden=hidden))
     raws = [r.raw for r in out]
-    return [
-        replace(r, resolved=resolve_op_source(d, raws, optables)) if d.function == "ReadOpTable" else r
-        for d, r in zip(items, out)
-    ]
+    for i, d in enumerate(items):
+        if d.function == "ReadOpTable" and optables is not None:
+            out[i] = replace(out[i], resolved=resolve_op_source(d, raws, optables))
+        elif d.data_type == "IOFunction" and len(d.arguments) >= 3:
+            out[i] = replace(out[i], state=_io_state(d, items, raws), functions=d.arguments[2])
+    return out
+
+
+def _io_state(d: DiagItem, items: list[DiagItem], raws: list[int | None]) -> bool | None:
+    """A_HMI FormManage.cpp (IOFunction): bit arguments[1] of the row that arguments[0] names, found by its
+    number as A_HMI finds it. None unless that row is a Hide status row with that key and a value, and the bit
+    is 0..15. K04MDS* Diag20 names an IO row and RMS1MD1 V0100/V0101 write 'Dia21': A_HMI shows another row's
+    bit there."""
+    row, bit = d.arguments[0], d.arguments[1]
+    number = re.fullmatch(r"Diag([0-9]{2})", row)
+    index = int(number[1]) - 1 if number else -1
+    if not (0 <= index < len(items) and items[index].key == row and items[index].hidden):
+        return None
+    raw = raws[index]
+    if raw is None or not re.fullmatch(r"[0-9]{1,2}", bit) or int(bit) > 15:
+        return None
+    return bool(raw >> int(bit) & 1)

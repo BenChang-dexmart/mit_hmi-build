@@ -139,6 +139,7 @@ class CalcDialog(tk.Toplevel):
         left.grid(row=0, column=0, sticky="ns", padx=(0, 12))
         tables = app.access_level >= ENGINEER_LEVEL
         self.target_buttons: dict[str, ttk.Radiobutton] = {}
+        self.value_labels: dict[str, ttk.Label] = {}
         for r, (key, label, writable) in enumerate(
             (
                 ("eep", T("數值"), True),
@@ -158,9 +159,12 @@ class CalcDialog(tk.Toplevel):
             )
             button.grid(row=r, column=0, sticky="w", pady=5)
             self.target_buttons[key] = button
-            ttk.Label(left, text=str(values.get(key, "—")), width=8, anchor="e").grid(
-                row=r, column=1, sticky="e"
-            )
+            number = ttk.Label(left, text=str(values.get(key, "—")), width=8, anchor="e")
+            number.grid(row=r, column=1, sticky="e")
+            if values.get(key) is not None:  # A_HMI: a click copies the number into the display
+                number.configure(cursor="hand2")
+                number.bind("<Button-1>", lambda _e, v=values[key]: self._take(v))
+            self.value_labels[key] = number
         right = ttk.Frame(outer)
         right.grid(row=0, column=1)
         self.values = values
@@ -274,7 +278,10 @@ class CalcDialog(tk.Toplevel):
     def _target_picked(self):
         """The number starts at the chosen target's current value (blank when it was not read)."""
         current = self.values.get(self.target.get())
-        self.display.set("" if current is None else str(current))
+        self._take("" if current is None else current)
+
+    def _take(self, value):
+        self.display.set(str(value))
         self._fresh = True  # the first digit replaces the shown value, as on a calculator
         self.disp.select_range(0, "end")
 
@@ -1249,7 +1256,7 @@ class MonitorPage(Page):
             row=3, column=0, columnspan=2, sticky="w", pady=(10, 0)
         )
         ttk.Label(side, text=T("雙擊項目可開圖表"), style="Muted.TLabel").pack(anchor="w", pady=(10, 0))
-        self.interval = tk.IntVar(value=500)
+        self.interval = tk.IntVar(value=app.settings.get("monitor_ms", theme.MONITOR_MS))
         logger = ttk.LabelFrame(side, text=T("數據紀錄器"), padding=10)
         logger.pack(side="bottom", fill="x", pady=(0, 4))
         self.log_btn = ttk.Button(logger, text=T("開始"), command=self.toggle_logger)
@@ -1452,7 +1459,7 @@ class MonitorPage(Page):
         try:
             interval = max(100, int(self.interval.get()))
         except (tk.TclError, ValueError, OverflowError):
-            interval = 500
+            interval = theme.MONITOR_MS
         self._job = self.after(interval * (1 + self._backoff * 3), self._tick)
 
     def clear_history(self, kind: str = ""):
@@ -1499,6 +1506,8 @@ class MonitorPage(Page):
         if not path:
             return
         self._log_file = open(path, "w", encoding="utf-8")
+        names = [f"{key} {i.name}" for key, i in self.items.items() if i.name != "-"]  # A_HMI's title line
+        self._log_file.write("\t".join(["Date", "Time", *names]) + "\n")
         self._log_rows = 0
         self.log_btn.configure(text=T("結束"))
         self.log_info.configure(text=T("紀錄中…"))
@@ -1663,7 +1672,8 @@ class DiagnosisPage(Page):
 
     def _show_placeholders(self, items):
         for d in items:
-            self._put(d.key, d.group, (d.name, d.source, _UNKNOWN, d.description))
+            if not d.hidden:
+                self._put(d.key, d.group, (d.name, d.source, _UNKNOWN, d.description))
         _stripe(self.tree)
 
     def _put(self, key, group, row) -> bool:
@@ -1703,6 +1713,8 @@ class DiagnosisPage(Page):
                 return
             new = False
             for r in rows:
+                if r.hidden:
+                    continue
                 value = "NA" if r.value is None else self._value_text(r)
                 new |= self._put(r.key, r.group, (r.name, r.shown_source, value, r.description))
                 self.rows[r.key] = r
@@ -1748,11 +1760,14 @@ class DiagnosisPage(Page):
 
     @staticmethod
     def _value_text(r):
-        for part in (r.description or "").replace(";", ",").split(","):
+        """Every row's code named from its function list (A_HMI FormManage.cpp); an IOFunction row adds ON/OFF."""
+        text = str(r.value)
+        for part in (r.functions or r.description or "").replace(";", ",").split(","):
             k, _, v = part.strip().partition("=")
             if k.strip().lstrip("-").isdigit() and int(k) == r.value and v:
-                return f"{r.value}: {v.strip()}"
-        return str(r.value)
+                text = f"{r.value}: {v.strip()}"
+                break
+        return text if r.state is None else f"{'ON' if r.state else 'OFF'}  {text}"
 
     def _show_desc(self, _event=None):
         sel = self.tree.selection()

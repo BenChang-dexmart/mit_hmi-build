@@ -2,7 +2,7 @@
 
 ## 版本
 
-- 未發布（2026-11-26）：HMI 的 OD（物件字典）分頁（檢視選單開啟；依公司的 EDS 檔列出物件、展開時讀值；只有 EEP／RAM 參數物件可以改，走參數分頁的小算盤，其他一律唯讀）；13 個 EDS 檔內建並放進發行資料夾的 `eds/`。只在模擬下測過，實機見 `docs/ACCEPTANCE.md` 步驟 48。
+- 未發布（2026-11-26）：HMI 的 CANopen OD（物件字典）分頁（檢視選單開啟；依公司的 EDS 檔列出物件、展開時讀值；只有 EEP／RAM 參數物件可以改，走參數分頁的小算盤，其他一律唯讀）；13 個 EDS 檔內建並放進發行資料夾的 `eds/`。只在模擬下測過，實機見 `docs/ACCEPTANCE.md` 步驟 48。
 - 未發布（2026-11-25）：HMI 的 CiA 402 視窗只留 PP、PV、PT、Homing，拿掉 CSP、CSV、CST（會議決定：PC 做不到毫秒級同步控制；SDK 不變）。只在模擬下測過，PT 的行為沒有改。
 - 預先發行版：1.7.1（tag `v1.7.1`，2026-11-19）= 1.7.0 加上當天實機發現的修正（01-11 寫入 EEP 後要 Configure 或重新上電才能 Enable，實機步驟 42 (r)；沒有 MIT 回授時的訊息）。1.7.0（tag `v1.7.0`）只有 tag，沒有安裝檔（建置時 Actions 儲存額度已滿）。內容：自動搜尋、參數頁搜尋、MIT 多軸控制視窗等，見 `CHANGELOG.md`。自動搜尋與參數搜尋已在 Linux 實機驗收（步驟 43 (o)(p)）；MIT 多軸控制同日在 Linux 實機跑過（兩顆 PJI106 空載，步驟 42 (p)(q)：Enable、送出目標、Disable、Esc、拉桿、占用拒絕、20 Hz、500 Hz、切斷一顆電源的跳脫；(k)(l) 與 ERROR-PASSIVE 的原因還開著）；Windows 項目還沒有實機驗收，所以不是正式版，待辦見 `docs/GO_LIVE_1.7.0.md`。
 - 正式版（Latest）：1.6.1（tag `v1.6.1`，2026-11-16，master）：1.6.0 加上 2026-11-16 的實機逐項補測與修正（緊急停止會清 Net IO、Homing 檢查、不開總覽也追蹤離線、PT／CST Enable 要求 05-23、小算盤沿用寫入對象；都在 PJI106 實機測過，步驟 22、31～34、36 與「兩軸實機」）。
@@ -29,6 +29,7 @@
 
 ## 只在 mock
 
+- 2026-11-30：Chaim 回饋中不需決定的項目：OD 分頁與檢視選單改名「CANopen OD（物件字典）」；小算盤點數值直接帶入顯示欄；監視更新間隔預設 100 ms 且記住所選值；數據紀錄器檔案第一列為欄位名稱；診斷頁不列 Hide 狀態列，IOFunction 列顯示 ON／OFF 與功能名稱。只在 mock 測過。
 - 2026-11-30：診斷頁 MIT 模式（01-11 = 6）在沒有 MIT 表的參數檔顯示 NA／MIT_Mode；監視頁拿掉 Warning 歷史；Engineer 監視經 CAN 物件不存在時顯示一列說明。實機上 OMS2 V0100 的 3049h abort 已在 2026-10-05 記錄（`docs/ACCEPTANCE.md`），新畫面本身只在 mock。
 - 2026-11-30：小算盤的 Bit 列每格上方標 bit 編號（15～0）；存取等級 3 可從小算盤寫驅動器的預設值／最大值／最小值表（`Motor.write_raw` 的 `"default"`／`"max"`／`"min"`：要 confirm 與畫面上的舊值 `expected`（表值已被改過就拒絕）、等級 3、參數檔的 Min～Max（列舉列也是；有遮罩的 05-30 比較整個 word）、寫完仍 Min ≤ Default、EEP、RAM ≤ Max、控制中拒絕，同一把鎖內在下載前再查一次；被拒或失敗後重新讀取三個表）。批次寫入與參數複製仍只寫 EEP／RAM；OD 分頁與診斷頁開的是同一個小算盤。驅動器是否接受、是否斷電保留 UNKNOWN，實機步驟 52 待操作員。
 - 2026-11-30：未驗證的外部參數檔（內容不在 `driverlist-trusted.txt`）可讀、寫入需等級 3、不給控制、Net IO X 即使韌體已驗證也需等級 3（`DriverFile.published`，`Motor._require_control`／`_check_rule`／`_require_net_io`）；實機步驟 51 待操作員。EDS 檔（OD 分頁）沒有同樣的清單，下一版再看。

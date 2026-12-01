@@ -6598,13 +6598,13 @@ def test_net_io_send_on_its_way_counts_as_motion(multi, monkeypatch):
 
 def _net_io_writes(monkeypatch, m) -> list[int]:
     written: list[int] = []
-    write = m.write_net_io
+    write = m._write_net_io
 
-    def logged(x, **kw):
+    def logged(x, *a, **kw):
         written.append(x)
-        write(x, **kw)
+        write(x, *a, **kw)
 
-    monkeypatch.setattr(m, "write_net_io", logged)
+    monkeypatch.setattr(m, "_write_net_io", logged)
     return written
 
 
@@ -6796,9 +6796,9 @@ def test_net_io_all_off_is_not_queued_behind_the_reads_of_sends_it_superseded(mu
     page, drive = _net_io(multi, {(9, 1): FWD}, x=0)
     m = page.motor
     events: list = []
-    real, write = pages_mod._net_io_params, m.write_net_io
+    real, write = pages_mod._net_io_params, m._write_net_io
     monkeypatch.setattr(pages_mod, "_net_io_params", lambda mm: events.append("read") or real(mm))
-    monkeypatch.setattr(m, "write_net_io", lambda x, **kw: events.append(x) or write(x, **kw))
+    monkeypatch.setattr(m, "_write_net_io", lambda x, *a: events.append(x) or write(x, *a))
     gate = threading.Event()
     multi.worker.submit(lambda: gate.wait(2.0))
     page.x_vars[0].set(True)
@@ -6997,6 +6997,37 @@ def test_net_io_all_off_of_an_x_from_before_the_connection_refuses_where_09_16_c
     page.all_off()
     _until(multi, lambda: boxes and not multi.stopping())
     assert written == [] and drive.od[(0x3014, 0)] == 1 and "09-16" in str(boxes[0])
+
+
+def test_net_io_all_off_of_an_x_from_before_the_connection_waits_for_a_09_16_write_and_refuses(
+    multi, monkeypatch
+):
+    _quiet(monkeypatch, multi)
+    page, drive = _net_io(multi, {(9, 1): FWD}, x=1)
+    m = page.motor
+    m.access_level = 3
+    entered, gate, write = threading.Event(), threading.Event(), m._sdo_gated.write_u16
+
+    def held(index, sub, value):
+        if index == 0x303C + 9:
+            entered.set()
+            gate.wait(3.0)
+        return write(index, sub, value)
+
+    monkeypatch.setattr(m._sdo_gated, "write_u16", held)
+    boxes = []
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda *a, **k: boxes.append(a))
+    writer = threading.Thread(target=lambda: m.write_raw("09-16", 1, "ram"))
+    writer.start()
+    try:
+        assert entered.wait(3.0)
+        page.all_off()
+        _pump(multi, 0.3)
+    finally:
+        gate.set()
+        writer.join(5.0)
+    _until(multi, lambda: boxes and not multi.stopping())
+    assert drive.ram[(9, 16)] == 1 and drive.od[(0x3014, 0)] == 1 and "09-16" in str(boxes[0])
 
 
 def test_net_io_all_off_refuses_a_multidrive_net_io_queued_for_that_node(multi, monkeypatch):

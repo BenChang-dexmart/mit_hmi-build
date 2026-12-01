@@ -3706,12 +3706,6 @@ def _net_io_params(m):
     return raws[:15], raws[15]
 
 
-def _clear_x_from_before_the_connection(m) -> None:
-    if reason := m.net_io_stop_refusal():
-        raise SafetyError(reason)
-    m.write_net_io(0, confirm=True)
-
-
 def _enum_from_text(text: str) -> dict[int, str]:
     """'0=NC, 1=S/S(SC)/FWD(CC), ...' (DRIVERLIST description) -> {0: 'NC', 1: 'S/S(SC)/FWD(CC)', ...}."""
     return {int(k): v.strip() for k, v in _ENUM_ITEM.findall(text)}
@@ -3948,7 +3942,7 @@ class NetIoPage(ToolPage):
         if m._net_io_written:
             self.app.stop_net_io([m])
         else:
-            self.app.clear_net_io([m], _clear_x_from_before_the_connection)
+            self.app.clear_net_io([m], lambda m: m.clear_net_io(confirm=True))
 
     def clear_ticks(self):
         for var in self.x_vars:

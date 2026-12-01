@@ -1822,6 +1822,55 @@ def test_a_net_io_stop_the_drive_aborted_does_not_block_writes(rig, monkeypatch)
     assert drive.od[(0x3014, 0)] == 0
 
 
+def test_clear_net_io_writes_x_0_under_normal_logic(rig):
+    controller, motor, drive = rig
+    motor.write_net_io(0b1, confirm=True)
+    assert motor._net_io_written
+    with pytest.raises(SafetyError, match="confirm"):
+        motor.clear_net_io()
+    motor.clear_net_io(confirm=True)
+    assert drive.od[(0x3014, 0)] == 0
+
+
+def test_clear_net_io_is_refused_under_inverted_logic_and_x_is_kept(rig):
+    controller, motor, drive = rig
+    motor.write_net_io(0b1, confirm=True)
+    drive.ram[(9, 16)] = 1
+    with pytest.raises(SafetyError, match="09-16"):
+        motor.clear_net_io(confirm=True)
+    assert drive.od[(0x3014, 0)] == 1 and motor._net_io_written
+
+
+def test_clear_net_io_checks_confirm_before_any_frame(rig):
+    controller, motor, drive = rig
+    sent = len(controller.transport.sent)
+    with pytest.raises(SafetyError, match="confirm"):
+        motor.clear_net_io()
+    assert controller.transport.sent[sent:] == []
+
+
+def test_clear_net_io_sends_x_0_before_a_09_16_write_from_another_thread(rig, monkeypatch):
+    controller, motor, drive = rig
+    motor.access_level = 3
+    real = motor._net_io_logic
+    writer = []
+
+    def raced():
+        logic = real()
+        if not writer:
+            writer.append(threading.Thread(target=lambda: motor.write_raw("09-16", 1, "ram")))
+            writer[0].start()
+            writer[0].join(0.3)
+        return logic
+
+    monkeypatch.setattr(motor, "_net_io_logic", raced)
+    sent = len(controller.transport.sent)
+    motor.clear_net_io(confirm=True)
+    writer[0].join(5.0)
+    order = [int.from_bytes(f.data[1:3], "little") for f in _downloads(controller.transport, sent)]
+    assert order == [0x3014, 0x303C + 9] and drive.ram[(9, 16)] == 1
+
+
 def _downloads(transport, since=0):
     return [f for f in transport.sent[since:] if f.can_id == 0x606 and f.data[0] >> 5 == 1]
 

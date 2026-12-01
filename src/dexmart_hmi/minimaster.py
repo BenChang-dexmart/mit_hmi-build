@@ -27,7 +27,7 @@ import collections
 import re
 import time
 import tkinter as tk
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection
 from enum import Enum
 from tkinter import filedialog, messagebox, ttk
 from typing import NamedTuple, NewType
@@ -202,7 +202,7 @@ def in_force(m, kind: RunKind) -> bool:
     if kind is RunKind.CIA402:
         return m.cia402().enabled
     if kind is RunKind.NET_IO:
-        return m.net_io_on
+        return m.net_io_on and m.net_io_writer is Holder.MINI_MASTER
     return any(o.motion_sent for o in (m.multidrive(), m.multidrive_lite()))
 
 
@@ -238,7 +238,9 @@ _MD_CALLS: dict[str, tuple[str, Callable]] = {
     "JG": ("value", lambda o, v, e, _s: o.jog(v, confirm=True, echo=e)),
     "NET_IO": (
         "value",
-        lambda o, v, e, s: o.net_io(x := v & 0xFFFF, confirm=True, echo=e, stop=s if x else None),
+        lambda o, v, e, s: o.net_io(
+            x := v & 0xFFFF, confirm=True, echo=e, stop=s if x else None, writer=Holder.MINI_MASTER
+        ),
     ),
     "CMA": ("position", lambda o, v, e, _s: o.move_absolute(v, confirm=True, echo=e)),
     "CMR": ("position", lambda o, v, e, _s: o.move_relative(v, confirm=True, echo=e)),
@@ -387,11 +389,11 @@ def _sdo_motion(m, data: bytes) -> Send:
             return Send(
                 "motion",
                 what,
-                lambda stop: m.write_net_io(raw, confirm=True, stop=stop),
+                lambda stop: m.write_net_io(raw, confirm=True, stop=stop, writer=Holder.MINI_MASTER),
                 nodes,
                 hold=RunKind.NET_IO,
             )
-        return Send("motion", what, lambda _stop: m.clear_net_io(confirm=True), nodes, release=RunKind.NET_IO)
+        return Send("motion", what, lambda _stop: m.clear_net_io(confirm=True), nodes)
     if (index, sub) == (0x6040, 0) and size == 2:
         if raw not in _CONTROLWORDS:
             raise ValueError(T("6040h = {v} 沒有對應的 CiA 402 指令，不送出。", v=f"{raw:04X}h"))
@@ -777,6 +779,7 @@ class MiniMasterWindow(tk.Toplevel):
             gen = self.app.stop_gen
             if not self._confirm([send.what], send.nodes):
                 return
+            refusal = self._refusal(send.nodes, send.mode)
         if refusal is None and stopped():
             refusal = _stopped_unsent()
         if refusal is not None:
@@ -818,7 +821,7 @@ class MiniMasterWindow(tk.Toplevel):
                     raise JobCancelled(_stopped_unsent()) from exc
                 raise
             finally:
-                self._record(controller, send, sent, before, net_io_stop_counts)
+                self._record(controller, send, sent, before)
                 if self.app.stop_gen != gen:
                     self._stop_again(controller, send, subids)
 
@@ -836,31 +839,20 @@ class MiniMasterWindow(tk.Toplevel):
         self.pending.extend(pending)
         self.app.worker.submit(job, finish, finish)
 
-    def _record(
-        self,
-        controller,
-        send: Send,
-        sent: bool,
-        before: Collection[int] = (),
-        net_io_stop_counts: Mapping[int, int] | None = None,
-    ) -> None:
+    def _record(self, controller, send: Send, sent: bool, before: Collection[int] = ()) -> None:
         """The run send started or ended on its nodes: a hold once the SDK has that run on, after a send that
         went out, or after one whose result is unknown when the run was off before it (before: the nodes
-        where it was already on; those SDK flags outlive earlier runs). No hold on a node whose Net IO stop
-        count moved past the job's (net_io_stop_counts): that stop drops the hold, before or after the add.
-        No Tk calls: the worker uses it."""
-        counts = net_io_stop_counts or {}
+        where it was already on; those SDK flags outlive earlier runs). Net IO is not held here: the SDK's
+        net_io_writer says whether this window wrote the X that is on. No Tk calls: the worker uses it."""
         for n in send.nodes:
             if send.release is not None and sent:
                 self.held.discard((n, send.release))
             if (
-                send.hold is not None
+                send.hold not in (None, RunKind.NET_IO)
                 and in_force(controller.motors[n], send.hold)
                 and (sent or n not in before)
             ):
                 self.held.add((n, send.hold))
-                if n in counts and self.app.net_io_stop_count(n) != counts[n]:
-                    self.held.discard((n, send.hold))
 
     def _stop_again(self, controller, send: Send, subids: LinkSubIds) -> None:
         """Worker thread, no Tk calls: the stops of this job's nodes once more (FD and Controller.run_stops;
@@ -891,7 +883,7 @@ class MiniMasterWindow(tk.Toplevel):
         """This window started a run on m that the SDK still has on, a UART broadcast drove it (FREE on
         急停), or (queued) a send that may start one waits or runs on the worker. No Tk calls: control_holder
         and the worker use it."""
-        kinds = {k for node, k in set(self.held) if node == m.node and in_force(m, k)}
+        kinds = {k for node, k in {*self.held, (m.node, RunKind.NET_IO)} if node == m.node and in_force(m, k)}
         if queued:
             kinds.update(kind for node, kind in list(self.pending) if node == m.node)
         if RunKind.MIT in kinds:
@@ -958,7 +950,7 @@ class MiniMasterWindow(tk.Toplevel):
                 if mode:
                     return self._mode_refusal(n)
                 holder = None
-            if not holder and netio.motor is m and netio.motion_on() and (n, RunKind.NET_IO) not in self.held:
+            if not holder and netio.motor is m and netio.motion_on() and not in_force(m, RunKind.NET_IO):
                 holder = Holder.NET_IO
             if holder:
                 return T("Node {n}：{w} 控制中，不送出。", n=n, w=holder.value)
@@ -1029,19 +1021,25 @@ class MiniMasterWindow(tk.Toplevel):
             if send.kind == "motion":
                 motion.append(send)
         gen = self.app.stop_gen
+        counts = {n: self.app.net_io_stop_count(n) for s in motion for n in s.nodes}
         if motion:
-            nodes = tuple(sorted({n for s in motion for n in s.nodes}))
+            nodes = tuple(sorted(counts))
             refusal = self._refusal(nodes)
+            if refusal is None and self.app.stopping():
+                refusal = _stopped_unsent()
             if refusal is not None:
                 self._fail(refusal, None)
                 return
             if not self._confirm(list(dict.fromkeys(s.what for s in motion)), nodes):
                 return
-            if self.app.stop_gen != gen:
-                self._fail(_stopped_unsent(), None)
+            refusal = self._refusal(nodes)
+            if refusal is None and any(self.app.net_io_stopped_since(n, gen, c) for n, c in counts.items()):
+                refusal = _stopped_unsent()
+            if refusal is not None:
+                self._fail(refusal, None)
                 return
         self._script_gen = gen
-        self._script_net_io_stop_counts = {n: self.app.net_io_stop_count(n) for s in motion for n in s.nodes}
+        self._script_net_io_stop_counts = counts
         self._set_script(steps)
         self._step(steps)
 

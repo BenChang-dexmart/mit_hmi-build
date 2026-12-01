@@ -2499,7 +2499,6 @@ class App(tk.Tk):
     def _count_net_io_stops(self, motors) -> None:
         for m in motors:
             self._net_io_stop_counts[m.node] = self.net_io_stop_count(m.node) + 1
-            self.minimaster.held.discard((m.node, RunKind.NET_IO))
 
     def net_io_stop_count(self, node: int) -> int:
         return self._net_io_stop_counts.get(node, 0)

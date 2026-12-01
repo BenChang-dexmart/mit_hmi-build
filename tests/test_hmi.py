@@ -128,7 +128,6 @@ def app(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     monkeypatch.setenv("APPDATA", str(tmp_path))
     monkeypatch.setenv("XMODIFIERS", "@im=none")  # same as hmi_linux.sh: Tk with ibus XIM is very slow
-    monkeypatch.setattr("tkinter.messagebox.showinfo", lambda *a, **k: "ok")
     from dexmart_hmi.app import App
 
     # The tests pump Tk with update(), not mainloop(). tkinter then makes a call from another thread wait a
@@ -156,6 +155,12 @@ def app(tmp_path, monkeypatch):
     except tk.TclError:
         pytest.skip("no display")
     window.withdraw()
+    from dexmart_hmi import theme
+
+    show = theme._show_dialog
+    monkeypatch.setattr(
+        theme, "_show_dialog", lambda *a, **k: "ok" if a[2:] == ("info", "ok") else show(*a, **k)
+    )
     import sys
 
     hooks = sys.excepthook, threading.excepthook
@@ -8697,21 +8702,27 @@ def test_right_toolbar_buttons_name_their_function_on_hover(app):
     assert {text: _toolbar_tip(app, text) for text in names} == names
     app.set_language("en")
     _pump(app, 1.0)
-    assert _toolbar_tip(app, "■") == "E-STOP (Esc)" and _toolbar_tip(app, "╬") == "All axes"
+    try:
+        assert _toolbar_tip(app, "■") == "E-STOP (Esc)" and _toolbar_tip(app, "╬") == "All axes"
+    finally:
+        app.set_language("zh_TW")
+        _pump(app, 1.0)
 
 
 def test_parameter_write_tells_how_a_c_or_d_row_takes_effect(app, monkeypatch):
-    """OMS2 05-30 is apply C, 01-23 apply D, 03-05 apply A (A_HMI NeedConfigNotice / NeedRePowerNotice)."""
+    """OMS2 V0100 05-23 is apply C, 01-02 apply D, 03-05 apply A (A_HMI NeedConfigNotice / NeedRePowerNotice)."""
     from dexmart_hmi.pages import CalcDialog
 
     _connect(app)
-    drive, infos = _drive(app), []
+    drive, infos, errors = _drive(app), [], []
     monkeypatch.setattr("tkinter.messagebox.askyesno", lambda *a, **k: True)
     monkeypatch.setattr("tkinter.messagebox.showinfo", lambda title, text, **k: infos.append(text))
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda title, text, **k: errors.append(text))
 
     def write(pid, target):
         key = tuple(int(x) for x in pid.split("-"))
         infos.clear()
+        app.status_label.configure(text="")
         d = CalcDialog(app, pid, {"eep": drive.eep[key], "ram": drive.ram[key]})
         d.target.set(target)
         d.display.set(str(drive.eep[key]))
@@ -8720,11 +8731,12 @@ def test_parameter_write_tells_how_a_c_or_d_row_takes_effect(app, monkeypatch):
         _pump(app, 0.3)
         return infos[:]
 
-    assert [t for t in write("05-30", "ram") if "請按 C (Configure) 生效" in t and "05-30" in t]
-    assert [t for t in write("05-30", "eep") if "請按 C (Configure) 生效" in t]
-    assert [t for t in write("01-23", "eep") if "請重新上電後生效" in t and "01-23" in t]
-    assert write("01-23", "ram") == []
+    assert [t for t in write("05-23", "ram") if "請按 C (Configure) 生效" in t and "05-23" in t]
+    assert [t for t in write("05-23", "eep") if "請按 C (Configure) 生效" in t]
+    assert [t for t in write("01-02", "eep") if "請重新上電後生效" in t and "01-02" in t]
+    assert write("01-02", "ram") == []
     assert write("03-05", "eep") == []
+    assert errors == []
 
 
 def _drive_info(app, monkeypatch):

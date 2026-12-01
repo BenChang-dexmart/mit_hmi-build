@@ -23,18 +23,47 @@ def last_error() -> str:
     return _last_error
 
 
-def _gs_usb_devices() -> list[str]:
-    """Adapter descriptions in the order python-can numbers them (gs_usb GsUsb.scan)."""
+@dataclass(frozen=True)
+class GsUsbAdapter:
+    name: str
+    serial: str
+    port: str
+
+
+def _usb_port(dev) -> str:
+    if dev.port_numbers:
+        return f"{dev.bus}-{'.'.join(map(str, dev.port_numbers))}"
+    return f"{dev.bus} addr {dev.address}"  # some libusb backends report no port path
+
+
+def _gs_usb_devices() -> list[GsUsbAdapter]:
+    """The adapters in the order python-can numbers them (gs_usb GsUsb.scan)."""
     import usb.util
     from gs_usb.gs_usb import GsUsb
 
-    names = []
+    found = []
     for dev in GsUsb.scan():
-        names.append(str(dev))  # reads the product string, which opens a libusb handle
-        # pyusb never closes a handle on its own, and WinUSB allows one: a leftover handle makes the
-        # next can.Bus fail with "[Errno 13] Access denied"
-        usb.util.dispose_resources(dev.gs_usb)
-    return names
+        try:
+            name = str(dev)  # reads the product string, which opens a libusb handle
+            try:
+                serial = dev.serial_number or ""
+            except Exception:  # no langid, or WinUSB refuses the string descriptor: the port tells them apart
+                serial = ""
+            found.append(GsUsbAdapter(name, serial, _usb_port(dev.gs_usb)))
+        finally:
+            # pyusb never closes a handle on its own, and WinUSB allows one: a leftover handle makes the
+            # next can.Bus fail with "[Errno 13] Access denied"
+            usb.util.dispose_resources(dev.gs_usb)
+    return found
+
+
+def _gs_usb_label(index: int, adapter: GsUsbAdapter, serials: list[str]) -> str:
+    mark = (
+        f"SN {adapter.serial}"
+        if adapter.serial and serials.count(adapter.serial) == 1
+        else f"USB {adapter.port}"
+    )
+    return f"{index}  {mark}  {adapter.name or 'gs_usb'}"
 
 
 def _no_uart_hardware(device: str, sys_tty: str | Path) -> bool:
@@ -95,11 +124,12 @@ def channels(
         _last_error = "gs_usb detection runs on Windows only; on Linux use socketcan (can0, can1, ...)"
         return []
     try:
-        names = _gs_usb_devices()
+        adapters = _gs_usb_devices()
     except Exception as exc:  # no gs_usb / pyusb / libusb, or no permission: say why, offer nothing
         _last_error = f"{type(exc).__name__}: {exc}"
         return []
-    return [Channel(str(i), f"{i}  {name or 'gs_usb'}") for i, name in enumerate(names)]
+    serials = [a.serial for a in adapters]
+    return [Channel(str(i), _gs_usb_label(i, a, serials)) for i, a in enumerate(adapters)]
 
 
 def normalize_channel(backend: str, text: str) -> str:

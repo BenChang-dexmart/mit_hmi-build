@@ -5,9 +5,11 @@ and `pyusb` packages, libusb-1.0.dll and the WinUSB driver bound to the adapter 
 sets the bitrate; nothing is sent until Session sends.
 """
 
+import importlib
 import threading
 
 from ..frame import Frame
+from . import WriteTimeoutError
 
 
 class PyCanTransport:
@@ -36,7 +38,8 @@ class PyCanTransport:
             with self._send_lock:
                 self._bus.send(msg, timeout=0.1)
         except Exception as exc:
-            raise OSError(f"CAN send failed: {exc}") from exc
+            error = WriteTimeoutError if _usb_timed_out(exc) else OSError
+            raise error(f"CAN send failed: {exc}") from exc
 
     def recv(self, timeout: float) -> Frame | None:
         try:
@@ -62,6 +65,23 @@ class PyCanTransport:
                 self._bus.shutdown()
             finally:
                 _release_usb(self._bus)
+
+
+def _usb_timed_out(exc: BaseException) -> bool:
+    """python-can's gs_usb raises CanOperationError from pyusb's USBError; pyusb's backends raise its subclass
+    USBTimeoutError when the write timed out (libusb1: LIBUSB_ERROR_TIMEOUT with nothing transferred)."""
+    try:
+        USBTimeoutError = importlib.import_module("usb.core").USBTimeoutError
+    except ImportError:
+        return False
+    seen: set[int] = set()
+    cause: BaseException | None = exc
+    while cause is not None and id(cause) not in seen:
+        if isinstance(cause, USBTimeoutError):
+            return True
+        seen.add(id(cause))
+        cause = cause.__cause__ or cause.__context__
+    return False
 
 
 def _release_usb(bus) -> None:

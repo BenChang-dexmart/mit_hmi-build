@@ -187,10 +187,10 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <p><span class="step">Step 2</span>　設定連線：</p>
 <ul>
 <li>介面：Linux 為 gs_usb（SocketCAN），Windows 為 gs_usb。接 USB 轉 RS-485 或 RS-232 時選 UART，見 2.5。</li>
-<li>通道：下拉選單會列出插著的通道。Linux 介面未啟用時，會顯示要執行的 <code>ip link</code> 指令。</li>
+<li>通道：下拉選單會列出插著的通道。Linux 介面未啟用時，會顯示要執行的 <code>ip link</code> 指令。Windows 的 gs_usb 通道是轉接器在 USB 上的掃描順序（0、1…），換 USB 孔或重新插拔後順序可能改變；所以號碼後面先標出是哪一支轉接器：有序號且各支不同時標序號（例：<code>0  SN 0035001A  USB2CAN V3.3 …</code>），沒有序號或兩支序號相同時標 USB 位置（例：<code>1  USB 1-4.2  USB2CAN V3.3 …</code>，插在同一個 USB 孔時位置不變；系統讀不到孔位時改標 <code>USB 1 addr 7</code> 這類位址，重新插拔後可能改變）。兩支同型號的轉接器，請靠這個標記分辨哪一支接著馬達。<span class="unv" data-mark="M37" data-step="55(a)">尚未經實機驗證</span></li>
 <li>傳輸速率：驅動器固定 1 Mbps。Linux 的速率由 <code>ip link</code> 設定（安裝時的 udev 規則已設為 1 Mbps），這個欄位只對 Windows 的 gs_usb 有作用。</li>
 <li>Node IDs：可填 <code>6</code> 或 <code>1-4,6</code>。MIT 只能用 Node 1～15。</li>
-<li>不知道馬達的通訊設定時，按「自動搜尋」：程式依序試每個介面（CAN、UART）的每個通道。CAN 在 Windows 試 1M、500K、250K、125K、100K 的位元率（Node 1～127）；Linux 的 SocketCAN 位元率由系統設定、本程式無法更改，只用介面目前的位元率試一次。UART 分四個階段，前一階段沒找到才進下一階段：先用站號 255、17、1 試 RTU 與 ASCII 的各種鮑率（8N1）；再試站號 1～32；最後把這些站號配上其他同位檢查、停止位元與資料位元再試一遍。四個階段約需 4 分鐘；都沒有回應時會問是否繼續搜尋站號 33～254（約二十多分鐘）。找到後會列出結果，確認後按 OK 或 Enter 才連線，按「取消」不連線；有裝置回應但無法確定是驅動器時也會列出，請確認接線後再選；都沒有時列出每個通道試過什麼。搜尋時按「停止」可在下一次嘗試前中止，已找到的結果仍會列出，選好後按 OK 會填入表單，再按連線設定的 OK 連線；搜尋期間連線設定視窗不能關閉。每個 CAN 速率不到 1 秒，UART 每個站號約 0.1 秒。全部都沒有回應時，先檢查馬達電源、接線（RS-485 的 A／B、CAN_H／CAN_L）與終端電阻，這些不是搜尋能解決的。<span class="unv" data-mark="M04" data-step="43(a)(b)(c)(g)(h)(j)(k)(m)(n)">尚未經實機驗證</span></li>
+<li>不知道馬達的通訊設定時，按「自動搜尋」：程式只搜尋「介面」選的那一類（選 CAN 介面時只試 CAN 轉接器，選 UART 時只試序列埠，不會互相搜尋），依序試它的每個通道。要找另一類介面上的驅動器，先把「介面」改成那一類再按「自動搜尋」。CAN 在 Windows 試 1M、500K、250K、125K、100K 的位元率（Node 1～127）；Linux 的 SocketCAN 位元率由系統設定、本程式無法更改，只用介面目前的位元率試一次。UART 分四個階段，前一階段沒找到才進下一階段：先用站號 255、17、1 試 RTU 與 ASCII 的各種鮑率（8N1）；再試站號 1～32；最後把這些站號配上其他同位檢查、停止位元與資料位元再試一遍。四個階段約需 4 分鐘；都沒有回應時會問是否繼續搜尋站號 33～254（約二十多分鐘）。找到後會列出結果，確認後按 OK 或 Enter 才連線，按「取消」不連線；有裝置回應但無法確定是驅動器時也會列出，請確認接線後再選；都沒有時列出每個通道試過什麼。搜尋時按「停止」可在下一次嘗試前中止，已找到的結果仍會列出，選好後按 OK 會填入表單，再按連線設定的 OK 連線；搜尋期間連線設定視窗不能關閉。每個 CAN 速率不到 1 秒，UART 每個站號約 0.1 秒。全部都沒有回應時，先檢查馬達電源、接線（RS-485 的 A／B、CAN_H／CAN_L）與終端電阻，這些不是搜尋能解決的。<span class="unv" data-mark="M04" data-step="43(a)(b)(c)(g)(h)(j)(k)(m)(n)">尚未經實機驗證</span></li>
 </ul>
 <p><span class="step">Step 3</span>　按 OK，再點擊 ✔（連線）。</p>
 <figure><img src="img/connect.png" style="width:48%"><figcaption>圖 2-1　連線設定</figcaption></figure>
@@ -213,6 +213,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <li><b>找不到轉接器</b>：換 USB 孔或線，拔插一次。Windows 重新執行安裝程式並勾選 WinUSB 驅動；重裝會清空安裝資料夾的 <code>driverlist</code> 與 <code>eds</code>，自己加的參數檔與 EDS 先備份。Linux 用 <code>ip -br link</code> 確認有 <code>can0</code>；顯示 DOWN 時執行 <code>sudo ip link set can0 type can bitrate 1000000 &amp;&amp; sudo ip link set can0 up</code>。</li>
 <li><b>轉接器被占用</b>：轉接器同時只能給一個程式用。關掉其他 HMI、A_HMI 或 CAN 工具，或拔插 USB。</li>
 <li><b>轉接器正常，但掃不到 Node</b>：馬達有沒有上電；通道對不對（接了兩支轉接器時用「自動搜尋」）；CAN_H／CAN_L 有沒有接反、有沒有接牢；匯流排兩端各要一個 120 Ω 終端；驅動器的 CAN 速率要和介面一致（不確定時用「自動搜尋」；Linux 需先把介面設成該速率）。</li>
+<li><b>插著兩支 gs_usb 轉接器，連線時出現「CAN send failed: The message could not be sent」</b>（Windows）：很可能是選到沒接馬達匯流排的那支轉接器：CAN 的每一幀都要有別的節點回 ACK，匯流排上沒有驅動器時沒有人回，轉接器送不出去，python-can 就回報這個錯誤，轉接器本身不一定有問題。這時程式會自動在所有 gs_usb 通道搜尋（連上了但沒有任何 Node 回應時也一樣；沒接匯流排的那支每個速率連續 3 次送出都等到逾時就換下一個，預估整支約 20 秒內試完），找到驅動器就列出來，按 OK 或 Enter 才連線；所有通道都找不到時，顯示原本的錯誤，有兩支以上轉接器時並註明可能選錯通道。之後請用通道標記（序號或 USB 位置）選接著馬達的那支。確定馬達接在某支轉接器上卻沒有找到時，可以在連線設定再按一次「自動搜尋」。<span class="unv" data-mark="M38" data-step="55(b)(c)">尚未經實機驗證</span></li>
 <li><b>以上都對還是沒回應</b>：先拔插轉接器的 USB，再把馬達斷電重開，然後重新掃描。</li>
 <li><b>Linux 的介面狀態</b>：<code>ip -details link show can0</code> 要是 UP、ERROR-ACTIVE。介面是 BUS-OFF 時不會自己恢復，連線中斷時狀態列會直接顯示要執行的指令：<code>sudo ip link set can0 down &amp;&amp; sudo ip link set can0 up</code>。<span class="unv" data-mark="M06" data-step="已知限制（HMI 不能自己重新啟動 CAN 介面）；8.2">尚未經實機驗證</span>ERROR-PASSIVE 常見於馬達沒上電或線沒接好（沒有裝置回應），接好後通訊正常就會回到 ERROR-ACTIVE；沒有恢復時也執行同一個指令。每次連線狀態改變，日誌的 <code>link</code> 行會記下當時的介面狀態（<code>can_state</code>）。</li>
 <li><b>還是不行</b>：用 幫助 → 匯出診斷包…，把 zip 連同操作步驟交給 Dexmart 的聯絡窗口（見 7.4）。</li>

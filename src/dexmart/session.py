@@ -6,9 +6,10 @@ import queue
 import threading
 from collections.abc import Callable
 
-from .errors import ConfigError, SdoTimeoutError, SessionClosedError, TransportError
+from .errors import ConfigError, SdoTimeoutError, SendTimeoutError, SessionClosedError, TransportError
 from .frame import Frame
 from .sdo import RX_BASE, TX_BASE
+from .transport import WriteTimeoutError
 
 log = logging.getLogger(__name__)
 _RX_FAILED = object()
@@ -95,7 +96,8 @@ class Session:
         try:
             self.transport.send(frame)
         except OSError as exc:
-            raise TransportError(f"CAN send failed: {exc}") from exc
+            error = SendTimeoutError if isinstance(exc, WriteTimeoutError) else TransportError
+            raise error(f"CAN send failed: {exc}") from exc
         self._tap("tx", frame)
 
     @property

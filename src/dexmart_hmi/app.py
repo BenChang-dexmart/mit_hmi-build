@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from tkinter import messagebox, ttk
-from typing import Any, Literal
+from typing import Any, Literal, NamedTuple
 
 from dexmart import Controller, __version__
 from dexmart.models import get_model
@@ -93,6 +93,11 @@ def parse_nodes(text: str) -> list[int]:
             raise ValueError(f"node ids must be 1-127 in ascending ranges: {part!r}")
         nodes.update(range(a, b + 1))
     return sorted(nodes)
+
+
+class FirstSearch(NamedTuple):
+    backends: list[str]
+    saved: dict
 
 
 @dataclass
@@ -208,6 +213,19 @@ def channel_choices(backend: str, current: str, bitrate: int = 1_000_000) -> tup
     return values, pick.label, replaced + T("找到 {n} 個通道", n=len(found))
 
 
+def search_after_failure(s: dict, exc: BaseException) -> bool:
+    """A gs_usb connect that could not send (no ACK: the adapter is not on the motor bus) or that no node
+    answered: with two adapters plugged in, the drive may sit on the other channel, so the search runs."""
+    from dexmart.errors import SdoTimeoutError, TransportError
+
+    if s["backend"] != "gs_usb":
+        return False
+    text = str(exc)
+    return (isinstance(exc, TransportError) and "send failed" in text) or (
+        isinstance(exc, SdoTimeoutError) and text.startswith("no node answered")
+    )
+
+
 def user_backends() -> list[str]:
     """Interfaces offered in 連線設定: what works on this OS. mock and mock-uart stay command-line options for
     tests and demos; socketcan is Linux only, gs_usb is offered on Windows (on Linux it detaches can0)."""
@@ -215,8 +233,9 @@ def user_backends() -> list[str]:
 
 
 def search_backends(current: str) -> list[str]:
-    """What 自動搜尋 goes through: every interface the dialog offers; a run on a mock backend searches the mocks."""
-    return list(search.MOCK_BACKENDS) if current in search.MOCK_BACKENDS else user_backends()
+    offered = list(search.MOCK_BACKENDS) if current in search.MOCK_BACKENDS else user_backends()
+    uart = current in UART_BACKENDS
+    return [b for b in offered if (b in UART_BACKENDS) == uart]
 
 
 UART_BACKENDS = search.UART_BACKENDS
@@ -334,8 +353,10 @@ class ConnectDialog(tk.Toplevel):
     _searching = False
     connect_requested = False  # the operator took a find in the chooser: connect once the dialog closes
 
-    def __init__(self, master, settings: dict):
+    def __init__(self, master, settings: dict, failed: BaseException | None = None):
+        """failed: the gs_usb connect error that opened this dialog; it searches the gs_usb channels at once."""
         super().__init__(master)
+        self.failed = failed
         self.title(T("連線設定"))
         self.resizable(False, False)
         self.configure(background=theme.BG)
@@ -421,6 +442,8 @@ class ConnectDialog(tk.Toplevel):
         self.protocol("WM_DELETE_WINDOW", self.destroy)
         theme.center(self, master)
         theme.modal(self, master)
+        if failed is not None:
+            self.after_idle(lambda: self.winfo_exists() and self._search_clicked())
 
     def _backend_box(self, parent):
         """Shows labels (gs_usb（SocketCAN）); vars["backend"] keeps the backend name."""
@@ -537,12 +560,12 @@ class ConnectDialog(tk.Toplevel):
                 pass
         return saved
 
-    def _search_clicked(self, deep: bool = False, only: frozenset | None = None):
-        """自動搜尋: every channel of every interface at every setting (reads only) until a drive answers.
+    def _search_clicked(self, first: FirstSearch | None = None, only: frozenset | None = None):
+        """自動搜尋: every channel of the selected interface family (CAN or UART) at every setting (reads only).
         It runs on its own thread so the dialog keeps painting; the button becomes 停止, which ends the search
         between two attempts. The dialog cannot close meanwhile, because the search holds an adapter (gs_usb
-        opens once). deep: the slave ids the first search left out (_search_done asks first), only on the
-        (backend, channel) pairs in `only` (the ones that opened)."""
+        opens once). With `first`, it searches the slave ids that search left out, only on the (backend,
+        channel) pairs in `only`."""
         if self._searching:
             self._stop.set()
             self.search_button.state(["disabled"])
@@ -552,8 +575,14 @@ class ConnectDialog(tk.Toplevel):
             self.search_button.state(["disabled"])
             return
         s = {k: v.get() for k, v in self.vars.items()}
-        backends, saved = search_backends(s["backend"]), self._saved_link(s)
-        out = []
+        failed, self.failed = self.failed, None
+        deep = first is not None
+        if deep:
+            backends, saved = first
+        else:
+            backends = ["gs_usb"] if failed else search_backends(s["backend"])
+            saved = self._saved_link(s)
+        out, planned = [], []
         self._stop.clear()
 
         def work():
@@ -566,6 +595,7 @@ class ConnectDialog(tk.Toplevel):
                     deep=deep,
                     only=only,
                 )
+                planned.append(len({(a.backend, a.channel) for a in plan.attempts}))
                 result = search.run(
                     plan,
                     lambda a: probe_attempt(a, s),
@@ -589,7 +619,9 @@ class ConnectDialog(tk.Toplevel):
             self.search_button.state(["!disabled"])
             self.configure(cursor="")
             self.note.configure(text="")
-            self._search_done(out[0], None if deep else (backends, saved))
+            self._search_done(
+                out[0], None if deep or failed else FirstSearch(backends, saved), failed, sum(planned)
+            )
 
         self._searching = True
         self._progress = ""
@@ -602,12 +634,21 @@ class ConnectDialog(tk.Toplevel):
         if not self._searching:
             super().destroy()
 
-    def _search_done(self, outcomes, more=None):
-        """more: (backends, saved) of a first search, so that one that found nothing can offer the rest."""
+    def _search_done(
+        self,
+        outcomes,
+        more: FirstSearch | None = None,
+        failed: BaseException | None = None,
+        channels_searched: int = 0,
+    ):
+        """With `more`, a search that found nothing offers the slave ids it left out."""
         title = T("自動搜尋")
         if isinstance(outcomes, Exception):
             log.info("search", error=f"{type(outcomes).__name__}: {outcomes}")
-            messagebox.showerror(title, describe(outcomes), parent=self)
+            if failed:
+                self._failed_error(failed, channels_searched=channels_searched)
+            else:
+                messagebox.showerror(title, describe(outcomes), parent=self)
             return
         found = [o.found for o in outcomes if o.found]
         if found:  # what answered may not be a drive: only the operator's OK connects
@@ -624,6 +665,12 @@ class ConnectDialog(tk.Toplevel):
                 return
             if not all(f.candidate for f in found):
                 return
+            if failed:
+                self._failed_error(failed)
+                return
+        if failed:
+            self._failed_error(failed, channels_searched=channels_searched)
+            return
         if self._stop.is_set():
             self.note.configure(text=T("已停止"))
             return
@@ -642,7 +689,12 @@ class ConnectDialog(tk.Toplevel):
         minutes = max(1, round(search.seconds(rest) / 60))
         ask = T("站號 33～254 還沒有搜尋，約需 {n} 分鐘，可隨時按「停止」。要繼續嗎？", n=minutes)
         if messagebox.askyesno(title, text + "\n\n" + ask, parent=self):
-            self._search_clicked(deep=True, only=opened)
+            self._search_clicked(first=more, only=opened)
+
+    def _failed_error(self, failed: BaseException, *, channels_searched: int = 0):
+        several = channels_searched > 1 and not self._stop.is_set()
+        more = T("可能選到沒接馬達匯流排的通道；自動搜尋其他通道也沒有找到驅動器。") if several else ""
+        self.nametowidget(".").error(T("連線"), describe(failed, more), parent=self)
 
     def _apply(self, found: "search.Found"):
         values = search.form_values(found)
@@ -1794,18 +1846,18 @@ class App(tk.Tk):
         )
 
     # ------------------------------------------------------------------ connection
-    def edit_settings(self):
+    def edit_settings(self, failed: BaseException | None = None):
         if self.refuse_modal_while_mit(T("連線設定")):
             return
-        dialog = ConnectDialog(self, self.settings)
+        dialog = ConnectDialog(self, self.settings, failed)
         self.wait_window(dialog)
         if dialog.result:
             self.settings.update(dialog.result)
             self.save()
             if dialog.connect_requested:
-                self.connect()
+                self.connect(search_on_failure=False)
 
-    def connect(self):
+    def connect(self, search_on_failure: bool = True):
         if self.controller is not None or self._connecting:
             return
         self._connecting = True
@@ -1864,8 +1916,12 @@ class App(tk.Tk):
             if isinstance(result, BaseException):
                 self._update_buttons()
                 self._set_status(READY, None)
-                if not isinstance(result, JobCancelled):
-                    log.info("connect", error=f"{type(result).__name__}: {result}")
+                if isinstance(result, JobCancelled):
+                    return
+                log.info("connect", error=f"{type(result).__name__}: {result}")
+                if search_on_failure and search_after_failure(s, result):
+                    self.after(0, lambda: self.edit_settings(failed=result))
+                else:
                     messagebox.showerror(T("連線"), describe(result))
                 return
             # truncated to ms like the log's timestamps, so the connect record is included

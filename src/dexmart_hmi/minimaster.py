@@ -883,7 +883,9 @@ class MiniMasterWindow(tk.Toplevel):
         """This window started a run on m that the SDK still has on, a UART broadcast drove it (FREE on
         急停), or (queued) a send that may start one waits or runs on the worker. No Tk calls: control_holder
         and the worker use it."""
-        kinds = {k for node, k in {*self.held, (m.node, RunKind.NET_IO)} if node == m.node and in_force(m, k)}
+        kinds = {k for node, k in set(self.held) if node == m.node and in_force(m, k)}
+        if in_force(m, RunKind.NET_IO):
+            kinds.add(RunKind.NET_IO)
         if queued:
             kinds.update(kind for node, kind in list(self.pending) if node == m.node)
         if RunKind.MIT in kinds:

@@ -1015,7 +1015,8 @@ class Motor:
         """Stop action: X = 0 after a write_net_io() of this session. FD does not stop a run that a Net IO
         input started (bench 2026-11-16, PJI106: FWD kept turning through five FDs, X = 0 stopped it).
         Ungated, like the CiA 402 stop words. Under inverted logic 0 would switch inputs on (v8; UNKNOWN on
-        hardware), so X is left alone there and the caller is told. False when this session wrote no X."""
+        hardware), so X is left alone there and the caller is told; net_io_writer is cleared even then. False
+        when this session wrote no X."""
         self._check_net_io_owner()
         with self._net_io_lock:
             self._net_io_writer = None

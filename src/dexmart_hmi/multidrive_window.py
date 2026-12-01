@@ -724,7 +724,7 @@ class MultiDrivePage(ttk.Frame):
             )
 
 
-class MultiDriveWindow(tk.Toplevel):
+class MultiDriveWindow(theme.ShownToplevel):
     """Hidden until opened; closing sends FREE to drives that got a motion command (as MIT closing sends FD)."""
 
     def __init__(self, app, lite: bool):
@@ -737,6 +737,11 @@ class MultiDriveWindow(tk.Toplevel):
         self.withdraw()
 
     def show(self):
+        app = self.page.app
+        if app.refuse_beside_minimaster(
+            self.title(), app.controller.motors.values() if app.controller else ()
+        ):
+            return
         self.deiconify()
         self.lift()
         theme.keep_content_size(self)

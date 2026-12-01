@@ -3137,7 +3137,7 @@ class AxisMonitorWindow(tk.Toplevel):
         self.destroy()
 
 
-class ToolWindow(tk.Toplevel):
+class ToolWindow(theme.ShownToplevel):
     """A hidden window that lives as long as the app; show() raises it, closing only hides it."""
 
     def __init__(self, app, title, page_cls, geometry):
@@ -3247,6 +3247,8 @@ class NetIoWindow(ToolWindow):
         self.withdraw()
 
     def show(self):
+        if self.page.app.refuse_beside_minimaster("Net IO", [self.page.motor]):
+            return
         super().show()
         if self.page.motor is not None:
             self.page.refresh()

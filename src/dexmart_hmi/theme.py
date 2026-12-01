@@ -194,6 +194,20 @@ def modal(win, master):
     win.focus_set()
 
 
+class ShownToplevel(tk.Toplevel):
+    """shown: deiconified and not withdrawn since; a plain attribute the worker thread reads (no Tk call)."""
+
+    shown = False
+
+    def deiconify(self) -> None:
+        self.shown = True
+        super().deiconify()
+
+    def withdraw(self) -> None:
+        self.shown = False
+        super().withdraw()
+
+
 def keep_content_size(win) -> None:
     """The window can grow but not shrink below its content (capped at the screen), so widgets never overlap
     or get cut off; a window smaller than that is enlarged."""

@@ -1953,6 +1953,8 @@ class App(tk.Tk):
                 T("目前軸"), T("Net IO 仍開著會讓馬達運轉的輸入：請先在 Net IO 視窗按「全部取消」再切換軸。")
             )
             return
+        if self.netio.shown and self.refuse_beside_minimaster(T("目前軸"), [self.controller.motors[node]]):
+            return
         for page in self._listeners:
             page.on_disconnected()
         self.motor = self.controller.motors[node]
@@ -2539,14 +2541,14 @@ class App(tk.Tk):
             show = messagebox.showerror if failed.keys() & cia402 else self.error
             show(T("緊急停止"), T("停止命令沒有確認，請立即切斷馬達電源！\n（{e}）", e=detail))
 
-    def control_holder(self, m=None) -> Holder | None:
+    def control_holder(self, m=None, *, own: bool = True) -> Holder | None:
         """The window that controls motor m (default: the current axis) right now. Mini-Master last: a run it
-        started on m that the SDK still has on (any axis)."""
+        started on m that the SDK still has on (any axis); own=False leaves Mini-Master out (it asks)."""
         m = m or self.motor
         if m is None:
             return None
-        own = self.minimaster.holds(m)
-        if (m is self.motor and self.mit.active()) or self.mit_group.page.holds(m) or own is Holder.MIT:
+        mine = self.minimaster.holds(m) if own else None
+        if (m is self.motor and self.mit.active()) or self.mit_group.page.holds(m) or mine is Holder.MIT:
             return Holder.MIT
         if self.netio.page.sending_to(m):
             return Holder.NET_IO
@@ -2562,7 +2564,22 @@ class App(tk.Tk):
         ):
             if m.node in window.page.driven or m.node in window.page.queued:
                 return holder
-        return own
+        return mine
+
+    def refuse_beside_minimaster(self, title: str, motors) -> bool:
+        """True, with a note, when Mini-Master runs one of motors or has a send for it queued: a control
+        window does not open beside it (Mini-Master refuses motion while one is open)."""
+        nodes = [m.node for m in motors if m is not None and self.minimaster.holds(m)]
+        if not nodes:
+            return False
+        self.warn(
+            title,
+            T(
+                "Mini-Master 讓 Node {n} 運轉中或有指令未完成，請先停止再開啟這個視窗。",
+                n=", ".join(map(str, nodes)),
+            ),
+        )
+        return True
 
     def refuse_while_controlled(self, title: str, m=None, *, mit_only: bool = False) -> bool:
         """True, with a box, when motor m is under control: a parameter write makes MIT stop sending (the
@@ -2583,6 +2600,8 @@ class App(tk.Tk):
         if self.controller is not None:
             free_failed = self._emergency_stop()
             controller = self.controller
+            if not controller.can_frames:
+                free_failed.extend(self.minimaster.free_after_broadcast(controller.transport))
             self.controller = None
             try:
                 controller.close()

@@ -480,7 +480,7 @@ class MitGroupPage(ttk.Frame):
         self.after(100, self._tick)
 
 
-class MitGroupWindow(tk.Toplevel):
+class MitGroupWindow(theme.ShownToplevel):
     """Hidden until opened; closing it disables the group."""
 
     can_only = True
@@ -495,6 +495,11 @@ class MitGroupWindow(tk.Toplevel):
         self.withdraw()
 
     def show(self):
+        app = self.page.app
+        if app.refuse_beside_minimaster(
+            T("MIT 多軸控制"), app.controller.motors.values() if app.controller else ()
+        ):
+            return
         if not self.page.active():
             self.page._build_rows()  # nodes that came online since
         self.deiconify()

@@ -2077,9 +2077,9 @@ class Motor:
                 if now >= deadline:
                     self._wd_deadline = None
                     self._wd_thread = None
-                    self._mit_active = False
                     self.watchdog_tripped = True
                     self._count_stop()
+                    gen = self._enable_gen
                     break
                 self._cond.wait(deadline - now)
         log.warning("node %d: no send_mit for %ss; watchdog sends Exit Motor Mode", self.node, self._watchdog)
@@ -2090,6 +2090,9 @@ class Motor:
                     return  # disable() or enable() took over (also before the first FD)
             try:
                 self._session.send_best_effort(Frame(self.node, mit.EXIT_MOTOR_MODE))
+                with self._cond:
+                    if self._enable_gen == gen:
+                        self._mit_active = False
                 if failures:
                     log.warning(
                         "node %d: watchdog Exit Motor Mode sent after %d failures", self.node, failures

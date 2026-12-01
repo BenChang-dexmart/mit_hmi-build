@@ -209,6 +209,10 @@ def in_force(m, kind: RunKind) -> bool:
     return any(o.motion_sent for o in (m.multidrive(), m.multidrive_lite()))
 
 
+def _ended(m, kind: RunKind) -> bool:
+    return kind is RunKind.MULTI_DRIVE or not in_force(m, kind)
+
+
 _NMT = {0x01: "Start", 0x02: "Stop", 0x80: "Pre-operational", 0x81: "Reset Node", 0x82: "Reset Communication"}
 _RPDO_BASES = {0x200: 1, 0x300: 2, 0x400: 3, 0x500: 4}
 _EXPEDITED = {0x2F: 1, 0x2B: 2, 0x27: 3, 0x23: 4}  # SDO initiate download, expedited, size indicated: bytes
@@ -768,6 +772,7 @@ class MiniMasterWindow(tk.Toplevel):
             return self._fail(str(exc), then)
         done = self._done(send, then)
         if send.kind == "stop":
+            self._count_typed_stop(controller, send, gen)
             try:
                 result = send.call()
                 self._record(controller, send, True)
@@ -780,6 +785,15 @@ class MiniMasterWindow(tk.Toplevel):
             self.app.worker.submit(send.call, done, done)
         else:
             self._send_motion(send, done, then, gen, net_io_stop_counts)
+
+    def _count_typed_stop(self, controller, send: Send, gen) -> None:
+        """A typed stop counts as a stop button: motion queued before it is not sent. The running command
+        list's own stop line moves the list's count along, unless another stop was counted since."""
+        counted = self.app.stop_gen
+        for m in [controller.motors[n] for n in send.nodes] or [None]:
+            self.app.count_stop(m)
+        if gen is not None and gen == self._script_gen == counted:
+            self._script_gen = self.app.stop_gen
 
     def _send_motion(self, send: Send, done, then, gen, net_io_stop_counts) -> None:
         """Level 3: refused while MIT streams or another window controls a node; one confirm unless a command
@@ -883,7 +897,7 @@ class MiniMasterWindow(tk.Toplevel):
         where it was already on; those SDK flags outlive earlier runs). Net IO is not held here: the SDK's
         net_io_writer says whether this window wrote the X that is on. No Tk calls: the worker uses it."""
         for n in send.nodes:
-            if send.release is not None and sent:
+            if send.release is not None and sent and _ended(controller.motors[n], send.release):
                 self.held.discard((n, send.release))
             if (
                 send.hold not in (None, RunKind.NET_IO)
@@ -913,7 +927,10 @@ class MiniMasterWindow(tk.Toplevel):
                     errors.append(f"Node {m.node}: {type(exc).__name__}: {exc}")
             errors += [e for errs in controller.run_stops(motors).values() for e in errs]
             if not errors:
-                self.held.difference_update({h for h in set(self.held) if h[0] in send.nodes})
+                ended = {
+                    (n, k) for n, k in set(self.held) if n in send.nodes and _ended(controller.motors[n], k)
+                }
+                self.held.difference_update(ended)
         if errors:
             raise SafetyError(T("停止沒有送出：{e}", e="; ".join(errors)))
 

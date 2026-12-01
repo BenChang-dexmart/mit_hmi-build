@@ -71,6 +71,11 @@ def _write_range(entry: eds.OdEntry) -> tuple[int, int] | None:
     return entry.value_range()
 
 
+def _moves(entry: eds.OdEntry) -> bool:
+    route = object_route(entry.index)
+    return isinstance(route, ObjectPath) and route.moves
+
+
 def build_rows(dictionary: eds.Dictionary, driver, catalog, locked) -> list[Row]:
     """The tree's rows in order. A row of the five parameter tables takes its name and description from the
     parameter file (`catalog`, in the interface language) with its id in front; a reserved one, one in
@@ -500,6 +505,8 @@ class OdPage(Page):
             return True
         if self.app.refuse_modal_while_mit(T("CANopen OD（物件字典）")):
             return True
+        if _moves(entry) and self.app.refuse_beside_minimaster(T("CANopen OD（物件字典）"), box=False):
+            return True
         reason = m.object_write_refusal(entry)
         if reason:
             log.info("object write refused", node=m.node, object=label, reason=reason)
@@ -631,8 +638,7 @@ class ObjectDialog(tk.Toplevel):
         is_stop = object_is_stop(entry.index, entry.encode(value))
         if self._gone(is_stop):
             return
-        route = object_route(entry.index)
-        moves = isinstance(route, ObjectPath) and route.moves
+        route, moves = object_route(entry.index), _moves(entry)
         text = f"Node {m.node}　{m.model.name}\n\n"
         text += (app.model_note(m) if moves else "") + T(
             "寫入 {o} {n} = {v}（0x{h:X}）？", o=row.label, n=row.name, v=value, h=entry.encode(value)
@@ -644,6 +650,8 @@ class ObjectDialog(tk.Toplevel):
         if not answer or self._gone(is_stop):
             return
         self.destroy()
+        if moves and not is_stop and app.refuse_beside_minimaster(title, box=False):
+            return
         release = (
             app.cia402.page.hold_for_od_write() if route is ObjectPath.CIA402 else (lambda _result=None: None)
         )

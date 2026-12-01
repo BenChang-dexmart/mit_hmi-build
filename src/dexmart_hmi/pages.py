@@ -2698,6 +2698,9 @@ class Cia402Page(ToolPage):
             return self._warn(T("請先 Enable"))
         return m
 
+    def _beside_minimaster(self) -> bool:
+        return self.app.refuse_beside_minimaster(T("CiA 402"), box=False)
+
     def do_setpoint(self, zero: bool = False):
         """PV 60FFh or PT 6071h, within the caps applied at Enable. The set-point stays until 歸零 or a
         stop. Zero is sent without asking."""
@@ -2718,14 +2721,18 @@ class Cia402Page(ToolPage):
         unit = "‰" if torque else " inc/s"
         if torque and value and c.stopped:  # the guard would end at once and the note would still say sent
             return self._warn(T("已送過停止：請先按 Disable Voltage 再 Enable，才能送出力矩。"))
-        if value and not self.app.confirm(
-            T("CiA 402"),
-            T(
-                "送出{name} = {v}{u}？\n會一直維持，直到按「歸零」或任一紅色停止鍵。\n請確認軸周圍淨空。",
-                name=name,
-                v=value,
-                u=unit,
-            ),
+        if value and (
+            self._beside_minimaster()
+            or not self.app.confirm(
+                T("CiA 402"),
+                T(
+                    "送出{name} = {v}{u}？\n會一直維持，直到按「歸零」或任一紅色停止鍵。\n請確認軸周圍淨空。",
+                    name=name,
+                    v=value,
+                    u=unit,
+                ),
+            )
+            or self._beside_minimaster()
         ):
             return
         ok_text = T("已送出{name} = {v}{u}", name=name, v=value, u=unit)
@@ -2917,8 +2924,13 @@ class Cia402Page(ToolPage):
             what += "\n" + T(
                 "超過 {s} 秒或走超過 {n} inc 還沒完成時，程式會送出 Quick stop。", s=timeout, n=travel
             )
-        if not self.app.confirm(
-            T("CiA 402"), T("開始 Homing（method {n}）？", n=method) + f"\n{what}\n" + T("請確認軸周圍淨空。")
+        if (
+            self._beside_minimaster()
+            or not self.app.confirm(
+                T("CiA 402"),
+                T("開始 Homing（method {n}）？", n=method) + f"\n{what}\n" + T("請確認軸周圍淨空。"),
+            )
+            or self._beside_minimaster()
         ):
             return
         c = m.cia402()
@@ -2980,15 +2992,19 @@ class Cia402Page(ToolPage):
             )
         if not c.enabled:
             return self._warn(T("請先 Enable"))
-        if not self.app.confirm(
-            T("CiA 402 Move"),
-            T(
-                "移動到 {t} inc？\n{off}\n安全窗口：{lo} ~ {hi} inc。\n請確認軸周圍淨空。",
-                t=target,
-                off=self._offset_text(target),
-                lo=center - window,
-                hi=center + window,
-            ),
+        if (
+            self._beside_minimaster()
+            or not self.app.confirm(
+                T("CiA 402 Move"),
+                T(
+                    "移動到 {t} inc？\n{off}\n安全窗口：{lo} ~ {hi} inc。\n請確認軸周圍淨空。",
+                    t=target,
+                    off=self._offset_text(target),
+                    lo=center - window,
+                    hi=center + window,
+                ),
+            )
+            or self._beside_minimaster()
         ):
             return
         gen = self.app.stop_gen
@@ -3715,6 +3731,8 @@ class MitPage(ToolPage):
         if m and not self.can_send():
             messagebox.showwarning("MIT", T("請先按 Enable"))
             return
+        if self.app.refuse_beside_minimaster("MIT", box=False):
+            return
         target = self._checked_target() if m else None
         if target is None:
             return
@@ -3737,6 +3755,8 @@ class MitPage(ToolPage):
         self.stop_stream()
         if not self.can_send() or m.limits is None:
             messagebox.showwarning("MIT", T("請先按 Enable"))
+            return
+        if self.app.refuse_beside_minimaster("MIT", box=False):
             return
         target = self._checked_target()
         if target is None:

@@ -2695,11 +2695,15 @@ class App(tk.Tk):
                 return holder
         return mine
 
-    def refuse_beside_minimaster(self, title: str) -> bool:
+    def refuse_beside_minimaster(self, title: str, *, box: bool = True) -> bool:
         """Any node: Mini-Master refuses motion beside another control path, so none opens beside it."""
         if not self.minimaster.drives():
             return False
-        self.warn(title, T("Mini-Master 讓馬達運轉中或有指令未完成，請先在 Mini-Master 停止。"))
+        text = T("Mini-Master 讓馬達運轉中或有指令未完成，請先在 Mini-Master 停止。")
+        if box:
+            self.warn(title, text)
+        else:
+            self.note(f"{title}：{text}", theme.DANGER)
         return True
 
     def refuse_while_controlled(self, title: str, m=None, *, mit_only: bool = False) -> bool:

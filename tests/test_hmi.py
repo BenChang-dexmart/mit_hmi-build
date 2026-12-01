@@ -128,6 +128,7 @@ def app(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     monkeypatch.setenv("APPDATA", str(tmp_path))
     monkeypatch.setenv("XMODIFIERS", "@im=none")  # same as hmi_linux.sh: Tk with ibus XIM is very slow
+    monkeypatch.setattr("tkinter.messagebox.showinfo", lambda *a, **k: "ok")
     from dexmart_hmi.app import App
 
     # The tests pump Tk with update(), not mainloop(). tkinter then makes a call from another thread wait a
@@ -8697,3 +8698,30 @@ def test_right_toolbar_buttons_name_their_function_on_hover(app):
     app.set_language("en")
     _pump(app, 1.0)
     assert _toolbar_tip(app, "■") == "E-STOP (Esc)" and _toolbar_tip(app, "╬") == "All axes"
+
+
+def test_parameter_write_tells_how_a_c_or_d_row_takes_effect(app, monkeypatch):
+    """OMS2 05-30 is apply C, 01-23 apply D, 03-05 apply A (A_HMI NeedConfigNotice / NeedRePowerNotice)."""
+    from dexmart_hmi.pages import CalcDialog
+
+    _connect(app)
+    drive, infos = _drive(app), []
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda *a, **k: True)
+    monkeypatch.setattr("tkinter.messagebox.showinfo", lambda title, text, **k: infos.append(text))
+
+    def write(pid, target):
+        key = tuple(int(x) for x in pid.split("-"))
+        infos.clear()
+        d = CalcDialog(app, pid, {"eep": drive.eep[key], "ram": drive.ram[key]})
+        d.target.set(target)
+        d.display.set(str(drive.eep[key]))
+        d._ok()
+        _until(app, lambda: f"{pid} 已寫入" in app.status_label.cget("text"), 30.0)
+        _pump(app, 0.3)
+        return infos[:]
+
+    assert [t for t in write("05-30", "ram") if "請按 C (Configure) 生效" in t and "05-30" in t]
+    assert [t for t in write("05-30", "eep") if "請按 C (Configure) 生效" in t]
+    assert [t for t in write("01-23", "eep") if "請重新上電後生效" in t and "01-23" in t]
+    assert write("01-23", "ram") == []
+    assert write("03-05", "eep") == []

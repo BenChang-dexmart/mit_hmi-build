@@ -375,7 +375,8 @@ def test_double_click_on_a_ram_parameter_opens_the_keypad_on_ram_and_writes_thro
     keypad._ok()
     _until(app, lambda: drive.ram[(9, 17)] == 2, 30)
     _until(app, lambda: od.tree.set("3045:11", "value") == "2 (0x0002)")
-    assert drive.eep[(9, 17)] == 0 and not boxes
+    assert drive.eep[(9, 17)] == 0
+    assert boxes == [("showinfo", "提示資訊", "09-17 已寫入 2\n請按 C (Configure) 生效")]
     downloads = [r for r in _sdo(app, start) if r[0] == "down"]
     assert downloads == [("down", 0x3045, 0x11)]
     assert app.pages["params"].values["ram"]["09-17"] == 2

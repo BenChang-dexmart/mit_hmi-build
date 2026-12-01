@@ -180,6 +180,17 @@ def test_nmt_stop_disables_cia402_voltage_first(rig):
     assert dv.data[1:3] == b"\x40\x60" and dv.data[4] == 0 and nmt.data == bytes([0x02, 6])
 
 
+@pytest.mark.parametrize("command", [0x02, 0x80, 0x81, 0x82])
+def test_nmt_other_than_start_clears_a_written_net_io_x_first(rig, command):
+    """Gemini 66e5827 #1: in Stopped the drive takes no SDO, so a later X = 0 stop would time out."""
+    controller, motor, drive = rig
+    motor.write_net_io(1, confirm=True)
+    controller.nmt(command, 6, confirm=True)
+    *_, nmt = controller.transport.sent
+    assert nmt.data == bytes([command, 6])
+    assert drive.od[(0x3014, 0)] == 0 and not motor.net_io_on
+
+
 def test_close_reaches_every_motor_after_a_non_dexmart_error():
     d6, d7 = MockDrive(6), MockDrive(7)
     controller = Controller.mock(d6, d7, sdo_timeout=0.2)

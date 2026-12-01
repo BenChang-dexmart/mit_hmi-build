@@ -8250,7 +8250,7 @@ def test_net_io_stop_hands_a_minimaster_net_io_x_node_back_to_the_net_io_window(
     page.write()
     _until(multi, lambda: drive.od[(0x3014, 0)] == 1 and not multi.worker.busy())
     page.refresh(m)
-    _until(multi, lambda: not multi.worker.busy() and page.motion_on())
+    _until(multi, lambda: not multi.worker.busy() and not page._sending and page.motion_on())
     assert multi.control_holder(m) is None
     win.send_frame(_net_io_x_download(6, 2))
     assert "Net IO 控制中" in rec.errors.pop()
@@ -8292,7 +8292,7 @@ def test_net_io_stop_during_a_minimaster_net_io_x_download_leaves_no_hold(multi,
     page.write()
     _until(multi, lambda: drive.od[(0x3014, 0)] == 1 and not multi.worker.busy())
     page.refresh(m)
-    _until(multi, lambda: not multi.worker.busy() and page.motion_on())
+    _until(multi, lambda: not multi.worker.busy() and not page._sending and page.motion_on())
     assert multi.control_holder(m) is None
 
 
@@ -8306,17 +8306,95 @@ def test_net_io_window_x_after_a_minimaster_x_takes_the_node_from_minimaster(mul
     win.send_frame(_net_io_x_download(6, 1))
     _until(multi, lambda: drive.od[(0x3014, 0)] == 1 and not win.in_flight)
     page.refresh(m)
-    _until(multi, lambda: not multi.worker.busy() and page.motion_on())
+    _until(multi, lambda: not multi.worker.busy() and not page._sending and page.motion_on())
     for x in (0, 1) if zero_first else (1,):
         page.x_vars[0].set(bool(x))
         page.write()
         _until(multi, lambda x=x: drive.od[(0x3014, 0)] == x and not multi.worker.busy())
     page.refresh(m)
-    _until(multi, lambda: not multi.worker.busy() and page.motion_on())
+    _until(multi, lambda: not multi.worker.busy() and not page._sending and page.motion_on())
     assert multi.control_holder(m) is None
     win.send_frame(_net_io_x_download(6, 2))
     assert "Net IO 控制中" in rec.errors.pop()
     assert drive.od[(0x3014, 0)] == 1
+
+
+def _hold_worker(multi) -> threading.Event:
+    gate = threading.Event()
+    multi.worker.submit(lambda: gate.wait(5.0))
+    return gate
+
+
+@pytest.mark.parametrize("script", [False, True])
+def test_minimaster_x_after_a_queued_net_io_window_send_is_refused(multi, monkeypatch, tmp_path, script):
+    """Reviewer 66e5827 (1): the Net IO window's send is queued, not run, when Mini-Master's next X goes."""
+    rec = _recorder(multi, monkeypatch)
+    page, drive = _net_io(multi, {(9, 1): FWD}, x=0)
+    multi.access_level = 3
+    win = multi.minimaster
+    if script:
+        path = tmp_path / "netio.CL"
+        path.write_text(f"CMD {_net_io_x_download(6, 1)}\nDELAY 500\nCMD {_net_io_x_download(6, 2)}\n")
+        win.run_script(path)
+    else:
+        win.send_frame(_net_io_x_download(6, 1))
+    _until(multi, lambda: drive.od[(0x3014, 0)] == 1 and not win.in_flight)
+    gate = _hold_worker(multi)
+    page.x_vars[0].set(True)
+    page.write()
+    if script:
+        _until(multi, lambda: rec.errors or win.in_flight, timeout=3.0)
+    else:
+        win.send_frame(_net_io_x_download(6, 2))
+    gate.set()
+    _until(multi, lambda: not win.in_flight and not multi.worker.busy() and not win._script)
+    _pump(multi, 0.3)
+    assert drive.od[(0x3014, 0)] == 1
+    assert any("Net IO 控制中" in e for e in rec.errors)
+
+
+def test_minimaster_frame_after_a_queued_multidrive_send_is_refused(multi, monkeypatch):
+    """Reviewer 66e5827 (2): the Multi-Drive job has not prepared or marked its nodes when Mini-Master sends."""
+    _app, page, md_gate = _md_two_axes(multi, monkeypatch)
+    md_gate.set()
+    rec = _recorder(multi, monkeypatch)
+    drive = multi.controller.transport.drives[6]
+    drive.ram[(9, 1)] = FWD
+    multi.access_level = 3
+    win = multi.minimaster
+    gate = _hold_worker(multi)
+    try:
+        page.send_commands()
+        win.send_frame(_net_io_x_download(6, 1))
+        gate.set()
+        _until(multi, lambda: not win.in_flight and not multi.worker.busy() and not page._busy)
+        _pump(multi, 0.3)
+        assert drive.od[(0x3014, 0)] == 0
+        assert any("Multi-Drive 控制中" in e for e in rec.errors)
+    finally:
+        gate.set()
+        page.stop_all()
+        _until(multi, lambda: not multi.stopping() and not multi.worker.busy())
+
+
+def test_minimaster_job_checks_the_other_windows_again_right_before_the_frame(multi, monkeypatch):
+    """A window that took the node after the click and before the job ran: the job refuses on the worker."""
+    rec = _recorder(multi, monkeypatch)
+    _page, drive = _net_io(multi, {(9, 1): FWD}, x=0)
+    multi.access_level = 3
+    win = multi.minimaster
+    gate = _hold_worker(multi)
+    try:
+        win.send_frame(_net_io_x_download(6, 1))
+        assert win.in_flight and not rec.errors
+        multi.md_window.page.driven.add(6)
+        gate.set()
+        _until(multi, lambda: not win.in_flight)
+    finally:
+        gate.set()
+        multi.md_window.page.driven.discard(6)
+    assert drive.od[(0x3014, 0)] == 0
+    assert any("Multi-Drive 控制中" in e for e in rec.errors)
 
 
 def test_minimaster_command_list_is_refused_without_a_confirm_while_a_stop_runs(multi, monkeypatch, tmp_path):

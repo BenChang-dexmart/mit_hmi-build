@@ -2612,6 +2612,9 @@ class App(tk.Tk):
     def stopping(self) -> bool:
         return any(t.is_alive() for t in self.stop_threads)
 
+    def stop_pending_since(self, gen: int) -> bool:
+        return self.stop_gen != gen or self.stopping()
+
     def count_net_io_stops(self, motors) -> None:
         for m in motors:
             self._net_io_stop_counts[m.node] = next(self._net_io_stop_tickets)

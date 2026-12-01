@@ -8138,18 +8138,77 @@ def test_net_io_all_off_refuses_a_minimaster_net_io_x_queued_for_that_node(multi
     page.motor.multidrive().prepare()
     multi.access_level = 3
     win = multi.minimaster
+    reads = []
+    real_logic = page.motor._net_io_logic
+    monkeypatch.setattr(page.motor, "_net_io_logic", lambda: reads.append(1) or real_logic())
     gate = threading.Event()
     multi.worker.submit(lambda: gate.wait(5.0))
     try:
         win.send_frame(frame)
         page.all_off()
         _until(multi, lambda: not multi.stopping())
+        reads.clear()
     finally:
         gate.set()
     _until(multi, lambda: not win.in_flight)
-    assert "已按停止" in rec.errors.pop()
+    assert "已按停止" in rec.errors.pop() and not reads
     assert [v for _n, v in drive.rpdo_log if v.get((0x3051, 1)) == 0x14] == []
     assert drive.od[(0x3014, 0)] == 0 and not page.motor.net_io_on
+
+
+def test_minimaster_motion_frame_is_refused_without_a_confirm_while_a_stop_runs(multi, monkeypatch):
+    rec = _recorder(multi, monkeypatch)
+    _page, drive = _net_io(multi, {(9, 1): FWD}, x=0)
+    multi.access_level = 3
+    gate = threading.Event()
+    stop = threading.Thread(target=gate.wait, args=(5.0,), daemon=True)
+    stop.start()
+    multi.stop_threads = (*multi.stop_threads, stop)
+    try:
+        multi.minimaster.send_frame(_net_io_x_download(6, 1))
+    finally:
+        gate.set()
+        stop.join(5.0)
+    assert not rec.asked and "已按停止" in rec.errors.pop()
+    assert drive.od[(0x3014, 0)] == 0
+
+
+def test_minimaster_stop_again_runs_every_stop_when_one_fd_fails(multi, monkeypatch):
+    from dexmart_hmi.minimaster import Send
+
+    controller, win = multi.controller, multi.minimaster
+    disabled, stopped = [], []
+
+    def fd_fails():
+        raise TransportError("CAN send failed")
+
+    with monkeypatch.context() as patch, pytest.raises(SafetyError, match="CAN send failed"):
+        patch.setattr(controller.motors[6], "disable", fd_fails)
+        patch.setattr(controller.motors[7], "disable", lambda: disabled.append(7))
+        patch.setattr(controller, "run_stops", lambda motors: stopped.append([m.node for m in motors]) or {})
+        win._stop_again(controller, Send("motion", "x", lambda _s: None, (6, 7)), win.subids)
+    assert disabled == [7] and stopped == [[6, 7]]
+
+
+@pytest.mark.parametrize("window", ["minimaster", "multidrive"])
+def test_rpdo_net_io_0_is_refused_under_inverted_09_16_logic(multi, monkeypatch, window):
+    rec = _recorder(multi, monkeypatch)
+    page, drive = _net_io(multi, {(9, 1): FWD, (9, 16): 1}, x=0)
+    drive.ram[(1, 11)] = 2
+    multi.controller.nmt_start(6, confirm=True)
+    page.motor.multidrive().prepare()
+    multi.access_level = 3
+    if window == "minimaster":
+        multi.minimaster.send_frame("206#1400000000")
+        _until(multi, lambda: rec.errors and not multi.minimaster.in_flight)
+    else:
+        md = multi.md_window.page
+        md.rows[0]["cmd"].set(dict(md.commands)["NET_IO"])
+        md.rows[0]["d2"].set("0")
+        md.send_commands()
+        _until(multi, lambda: rec.errors and not md._busy)
+    assert "09-16" in rec.errors.pop()
+    assert [v for _n, v in drive.rpdo_log if v.get((0x3051, 1)) == 0x14] == []
 
 
 def test_net_io_all_off_keeps_a_looping_minimaster_command_list_from_setting_x_again(

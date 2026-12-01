@@ -3484,6 +3484,9 @@ class MitPage(ToolPage):
         if self.app.mit_group.page.holds(m):
             self.app.warn("Enable", T("Node {n} 由 {w} 控制中，請先停止。", n=m.node, w=T("MIT 多軸控制")))
             return
+        if self.app.stopping():
+            self.app.warn("Enable", T("已按停止，未送出"))
+            return
         refusal = self.app.mit_group.page.bus_refusal(self._rate())
         if refusal:
             self.app.warn("Enable", refusal)
@@ -3502,6 +3505,9 @@ class MitPage(ToolPage):
             return
         if self.app.stop_gen != gen:  # Esc while the box was open: a stop outranks the yes
             log.info("mit enable cancelled by a stop during the confirm", node=m.node)
+            return
+        if self.app.stopping():
+            self.app.warn("Enable", T("已按停止，未送出"))
             return
         self.stop_stream()
         _pos, _vel, kp, kd, tau = self._target()
@@ -3537,7 +3543,7 @@ class MitPage(ToolPage):
             if isinstance(pos, BaseException):
                 self._stop_stream_for_fd(streamer)
                 self._send_fd(m)
-                self.app.stop_net_io([m])
+                self.app.stop_written_net_io([m])
                 log.error(
                     "mit enable failed", node=m.node, error=brief(pos)
                 )  # bench 2026-11-16: left no trace
@@ -3566,7 +3572,7 @@ class MitPage(ToolPage):
             return
         if self._send_fd(m):
             log.info("mit disable", node=m.node)
-        self.app.stop_net_io([m])
+        self.app.stop_written_net_io([m])
 
     def _stop_stream_for_fd(self, streamer=None) -> None:
         """Stop streamer (default: the window's stream) before an FD; a failure is logged, never skips the FD."""
@@ -3890,9 +3896,16 @@ class NetIoPage(ToolPage):
             self.app.warn(T("寫入 Net IO X"), reason)
             return
 
+        stopped = ""
+
+        def stop() -> bool:
+            nonlocal stopped
+            stopped = self._stopped_since(m.node, gen, count)
+            return bool(stopped)
+
         def send():
-            if x and (reason := self._stopped_since(m.node, gen, count)):
-                raise SafetyError(reason)
+            if x and stop():
+                raise SafetyError(stopped)
             if _net_io_params(m) != snapshot:  # also for 0: under inverted 09-16 logic 0 switches inputs on
                 raise ConfigError(
                     T(
@@ -3901,13 +3914,6 @@ class NetIoPage(ToolPage):
                     )
                 )
             log.info("net io write", node=m.node, x=f"{x:04X}h")
-            stopped = ""
-
-            def stop() -> bool:
-                nonlocal stopped
-                stopped = self._stopped_since(m.node, gen, count)
-                return bool(stopped)
-
             try:
                 m.write_net_io(x, confirm=True, stop=stop if x else None)
             except SafetyError as exc:
@@ -3918,7 +3924,7 @@ class NetIoPage(ToolPage):
         def ended(result):
             self._sending -= 1
             if isinstance(result, BaseException) and (
-                self.app.stop_gen != gen or self.app.net_io_stop_count(m.node) != count
+                stopped or self.app.stop_gen != gen or self.app.net_io_stop_count(m.node) != count
             ):
                 self.clear_ticks()
             if not isinstance(result, JobCancelled) and self.motor is m:
@@ -3940,7 +3946,7 @@ class NetIoPage(ToolPage):
             return
         self.clear_ticks()
         log.info("net io all off", node=m.node)
-        self.app.clear_net_io([m], lambda m: m.stop_net_io(confirm=True))
+        self.app.stop_net_io([m])
 
     def clear_ticks(self):
         for var in self.x_vars:

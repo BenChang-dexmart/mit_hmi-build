@@ -258,6 +258,9 @@ class MitGroupPage(ttk.Frame):
         self.note.configure(text=text)
         self.app.warn(T("MIT 多軸控制"), text, parent=self)
 
+    def _stopping_refusal(self) -> str:
+        return T("已按停止，未送出") if self.app.stopping() else ""
+
     def _held_refusal(self, motors: dict) -> str:
         """The refusal for the first picked axis that another window controls now; "" when none is held."""
         for n, m in motors.items():
@@ -276,7 +279,7 @@ class MitGroupPage(ttk.Frame):
             self._refuse(T("請勾選要控制的軸"))
             return
         motors = {n: controller.motors[n] for n in picked}
-        refusal = self._held_refusal(motors)
+        refusal = self._held_refusal(motors) or self._stopping_refusal()
         if refusal:
             self._refuse(refusal)
             return
@@ -315,7 +318,7 @@ class MitGroupPage(ttk.Frame):
         if self.app.stop_gen != gen:  # Esc while the box was open: a stop outranks the yes
             log.info("mit group enable cancelled by a stop during the confirm")
             return
-        refusal = self._held_refusal(motors)  # an axis taken while the box was open: nothing starts
+        refusal = self._held_refusal(motors) or self._stopping_refusal()  # an axis taken or a stop meanwhile
         if refusal:
             self._refuse(refusal)
             return
@@ -369,7 +372,7 @@ class MitGroupPage(ttk.Frame):
             if isinstance(result, BaseException):  # FD to the whole group again: harmless after a stop
                 self._stop_group(group)
                 if not isinstance(result, JobCancelled):
-                    self.app.stop_net_io([m for m, _s in group.values()])
+                    self.app.stop_written_net_io([m for m, _s in group.values()])
                     log.error("mit group enable failed", error=brief(result))
                     self.after(0, lambda: self.app.warn("Enable", describe(result), parent=self))
                 self._show_selected()
@@ -418,7 +421,7 @@ class MitGroupPage(ttk.Frame):
         self.app.stop_gen += 1
         group = self.group
         self._stop_group(group)
-        self.app.stop_net_io([m for m, _s in group.values()])
+        self.app.stop_written_net_io([m for m, _s in group.values()])
 
     def _stop_group(self, group):
         """Streams stop, then FD to every axis of the group, on the Tk thread (disable() is lock-free)."""

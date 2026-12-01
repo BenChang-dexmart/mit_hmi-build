@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from tkinter import messagebox, ttk
-from typing import Any, Literal
+from typing import AbstractSet, Any, Literal
 
 from dexmart import Controller, __version__
 from dexmart.models import get_model
@@ -2413,7 +2413,8 @@ class App(tk.Tk):
             return
         motors = list(controller.motors.values())
         net_io = [m for m in motors if m._net_io_written]
-        self._start_stops(lambda failed: self._run_stops(controller, motors, failed), net_io)
+        cia402 = {m.node for m in motors if m._cia402 is not None}
+        self._start_stops(lambda failed: self._run_stops(controller, motors, failed), net_io, cia402)
         if fd_errors:
             detail = "; ".join(f"Node {n}: {', '.join(e)}" for n, e in sorted(fd_errors.items()))
             log.error("emergency stop: FD not sent", detail=detail)
@@ -2427,23 +2428,24 @@ class App(tk.Tk):
             return
         self.note(T("已送出停止（FD）"), theme.DANGER)
 
-    def _start_stops(self, run, net_io) -> None:
+    def _start_stops(self, run, net_io, cia402: AbstractSet[int] = frozenset()) -> None:
         failed: dict[int, list[str]] = {}
         thread = threading.Thread(target=run, args=(failed,), name="hmi-estop", daemon=True)
         thread.start()
         self.stop_threads = (*self.stop_threads, thread)
-        self.after(100, lambda: self._await_stops(thread, failed, net_io))
+        self.after(100, lambda: self._await_stops(thread, failed, net_io, cia402))
 
-    def stop_net_io(self, motors) -> None:
-        """FD does not stop a run a Net IO input started (bench 2026-11-16)."""
+    def stop_written_net_io(self, motors) -> None:
+        """FD does not stop a run a Net IO input started (bench 2026-11-16): X = 0 where this session wrote X."""
         self._count_net_io_stops(motors)
         motors = [m for m in motors if m._net_io_written]
         if motors:
             self._start_net_io_stops(motors, lambda m: m._net_io_off())
 
-    def clear_net_io(self, motors, off) -> None:
+    def stop_net_io(self, motors) -> None:
+        """Motor.stop_net_io for each motor: also an X from before the connection."""
         self._count_net_io_stops(motors)
-        self._start_net_io_stops(motors, off)
+        self._start_net_io_stops(motors, lambda m: m.stop_net_io(confirm=True))
 
     def _start_net_io_stops(self, motors, off) -> None:
         def run(failed):
@@ -2485,12 +2487,14 @@ class App(tk.Tk):
             if c is not None and c.enabled:
                 failed.setdefault(m.node, []).append("CiA 402 Disable Voltage not acknowledged")
 
-    def _await_stops(self, thread, failed: dict, net_io=()) -> None:
-        """Tk thread: a box (the status bar while MIT streams on another axis) once the stop thread has ended
-        with a stop that failed or was not acknowledged.
-        net_io: the motors whose Net IO X this session wrote (the stops clear it)."""
+    def _await_stops(self, thread, failed: dict, net_io=(), cia402: AbstractSet[int] = frozenset()) -> None:
+        """Tk thread: a box once the stop thread has ended with a stop that failed or was not acknowledged.
+        It stays modal when a failed node had a CiA 402 object (src/dexmart_hmi/CLAUDE.md); otherwise it goes
+        to the status bar while MIT streams on another axis.
+        net_io: the motors whose Net IO X this session wrote (the stops clear it).
+        cia402: the nodes that had a CiA 402 object when the stop started."""
         if thread.is_alive():
-            self.after(100, lambda: self._await_stops(thread, failed, net_io))
+            self.after(100, lambda: self._await_stops(thread, failed, net_io, cia402))
             return
         self.stop_threads = tuple(t for t in self.stop_threads if t is not thread)
         page = self.netio.page
@@ -2499,7 +2503,8 @@ class App(tk.Tk):
         if failed:
             detail = "; ".join(f"Node {n}: {', '.join(e)}" for n, e in sorted(failed.items()))
             log.error("emergency stop: stop not confirmed", detail=detail)
-            self.error(T("緊急停止"), T("停止命令沒有確認，請立即切斷馬達電源！\n（{e}）", e=detail))
+            show = messagebox.showerror if failed.keys() & cia402 else self.error
+            show(T("緊急停止"), T("停止命令沒有確認，請立即切斷馬達電源！\n（{e}）", e=detail))
 
     def control_holder(self, m=None) -> str:
         """Name of the window that controls motor m (default: the current axis) right now, else ""."""

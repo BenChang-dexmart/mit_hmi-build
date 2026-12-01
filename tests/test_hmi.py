@@ -6957,7 +6957,7 @@ def test_net_io_send_refused_by_a_net_io_stop_clears_its_ticks(multi, monkeypatc
     try:
         page.x_vars[0].set(True)
         page.write()
-        multi.stop_net_io([page.motor])
+        multi.stop_written_net_io([page.motor])
         stop.start()
         multi.stop_threads = (*multi.stop_threads, stop)
         gate.set()
@@ -6967,6 +6967,25 @@ def test_net_io_send_refused_by_a_net_io_stop_clears_its_ticks(multi, monkeypatc
     finally:
         gate.set()
         stop_ends.set()
+
+
+def test_net_io_send_refused_by_another_axis_stop_clears_its_ticks(multi, monkeypatch):
+    _quiet(monkeypatch, multi)
+    page, drive = _net_io(multi, {(9, 1): FWD}, x=0)
+    gate = threading.Event()
+    multi.worker.submit(lambda: gate.wait(5.0))
+    ends = threading.Event()
+    try:
+        page.x_vars[0].set(True)
+        page.write()
+        ends = _start_a_stop_thread(multi)
+        gate.set()
+        _until(multi, lambda: not page._sending and not multi.worker.busy())
+        _pump(multi, 0.2)
+        assert drive.od[(0x3014, 0)] == 0 and not page.x_vars[0].get()
+    finally:
+        gate.set()
+        ends.set()
 
 
 def test_a_failed_mit_enable_whose_fd_also_failed_shows_the_cut_power_box_first(multi, monkeypatch):
@@ -7131,6 +7150,72 @@ def test_a_net_io_stop_that_fails_while_another_axis_streams_mit_goes_to_the_sta
     assert asked == [] and "09-16" in multi.status_label.cget("text")
     assert 7 in group.group and drive.od[(0x3014, 0)] == 1
     group.disable()
+
+
+@pytest.mark.parametrize("cia402", [True, False])
+def test_a_failed_stop_box_stays_modal_only_on_a_cia402_axis_while_mit_streams(multi, monkeypatch, cia402):
+    boxes = []
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda title, *a, **k: boxes.append(title))
+    if cia402:
+        multi.controller.motors[7].cia402()
+    monkeypatch.setattr(multi.controller, "run_stops", lambda motors: {7: ["OSError: link down"]})
+    multi.emergency_stop()
+    monkeypatch.setattr(multi, "mit_active", lambda: True)
+    _until(multi, lambda: not multi.stop_threads)
+    _pump(multi, 0.2)
+    assert boxes == (["緊急停止"] if cia402 else [])
+    assert ("link down" in multi.status_label.cget("text")) is not cia402
+
+
+def _start_a_stop_thread(multi) -> threading.Event:
+    ends = threading.Event()
+    stop = threading.Thread(target=lambda: ends.wait(5), daemon=True)
+    stop.start()
+    multi.stop_threads = (*multi.stop_threads, stop)
+    return ends
+
+
+@pytest.mark.parametrize("during_confirm", [False, True])
+def test_mit_enable_is_refused_while_a_stop_thread_runs(multi, monkeypatch, during_confirm):
+    _quiet(monkeypatch, multi)
+    warned, ends = [], []
+    monkeypatch.setattr(multi, "warn", lambda title, text, parent=None: warned.append(text))
+    if during_confirm:
+        monkeypatch.setattr(
+            multi, "confirm", lambda *a, **k: ends.append(_start_a_stop_thread(multi)) or True
+        )
+    else:
+        ends.append(_start_a_stop_thread(multi))
+    multi.run(multi.motor.prepare)
+    try:
+        multi.mit.page.enable()
+        _pump(multi, 0.3)
+        assert warned == ["已按停止，未送出"] and not multi.mit.page.active()
+        assert not any(d.enabled for d in multi.controller.transport.drives.values())
+    finally:
+        for e in ends:
+            e.set()
+
+
+@pytest.mark.parametrize("during_confirm", [False, True])
+def test_mit_group_enable_is_refused_while_a_stop_thread_runs(multi, monkeypatch, during_confirm):
+    page, _asked = _group(multi, monkeypatch)
+    warned, ends = [], []
+    monkeypatch.setattr(multi, "warn", lambda title, text, parent=None: warned.append(text))
+    if during_confirm:
+        monkeypatch.setattr(
+            multi, "confirm", lambda *a, **k: ends.append(_start_a_stop_thread(multi)) or True
+        )
+    else:
+        ends.append(_start_a_stop_thread(multi))
+    try:
+        page.enable()
+        _pump(multi, 0.3)
+        assert warned == ["已按停止，未送出"] and not page.active() and not page.group
+        assert not any(d.enabled for d in multi.controller.transport.drives.values())
+    finally:
+        for e in ends:
+            e.set()
 
 
 def test_mit_group_axis_switch_and_closing_it_idle_are_not_stops(multi):

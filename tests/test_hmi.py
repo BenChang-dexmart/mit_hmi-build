@@ -6948,6 +6948,36 @@ def test_a_failed_mit_enable_switches_off_the_net_io_inputs(multi, monkeypatch, 
     _until(multi, lambda: drive.od[(0x3014, 0)] == 0 and not m._net_io_written)
 
 
+@pytest.mark.parametrize("which", ["single", "group"])
+def test_an_mit_enable_undone_by_a_disable_on_another_axis_switches_off_its_net_io(multi, monkeypatch, which):
+    page, drive, m = _x_on(multi, monkeypatch, {(9, 1): FWD})
+    gate, fc = threading.Event(), threading.Event()
+    wait_state = m.wait_state
+
+    def after_the_fc(*a, **k):
+        fc.set()
+        gate.wait(5.0)
+        return wait_state(*a, **k)
+
+    monkeypatch.setattr(m, "wait_state", after_the_fc)
+    try:
+        if which == "single":
+            multi.run(m.prepare)
+            multi.mit.page.enable()
+            _until(multi, fc.is_set)
+            _mit_stop(multi, monkeypatch, multi.controller.motors[7], "disable")
+        else:
+            multi.mit_group.show()
+            multi.mit_group.page.rows[m.node]["on"].set(True)
+            multi.mit_group.page.enable()
+            _until(multi, fc.is_set)
+            monkeypatch.setattr(multi.mit.page, "motor", multi.controller.motors[7])
+            multi.mit.page.disable()
+    finally:
+        gate.set()
+    _until(multi, lambda: drive.od[(0x3014, 0)] == 0 and not m._net_io_written)
+
+
 def test_net_io_send_refused_by_a_net_io_stop_clears_its_ticks(multi, monkeypatch):
     _quiet(monkeypatch, multi)
     page, drive = _net_io(multi, {(9, 1): FWD}, x=0)
@@ -7124,6 +7154,54 @@ def test_net_io_all_off_refuses_a_multidrive_net_io_queued_for_that_node(multi, 
     _until(multi, lambda: not md._busy)
     assert [v for _n, v in drive.rpdo_log if v.get((0x3051, 1)) == 0x14] == []
     assert drive.od[(0x3014, 0)] == 0 and not page.motor._net_io_written
+
+
+def test_net_io_all_off_before_the_first_read_still_refuses_a_queued_multidrive_net_io(multi, monkeypatch):
+    _quiet(monkeypatch, multi)
+    page, drive = _net_io(multi, {(9, 1): FWD}, x=0)
+    page._read_node = None
+    drive.ram[(1, 11)] = 2
+    multi.controller.nmt_start(6, confirm=True)
+    md = multi.md_window.page
+    md.rows[0]["cmd"].set(dict(md.commands)["NET_IO"])
+    md.rows[0]["d2"].set("1")
+    gate = threading.Event()
+    multi.worker.submit(lambda: gate.wait(5.0))
+    try:
+        md.send_commands()
+        page.all_off()
+    finally:
+        gate.set()
+    _until(multi, lambda: not md._busy)
+    assert [v for _n, v in drive.rpdo_log if v.get((0x3051, 1)) == 0x14] == []
+    assert drive.od[(0x3014, 0)] == 0
+
+
+def test_multidrive_net_io_stop_refusal_goes_to_the_status_bar_while_mit_streams(multi, monkeypatch):
+    _quiet(monkeypatch, multi)
+    boxes = []
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda *a, **k: boxes.append(a))
+    monkeypatch.setattr(multi, "mit_active", lambda: True)
+    md = multi.md_window.page
+    md.rows[0]["cmd"].set(dict(md.commands)["NET_IO"])
+    md.rows[0]["d2"].set("1")
+    ends = _start_a_stop_thread(multi)
+    try:
+        md.send_commands()
+    finally:
+        ends.set()
+    assert boxes == [] and "Net IO" in multi.status_label.cget("text")
+
+
+def test_mit_disable_unticks_the_net_io_window_of_its_axis_at_once(multi, monkeypatch):
+    page, drive, m = _x_on(multi, monkeypatch, {(9, 1): FWD})
+    gate = _hold_the_stop_thread(monkeypatch, m)
+    try:
+        multi.mit.page.disable()
+        assert not page.x_vars[0].get()
+    finally:
+        gate.set()
+    _until(multi, lambda: drive.od[(0x3014, 0)] == 0 and not multi.stopping())
 
 
 def test_net_io_all_off_clears_an_x_whose_racing_send_ended_with_its_result_unknown(multi, monkeypatch):

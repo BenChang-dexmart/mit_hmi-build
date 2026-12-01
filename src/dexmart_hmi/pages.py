@@ -3513,6 +3513,7 @@ class MitPage(ToolPage):
         _pos, _vel, kp, kd, tau = self._target()
         streamer = self.streamer = MitStreamer(m, self._rate())
         self._enabling = True
+        undone = []
 
         def cancelled():
             return self.app.stop_gen != gen or streamer is not self.streamer
@@ -3533,6 +3534,7 @@ class MitPage(ToolPage):
             if cancelled():  # a stop landed during the FC: undo
                 streamer.stop()
                 m.disable()
+                undone.append(m)
                 return None
             return pos
 
@@ -3550,6 +3552,7 @@ class MitPage(ToolPage):
                 self.after(0, lambda: self.app.error("Enable", describe(pos), parent=self))
                 return
             if pos is None:
+                self.app.stop_written_net_io(undone)
                 return
             self._enabled_gen, self._enabled_motor = gen, m
             self._check = ("ok", "")
@@ -3941,10 +3944,13 @@ class NetIoPage(ToolPage):
         self._send(m, x)
 
     def all_off(self):
-        m = self._writable()
+        m = self.app.require_motor()
         if m is None:
             return
         self.clear_ticks()
+        self.app.count_net_io_stops([m])
+        if self._writable() is None:
+            return
         log.info("net io all off", node=m.node)
         self.app.stop_net_io([m])
 

@@ -167,12 +167,9 @@ def test_an_x_of_0_that_cannot_follow_a_raced_net_io_write_is_not_reported_as_se
     assert controller.run_stops([motor]) == {} and drive.od[(0x3014, 0)] == 0
 
 
-@pytest.mark.parametrize("index, value, control", [(0x6040, 0x0F, "CiA 402"), (0x3014, 1, "Net IO")])
-def test_the_control_stays_on_when_the_stop_was_acknowledged_and_the_one_after_the_write_failed(
-    od, index, value, control
-):
-    """The stop's own disable voltage or X = 0 was acknowledged and took the control off, but which of the
-    two frames the drive took last is not known: the next stop must send it again."""
+def test_cia402_stays_on_when_the_stop_was_acknowledged_and_the_one_after_the_write_failed(od):
+    """The stop's own disable voltage was acknowledged and took CiA 402 off, but which of the two frames the
+    drive took last is not known: the next stop must send it again."""
     controller, motor, drive = od
     drive.ram[(1, 11)] = 5
     transport = controller.transport
@@ -184,13 +181,33 @@ def test_the_control_stays_on_when_the_stop_was_acknowledged_and_the_one_after_t
     _flag_a_stop_after_the_download(motor, stop_then_lose_the_bus)
     try:
         with pytest.raises(StopNotSentError):
-            motor.write_object(_entry(index), value, confirm=True)
+            motor.write_object(_entry(0x6040), 0x0F, confirm=True)
     finally:
         transport.fail_send = False
-    assert control in (motor.object_write_refusal(_entry(0x1017)) or "")
+    assert "CiA 402" in (motor.object_write_refusal(_entry(0x1017)) or "")
     start = len(transport.sent)
     assert controller.run_stops([motor]) == {}
-    assert _downloads(controller, start) == [(index, 0, b"\x00\x00")]
+    assert _downloads(controller, start) == [(0x6040, 0, b"\x00\x00")]
+
+
+def test_a_net_io_stop_acknowledged_after_an_object_x_is_the_last_x(od):
+    """The Net IO lock puts a stop's X = 0 after an X that passed its check, so the drive took X = 0 last:
+    acknowledged, it leaves nothing to clear, and the write reports the stop that followed it."""
+    controller, motor, drive = od
+    transport = controller.transport
+
+    def stop_then_lose_the_bus(m):
+        assert controller.run_stops([m]) == {}
+        transport.fail_send = True
+
+    fired = _stop_once_after(motor, "write_net_io", stop_then_lose_the_bus)
+    try:
+        with pytest.raises(SafetyError, match="X = 0 was sent after it"):
+            motor.write_object(_entry(0x3014), 1, confirm=True)
+    finally:
+        transport.fail_send = False
+    assert fired and drive.od[(0x3014, 0)] == 0
+    assert motor.object_write_refusal(_entry(0x1017)) is None
 
 
 def _enable_on_the_cia402_page(motor, drive, velocity: int = 0) -> None:

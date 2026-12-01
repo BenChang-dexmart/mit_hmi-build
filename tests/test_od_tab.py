@@ -1221,6 +1221,37 @@ def test_net_io_all_off_drops_an_x_queued_from_the_od_tab(app, boxes, monkeypatc
     assert drive.od[(0x3014, 0)] == 0
 
 
+def test_an_od_x_confirmed_while_a_net_io_stop_still_runs_is_not_written(app, boxes, monkeypatch):
+    """The dialog's count can already include 全部取消 (its row read ended just before the press): while that
+    stop's thread runs, its X = 0 may already be out, so an X confirmed now would be the last X."""
+    od = _show(app)
+    _connect(app)
+    app.set_access_level(3)
+    page, drive = _net_io(app)
+    _settle(app)
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda *a, **k: True)
+    _double_click(app, od, "3014")
+    _until(app, lambda: _object_dialogs(app))
+    [dialog] = _object_dialogs(app)
+    m, release = app.motor, threading.Event()
+    real = m.stop_net_io
+
+    def held(**kw):
+        real(**kw)
+        release.wait(5)
+
+    monkeypatch.setattr(m, "stop_net_io", held)
+    page.all_off()
+    _until(app, app.stopping)
+    dialog.net_io_stops = app.net_io_stop_count(m.node)
+    dialog.value.set("1")
+    dialog._ok()
+    release.set()
+    _until(app, lambda: not app.stopping() and app.param_writes == 0)
+    _pump(app, 0.3)
+    assert drive.od[(0x3014, 0)] == 0
+
+
 def _hold_download(motor, monkeypatch, index: int = 0x6040):
     """The next download of `index` to `motor` goes out and then waits: (went out, let it return)."""
     in_flight, release = threading.Event(), threading.Event()

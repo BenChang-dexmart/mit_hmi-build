@@ -664,10 +664,12 @@ class ObjectDialog(tk.Toplevel):
         )
 
     def _stopped(self) -> bool:
+        """A stop for this axis since the dialog opened. For 3014h also a Net IO stop (全部取消, MIT Disable)
+        counted, pending or still running: its X = 0 may go out before this X."""
         app, m = self.app, self.motor
         net_io = object_route(self.entry.index) is ObjectPath.NET_IO
         return app.stops_for(m) != self.stops or (
-            net_io and app.net_io_stop_count(m.node) != self.net_io_stops
+            net_io and (app.net_io_stopping(m.node) or app.net_io_stop_count(m.node) != self.net_io_stops)
         )
 
     def _gone(self, is_stop: bool) -> bool:

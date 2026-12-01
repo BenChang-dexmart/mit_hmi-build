@@ -3563,8 +3563,8 @@ class MitPage(ToolPage):
         m = self.motor
         if m is None:
             return
-        if self._send_fd(m):  # lock-free, on the Tk thread
-            log.info("mit disable", node=m.node)  # after the FD: a slow log write must not delay it
+        if self._send_fd(m):
+            log.info("mit disable", node=m.node)
         self.app.stop_net_io([m])
 
     def _stop_stream_for_fd(self, streamer=None) -> None:
@@ -3706,12 +3706,7 @@ def _net_io_params(m):
     return raws[:15], raws[15]
 
 
-def _net_io_all_off(m) -> None:
-    """全部取消's X = 0. X this session wrote: the Net IO stop (ungated, so it retries an X = 0 that got no
-    reply). X on from before the connection: a write of 0, refused where 09-16 would make 0 switch inputs on."""
-    if m._net_io_written:
-        m._net_io_off()
-        return
+def _clear_x_from_before_the_connection(m) -> None:
     if reason := m.net_io_stop_refusal():
         raise SafetyError(reason)
     m.write_net_io(0, confirm=True)
@@ -3899,8 +3894,7 @@ class NetIoPage(ToolPage):
         return ""
 
     def _send(self, m, x: int):
-        """Write X only if 09-01..16 still match what the window shows (no stale labels). The emergency stop
-        neither drops an X = 0 from the queue nor refuses it."""
+        """Write X only if 09-01..16 still match what the window shows (no stale labels)."""
         snapshot, gen, off = self._snapshot, self.app.stop_gen, self._all_off_gen
         if x and (reason := self._stopped_since(m.node, gen, off)):
             self.app.warn(T("寫入 Net IO X"), reason)
@@ -3949,14 +3943,16 @@ class NetIoPage(ToolPage):
         self._send(m, x)
 
     def all_off(self):
-        """A stop of this axis: no box, queued sends refused, X = 0 on a stop thread as the emergency stop."""
         m = self._writable()
         if m is None:
             return
         self._all_off_gen += 1
         self.clear_ticks()
         log.info("net io all off", node=m.node)
-        self.app.stop_net_io([m], _net_io_all_off)
+        if m._net_io_written:
+            self.app.stop_net_io([m])
+        else:
+            self.app.clear_net_io([m], _clear_x_from_before_the_connection)
 
     def clear_ticks(self):
         for var in self.x_vars:

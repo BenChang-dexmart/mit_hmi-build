@@ -6534,7 +6534,6 @@ def test_net_io_all_off_survives_the_emergency_stop(multi, monkeypatch):
 
 
 def test_net_io_all_off_is_not_queued_behind_the_worker(multi, monkeypatch):
-    """全部取消 is a stop: X = 0 lands while a slow job holds the worker, and the ticks clear at the click."""
     _quiet(monkeypatch, multi)
     page, drive = _net_io(multi, {(9, 1): 1}, x=1)
     gate = threading.Event()

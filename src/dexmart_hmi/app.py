@@ -2427,29 +2427,23 @@ class App(tk.Tk):
         self.note(T("已送出停止（FD）"), theme.DANGER)
 
     def _start_stops(self, run, net_io) -> None:
-        """run(failed) on a stop thread: stopping() holds until it ends, then _await_stops."""
         failed: dict[int, list[str]] = {}
         thread = threading.Thread(target=run, args=(failed,), name="hmi-estop", daemon=True)
         thread.start()
         self.stop_threads = (*self.stop_threads, thread)
         self.after(100, lambda: self._await_stops(thread, failed, net_io))
 
-    def stop_net_io(self, motors, off=None) -> None:
-        """Net IO X = 0 on a stop thread, after the caller's FD: FD does not stop a run a Net IO input started
-        (bench 2026-11-16). off(m) is the X = 0 per motor; the default, Motor._net_io_off, runs only for the
-        motors whose X this session wrote. No X != 0 goes out while it runs (stopping())."""
-        if off is None:
-            motors = [m for m in motors if m._net_io_written]
-            if not motors:
-                return
+    def stop_net_io(self, motors) -> None:
+        """FD does not stop a run a Net IO input started (bench 2026-11-16)."""
+        motors = [m for m in motors if m._net_io_written]
+        if motors:
+            self.clear_net_io(motors, lambda m: m._net_io_off())
 
+    def clear_net_io(self, motors, off) -> None:
         def run(failed):
             for m in motors:
                 try:
-                    if off is None:
-                        m._net_io_off()
-                    else:
-                        off(m)
+                    off(m)
                 except Exception as exc:
                     failed.setdefault(m.node, []).append(f"{type(exc).__name__}: {exc}")
 

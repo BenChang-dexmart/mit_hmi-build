@@ -1446,6 +1446,23 @@ def test_cia402_is_a_tool_window_not_a_tab(cia):
     assert not _page(app).shown() and app.cia402.state() == "withdrawn"
 
 
+def test_a_long_tab_label_is_not_cut_off(app):
+    import tkinter.font
+
+    app.deiconify()
+    app.od_var.set(True)
+    app._od_toggled()
+    app.update()
+    od = app.notebook.index(app.pages["od"])
+    tab_width = sum(
+        1
+        for x in range(app.notebook.winfo_width())
+        if app.notebook.identify(x, 12) and app.notebook.index(f"@{x},12") == od
+    )
+    label = tkinter.font.nametofont("TkDefaultFont").measure(app.notebook.tab(od, "text"))
+    assert tab_width >= label
+
+
 def test_cia402_every_mode_is_open_and_modes_lock_while_active(cia):
     from dexmart_hmi.i18n import T
     from dexmart_hmi.pages import CIA402_MODES

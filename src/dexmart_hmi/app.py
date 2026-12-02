@@ -2464,7 +2464,6 @@ class App(tk.Tk):
 
         def show(result):
             text, hw_section = result
-            # the level is read again: it may have dropped while the job waited in the queue
             if hw_section is None or self.access_level < 3 or self.mit_active():
                 self.info(T("驅動器資料"), text)
                 return

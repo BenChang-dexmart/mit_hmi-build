@@ -60,8 +60,8 @@ def read_rows(sdo, items: list[DataItem], address=modbus_to_sdo) -> list[Reading
     return out
 
 
-def read_items(sdo, items: list[DataItem], address=modbus_to_sdo) -> dict[str, Reading]:
-    return {r.key: r for r in read_rows(sdo, items, address)}
+def read_items(sdo, items: list[DataItem]) -> dict[str, Reading]:
+    return {r.key: r for r in read_rows(sdo, items)}
 
 
 def read_diagnosis(sdo, items: list[DiagItem], optables: OpTables | None = None) -> list[DiagReading]:

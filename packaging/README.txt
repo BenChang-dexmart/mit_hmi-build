@@ -2,7 +2,7 @@ Dexmart HMI @VERSION@
 Dexmart 關節模組（PJI57／PJI78／PJI106）的參數、監視、診斷與 控制（MIT、CiA 402、Multi-Drive）。授權條款見 LICENSE。
 
 快速開始
-  執行 DexmartHMI-@VERSION@-Windows-Setup.exe，按「是」允許系統管理員權限，選擇安裝位置。
+  執行 Dexmart_hmi_setup.exe（版本 @VERSION@），按「是」允許系統管理員權限，選擇安裝位置。
   會一起裝好 gs_usb 轉接器（InnoMaker／candleLight）的 WinUSB 驅動，不用 Zadig；裝完從開始選單或安裝資料夾開啟。
   安裝檔沒有程式碼簽章：若出現「Windows 已保護您的電腦」，按「其他資訊」→「仍要執行」。
   接好轉接器、CAN 線，馬達上電，再開程式：會自動找到馬達並連線。

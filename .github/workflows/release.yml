@@ -1,6 +1,6 @@
 # Tag v<version> (matching src/dexmart/__init__.py) → Linux build on ubuntu-22.04 (glibc 2.35: runs on Ubuntu 22.04
 # and newer; checked), Windows build on a real Windows runner, then on the draft GitHub Release only:
-#   DexmartHMI-<ver>-Windows-Setup.exe  installer with the signed WinUSB driver for gs_usb (no Zadig); test-installed here
+#   Dexmart_hmi_setup.exe  installer (version in its file properties) with the signed WinUSB driver for gs_usb (no Zadig); test-installed here
 # The .deb (/opt + menu entry + udev rules) is still built and test-installed, not released (2026-11-30).
 # Mock runs are not hardware tests, and no adapter is plugged into the runners: driver binding needs a real PC.
 # No backslash escapes in this file (the CAN guard reads them as obfuscation): grep/cut, forward slashes.
@@ -128,7 +128,7 @@ jobs:
         run: |
           # the runner's own store must not make the check pass: drop the signing certificate first
           Get-ChildItem Cert:/CurrentUser/My | Where-Object Subject -like "*Dexmart HMI WinUSB*" | Remove-Item
-          $setup = Get-ChildItem release/*-Windows-Setup.exe | Select-Object -First 1
+          $setup = Get-ChildItem release/Dexmart_hmi_setup.exe | Select-Object -First 1
           $p = Start-Process $setup.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/TASKS=winusb','/LOG=setup.log' -Wait -PassThru
           Get-Content setup.log -Tail 40
           if ($p.ExitCode -ne 0) { throw "setup exit $($p.ExitCode)" }
@@ -155,7 +155,7 @@ jobs:
           name: windows
           retention-days: 1
           path: |
-            release/*-Windows-Setup.exe
+            release/Dexmart_hmi_setup.exe
   release:
     needs: [linux, windows]
     runs-on: ubuntu-latest
@@ -173,7 +173,7 @@ jobs:
           test "v$ver" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME, __version__ $ver"; exit 1; }
       - run: |
           # one uploaded path: the artifact root is its folder, so the file sits at the top
-          mkdir release && cp built/windows/*-Windows-Setup.exe release/
+          mkdir release && cp built/windows/Dexmart_hmi_setup.exe release/
           sha256sum release/*
       - uses: actions/upload-artifact@v4
         with:

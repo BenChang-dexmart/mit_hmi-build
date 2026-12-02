@@ -31,17 +31,29 @@ WizardImageFile=wizard\large-100.bmp,wizard\large-150.bmp,wizard\large-200.bmp
 WizardSmallImageFile=wizard\small-100.bmp,wizard\small-150.bmp,wizard\small-200.bmp
 ; the welcome page shows the large image and the version, which the file name no longer carries
 DisableWelcomePage=no
+; 繁體中文／English chosen at start (user 2026-12-02)
+ShowLanguageDialog=yes
 UninstallDisplayIcon={app}\DexmartHMI.ico
 SetupIconFile=DexmartHMI.ico
 LicenseFile=..\LICENSE-customer.txt
 
 [Languages]
-; Traditional Chinese only (user 2026-12-02). Inno ships it as an unofficial translation, outside its
-; Languages folder, so the repo carries the file: issrc tag is-6_7_4 Files/Languages/Unofficial.
+; Inno ships Traditional Chinese as an unofficial translation, outside its Languages folder, so the
+; repo carries the file: issrc tag is-6_7_4 Files/Languages/Unofficial. The first entry is the default
+; when Windows' UI language matches neither.
 Name: "zh_TW"; MessagesFile: "ChineseTraditional.isl"
+Name: "en"; MessagesFile: "compiler:Default.isl"
+
+[CustomMessages]
+zh_TW.WinUsbTask=安裝 gs_usb 轉接器（InnoMaker／candleLight）的 WinUSB 驅動（不用 Zadig）
+en.WinUsbTask=Install the WinUSB driver for gs_usb adapters (InnoMaker / candleLight), no Zadig needed
+zh_TW.WinUsbCert=WinUSB 驅動：安裝憑證
+en.WinUsbCert=WinUSB driver: certificate
+zh_TW.WinUsbInstall=WinUSB 驅動：安裝驅動
+en.WinUsbInstall=WinUSB driver: install
 
 [Tasks]
-Name: "winusb"; Description: "安裝 gs_usb 轉接器（InnoMaker／candleLight）的 WinUSB 驅動（不用 Zadig）"
+Name: "winusb"; Description: "{cm:WinUsbTask}"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"
 
 [InstallDelete]
@@ -73,9 +85,9 @@ Name: "{group}\Manual"; Filename: "{app}\DexmartHMI-Manual.pdf"
 Name: "{autodesktop}\Dexmart HMI"; Filename: "{app}\DexmartHMI.exe"; IconFilename: "{app}\DexmartHMI.ico"; Tasks: desktopicon
 
 [Run]
-Filename: "{sys}\certutil.exe"; Parameters: "-f -addstore Root ""{app}\driver\dexmart_winusb.cer"""; Flags: runhidden waituntilterminated; Tasks: winusb; StatusMsg: "WinUSB driver: certificate"
+Filename: "{sys}\certutil.exe"; Parameters: "-f -addstore Root ""{app}\driver\dexmart_winusb.cer"""; Flags: runhidden waituntilterminated; Tasks: winusb; StatusMsg: "{cm:WinUsbCert}"
 Filename: "{sys}\certutil.exe"; Parameters: "-f -addstore TrustedPublisher ""{app}\driver\dexmart_winusb.cer"""; Flags: runhidden waituntilterminated; Tasks: winusb
-Filename: "{sys}\pnputil.exe"; Parameters: "/add-driver ""{app}\driver\dexmart_winusb.inf"" /install"; Flags: runhidden waituntilterminated; Tasks: winusb; StatusMsg: "WinUSB driver: install"
+Filename: "{sys}\pnputil.exe"; Parameters: "/add-driver ""{app}\driver\dexmart_winusb.inf"" /install"; Flags: runhidden waituntilterminated; Tasks: winusb; StatusMsg: "{cm:WinUsbInstall}"
 Filename: "{app}\DexmartHMI.exe"; Description: "{cm:LaunchProgram,Dexmart HMI}"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]

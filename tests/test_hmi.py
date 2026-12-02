@@ -10035,6 +10035,27 @@ def test_log_window_scrolls_while_a_modal_dialog_holds_the_grab(app, tmp_path):
     dialog.destroy()
 
 
+def test_a_log_opened_before_the_search_gets_the_grab_after_the_chooser_and_gives_it_back(
+    app, tmp_path, monkeypatch, mock_search
+):
+    import dexmart_hmi.app as hmi_app
+
+    (tmp_path / "hmi-20261116.log").write_text("".join(f"line {i}\n" for i in range(2000)), encoding="utf-8")
+    log_window = hmi_app.LogWindow(app, tmp_path)  # opened while nothing holds a grab
+    mock_search(bitrate=250_000)
+    _cancel_the_chooser(monkeypatch, hmi_app)
+    dialog = _search_dialog(app)
+    dialog.deiconify()
+    dialog.update()
+    dialog.grab_set()
+    dialog._search_clicked()
+    _until(app, lambda: not dialog._searching, 30)
+    assert app.grab_current() == log_window and _drag_log_scrollbar(log_window) > 0.05
+    log_window.destroy()
+    assert app.grab_current() == dialog  # the connect dialog is modal again
+    dialog.destroy()
+
+
 def test_log_window_takes_no_grab_when_none_is_held(app, tmp_path):
     from dexmart_hmi.app import LogWindow
 

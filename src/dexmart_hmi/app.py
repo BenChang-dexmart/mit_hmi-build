@@ -697,13 +697,19 @@ class ConnectDialog(tk.Toplevel):
         found = [o.found for o in outcomes if o.found]
         if found:  # what answered may not be a drive: only the operator's OK connects
             pick = FoundChooser(self, found).choose()
-            try:
-                # the chooser's grab ended with it: this dialog is modal again, or an open log window
-                # (which hands the grab back to this dialog when it closes)
-                logs = [w for w in self.master.winfo_children() if isinstance(w, LogWindow)]
-                (logs[-1] if logs else self).grab_set()
-            except tk.TclError:
-                pass
+            # the chooser's grab ended with it: an open log window takes it and hands it back to this dialog
+            # when it closes; otherwise this dialog is modal again
+            logs = [w for w in self.master.winfo_children() if isinstance(w, LogWindow)]
+            holder = None
+            for window in (*logs[-1:], self):
+                try:
+                    window.grab_set()
+                except tk.TclError:  # e.g. a minimised log window
+                    continue
+                holder = window
+                break
+            if holder is not None and holder is not self:
+                logs[-1]._held = self
             if pick is not None:
                 self._apply(pick)
                 if not self._stop.is_set():  # 停止: the form is filled, the operator presses OK

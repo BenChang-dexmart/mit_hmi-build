@@ -15,8 +15,8 @@ from PIL import Image
 
 HEADER_BG = (0x2B, 0x2B, 0x2B)  # theme.HEADER_BG, the HMI's own header
 BRAND_TEAL = (0x00, 0xB4, 0xA0)  # theme.BRAND_TEAL
-LARGE = {100: (164, 314), 150: (246, 459), 200: (328, 604)}
-SMALL = {100: (55, 55), 150: (83, 80), 200: (110, 106)}
+LARGE = {100: (202, 386), 150: (336, 643), 200: (430, 824)}  # Inno 6.6+ sizes
+SMALL = {100: (58, 58), 150: (97, 97), 200: (124, 124)}
 
 OUT = Path(__file__).resolve().parent / "windows" / "wizard"
 

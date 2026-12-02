@@ -26,6 +26,11 @@ OutputBaseFilename=Dexmart_hmi_setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+; packaging/make_wizard_images.py; Setup picks the size nearest the screen's scaling
+WizardImageFile=wizard\large-100.bmp,wizard\large-150.bmp,wizard\large-200.bmp
+WizardSmallImageFile=wizard\small-100.bmp,wizard\small-150.bmp,wizard\small-200.bmp
+; the welcome page shows the large image and the version, which the file name no longer carries
+DisableWelcomePage=no
 UninstallDisplayIcon={app}\DexmartHMI.ico
 SetupIconFile=DexmartHMI.ico
 LicenseFile=..\LICENSE-customer.txt

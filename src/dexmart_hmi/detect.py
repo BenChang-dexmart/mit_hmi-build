@@ -1,11 +1,13 @@
 """Find the CAN channels the connect dialog can offer, so nobody has to know that SocketCAN names an interface
-(can0) while gs_usb numbers the adapters in USB scan order (0, 1, ...). Nothing here sends on the bus."""
+(can0) while gs_usb numbers the adapters by USB port (0, 1, ...). Nothing here sends on the bus."""
 
 import re
 import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+
+from . import log
 
 ARPHRD_CAN = "280"  # /sys/class/net/<if>/type of a CAN interface
 _last_error = ""
@@ -37,12 +39,13 @@ def _usb_port(dev) -> str:
 
 
 def _gs_usb_devices() -> list[GsUsbAdapter]:
-    """The adapters in the order python-can numbers them (gs_usb GsUsb.scan)."""
+    """The adapters in the order the transport numbers them (dexmart.transport.pycan.gs_usb_scan)."""
     import usb.util
-    from gs_usb.gs_usb import GsUsb
+
+    from dexmart.transport.pycan import gs_usb_scan
 
     found = []
-    for dev in GsUsb.scan():
+    for dev in gs_usb_scan():
         try:
             name = str(dev)  # reads the product string, which opens a libusb handle
             try:
@@ -128,6 +131,10 @@ def channels(
     except Exception as exc:  # no gs_usb / pyusb / libusb, or no permission: say why, offer nothing
         _last_error = f"{type(exc).__name__}: {exc}"
         return []
+    log.info(
+        "gs_usb adapters",
+        found=[f"{i} serial={a.serial} port={a.port} {a.name}" for i, a in enumerate(adapters)],
+    )
     serials = [a.serial for a in adapters]
     return [Channel(str(i), _gs_usb_label(i, a, serials)) for i, a in enumerate(adapters)]
 

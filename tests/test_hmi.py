@@ -11768,6 +11768,79 @@ def test_hardware_version_shows_its_letter():
     assert [hardware_label(v) for v in ("0", "27", "UNKNOWN", "B", "")] == ["0", "27", "UNKNOWN", "B", ""]
 
 
+def _drive_info_notes(app, monkeypatch):
+    shown = []
+    monkeypatch.setattr(
+        "dexmart_hmi.pages.NoteWindow", lambda master, title, sections: shown.append(sections)
+    )
+    app.show_info()
+    _until(app, lambda: shown, 30.0)
+    return dict(shown[0])
+
+
+def test_drive_info_at_level_0_reads_no_hweep(app, monkeypatch):
+    _connect(app)
+    drive = _drive(app)
+    drive.hw_pages = None  # a 3081h read would now abort; level 0 must not send one
+    assert "HWEEP" not in _drive_info(app, monkeypatch)
+
+
+def test_drive_info_at_level_3_lists_the_hweep_rows_of_the_current_page(app, monkeypatch):
+    _connect(app)
+    app.access_level = 3
+    drive = _drive(app)
+    drive.hw_pages[0] = list(range(1000, 1032))
+    sections = _drive_info_notes(app, monkeypatch)
+    assert any("Device name (1008h)" in line for line in sections["驅動器"])
+    rows = sections["HWEEP（第 0 頁）"]
+    assert "HW03　BusV校正值1：1002　單位：0.01V" in rows
+    assert not [r for r in rows if r.startswith("HW01")]  # "-" on page 0
+    assert drive.ram[(9, 17)] == 0  # nothing selected a page
+
+
+def test_drive_info_says_not_provided_when_the_drive_has_no_hweep(app, monkeypatch):
+    errors = []
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda *a, **k: errors.append(a))
+    _connect(app)
+    app.access_level = 3
+    _drive(app).hw_pages = None
+    sections = _drive_info_notes(app, monkeypatch)
+    assert sections["HWEEP"] == ["不提供 (3081h:03h 0x06020000)"] and errors == []
+
+
+def test_drive_info_drops_the_hweep_rows_when_the_level_falls_during_the_read(app, monkeypatch):
+    _connect(app)
+    app.access_level = 3
+    original = app.motor.read_hw_info
+    lowered = threading.Event()
+
+    def read_after_the_level_drops():
+        assert lowered.wait(10)
+        return original()
+
+    monkeypatch.setattr(app.motor, "read_hw_info", read_after_the_level_drops)
+    infos, shown = [], []
+    monkeypatch.setattr("tkinter.messagebox.showinfo", lambda title, text, **k: infos.append(text))
+    monkeypatch.setattr("dexmart_hmi.pages.NoteWindow", lambda *a: shown.append(a))
+    app.show_info()
+    app.access_level = 0
+    lowered.set()
+    _until(app, lambda: infos, 30.0)
+    assert shown == [] and "HWEEP" not in infos[0]
+
+
+def test_drive_info_opens_no_window_while_mit_streams(app, monkeypatch):
+    _connect(app)
+    app.access_level = 3
+    shown, notes = [], []
+    monkeypatch.setattr("dexmart_hmi.pages.NoteWindow", lambda *a: shown.append(a))
+    monkeypatch.setattr(app, "mit_active", lambda: True)
+    monkeypatch.setattr(app, "note", lambda text, *a: notes.append(text))
+    app.show_info()
+    _until(app, lambda: [n for n in notes if "Device name" in n], 30.0)
+    assert shown == [] and not [n for n in notes if "HWEEP" in n]
+
+
 def test_drive_info_shows_the_hardware_letter(app, monkeypatch):
     _connect(app)
     assert "Hardware (1009h): 02（B 版）" in _drive_info(app, monkeypatch)

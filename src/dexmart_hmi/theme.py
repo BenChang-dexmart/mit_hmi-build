@@ -145,9 +145,10 @@ def apply(root, lang: str) -> dict:
     style.configure("TLabelframe", background=BG, bordercolor=BORDER)
     style.configure("TLabelframe.Label", background=BG, foreground=SECTION_FG, font=("TkHeadingFont",))
     style.configure("TNotebook", background=BG, borderwidth=0, tabmargins=(4, 4, 0, 0))
-    # every tab the same size: clam enlarges the selected one (padding/expand), a fixed width evens the labels
+    # every tab the same size: clam enlarges the selected one (padding/expand); a negative width is a
+    # minimum, so short labels even out and a longer one is not cut off
     style.configure(
-        "TNotebook.Tab", padding=(16, 6), width=12, anchor="center", background=PANEL, bordercolor=BORDER
+        "TNotebook.Tab", padding=(16, 6), width=-12, anchor="center", background=PANEL, bordercolor=BORDER
     )
     style.map(
         "TNotebook.Tab",

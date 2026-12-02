@@ -36,10 +36,9 @@ SetupIconFile=DexmartHMI.ico
 LicenseFile=..\LICENSE-customer.txt
 
 [Languages]
-#if FileExists(AddBackslash(CompilerPath) + "Languages\ChineseTraditional.isl")
-Name: "zh_TW"; MessagesFile: "compiler:Languages\ChineseTraditional.isl"
-#endif
-Name: "en"; MessagesFile: "compiler:Default.isl"
+; Traditional Chinese only (user 2026-12-02). Inno ships it as an unofficial translation, outside its
+; Languages folder, so the repo carries the file: issrc tag is-6_7_4 Files/Languages/Unofficial.
+Name: "zh_TW"; MessagesFile: "ChineseTraditional.isl"
 
 [Tasks]
 Name: "winusb"; Description: "安裝 gs_usb 轉接器（InnoMaker／candleLight）的 WinUSB 驅動（不用 Zadig）"

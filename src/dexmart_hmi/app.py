@@ -2460,6 +2460,8 @@ class App(tk.Tk):
                 return
             from . import pages
 
+            if self._hweep_window is not None and self._hweep_window.winfo_exists():
+                self._hweep_window.destroy()  # one at a time, so a drop of the level closes every copy
             self._hweep_window = pages.NoteWindow(
                 self, T("驅動器資料"), [(T("驅動器"), text.splitlines()), hw_section]
             )

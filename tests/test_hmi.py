@@ -11838,6 +11838,10 @@ def test_an_open_drive_info_with_hweep_closes_when_the_level_drops(app):
         return [w for w in app.winfo_children() if type(w).__name__ == "NoteWindow"]
 
     _until(app, windows, 30.0)
+    first = windows()[0]
+    app.show_info()  # a second 驅動器資料 replaces the first
+    _until(app, lambda: windows() and windows()[0] is not first, 30.0)
+    assert len(windows()) == 1
     assert app.set_access_level(0)
     app.update()
     assert windows() == []

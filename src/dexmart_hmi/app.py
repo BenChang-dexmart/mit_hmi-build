@@ -675,8 +675,13 @@ class ConnectDialog(tk.Toplevel):
         poll()
 
     def destroy(self):
-        if not self._searching:
-            super().destroy()
+        if self._searching:
+            return
+        for w in self.master.winfo_children():
+            if isinstance(w, LogWindow) and w._held is self:  # it holds the grab for this dialog: let go too
+                w._held = None
+                w.grab_release()
+        super().destroy()
 
     def _search_done(
         self,

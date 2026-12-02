@@ -10056,6 +10056,28 @@ def test_a_log_opened_before_the_search_gets_the_grab_after_the_chooser_and_give
     dialog.destroy()
 
 
+def test_closing_the_connect_dialog_releases_the_grab_an_open_log_window_held_for_it(
+    app, tmp_path, monkeypatch, mock_search
+):
+    import dexmart_hmi.app as hmi_app
+
+    (tmp_path / "hmi-20261116.log").write_text("x\n", encoding="utf-8")
+    log_window = hmi_app.LogWindow(app, tmp_path)
+    mock_search(bitrate=250_000)
+    _cancel_the_chooser(monkeypatch, hmi_app)
+    dialog = _search_dialog(app)
+    dialog.deiconify()
+    dialog.update()
+    dialog.grab_set()
+    dialog._search_clicked()
+    _until(app, lambda: not dialog._searching, 30)
+    assert app.grab_current() == log_window
+    dialog.destroy()  # e.g. a chooser pick connects and closes the dialog
+    assert app.grab_current() is None  # the main window's stop button is reachable
+    log_window.destroy()
+    assert app.grab_current() is None
+
+
 def test_log_window_takes_no_grab_when_none_is_held(app, tmp_path):
     from dexmart_hmi.app import LogWindow
 

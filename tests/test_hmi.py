@@ -11197,6 +11197,27 @@ def test_header_shows_the_company_logo(app):
         assert image.height() == size
 
 
+def test_header_shows_the_logo_in_its_own_colours_on_white(app):
+    header = app._logo_label.master
+    assert header.cget("bg") == "#ffffff"
+    for size in (28, 56):
+        image = app.tk.call("image", "create", "photo", "-file", str(_logo_path(size)))
+        dark = [
+            (x, y)
+            for x in range(0, app.tk.call("image", "width", image), 2)
+            for y in range(0, size, 2)
+            if not app.tk.call(image, "transparency", "get", x, y)
+            and max(app.tk.call(image, "get", x, y)[:3]) < 80
+        ]
+        assert len(dark) > size, f"logo-{size}.png has no dark letters"
+
+
+def _logo_path(size):
+    from dexmart_hmi import theme
+
+    return theme.Path(theme.__file__).with_name("assets") / f"logo-{size}.png"
+
+
 def test_every_window_carries_the_company_icon(app):
     assert [image.height() for image in app._icons] == [32, 256]
     assert [image.width() for image in app._icons] == [32, 256]

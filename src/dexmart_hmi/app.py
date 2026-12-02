@@ -1666,7 +1666,7 @@ class App(tk.Tk):
             "幫助",
             [
                 ("使用說明書", self.open_manual),
-                ("檢視日誌", lambda: LogWindow(self)),
+                ("檢視日誌", self.open_log),
                 ("匯出診斷包…", self.export_diagnostics_dialog),
                 ("關於", self.show_about),
             ],
@@ -2425,6 +2425,16 @@ class App(tk.Tk):
                     z.write(file, file.name)
         log.info("diagnostics exported", path=str(dest))
         return dest
+
+    def open_log(self) -> None:
+        """While a modal window holds the grab, a log window would get no clicks (dead scrollbar on Windows,
+        where the menu stays clickable); it never borrows the grab, so it does not open then."""
+        holder = self.grab_current()
+        if holder is not None:
+            title = holder.winfo_toplevel().title()
+            self.note(T("請先關閉「{w}」視窗，再開啟日誌。", w=title))
+            return
+        LogWindow(self)
 
     def show_info(self):
         m = self.require_motor()

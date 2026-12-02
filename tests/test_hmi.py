@@ -10000,6 +10000,57 @@ def test_log_window_shows_the_newest_log(app, tmp_path, monkeypatch):
     empty.destroy()
 
 
+def _drag_log_scrollbar(w):
+    ys = next(
+        c
+        for c in w.winfo_children()[0].winfo_children()
+        if c.winfo_class() == "TScrollbar" and str(c.cget("orient")) == "vertical"
+    )
+    w.text.yview_moveto(0.5)
+    w.update()
+    top = w.text.yview()[0]
+    first, last = ys.get()
+    x, y = ys.winfo_width() // 2, int(ys.winfo_height() * (first + last) / 2)
+    ys.event_generate("<ButtonPress-1>", x=x, y=y)
+    for step in range(1, 6):
+        ys.event_generate("<B1-Motion>", x=x, y=y + step * 10)
+    ys.event_generate("<ButtonRelease-1>", x=x, y=y + 50)
+    w.update()
+    return w.text.yview()[0] - top
+
+
+def test_the_log_does_not_open_while_a_modal_window_holds_the_grab(app, monkeypatch):
+    """Under a grab the log would get no clicks (Chaim: the scrollbar did nothing): it names the window instead."""
+    from dexmart_hmi.app import LogWindow
+
+    notes = []
+    monkeypatch.setattr(app, "note", lambda text, *a: notes.append(text))
+    dialog = tkinter.Toplevel(app)
+    dialog.title("連線設定")
+    dialog.update()
+    dialog.grab_set()
+    app.open_log()
+    app.update()
+    assert not [w for w in app.winfo_children() if isinstance(w, LogWindow)]
+    assert notes and "連線設定" in notes[-1]
+    assert app.grab_current() == dialog
+    dialog.destroy()
+
+
+def test_the_log_opens_and_scrolls_when_no_grab_is_held(app, tmp_path, monkeypatch):
+    from dexmart_hmi import log as hmi_log
+    from dexmart_hmi.app import LogWindow
+
+    (tmp_path / "hmi-20261116.log").write_text("".join(f"line {i}\n" for i in range(2000)), encoding="utf-8")
+    monkeypatch.setattr(hmi_log, "log_dir", lambda: tmp_path)
+    app.open_log()
+    w = next(w for w in app.winfo_children() if isinstance(w, LogWindow))
+    w.update()
+    assert app.grab_current() is None  # the log never takes a grab: the stop button stays reachable
+    assert _drag_log_scrollbar(w) > 0.05
+    w.destroy()
+
+
 def test_range_pick_clicks():
     from datetime import date
 

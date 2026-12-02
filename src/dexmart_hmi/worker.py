@@ -104,18 +104,28 @@ def brief(exc: BaseException) -> str:
 class Worker:
     """One background thread runs jobs in order, so SDK calls never block the window."""
 
+    PUMP_MS, PUMP_IDLE_MS = 5, 30  # a result waits at most 5 ms while jobs run; an idle pump wakes rarely
+
     def __init__(self, root, on_status):
         self._root = root
         self._on_status = on_status
         self._jobs: queue.Queue = queue.Queue()
         self._results: queue.Queue = queue.Queue()
+        self._undelivered = 0  # jobs submitted whose result the pump has not handed back yet
+        self._count = threading.Lock()
         self._thread = threading.Thread(target=self._run, name="hmi-worker", daemon=True)
         self._thread.start()
-        self._root.after(30, self._pump)
+        self._idle_timer = self._root.after(self.PUMP_IDLE_MS, self._pump)
 
     def submit(self, fn, done=None, error=None, *, keep: bool = False) -> None:
         """keep=True: the job survives clear() (used for Controller.close)."""
+        with self._count:
+            self._undelivered += 1
         self._jobs.put((fn, done, error, keep))
+        if self._idle_timer is not None and threading.current_thread() is threading.main_thread():
+            self._root.after_cancel(self._idle_timer)  # Tk calls only from its own thread
+            self._idle_timer = None
+            self._root.after(self.PUMP_MS, self._pump)
 
     def busy(self) -> bool:
         return not self._jobs.empty()
@@ -149,9 +159,12 @@ class Worker:
                 self._results.put((done, result, None))
 
     def _pump(self) -> None:
+        self._idle_timer = None  # this call is the timer; a submit now must not start a second pump chain
         try:
             while True:
                 callback, result, exc = self._results.get_nowait()
+                with self._count:
+                    self._undelivered -= 1
                 # one failing call (e.g. a page destroyed by a language switch) must not stop the pump, and a
                 # failing status bar must not skip the callback (App.submit_write counts the write down there)
                 if not getattr(callback, "quiet", False):  # App.probe of an axis that is not the current one
@@ -167,7 +180,10 @@ class Worker:
         except queue.Empty:
             pass
         finally:
-            self._root.after(30, self._pump)
+            if self._undelivered:
+                self._root.after(self.PUMP_MS, self._pump)
+            else:
+                self._idle_timer = self._root.after(self.PUMP_IDLE_MS, self._pump)
 
 
 class MitStreamer:

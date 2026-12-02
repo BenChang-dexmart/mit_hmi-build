@@ -1247,7 +1247,14 @@ class TimingDialog(tk.Toplevel):
             ),
             (
                 T("監視資料更新間隔（ms）"),
-                ttk.Spinbox(box, from_=100, to=5000, increment=100, textvariable=monitor.interval, width=6),
+                ttk.Spinbox(
+                    box,
+                    from_=theme.MONITOR_MIN_MS,
+                    to=5000,
+                    increment=10,
+                    textvariable=monitor.interval,
+                    width=6,
+                ),
             ),
         ]
         for r, (label, widget) in enumerate(rows):
@@ -1268,10 +1275,11 @@ class TimingDialog(tk.Toplevel):
         try:
             ms = theme.monitor_ms(self.app.pages["monitor"].interval.get())
         except (tk.TclError, ValueError):
-            self.app.error(T("連線與更新"), T("監視資料更新間隔要是 100～5000 ms"), parent=self)
+            self.app.error(T("連線與更新"), T("監視資料更新間隔要是 20～5000 ms"), parent=self)
             return
         self.app.settings["monitor_ms"] = ms
         self.app.save()
+        self.app.pages["monitor"].restart_ticks()
         self.destroy()
 
 
@@ -2146,6 +2154,20 @@ class App(tk.Tk):
 
     def mit_active(self) -> bool:
         return self.mit.active() or self.mit_group.active()
+
+    def motion_active(self) -> bool:
+        """Some window may be sending motion frames, holding a drive enabled or stopping one: pollers keep their
+        long floor and queue nothing extra ahead of a stop. Multi-Drive's motion_sent is not used: FREE never
+        clears it, so the floor would stay for the whole session after one command."""
+        c = self.controller
+        return (
+            self.stopping()
+            or self.mit_active()
+            or self.cia402.active()
+            or self.minimaster.drives()
+            or any(w.page.driven or w.page.queued for w in (self.md_window, self.md_lite_window))
+            or (c is not None and (self._controlled() or any(m.net_io_on for m in c.motors.values())))
+        )
 
     def refuse_modal_while_mit(self, title: str) -> bool:
         """True, with a status-bar note, while MIT streams: a modal dialog's grab would block the stop button."""

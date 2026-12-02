@@ -19,13 +19,15 @@ def sdo_timeout(value) -> float:
     return seconds
 
 
-MONITOR_MS = 100
+MONITOR_MS = 50
+MONITOR_MIN_MS = 20
+MONITOR_MOTION_MS = 100  # the shortest wait while App.motion_active() (motor driven, Net IO on, stopping)
 
 
 def monitor_ms(value) -> int:
     ms = int(str(value).strip())
-    if not 100 <= ms <= 5000:
-        raise ValueError(f"monitor interval {value} ms outside 100..5000")
+    if not MONITOR_MIN_MS <= ms <= 5000:
+        raise ValueError(f"monitor interval {value} ms outside {MONITOR_MIN_MS}..5000")
     return ms
 
 

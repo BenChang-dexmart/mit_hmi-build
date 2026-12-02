@@ -1119,7 +1119,7 @@ def test_settings_dialogs_refuse_a_bad_sdo_timeout(app, monkeypatch, value):
     assert dialog.result is None and len(errors) == 3
 
 
-def test_monitor_interval_starts_at_100_ms_and_keeps_the_chosen_value(app, monkeypatch):
+def test_monitor_interval_starts_at_50_ms_and_keeps_the_chosen_value(app, monkeypatch):
     from types import SimpleNamespace
 
     from dexmart_hmi import theme
@@ -1127,25 +1127,230 @@ def test_monitor_interval_starts_at_100_ms_and_keeps_the_chosen_value(app, monke
     from dexmart_hmi.app import TimingDialog
 
     monitor = app.pages["monitor"]
-    assert monitor.interval.get() == 100
+    assert monitor.interval.get() == 50
     errors = []
     monkeypatch.setattr("tkinter.messagebox.showerror", lambda *a, **k: errors.append(a))
     dialog = SimpleNamespace(app=app, sdo=SimpleNamespace(get=lambda: "0.5"), destroy=lambda: None)
     monitor.interval.set(300)
     TimingDialog._ok(dialog)
     assert theme.load_settings()["connection"]["monitor_ms"] == 300 and not errors
-    for bad in (50, 6000):
+    for bad in (10, 6000):
         monitor.interval.set(bad)
         TimingDialog._ok(dialog)
         assert app.settings["monitor_ms"] == 300 and len(errors) == 1
         errors.clear()
+    monitor.interval.set(20)
+    TimingDialog._ok(dialog)
+    assert app.settings["monitor_ms"] == 20 and not errors
+    monitor.interval.set(300)
+    TimingDialog._ok(dialog)
     defaults = {"backend": "mock", "channel": "can0", "nodes": "6"}
     assert merge_settings(defaults, {"connection": {"monitor_ms": 300}}, {})["monitor_ms"] == 300
-    for junk in (True, "300", 50, 6000, 2.5, None):
+    assert merge_settings(defaults, {"connection": {"monitor_ms": 20}}, {})["monitor_ms"] == 20
+    for junk in (True, "300", 10, 6000, 2.5, None):
         assert "monitor_ms" not in merge_settings(defaults, {"connection": {"monitor_ms": junk}}, {})
     app.set_language("en")
     _pump(app, 0.5)
     assert app.pages["monitor"].interval.get() == 300
+
+
+def _capture_monitor_jobs(app, monkeypatch):
+    jobs = []
+    monkeypatch.setattr(app.worker, "submit", lambda fn, done=None, error=None, **kw: jobs.append(done))
+    return jobs
+
+
+def test_monitor_waits_the_chosen_interval_down_to_20_ms_and_100_ms_while_motion_runs(app, monkeypatch):
+    _connect(app)
+    monitor = app.pages["monitor"]
+    delays = []
+    monkeypatch.setattr(monitor, "after", lambda ms, fn=None, *a: delays.append(ms) or "job")
+    monitor.hold.set(True)
+    for chosen, motion, expected in ((20, False, 20), (20, True, 100), (300, True, 300), (5, False, 20)):
+        monitor.interval.set(chosen)
+        monkeypatch.setattr(app, "motion_active", lambda motion=motion: motion)
+        monitor._tick()
+        assert delays[-1] == expected, (chosen, motion)
+
+
+def test_motion_active_covers_mit_cia402_multidrive_and_minimaster(app, monkeypatch):
+    _connect(app)
+    assert not app.motion_active()
+    monkeypatch.setattr(app, "mit_active", lambda: True)
+    assert app.motion_active()
+    monkeypatch.undo()
+    monkeypatch.setattr(app.cia402, "active", lambda: True)
+    assert app.motion_active()
+    monkeypatch.undo()
+    monkeypatch.setattr(app.minimaster, "drives", lambda: True)
+    assert app.motion_active()
+    monkeypatch.undo()
+    monkeypatch.setattr(app.md_window.page, "driven", {6})
+    assert app.motion_active()
+    monkeypatch.undo()
+    monkeypatch.setattr(app.netio.page, "motion_on", lambda: True)
+    assert app.motion_active()
+    monkeypatch.undo()
+    monkeypatch.setattr(app.motor, "_net_io_written", True)  # an OD 3014h write or Net IO left X on
+    assert app.motion_active()
+    monkeypatch.undo()
+    monkeypatch.setattr(app, "stopping", lambda: True)
+    assert app.motion_active()
+    monkeypatch.undo()
+    assert not app.motion_active()
+
+
+@pytest.mark.parametrize(("read_s", "interval_ms"), [(0.035, 20), (0.005, 50), (0.005, 20)])
+def test_monitor_period_follows_the_read_time_through_the_real_worker(app, monkeypatch, read_s, interval_ms):
+    """Period = max(read, interval) plus a few ms: a short read is not held to the idle pump's 30 ms grid."""
+    _connect(app)
+    monitor = app.pages["monitor"]
+    _until(app, lambda: not monitor._pending)
+
+    def slow_read():
+        time.sleep(read_s)
+        return {}
+
+    monkeypatch.setattr(monitor, "_reader", lambda: slow_read)
+    monitor.interval.set(interval_ms)
+    monitor._reset_period()
+    done_at = []
+    monkeypatch.setattr(monitor, "_note_period", lambda: done_at.append(time.monotonic()))
+    end = time.monotonic() + 1.5
+    while time.monotonic() < end and len(done_at) < 25:
+        app.update()
+        time.sleep(0.001)
+    gaps = sorted(b - a for a, b in zip(done_at, done_at[1:], strict=False))
+    assert len(gaps) >= 10, gaps
+    median = gaps[len(gaps) // 2]
+    base = max(read_s, interval_ms / 1000)
+    assert base * 0.95 <= median < base + 0.010, (
+        f"median period {median * 1000:.1f} ms for a {read_s * 1000:.0f} ms read at {interval_ms} ms"
+    )
+
+
+def test_a_stale_monitor_result_cancelled_by_a_stop_starts_no_read(app, monkeypatch):
+    from dexmart_hmi.worker import JobCancelled
+
+    _connect(app)
+    monitor = app.pages["monitor"]
+    _until(app, lambda: not monitor._pending)
+    jobs = _capture_monitor_jobs(app, monkeypatch)
+    monitor.refresh()
+    monitor._source_changed()
+    monkeypatch.setattr(app, "stopping", lambda: True)
+    jobs[0](JobCancelled("dropped by the emergency stop"))
+    assert len(jobs) == 1
+
+
+def test_monitor_does_not_catch_up_while_a_stop_runs_or_other_jobs_wait(app, monkeypatch):
+    _connect(app)
+    monitor = app.pages["monitor"]
+    _until(app, lambda: not monitor._pending)
+    monitor.hold.set(True)
+    jobs = _capture_monitor_jobs(app, monkeypatch)
+    monitor.hold.set(False)
+    for blocker in ("stopping", "busy"):
+        target = app if blocker == "stopping" else app.worker
+        monkeypatch.setattr(target, blocker, lambda: True)
+        monitor.refresh()
+        monitor._tick()
+        count = len(jobs)
+        jobs[-1]({})
+        assert len(jobs) == count and not monitor._due, blocker
+        monkeypatch.setattr(target, blocker, lambda: False)
+        if monitor._job is not None:
+            monitor.after_cancel(monitor._job)
+            monitor._job = None
+
+
+@pytest.mark.parametrize("queue_busy", [False, True])
+def test_monitor_starts_the_due_read_when_the_source_changed_during_a_read(app, monkeypatch, queue_busy):
+    """The new source's tick is a regular read, not a catch-up: a busy queue does not skip it (5 s blank at 5000)."""
+    _connect(app)
+    monitor = app.pages["monitor"]
+    _until(app, lambda: not monitor._pending)
+    jobs = _capture_monitor_jobs(app, monkeypatch)
+    monkeypatch.setattr(app.worker, "busy", lambda: queue_busy)
+    monitor.refresh()
+    assert len(jobs) == 1
+    monitor._source_changed()  # its tick finds the old read still running
+    assert len(jobs) == 1 and monitor._due
+    jobs[0]({})  # the stale result: dropped, and the read for the new source starts now
+    assert len(jobs) == 2 and monitor._pending and not monitor._due
+    jobs[1]({})
+    assert len(jobs) == 2  # no spurious second read
+
+
+def test_timing_dialog_ok_applies_the_new_interval_at_once(app, monkeypatch):
+    from dexmart_hmi.app import TimingDialog
+
+    _connect(app)
+    monitor = app.pages["monitor"]
+    _until(app, lambda: not monitor._pending)
+    monitor.interval.set(5000)
+    monitor.after_cancel(monitor._job)
+    monitor._tick()
+    monitor._done_at = [1.0, 1.05]
+    monitor.period_label.configure(text="50 ms")
+    delays = []
+    after = monitor.after
+    monkeypatch.setattr(monitor, "after", lambda ms, fn=None, *a: delays.append(ms) or after(ms, fn, *a))
+    monitor.interval.set(30)
+    dialog = SimpleNamespace(app=app, sdo=SimpleNamespace(get=lambda: "0.5"), destroy=lambda: None)
+    TimingDialog._ok(dialog)
+    assert delays and delays[-1] == 30
+    assert monitor._done_at == [] and monitor.period_label.cget("text") == ""
+    monitor.interval.set(9000)  # typed into the live box, the dialog not confirmed
+    monitor._tick()
+    assert delays[-1] == 5000
+
+
+def test_monitor_reads_again_at_once_when_a_tick_found_the_last_read_still_running(app, monkeypatch):
+    _connect(app)
+    monitor = app.pages["monitor"]
+    _until(app, lambda: not monitor._pending)
+    monitor.hold.set(True)
+    jobs = _capture_monitor_jobs(app, monkeypatch)
+    monitor.refresh()
+    assert len(jobs) == 1 and monitor._pending
+    monitor.hold.set(False)
+    monitor._tick()  # the interval is up while the read is still running
+    assert len(jobs) == 1
+    jobs[0]({})
+    assert (
+        len(jobs) == 2 and monitor._pending
+    )  # the next read starts when the slow one ends, not a tick later
+    monitor.hold.set(True)
+    jobs[1]({})
+    assert len(jobs) == 2  # nothing was due and the page is held
+
+
+def test_monitor_shows_the_period_between_completed_reads(app, monkeypatch):
+    from types import SimpleNamespace
+
+    import dexmart_hmi.pages as pages
+
+    _connect(app)
+    monitor = app.pages["monitor"]
+    _until(app, lambda: not monitor._pending)
+    monitor.hold.set(True)
+    now = [100.0]
+    monkeypatch.setattr(
+        pages, "time", SimpleNamespace(monotonic=lambda: now[0], strftime=time.strftime, sleep=time.sleep)
+    )
+    jobs = _capture_monitor_jobs(app, monkeypatch)
+    for step in (0.0, 0.040, 0.040, 0.040):
+        now[0] += step
+        monitor.refresh()
+        jobs[-1]({})
+    assert monitor.period_label.cget("text") == "40 ms"
+    monitor.hold.set(False)
+    monitor.hold.set(True)
+    assert monitor.period_label.cget("text") == ""
+    monitor.refresh()
+    jobs[-1](RuntimeError("link"))
+    assert monitor.period_label.cget("text") == ""
 
 
 def test_saved_backend_that_no_longer_exists_falls_back_to_defaults(monkeypatch):

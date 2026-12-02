@@ -67,10 +67,10 @@ class PyCanTransport:
             self._closed = True
             try:
                 self._bus.shutdown()
-                if self._usb_device is not None:
-                    _restart_once(*self._usb_device, self._bitrate)
             finally:
-                _release_usb(self._bus)
+                _release_usb(self._bus)  # first: WinUSB allows one handle, the restart below opens its own
+            if self._usb_device is not None:
+                _restart_once(*self._usb_device, self._bitrate)
 
 
 def gs_usb_scan() -> list:

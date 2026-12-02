@@ -140,8 +140,27 @@ def _two_halves_listed_upper_first():
     ]
 
 
+def _fake_can(monkeypatch):
+    """A stand-in `can` module so these tests also run where python-can is not installed (CI)."""
+    can = types.ModuleType("can")
+
+    class CanOperationError(Exception):
+        pass
+
+    class Message:
+        def __init__(self, **kwargs):
+            self.__dict__.update(kwargs)
+
+    class Bus:
+        pass
+
+    can.CanOperationError, can.Message, can.Bus = CanOperationError, Message, Bus
+    monkeypatch.setitem(sys.modules, "can", can)
+    return can
+
+
 def _capture_can_bus(monkeypatch):
-    can = pytest.importorskip("can")
+    can = _fake_can(monkeypatch)
     opened = []
 
     class Bus:
@@ -209,6 +228,33 @@ def test_closing_a_gs_usb_channel_restarts_and_releases_that_same_adapter(monkey
     upper, lower = devices
     assert lower.calls == [("set_bitrate", 250_000), ("start",), ("stop",)] and upper.calls == []
     assert disposed == [lower.gs_usb]
+
+
+def test_closing_a_gs_usb_channel_releases_the_open_handle_before_the_restart(monkeypatch):
+    """WinUSB allows one handle per adapter: while the original is open, the restart's device is refused
+    access and the swallowed error leaves the adapter unrestarted."""
+    from dexmart.transport.pycan import PyCanTransport
+
+    devices = _two_halves_listed_upper_first()
+    disposed = _fake_pyusb(monkeypatch, devices)
+    can = _fake_can(monkeypatch)
+
+    class Bus:
+        gs_usb = types.SimpleNamespace(gs_usb="original-handle")
+
+        def __init__(self, **kwargs):
+            pass
+
+        def shutdown(self):
+            pass
+
+    can.Bus = Bus
+    lower = devices[1]
+    released_at_restart = []
+    lower.set_bitrate = lambda bitrate: released_at_restart.append(list(disposed))
+    PyCanTransport("gs_usb", "0", 250_000).close()
+    assert released_at_restart == [["original-handle"]]
+    assert disposed == ["original-handle", lower.gs_usb]
 
 
 def test_gs_usb_error_is_reported_not_raised(monkeypatch):
@@ -361,7 +407,7 @@ def test_a_closed_gs_usb_bus_releases_its_handle(monkeypatch):
 def test_a_gs_usb_write_that_timed_out_is_told_apart_from_other_send_failures(monkeypatch):
     """python-can's gs_usb raises CanOperationError("The message could not be sent") from pyusb's USBError; only
     a USBTimeoutError (pyusb's libusb1 backend: LIBUSB_ERROR_TIMEOUT) means the adapter took no frame."""
-    can = pytest.importorskip("can")
+    can = _fake_can(monkeypatch)
 
     from dexmart.frame import Frame
     from dexmart.transport import WriteTimeoutError

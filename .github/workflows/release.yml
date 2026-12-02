@@ -88,11 +88,15 @@ jobs:
         with:
           python-version: "3.13"
       - run: python -m pip install --require-hashes -r requirements-windows.txt -r requirements-build-windows.txt
+      # a folder, not one exe: a one-file exe unpacks itself to %TEMP% on every start (slow, user 2026-12-02)
       - run: pyinstaller --noconfirm --clean packaging/dexmart_hmi.spec
+        env:
+          HMI_ONEDIR: "1"
       - name: mock smoke run (the window must stay open 10 s and the log must show a clean start)
         shell: pwsh
         run: |
-          $p = Start-Process -FilePath dist/DexmartHMI.exe -ArgumentList '--backend','mock' -PassThru
+          if (-not (Test-Path dist/DexmartHMI/_internal/libusb-1.0.dll)) { throw "libusb-1.0.dll not in the bundle" }
+          $p = Start-Process -FilePath dist/DexmartHMI/DexmartHMI.exe -ArgumentList '--backend','mock' -PassThru
           Start-Sleep -Seconds 10
           if ($p.HasExited) { throw "DexmartHMI.exe exited early: $($p.ExitCode)" }
           Stop-Process -Id $p.Id
@@ -112,7 +116,7 @@ jobs:
         run: |
           ver=$(grep -m1 '^__version__' src/dexmart/__init__.py | cut -d'"' -f2)
           mkdir -p app/eds release
-          cp dist/DexmartHMI.exe "app/DexmartHMI-$ver-Windows.exe"
+          cp -r dist/DexmartHMI app/DexmartHMI
           bash scripts/layout_driverlist.sh app/driverlist
           cp src/dexmart/data/eds/*.eds app/eds/
           sed "s/@VERSION@/$ver/g" packaging/README.txt > app/README.txt
@@ -151,7 +155,6 @@ jobs:
           name: windows
           retention-days: 1
           path: |
-            dist/DexmartHMI.exe
             release/*-Windows-Setup.exe
   release:
     needs: [linux, windows]
@@ -169,7 +172,8 @@ jobs:
           ver=$(grep -m1 '^__version__' src/dexmart/__init__.py | cut -d'"' -f2)
           test "v$ver" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME, __version__ $ver"; exit 1; }
       - run: |
-          mkdir release && cp built/windows/release/*-Windows-Setup.exe release/
+          # one uploaded path: the artifact root is its folder, so the file sits at the top
+          mkdir release && cp built/windows/*-Windows-Setup.exe release/
           sha256sum release/*
       - uses: actions/upload-artifact@v4
         with:

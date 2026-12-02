@@ -1,6 +1,6 @@
 ﻿; Dexmart HMI Windows installer (Inno Setup 6). Built by .github/workflows/release.yml:
 ;   iscc /DAppVersion=1.2.0 /DCertThumb=<sha1> packaging\windows\setup.iss
-; Expects app\DexmartHMI-<ver>-Windows.exe, app\driverlist\, app\eds\, and packaging\windows\driver\ (inf, signed cat, cer).
+; Expects app\DexmartHMI\ (PyInstaller one-folder build), app\driverlist\, app\eds\, and packaging\windows\driver\ (inf, signed cat, cer).
 #ifndef AppVersion
   #error AppVersion is required
 #endif
@@ -26,7 +26,8 @@ OutputBaseFilename=DexmartHMI-{#AppVersion}-Windows-Setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
-UninstallDisplayIcon={app}\DexmartHMI.exe
+UninstallDisplayIcon={app}\DexmartHMI.ico
+SetupIconFile=DexmartHMI.ico
 LicenseFile=..\LICENSE-customer.txt
 
 [Languages]
@@ -46,9 +47,14 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"
 Type: filesandordirs; Name: "{app}\driverlist\*"
 ; the same for EDS files: one left here would be used instead of the bundled one of that firmware
 Type: files; Name: "{app}\eds\*"
+; the program's libraries: a file an older version had and this one dropped must not stay loadable
+Type: filesandordirs; Name: "{app}\_internal"
 
 [Files]
-Source: "..\..\app\DexmartHMI-{#AppVersion}-Windows.exe"; DestDir: "{app}"; DestName: "DexmartHMI.exe"; Flags: ignoreversion
+Source: "..\..\app\DexmartHMI\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; the shortcuts take their icon from this file, not from the exe: Windows caches a shortcut's icon by the
+; target path, so an upgrade over a version without the icon kept showing the old one (1.9.0, 2026-12-02)
+Source: "DexmartHMI.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\app\driverlist\*"; DestDir: "{app}\driverlist"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\..\app\eds\*"; DestDir: "{app}\eds"; Flags: ignoreversion
 Source: "..\..\app\README.txt"; DestDir: "{app}"; Flags: ignoreversion
@@ -59,10 +65,10 @@ Source: "..\third-party-sources\*"; DestDir: "{app}\third-party-sources"; Flags:
 Source: "driver\*"; DestDir: "{app}\driver"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\Dexmart HMI"; Filename: "{app}\DexmartHMI.exe"
+Name: "{group}\Dexmart HMI"; Filename: "{app}\DexmartHMI.exe"; IconFilename: "{app}\DexmartHMI.ico"
 Name: "{group}\README"; Filename: "{app}\README.txt"
 Name: "{group}\Manual"; Filename: "{app}\DexmartHMI-Manual.pdf"
-Name: "{autodesktop}\Dexmart HMI"; Filename: "{app}\DexmartHMI.exe"; Tasks: desktopicon
+Name: "{autodesktop}\Dexmart HMI"; Filename: "{app}\DexmartHMI.exe"; IconFilename: "{app}\DexmartHMI.ico"; Tasks: desktopicon
 
 [Run]
 Filename: "{sys}\certutil.exe"; Parameters: "-f -addstore Root ""{app}\driver\dexmart_winusb.cer"""; Flags: runhidden waituntilterminated; Tasks: winusb; StatusMsg: "WinUSB driver: certificate"

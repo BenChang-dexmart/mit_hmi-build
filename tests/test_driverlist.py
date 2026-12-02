@@ -82,6 +82,75 @@ def test_oms2_contents():
     assert d.diagnosis[0].key == "Diag01" and d.diagnosis[0].modbus == 0x4600
 
 
+def test_driver_file_keeps_its_positional_field_order():
+    from dataclasses import fields
+
+    from dexmart.driverlist import DriverFile
+
+    assert [f.name for f in fields(DriverFile)][-3:] == ["optables", "hw_info", "watch_page"]
+
+
+def test_a_column_group_without_pages_is_skipped_before_its_cells_are_read():
+    from dexmart.driverlist import _pages
+
+    header = ["Reg", "Index", "Page", "0", "Type", "Page", "", "Type"]
+    row = ["8100h", "HW01", "name", "text", "Unsigned"]  # no cells for the second group
+    assert sorted(_pages(header, [row])) == [0]
+
+
+def test_hw_info_address_accepts_only_region_81h_rows():
+    from dexmart.monitor import hw_info_address
+
+    assert hw_info_address(0x811F) == (0x3081, 0x20)
+    for bad in (0x8120, 0x8200, 0x4510):
+        with pytest.raises(ConfigError):
+            hw_info_address(bad)
+
+
+def test_oms2_hw_info_pages_and_watch_page():
+    d = driver_file_for("OMS2MD1V100b 2026070210T11")
+    assert d.watch_page == 0x4510  # .ddi2 Dynamic "WatchPage Address": RAM 09-17 (3045h sub 11h)
+    assert sorted(d.hw_info) == list(range(11))
+    bus = d.hw_info[0][2]
+    assert (bus.key, bus.modbus, bus.name, bus.description) == ("HW03", 0x8102, "BusV校正值1", "單位：0.01V")
+    assert d.hw_info[1][2].name == "MosOT過溫值" and d.hw_info[2] is d.hw_info[10]
+    assert d.hw_info[0][0].name == "-"
+
+
+def test_every_bundled_ddi2_has_hw_info_as_a_hmi_reads_it():
+    """A_HMI shows pages 0..TotalPages (Advance_L1.h, `i <= Total_Pages`) and reads row n at 8100h + n."""
+    import re
+
+    from dexmart import driverlist
+    from dexmart.driverlist import _load
+
+    for lang in ("CH", "EN"):
+        driverlist.set_language(lang)
+        try:
+            for key, found in scan_files().files.items():
+                text = found.ddi2.read_text("utf-8-sig")
+                total = int(re.search(r"^DataType,HWInfor,TotalPages,(\d+)", text, re.M)[1])
+                d = _load(found)
+                assert sorted(d.hw_info) == list(range(total + 1)), (lang, key)
+                rows = [[(i.key, i.modbus) for i in items] for items in d.hw_info.values()]
+                assert all(r == rows[0] for r in rows), (lang, key)
+                assert [m for _, m in rows[0]] == [0x8100 + n for n in range(len(rows[0]))], (lang, key)
+                assert d.watch_page in (0x4508, 0x4509, 0x450A, 0x4510), (lang, key)
+        finally:
+            driverlist.set_language("CH")
+
+
+def test_hw_info_follows_the_text_language():
+    from dexmart import driverlist
+
+    driverlist.set_language("EN")
+    try:
+        d = load_driver_file("OMS2", "MD1", 101)
+    finally:
+        driverlist.set_language("CH")
+    assert d.hw_info[0][2].name == "BusV Calibration Value 1"
+
+
 def test_oms1_v0101_has_mit_rows():
     d = load_driver_file("OMS1", "MD1", 101)
     assert not d.params["07-23"].reserved and d.params["07-23"].max == 65535

@@ -96,6 +96,68 @@ def test_dynamic_page_limits(bench):
         motor.read_dynamic(11)
 
 
+def test_hw_info_reads_the_rows_of_the_page_ram_09_17_shows(bench):
+    motor, drive, *_ = bench
+    drive.ram[(9, 17)] = 1
+    drive.hw_pages[1] = list(range(200, 232))
+    info = motor.read_hw_info()
+    assert info.page == 1 and drive.ram[(9, 17)] == 1  # read only: the page is never selected
+    hw03 = next(r for r in info.readings if r.key == "HW03")
+    assert (hw03.name, hw03.raw, hw03.description) == ("MosOT過溫值", 202, "單位：ADC")
+    assert "HW01" not in [
+        r.key for r in info.readings
+    ]  # "-": not on this page, not read (as monitor.read_items)
+
+
+def test_hw_info_of_a_page_the_file_does_not_describe_keeps_raw_values(bench):
+    motor, drive, *_ = bench
+    drive.ram[(9, 17)] = 12  # the OMS2 file describes pages 0..10
+    drive.hw_pages[12] = [7] * 32
+    info = motor.read_hw_info()
+    assert info.page == 12 and len(info.readings) == 32
+    assert {(r.name, r.raw) for r in info.readings} == {("", 7)}
+
+
+def test_hw_info_without_the_object_is_an_abort(bench):
+    motor, drive, *_ = bench
+    drive.hw_pages = None
+    with pytest.raises(SdoAbortError) as err:
+        motor.read_hw_info()
+    assert (err.value.index, err.value.code) == (0x3081, 0x06020000)
+
+
+def test_hw_info_is_dropped_when_the_page_changes_during_the_read(bench, monkeypatch):
+    from dexmart.errors import PageChangedError
+
+    motor, drive, *_ = bench
+    read = motor._sdo.read_u16
+
+    def read_and_switch(index, sub):
+        if index == 0x3081:
+            drive.ram[(9, 17)] = 2  # another master selects page 2 meanwhile
+        return read(index, sub)
+
+    monkeypatch.setattr(motor._sdo, "read_u16", read_and_switch)
+    with pytest.raises(PageChangedError, match="page changed from 0 to 2"):
+        motor.read_hw_info()
+
+
+def test_hw_info_keeps_every_row_when_a_file_repeats_an_index_key(bench, monkeypatch):
+    from dexmart.driverlist import load_driver_file
+
+    motor, drive, *_ = bench
+    driver = load_driver_file("H06", "MDS1", 100)
+    rows = driver.hw_info[0]
+    assert len({i.key for i in rows}) < len(rows)  # H06MDS1 V0100 numbers HW01 and HW02 twice
+    monkeypatch.setattr(motor, "_require_data_file", lambda: driver)
+    drive.hw_pages[0] = list(range(100, 132))
+    info = motor.read_hw_info()
+    shown = [i for i in rows if i.name != "-"]
+    assert [(r.key, r.name, r.raw) for r in info.readings] == [
+        (i.key, i.name, 100 + (i.modbus & 0xFF)) for i in shown
+    ]
+
+
 def test_diagnosis_reads_mapped_registers(bench):
     motor, drive, *_ = bench
     drive.od[(0x3046, 5)] = 0xFFF6

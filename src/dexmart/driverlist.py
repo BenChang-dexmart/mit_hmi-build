@@ -164,6 +164,9 @@ class DriverFile:
     has_ddi2: bool = True
     published: bool = True
     optables: OpTables = field(default_factory=OpTables)
+    # HWInfor rows by page (A_HMI 進階設定 HWEEP list); every page has the same rows at 8100h + n
+    hw_info: dict[int, list[DataItem]] = field(default_factory=dict)
+    watch_page: int | None = None  # Modbus register of the page Dynamic and HWInfor show (WatchPage Address)
 
 
 def parse_firmware(firmware: str) -> tuple[str, str, int] | None:
@@ -227,6 +230,26 @@ def _sections(rows: list[list[str]]):
 
 def _item(key: str, name: str, description: str, kind: str, modbus: int) -> DataItem:
     return DataItem(key, name, description, kind == "Signed", modbus)
+
+
+def _pages(header: list[str], data: list[list[str]]) -> dict[int, list[DataItem]]:
+    """A Dynamic or HWInfor block. Header: Reg, Index, then (Page, "<page numbers>", Type) per column group."""
+    out = {}
+    for g in range((len(header) - 2) // 3):
+        pages = [int(p) for p in header[3 + 3 * g].split()]
+        if not pages:
+            continue
+        items = [_item(r[1], r[2 + 3 * g], r[3 + 3 * g], r[4 + 3 * g], _hex(r[0])) for r in data]
+        for page in pages:
+            out[page] = items
+    return out
+
+
+def _watch_page(rows: list[list[str]]) -> int | None:
+    """The 'WatchPage Address' of the Dynamic title row (DataType,Dynamic,TotalPages,10,...,WatchPage Address,4510h)."""
+    title = next((r for r in rows if r[:2] == ["DataType", "Dynamic"]), [])
+    address = dict(zip(title[2::2], title[3::2])).get("WatchPage Address", "")
+    return _hex(address) if re.fullmatch(r"[0-9A-Fa-f]{4}h", address) else None
 
 
 _DIGITAL_LISTS = {
@@ -382,6 +405,8 @@ def parse_ddi2(text: str) -> dict:
     code = fields[1] if len(fields) > 1 else ""
     out = {
         "dynamic": {},
+        "hw_info": {},
+        "watch_page": _watch_page(rows),
         "monitor_user": [],
         "monitor_engineer": [],
         "monitor": {},
@@ -392,12 +417,9 @@ def parse_ddi2(text: str) -> dict:
     }
     for kind, sub, header, data in _sections(rows):
         if kind == "Dynamic":
-            # header: Reg, Index, then (Page, "<page numbers>", Type) per column group
-            for g in range((len(header) - 2) // 3):
-                pages = [int(p) for p in header[3 + 3 * g].split()]
-                items = [_item(r[1], r[2 + 3 * g], r[3 + 3 * g], r[4 + 3 * g], _hex(r[0])) for r in data]
-                for page in pages:
-                    out["dynamic"][page] = items
+            out["dynamic"] = _pages(header, data)
+        elif kind == "HWInfor":
+            out["hw_info"] = _pages(header, data)
         elif kind == "Monitor":
             items = [_item(r[1], r[2], r[3], r[4], _hex(r[0])) for r in data]
             out["monitor"][sub] = items
@@ -703,9 +725,8 @@ def _localize(params: dict, groups: dict, data: dict, found: FileSet) -> list[tu
     for g, items in data["monitor"].items():  # keep monitor_user/engineer the same lists as monitor[...]
         if g in ("User", "Engineer"):
             data[f"monitor_{g.lower()}"] = items
-    data["dynamic"] = {
-        pg: _texts_from(items, odata["dynamic"].get(pg, [])) for pg, items in data["dynamic"].items()
-    }
+    for key in ("dynamic", "hw_info"):
+        data[key] = {pg: _texts_from(items, odata[key].get(pg, [])) for pg, items in data[key].items()}
     data["optables"] = _localize_optables(data["optables"], odata["optables"])
     return read
 

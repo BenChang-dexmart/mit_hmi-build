@@ -105,7 +105,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <tr><td rowspan="3">檔案</td><td>開啟檔案</td><td>開啟 A_HMI 參數檔（.PELB）或 JSON 快照，見 3.4</td></tr>
 <tr><td>參數另存為</td><td>讀取驅動器參數並存檔，見 3.3</td></tr>
 <tr><td>離開</td><td>關閉程式（會先停止所有馬達）</td></tr>
-<tr><td rowspan="5">檢視</td><td>驅動器資料</td><td>顯示 device name、硬體版本、韌體、序號與參數檔，見 7.1</td></tr>
+<tr><td rowspan="5">檢視</td><td>驅動器資料</td><td>顯示 device name、硬體版本、韌體、序號與參數檔；存取等級 3 另列 HWEEP，見 7.1</td></tr>
 <tr><td>多軸總覽</td><td>所有 Node 一覽，見 6.4</td></tr>
 <tr><td>監視資料（另開視窗）</td><td>把目前軸的監視資料開成獨立視窗，見 4.5</td></tr>
 <tr><td>診斷（另開視窗）</td><td>把目前軸的診斷開成獨立視窗</td></tr>
@@ -581,6 +581,7 @@ DELAY 500</pre>
 <h1 id="s7">7. 其他功能</h1>
 <h2 id="s7-1">7.1 驅動器資料</h2>
 <p>檢視 → 驅動器資料：顯示 device name（1008h）、硬體版本（1009h，後面加版本字母，例如「02（B 版）」）、韌體版本、序號（SN，3082h；讀不到時顯示「—」，UART 連線一律「—」）、使用的參數說明檔與來源、外部參數檔資料夾。參數檔有問題時也列在這裡。</p>
+<p>存取等級 3（7.2）時，驅動器資料改開一個可捲動的視窗，下段「HWEEP（第 N 頁）」列出驅動器 HWEEP 的硬體資料與校正值，與 A_HMI 進階設定的 HWEEP 清單相同：每列是代碼（HW01～HW32）、名稱、數值與說明，名稱與說明取自參數說明檔，數值照原樣顯示，不換算。N 是驅動器目前的 Dynamic 頁（OMS2 系列是 RAM 09-17）；不同頁的同一列是不同的資料，例如第 0 頁的 HW03 是 BusV 校正值，第 1 頁是 MosOT 過溫值。這個視窗只讀，不換頁：要看別頁，先在監視頁選 Dynamic 頁（會寫 RAM 09-17，有確認框），再開一次驅動器資料。讀取中頁碼被改掉時不顯示數值，再開一次即可。驅動器不提供 HWEEP 時寫「不提供」與驅動器回的 abort 碼。MIT 控制中仍寫在狀態列，不列 HWEEP。<span class="unv" data-mark="M39" data-step="62">尚未經實機驗證</span></p>
 <h2 id="s7-2">7.2 進階設定</h2>
 <p>進階 → 進階設定。版面與功能依 A_HMI 的進階設定：</p>
 <figure><img src="img/advanced.png" style="width:48%"><figcaption>圖 7-1　進階設定（未連線、存取等級 0）</figcaption></figure>

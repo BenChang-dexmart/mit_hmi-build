@@ -19,7 +19,15 @@ from tkinter import messagebox, ttk
 from typing import AbstractSet, Any, Literal, NamedTuple
 
 from dexmart import Controller, __version__
-from dexmart.errors import SdoAbortError, SdoProtocolError, SdoTimeoutError, StopNotSentError
+from dexmart.errors import (
+    ConfigError,
+    DexmartError,
+    PageChangedError,
+    SdoAbortError,
+    SdoProtocolError,
+    SdoTimeoutError,
+    StopNotSentError,
+)
 from dexmart.models import get_model
 from dexmart.motor import write_refusal
 
@@ -38,6 +46,7 @@ from .worker import (
     TIME_OUT,
     JobCancelled,
     Worker,
+    brief,
     describe,
 )
 
@@ -1276,6 +1285,7 @@ class App(tk.Tk):
         set_lang(theme.load_settings().get("lang", "zh_TW"))
         self.controller: Controller | None = None
         self.access_level = 0  # A_HMI 存取等級, 0 or 3: never saved, every start is level 0
+        self._hweep_window = None  # the open 驅動器資料 window that lists HWEEP rows
         self.param_writes = 0  # batch parameter writes queued or running (submit_write)
         self.title("Dexmart HMI")
         self.geometry("1100x700")
@@ -1365,6 +1375,10 @@ class App(tk.Tk):
             return False
         self.access_level = level
         log.info("access level", level=level)
+        if level < 3 and self._hweep_window is not None:  # its HWEEP rows are level 3 only
+            if self._hweep_window.winfo_exists():
+                self._hweep_window.destroy()
+            self._hweep_window = None
         self._retitle()
         self.pages["params"]._fill()  # engineer-level names appear or go
         self.pages["od"].rename()
@@ -2416,6 +2430,41 @@ class App(tk.Tk):
         m = self.require_motor()
         if m is None:
             return
+        # A_HMI shows HWEEP in 進階設定 only; level 0 and an MIT stream send no 3081h read
+        hw = self.access_level >= 3 and not self.mit_active()
+
+        def hweep() -> tuple[str, list[str]] | None:
+            if self.access_level < 3:  # it may have dropped while the job waited in the queue
+                return None
+            try:
+                info = m.read_hw_info()
+            except SdoAbortError as exc:
+                return "HWEEP", [T("不提供") + f" ({exc.index:04X}h:{exc.sub:02X}h 0x{exc.code:08X})"]
+            except ConfigError:
+                return "HWEEP", [T("不提供")]
+            except PageChangedError:
+                return "HWEEP", [T("讀取中頁碼改變，請再開一次。")]
+            except DexmartError as exc:
+                return "HWEEP", [T("讀取失敗：{e}", e=brief(exc))]
+            rows = []
+            for r in info.readings:
+                row = f"{r.key}　{r.name}：{r.value}" if r.name else f"{r.key}：{r.value}"
+                rows.append(f"{row}　{r.description}" if r.description else row)
+            return T("HWEEP（第 {page} 頁）", page=info.page), rows
+
+        def show(result):
+            text, hw_section = result
+            # the level is read again: it may have dropped while the job waited in the queue
+            if hw_section is None or self.access_level < 3 or self.mit_active():
+                self.info(T("驅動器資料"), text)
+                return
+            from . import pages
+
+            if self._hweep_window is not None and self._hweep_window.winfo_exists():
+                self._hweep_window.destroy()  # one at a time, so a drop of the level closes every copy
+            self._hweep_window = pages.NoteWindow(
+                self, T("驅動器資料"), [(T("驅動器"), text.splitlines()), hw_section]
+            )
 
         def read():
             from dexmart.driverlist import EXTERNAL_DIR, scan_files
@@ -2460,7 +2509,7 @@ class App(tk.Tk):
                 ]
             )
 
-        self.run(read, lambda text: self.info(T("驅動器資料"), text), T("驅動器資料"))
+        self.run(lambda: (read(), hweep() if hw else None), show, T("驅動器資料"))
 
     def alarm_reset(self):
         m = self.require_motor()

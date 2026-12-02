@@ -6,7 +6,7 @@ import functools
 import logging
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from enum import Enum
 
@@ -15,7 +15,7 @@ from . import monitor as _monitor
 from . import nmt as _nmt
 from . import pdo as _pdo
 from .catalog import Entry, build_catalog
-from .driverlist import DriverFile, driver_file_for, firmware_matches, load_driver_file
+from .driverlist import DriverFile, driver_file_for, firmware_matches, load_driver_file, modbus_to_sdo
 from .eds import OdEntry
 from .errors import (
     BusyError,
@@ -23,6 +23,7 @@ from .errors import (
     ConfigError,
     DexmartError,
     MotorFaultError,
+    PageChangedError,
     ReadbackError,
     ReadbackMismatchError,
     SafetyError,
@@ -100,8 +101,6 @@ def _is_net_io_input_row(param: ParamId) -> bool:
 
 def _monitor_signed(driver: DriverFile):
     """(index, sub) of signed monitor registers, from the .ddi2 file."""
-    from .driverlist import modbus_to_sdo
-
     for item in (i for items in driver.monitor.values() for i in items):
         if item.signed:
             yield modbus_to_sdo(item.modbus)
@@ -1398,6 +1397,27 @@ class Motor:
                     stop=stop,
                 )
             return _monitor.read_items(self._sdo, driver.dynamic[page])
+
+    def read_hw_info(self) -> "_monitor.HwInfo":
+        """The .ddi2 HWInfor rows of the page the drive shows now (its WatchPage Address register), as A_HMI's
+        進階設定 lists them. Reads only: the page is never selected. A drive without 3081h raises its
+        SdoAbortError at the first row; a page change during the read raises PageChangedError."""
+        driver = self._require_data_file()
+        if driver.watch_page is None or not driver.hw_info:
+            raise ConfigError(
+                f"{driver.model}{driver.fw} V{driver.version}: no HWInfor page in the .ddi2 file"
+            )
+        page_at = modbus_to_sdo(driver.watch_page)
+        with self._dynamic_lock:  # read_dynamic() must not select another page between these reads
+            page = self._sdo.read_u16(*page_at)
+            rows = driver.hw_info.get(page) or [
+                replace(i, name="", description="") for i in next(iter(driver.hw_info.values()))
+            ]
+            readings = _monitor.read_rows(self._sdo, rows, _monitor.hw_info_address)
+            after = self._sdo.read_u16(*page_at)
+        if after != page:
+            raise PageChangedError(f"watch page changed from {page} to {after} during the HWEEP read")
+        return _monitor.HwInfo(page, readings)
 
     # EMCY, heartbeat, error history (CANopen v8 §6, §7, §14.1)
     def _malformed(self, what: str, exc: ValueError) -> None:  # RX thread

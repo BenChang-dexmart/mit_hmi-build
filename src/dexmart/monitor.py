@@ -36,14 +36,32 @@ class DiagReading:
         return self.source if self.resolved is None else self.resolved
 
 
-def read_items(sdo, items: list[DataItem]) -> dict[str, Reading]:
-    out = {}
+@dataclass(frozen=True)
+class HwInfo:
+    page: int  # the watch page the drive showed during the whole read
+    readings: list[Reading]  # in file order: some files repeat an Index key, so not a dict by key
+
+
+def hw_info_address(modbus: int) -> tuple[int, int]:
+    """HWInfor row 81xxh -> 3081h sub xx + 1: A_HMI's UART region 81h (COM_HW_INFO_INDEX) under the 3000h +
+    region rule, which CANopen v8 does not list for 81h. PJI106 answered it on CAN (bench 2026-12-02)."""
+    if modbus >> 8 != 0x81 or modbus & 0xFF > 0x1F:
+        raise ConfigError(f"HWInfor register {modbus:04X}h is not a row of region 81h (8100h..811Fh)")
+    return 0x3081, (modbus & 0xFF) + 1
+
+
+def read_rows(sdo, items: list[DataItem], address=modbus_to_sdo) -> list[Reading]:
+    out = []
     for item in items:
         if item.name == "-":  # not present on this page
             continue
-        raw = sdo.read_u16(*modbus_to_sdo(item.modbus))
-        out[item.key] = Reading(item.key, item.name, raw, item.decode(raw), item.description)
+        raw = sdo.read_u16(*address(item.modbus))
+        out.append(Reading(item.key, item.name, raw, item.decode(raw), item.description))
     return out
+
+
+def read_items(sdo, items: list[DataItem], address=modbus_to_sdo) -> dict[str, Reading]:
+    return {r.key: r for r in read_rows(sdo, items, address)}
 
 
 def read_diagnosis(sdo, items: list[DiagItem], optables: OpTables | None = None) -> list[DiagReading]:

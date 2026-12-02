@@ -1,0 +1,33 @@
+# 2026-12-02 read-only SDO probe, node 6 (PJI106, OMS2MD1 fw), can0 gs_usb 1 Mbit, HMI closed.
+# Claude sent only SDO upload requests (40h); no writes, no motion frames. candump -t d (delta timestamps).
+ (000.000000)  can0  606   [8]  40 00 10 00 00 00 00 00
+ (000.000377)  can0  586   [8]  43 00 10 00 92 01 02 00
+ (000.310495)  can0  606   [8]  40 81 30 01 00 00 00 00
+ (000.000418)  can0  586   [8]  4B 81 30 01 00 00 00 00
+ (000.311962)  can0  606   [8]  40 81 30 02 00 00 00 00
+ (000.000401)  can0  586   [8]  4B 81 30 02 00 00 00 00
+ (000.309759)  can0  606   [8]  40 81 30 03 00 00 00 00
+ (000.000700)  can0  586   [8]  4B 81 30 03 5A 28 00 00
+ (000.309567)  can0  606   [8]  40 81 30 0F 00 00 00 00
+ (000.000387)  can0  586   [8]  4B 81 30 0F 00 00 00 00
+ (000.000000)  can0  606   [8]  40 09 30 12 00 00 00 00
+ (000.000354)  can0  586   [8]  4B 09 30 12 00 00 00 00
+ (000.207534)  can0  606   [8]  40 82 30 00 00 00 00 00
+ (000.000486)  can0  586   [8]  41 82 30 00 10 00 00 00
+ (000.208065)  can0  606   [8]  40 81 30 15 00 00 00 00
+ (000.000565)  can0  586   [8]  4B 81 30 15 00 00 00 00
+ (000.208251)  can0  606   [8]  40 81 30 0E 00 00 00 00
+ (000.000696)  can0  586   [8]  4B 81 30 0E 64 00 00 00
+ (000.208671)  can0  606   [8]  40 81 30 04 00 00 00 00
+ (000.000329)  can0  586   [8]  4B 81 30 04 5A 28 00 00
+# Reading:
+# - 3081h answers on CAN with 2-byte expedited replies (4Bh): HW area 8100h+n = 3081h sub n+1 holds (driverlist rule).
+#   sub 3 (HW03) = sub 4 (HW04) = 0x285A = 10330; sub 0x0E (HW14) = 100; subs 1, 2, 0x0F, 0x15 = 0.
+# - CORRECTION: 3009h sub 0x12 is the EEP parameter, not the watch page. The watch page register is RAM 09-17 at
+#   4510h = 3045h sub 0x11 (ddi2 WatchPage Address). Read separately, later the same morning:
+#     (000.000000)  can0  606   [8]  40 45 30 11 00 00 00 00
+#     (000.000515)  can0  586   [8]  4B 45 30 11 00 00 00 00
+#   RAM 09-17 = 0, so these values are page 0
+#   (HW03/HW04 = BusV calibration 1/2 in 0.01 V, HW14 = Dead Time in MCU ticks, per OMS2MD1 ddi2).
+# - 3082h sub 0 (SN) starts a segmented upload of 16 bytes (41h, size 0x10); the segments were not requested.
+# - SDO round trip request->reply on the host: 0.33-0.70 ms (10 samples), measured with candump on the same adapter.

@@ -73,6 +73,10 @@ class StaleStateError(DexmartError):
     """No MIT feedback newer than the requested age."""
 
 
+class PageChangedError(DexmartError):
+    """The drive's watch page changed during a read of paged data; the values read were dropped."""
+
+
 class MotorFaultError(DexmartError):
     """MIT feedback reports a non-zero error code."""
 

@@ -75,6 +75,16 @@ def test_parameters_monitor_and_commands_over_uart():
         motor.read_monitor()
 
 
+def test_hw_info_reads_a_hmi_region_81h_over_uart():
+    controller, motor, drive, serial = _uart()
+    drive.hw_pages[0] = list(range(32))
+    with controller:
+        info = motor.read_hw_info()
+    assert info.readings["HW03"].raw == 2
+    # A_HMI tmHMIProcess.cpp: region COM_HW_INFO_INDEX (81h), 32 registers at COM 86
+    assert modbus.read_request(255, 0x8100, 32) in serial.requests
+
+
 def test_strings_of_com_83():
     controller, motor, drive, _ = _uart(com=83)
     with controller:

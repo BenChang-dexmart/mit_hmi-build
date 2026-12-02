@@ -86,6 +86,9 @@ class MockDrive:
         self.max.update(dict.fromkeys(_FIXED, 0))
         self.min = {key: 0 for key in self.eep}
         self.dynamic_pages: dict[int, list[int]] = {}
+        # HWEEP rows (3081h sub 1..32) by RAM 09-17, as 3000h serves dynamic_pages. None: no 3081h object.
+        # PJI106 answers 3081h (bench 2026-12-02); that the rows follow 09-17 is inferred from A_HMI, UNKNOWN.
+        self.hw_pages: dict[int, list[int]] | None = {}
         self.od = {(index, sub): 0 for index in _DATA_OBJECTS for sub in range(1, 33)}
         self.od[(_NET_IO_X, 0)] = 0
         self.od[(_NET_IO_Y, 0)] = 0
@@ -433,6 +436,8 @@ class MockDrive:
         if index == 0x3000 and 1 <= sub <= 32:
             page = self.dynamic_pages.setdefault(self.ram[(9, 17)], [0] * 32)
             return page, sub - 1, False
+        if index == 0x3081 and self.hw_pages is not None and 1 <= sub <= 32:
+            return self.hw_pages.setdefault(self.ram[(9, 17)], [0] * 32), sub - 1, False
         if (index, sub) in self.od:
             return self.od, (index, sub), (index, sub) in self.od_writable
         return None
@@ -798,7 +803,7 @@ class MockSerialPort:
         special = {0x1400: (0x3014, 0), 0x1E00: (0x301E, 0), 0x647B: (0x3064, 0x7B)}
         if address in special:
             return special[address]
-        if address >> 8 == 0x0A or address >= 0x6200:
+        if address >> 8 == 0x0A or (address >= 0x6200 and address >> 8 != 0x81):  # 81xxh: HWEEP rows
             raise _Refused(2)
         return 0x3000 + (address >> 8), (address & 0xFF) + 1
 

@@ -151,9 +151,6 @@ class DriverFile:
     version: int
     params: dict[str, FileParam]
     dynamic: dict[int, list[DataItem]] = field(default_factory=dict)  # all empty without a .ddi2
-    # HWInfor rows by page (A_HMI 進階設定 HWEEP list); every page has the same rows at 8100h + n
-    hw_info: dict[int, list[DataItem]] = field(default_factory=dict)
-    watch_page: int | None = None  # Modbus register of the page Dynamic and HWInfor show (WatchPage Address)
     monitor_user: list[DataItem] = field(default_factory=list)
     monitor_engineer: list[DataItem] = field(default_factory=list)
     # every Monitor section by its name in file order: User, Engineer, and on some boards Motor1, Motor2, "HIMI, GW"
@@ -167,6 +164,9 @@ class DriverFile:
     has_ddi2: bool = True
     published: bool = True
     optables: OpTables = field(default_factory=OpTables)
+    # HWInfor rows by page (A_HMI 進階設定 HWEEP list); every page has the same rows at 8100h + n
+    hw_info: dict[int, list[DataItem]] = field(default_factory=dict)
+    watch_page: int | None = None  # Modbus register of the page Dynamic and HWInfor show (WatchPage Address)
 
 
 def parse_firmware(firmware: str) -> tuple[str, str, int] | None:
@@ -237,6 +237,8 @@ def _pages(header: list[str], data: list[list[str]]) -> dict[int, list[DataItem]
     out = {}
     for g in range((len(header) - 2) // 3):
         pages = [int(p) for p in header[3 + 3 * g].split()]
+        if not pages:
+            continue
         items = [_item(r[1], r[2 + 3 * g], r[3 + 3 * g], r[4 + 3 * g], _hex(r[0])) for r in data]
         for page in pages:
             out[page] = items

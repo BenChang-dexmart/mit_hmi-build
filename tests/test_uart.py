@@ -80,9 +80,38 @@ def test_hw_info_reads_a_hmi_region_81h_over_uart():
     drive.hw_pages[0] = list(range(32))
     with controller:
         info = motor.read_hw_info()
-    assert info.readings["HW03"].raw == 2
+    assert next(r for r in info.readings if r.key == "HW03").raw == 2
     # A_HMI tmHMIProcess.cpp: region COM_HW_INFO_INDEX (81h), 32 registers at COM 86
     assert modbus.read_request(255, 0x8100, 32) in serial.requests
+
+
+def test_hw_info_reads_the_watch_page_from_the_drive_after_the_rows():
+    controller, motor, drive, serial = _uart()
+    drive.hw_pages[0] = list(range(32))
+    with controller:
+        motor.read_hw_info()
+    page_reads = [r for r in serial.requests if r[1] == modbus.READ and r[2] == 0x45]
+    assert len(page_reads) == 2  # a kept block of the first read must not answer the check after the rows
+
+
+def test_hw_info_over_uart_drops_a_page_that_changed_during_the_read():
+    from dexmart.errors import PageChangedError
+
+    controller, motor, drive, _ = _uart()
+    drive.hw_pages[0] = list(range(32))
+    drive.hw_pages[2] = list(range(32))
+    read = motor._sdo.read_u16
+
+    def read_and_switch(index, sub):
+        value = read(index, sub)
+        if index == 0x3081:
+            drive.ram[(9, 17)] = 2  # another master selects page 2 right after a row was read
+        return value
+
+    motor._sdo.read_u16 = read_and_switch
+    with controller:
+        with pytest.raises(PageChangedError, match="page changed from 0 to 2"):
+            motor.read_hw_info()
 
 
 def test_strings_of_com_83():

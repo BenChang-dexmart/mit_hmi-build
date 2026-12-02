@@ -1413,7 +1413,7 @@ class Motor:
             rows = driver.hw_info.get(page) or [
                 replace(i, name="", description="") for i in next(iter(driver.hw_info.values()))
             ]
-            readings = _monitor.read_items(self._sdo, rows, _monitor.hw_info_address)
+            readings = _monitor.read_rows(self._sdo, rows, _monitor.hw_info_address)
             after = self._sdo.read_u16(*page_at)
         if after != page:
             raise PageChangedError(f"watch page changed from {page} to {after} during the HWEEP read")

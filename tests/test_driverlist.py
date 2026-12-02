@@ -82,6 +82,31 @@ def test_oms2_contents():
     assert d.diagnosis[0].key == "Diag01" and d.diagnosis[0].modbus == 0x4600
 
 
+def test_driver_file_keeps_its_positional_field_order():
+    from dataclasses import fields
+
+    from dexmart.driverlist import DriverFile
+
+    assert [f.name for f in fields(DriverFile)][-3:] == ["optables", "hw_info", "watch_page"]
+
+
+def test_a_column_group_without_pages_is_skipped_before_its_cells_are_read():
+    from dexmart.driverlist import _pages
+
+    header = ["Reg", "Index", "Page", "0", "Type", "Page", "", "Type"]
+    row = ["8100h", "HW01", "name", "text", "Unsigned"]  # no cells for the second group
+    assert sorted(_pages(header, [row])) == [0]
+
+
+def test_hw_info_address_accepts_only_region_81h_rows():
+    from dexmart.monitor import hw_info_address
+
+    assert hw_info_address(0x811F) == (0x3081, 0x20)
+    for bad in (0x8120, 0x8200, 0x4510):
+        with pytest.raises(ConfigError):
+            hw_info_address(bad)
+
+
 def test_oms2_hw_info_pages_and_watch_page():
     d = driver_file_for("OMS2MD1V100b 2026070210T11")
     assert d.watch_page == 0x4510  # .ddi2 Dynamic "WatchPage Address": RAM 09-17 (3045h sub 11h)

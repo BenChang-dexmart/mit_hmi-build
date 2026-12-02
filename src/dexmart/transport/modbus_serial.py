@@ -116,6 +116,7 @@ class ModbusSerialTransport:
         self._com: int | None = None  # COM code from 8000h; 0 = the slave has no code version block
         self._echo = False
         self._cache: dict[int, tuple[float, list[int]]] = {}  # block start -> (time, values)
+        self._in_hw_rows = False  # the last register read was in region 81h (HWEEP)
         self._single: set[int] = set()  # blocks the drive refused as a whole
         self._upload: tuple[bytes, int, tuple[int, int]] | None = None  # segmented upload state
 
@@ -298,6 +299,10 @@ class ModbusSerialTransport:
     def _register(self, address: int) -> int:
         """One register, from a kept block or a new block read; a block the drive refuses is read singly."""
         com = self._com_code()
+        hw_rows = address >> 8 == 0x81
+        if hw_rows != self._in_hw_rows:  # the HWEEP rows depend on the watch page: no block may span them
+            self._cache.clear()
+            self._in_hw_rows = hw_rows
         size = modbus.block_size(com) if com else 1
         start = address - (address & 0xFF) % size
         if size == 1 or (start & 0xFF) + size > 0x100 or start in self._single:

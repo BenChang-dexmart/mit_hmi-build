@@ -1285,6 +1285,7 @@ class App(tk.Tk):
         set_lang(theme.load_settings().get("lang", "zh_TW"))
         self.controller: Controller | None = None
         self.access_level = 0  # A_HMI 存取等級, 0 or 3: never saved, every start is level 0
+        self._hweep_window = None  # the open 驅動器資料 window that lists HWEEP rows
         self.param_writes = 0  # batch parameter writes queued or running (submit_write)
         self.title("Dexmart HMI")
         self.geometry("1100x700")
@@ -1374,6 +1375,10 @@ class App(tk.Tk):
             return False
         self.access_level = level
         log.info("access level", level=level)
+        if level < 3 and self._hweep_window is not None:  # its HWEEP rows are level 3 only
+            if self._hweep_window.winfo_exists():
+                self._hweep_window.destroy()
+            self._hweep_window = None
         self._retitle()
         self.pages["params"]._fill()  # engineer-level names appear or go
         self.pages["od"].rename()
@@ -2442,7 +2447,7 @@ class App(tk.Tk):
             except DexmartError as exc:
                 return "HWEEP", [T("讀取失敗：{e}", e=brief(exc))]
             rows = []
-            for r in info.readings.values():
+            for r in info.readings:
                 row = f"{r.key}　{r.name}：{r.value}" if r.name else f"{r.key}：{r.value}"
                 rows.append(f"{row}　{r.description}" if r.description else row)
             return T("HWEEP（第 {page} 頁）", page=info.page), rows
@@ -2455,7 +2460,9 @@ class App(tk.Tk):
                 return
             from . import pages
 
-            pages.NoteWindow(self, T("驅動器資料"), [(T("驅動器"), text.splitlines()), hw_section])
+            self._hweep_window = pages.NoteWindow(
+                self, T("驅動器資料"), [(T("驅動器"), text.splitlines()), hw_section]
+            )
 
         def read():
             from dexmart.driverlist import EXTERNAL_DIR, scan_files

@@ -11829,6 +11829,20 @@ def test_drive_info_drops_the_hweep_rows_when_the_level_falls_during_the_read(ap
     assert shown == [] and "HWEEP" not in infos[0]
 
 
+def test_an_open_drive_info_with_hweep_closes_when_the_level_drops(app):
+    _connect(app)
+    assert app.set_access_level(3)
+    app.show_info()
+
+    def windows():
+        return [w for w in app.winfo_children() if type(w).__name__ == "NoteWindow"]
+
+    _until(app, windows, 30.0)
+    assert app.set_access_level(0)
+    app.update()
+    assert windows() == []
+
+
 def test_drive_info_opens_no_window_while_mit_streams(app, monkeypatch):
     _connect(app)
     app.access_level = 3

@@ -1187,6 +1187,104 @@ def test_motion_active_covers_mit_cia402_multidrive_and_minimaster(app, monkeypa
     monkeypatch.undo()
     monkeypatch.setattr(app.md_window.page, "driven", {6})
     assert app.motion_active()
+    monkeypatch.undo()
+    monkeypatch.setattr(app.netio.page, "motion_on", lambda: True)
+    assert app.motion_active()
+    monkeypatch.undo()
+    monkeypatch.setattr(app.motor, "_net_io_written", True)  # an OD 3014h write or Net IO left X on
+    assert app.motion_active()
+    monkeypatch.undo()
+    monkeypatch.setattr(app, "stopping", lambda: True)
+    assert app.motion_active()
+    monkeypatch.undo()
+    assert not app.motion_active()
+
+
+def test_monitor_period_follows_the_read_time_through_the_real_worker(app, monkeypatch):
+    _connect(app)
+    monitor = app.pages["monitor"]
+    _until(app, lambda: not monitor._pending)
+    read_s = 0.035
+
+    def slow_read():
+        time.sleep(read_s)
+        return {}
+
+    monkeypatch.setattr(monitor, "_reader", lambda: slow_read)
+    monitor.interval.set(20)
+    monitor._reset_period()
+    done_at = []
+    monkeypatch.setattr(monitor, "_note_period", lambda: done_at.append(time.monotonic()))
+    end = time.monotonic() + 1.5
+    while time.monotonic() < end and len(done_at) < 25:
+        app.update()
+        time.sleep(0.001)
+    gaps = sorted(b - a for a, b in zip(done_at, done_at[1:], strict=False))
+    assert len(gaps) >= 10, gaps
+    median = gaps[len(gaps) // 2]
+    assert read_s <= median < read_s + 0.015, (
+        f"median period {median * 1000:.1f} ms for a {read_s * 1000:.0f} ms read"
+    )
+
+
+def test_monitor_does_not_catch_up_while_a_stop_runs_or_other_jobs_wait(app, monkeypatch):
+    _connect(app)
+    monitor = app.pages["monitor"]
+    _until(app, lambda: not monitor._pending)
+    monitor.hold.set(True)
+    jobs = _capture_monitor_jobs(app, monkeypatch)
+    monitor.hold.set(False)
+    for blocker in ("stopping", "busy"):
+        target = app if blocker == "stopping" else app.worker
+        monkeypatch.setattr(target, blocker, lambda: True)
+        monitor.refresh()
+        monitor._tick()
+        count = len(jobs)
+        jobs[-1]({})
+        assert len(jobs) == count and not monitor._due, blocker
+        monkeypatch.setattr(target, blocker, lambda: False)
+        if monitor._job is not None:
+            monitor.after_cancel(monitor._job)
+            monitor._job = None
+
+
+def test_monitor_starts_the_due_read_when_the_source_changed_during_a_read(app, monkeypatch):
+    _connect(app)
+    monitor = app.pages["monitor"]
+    _until(app, lambda: not monitor._pending)
+    jobs = _capture_monitor_jobs(app, monkeypatch)
+    monitor.refresh()
+    assert len(jobs) == 1
+    monitor._source_changed()  # its tick finds the old read still running
+    assert len(jobs) == 1 and monitor._due
+    jobs[0]({})  # the stale result: dropped, and the read for the new source starts now
+    assert len(jobs) == 2 and monitor._pending and not monitor._due
+    jobs[1]({})
+    assert len(jobs) == 2  # no spurious second read
+
+
+def test_timing_dialog_ok_applies_the_new_interval_at_once(app, monkeypatch):
+    from dexmart_hmi.app import TimingDialog
+
+    _connect(app)
+    monitor = app.pages["monitor"]
+    _until(app, lambda: not monitor._pending)
+    monitor.interval.set(5000)
+    monitor.after_cancel(monitor._job)
+    monitor._tick()
+    monitor._done_at = [1.0, 1.05]
+    monitor.period_label.configure(text="50 ms")
+    delays = []
+    after = monitor.after
+    monkeypatch.setattr(monitor, "after", lambda ms, fn=None, *a: delays.append(ms) or after(ms, fn, *a))
+    monitor.interval.set(30)
+    dialog = SimpleNamespace(app=app, sdo=SimpleNamespace(get=lambda: "0.5"), destroy=lambda: None)
+    TimingDialog._ok(dialog)
+    assert delays and delays[-1] == 30
+    assert monitor._done_at == [] and monitor.period_label.cget("text") == ""
+    monitor.interval.set(9000)  # typed into the live box, the dialog not confirmed
+    monitor._tick()
+    assert delays[-1] == 5000
 
 
 def test_monitor_reads_again_at_once_when_a_tick_found_the_last_read_still_running(app, monkeypatch):

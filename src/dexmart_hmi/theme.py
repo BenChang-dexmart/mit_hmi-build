@@ -21,7 +21,7 @@ def sdo_timeout(value) -> float:
 
 MONITOR_MS = 50
 MONITOR_MIN_MS = 20
-MONITOR_MOTION_MS = 100  # the shortest wait while MIT, CiA 402, Multi-Drive or Mini-Master drives a motor
+MONITOR_MOTION_MS = 100  # the shortest wait while App.motion_active() (motor driven, Net IO on, stopping)
 
 
 def monitor_ms(value) -> int:

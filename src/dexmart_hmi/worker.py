@@ -104,14 +104,17 @@ def brief(exc: BaseException) -> str:
 class Worker:
     """One background thread runs jobs in order, so SDK calls never block the window."""
 
+    PUMP_MS, PUMP_IDLE_MS = 5, 30  # a result waits at most 5 ms while jobs run; an idle pump wakes rarely
+
     def __init__(self, root, on_status):
         self._root = root
         self._on_status = on_status
         self._jobs: queue.Queue = queue.Queue()
         self._results: queue.Queue = queue.Queue()
+        self._running = False
         self._thread = threading.Thread(target=self._run, name="hmi-worker", daemon=True)
         self._thread.start()
-        self._root.after(30, self._pump)
+        self._root.after(self.PUMP_IDLE_MS, self._pump)
 
     def submit(self, fn, done=None, error=None, *, keep: bool = False) -> None:
         """keep=True: the job survives clear() (used for Controller.close)."""
@@ -141,12 +144,15 @@ class Worker:
     def _run(self) -> None:
         while True:
             fn, done, error, _keep = self._jobs.get()
+            self._running = True
             try:
                 result = fn()
             except BaseException as exc:  # reported on the Tk thread
                 self._results.put((error, None, exc))
             else:
                 self._results.put((done, result, None))
+            finally:
+                self._running = False
 
     def _pump(self) -> None:
         try:
@@ -167,7 +173,8 @@ class Worker:
         except queue.Empty:
             pass
         finally:
-            self._root.after(30, self._pump)
+            waiting = self._running or not self._jobs.empty() or not self._results.empty()
+            self._root.after(self.PUMP_MS if waiting else self.PUMP_IDLE_MS, self._pump)
 
 
 class MitStreamer:

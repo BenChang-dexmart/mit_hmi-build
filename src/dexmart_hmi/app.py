@@ -1270,6 +1270,7 @@ class TimingDialog(tk.Toplevel):
             return
         self.app.settings["monitor_ms"] = ms
         self.app.save()
+        self.app.pages["monitor"].restart_ticks()
         self.destroy()
 
 
@@ -2141,12 +2142,17 @@ class App(tk.Tk):
         return self.mit.active() or self.mit_group.active()
 
     def motion_active(self) -> bool:
-        """Some window may be sending motion frames or holding a drive enabled: pollers keep their long floor."""
+        """Some window may be sending motion frames, holding a drive enabled or stopping one: pollers keep their
+        long floor and queue nothing extra ahead of a stop. Multi-Drive's motion_sent is not used: FREE never
+        clears it, so the floor would stay for the whole session after one command."""
+        c = self.controller
         return (
-            self.mit_active()
+            self.stopping()
+            or self.mit_active()
             or self.cia402.active()
             or self.minimaster.drives()
             or any(w.page.driven or w.page.queued for w in (self.md_window, self.md_lite_window))
+            or (c is not None and (self._controlled() or any(m.net_io_on for m in c.motors.values())))
         )
 
     def refuse_modal_while_mit(self, title: str) -> bool:

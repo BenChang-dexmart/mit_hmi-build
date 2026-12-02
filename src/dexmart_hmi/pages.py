@@ -1348,7 +1348,6 @@ class MonitorPage(Page):
     def _source_changed(self):
         self._stop_logger()  # columns would shift
         self._backoff = 0
-        self._reset_period()
         if self.kind.get() == "dynamic" and not self._dynamic_ok and self.motor is not None:
             if self.app.mit_active():
                 self.app.warn("Dynamic", T("MIT 控制執行中，請先停止再切換到 Dynamic。"))
@@ -1374,9 +1373,7 @@ class MonitorPage(Page):
         self.items = {i.key: i for i in items}
         if self.motor is None and driver is not None and not _no_data_file(self.tree, driver, (2,)):
             self.show_unknown()
-        if self.motor is not None and self._job is not None:
-            self.after_cancel(self._job)  # a slow backoff tick would leave the cleared table empty
-            self._tick()
+        self.restart_ticks()  # a slow backoff tick would leave the cleared table empty
 
     def _reader(self):
         m, kind = self.motor, self.kind.get()
@@ -1402,7 +1399,10 @@ class MonitorPage(Page):
 
         def done(result):
             self._pending = False
+            due, self._due = self._due, False
             if self._read_gen != gen:
+                if due:
+                    self._catch_up()  # the tick of the new source or axis found this read still running
                 return
             if isinstance(result, SdoAbortError) and result.code == _OBJECT_MISSING:
                 self._backoff = 5
@@ -1418,11 +1418,23 @@ class MonitorPage(Page):
             self.readings = result
             self._show(result)
             self._note_period()
-            due, self._due = self._due, False
-            if due and not self.hold.get() and self.motor is not None and not self.app.motion_active():
-                self.refresh()  # a tick came while this read ran: start the next one now
+            if due:
+                self._catch_up()
 
         self.app.worker.submit(reader, done, done)
+
+    def _catch_up(self):
+        """A tick came while the last read ran: read again now, unless that would put a read ahead of a stop or
+        another job (the next tick reads then)."""
+        if not self.hold.get() and not self.app.motion_active() and not self.app.worker.busy():
+            self.refresh()
+
+    def restart_ticks(self):
+        """The interval or the source changed: forget the old period and tick now, not after the old wait."""
+        self._reset_period()
+        if self._job is not None:
+            self.after_cancel(self._job)
+            self._tick()
 
     def _note_period(self):
         self._done_at = [*self._done_at[-7:], time.monotonic()]
@@ -1498,7 +1510,7 @@ class MonitorPage(Page):
                 self._due = True
             self.refresh()
         try:
-            interval = int(self.interval.get())
+            interval = min(int(self.interval.get()), 5000)
         except (tk.TclError, ValueError, OverflowError):
             interval = theme.MONITOR_MS
         floor = theme.MONITOR_MOTION_MS if self.app.motion_active() else theme.MONITOR_MIN_MS

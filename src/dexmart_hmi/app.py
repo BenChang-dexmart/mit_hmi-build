@@ -2425,9 +2425,12 @@ class App(tk.Tk):
         m = self.require_motor()
         if m is None:
             return
-        hw = self.access_level >= 3  # A_HMI shows HWEEP in 進階設定 only; level 0 sends no 3081h read
+        # A_HMI shows HWEEP in 進階設定 only; level 0 and an MIT stream send no 3081h read
+        hw = self.access_level >= 3 and not self.mit_active()
 
-        def hweep() -> tuple[str, list[str]]:
+        def hweep() -> tuple[str, list[str]] | None:
+            if self.access_level < 3:  # it may have dropped while the job waited in the queue
+                return None
             try:
                 info = m.read_hw_info()
             except SdoAbortError as exc:

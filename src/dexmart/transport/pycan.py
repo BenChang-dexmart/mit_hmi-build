@@ -14,15 +14,19 @@ from . import WriteTimeoutError
 
 class PyCanTransport:
     def __init__(self, interface: str = "gs_usb", channel: str | int = 0, bitrate: int = 1_000_000, bus=None):
+        self._usb_device: tuple[int, int] | None = None
+        self._bitrate = bitrate
         if bus is None:
             try:
                 import can
             except ImportError as exc:
                 raise OSError("python-can is not installed: pip install -r requirements-windows.txt") from exc
             kwargs = {"interface": interface, "channel": channel, "bitrate": bitrate}
-            if interface == "gs_usb":
-                kwargs["channel"] = int(channel)
             try:
+                if interface == "gs_usb":
+                    # by bus and address: python-can's index counts libusb's order, not gs_usb_scan's
+                    self._usb_device = _gs_usb_address(int(channel))
+                    kwargs.update(channel=int(channel), bus=self._usb_device[0], address=self._usb_device[1])
                 bus = can.Bus(receive_own_messages=False, **kwargs)
             except Exception as exc:  # python-can raises its own types; Session expects OSError
                 raise OSError(f"cannot open {interface} channel {channel}: {exc}") from exc
@@ -63,8 +67,48 @@ class PyCanTransport:
             self._closed = True
             try:
                 self._bus.shutdown()
+                if self._usb_device is not None:
+                    _restart_once(*self._usb_device, self._bitrate)
             finally:
                 _release_usb(self._bus)
+
+
+def gs_usb_scan() -> list:
+    """The gs_usb adapters (gs_usb GsUsb objects) in the order the channel numbers count them: by USB bus, port
+    path, then address. libusb's own order is not stable across machines (Windows listed the two halves of a
+    dual adapter the other way round). These come from the device descriptor: no handle is opened."""
+    GsUsb = importlib.import_module("gs_usb.gs_usb").GsUsb
+    return sorted(GsUsb.scan(), key=lambda d: usb_position(d.gs_usb))
+
+
+def usb_position(dev) -> tuple[int, tuple[int, ...], int]:
+    return (dev.bus or 0, tuple(dev.port_numbers or ()), dev.address or 0)
+
+
+def _gs_usb_address(index: int) -> tuple[int, int]:
+    found = gs_usb_scan()
+    if not 0 <= index < len(found):
+        raise LookupError(f"{len(found)} gs_usb adapter(s) found")
+    return found[index].gs_usb.bus, found[index].gs_usb.address
+
+
+def _restart_once(usb_bus: int, usb_address: int, bitrate: int) -> None:
+    """python-can's shutdown starts and stops the adapter once more so the next open works, but only for a bus
+    it opened by index; this does the same for one opened by bus and address."""
+    try:
+        dev = importlib.import_module("gs_usb.gs_usb").GsUsb.find(bus=usb_bus, address=usb_address)
+    except Exception:
+        return
+    if dev is None:
+        return
+    try:
+        dev.set_bitrate(bitrate)
+        dev.start()
+        dev.stop()
+    except Exception:  # best effort, as in python-can (it ignores USBError)
+        pass
+    finally:
+        _dispose(dev.gs_usb)
 
 
 def _usb_timed_out(exc: BaseException) -> bool:
@@ -88,11 +132,12 @@ def _release_usb(bus) -> None:
     """Close the libusb handle of a gs_usb bus. pyusb keeps it open until disposed, and WinUSB allows one
     handle per adapter, so without this the next open of the same adapter fails with "Access denied"."""
     dev = getattr(getattr(bus, "gs_usb", None), "gs_usb", None)
-    if dev is None:
-        return
-    try:
-        import usb.util
+    if dev is not None:
+        _dispose(dev)
 
-        usb.util.dispose_resources(dev)
+
+def _dispose(dev) -> None:
+    try:
+        importlib.import_module("usb.util").dispose_resources(dev)
     except Exception:  # best effort: the bus is already shut down
         pass

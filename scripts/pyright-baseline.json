@@ -53,8 +53,7 @@
  ],
  "src/dexmart/transport/pycan.py": [
   "PyCanTransport.__init__: reportMissingImports: Import \"can\" could not be resolved",
-  "PyCanTransport.send: reportMissingImports: Import \"can\" could not be resolved",
-  "_release_usb: reportMissingImports: Import \"usb.util\" could not be resolved"
+  "PyCanTransport.send: reportMissingImports: Import \"can\" could not be resolved"
  ],
  "src/dexmart_hmi/app.py": [
   "AdvancedDialog._model_picked: reportIndexIssue: \"__getitem__\" method not defined on type \"object\"",
@@ -95,7 +94,6 @@
   "channel_choices: reportOptionalMemberAccess: \"up\" is not a known attribute of \"None\""
  ],
  "src/dexmart_hmi/detect.py": [
-  "_gs_usb_devices: reportMissingImports: Import \"gs_usb.gs_usb\" could not be resolved",
   "_gs_usb_devices: reportMissingImports: Import \"usb.util\" could not be resolved"
  ],
  "src/dexmart_hmi/mit_group_window.py": [

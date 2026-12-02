@@ -29,7 +29,7 @@ def test_socketcan_without_sysfs_finds_nothing(tmp_path):
     assert detect.channels("socketcan", sys_net=tmp_path / "missing") == []
 
 
-def test_gs_usb_lists_adapters_in_scan_order(monkeypatch):
+def test_gs_usb_numbers_the_adapters_it_lists(monkeypatch):
     monkeypatch.setattr(detect.sys, "platform", "win32")
     monkeypatch.setattr(
         detect,
@@ -79,7 +79,12 @@ def _fake_pyusb(monkeypatch, devices):
     usb = types.ModuleType("usb")
     usb.util = util
     gs_mod = types.ModuleType("gs_usb.gs_usb")
-    gs_mod.GsUsb = types.SimpleNamespace(scan=lambda: devices)
+    gs_mod.GsUsb = types.SimpleNamespace(
+        scan=lambda: list(devices),
+        find=lambda bus, address: next(
+            (d for d in devices if (d.gs_usb.bus, d.gs_usb.address) == (bus, address)), None
+        ),
+    )
     monkeypatch.setitem(sys.modules, "usb", usb)
     monkeypatch.setitem(sys.modules, "usb.util", util)
     monkeypatch.setitem(sys.modules, "gs_usb", types.ModuleType("gs_usb"))
@@ -91,9 +96,19 @@ class _FakeGsUsb:
     def __init__(self, name, serial, bus, ports, address=5):
         self.name, self._serial = name, serial
         self.gs_usb = types.SimpleNamespace(bus=bus, port_numbers=ports, address=address)
+        self.calls = []
 
     def __str__(self):
         return self.name
+
+    def set_bitrate(self, bitrate):
+        self.calls.append(("set_bitrate", bitrate))
+
+    def start(self):
+        self.calls.append(("start",))
+
+    def stop(self):
+        self.calls.append(("stop",))
 
     @property
     def serial_number(self):
@@ -115,6 +130,85 @@ def test_gs_usb_scan_reads_serial_and_port_and_releases_every_handle(monkeypatch
         detect.GsUsbAdapter("candleLight", "", "2 addr 7"),
     ]
     assert disposed == [d.gs_usb for d in devices]
+
+
+def _two_halves_listed_upper_first():
+    """A dual adapter whose halves libusb lists in reverse port order; bus 0 is a valid USB bus number."""
+    return [
+        _FakeGsUsb("upper", "B", 0, (4, 2), address=3),
+        _FakeGsUsb("lower", "A", 0, (4, 1), address=9),
+    ]
+
+
+def _capture_can_bus(monkeypatch):
+    can = pytest.importorskip("can")
+    opened = []
+
+    class Bus:
+        def __init__(self, **kwargs):
+            opened.append(kwargs)
+
+        def shutdown(self):
+            pass
+
+    monkeypatch.setattr(can, "Bus", Bus)
+    return opened
+
+
+def test_gs_usb_channels_count_adapters_by_usb_port_not_scan_order(monkeypatch):
+    monkeypatch.setattr(detect.sys, "platform", "win32")
+    _fake_pyusb(monkeypatch, _two_halves_listed_upper_first())
+    found = detect.channels("gs_usb")
+    assert [(c.channel, c.label) for c in found] == [("0", "0  SN A  lower"), ("1", "1  SN B  upper")]
+
+
+def test_the_log_records_each_gs_usb_adapter_with_serial_and_usb_port(monkeypatch, caplog):
+    caplog.set_level("INFO", logger="dexmart_hmi")
+    monkeypatch.setattr(detect.sys, "platform", "win32")
+    _fake_pyusb(monkeypatch, _two_halves_listed_upper_first())
+    detect.channels("gs_usb")
+    lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith("gs_usb adapters")]
+    assert lines == ["gs_usb adapters found=['0 serial=A port=0-4.1 lower', '1 serial=B port=0-4.2 upper']"]
+
+
+def test_a_gs_usb_channel_opens_the_adapter_its_label_names(monkeypatch):
+    from dexmart.transport.pycan import PyCanTransport
+
+    monkeypatch.setattr(detect.sys, "platform", "win32")
+    _fake_pyusb(monkeypatch, _two_halves_listed_upper_first())
+    opened = _capture_can_bus(monkeypatch)
+    labels = {c.channel: c.label for c in detect.channels("gs_usb")}
+    PyCanTransport("gs_usb", "0", 1_000_000)
+    PyCanTransport("gs_usb", "1", 500_000)
+    assert "lower" in labels["0"] and "upper" in labels["1"]
+    assert [(o["bus"], o["address"], o["bitrate"]) for o in opened] == [(0, 9, 1_000_000), (0, 3, 500_000)]
+    assert all("index" not in o for o in opened)
+
+
+@pytest.mark.parametrize("channel", ["2", "-1"])
+def test_a_gs_usb_channel_past_the_adapters_found_is_refused(monkeypatch, channel):
+    from dexmart.transport.pycan import PyCanTransport
+
+    _fake_pyusb(monkeypatch, _two_halves_listed_upper_first())
+    opened = _capture_can_bus(monkeypatch)
+    with pytest.raises(OSError, match=f"channel {channel}.*2 gs_usb adapter"):
+        PyCanTransport("gs_usb", channel)
+    assert opened == []
+
+
+def test_closing_a_gs_usb_channel_restarts_and_releases_that_same_adapter(monkeypatch):
+    """python-can starts and stops the adapter again after shutdown so the next open works, but only when it
+    opened by index; the transport opens by bus and address, so it does that step itself, on that adapter."""
+    from dexmart.transport.pycan import PyCanTransport
+
+    devices = _two_halves_listed_upper_first()
+    disposed = _fake_pyusb(monkeypatch, devices)
+    _capture_can_bus(monkeypatch)
+    t = PyCanTransport("gs_usb", "0", 250_000)
+    t.close()
+    upper, lower = devices
+    assert lower.calls == [("set_bitrate", 250_000), ("start",), ("stop",)] and upper.calls == []
+    assert disposed == [lower.gs_usb]
 
 
 def test_gs_usb_error_is_reported_not_raised(monkeypatch):

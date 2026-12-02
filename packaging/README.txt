@@ -10,6 +10,7 @@ Dexmart 關節模組（PJI57／PJI78／PJI106）的參數、監視、診斷與 �
 
 安裝資料夾裡的檔案
   DexmartHMI.exe                     Windows 10/11 x64，不需安裝 Python。
+  _internal/                         程式本身需要的檔案，不要移動或刪除。
   driverlist/                        A_HMI 參數檔（.mdi2 參數、.ddi2 監視／診斷），每個驅動器系列一個資料夾（例如 OMS2MD1/）。
                                      新韌體：把它的兩個檔放進該系列的資料夾，或直接放在 driverlist/，重新連線。
                                      同一個檔不能放兩份（例如新版解壓縮到舊資料夾上）：程式會拒用全部參數檔。換版時整個 driverlist/ 換掉。

@@ -33,6 +33,7 @@
 
 - 2026-11-30：OD 分頁存取等級 3 寫入任何可寫物件（`Motor.write_object`、`object_route`，`ObjectDialog`）；控制中只准寫該控制自己的物件，CiA 402 命令物件讓停止送 Disable Voltage、3014h 讓停止清 X；第二軸 CiA 402 命令與 SDO 的 Multi-Drive 命令拒絕。實機步驟 56 待操作員；驅動器收到 OD 寫入的 6040h、6060h、PDO 設定等之後怎麼動作 UNKNOWN。
 - 2026-12-02：監視頁間隔下限 20 ms、預設 50 ms、顯示實際更新週期；馬達運轉中、Net IO 輸入開著或停止命令還在送時下限 100 ms；一輪讀不完時接著讀（背景有其他工作排隊時不接著讀）；背景工作結果在忙時每 5 ms 取一次。只在 mock 測過，實機量測是 `docs/ACCEPTANCE.md` 步驟 65。
+- 2026-12-02：Windows 只交付 Setup.exe，程式裝成資料夾（PyInstaller onedir）；捷徑圖示指向安裝的 `DexmartHMI.ico`；OD 分頁寬度改為最少 12 字寬。Wine 上編譯、安裝、執行、解除安裝過（開啟到啟動紀錄：單一 exe 4.5～5.2 秒，資料夾版 1.9～2.6 秒）；Windows 實機的秒數與捷徑圖示待使用者確認，CI 的 Windows 建置尚未跑。
 - 2026-11-30：Chaim 回饋中不需決定的項目：OD 分頁與檢視選單改名「CANopen OD（物件字典）」；小算盤點數值直接帶入顯示欄；監視更新間隔預設 100 ms 且記住所選值；數據紀錄器檔案第一列為欄位名稱；診斷頁不列 Hide 狀態列，IOFunction 列顯示 ON／OFF 與功能名稱。只在 mock 測過。
 - 2026-11-30：MIT 多軸控制的速度欄與速度拉桿（Chaim 意見 14；範圍 ±1.75 rad/s、每格 0.1，與單軸相同；Enable 時速度從 0 開始；拖拉桿、Enter、送出目標都送該列速度）。測試與 verify（`run.sh mit_group`，解碼 MIT 幀的速度）只在 mock；實機步驟 42(s) 待操作員。
 - 2026-12-01：Mini-Master 在存取等級 3 送會讓馬達運轉的幀（Chaim 11-30 第 16 條，取代 11-11 的決定）：每一幀解讀成 SDK 裡送同一幀的呼叫（`minimaster.plan_motion`：`Controller.nmt`／`send_sync`、`Motor.prepare`+`enable`、`send_mit`、`set_zero`、`write_raw`、`write_net_io`、`Cia402` 與 `MultiDrive` 的方法），停止走既有的 `Controller.run_stops` 與 FD；每幀或每份清單確認一次；MIT 連續送出中、其他視窗控制該 Node、Node 未連線時拒送；UART 等級 3 另可送運轉的 Multi-Drive／Lite 廣播（急停送 FREE），FC6 仍不送。手打的 MIT FC 0.1 秒後由 watchdog 送 FD。Mini-Master 的 Net IO 控制由 `Motor.net_io_writer` 判斷（最後一次 X ≠ 0 的寫入者；別人寫 X、確認過的 X = 0、任何停止都會清掉），確認框之後再檢查停止與其他視窗。實機步驟 61 待操作員。

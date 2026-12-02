@@ -1464,7 +1464,7 @@ class App(tk.Tk):
         self.fonts = theme.apply(self, lang())
         self.body = ttk.Frame(self)
         self.body.pack(fill="both", expand=True)
-        header = tk.Frame(self.body, bg=theme.HEADER_BG)  # height follows the font, so scaling never clips it
+        header = tk.Frame(self.body, bg=theme.BANNER_BG)  # height follows the font, so scaling never clips it
         header.pack(side="top", fill="x")
         brand = ("TkHeadingFont", 15, "bold")
         self._icons = theme.window_icons(self)
@@ -1472,15 +1472,14 @@ class App(tk.Tk):
             self.iconphoto(True, *self._icons)
         self._logo = theme.logo(self, brand)
         if self._logo is not None:
-            tk.Label(header, image=self._logo, bg=theme.HEADER_BG).pack(side="left", padx=(14, 0), pady=6)
+            self._logo_label = tk.Label(header, image=self._logo, bg=theme.BANNER_BG)
         else:
-            tk.Label(header, text="DEXMART", bg=theme.HEADER_BG, fg=theme.ON_ACCENT, font=brand).pack(
-                side="left", padx=(14, 0), pady=6
-            )
-        tk.Label(header, text="HMI", bg=theme.HEADER_BG, fg=theme.BRAND_TEAL, font=brand).pack(
+            self._logo_label = tk.Label(header, text="DEXMART", bg=theme.BANNER_BG, fg=theme.TEXT, font=brand)
+        self._logo_label.pack(side="left", padx=(14, 0), pady=6)
+        tk.Label(header, text="HMI", bg=theme.BANNER_BG, fg=theme.ACCENT, font=brand).pack(
             side="left", padx=(8, 0), pady=6
         )
-        tk.Label(header, text=f"v{__version__}", bg=theme.HEADER_BG, fg=theme.HEADER_MUTED).pack(
+        tk.Label(header, text=f"v{__version__}", bg=theme.BANNER_BG, fg=theme.MUTED).pack(
             side="right", padx=14
         )
         tk.Frame(self.body, bg=theme.BRAND_TEAL, height=3).pack(side="top", fill="x")

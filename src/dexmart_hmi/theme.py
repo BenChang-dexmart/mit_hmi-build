@@ -77,9 +77,9 @@ BORDER = "#d3d8d7"
 STRIPE = "#f5f7f7"
 SECTION_BG = "#e0f4f1"
 SECTION_FG = "#00594f"
-HEADER_BG = "#2b2b2b"
+HEADER_BG = "#2b2b2b"  # table headings
 HEADER_ACTIVE = "#3a3a3a"
-HEADER_MUTED = "#bdbdbd"
+BANNER_BG = "#ffffff"  # the window's top bar: the company logo is printed for white
 DIFF_BG = "#fff8c5"
 MATCH_BG = "#ffd8b1"
 PENDING_BG = "#fff3b0"
@@ -180,7 +180,7 @@ def apply(root, lang: str) -> dict:
 
 
 def logo(root, font) -> tk.PhotoImage | None:
-    """The company logo for the dark header, about as tall as one line of `font` (the 56 px image on
+    """The company logo for the top bar, about as tall as one line of `font` (the 56 px image on
     scaled screens). None when it cannot be loaded, so the caller shows the name as text."""
     tall = tkfont.Font(root, font=font).metrics("linespace") >= 42
     path = Path(__file__).with_name("assets") / f"logo-{56 if tall else 28}.png"

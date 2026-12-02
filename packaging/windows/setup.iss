@@ -47,8 +47,6 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"
 Type: filesandordirs; Name: "{app}\driverlist\*"
 ; the same for EDS files: one left here would be used instead of the bundled one of that firmware
 Type: files; Name: "{app}\eds\*"
-; the program's libraries: a file an older version had and this one dropped must not stay loadable
-Type: filesandordirs; Name: "{app}\_internal"
 
 [Files]
 Source: "..\..\app\DexmartHMI\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs

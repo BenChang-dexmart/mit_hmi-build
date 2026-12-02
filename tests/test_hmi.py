@@ -1248,11 +1248,14 @@ def test_monitor_does_not_catch_up_while_a_stop_runs_or_other_jobs_wait(app, mon
             monitor._job = None
 
 
-def test_monitor_starts_the_due_read_when_the_source_changed_during_a_read(app, monkeypatch):
+@pytest.mark.parametrize("queue_busy", [False, True])
+def test_monitor_starts_the_due_read_when_the_source_changed_during_a_read(app, monkeypatch, queue_busy):
+    """The new source's tick is a regular read, not a catch-up: a busy queue does not skip it (5 s blank at 5000)."""
     _connect(app)
     monitor = app.pages["monitor"]
     _until(app, lambda: not monitor._pending)
     jobs = _capture_monitor_jobs(app, monkeypatch)
+    monkeypatch.setattr(app.worker, "busy", lambda: queue_busy)
     monitor.refresh()
     assert len(jobs) == 1
     monitor._source_changed()  # its tick finds the old read still running

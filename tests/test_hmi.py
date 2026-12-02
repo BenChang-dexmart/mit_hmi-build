@@ -10000,6 +10000,51 @@ def test_log_window_shows_the_newest_log(app, tmp_path, monkeypatch):
     empty.destroy()
 
 
+def _drag_log_scrollbar(w):
+    ys = next(
+        c
+        for c in w.winfo_children()[0].winfo_children()
+        if c.winfo_class() == "TScrollbar" and str(c.cget("orient")) == "vertical"
+    )
+    w.text.yview_moveto(0.5)
+    w.update()
+    top = w.text.yview()[0]
+    first, last = ys.get()
+    x, y = ys.winfo_width() // 2, int(ys.winfo_height() * (first + last) / 2)
+    ys.event_generate("<ButtonPress-1>", x=x, y=y)
+    for step in range(1, 6):
+        ys.event_generate("<B1-Motion>", x=x, y=y + step * 10)
+    ys.event_generate("<ButtonRelease-1>", x=x, y=y + 50)
+    w.update()
+    return w.text.yview()[0] - top
+
+
+def test_log_window_scrolls_while_a_modal_dialog_holds_the_grab(app, tmp_path):
+    """The connect dialog (search running) keeps its grab while 幫助 → 檢視日誌 opens; the scrollbar must still work."""
+    from dexmart_hmi.app import LogWindow
+
+    (tmp_path / "hmi-20261116.log").write_text("".join(f"line {i}\n" for i in range(2000)), encoding="utf-8")
+    dialog = tkinter.Toplevel(app)
+    dialog.update()
+    dialog.grab_set()
+    w = LogWindow(app, tmp_path)
+    w.update()
+    assert _drag_log_scrollbar(w) > 0.05
+    w.destroy()
+    assert app.grab_current() == dialog  # the dialog stays modal once the log is closed
+    dialog.destroy()
+
+
+def test_log_window_takes_no_grab_when_none_is_held(app, tmp_path):
+    from dexmart_hmi.app import LogWindow
+
+    (tmp_path / "hmi-20261116.log").write_text("x\n", encoding="utf-8")
+    w = LogWindow(app, tmp_path)
+    w.update()
+    assert app.grab_current() is None  # a grab here would hide the stop button while MIT streams
+    w.destroy()
+
+
 def test_range_pick_clicks():
     from datetime import date
 

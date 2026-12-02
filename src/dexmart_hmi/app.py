@@ -811,6 +811,7 @@ class LogWindow(tk.Toplevel):
 
     def __init__(self, master, directory: Path | None = None):
         super().__init__(master)
+        self._held = None
         self.directory = directory or log.log_dir()
         self.title(T("檢視日誌"))
         self.geometry("900x500")
@@ -834,6 +835,22 @@ class LogWindow(tk.Toplevel):
         xs.pack(side="bottom", fill="x")
         self.text.pack(side="left", fill="both", expand=True)
         self.refresh()
+        self._held = master.grab_current()
+        if self._held is not None:  # a modal dialog's grab would leave the log without clicks
+            self.update()
+            try:
+                self.grab_set()
+            except tk.TclError:
+                self._held = None
+
+    def destroy(self):
+        held, self._held = self._held, None
+        super().destroy()
+        if held is not None:
+            try:
+                held.grab_set()
+            except tk.TclError:
+                pass
 
     def newest(self) -> Path | None:
         files = sorted(self.directory.glob("hmi-*.log"))

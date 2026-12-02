@@ -1269,6 +1269,10 @@ class MonitorPage(Page):
         ttk.Checkbutton(box, text=T("暫停更新"), variable=self.hold).grid(
             row=3, column=0, columnspan=2, sticky="w", pady=(10, 0)
         )
+        ttk.Label(box, text=T("實際更新週期")).grid(row=4, column=0, sticky="w", pady=(10, 0))
+        self.period_label = ttk.Label(box, text="", style="Muted.TLabel")
+        self.period_label.grid(row=4, column=1, sticky="w", padx=(8, 0), pady=(10, 0))
+        self.hold.trace_add("write", lambda *_: self._reset_period())
         ttk.Label(side, text=T("雙擊項目可開圖表"), style="Muted.TLabel").pack(anchor="w", pady=(10, 0))
         self.interval = tk.IntVar(value=app.settings.get("monitor_ms", theme.MONITOR_MS))
         logger = ttk.LabelFrame(side, text=T("數據紀錄器"), padding=10)
@@ -1296,6 +1300,8 @@ class MonitorPage(Page):
         self._log_rows = 0
         self._job = None
         self._pending = False
+        self._due = False
+        self._done_at: list[float] = []
         self._read_gen = 0
         self._backoff = 0
         self._dynamic_ok = False
@@ -1333,6 +1339,7 @@ class MonitorPage(Page):
         for chart in list(self.charts.values()):
             chart._close()
         self._read_gen += 1
+        self._reset_period()
         self.show_unknown()
         super().on_disconnected()
         if self.tree.exists("no-ddi2"):
@@ -1341,6 +1348,7 @@ class MonitorPage(Page):
     def _source_changed(self):
         self._stop_logger()  # columns would shift
         self._backoff = 0
+        self._reset_period()
         if self.kind.get() == "dynamic" and not self._dynamic_ok and self.motor is not None:
             if self.app.mit_active():
                 self.app.warn("Dynamic", T("MIT 控制執行中，請先停止再切換到 Dynamic。"))
@@ -1398,17 +1406,34 @@ class MonitorPage(Page):
                 return
             if isinstance(result, SdoAbortError) and result.code == _OBJECT_MISSING:
                 self._backoff = 5
+                self._reset_period()
                 self._show_not_provided()
                 return
             if isinstance(result, BaseException):
                 self._backoff = min(self._backoff + 1, 5)  # keep trying, slower, until the link answers
+                self._reset_period()
                 self.show_unknown()
                 return
             self._backoff = 0
             self.readings = result
             self._show(result)
+            self._note_period()
+            due, self._due = self._due, False
+            if due and not self.hold.get() and self.motor is not None and not self.app.motion_active():
+                self.refresh()  # a tick came while this read ran: start the next one now
 
         self.app.worker.submit(reader, done, done)
+
+    def _note_period(self):
+        self._done_at = [*self._done_at[-7:], time.monotonic()]
+        if len(self._done_at) > 1:
+            ms = (self._done_at[-1] - self._done_at[0]) / (len(self._done_at) - 1) * 1000
+            self.period_label.configure(text=f"{ms:.0f} ms")
+
+    def _reset_period(self):
+        self._done_at = []
+        self._due = False
+        self.period_label.configure(text="")
 
     def _show_not_provided(self):
         if self.tree.exists("not-provided"):
@@ -1469,12 +1494,15 @@ class MonitorPage(Page):
             self._job = None
             return
         if not self.hold.get():
+            if self._pending:
+                self._due = True
             self.refresh()
         try:
-            interval = max(100, int(self.interval.get()))
+            interval = int(self.interval.get())
         except (tk.TclError, ValueError, OverflowError):
             interval = theme.MONITOR_MS
-        self._job = self.after(interval * (1 + self._backoff * 3), self._tick)
+        floor = theme.MONITOR_MOTION_MS if self.app.motion_active() else theme.MONITOR_MIN_MS
+        self._job = self.after(max(floor, interval) * (1 + self._backoff * 3), self._tick)
 
     def clear_history(self, kind: str = ""):
         """kind "alarm" (Alarm and 1003h), "com" (COM_Error) or "" (all three). No access level (A_HMI)."""

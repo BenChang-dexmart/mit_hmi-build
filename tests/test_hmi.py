@@ -1200,18 +1200,19 @@ def test_motion_active_covers_mit_cia402_multidrive_and_minimaster(app, monkeypa
     assert not app.motion_active()
 
 
-def test_monitor_period_follows_the_read_time_through_the_real_worker(app, monkeypatch):
+@pytest.mark.parametrize(("read_s", "interval_ms"), [(0.035, 20), (0.005, 50), (0.005, 20)])
+def test_monitor_period_follows_the_read_time_through_the_real_worker(app, monkeypatch, read_s, interval_ms):
+    """Period = max(read, interval) plus a few ms: a short read is not held to the idle pump's 30 ms grid."""
     _connect(app)
     monitor = app.pages["monitor"]
     _until(app, lambda: not monitor._pending)
-    read_s = 0.035
 
     def slow_read():
         time.sleep(read_s)
         return {}
 
     monkeypatch.setattr(monitor, "_reader", lambda: slow_read)
-    monitor.interval.set(20)
+    monitor.interval.set(interval_ms)
     monitor._reset_period()
     done_at = []
     monkeypatch.setattr(monitor, "_note_period", lambda: done_at.append(time.monotonic()))
@@ -1222,9 +1223,24 @@ def test_monitor_period_follows_the_read_time_through_the_real_worker(app, monke
     gaps = sorted(b - a for a, b in zip(done_at, done_at[1:], strict=False))
     assert len(gaps) >= 10, gaps
     median = gaps[len(gaps) // 2]
-    assert read_s <= median < read_s + 0.015, (
-        f"median period {median * 1000:.1f} ms for a {read_s * 1000:.0f} ms read"
+    base = max(read_s, interval_ms / 1000)
+    assert base * 0.95 <= median < base + 0.010, (
+        f"median period {median * 1000:.1f} ms for a {read_s * 1000:.0f} ms read at {interval_ms} ms"
     )
+
+
+def test_a_stale_monitor_result_cancelled_by_a_stop_starts_no_read(app, monkeypatch):
+    from dexmart_hmi.worker import JobCancelled
+
+    _connect(app)
+    monitor = app.pages["monitor"]
+    _until(app, lambda: not monitor._pending)
+    jobs = _capture_monitor_jobs(app, monkeypatch)
+    monitor.refresh()
+    monitor._source_changed()
+    monkeypatch.setattr(app, "stopping", lambda: True)
+    jobs[0](JobCancelled("dropped by the emergency stop"))
+    assert len(jobs) == 1
 
 
 def test_monitor_does_not_catch_up_while_a_stop_runs_or_other_jobs_wait(app, monkeypatch):

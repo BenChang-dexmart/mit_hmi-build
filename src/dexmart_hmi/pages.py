@@ -1401,7 +1401,7 @@ class MonitorPage(Page):
             self._pending = False
             due, self._due = self._due, False
             if self._read_gen != gen:
-                if due and not self.hold.get():
+                if due and not self.hold.get() and not self.app.stopping():
                     self.refresh()  # the new source's own tick found this stale read running: it is that read
                 return
             if isinstance(result, SdoAbortError) and result.code == _OBJECT_MISSING:

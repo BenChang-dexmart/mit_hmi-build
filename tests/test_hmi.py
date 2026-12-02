@@ -10019,72 +10019,35 @@ def _drag_log_scrollbar(w):
     return w.text.yview()[0] - top
 
 
-def test_log_window_scrolls_while_a_modal_dialog_holds_the_grab(app, tmp_path):
-    """The connect dialog (search running) keeps its grab while 幫助 → 檢視日誌 opens; the scrollbar must still work."""
+def test_the_log_does_not_open_while_a_modal_window_holds_the_grab(app, monkeypatch):
+    """Under a grab the log would get no clicks (Chaim: the scrollbar did nothing): it names the window instead."""
     from dexmart_hmi.app import LogWindow
 
-    (tmp_path / "hmi-20261116.log").write_text("".join(f"line {i}\n" for i in range(2000)), encoding="utf-8")
+    notes = []
+    monkeypatch.setattr(app, "note", lambda text, *a: notes.append(text))
     dialog = tkinter.Toplevel(app)
+    dialog.title("連線設定")
     dialog.update()
     dialog.grab_set()
-    w = LogWindow(app, tmp_path)
-    w.update()
-    assert _drag_log_scrollbar(w) > 0.05
-    w.destroy()
-    assert app.grab_current() == dialog  # the dialog stays modal once the log is closed
+    app.open_log()
+    app.update()
+    assert not [w for w in app.winfo_children() if isinstance(w, LogWindow)]
+    assert notes and "連線設定" in notes[-1]
+    assert app.grab_current() == dialog
     dialog.destroy()
 
 
-def test_a_log_opened_before_the_search_gets_the_grab_after_the_chooser_and_gives_it_back(
-    app, tmp_path, monkeypatch, mock_search
-):
-    import dexmart_hmi.app as hmi_app
-
-    (tmp_path / "hmi-20261116.log").write_text("".join(f"line {i}\n" for i in range(2000)), encoding="utf-8")
-    log_window = hmi_app.LogWindow(app, tmp_path)  # opened while nothing holds a grab
-    mock_search(bitrate=250_000)
-    _cancel_the_chooser(monkeypatch, hmi_app)
-    dialog = _search_dialog(app)
-    dialog.deiconify()
-    dialog.update()
-    dialog.grab_set()
-    dialog._search_clicked()
-    _until(app, lambda: not dialog._searching, 30)
-    assert app.grab_current() == log_window and _drag_log_scrollbar(log_window) > 0.05
-    log_window.destroy()
-    assert app.grab_current() == dialog  # the connect dialog is modal again
-    dialog.destroy()
-
-
-def test_closing_the_connect_dialog_releases_the_grab_an_open_log_window_held_for_it(
-    app, tmp_path, monkeypatch, mock_search
-):
-    import dexmart_hmi.app as hmi_app
-
-    (tmp_path / "hmi-20261116.log").write_text("x\n", encoding="utf-8")
-    log_window = hmi_app.LogWindow(app, tmp_path)
-    mock_search(bitrate=250_000)
-    _cancel_the_chooser(monkeypatch, hmi_app)
-    dialog = _search_dialog(app)
-    dialog.deiconify()
-    dialog.update()
-    dialog.grab_set()
-    dialog._search_clicked()
-    _until(app, lambda: not dialog._searching, 30)
-    assert app.grab_current() == log_window
-    dialog.destroy()  # e.g. a chooser pick connects and closes the dialog
-    assert app.grab_current() is None  # the main window's stop button is reachable
-    log_window.destroy()
-    assert app.grab_current() is None
-
-
-def test_log_window_takes_no_grab_when_none_is_held(app, tmp_path):
+def test_the_log_opens_and_scrolls_when_no_grab_is_held(app, tmp_path, monkeypatch):
+    from dexmart_hmi import log as hmi_log
     from dexmart_hmi.app import LogWindow
 
-    (tmp_path / "hmi-20261116.log").write_text("x\n", encoding="utf-8")
-    w = LogWindow(app, tmp_path)
+    (tmp_path / "hmi-20261116.log").write_text("".join(f"line {i}\n" for i in range(2000)), encoding="utf-8")
+    monkeypatch.setattr(hmi_log, "log_dir", lambda: tmp_path)
+    app.open_log()
+    w = next(w for w in app.winfo_children() if isinstance(w, LogWindow))
     w.update()
-    assert app.grab_current() is None  # a grab here would hide the stop button while MIT streams
+    assert app.grab_current() is None  # the log never takes a grab: the stop button stays reachable
+    assert _drag_log_scrollbar(w) > 0.05
     w.destroy()
 
 

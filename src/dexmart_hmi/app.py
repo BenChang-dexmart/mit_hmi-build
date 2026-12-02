@@ -675,13 +675,8 @@ class ConnectDialog(tk.Toplevel):
         poll()
 
     def destroy(self):
-        if self._searching:
-            return
-        for w in self.master.winfo_children():
-            if isinstance(w, LogWindow) and w._held is self:  # it holds the grab for this dialog: let go too
-                w._held = None
-                w.grab_release()
-        super().destroy()
+        if not self._searching:
+            super().destroy()
 
     def _search_done(
         self,
@@ -702,19 +697,10 @@ class ConnectDialog(tk.Toplevel):
         found = [o.found for o in outcomes if o.found]
         if found:  # what answered may not be a drive: only the operator's OK connects
             pick = FoundChooser(self, found).choose()
-            # the chooser's grab ended with it: an open log window takes it and hands it back to this dialog
-            # when it closes; otherwise this dialog is modal again
-            logs = [w for w in self.master.winfo_children() if isinstance(w, LogWindow)]
-            holder = None
-            for window in (*logs[-1:], self):
-                try:
-                    window.grab_set()
-                except tk.TclError:  # e.g. a minimised log window
-                    continue
-                holder = window
-                break
-            if holder is not None and holder is not self:
-                logs[-1]._held = self
+            try:
+                self.grab_set()  # the chooser's grab ended with it: this dialog is modal again either way
+            except tk.TclError:
+                pass
             if pick is not None:
                 self._apply(pick)
                 if not self._stop.is_set():  # 停止: the form is filled, the operator presses OK
@@ -825,7 +811,6 @@ class LogWindow(tk.Toplevel):
 
     def __init__(self, master, directory: Path | None = None):
         super().__init__(master)
-        self._held = None
         self.directory = directory or log.log_dir()
         self.title(T("檢視日誌"))
         self.geometry("900x500")
@@ -849,22 +834,6 @@ class LogWindow(tk.Toplevel):
         xs.pack(side="bottom", fill="x")
         self.text.pack(side="left", fill="both", expand=True)
         self.refresh()
-        self._held = master.grab_current()
-        if self._held is not None:  # a modal dialog's grab would leave the log without clicks
-            self.update()
-            try:
-                self.grab_set()
-            except tk.TclError:
-                self._held = None
-
-    def destroy(self):
-        held, self._held = self._held, None
-        super().destroy()
-        if held is not None:
-            try:
-                held.grab_set()
-            except tk.TclError:
-                pass
 
     def newest(self) -> Path | None:
         files = sorted(self.directory.glob("hmi-*.log"))
@@ -1683,7 +1652,7 @@ class App(tk.Tk):
             "幫助",
             [
                 ("使用說明書", self.open_manual),
-                ("檢視日誌", lambda: LogWindow(self)),
+                ("檢視日誌", self.open_log),
                 ("匯出診斷包…", self.export_diagnostics_dialog),
                 ("關於", self.show_about),
             ],
@@ -2442,6 +2411,16 @@ class App(tk.Tk):
                     z.write(file, file.name)
         log.info("diagnostics exported", path=str(dest))
         return dest
+
+    def open_log(self) -> None:
+        """While a modal window holds the grab, a log window would get no clicks (dead scrollbar on Windows,
+        where the menu stays clickable); it never borrows the grab, so it does not open then."""
+        holder = self.grab_current()
+        if holder is not None:
+            title = holder.winfo_toplevel().title()
+            self.note(T("請先關閉「{w}」視窗，再開啟日誌。", w=title))
+            return
+        LogWindow(self)
 
     def show_info(self):
         m = self.require_motor()

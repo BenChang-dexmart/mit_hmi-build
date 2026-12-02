@@ -10,7 +10,7 @@ from .pdo import MapEntry
 from .snapshot import Snapshot, load_pelb, save_pelb
 from .transport.mock import MockDrive
 
-__version__ = "1.8.0"
+__version__ = "1.9.0"
 __all__ = [
     "Controller",
     "cia402",

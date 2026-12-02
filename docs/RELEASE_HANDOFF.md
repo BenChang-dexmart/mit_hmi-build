@@ -6,12 +6,12 @@
 
 - 公司 repo `Dexmart-electronics/mit_hmi` 的 `master` 停在 1.7.1 加上 PR #6（`22bf876`，UART 標籤、RS 選項、日誌匯出）。
 - 1.8.0 已在 2026-11-28 以預先發行版發布，但發布在 Ben 的個人 repo `BenChang-dexmart/mit_hmi-build`（tag `v1.8.0`），沒有進公司 repo 的 `master`。
-- 這次推上來的分支包含 1.8.0 的全部內容，加上 1.8.0 之後的修改（`CHANGELOG.md` 的「未發布」段落）。程式碼內的版本號仍是 1.8.0，下一版的版本號由你決定。
+- 這次推上來的分支包含 1.8.0 的全部內容，加上 1.8.0 之後的修改（`CHANGELOG.md` 的 1.9.0 段落）。版本號已升為 1.9.0（預先發行版）。
 - 所有新功能都只在 mock（模擬驅動器）上測過，還沒有在實機或 Windows 實機上跑過，除非 `docs/ACCEPTANCE.md` 該步驟另有實機紀錄。
 
 ## 發布前要做的事
 
-1. 決定版本號（例如 1.9.0），開 `release/<版本>` 分支，改這幾處：
+1. 這條 PR 已把版本升到 1.9.0、說明書改成 Revision 1.9，PDF 也已重建。之後再升版時改這幾處：
    - `pyproject.toml`、`src/dexmart/__init__.py`、`tests/test_params_models.py` 裡的版本字串、README 的徽章。
    - `docs/manual/manual.html` 裡每個 `DexmartHMI x.y.z`、Revision 與日期，再用 `/usr/bin/python3 docs/manual/build.py` 重建 PDF（需要 `google-chrome`、`pdfinfo`、`pdftotext`，在 Linux 上做）。
    - `CHANGELOG.md`：把「未發布」改成新版本的標題。

@@ -2,13 +2,13 @@
 <html lang="zh-Hant">
 <head>
 <meta charset="utf-8">
-<title>DexmartHMI 1.8.0 使用說明</title>
+<title>DexmartHMI 1.9.0 使用說明</title>
 <style>
 @page {
   size: A4;
   margin: 22mm 18mm 20mm 18mm;
-  @top-right { content: "DexmartHMI 1.8.0　使用說明"; font: 8pt "Noto Sans CJK TC"; color: #555; }
-  @bottom-left { content: "Revision 1.8　　Release Date 2026-11-27"; font: 8pt "Noto Sans CJK TC"; color: #555; }
+  @top-right { content: "DexmartHMI 1.9.0　使用說明"; font: 8pt "Noto Sans CJK TC"; color: #555; }
+  @bottom-left { content: "Revision 1.9　　Release Date 2026-12-02"; font: 8pt "Noto Sans CJK TC"; color: #555; }
   @bottom-center { content: "創盟電子工業股份有限公司"; font: 8pt "Noto Sans CJK TC"; color: #555; }
   @bottom-right { content: "Page " counter(page) " of " counter(pages); font: 8pt "Noto Sans CJK TC"; color: #555; }
 }
@@ -57,9 +57,9 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <section class="cover">
   <div class="co">創盟電子工業股份有限公司　Dexmart 關節模組</div>
   <div>
-    <div class="t1">DexmartHMI 1.8.0</div>
+    <div class="t1">DexmartHMI 1.9.0</div>
     <div class="t2">使用說明</div>
-    <div class="t3">Revision 1.8 — 2026-11-27</div>
+    <div class="t3">Revision 1.9 — 2026-12-02</div>
     <div class="t3">適用馬達：PJI106（OMS2）、PJI78（OMS1）、PJI57 CAN 版（OMJ1）</div>
   </div>
   <div class="foot">本說明書依 A_HMI V3.00 使用說明（UM-01-S0281）的章節編排。<br>
@@ -81,7 +81,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <li><a href="#s6">6. 控制功能<span class="dots"></span><span class="pn">22</span></a>
   <ol><li><a href="#s6-0">6.0 安全須知<span class="dots"></span><span class="pn">22</span></a></li><li><a href="#s6-1">6.1 MIT 控制<span class="dots"></span><span class="pn">22</span></a></li><li><a href="#s6-2">6.2 CiA 402 控制<span class="dots"></span><span class="pn">23</span></a></li><li><a href="#s6-3">6.3 Net IO<span class="dots"></span><span class="pn">28</span></a></li><li><a href="#s6-4">6.4 多軸總覽<span class="dots"></span><span class="pn">30</span></a></li><li><a href="#s6-5">6.5 Multi-Drive 與 Multi-Drive Lite<span class="dots"></span><span class="pn">31</span></a></li><li><a href="#s6-6">6.6 Mini-Master<span class="dots"></span><span class="pn">32</span></a></li><li><a href="#s6-7">6.7 MIT 多軸控制<span class="dots"></span><span class="pn">34</span></a></li></ol></li>
 <li><a href="#s7">7. 其他功能<span class="dots"></span><span class="pn">36</span></a>
-  <ol><li><a href="#s7-1">7.1 驅動器資料<span class="dots"></span><span class="pn">36</span></a></li><li><a href="#s7-2">7.2 進階設定<span class="dots"></span><span class="pn">36</span></a></li><li><a href="#s7-3">7.3 語言<span class="dots"></span><span class="pn">38</span></a></li><li><a href="#s7-4">7.4 日誌與回報問題<span class="dots"></span><span class="pn">38</span></a></li><li><a href="#s7-5">7.5 CANopen OD（物件字典）<span class="dots"></span><span class="pn">38</span></a></li></ol></li>
+  <ol><li><a href="#s7-1">7.1 驅動器資料<span class="dots"></span><span class="pn">36</span></a></li><li><a href="#s7-2">7.2 進階設定<span class="dots"></span><span class="pn">36</span></a></li><li><a href="#s7-3">7.3 語言<span class="dots"></span><span class="pn">38</span></a></li><li><a href="#s7-4">7.4 日誌與回報問題<span class="dots"></span><span class="pn">38</span></a></li><li><a href="#s7-5">7.5 CANopen OD（物件字典）<span class="dots"></span><span class="pn">39</span></a></li></ol></li>
 <li><a href="#s8">8. 已知限制與尚未測試的項目<span class="dots"></span><span class="pn">43</span></a></li>
 </ol>
 <div class="info"><b><span class="unv">尚未經實機驗證</span></b>：標有這個記號的功能或項目，還沒有在真實驅動器上驗證過。這些功能在模擬（mock）下運作正常，照現狀提供，使用前請空載、把速度與力矩上限設低。沒有記號不代表所有型號與情境都測過，測試範圍見第 8 章。</div>

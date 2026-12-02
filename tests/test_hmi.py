@@ -1460,7 +1460,8 @@ def test_a_long_tab_label_is_not_cut_off(app):
         if app.notebook.identify(x, 12) and app.notebook.index(f"@{x},12") == od
     )
     label = tkinter.font.nametofont("TkDefaultFont").measure(app.notebook.tab(od, "text"))
-    assert tab_width >= label
+    padding = int(app.tk.splitlist(app.tk.call("ttk::style", "lookup", "TNotebook.Tab", "-padding"))[0])
+    assert tab_width - 2 * padding >= label
 
 
 def test_cia402_every_mode_is_open_and_modes_lock_while_active(cia):

@@ -698,7 +698,10 @@ class ConnectDialog(tk.Toplevel):
         if found:  # what answered may not be a drive: only the operator's OK connects
             pick = FoundChooser(self, found).choose()
             try:
-                self.grab_set()  # the chooser's grab ended with it: this dialog is modal again either way
+                # the chooser's grab ended with it: this dialog is modal again, or an open log window
+                # (which hands the grab back to this dialog when it closes)
+                logs = [w for w in self.master.winfo_children() if isinstance(w, LogWindow)]
+                (logs[-1] if logs else self).grab_set()
             except tk.TclError:
                 pass
             if pick is not None:

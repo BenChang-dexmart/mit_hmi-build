@@ -5347,8 +5347,8 @@ def test_minimaster_ram_09_16_after_its_net_io_x_is_refused_and_esc_clears_x(app
     _until(app, lambda: rec.errors or "09-16" in win.status.cget("text"))
     assert drive.ram[(9, 16)] == 0 and m.net_io_on
     app.emergency_stop()
-    _until(app, lambda: drive.od[(0x3014, 0)] == 0)
-    assert not m.net_io_on
+    # the mock stores X = 0 before the stop thread gets the SDO reply and clears net_io_on: wait for both
+    _until(app, lambda: drive.od[(0x3014, 0)] == 0 and not m.net_io_on)
 
 
 def test_minimaster_mit_frame_that_reencodes_differently_is_refused(app, monkeypatch):

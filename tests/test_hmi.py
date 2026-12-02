@@ -11780,9 +11780,9 @@ def _drive_info_notes(app, monkeypatch):
 
 def test_drive_info_at_level_0_reads_no_hweep(app, monkeypatch):
     _connect(app)
-    drive = _drive(app)
-    drive.hw_pages = None  # a 3081h read would now abort; level 0 must not send one
-    assert "HWEEP" not in _drive_info(app, monkeypatch)
+    reads = []
+    monkeypatch.setattr(app.motor, "read_hw_info", lambda: reads.append(1))
+    assert "HWEEP" not in _drive_info(app, monkeypatch) and reads == []
 
 
 def test_drive_info_at_level_3_lists_the_hweep_rows_of_the_current_page(app, monkeypatch):

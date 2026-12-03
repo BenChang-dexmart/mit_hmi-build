@@ -535,7 +535,8 @@ class Motor:
         MIT is on, and while CiA 402, Net IO or a Multi-Drive run is on unless the object is that control's
         own. Values are not capped, except that a CiA 402 command meets the caps of the CiA 402 method that
         writes it (Cia402.check_object_write): a nonzero 60FFh or any 607Ah in CSP operation (0 is a position)
-        needs set_velocity_limit(), a nonzero 6071h the drive's 6072h. Otherwise what the
+        needs a velocity cap (set_velocity_limit(), else the drive's 607Fh), a nonzero 6071h the drive's
+        6072h. Otherwise what the
         drive does is the caller's to confirm.
         A stop for this motor during the call (any stop this SDK issues for it: stop_count; or `stop`)
         refuses the write before its frame, unless the write is itself a stop (object_is_stop: X = 0,

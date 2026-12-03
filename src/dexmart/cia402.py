@@ -87,6 +87,7 @@ OBJECTS = {
     0x6078: (2, True),
     0x607A: (4, True),
     0x607C: (4, True),
+    0x607F: (4, False),
     0x6080: (4, False),  # max motor speed: PJI106 reads 620000 (bench 2026-10-06)
     0x6081: (4, False),
     0x6083: (4, False),
@@ -180,7 +181,7 @@ class Cia402:
         self.prepared = False
         self.enabled = False
         self._stopped = False
-        self.max_velocity: int | None = None  # |60FFh| and 6081h cap in drive units; None refuses both
+        self.max_velocity: int | None = None  # |60FFh| and 6081h cap in drive units; None: the drive's 607Fh
         self.csp_target: int | None = None  # last 607Ah written in CSP (set_position steps from it)
         self._csp_time = 0.0
         self._enable_word = False  # the last controlword sent has bits 0..3 set (see _operating)
@@ -629,23 +630,40 @@ class Cia402:
 
     def set_velocity_limit(self, max_abs: int) -> None:
         """Cap for set_velocity and the 6081h profile velocity, in drive units (inc/s with the PJI106
-        factor group, 20000 inc/rev; bench 2026-10-05). The SDK does not guess units, so there is no default."""
+        factor group, 20000 inc/rev; bench 2026-10-05). It replaces the drive's 607Fh as the cap, larger or
+        smaller."""
         if isinstance(max_abs, bool) or not isinstance(max_abs, int) or max_abs <= 0:
             raise ConfigError(f"velocity limit must be a positive int, not {max_abs!r}")
         self.max_velocity = max_abs
 
+    def _velocity_cap(self) -> tuple[int, str]:
+        """(cap, how a refusal names it): set_velocity_limit(), else the drive's own 607Fh (Max profile
+        velocity, same unit as 6081h, v8 §17) read now. 0 or an abort refuses: no cap, so no velocity.
+        Whether the drive itself holds 6081h or 60FFh to 607Fh is UNKNOWN (docs/ACCEPTANCE.md)."""
+        if self.max_velocity is not None:
+            return self.max_velocity, f"the limit {self.max_velocity}"
+        try:
+            limit = self.read_object(0x607F)
+        except SdoAbortError:
+            limit = 0
+        if not limit:
+            raise SafetyError(
+                f"node {self._motor.node}: no velocity cap: 607Fh (Max profile velocity) is 0 or unreadable "
+                "and set_velocity_limit() was not called"
+            )
+        return limit, f"the drive's 607Fh = {limit}"
+
     def _check_velocity(self, velocity: int) -> None:
-        if self.max_velocity is None:
-            raise SafetyError("call set_velocity_limit() first: the SDK has no default velocity cap")
-        if isinstance(velocity, int) and not isinstance(velocity, bool) and abs(velocity) > self.max_velocity:
-            raise SafetyError(f"velocity {velocity} exceeds the limit {self.max_velocity}")
+        limit, name = self._velocity_cap()
+        if isinstance(velocity, int) and not isinstance(velocity, bool) and abs(velocity) > limit:
+            raise SafetyError(f"velocity {velocity} exceeds {name}")
 
     def _check_drive_velocity(self, index: int, sub: int = 0) -> None:
-        """The profile/homing speed the drive will use, as it is set now, must be within the caller's cap."""
-        self._check_velocity(0)
+        """The profile/homing speed the drive will use, as it is set now, must be within the cap."""
+        limit, name = self._velocity_cap()
         value = self.read_object(index, sub)
-        if value > self.max_velocity:
-            raise SafetyError(f"{index:04X}h:{sub:02X}h = {value} exceeds the limit {self.max_velocity}")
+        if value > limit:
+            raise SafetyError(f"{index:04X}h:{sub:02X}h = {value} exceeds {name}")
 
     def torque_limit(self) -> int | None:
         """6071h cap: the drive's own 6072h (Max torque), read now, in every torque mode.
@@ -735,7 +753,7 @@ class Cia402:
 
     def set_position(self, position: int, *, confirm: bool = False) -> None:
         """CSP 607Ah. The drive has no trajectory in CSP (§17.4.7), so each target may move at most
-        set_velocity_limit() x min(time since the last target, 10 ms) from the last one (6064h at
+        the velocity cap x min(time since the last target, 10 ms) from the last one (6064h at
         enable_operation). Callers ramp in steps of about 10 ms."""
         self._require(CSP, confirm)
         self._check_csp_step(position)
@@ -743,12 +761,11 @@ class Cia402:
         self.csp_target, self._csp_time = position, time.monotonic()
 
     def _check_csp_step(self, position: int) -> None:
-        self._check_velocity(0)
+        limit, _ = self._velocity_cap()
         last = self.csp_target
         if last is None:
             raise SafetyError("no CSP target yet: call enable_operation(confirm=True) in CSP first")
-        assert self.max_velocity is not None
-        allowed = self.max_velocity * min(time.monotonic() - self._csp_time, CSP_STEP_S)
+        allowed = limit * min(time.monotonic() - self._csp_time, CSP_STEP_S)
         if isinstance(position, bool) or not isinstance(position, int) or abs(position - last) > allowed:
             raise SafetyError(f"CSP target {position!r} is more than {allowed:.0f} inc from the last {last}")
 

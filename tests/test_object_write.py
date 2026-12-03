@@ -763,6 +763,24 @@ def test_a_csp_target_while_operation_is_disabled_is_not_a_step(od):
     assert drive.od[(0x607A, 0)] == 5000
 
 
+def test_a_pp_start_by_controlword_is_capped_at_the_drives_607fh_without_a_page_cap(od):
+    """Chaim 2026-12-03: 0x06, 0x07, 0x0F, 0x1F from the OD tab in PP, the CiA 402 window never enabled."""
+    controller, motor, drive = od
+    drive.od[(0x6081, 0)] = 1000
+    _enable_by_od(motor, drive, PROFILE_POSITION)
+    for limit in (0, 999):
+        drive.od[(0x607F, 0)] = limit
+        with pytest.raises(SafetyError, match="607Fh"):
+            motor.write_object(_entry(0x6040), 0x1F, confirm=True)
+    del drive.od[(0x607F, 0)]
+    with pytest.raises(SafetyError, match="no velocity cap"):
+        motor.write_object(_entry(0x6040), 0x1F, confirm=True)
+    assert drive.controlwords[-1] == 0x0F
+    drive.od[(0x607F, 0)] = 1000
+    motor.write_object(_entry(0x6040), 0x1F, confirm=True)
+    assert drive.controlwords[-1] == 0x1F
+
+
 def test_a_profile_position_set_point_needs_the_profile_velocity_within_the_page_cap(od):
     controller, motor, drive = od
     _enable_by_od(motor, drive, PROFILE_POSITION)

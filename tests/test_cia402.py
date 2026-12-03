@@ -417,6 +417,52 @@ def test_velocity_needs_a_limit_and_respects_it(rig):
     assert c.read_object(0x60FF) == -100
 
 
+def _enabled_without_a_cap(rig, mode):
+    controller, motor, drive = rig
+    drive.ram[(1, 11)] = 5
+    c = motor.cia402()
+    c.prepare()
+    c.set_mode(mode, confirm=True)
+    c.enable_operation(confirm=True)
+    return drive, c
+
+
+def test_without_a_caller_cap_velocity_is_capped_at_the_drives_607fh_read_each_time(rig):
+    drive, c = _enabled_without_a_cap(rig, cia402.PROFILE_VELOCITY)
+    drive.od[(0x607F, 0)] = 500
+    c.set_velocity(-500, confirm=True)
+    with pytest.raises(SafetyError, match="607Fh = 500"):
+        c.set_velocity(501, confirm=True)
+    drive.od[(0x607F, 0)] = 200
+    with pytest.raises(SafetyError, match="607Fh = 200"):
+        c.set_velocity(201, confirm=True)
+    assert c.read_object(0x60FF) == -500
+    c.set_velocity_limit(1000)  # the caller's cap wins over 607Fh
+    c.set_velocity(900, confirm=True)
+    c.disable_voltage()
+
+
+def test_without_a_caller_cap_a_607fh_of_0_or_an_abort_refuses_velocity(rig):
+    drive, c = _enabled_without_a_cap(rig, cia402.PROFILE_VELOCITY)
+    drive.od[(0x607F, 0)] = 0
+    with pytest.raises(SafetyError, match="no velocity cap"):
+        c.set_velocity(1, confirm=True)
+    del drive.od[(0x607F, 0)]
+    with pytest.raises(SafetyError, match="no velocity cap"):
+        c.set_velocity(1, confirm=True)
+    assert drive.od[(0x60FF, 0)] == 0
+    c.disable_voltage()
+
+
+def test_a_pp_move_without_a_caller_cap_needs_6081h_within_607fh(rig):
+    drive, c = _enabled_without_a_cap(rig, cia402.PROFILE_POSITION)
+    drive.od[(0x607F, 0)] = 1000
+    drive.od[(0x6081, 0)] = 1001
+    with pytest.raises(SafetyError, match="6081h:00h = 1001 exceeds the drive's 607Fh = 1000"):
+        c.move_to(10, confirm=True)
+    c.disable_voltage()
+
+
 @pytest.mark.parametrize("mode", [cia402.PROFILE_TORQUE, cia402.CST, cia402.BASIC_JOINT])
 def test_torque_is_capped_at_the_drives_own_6072h(cia, mode):
     controller, motor, drive, c = cia

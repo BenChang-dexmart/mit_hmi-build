@@ -31,6 +31,7 @@
 
 ## 只在 mock
 
+- 2026-12-03：Net IO 視窗「立即傳送」（Chaim 12-03；預設勾選，照 A_HMI；點 X 就走「送出訊號」的同一條路，讀取與停止不會送出）；Mini-Master 控制中的拒絕訊息改指向 ■ 緊急停止 (Esc)（「停止執行」只停清單、不停馬達）。只在 mock 測過，實機見 `docs/ACCEPTANCE.md` 步驟 66。
 - 2026-11-30：OD 分頁存取等級 3 寫入任何可寫物件（`Motor.write_object`、`object_route`，`ObjectDialog`）；控制中只准寫該控制自己的物件，CiA 402 命令物件讓停止送 Disable Voltage、3014h 讓停止清 X；第二軸 CiA 402 命令與 SDO 的 Multi-Drive 命令拒絕。實機步驟 56 待操作員；驅動器收到 OD 寫入的 6040h、6060h、PDO 設定等之後怎麼動作 UNKNOWN。
 - 2026-12-02：監視頁間隔下限 20 ms、預設 50 ms、顯示實際更新週期；馬達運轉中、Net IO 輸入開著或停止命令還在送時下限 100 ms；一輪讀不完時接著讀（背景有其他工作排隊時不接著讀）；背景工作結果在忙時每 5 ms 取一次。只在 mock 測過，實機量測是 `docs/ACCEPTANCE.md` 步驟 65。
 - 2026-12-02：Windows 只交付 Setup.exe，程式裝成資料夾（PyInstaller onedir）；捷徑圖示指向安裝的 `DexmartHMI.ico`；OD 分頁寬度改為最少 12 字寬。Wine 上編譯、安裝、執行、解除安裝過（開啟到啟動紀錄：單一 exe 4.5～5.2 秒，資料夾版 1.9～2.6 秒）；Windows 實機的秒數與捷徑圖示待使用者確認，CI 的 Windows 建置尚未跑。

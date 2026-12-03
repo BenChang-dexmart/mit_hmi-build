@@ -2197,7 +2197,7 @@ class DriveInfoWindow(NoteWindow):
             return
         app.run(
             lambda: (
-                m.select_hw_page(page, stop=lambda: app.stop_gen != gen or m.mit_on)
+                m.select_hw_page(page, stop=lambda: app.stop_gen != gen or m.mit_on or app.access_level < 3)
                 if app.access_level >= 3  # it may have dropped while the job waited in the queue
                 else None
             ),

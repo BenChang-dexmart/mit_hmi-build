@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from dexmart import eds
+from dexmart import eds, pdo
 from dexmart.cia402 import CSP, CST, CSV, PROFILE_POSITION, PROFILE_TORQUE, PROFILE_VELOCITY
 from dexmart.errors import (
     ConfigError,
@@ -516,7 +516,6 @@ def test_an_od_write_that_lowers_6072h_cannot_land_between_the_torque_check_and_
 
 
 def test_a_stalled_6072h_read_of_set_torque_does_not_hold_up_zero_torque(od):
-    """A lost reply makes the 6072h read retry for seconds; the 6071h = 0 sent after a stop must not wait."""
     controller, motor, drive = od
     drive.ram[(1, 11)] = 5
     drive.od[(0x6060, 0)] = drive.od[(0x6061, 0)] = PROFILE_TORQUE
@@ -546,6 +545,29 @@ def test_a_stalled_6072h_read_of_set_torque_does_not_hold_up_zero_torque(od):
     zero.join(5)
     assert finished, "zero_torque waited for set_torque's 6072h read"
     assert _written(controller, start, 0x6071)[0] == 0
+
+
+def test_an_rpdo_that_writes_6072h_during_the_torque_check_refuses_the_target(od):
+    controller, motor, drive = od
+    drive.ram[(1, 11)] = 5
+    drive.od[(0x6060, 0)] = drive.od[(0x6061, 0)] = PROFILE_TORQUE
+    drive.od[(0x6041, 0)] = 0x0227
+    c = motor.cia402()
+    c.prepare()
+    motor.set_pdo_mapping("rpdo", 2, [pdo.MapEntry(0x6072, 0, 16)], confirm=True)
+    real = c.read_object
+
+    def read_object(index, sub=0):
+        value = real(index, sub)
+        if index == 0x6072:
+            motor.send_rpdo(2, [300], confirm=True)
+        return value
+
+    c.read_object = read_object
+    start = len(controller.transport.sent)
+    with pytest.raises(SafetyError, match=r"6072h\) changed"):
+        c.set_torque(700, confirm=True)
+    assert _written(controller, start, 0x6071) == []
 
 
 def test_a_target_torque_without_a_known_cap_is_refused_unless_0(od):

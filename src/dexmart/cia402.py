@@ -199,9 +199,8 @@ class Cia402:
 
     def _write(
         self, index: int, sub: int, value: int, what: str, *, motion: bool = False, stop=None,
-        cap_writes: int | None = None,
+        cap_version: int | None = None,
     ) -> None:  # fmt: skip
-        """cap_writes: Motor._max_torque_writes when the caller read 6072h; a 6072h write since refuses."""
         size, _ = _spec(index)
         raw = to_raw(value, index)
         m = self._motor
@@ -214,7 +213,7 @@ class Cia402:
             _require_not_stopped(stop, m.node, what)
             m._require_control()  # again at the action: the file may have changed since prepare(); stops skip _write
             m._check_writable()
-            if cap_writes is not None and m._max_torque_writes != cap_writes:
+            if cap_version is not None and m._torque_cap_version != cap_version:
                 raise SafetyError(
                     f"node {m.node}: the torque limit (6072h) changed while {what} was checked; not sent, "
                     "write it again"
@@ -719,9 +718,9 @@ class Cia402:
         """6071h in PT, CST (per mille of rated current, §17.9) or Basic Joint Control (0.1 % of rated torque,
         §17.12), capped at the drive's own 6072h (torque_limit)."""
         self._require((PROFILE_TORQUE, CST, BASIC_JOINT), confirm)
-        cap_writes = self._motor._max_torque_writes
+        cap_version = self._motor._torque_cap_version
         self._check_torque(torque)
-        self._write(0x6071, 0, torque, f"target torque {torque}", motion=True, cap_writes=cap_writes)
+        self._write(0x6071, 0, torque, f"target torque {torque}", motion=True, cap_version=cap_version)
 
     def _check_torque(self, torque: int) -> None:
         limit = self.torque_limit()

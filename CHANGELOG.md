@@ -5,7 +5,7 @@
 ### 新增
 
 - **寫過生效方式為 C 的參數後，工具列的 C 會閃爍，直到 Configure**（Chaim 2026-12-03，照 A_HMI 的 Config. 按鈕；使用者：「都按照chaim的想法改」）：參數頁、參數檔視窗、參數複製、OD 分頁、Mini-Master 的 RAM 或 EEP 寫入都算（SDK `Motor.config_pending`）；驅動器確認 Configure、NMT Reset Node 或連線中看到 boot-up 後停止。只看目前軸。監視頁 Dynamic 選頁寫的 RAM 09-17 不算。寫入結果不明時也算；Configure 被拒或結果不明時繼續閃。任何軸的 MIT 送出中，按 C（即使目前軸不是 MIT 控制的軸）改為拒絕並寫在狀態列，C 繼續閃；之前會開確認框。這與 Alarm Reset、Reset Drive 相同，確認框不會蓋住停止按鈕。
-- **驅動器資料（存取等級 3）可以換 HWEEP 頁並送 Configure**（Chaim 2026-12-03，照 A_HMI 進階設定的頁碼與 Config. 按鈕）：頁碼列出 Page0 到參數說明檔 09-17 的最大值（OMS2MD1 是 Page3，PJI106 實機只有第 0～3 頁）；.ddi2 沒有命名的頁也列出，各列不帶名稱。換頁先確認，寫 RAM 09-17（SDK `Motor.select_hw_page`），讀出該頁，再像 A_HMI 一樣問要不要送 Configure。超出參數說明檔 09-17 範圍的頁仍被拒絕，不截斷。監視頁的 Dynamic 跟著換到同一頁，換頁前已排隊的 Dynamic 讀取讀新頁，不會把舊頁寫回 09-17（SDK `Motor.dynamic_page`）。確認之後若按了停止、換了目前軸、中斷連線、存取等級降到 0，或任何一軸開始 MIT，接下來的寫入、讀取、Configure 提問與 Configure 都不做。HWEEP 數值仍只讀。實機：操作員 2026-12-03 在 PJI106（OMS2MD1V101b）做完 ACCEPTANCE 步驟 66，頁碼列 Page0～Page3、換頁、Configure 提問與 Configure 都正常。只在 mock 測過：上面這些中途取消、排隊中的 Dynamic 讀取、沒有命名的頁。換頁是否需要 Configure：UNKNOWN，ACCEPTANCE 步驟 66。
+- **驅動器資料（存取等級 3）可以換 HWEEP 頁並送 Configure**（Chaim 2026-12-03，照 A_HMI 進階設定的頁碼與 Config. 按鈕）：頁碼列出 Page0 到參數說明檔 09-17 的最大值（OMS2MD1 是 Page3，PJI106 實機只有第 0～3 頁）；.ddi2 沒有命名的頁也列出，各列不帶名稱。換頁先確認，寫 RAM 09-17（SDK `Motor.select_hw_page`），讀出該頁，再像 A_HMI 一樣問要不要送 Configure。超出參數說明檔 09-17 範圍的頁仍被拒絕，不截斷。監視頁的 Dynamic 跟著換到同一頁，換頁前已排隊的 Dynamic 讀取讀新頁，不會把舊頁寫回 09-17（SDK `Motor.dynamic_page`）。確認之後若按了停止、換了目前軸、中斷連線、存取等級降到 0，或任何一軸開始 MIT，接下來的寫入、讀取、Configure 提問與 Configure 都不做。HWEEP 數值仍只讀。實機：操作員 2026-12-03 在 PJI106（OMS2MD1V101b）用當天的版本（頁碼清單改為只列 0～09-17 Max 之前）做完 ACCEPTANCE 步驟 66，頁碼列 Page0～Page3、換頁、Configure 提問與 Configure 都正常。只在 mock 測過：上面這些中途取消、排隊中的 Dynamic 讀取、沒有命名的頁。換頁是否需要 Configure：UNKNOWN，ACCEPTANCE 步驟 66。
 
 ### 變更
 

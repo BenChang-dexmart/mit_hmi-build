@@ -537,7 +537,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <li>MIT 的 FD（停止），只能送給已連線的 Node。</li>
 <li>Multi-Drive／Lite 的 FREE 與 ISTOP，只能送給已在 Multi-Drive 視窗準備好的 Node。</li>
 </ul>
-<p><b>存取等級 3 才能送、會讓馬達運轉的幀</b>（進階 → 進階設定輸入密碼）。每一幀送出前確認一次；指令清單整份只確認一次。程式把幀解讀成對應的操作，經過和其他視窗相同的檢查再送出，所以送出的幀和輸入的相同，但超出範圍或缺少準備時會拒送並說明原因：</p>
+<p><b>存取等級 3 才能送、會讓馬達運轉的幀</b>（進階 → 進階設定輸入密碼）。每一幀送出前確認一次；指令清單每次按「開始執行」（含繼續）整份確認一次。程式把幀解讀成對應的操作，經過和其他視窗相同的檢查再送出，所以送出的幀和輸入的相同，但超出範圍或缺少準備時會拒送並說明原因：</p>
 <table>
 <tr><th style="width:30%">幀</th><th>經過的檢查與停止方式</th></tr>
 <tr><td>NMT（<code>000#cc nn</code>）、SYNC（<code>080#</code>）</td><td>和 進階 的 NMT 相同：NMT Stop／Reset 前先停止 Multi-Drive 與 CiA 402。</td></tr>

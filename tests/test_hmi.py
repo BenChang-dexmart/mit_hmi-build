@@ -12066,7 +12066,7 @@ def test_hardware_version_shows_its_letter():
 def _drive_info_notes(app, monkeypatch):
     shown = []
     monkeypatch.setattr(
-        "dexmart_hmi.pages.NoteWindow", lambda master, title, sections: shown.append(sections)
+        "dexmart_hmi.pages.DriveInfoWindow", lambda app, motor, sections, page: shown.append(sections)
     )
     app.show_info()
     _until(app, lambda: shown, 30.0)
@@ -12116,7 +12116,7 @@ def test_drive_info_drops_the_hweep_rows_when_the_level_falls_during_the_read(ap
     monkeypatch.setattr(app.motor, "read_hw_info", read_after_the_level_drops)
     infos, shown = [], []
     monkeypatch.setattr("tkinter.messagebox.showinfo", lambda title, text, **k: infos.append(text))
-    monkeypatch.setattr("dexmart_hmi.pages.NoteWindow", lambda *a: shown.append(a))
+    monkeypatch.setattr("dexmart_hmi.pages.DriveInfoWindow", lambda *a: shown.append(a))
     app.show_info()
     app.access_level = 0
     lowered.set()
@@ -12130,7 +12130,7 @@ def test_an_open_drive_info_with_hweep_closes_when_the_level_drops(app):
     app.show_info()
 
     def windows():
-        return [w for w in app.winfo_children() if type(w).__name__ == "NoteWindow"]
+        return [w for w in app.winfo_children() if type(w).__name__ == "DriveInfoWindow"]
 
     _until(app, windows, 30.0)
     first = windows()[0]
@@ -12146,7 +12146,7 @@ def test_drive_info_opens_no_window_while_mit_streams(app, monkeypatch):
     _connect(app)
     app.access_level = 3
     shown, notes = [], []
-    monkeypatch.setattr("dexmart_hmi.pages.NoteWindow", lambda *a: shown.append(a))
+    monkeypatch.setattr("dexmart_hmi.pages.DriveInfoWindow", lambda *a: shown.append(a))
     monkeypatch.setattr(app, "mit_active", lambda: True)
     monkeypatch.setattr(app, "note", lambda text, *a: notes.append(text))
     app.show_info()
@@ -12164,3 +12164,162 @@ def test_drive_info_shows_the_serial_number_or_a_dash(app, monkeypatch):
     assert "SN (3082h): —" in _drive_info(app, monkeypatch)
     _drive(app).strings[0x3082] = "2036I04A0020"
     assert "SN (3082h): 2036I04A0020" in _drive_info(app, monkeypatch)
+
+
+def _blinks(app) -> list[str]:
+    """The C button's background over four blink ticks."""
+    colours = []
+    for _ in range(4):
+        app._config_tick()
+        colours.append(app.btn_config.cget("bg"))
+    return colours
+
+
+def _write_on_worker(app, m, pid, raw):
+    done = []
+    app.run(lambda: m.write_raw(pid, raw, "ram"), done.append, "test write")
+    _until(app, lambda: done, 30.0)
+
+
+def test_c_button_blinks_after_an_apply_c_write_until_configure(app, monkeypatch):
+    from dexmart_hmi import theme
+
+    asked = []
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda _t, text, **_k: asked.append(text) or True)
+    _connect(app)
+    assert _blinks(app) == [theme.ACCENT] * 4
+    _write_on_worker(app, app.motor, "03-05", 200)  # apply A
+    assert _blinks(app) == [theme.ACCENT] * 4
+    _write_on_worker(app, app.motor, "01-04", 4000)  # apply C
+    colours = _blinks(app)  # the 500 ms loop may have left either colour up: the phase is not fixed
+    assert set(colours) == {theme.WARN, theme.ACCENT} and colours[0::2] == [colours[0]] * 2
+    assert colours[1::2] == [colours[1]] * 2
+    app.configure_drive()
+    _until(app, lambda: not app.motor.config_pending, 30.0)
+    assert asked and _drive(app).maintenance == [0x0027]
+    assert _blinks(app) == [theme.ACCENT] * 4
+
+
+def test_c_button_blinks_for_the_current_axis_only(multi):
+    from dexmart_hmi import theme
+
+    six = multi.motor
+    assert six.node == 6
+    _write_on_worker(multi, six, "01-04", 4000)
+    multi.select_axis(7)
+    assert _blinks(multi) == [theme.ACCENT] * 4
+    multi.select_axis(6)
+    assert theme.WARN in _blinks(multi)
+    multi.disconnect()
+    assert _blinks(multi) == [theme.ACCENT] * 4
+
+
+def test_the_monitor_dynamic_page_select_does_not_blink_c(app):
+    from dexmart_hmi import theme
+
+    _connect(app)
+    done = []
+    app.run(lambda: app.motor.read_dynamic(2), done.append)
+    _until(app, lambda: done, 30.0)
+    assert _drive(app).ram[(9, 17)] == 2 and _blinks(app) == [theme.ACCENT] * 4
+
+
+def _drive_info_window(app):
+    assert app.set_access_level(3)
+    app.show_info()
+
+    def window():
+        return next((w for w in app.winfo_children() if type(w).__name__ == "DriveInfoWindow"), None)
+
+    _until(app, window, 30.0)
+    return window()
+
+
+def _text(window) -> str:
+    return window.text.get("1.0", "end")
+
+
+def test_drive_info_page_select_writes_09_17_asks_for_configure_and_reads_the_page(app, monkeypatch):
+    asked = []
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda _t, text, **_k: asked.append(text) or True)
+    _connect(app)
+    drive = _drive(app)
+    drive.hw_pages[2] = list(range(1000, 1032))
+    window = _drive_info_window(app)
+    pages = tuple(f"Page{p}" for p in range(11))  # A_HMI: Page0..Page{TotalPages}
+    assert tuple(window.page_box.cget("values")) == pages
+    assert window.page.get() == "Page0" and "HWEEP（第 0 頁）" in _text(window)
+    window.page.set("Page2")
+    window._page_picked()
+    _until(app, lambda: drive.maintenance == [0x0027], 30.0)
+    _until(app, lambda: "HWEEP（第 2 頁）" in _text(window), 30.0)
+    assert drive.ram[(9, 17)] == 2 and "：1002" in _text(window)
+    assert asked[0].startswith("Node 6") and "09-17" in asked[0]
+    assert "Configure" in asked[1]
+    assert not app.motor.config_pending
+    assert app.pages["monitor"].page.get() == "Page2"  # A_HMI: one page index for Dynamic and HWInfor
+
+
+def test_drive_info_page_select_without_configure_leaves_c_blinking(app, monkeypatch):
+    from dexmart_hmi import theme
+
+    answers = iter([True, False])
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda *_a, **_k: next(answers))
+    _connect(app)
+    window = _drive_info_window(app)
+    window.page.set("Page1")
+    window._page_picked()
+    _until(app, lambda: "HWEEP（第 1 頁）" in _text(window), 30.0)
+    _pump(app, 0.3)
+    assert _drive(app).maintenance == [] and theme.WARN in _blinks(app)
+
+
+def test_drive_info_page_above_the_file_max_is_refused(app, monkeypatch):
+    errors = []
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda *_a, **_k: True)
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda _t, text, **_k: errors.append(text))
+    _connect(app)
+    window = _drive_info_window(app)
+    window.page.set("Page4")
+    window._page_picked()
+    _until(app, lambda: errors, 30.0)
+    assert "09-17" in errors[0] and "0..3" in errors[0]
+    assert _drive(app).ram[(9, 17)] == 0 and window.page.get() == "Page0"
+    assert _drive(app).maintenance == [] and not app.motor.config_pending
+
+
+def test_drive_info_page_select_is_refused_while_mit_streams(app, monkeypatch):
+    notes = []
+    _connect(app)
+    window = _drive_info_window(app)
+    monkeypatch.setattr(app, "mit_active", lambda: True)
+    monkeypatch.setattr(app, "note", lambda text, *a: notes.append(text))
+    window.page.set("Page1")
+    window._page_picked()
+    _pump(app, 0.3)
+    assert notes and _drive(app).ram[(9, 17)] == 0 and window.page.get() == "Page0"
+
+
+def test_drive_info_configure_button_sends_configure_and_reads_the_rows_again(app, monkeypatch):
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda *_a, **_k: True)
+    _connect(app)
+    drive = _drive(app)
+    window = _drive_info_window(app)
+    drive.hw_pages[0] = list(range(2000, 2032))
+    window.configure_button.invoke()
+    _until(app, lambda: "HW03　BusV校正值1：2002" in _text(window), 30.0)
+    assert drive.maintenance == [0x0027]
+
+
+def test_drive_info_closes_on_axis_switch_and_disconnect(multi, monkeypatch):
+    def windows():
+        return [w for w in multi.winfo_children() if type(w).__name__ == "DriveInfoWindow"]
+
+    _drive_info_window(multi)
+    multi.select_axis(7)
+    multi.update()
+    assert windows() == []
+    _drive_info_window(multi)
+    multi.disconnect()
+    multi.update()
+    assert windows() == []

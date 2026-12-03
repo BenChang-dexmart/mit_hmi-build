@@ -512,7 +512,40 @@ def test_an_od_write_that_lowers_6072h_cannot_land_between_the_torque_check_and_
     motor.write_object(_entry(0x6072), 300, confirm=True)
     racer.join(5)
     assert [i for i, _, _ in _downloads(controller, start) if i in (0x6071, 0x6072)] == [0x6072]
-    assert errors and "6072h = 300" in str(errors[0])
+    assert errors and "6072h) changed" in str(errors[0])
+
+
+def test_a_stalled_6072h_read_of_set_torque_does_not_hold_up_zero_torque(od):
+    """A lost reply makes the 6072h read retry for seconds; the 6071h = 0 sent after a stop must not wait."""
+    controller, motor, drive = od
+    drive.ram[(1, 11)] = 5
+    drive.od[(0x6060, 0)] = drive.od[(0x6061, 0)] = PROFILE_TORQUE
+    drive.od[(0x6041, 0)] = 0x0227
+    c = motor.cia402()
+    c.prepare()
+    stalled, release = threading.Event(), threading.Event()
+    real = c.read_object
+
+    def read_object(index, sub=0):
+        if index == 0x6072:
+            stalled.set()
+            release.wait(5)
+        return real(index, sub)
+
+    c.read_object = read_object
+    torque = threading.Thread(target=lambda: c.set_torque(100, confirm=True))
+    torque.start()
+    assert stalled.wait(5)
+    start = len(controller.transport.sent)
+    zero = threading.Thread(target=c.zero_torque)
+    zero.start()
+    zero.join(1)
+    finished = not zero.is_alive()
+    release.set()
+    torque.join(5)
+    zero.join(5)
+    assert finished, "zero_torque waited for set_torque's 6072h read"
+    assert _written(controller, start, 0x6071)[0] == 0
 
 
 def test_a_target_torque_without_a_known_cap_is_refused_unless_0(od):

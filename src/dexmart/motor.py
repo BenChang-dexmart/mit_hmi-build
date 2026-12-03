@@ -283,6 +283,9 @@ class Motor:
         # Serializes prepare/write_param/enable/set_zero/send_mit so a control frame is never encoded
         # with ranges that a concurrent write has made stale. disable() stays lock-free.
         self._op_lock = threading.RLock()
+        # 6072h writes, counted under _op_lock after each: Cia402.set_torque reads 6072h outside the lock and
+        # refuses its 6071h when the count moved meanwhile
+        self._max_torque_writes = 0
         self._dynamic_lock = (
             threading.RLock()
         )  # page select + page read as one step; also held by 09-17 writes
@@ -816,6 +819,9 @@ class Motor:
             raise SdoTimeoutError(
                 f"node {self.node}: {what} timed out, result unknown; do not retry. Reconnect and re-read."
             ) from exc
+        finally:
+            if index == 0x6072:
+                self._max_torque_writes += 1
 
     @contextlib.contextmanager
     def _unknown_result_blocks_writes(self):
@@ -1736,6 +1742,8 @@ class Motor:
                     with self._unknown_result_blocks_writes():
                         self._session.send(Frame(_pdo.default_cob_id("rpdo", n, self.node), data))
                 finally:
+                    if any(e.index == 0x6072 for e in known[0].entries):
+                        self._max_torque_writes += 1
                     if cia is not None:
                         cia.resend_stop_after_racing_write()
 

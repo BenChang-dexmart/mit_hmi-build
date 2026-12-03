@@ -197,7 +197,11 @@ class Cia402:
         raw = {1: sdo.read_u8, 2: sdo.read_u16, 4: sdo.read_u32}[size](index, sub)
         return from_raw(raw, index)
 
-    def _write(self, index: int, sub: int, value: int, what: str, *, motion: bool = False, stop=None) -> None:
+    def _write(
+        self, index: int, sub: int, value: int, what: str, *, motion: bool = False, stop=None,
+        cap_writes: int | None = None,
+    ) -> None:  # fmt: skip
+        """cap_writes: Motor._max_torque_writes when the caller read 6072h; a 6072h write since refuses."""
         size, _ = _spec(index)
         raw = to_raw(value, index)
         m = self._motor
@@ -210,6 +214,11 @@ class Cia402:
             _require_not_stopped(stop, m.node, what)
             m._require_control()  # again at the action: the file may have changed since prepare(); stops skip _write
             m._check_writable()
+            if cap_writes is not None and m._max_torque_writes != cap_writes:
+                raise SafetyError(
+                    f"node {m.node}: the torque limit (6072h) changed while {what} was checked; not sent, "
+                    "write it again"
+                )
             if index == 0x6040 and raw & ENABLE_OPERATION == ENABLE_OPERATION:
                 self._enable_word = True  # before the frame: the outcome may be unknown
             try:
@@ -710,9 +719,9 @@ class Cia402:
         """6071h in PT, CST (per mille of rated current, §17.9) or Basic Joint Control (0.1 % of rated torque,
         §17.12), capped at the drive's own 6072h (torque_limit)."""
         self._require((PROFILE_TORQUE, CST, BASIC_JOINT), confirm)
-        with self._motor._op_lock:  # an OD write of 6072h cannot land between the cap read and the target
-            self._check_torque(torque)
-            self._write(0x6071, 0, torque, f"target torque {torque}", motion=True)
+        cap_writes = self._motor._max_torque_writes
+        self._check_torque(torque)
+        self._write(0x6071, 0, torque, f"target torque {torque}", motion=True, cap_writes=cap_writes)
 
     def _check_torque(self, torque: int) -> None:
         limit = self.torque_limit()

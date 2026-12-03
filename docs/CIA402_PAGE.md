@@ -14,10 +14,10 @@
 |---|---|---|---|
 | PP（1） | `set_profile(vmax, acc, acc)` | Move（絕對位置，中心 ± N） | 通過（+20000 inc，目標到達） |
 | PV（3） | `set_profile(acceleration=acc, deceleration=acc)` | 目標速度 60FFh：送出（確認，一直維持到歸零或停止）、歸零（不確認） | 通過（2000 inc/s） |
-| PT（以 −1 送出） | 讀 `torque_limit(BASIC_JOINT)`（峰值力矩／額定力矩），沒有就拒絕 Enable；`enable_operation` 要求 RAM 07-21／07-22 = 0，並把 6071h、60B2h、60FFh 寫 0、607Ah 寫成 6064h | 目標力矩 6071h（額定力矩的 0.1%）：送出後由視窗以 1000‰/s 斜坡加上去，維持到歸零或停止 | 通過（50‰：node 3 穩在約 90000 inc/s；node 6 正負方向都約 25000 inc/s，2026-11-16）。標準 PT（4）：20～500‰ 不出力 |
+| PT（以 −1 送出） | 讀 `torque_limit()`（驅動器的 6072h，Enable 時讀一次），讀不到或是 0 就拒絕 Enable；`enable_operation` 要求 RAM 07-21／07-22 = 0，並把 6071h、60B2h、60FFh 寫 0、607Ah 寫成 6064h | 目標力矩 6071h（額定力矩的 0.1%）：送出後由視窗以 1000‰/s 斜坡加上去，維持到歸零或停止 | 通過（50‰：node 3 穩在約 90000 inc/s；node 6 正負方向都約 25000 inc/s，2026-11-16）。標準 PT（4）：20～500‰ 不出力 |
 | Homing（6） | `set_homing_speeds(vmax, vmax // 4)` | method（預設 37）、開始 Homing；method 要在驅動器的 60E3h 清單內（Enable 時讀取），確認框依 method 寫出動作 | method 37 通過；33／34 以 bench 腳本通過（2026-11-16：33 負方向、34 正方向），本視窗以 vmax 1000 送 33／34 也通過（34 用了 73 秒）；1～30 要開關，未測 |
 
-速度上限 vmax 用於 PP／PV 與 Homing 速度（SDK `set_velocity_limit`）；PT 不用 vmax，改用「力矩模式速度上限」。力矩上限（‰，預設 100、最大 1000）在 Enable 時取 min(輸入值, SDK 的峰值力矩上限)。
+速度上限 vmax 用於 PP／PV 與 Homing 速度（SDK `set_velocity_limit`）；PT 不用 vmax，改用「力矩模式速度上限」。力矩上限（‰，預設 100、最大 1000）在 Enable 時取 min(輸入值, 驅動器的 6072h)；每次寫力矩目標時 SDK 再讀一次 6072h，讀不到或是 0 就拒絕（驅動器自己是否限制 6072h，UNKNOWN，見 `docs/ACCEPTANCE.md` 步驟 67）。
 
 PT 的力矩由視窗自己的背景執行緒看守（`Cia402Page._torque_guard`，力矩送出後一直跑到歸零或停止）：Basic Joint Control 在 Kp = Ks = 0 時驅動器沒有阻尼（空載 150 約 1.1×10⁶ inc/s²），所以每約 5 ms 讀 6064h 算速度，順著力矩方向的速度到上限的一半開始把 6071h 按比例減小，到上限時為 0（送出的力矩永遠在 0 與目標之間）；速度超過上限 1.5 倍時寫 0 並送 Quick stop。運轉中送新的目標力矩，看守執行緒直接跟新目標（以 1000‰/s 斜坡過去）。按「歸零」、任何停止（含別的視窗的停止）、中斷連線，或下一次 Enable，執行緒就結束並寫 6071h = 0（`Cia402.zero_torque()`，停止後仍可寫）；那一次寫 0 失敗時送 Disable Voltage（Halt 在 −1 不煞車，6071h 可能還留著力矩）。停止之後不能再送力矩，要先 Disable Voltage 再 Enable。每 0.2 s 記一筆到 CSV（事件 `torque_run`）。輪詢照常在 worker 上跑，狀態欄的力矩讀數持續更新。**限速只在 HMI 執行時有效**：HMI 當掉或 CAN 斷線時，驅動器保持最後一筆 6071h；驅動器的 CAN 逾時（05-23）在 CiA 402 下的行為 UNKNOWN。驅動器的 Ks（07-22）不使用：300 與 1000 在實機上振盪。
 

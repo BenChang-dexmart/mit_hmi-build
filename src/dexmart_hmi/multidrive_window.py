@@ -23,6 +23,7 @@ from dexmart.errors import ConfigError, SafetyError
 
 from . import theme
 from .i18n import T
+from .minimaster import Holder
 from .worker import JobCancelled, brief, describe
 
 log = logging.getLogger(__name__)
@@ -138,11 +139,15 @@ def position_value(row: Row) -> int:
     return row.data1 * 65536 + (row.data2 & 0xFFFF)
 
 
+def _sets_net_io_x(row: Row) -> bool:
+    return row.name == "NET_IO" and (row.data2 & 0xFFFF) != 0
+
+
 class SendFailed(Exception):
     """A row the SDK refused or could not send (the rows before it went out)."""
 
 
-def send_row(obj, row: Row) -> None:
+def send_row(obj, row: Row, stop=None) -> None:
     """One command through the SDK object (prepared by the caller). Motion is already confirmed by the operator."""
     echo = {} if obj.lite else {"echo": row.echo}
     if row.name in STOP_CALLS:
@@ -156,7 +161,8 @@ def send_row(obj, row: Row) -> None:
     elif row.name == "JG":
         obj.jog(row.data2, confirm=True, **echo)
     elif row.name == "NET_IO":
-        obj.net_io(row.data2 & 0xFFFF, confirm=True, **echo)
+        bits = row.data2 & 0xFFFF
+        obj.net_io(bits, confirm=True, stop=stop if bits else None, **echo)
     else:
         getattr(obj, POSITION[row.name])(position_value(row), confirm=True, **echo)
 
@@ -174,6 +180,7 @@ class MultiDrivePage(ttk.Frame):
         self._gen = 0  # raised by 全部 ISTOP and by closing the window: a running send stops sending motion
         self._undo = "free"  # the stop a motion command that raced that stop gets afterwards
         self.driven: set[int] = set()  # nodes this window sent motion to since it was last closed (worker)
+        self.queued: set[int] = set()
         self.commands = LITE_COMMANDS if lite else MD_COMMANDS
         top = ttk.Frame(self)
         top.pack(fill="x")
@@ -181,10 +188,10 @@ class MultiDrivePage(ttk.Frame):
             top,
             text="■ " + T("緊急停止 (Esc)"),
             command=app.emergency_stop,
-            fg="#ffffff",
-            bg="#8c0000",
-            activebackground="#8c0000",
-            activeforeground="#ffffff",
+            fg=theme.ON_ACCENT,
+            bg=theme.STOP_BG,
+            activebackground=theme.STOP_BG,
+            activeforeground=theme.ON_ACCENT,
             font=("TkHeadingFont", 12),
             padx=12,
             pady=4,
@@ -380,15 +387,22 @@ class MultiDrivePage(ttk.Frame):
             self._refused(str(exc))
             return
         motion = [r for r in rows if r.motion]
+        for r in rows:
+            if _sets_net_io_x(r) and self.app.net_io_stopping(r.node):
+                self._refused(self.app.net_io_stopped_text(r.node))
+                return
         # one drive takes motion from one window: the other command set goes to another RPDO of the same drive
         busy = self._other_driven()
         for r in motion:
             if r.node in busy:
                 self._refused(self._other_text(r.node))
                 return
-            if self.app.control_holder(self.app.controller.motors[r.node]) == "MIT":
-                self._refused(T("Node {n} 由 {w} 控制中，請先停止。", n=r.node, w="MIT"))
+            if self.app.control_holder(self.app.controller.motors[r.node]) is Holder.MIT:
+                self._refused(T("Node {n} 由 {w} 控制中，請先停止。", n=r.node, w=Holder.MIT.value))
                 return
+        gen, own = self.app.stop_gen, self._gen
+        counts = {r.node: self.app.net_io_stop_count(r.node) for r in rows}
+        controller = self.app.controller
         if motion:
             lines = "\n".join(
                 f"Node {r.node}：{r.name}  {r.data1}  {r.data2}"
@@ -403,13 +417,18 @@ class MultiDrivePage(ttk.Frame):
                 name=False,  # the rows name their own nodes
             ):
                 return
-        gen, own = self.app.stop_gen, self._gen
-        controller = self.app.controller
+            if self.app.stop_gen != gen or self._gen != own or self.app.controller is not controller:
+                log.info("%s send cancelled by a stop during the confirm", self.label)
+                return
         lite = self.lite
         self._busy = True
+        self.queued = {r.node for r in motion}
 
         def stopped():
             return self.app.stop_gen != gen or self._gen != own
+
+        def net_io_stopped(node: int) -> bool:
+            return self.app.net_io_stopped_since(node, gen, counts[node]) or self._gen != own
 
         def job():
             objs = {}
@@ -431,7 +450,7 @@ class MultiDrivePage(ttk.Frame):
                 try:
                     if r.motion and r.node in self._other_driven():  # checked again on the worker queue
                         raise SafetyError(self._other_text(r.node))
-                    send_row(obj, r)
+                    send_row(obj, r, lambda n=r.node: net_io_stopped(n))
                     if r.motion:
                         self.driven.add(r.node)
                 except Exception as exc:  # refused or failed: report what went out, send nothing after it
@@ -460,6 +479,7 @@ class MultiDrivePage(ttk.Frame):
 
         def done(result):
             self._busy = False
+            self.queued = set()
             if isinstance(result, JobCancelled):
                 self.app.note(str(result) or T("已按停止"), theme.DANGER)
                 return
@@ -544,9 +564,9 @@ class MultiDrivePage(ttk.Frame):
                 return
         gen, own = self.app.stop_gen, self._gen
         motor = self.motor
-        self._busy = True
-
         ids = {r.sub_id for r in motion}
+        self._busy = True
+        self.queued = set(ids)
 
         def stopped():
             return self.app.stop_gen != gen or self._gen != own
@@ -572,6 +592,7 @@ class MultiDrivePage(ttk.Frame):
 
         def done(result):
             self._busy = False
+            self.queued = set()
             if isinstance(result, JobCancelled):
                 self.app.note(str(result) or T("已按停止"), theme.DANGER)
                 return
@@ -630,7 +651,7 @@ class MultiDrivePage(ttk.Frame):
     def _refused(self, text: str) -> None:
         """A refusal or failure: in the log first (the bench record), then the dialog."""
         log.warning("%s refused: %s", self.label, text)
-        messagebox.showerror(self.label, text, parent=self)
+        self.app.error(self.label, text, parent=self)
 
     def stop_all(self):
         """ISTOP right away, on the Tk thread (best-effort frames, no queue), to every connected drive this
@@ -703,7 +724,7 @@ class MultiDrivePage(ttk.Frame):
             )
 
 
-class MultiDriveWindow(tk.Toplevel):
+class MultiDriveWindow(theme.ShownToplevel):
     """Hidden until opened; closing sends FREE to drives that got a motion command (as MIT closing sends FD)."""
 
     def __init__(self, app, lite: bool):
@@ -716,6 +737,8 @@ class MultiDriveWindow(tk.Toplevel):
         self.withdraw()
 
     def show(self):
+        if self.page.app.refuse_beside_minimaster(self.title()):
+            return
         self.deiconify()
         self.lift()
         theme.keep_content_size(self)

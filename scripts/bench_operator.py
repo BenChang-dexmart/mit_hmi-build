@@ -26,6 +26,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from dexmart import Controller, cia402  # noqa: E402
+from dexmart.motor import ENGINEER_LEVEL  # noqa: E402
 
 STEPS = {}
 
@@ -609,7 +610,7 @@ def s_set_zero(m, log, args):
         with _disabled_after(m, log):
             m.enable()
             _zero_gain_pos(m)  # last command zero gain: FE cannot cause a jump
-            m.set_zero(confirm=True)
+            m.set_zero(confirm=True, in_motor_mode=True)
             time.sleep(0.2)
             log["pos_after_fe_enabled"] = p_new = _zero_gain_pos(m)
         log["fe_works_enabled"] = p_new is not None and abs(p_new) < 0.05
@@ -639,7 +640,7 @@ def s_set_zero(m, log, args):
         log["restore_error_rad"] = round(log["at_old_zero"] + p_old, 5)  # tracking error at the old zero
         _zero_gain_pos(m)  # replace the kp 100 command: neither FE nor a later FC can cause a jump
         if not fe_disabled:
-            m.set_zero(confirm=True)
+            m.set_zero(confirm=True, in_motor_mode=True)
             time.sleep(0.2)
     if fe_disabled:
         m.set_zero(confirm=True)  # disabled, at the old zero
@@ -2647,6 +2648,7 @@ def main(argv=None) -> int:
             controller = Controller.socketcan(args.channel)
             model = args.model
         with controller:  # close() sends FD before the error is recorded
+            controller.access_level = ENGINEER_LEVEL
             m = controller.add_motor(args.node, model, watchdog=args.watchdog)
             args.controller = controller
             args.motor_model = model

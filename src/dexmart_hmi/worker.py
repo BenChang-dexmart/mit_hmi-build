@@ -13,6 +13,7 @@ from dexmart.errors import (
     SdoTimeoutError,
     SessionClosedError,
     StaleStateError,
+    StopNotSentError,
     TransportError,
 )
 
@@ -57,6 +58,8 @@ def classify(exc: BaseException | None) -> str:
 def _explain(exc: BaseException) -> tuple[str, str]:
     """(what happened, what to do) in the interface language; the SDK's own text is added by the callers."""
     text = str(exc)
+    if isinstance(exc, StopNotSentError):  # first: its text may quote a write whose result is unknown
+        return T("停止命令沒有送出，馬達可能仍在運轉"), T("請立即切斷馬達電源！")
     if "result unknown" in text:  # Motor._download / _check_writable: every later write is refused
         return (
             T("先前一次寫入的結果不明，之後的寫入都被封鎖"),
@@ -84,9 +87,12 @@ def _explain(exc: BaseException) -> tuple[str, str]:
     }.get(classify(exc), (T("發生未預期的錯誤"), T("請用 幫助 → 匯出診斷包… 回報。")))
 
 
-def describe(exc: BaseException) -> str:
-    """Text for an error box: what happened and what to do, then the SDK's own message for support."""
+def describe(exc: BaseException, more: str = "") -> str:
+    """Text for an error box: what happened and what to do (and `more`, a line the caller knows), then the
+    SDK's own message for support."""
     what, hint = _explain(exc)
+    if more:
+        hint = f"{hint}\n{more}"
     return f"{what}。{hint}\n\n{type(exc).__name__}: {exc}"
 
 
@@ -98,18 +104,28 @@ def brief(exc: BaseException) -> str:
 class Worker:
     """One background thread runs jobs in order, so SDK calls never block the window."""
 
+    PUMP_MS, PUMP_IDLE_MS = 5, 30  # a result waits at most 5 ms while jobs run; an idle pump wakes rarely
+
     def __init__(self, root, on_status):
         self._root = root
         self._on_status = on_status
         self._jobs: queue.Queue = queue.Queue()
         self._results: queue.Queue = queue.Queue()
+        self._undelivered = 0  # jobs submitted whose result the pump has not handed back yet
+        self._count = threading.Lock()
         self._thread = threading.Thread(target=self._run, name="hmi-worker", daemon=True)
         self._thread.start()
-        self._root.after(30, self._pump)
+        self._idle_timer = self._root.after(self.PUMP_IDLE_MS, self._pump)
 
     def submit(self, fn, done=None, error=None, *, keep: bool = False) -> None:
         """keep=True: the job survives clear() (used for Controller.close)."""
+        with self._count:
+            self._undelivered += 1
         self._jobs.put((fn, done, error, keep))
+        if self._idle_timer is not None and threading.current_thread() is threading.main_thread():
+            self._root.after_cancel(self._idle_timer)  # Tk calls only from its own thread
+            self._idle_timer = None
+            self._root.after(self.PUMP_MS, self._pump)
 
     def busy(self) -> bool:
         return not self._jobs.empty()
@@ -143,22 +159,31 @@ class Worker:
                 self._results.put((done, result, None))
 
     def _pump(self) -> None:
+        self._idle_timer = None  # this call is the timer; a submit now must not start a second pump chain
         try:
             while True:
                 callback, result, exc = self._results.get_nowait()
-                try:  # one failing callback (e.g. a page destroyed by a language switch) must not stop the pump
-                    if not getattr(
-                        callback, "quiet", False
-                    ):  # App.probe of an axis that is not the current one
+                with self._count:
+                    self._undelivered -= 1
+                # one failing call (e.g. a page destroyed by a language switch) must not stop the pump, and a
+                # failing status bar must not skip the callback (App.submit_write counts the write down there)
+                if not getattr(callback, "quiet", False):  # App.probe of an axis that is not the current one
+                    try:
                         self._on_status(classify(exc), exc)
-                    if callback is not None:
+                    except Exception:
+                        self._root.report_callback_exception(*sys.exc_info())
+                if callback is not None:
+                    try:
                         callback(exc if exc is not None else result)
-                except Exception:
-                    self._root.report_callback_exception(*sys.exc_info())
+                    except Exception:
+                        self._root.report_callback_exception(*sys.exc_info())
         except queue.Empty:
             pass
         finally:
-            self._root.after(30, self._pump)
+            if self._undelivered:
+                self._root.after(self.PUMP_MS, self._pump)
+            else:
+                self._idle_timer = self._root.after(self.PUMP_IDLE_MS, self._pump)
 
 
 class MitStreamer:
@@ -198,9 +223,12 @@ class MitStreamer:
         self._thread.start()
 
     def stop(self) -> None:
+        """A stop path sends its FD after this. A thread that start() has created but not yet started is not
+        joined (join() would raise); it sees _stop when it starts and sends nothing."""
         self._stop.set()
-        if self._thread is not None and self._thread is not threading.current_thread():
-            self._thread.join(timeout=1.0)
+        t = self._thread
+        if t is not None and t is not threading.current_thread() and t.is_alive():
+            t.join(timeout=1.0)
 
     def _run(self) -> None:
         next_t = time.monotonic()

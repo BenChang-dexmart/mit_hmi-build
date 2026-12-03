@@ -19,6 +19,18 @@ def sdo_timeout(value) -> float:
     return seconds
 
 
+MONITOR_MS = 50
+MONITOR_MIN_MS = 20
+MONITOR_MOTION_MS = 100  # the shortest wait while App.motion_active() (motor driven, Net IO on, stopping)
+
+
+def monitor_ms(value) -> int:
+    ms = int(str(value).strip())
+    if not MONITOR_MIN_MS <= ms <= 5000:
+        raise ValueError(f"monitor interval {value} ms outside {MONITOR_MIN_MS}..5000")
+    return ms
+
+
 BAUDS = (230400, 115200, 57600, 38400, 19200, 9600)
 
 
@@ -46,19 +58,31 @@ def bitrate(value) -> int:
     return rate
 
 
-ACCENT = "#0969da"
+# company website palette (dexmart.com.tw, 2026-11-26): charcoal header, teal brand line, black on white
+BRAND_TEAL = "#00b4a0"  # lines and marks only: too light for text or under white text
+ACCENT = "#00796b"  # teal dark enough to carry white text
+ACCENT_ACTIVE = "#005f54"
+ON_ACCENT = "#ffffff"
+TEXT = "#1a1a1a"
 OK = "#1a7f37"
 WARN = "#9a6700"
 DANGER = "#cf222e"
-MUTED = "#57606a"
+STOP_BG = "#8c0000"
+MUTED = "#707070"
 BG = "#ffffff"
-PANEL = "#f6f8fa"
-BORDER = "#d0d7de"
-STRIPE = "#f6f8fa"
-SECTION_BG = "#ddf4ff"
-SECTION_FG = "#0550ae"
+PANEL = "#f6f8f8"  # WARN and MUTED status text stay above 4.5:1 on it
+HOVER = "#e3ecea"
+GRID = "#e6ebea"
+BORDER = "#d3d8d7"
+STRIPE = "#f5f7f7"
+SECTION_BG = "#e0f4f1"
+SECTION_FG = "#00594f"
+HEADER_BG = "#2b2b2b"  # table headings
+HEADER_ACTIVE = "#3a3a3a"
+BANNER_BG = "#ffffff"  # the window's top bar: the company logo is printed for white
 DIFF_BG = "#fff8c5"
 MATCH_BG = "#ffd8b1"
+PENDING_BG = "#fff3b0"
 
 _FONTS = {  # first installed family wins
     "zh_TW": [
@@ -111,19 +135,20 @@ def apply(root, lang: str) -> dict:
     if "clam" in style.theme_names():
         style.theme_use("clam")
     root.configure(background=BG)
-    style.configure(".", background=BG, foreground="#1f2328")
+    style.configure(".", background=BG, foreground=TEXT)
     style.configure("TFrame", background=BG)
     style.configure("Panel.TFrame", background=PANEL)
     style.configure("TLabel", background=BG)
     style.configure("Panel.TLabel", background=PANEL)
     style.configure("Muted.TLabel", background=BG, foreground=MUTED)
-    style.configure("Desc.TLabel", background=PANEL, foreground="#1f2328", padding=(8, 6))
+    style.configure("Desc.TLabel", background=PANEL, foreground=TEXT, padding=(8, 6))
     style.configure("TLabelframe", background=BG, bordercolor=BORDER)
     style.configure("TLabelframe.Label", background=BG, foreground=SECTION_FG, font=("TkHeadingFont",))
     style.configure("TNotebook", background=BG, borderwidth=0, tabmargins=(4, 4, 0, 0))
-    # every tab the same size: clam enlarges the selected one (padding/expand), a fixed width evens the labels
+    # every tab the same size: clam enlarges the selected one (padding/expand); a negative width is a
+    # minimum, so short labels even out and a longer one is not cut off
     style.configure(
-        "TNotebook.Tab", padding=(16, 6), width=12, anchor="center", background=PANEL, bordercolor=BORDER
+        "TNotebook.Tab", padding=(16, 6), width=-12, anchor="center", background=PANEL, bordercolor=BORDER
     )
     style.map(
         "TNotebook.Tab",
@@ -133,25 +158,44 @@ def apply(root, lang: str) -> dict:
         expand=[("selected", (0, 0, 0, 0))],
     )
     style.configure("Treeview", rowheight=26, background=BG, fieldbackground=BG, bordercolor=BORDER)
-    style.map("Treeview", background=[("selected", ACCENT)], foreground=[("selected", "#ffffff")])
+    style.map("Treeview", background=[("selected", ACCENT)], foreground=[("selected", ON_ACCENT)])
     style.configure(
         "Treeview.Heading",
-        background="#eaeef2",
-        foreground="#1f2328",
+        background=HEADER_BG,
+        foreground=ON_ACCENT,
         relief="flat",
         padding=(6, 4),
         bordercolor=BORDER,
     )
-    style.map("Treeview.Heading", background=[("active", "#dde3e9")])
+    style.map("Treeview.Heading", background=[("active", HEADER_ACTIVE)])
     style.configure("TButton", padding=(10, 4), background=PANEL, bordercolor=BORDER)
-    style.map("TButton", background=[("active", "#eaeef2")])
-    style.configure("Accent.TButton", background=ACCENT, foreground="#ffffff", bordercolor=ACCENT)
-    style.map("Accent.TButton", background=[("active", "#0550ae")])
+    style.map("TButton", background=[("active", HOVER)])
+    style.configure("Accent.TButton", background=ACCENT, foreground=ON_ACCENT, bordercolor=ACCENT)
+    style.map("Accent.TButton", background=[("active", ACCENT_ACTIVE)])
     style.configure("TRadiobutton", background=BG)
     style.configure("TCheckbutton", background=BG)
     style.configure("Status.TFrame", background=PANEL)
     style.configure("Status.TLabel", background=PANEL, foreground=MUTED)
     return {"mono": mono, "family": family}
+
+
+def logo(root, font) -> tk.PhotoImage | None:
+    """The company logo for the top bar, about as tall as one line of `font` (the 56 px image on
+    scaled screens). None when it cannot be loaded, so the caller shows the name as text."""
+    tall = tkfont.Font(root, font=font).metrics("linespace") >= 42
+    path = Path(__file__).with_name("assets") / f"logo-{56 if tall else 28}.png"
+    try:
+        return tk.PhotoImage(master=root, file=str(path))
+    except (tk.TclError, OSError):
+        return None
+
+
+def window_icons(root) -> list[tk.PhotoImage]:
+    assets = Path(__file__).with_name("assets")
+    try:
+        return [tk.PhotoImage(master=root, file=str(assets / f"icon-{size}.png")) for size in (32, 256)]
+    except (tk.TclError, OSError):
+        return []
 
 
 def em(n: float) -> int:
@@ -169,6 +213,20 @@ def modal(win, master):
     except tk.TclError:
         pass  # another grab is active; the dialog still works, just not modal
     win.focus_set()
+
+
+class ShownToplevel(tk.Toplevel):
+    """shown: deiconified and not withdrawn since; a plain attribute the worker thread reads (no Tk call)."""
+
+    shown = False
+
+    def deiconify(self) -> None:
+        self.shown = True
+        super().deiconify()
+
+    def withdraw(self) -> None:
+        self.shown = False
+        super().withdraw()
 
 
 def keep_content_size(win) -> None:
@@ -232,9 +290,7 @@ def _fit_text_columns(tree: ttk.Treeview, keys: list[str], titles: dict[str, str
     tree.bind("<Configure>", fit, add="+")
 
 
-def table(parent, columns: list[tuple[str, str, int, bool]], height: int = 20) -> ttk.Treeview:
-    """Treeview with vertical and horizontal scrollbars. columns: (key, title, width, text): a text column is
-    sized to its longest text (_fit_text_columns), the others keep width."""
+def _table(parent, columns: list[tuple[str, str, int, bool]], height: int) -> tuple[ttk.Frame, ttk.Treeview]:
     frame = ttk.Frame(parent)
     tree = ttk.Treeview(frame, columns=[c[0] for c in columns], show="headings", height=height)
     for key, title, width, _text in columns:
@@ -254,11 +310,57 @@ def table(parent, columns: list[tuple[str, str, int, bool]], height: int = 20) -
     tree.tag_configure("odd", background=STRIPE)
     tree.tag_configure("diff", background=DIFF_BG)
     tree.tag_configure("link", foreground=ACCENT)
-    tree.frame = frame
     text = [c[0] for c in columns if c[3]]
     if text:
         _fit_text_columns(tree, text, {c[0]: c[1] for c in columns})
+    return frame, tree
+
+
+def table(parent, columns: list[tuple[str, str, int, bool]], height: int = 20) -> ttk.Treeview:
+    """Treeview with vertical and horizontal scrollbars. columns: (key, title, width, text): a text column is
+    sized to its longest text (_fit_text_columns), the others keep width."""
+    frame, tree = _table(parent, columns, height)
+    tree.frame = frame
     return tree
+
+
+def tree_table(
+    parent, title: str, columns: list[tuple[str, str, int, bool]], height: int = 20
+) -> tuple[ttk.Frame, ttk.Treeview]:
+    """table() with the tree column (#0, headed `title`) in front: rows can hold rows, and one that does has a
+    boxed + or − (clam draws a small triangle there). Returns the frame to place and the tree."""
+    frame, tree = _table(parent, columns, height)
+    style = ttk.Style(tree)
+    if "Plus.indicator" not in style.element_names():
+        size = max(11, tkfont.nametofont("TkDefaultFont").metrics("linespace") // 2) | 1
+        mid = size // 2
+        left = 3  # clear pixels left and right of the box keep it off the cell edge and the text
+        # images made by name belong to the interpreter: no Python object has to be kept alive for them
+        for name in ("Plus.plus", "Plus.minus", "Plus.none"):
+            tree.tk.call("image", "create", "photo", name, "-width", size + 10, "-height", size)
+        for name in ("Plus.plus", "Plus.minus"):
+            tree.tk.call(name, "put", MUTED, "-to", left, 0, left + size, size)
+            tree.tk.call(name, "put", BG, "-to", left + 1, 1, left + size - 1, size - 1)
+            tree.tk.call(name, "put", TEXT, "-to", left + 2, mid, left + size - 2, mid + 1)
+        tree.tk.call("Plus.plus", "put", TEXT, "-to", left + mid, 2, left + mid + 1, size - 2)
+        # ttk item states: user1 = open, user2 = no rows under it
+        style.element_create(
+            "Plus.indicator", "image", "Plus.plus", ("user2", "Plus.none"), ("user1", "Plus.minus"), sticky=""
+        )
+
+    def swap(layout):
+        return [
+            (
+                "Plus.indicator" if name == "Treeitem.indicator" else name,
+                {**options, "children": swap(options["children"])} if "children" in options else options,
+            )
+            for name, options in layout
+        ]
+
+    style.layout("Plus.Treeview.Item", swap(style.layout("Treeview.Item")))
+    tree.configure(style="Plus.Treeview", show="tree headings")
+    tree.heading("#0", text=title, anchor="w")
+    return frame, tree
 
 
 # settings file: language, last connection

@@ -4,6 +4,7 @@ streaming, trips its watchdog, loses fresh feedback or reports an error disables
 import math
 import tkinter as tk
 from tkinter import messagebox, ttk
+from typing import NamedTuple
 
 from dexmart.errors import SafetyError
 
@@ -14,9 +15,28 @@ from .worker import JobCancelled, MitStreamer, brief, describe
 
 MAX_AGE = 0.1  # s: feedback older than this (or 3 frame periods at a low rate) disables the group
 BUS_LOAD_MAX = 0.5  # share of the bitrate: N axes x (command + feedback) x ~125 bit per frame
-KEYS = ("pos", "kp", "kd", "tau")
+
+
+class MitTarget(NamedTuple):
+    pos: float
+    vel: float
+    kp: float
+    kd: float
+    tau: float
+
+
+KEYS = MitTarget._fields
 _FIELDS = {f[0]: f for f in MitPage.FIELDS}
 TAU_SLIDER_MAX = 5.0  # Nm: the slider never goes past the field range or the model's peak torque
+
+
+def _stop_streams(group) -> None:
+    """Stop every streamer of group; one that fails is logged and skips neither the others nor the FD after."""
+    for n, (_m, s) in group.items():
+        try:
+            s.stop()
+        except Exception as exc:
+            log.error("mit group: stream stop failed", node=n, detail=f"{type(exc).__name__}: {exc}")
 
 
 class MitGroupPage(ttk.Frame):
@@ -29,10 +49,10 @@ class MitGroupPage(ttk.Frame):
             top,
             text="■ " + T("緊急停止 (Esc)"),
             command=app.emergency_stop,
-            fg="#ffffff",
-            bg="#8c0000",
-            activebackground="#8c0000",
-            activeforeground="#ffffff",
+            fg=theme.ON_ACCENT,
+            bg=theme.STOP_BG,
+            activebackground=theme.STOP_BG,
+            activeforeground=theme.ON_ACCENT,
             font=("TkHeadingFont", 12),
             padx=12,
             pady=4,
@@ -134,7 +154,11 @@ class MitGroupPage(ttk.Frame):
             n = self.selected.get()
             if self._syncing or n not in self.rows:
                 return
-            self.rows[n][k].set(f"{snap_value(float(value), step, digits):g}")
+            scale = self.scales[k]  # its range follows the selected motor (tau)
+            snapped = snap_value(
+                float(value), step, digits, float(scale.cget("from")), float(scale.cget("to"))
+            )
+            self.rows[n][k].set(f"{snapped:g}")
             self.push(n)
 
         return snap
@@ -176,7 +200,7 @@ class MitGroupPage(ttk.Frame):
             self._build_rows()
 
     def on_disconnected(self):
-        self.disable()
+        self._stop_group(self.group)
         self._build_rows()
 
     # ------------------------------------------------------------------ state
@@ -186,9 +210,9 @@ class MitGroupPage(ttk.Frame):
     def holds(self, m) -> bool:
         return m is not None and m.node in self.group and self.group[m.node][0] is m
 
-    def _targets(self, n: int, m) -> tuple:
-        """(pos, kp, kd, tau) of row n; a value outside the MitPage range, or |tau| above the model's peak
-        torque, is refused (ValueError), never clipped. The held position passes outside the range."""
+    def _targets(self, n: int, m) -> MitTarget:
+        """A value of row n outside the MitPage range, or |tau| above the model's peak torque, is refused
+        (ValueError), never clipped. The held position passes outside the range."""
         out = []
         for k in KEYS:
             _key, label, lo, hi, *_ = _FIELDS[k]
@@ -209,17 +233,18 @@ class MitGroupPage(ttk.Frame):
                     )
                 )
             out.append(value)
-        if abs(out[3]) > m.model.peak_torque_nm:
+        target = MitTarget(*out)
+        if abs(target.tau) > m.model.peak_torque_nm:
             raise ValueError(
                 f"Node {n}: "
                 + T(
                     "前饋力矩 {v} Nm 超過 {model} 峰值力矩 {p} Nm，未送出",
-                    v=f"{out[3]:g}",
+                    v=f"{target.tau:g}",
                     model=m.model.name,
                     p=m.model.peak_torque_nm,
                 )
             )
-        return tuple(out)
+        return target
 
     def _bitrate(self) -> int:
         """SocketCAN keeps the bitrate `ip link` set (not the dialog's); unreadable counts as the slowest.
@@ -249,12 +274,15 @@ class MitGroupPage(ttk.Frame):
         self.note.configure(text=text)
         self.app.warn(T("MIT 多軸控制"), text, parent=self)
 
+    def _stopping_refusal(self) -> str:
+        return T("已按停止，未送出") if self.app.stopping() else ""
+
     def _held_refusal(self, motors: dict) -> str:
         """The refusal for the first picked axis that another window controls now; "" when none is held."""
         for n, m in motors.items():
             holder = self.app.control_holder(m)
             if holder:
-                return T("Node {n} 由 {w} 控制中，請先停止。", n=n, w=holder)
+                return T("Node {n} 由 {w} 控制中，請先停止。", n=n, w=holder.value)
         return ""
 
     # ------------------------------------------------------------------ actions
@@ -267,7 +295,7 @@ class MitGroupPage(ttk.Frame):
             self._refuse(T("請勾選要控制的軸"))
             return
         motors = {n: controller.motors[n] for n in picked}
-        refusal = self._held_refusal(motors)
+        refusal = self._held_refusal(motors) or self._stopping_refusal()
         if refusal:
             self._refuse(refusal)
             return
@@ -282,7 +310,7 @@ class MitGroupPage(ttk.Frame):
             self._refuse(refusal)
             return
         lines = [
-            f"Node {n}　{m.model.name}　Kp {targets[n][1]:g}　Kd {targets[n][2]:g}　tau {targets[n][3]:g} Nm"
+            f"Node {n}　{m.model.name}　Kp {targets[n].kp:g}　Kd {targets[n].kd:g}　tau {targets[n].tau:g} Nm"
             for n, m in motors.items()
         ]
         text = T(
@@ -305,15 +333,16 @@ class MitGroupPage(ttk.Frame):
             return
         if self.app.stop_gen != gen:  # Esc while the box was open: a stop outranks the yes
             log.info("mit group enable cancelled by a stop during the confirm")
+            self.app.stop_written_net_io(list(motors.values()))
             return
-        refusal = self._held_refusal(motors)  # an axis taken while the box was open: nothing starts
+        refusal = self._held_refusal(motors) or self._stopping_refusal()  # an axis taken or a stop meanwhile
         if refusal:
             self._refuse(refusal)
             return
         self.note.configure(text="")
         self._max_age = max(MAX_AGE, 3 / rate)
         for n in motors:
-            log.info("mit group confirm", node=n, kp=targets[n][1], kd=targets[n][2], tau=targets[n][3])
+            log.info("mit group confirm", node=n, kp=targets[n].kp, kd=targets[n].kd, tau=targets[n].tau)
         self.group = {
             n: (m, MitStreamer(m, rate)) for n, m in motors.items()
         }  # on the Tk thread: stops reach it
@@ -325,9 +354,17 @@ class MitGroupPage(ttk.Frame):
         def cancelled():
             return self.app.stop_gen != gen or self._gen != own
 
+        axes = [m for m, _s in group.values()]
+        pended: list = []
+
+        def pend():
+            pended.append(axes)
+            self.app.pend_net_io_stops(axes)
+
         def go():
             for m, _s in group.values():  # every check before the first FC: one refusal sends nothing
                 if cancelled():
+                    pend()
                     raise JobCancelled()
                 m.prepare()
             held = {}
@@ -344,11 +381,12 @@ class MitGroupPage(ttk.Frame):
                 m.enable()
                 log.info("mit group enable", node=n)
                 pos = m.wait_state(0.3, after_seq=seq).pos
-                s.set_target(pos, 0.0, *targets[n][1:])
+                s.set_target(*targets[n]._replace(pos=pos, vel=0.0))
                 s.start()
                 started[n] = (m, s)
                 held[n] = round(pos, 4)
             if cancelled():  # a stop landed during the FCs: undo here, not only in done
+                pend()
                 for m, s in group.values():
                     s.stop()
                     m.disable()
@@ -358,7 +396,15 @@ class MitGroupPage(ttk.Frame):
         def done(result):
             self._job = self._enabling = False
             if isinstance(result, BaseException):  # FD to the whole group again: harmless after a stop
-                self._stop_group(group)
+                if not pended:
+                    pend()
+                try:
+                    self._stop_group(group)
+                finally:
+                    try:
+                        self.app.stop_written_net_io(axes)
+                    finally:
+                        self.app.end_net_io_stops(axes)
                 if not isinstance(result, JobCancelled):
                     log.error("mit group enable failed", error=brief(result))
                     self.after(0, lambda: self.app.warn("Enable", describe(result), parent=self))
@@ -367,6 +413,7 @@ class MitGroupPage(ttk.Frame):
             self._held.update(result)
             for n, pos in result.items():
                 self.rows[n]["pos"].set(f"{pos:g}")
+                self.rows[n]["vel"].set("0")
             self._show_selected()
 
         self.app.worker.submit(go, done, done)
@@ -377,12 +424,12 @@ class MitGroupPage(ttk.Frame):
             return
         m, s = self.group[n]
         try:
-            pos, kp, kd, tau = self._targets(n, m)
+            target = self._targets(n, m)
         except ValueError as exc:
             self._refuse(str(exc))
             return
         self.note.configure(text="")
-        s.set_target(pos, 0.0, kp, kd, tau)
+        s.set_target(*target)
 
     def send_targets(self):
         if self._enabling:  # rows still hold the old positions until every axis is enabled
@@ -394,29 +441,34 @@ class MitGroupPage(ttk.Frame):
             return
         self.note.configure(text="")
         for n, (_m, s) in self.group.items():
-            pos, kp, kd, tau = targets[n]
-            s.set_target(pos, 0.0, kp, kd, tau)
+            s.set_target(*targets[n])
 
     def stop_streams(self):
         """E-stop: the caller already sent FD to every motor."""
         self._gen += 1
         self._enabling = False
-        for _m, s in self.group.values():
-            s.stop()
-        self.group = {}
+        group, self.group = self.group, {}
+        _stop_streams(group)
 
     def disable(self):
-        self._stop_group(self.group)
+        group = self.group
+        motors = [m for m, _s in group.values()]
+        for m in motors or [None]:
+            self.app.count_stop(m)
+        self._stop_group(group)
+        self.app.stop_written_net_io(motors)
 
     def _stop_group(self, group):
         """Streams stop, then FD to every axis of the group, on the Tk thread (disable() is lock-free)."""
         self._gen += 1
         if group is self.group:
             self.group = {}
-        for _m, s in group.values():
-            s.stop()
+        _stop_streams(group)
         failed = []
+        live = self.app.controller.motors if self.app.controller is not None else {}
         for n, (m, _s) in group.items():
+            if live.get(n) is not m:
+                continue
             try:
                 m.disable()
                 log.info("mit group disable", node=n)
@@ -466,7 +518,7 @@ class MitGroupPage(ttk.Frame):
         self.after(100, self._tick)
 
 
-class MitGroupWindow(tk.Toplevel):
+class MitGroupWindow(theme.ShownToplevel):
     """Hidden until opened; closing it disables the group."""
 
     can_only = True
@@ -481,6 +533,8 @@ class MitGroupWindow(tk.Toplevel):
         self.withdraw()
 
     def show(self):
+        if self.page.app.refuse_beside_minimaster(T("MIT 多軸控制")):
+            return
         if not self.page.active():
             self.page._build_rows()  # nodes that came online since
         self.deiconify()
@@ -491,7 +545,8 @@ class MitGroupWindow(tk.Toplevel):
         return self.page.active()
 
     def _close(self):
-        self.page.disable()
+        if self.page.active():
+            self.page.disable()
         self.withdraw()
 
     def on_connected(self, motor):

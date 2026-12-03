@@ -82,7 +82,6 @@ class MonthCalendar(ttk.Frame):
             ttk.Label(self, text=T(name), anchor="center", style="Muted.TLabel").grid(row=1, column=col)
         for col in range(7):
             self.columnconfigure(col, uniform="day")
-        self._cells: list[tk.Widget] = []
         self.redraw()
 
     def show_month(self, day: date) -> None:
@@ -99,9 +98,8 @@ class MonthCalendar(ttk.Frame):
         self.on_change()
 
     def redraw(self) -> None:
-        for w in self._cells:
-            w.destroy()
-        self._cells.clear()
+        for b in self.buttons.values():
+            b.destroy()
         self.buttons.clear()
         self.title.configure(text=T("{y} 年 {m}", y=self.month.year, m=T(MONTHS[self.month.month - 1])))
         weeks = calendar.Calendar(firstweekday=6).monthdayscalendar(self.month.year, self.month.month)
@@ -114,9 +112,9 @@ class MonthCalendar(ttk.Frame):
                 inside = self.pick.contains(day)
                 has_log = day in self.logged
                 bg = theme.ACCENT if chosen else theme.SECTION_BG if inside else theme.BG
-                fg = "#ffffff" if chosen else theme.SECTION_FG if inside else theme.MUTED
+                fg = theme.ON_ACCENT if chosen else theme.SECTION_FG if inside else theme.MUTED
                 if has_log and not chosen:
-                    fg = theme.SECTION_FG if inside else "#1f2328"
+                    fg = theme.SECTION_FG if inside else theme.TEXT
                 b = tk.Button(
                     self,
                     text=str(num),
@@ -131,4 +129,3 @@ class MonthCalendar(ttk.Frame):
                 )
                 b.grid(row=row, column=col, padx=1, pady=1, sticky="nsew")
                 self.buttons[day] = b
-                self._cells.append(b)

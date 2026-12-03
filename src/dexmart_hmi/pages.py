@@ -8,6 +8,7 @@ import sys
 import threading
 import time
 import tkinter as tk
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
@@ -15,9 +16,6 @@ from tkinter import font as tkfont
 
 from dexmart.cia402 import (
     BASIC_JOINT,
-    CSP,
-    CST,
-    CSV,
     HOMING,
     MODES,
     PROFILE_POSITION,
@@ -26,14 +24,17 @@ from dexmart.cia402 import (
     decode_state,
     homing_status,
 )
+from dexmart.driverlist import FileSet
 from dexmart.errors import (
     ConfigError,
+    ReadbackError,
     SafetyError,
     SdoAbortError,
     SdoProtocolError,
     SessionClosedError,
 )
-from dexmart.motor import NODE_ID_PARAM
+from dexmart.motor import ENGINEER_LEVEL, NODE_ID_PARAM
+from dexmart.params import LIMIT_TABLES
 from dexmart.snapshot import Snapshot, load_pelb, save_pelb
 
 from . import log, theme
@@ -42,6 +43,7 @@ from .param_search import param_matches
 from .worker import JobCancelled, MitStreamer, brief, describe
 
 _PID = re.compile(r"\d\d-\d\d")
+_PID_TOKEN = re.compile(r"(?<![0-9A-Za-z-])\d\d-\d\d(?![0-9A-Za-z-])")
 
 
 def _stripe(tree):
@@ -82,10 +84,21 @@ def _group_title(groups: dict[int, str], group: int) -> str:
     return groups.get(group) or f"P{group}"
 
 
-def offline_files() -> tuple[dict[str, object], str]:
+def apply_notice(apply: str, target: str) -> str | None:
+    """A_HMI's NeedConfigNotice / NeedRePowerNotice after a value or RAM write; none for a limit table. A D row
+    written to RAM only gets none: power-on reloads RAM from EEP."""
+    kind = apply.strip().upper()
+    if kind == "C" and target in ("eep", "ram"):
+        return T("請按 C (Configure) 生效")
+    if kind == "D" and target == "eep":
+        return T("請重新上電後生效")
+    return None
+
+
+def offline_files() -> tuple[dict[str, FileSet], str]:
     """Parameter files for the offline view: {label: FileSet}, plus a problem text ("" when none).
     Reads the folders only; no interface is opened."""
-    from dexmart.driverlist import scan_files
+    from dexmart.driverlist import is_published, scan_files
 
     try:
         found = scan_files()
@@ -93,7 +106,7 @@ def offline_files() -> tuple[dict[str, object], str]:
         return {}, brief(exc)
     labels = {}
     for (model, fw, version), fs in sorted(found.files.items()):
-        where = T("內建") if fs.origin == "bundled" else T("外部")
+        where = T("內建") if fs.origin == "bundled" else T("外部") if is_published(fs) else T("外部，未驗證")
         labels[f"{model}{fw} V{version:04d}（{where}）"] = fs
     return labels, ""
 
@@ -107,15 +120,23 @@ def _desc_box(parent):
 
 
 # --------------------------------------------------------------------------- 小算盤 (A_HMI §3.2)
-class CalcDialog(tk.Toplevel):
-    """Keypad dialog. 數值 writes EEP, Ram writes RAM; 預設值／最大值／最小值 are shown, not writable.
-    Rows without an enum get a bit row (bits 15..0) above the keypad, kept in step with the number; bits outside
-    the row's writable mask are disabled (Motor refuses to change them). The number starts at the chosen
-    target's current value, so a bit can be flipped without retyping the rest."""
+_TABLE_LABELS = {"default": "預設值", "max": "最大值", "min": "最小值"}
 
-    def __init__(self, app, pid: str, values: dict, on_written=None):
+
+class CalcDialog(tk.Toplevel):
+    """Keypad dialog. 數值 writes EEP, Ram writes RAM; 預設值／最大值／最小值 are writable at access level 3 only
+    (Motor enforces it at the download). Rows without an enum get a bit row (bits 15..0, each numbered above its
+    cell) above the keypad, kept in step with the number; bits outside the row's writable mask are disabled
+    (Motor refuses to change them). The number starts at the chosen target's current value, so a bit can be
+    flipped without retyping the rest."""
+
+    def __init__(self, app, pid: str, values: dict, on_written=None, target: str | None = None):
         super().__init__(app)
         m = app.motor
+        # the file before the entry: a change between the two reads then refuses the write instead of passing it.
+        # Identity, not model and version: an external file can be replaced on disk (a language reload, which
+        # loads the same file again, also refuses; the keypad is reopened)
+        self.motor, self.file = m, m.driver
         entry = m.catalog[pid]
         self.app, self.pid, self.entry, self.on_written = app, pid, entry, on_written
         self.title(f"{pid}: {entry.name}")
@@ -123,29 +144,38 @@ class CalcDialog(tk.Toplevel):
         self.configure(background=theme.BG)
         outer = ttk.Frame(self, padding=12)
         outer.pack()
-        self.target = tk.StringVar(value=app.calc_target)  # bench 2026-11-16: 5 of 7 RAM writes went to EEP
+        # bench 2026-11-16: 5 of 7 RAM writes went to EEP. `target`: the OD tab opens the table it shows
+        self.target = tk.StringVar(value=target or app.calc_target)
         left = ttk.LabelFrame(outer, text=T("寫入對象"), padding=8)
         left.grid(row=0, column=0, sticky="ns", padx=(0, 12))
+        tables = app.access_level >= ENGINEER_LEVEL
+        self.target_buttons: dict[str, ttk.Radiobutton] = {}
+        self.value_labels: dict[str, ttk.Label] = {}
         for r, (key, label, writable) in enumerate(
             (
                 ("eep", T("數值"), True),
-                ("default", T("預設值"), False),
-                ("max", T("最大值"), False),
-                ("min", T("最小值"), False),
+                ("default", T(_TABLE_LABELS["default"]), tables),
+                ("max", T(_TABLE_LABELS["max"]), tables),
+                ("min", T(_TABLE_LABELS["min"]), tables),
                 ("ram", "Ram", True),
             )
         ):
-            ttk.Radiobutton(
+            button = ttk.Radiobutton(
                 left,
                 text=label,
                 variable=self.target,
                 value=key,
                 state="normal" if writable else "disabled",
                 command=self._target_picked,
-            ).grid(row=r, column=0, sticky="w", pady=5)
-            ttk.Label(left, text=str(values.get(key, "—")), width=8, anchor="e").grid(
-                row=r, column=1, sticky="e"
             )
+            button.grid(row=r, column=0, sticky="w", pady=5)
+            self.target_buttons[key] = button
+            number = ttk.Label(left, text=str(values.get(key, "—")), width=8, anchor="e")
+            number.grid(row=r, column=1, sticky="e")
+            if values.get(key) is not None:  # A_HMI: a click copies the number into the display
+                number.configure(cursor="hand2")
+                number.bind("<Button-1>", lambda _e, v=values[key]: self._take(v))
+            self.value_labels[key] = number
         right = ttk.Frame(outer)
         right.grid(row=0, column=1)
         self.values = values
@@ -175,10 +205,16 @@ class CalcDialog(tk.Toplevel):
             bits.grid(row=2, column=0, columnspan=4, sticky="ew", pady=(0, 6))
             self.bits = [tk.IntVar(value=0) for _ in range(16)]
             self.bit_labels: dict[int, tk.Label] = {}
+            self.bit_numbers: dict[int, tk.Label] = {}
             for b in range(15, -1, -1):
                 col = (15 - b) + (15 - b) // 4  # a spacer column after every 4 bits
                 if b % 4 == 3 and b != 15:
                     tk.Frame(bits, width=8, bg=theme.BG).grid(row=1, column=col - 1)
+                number = tk.Label(
+                    bits, text=str(b), font=("TkSmallCaptionFont",), bg=theme.BG, fg=theme.MUTED
+                )
+                number.grid(row=0, column=col)
+                self.bit_numbers[b] = number
                 writable = bool(entry.writable_mask >> b & 1)
                 cell = tk.Label(
                     bits,
@@ -213,7 +249,7 @@ class CalcDialog(tk.Toplevel):
             height=2,
             relief="flat",
             bg=theme.PANEL,
-            activebackground="#eaeef2",
+            activebackground=theme.HOVER,
             bd=0,
             highlightthickness=1,
             highlightbackground=theme.BORDER,
@@ -232,9 +268,9 @@ class CalcDialog(tk.Toplevel):
             width=7,
             relief="flat",
             bg=theme.ACCENT,
-            fg="#ffffff",
-            activebackground="#0550ae",
-            activeforeground="#ffffff",
+            fg=theme.ON_ACCENT,
+            activebackground=theme.ACCENT_ACTIVE,
+            activeforeground=theme.ON_ACCENT,
             font=("TkHeadingFont",),
         ).grid(row=3, column=3, rowspan=5, sticky="ns", padx=(6, 2), pady=2)
         self._target_picked()
@@ -253,7 +289,10 @@ class CalcDialog(tk.Toplevel):
     def _target_picked(self):
         """The number starts at the chosen target's current value (blank when it was not read)."""
         current = self.values.get(self.target.get())
-        self.display.set("" if current is None else str(current))
+        self._take("" if current is None else current)
+
+    def _take(self, value):
+        self.display.set(str(value))
         self._fresh = True  # the first digit replaces the shown value, as on a calculator
         self.disp.select_range(0, "end")
 
@@ -293,18 +332,49 @@ class CalcDialog(tk.Toplevel):
         self.display.set(value)
 
     def _ok(self):
+        target = self.target.get()
+        table = target in LIMIT_TABLES
         try:
-            raw = self.entry.check_raw(int(self.display.get()))
+            raw = self.entry.check_raw(int(self.display.get()), table=table)
         except Exception as exc:
-            messagebox.showerror(self.title(), str(exc), parent=self)
+            self.app.error(self.title(), str(exc), parent=self)
             return
-        target, pid, m, entry = self.target.get(), self.pid, self.app.motor, self.entry
-        app, on_written = self.app, self.on_written
-        # a write clears the MIT ranges (the stream stops, the watchdog sends FD); 01-11 changes the mode
-        if app.refuse_while_controlled(self.title(), m, mit_only=pid != "01-11"):
+        pid, m, entry, file = self.pid, self.motor, self.entry, self.file
+        app, on_written, gen = self.app, self.on_written, self.app.stop_gen
+        changed = T("Node {n}：驅動器型號已變更，{pid} 未寫入，請重新開啟。", n=m.node, pid=pid)
+        if m is not app.motor or m.driver is not file:
+            moved = T("Node {n}：目前軸已切換，{pid} 未寫入，請重新開啟。", n=m.node, pid=pid)
+            app.warn(self.title(), changed if m is app.motor else moved, parent=self)
+            self.destroy()
             return
-        if target == "eep":
-            old = self.values.get("eep")
+        mit_only = pid != "01-11" and not table
+        if app.refuse_while_controlled(self.title(), m, mit_only=mit_only):
+            return
+        old = self.values.get(target)
+        if table:
+            if old is None:  # the write compares the table with the value shown: there is none
+                app.warn(
+                    self.title(),
+                    T(
+                        "Node {n}：{pid} 的{table}未讀到，請重新讀取再寫入。",
+                        n=m.node,
+                        pid=pid,
+                        table=T(_TABLE_LABELS[target]),
+                    ),
+                    parent=self,
+                )
+                return
+            text = T(
+                "Node {n}：把 {pid} 的{table}改為 {new}？\n{old} → {new}",
+                n=m.node,
+                pid=pid,
+                table=T(_TABLE_LABELS[target]),
+                old=old,
+                new=raw,
+            )
+            if not app.ask(self.title(), text, parent=self, icon="warning"):
+                return
+        elif target == "eep":
             text = T(
                 "Node {n}：把 {pid} 寫入 EEP？\n{old} → {new}\n斷電後仍保留。",
                 n=m.node,
@@ -320,31 +390,59 @@ class CalcDialog(tk.Toplevel):
                 text += "\n\n" + T("這是通訊速率：重新上電後，轉接器與連線設定要改成相同的速率才連得上。")
             elif pid == "01-11":
                 text += "\n\n" + T("這是控制模式：重新上電後驅動器以新的模式啟動。")
-            if not messagebox.askyesno(self.title(), text, icon="warning", parent=self):
+            if not app.ask(self.title(), text, parent=self, icon="warning"):
                 return
+        if not app.still_free_after_confirm(self.title(), m, gen, mit_only=mit_only):
+            return
         self.destroy()
 
         def write():
+            if m.driver is not file:  # a driver-file change queued before this write ran first
+                raise SafetyError(changed)
             log.info("parameter write", node=m.node, pid=pid, target=target, value=raw)
-            self.app.calc_target = target
-            m.write_raw(pid, raw, target, confirm=target == "eep")
+            if not table:
+                self.app.calc_target = target
             try:
-                return m.read_raw(pid, target)
-            except Exception as exc:  # the write itself went through: say so, not "write failed"
+                return m.write_raw(
+                    pid,
+                    raw,
+                    target,
+                    confirm=target != "ram",
+                    driver=file,
+                    stop=lambda: app.stop_gen != gen,
+                    expected=old if table else None,  # compare-and-set against the value in the box
+                )
+            except ReadbackError as exc:  # the download was acknowledged: say so, not "write failed"
                 return exc
+
+        def reread_tables(_exc=None):
+            """A table write that failed or was refused (the table changed since it was shown) leaves the
+            shown tables stale, and a retry would compare against them again."""
+            written = on_written
+            if not table or written is None:
+                return
+
+            def show(values):
+                if isinstance(values, BaseException) or app.motor is not m:
+                    return
+                for t, v in values.items():
+                    written(pid, t, v)
+
+            app.worker.submit(lambda: {t: m.read_raw(pid, t) for t in LIMIT_TABLES}, show, show)
 
         def done(back):
             if isinstance(back, BaseException):
                 app.note(T("{pid} 已寫入，但讀回失敗：{e}", pid=pid, e=brief(back)), theme.DANGER)
+                reread_tables()
                 return
             if on_written:
                 on_written(pid, target, back)
-            if entry.apply == "C":
-                app.note(T("{pid} 已寫入 {v}：生效方式 C，請按 C (Configure)", pid=pid, v=back))
-            else:
-                app.note(T("{pid} 已寫入 {v}", pid=pid, v=back), theme.OK)
+            written = T("{pid} 已寫入 {v}", pid=pid, v=back)
+            app.note(written, theme.OK)
+            if notice := apply_notice(entry.apply, target):
+                app.after(0, lambda: app.info(T("提示資訊"), f"{written}\n{notice}"))
 
-        app.run(write, done, T("寫入 {pid}", pid=pid))
+        app.run(write, done, T("寫入 {pid}", pid=pid), on_error=reread_tables)
 
 
 # --------------------------------------------------------------------------- 參數 (A_HMI §3)
@@ -360,9 +458,16 @@ def pick_model(motor, ident) -> str:
     return "device_name"
 
 
-def _no_data_file(tree, motor, columns) -> bool:
-    """True (and one message row in the given columns) when the drive has no .ddi2 file: nothing is read."""
-    driver = motor.driver
+_UNKNOWN = "？"
+_OBJECT_MISSING = 0x06020000
+
+
+def _shown_driver(page):
+    return page.motor.driver if page.motor else page.app.pages["params"].offline_driver
+
+
+def _no_data_file(tree, driver, columns) -> bool:
+    """True (and one message row in the given columns) when the driver file has no .ddi2: nothing is read."""
     if driver is not None and driver.has_ddi2:
         return False
     if not tree.exists("no-ddi2"):
@@ -376,12 +481,13 @@ def _no_data_file(tree, motor, columns) -> bool:
 
 class ParamsPage(Page):
     """Parameters of the current axis. Offline (no connection) a parameter file can be picked to see every row:
-    the drive columns show ？ and default/max/min come from the file. Offline nothing is written or read."""
+    every drive column (value, default, max, min, Ram) shows ？. Offline nothing is written or read."""
 
     def __init__(self, master, app):
         super().__init__(master, app)
         self.offline_catalog = None  # {pid: Entry} built from the picked file while not connected
         self.offline_groups: dict[int, str] = {}
+        self.offline_driver = None
         self.offline_bar = ttk.Frame(self, padding=(0, 0, 0, 4))
         ttk.Label(self.offline_bar, text=T("離線檢視（未連線）：參數檔")).pack(side="left")
         self.offline_box = ttk.Combobox(self.offline_bar, state="readonly", width=34)
@@ -389,7 +495,7 @@ class ParamsPage(Page):
         self.offline_box.bind("<<ComboboxSelected>>", lambda _e: self._offline_picked())
         self.offline_note = ttk.Label(self.offline_bar, text="", style="Muted.TLabel")
         self.offline_note.pack(side="left", padx=(10, 0))
-        self._offline_files: dict[str, object] = {}
+        self._offline_files: dict[str, FileSet] = {}
         self.tree = theme.table(
             self,
             [
@@ -458,15 +564,19 @@ class ParamsPage(Page):
         try:
             driver = _load(self._offline_files[label])
         except Exception as exc:
-            self.offline_catalog, self.offline_groups = None, {}
+            self.offline_catalog, self.offline_groups, self.offline_driver = None, {}, None
             self.offline_note.configure(text=brief(exc))
         else:
             self.offline_catalog = build_catalog(driver, load_params())
             self.offline_groups = driver.groups
+            self.offline_driver = driver
             self.offline_note.configure(text="")  # the manual (3.5) explains the ？ cells
             self.app.settings["offline_file"] = label
         if self.motor is None:
             self._fill()
+            for key in ("monitor", "diag"):
+                if key in self.app.pages:
+                    self.app.pages[key].show_offline()
 
     def show_offline_file(self, key: tuple[str, str, int]):
         """Offline view: show the file (model, fw, version), as picked in 進階設定 → 驅動器型號."""
@@ -512,8 +622,8 @@ class ParamsPage(Page):
         self._fill()
         m = motor
 
-        def read_constants():  # the drive's own default/max/min tables do not change
-            return {t: m.read_all(t).values for t in ("default", "max", "min")}
+        def read_tables():
+            return {t: m.read_all(t).values for t in LIMIT_TABLES}
 
         def done(values):
             if self.motor is not m:
@@ -521,9 +631,7 @@ class ParamsPage(Page):
             if isinstance(
                 values, JobCancelled
             ):  # dropped by an emergency stop: the columns must not stay empty
-                self.after(
-                    1000, lambda: self.motor is m and self.app.worker.submit(read_constants, done, done)
-                )
+                self.after(1000, lambda: self.motor is m and self.app.worker.submit(read_tables, done, done))
                 return
             if isinstance(values, BaseException):
                 return
@@ -531,7 +639,7 @@ class ParamsPage(Page):
             self._update_cells(("default", "max", "min"))
 
         if m.catalog is not None:
-            self.app.worker.submit(read_constants, done, done)
+            self.app.worker.submit(read_tables, done, done)
         self.read_all()
         if self._job is None:
             self._job = self.after(1000, self._tick)
@@ -575,8 +683,7 @@ class ParamsPage(Page):
             self._fill_rows(self.offline_catalog, self.offline_groups, None)
 
     def _fill_rows(self, catalog, groups, cells):
-        """Section rows and parameter rows. cells None (offline) shows ？ for the drive values and the file's
-        default/max/min."""
+        """Section rows and parameter rows. cells None (offline) shows ？ in every drive column."""
         group = None
         for pid, e in sorted(catalog.items()):
             g = int(pid[:2])
@@ -585,7 +692,7 @@ class ParamsPage(Page):
                 self.tree.insert(
                     "", "end", iid=f"g{g}", values=("", "", _group_title(groups, g)), tags=("section",)
                 )
-            row = cells or ("？", e.default, e.raw_max, e.raw_min, "？")
+            row = cells or ("？",) * 5
             name = (
                 "-" if self.app.locked(e) else e.name
             )  # as A_HMI: an engineer-level row has no name at level 0
@@ -656,12 +763,42 @@ class ParamsPage(Page):
             return
         self.edit(sel[0])
 
-    def edit(self, pid: str):
-        if self.app.locked(self.motor.catalog[pid]):  # the diagnosis page's parameter rows come here too
+    def may_edit(self, pid: str, info) -> bool:
+        """False, and the user is told why, while MIT streams or when the parameter (`info`, its catalog row)
+        needs access level 3."""
+        if self.app.mit_active():  # the keypad and the level box are modal: they would hide the stop button
+            log.info("refused while MIT", what="keypad", pid=pid)
+            self.app.warn(T("參數"), T("MIT 控制執行中，請先停止再修改參數。"))
+            return False
+        if self.app.locked(info):
             self.app.require_level(pid)
+            return False
+        return True
+
+    def edit(self, pid: str, target: str | None = None, current: int | None = None, then=None):
+        """Open the keypad. The OD tab passes the table its row is in (`target`), the value it read there
+        just before this call (`current`) and `then(pid, target, back)` to hear the write as this page does."""
+        # the diagnosis page's parameter rows come here too
+        if not self.may_edit(pid, self.motor.catalog[pid]):
             return
+        if current is not None:
+            self._written(pid, target, current)
+
+        def written(*result):
+            self._written(*result)
+            if then is not None:
+                then(*result)
+
         vals = {k: self.values.get(k, {}).get(pid) for k in ("eep", "default", "max", "min", "ram")}
-        CalcDialog(self.app, pid, vals, self._written)
+        CalcDialog(self.app, pid, vals, written, target)
+
+    def offline_file_set(self, model: str, version: int) -> FileSet | None:
+        """The scanned parameter file whose Model + FW and version are these, or None (the OD tab's offline
+        names: the folders are not scanned a second time)."""
+        for fs in self._offline_files.values():
+            if fs.model + fs.fw == model and fs.version == version:
+                return fs
+        return None
 
     def _written(self, pid, target, back):
         self.values.setdefault(target, {})[pid] = back
@@ -721,9 +858,7 @@ class ParamsPage(Page):
             return path
 
         self.app.note(T("讀取參數中，請稍候…"), theme.MUTED)
-        self.app.run(
-            save, lambda p: messagebox.showinfo(T("參數另存為"), T("完成\n{p}", p=p)), T("參數另存為")
-        )
+        self.app.run(save, lambda p: self.app.info(T("參數另存為"), T("完成\n{p}", p=p)), T("參數另存為"))
 
     def open_file(self):
         path = filedialog.askopenfilename(
@@ -739,7 +874,7 @@ class ParamsPage(Page):
         try:
             columns = {"eep": Snapshot.load_json(path)} if path.lower().endswith(".json") else load_pelb(path)
         except Exception as exc:
-            messagebox.showerror(T("開啟檔案"), str(exc))
+            self.app.error(T("開啟檔案"), str(exc))
             return
         FileWindow(self.app, path, columns)
 
@@ -813,7 +948,7 @@ class FileWindow(tk.Toplevel):
             self.motor = m
             self.title(f"{self.title()}   Node {m.node}")
         if m is not self.motor:
-            messagebox.showwarning(
+            self.app.warn(
                 T("開啟檔案"),
                 T("這個參數檔視窗綁定 Node {n}；目前軸已切換，請切回或重新開啟檔案。", n=self.motor.node),
                 parent=self,
@@ -825,6 +960,7 @@ class FileWindow(tk.Toplevel):
         diff = diff or set()
         self.tree.delete(*self.tree.get_children())
         m = self.app.motor
+        self.shown_driver = m.driver if m else None
         params = self.app.pages["params"]
         catalog = (m.catalog if m else params.offline_catalog) or {}
         groups = (m.driver.groups if m.driver else {}) if m else params.offline_groups
@@ -850,7 +986,17 @@ class FileWindow(tk.Toplevel):
             if self.tree.exists(pid):
                 self.tree.item(pid, tags=("diff",))
 
+    def _refill_if_driver_changed(self, m) -> bool:
+        if m.driver is self.shown_driver:
+            return False
+        self._fill()
+        self.app.note(T("驅動器型號已變更，未寫入。"), theme.DANGER)
+        return True
+
     def _write_one(self, _event):
+        if self.app.mit_active():  # the confirm is a box: it would hide the stop button
+            self.app.warn(T("寫入驅動器"), T("MIT 控制執行中，請先停止再寫入參數。"))
+            return
         sel = self.tree.selection()
         m = self._bound_motor()
         if not sel or m is None or not _PID.fullmatch(sel[0]) or "eep" not in self.columns:
@@ -859,17 +1005,26 @@ class FileWindow(tk.Toplevel):
         raw = self.columns["eep"].values.get(pid)
         if raw is None or not 1 <= int(pid[:2]) <= 9:
             return
+        if self._refill_if_driver_changed(m):
+            return
+        driver = self.shown_driver
         if self.app.locked((m.catalog or {}).get(pid)):  # the same rule as the parameter page
             self.app.require_level(T("寫入 {pid}", pid=pid))
             return
-        if self.app.refuse_while_controlled(T("寫入 {pid}", pid=pid), m, mit_only=pid != "01-11"):
+        title, mit_only = T("寫入 {pid}", pid=pid), pid != "01-11"
+        if self.app.refuse_while_controlled(title, m, mit_only=mit_only):
             return
-        if not messagebox.askyesno(
+        gen = self.app.stop_gen
+        if not self.app.ask(
             T("寫入 {pid}: 數值", pid=pid), T("Node {n}：確定要寫入 {v} ?", n=m.node, v=raw), parent=self
         ):
             return
+        if not self.app.still_free_after_confirm(title, m, gen, mit_only=mit_only):
+            return
         self.app.run(
-            lambda: m.write_raw(pid, raw, "eep", confirm=True),
+            lambda: m.write_raw(
+                pid, raw, "eep", confirm=True, driver=driver, stop=lambda: self.app.stop_gen != gen
+            ),
             lambda _r: (
                 self.winfo_exists() and self.status.configure(text=T("{pid} 已寫入 {v}", pid=pid, v=raw))
             ),
@@ -877,6 +1032,9 @@ class FileWindow(tk.Toplevel):
         )
 
     def compare(self):
+        if self.app.mit_active():  # the result is a box: it would hide the stop button
+            self.app.warn(T("跟驅動器參數比較"), T("MIT 控制執行中，請先停止再比較參數。"))
+            return
         m = self._bound_motor()
         if m is None:
             return
@@ -893,17 +1051,20 @@ class FileWindow(tk.Toplevel):
                 diff |= {pid for pid, _a, _b in snap.diff(self.columns[target]) if 1 <= int(pid[:2]) <= 9}
             self._fill(diff)
             self.status.configure(text=T("完成"))
-            messagebox.showinfo(T("完成"), T("總共有 {n} 處不一樣", n=len(diff)), parent=self)
+            self.app.info(T("完成"), T("總共有 {n} 處不一樣", n=len(diff)), parent=self)
 
         self.app.run(read, done, T("跟驅動器參數比較"))
 
     def write_all(self):
+        title = T("將參數檔寫入驅動器")
+        if self.app.mit_active():  # the confirm and the result are boxes: they would hide the stop button
+            self.app.warn(title, T("MIT 控制執行中，請先停止再寫入參數。"))
+            return
         m = self._bound_motor()
-        if m is None or "eep" not in self.columns:
+        if m is None or "eep" not in self.columns or self._refill_if_driver_changed(m):
             return
         from .copy_params import backup_dir, motor_offset_ids
 
-        title = T("將參數檔寫入驅動器")
         if self.app.refuse_while_controlled(title, m):
             return
         snapshot = self.columns["eep"]
@@ -915,11 +1076,17 @@ class FileWindow(tk.Toplevel):
             notes.append(
                 T("參數檔的 09-19（Node ID）是 {v}，與 Node {n} 不同，不會寫入。", v=file_id, n=m.node)
             )
-        locked = self.app.locked_ids(m.catalog) & values.keys()
-        for pid in locked:
+        driver = self.shown_driver
+        catalog = m.catalog or {}
+        # at level 3 too: this button has no per-row choice, and a reserved row is never chosen by default
+        reserved = {pid for pid in values if pid in catalog and catalog[pid].unnamed}
+        engineer = (self.app.locked_ids(catalog) & values.keys()) - reserved
+        for pid in engineer | reserved:
             del values[pid]
-        if locked:
-            notes.append(T("工程級參數 {k} 個不會寫入（需要存取等級 3）。", k=len(locked)))
+        if engineer:
+            notes.append(T("工程級參數 {k} 個不會寫入（需要存取等級 3）。", k=len(engineer)))
+        if reserved:
+            notes.append(T("參數檔標為保留的參數 {k} 個不會寫入。", k=len(reserved)))
         self.status.configure(text=T("讀取驅動器並備份中…"))
         stamp = time.strftime("%Y%m%d-%H%M%S")
         gen = self.app.stop_gen
@@ -938,7 +1105,24 @@ class FileWindow(tk.Toplevel):
             if gone or self.app.stop_gen != gen or self.app.refuse_while_controlled(title, m):
                 self.status.configure(text=T("未寫入"))
                 return True
+            if self.app.mit_active():  # MIT started on another axis: the next box would hide its stop button
+                self.app.warn(title, T("MIT 控制執行中，請先停止再寫入參數。"))
+                self.status.configure(text=T("未寫入"))
+                return True
+            if self.app.locked_ids(m.catalog) & values.keys():  # the level dropped since the rows were chosen
+                self.status.configure(text=T("存取等級已變更，未寫入。"))
+                return True
+            if m.driver is not driver:
+                self.status.configure(text=T("驅動器型號已變更，未寫入。"))
+                return True
             return False
+
+        def write():
+            if m.driver is not driver:
+                raise SafetyError(T("驅動器型號已變更，未寫入。"))
+            return m.write_many(
+                values, "eep", confirm=True, stop=lambda: self.app.stop_gen != gen, driver=driver
+            )
 
         def read():  # nothing is written without a backup of what the drive holds now
             before = m.read_all("eep")
@@ -946,16 +1130,29 @@ class FileWindow(tk.Toplevel):
             folder.mkdir(parents=True, exist_ok=True)
             path = folder / f"eep-node{m.node}-{stamp}.json"
             before.save_json(path)
-            return before, path
+            return before, path, m.check_many(values, "eep")
 
         def ready(result):
-            before, path = result
+            before, path, refused = result
             if called_off():
                 return
+            skipped = [pid for pid in sorted(refused) if before.values.get(pid) != values[pid]]
+            for pid in refused:
+                del values[pid]
+            not_sent = []
+            if skipped:
+                log.info("file write: rows not sent", node=m.node, rows={p: str(refused[p]) for p in skipped})
+                not_sent.append(
+                    T("驅動器或參數檔不接受的參數 {k} 個不會寫入：", k=len(skipped))
+                    + "".join(f"\n{pid}：{brief(refused[pid])}" for pid in skipped[:8])
+                    + ("\n" + "、".join(skipped[8:]) if len(skipped) > 8 else "")  # every id stays named
+                )
             changed = sorted(pid for pid, v in values.items() if before.values.get(pid) != v)
             if not changed:
                 self.status.configure(text=T("完成"))
-                messagebox.showinfo(title, T("參數檔與驅動器相同，沒有要寫入的參數。"), parent=self)
+                kept_back = notes + not_sent
+                same = T("沒有要寫入的參數。") if kept_back else T("參數檔與驅動器相同，沒有要寫入的參數。")
+                self.app.info(title, "\n\n".join([same, *kept_back]), parent=self)
                 return
             lines = [
                 T(
@@ -984,18 +1181,20 @@ class FileWindow(tk.Toplevel):
                         l=", ".join(own[:8]) + ("…" if len(own) > 8 else ""),
                     )
                 )
-            lines += notes
-            if not messagebox.askyesno(title, "\n\n".join(lines), icon="warning", parent=self):
+            lines += notes + not_sent
+            if not self.app.ask(title, "\n\n".join(lines), parent=self, icon="warning"):
                 self.status.configure(text=T("未寫入"))
                 return
             if called_off():  # the box runs the event loop: an Enable or a stop may have come in
                 return
             self.status.configure(text=T("進行中，請耐心等待…"))
+
             self.app.run(
-                lambda: m.write_many(values, "eep", confirm=True, stop=lambda: self.app.stop_gen != gen),
+                write,
                 done,
                 T("寫入驅動器"),
                 on_error=failed,
+                writes_params=True,
             )
 
         def done(results):
@@ -1011,9 +1210,9 @@ class FileWindow(tk.Toplevel):
             )
             self.status.configure(text=(T("寫入失敗") if failed else T("完成")) + "　" + summary)
             if failed:
-                messagebox.showerror(T("寫入驅動器"), "\n".join(failed) + "\n\n" + summary, parent=self)
+                self.app.error(T("寫入驅動器"), "\n".join(failed) + "\n\n" + summary, parent=self)
             elif count["not_run"]:  # stopped part-way: the EEP now holds a mix of old and new values
-                messagebox.showwarning(
+                self.app.warn(
                     T("寫入驅動器"),
                     T("只寫入了一部分參數：驅動器的 EEP 現在是新舊混合。請再寫入一次，或開啟備份檔寫回。")
                     + "\n\n"
@@ -1021,7 +1220,7 @@ class FileWindow(tk.Toplevel):
                     parent=self,
                 )
             else:
-                messagebox.showinfo(T("提示資訊"), T("完成!\n驅動器需要重新上電才會生效"), parent=self)
+                self.app.info(T("提示資訊"), T("完成!\n驅動器需要重新上電才會生效"), parent=self)
 
         self.app.run(read, ready, T("寫入驅動器"), on_error=failed)
 
@@ -1045,7 +1244,7 @@ class MonitorPage(Page):
         self.hist_box = ttk.Combobox(
             box,
             textvariable=self.history,
-            values=["Alarm", "COM_Error", "Warning"],
+            values=["Alarm", "COM_Error"],
             state="readonly",
             width=11,
         )
@@ -1070,8 +1269,12 @@ class MonitorPage(Page):
         ttk.Checkbutton(box, text=T("暫停更新"), variable=self.hold).grid(
             row=3, column=0, columnspan=2, sticky="w", pady=(10, 0)
         )
+        ttk.Label(box, text=T("實際更新週期")).grid(row=4, column=0, sticky="w", pady=(10, 0))
+        self.period_label = ttk.Label(box, text="", style="Muted.TLabel")
+        self.period_label.grid(row=4, column=1, sticky="w", padx=(8, 0), pady=(10, 0))
+        self.hold.trace_add("write", lambda *_: self._reset_period())
         ttk.Label(side, text=T("雙擊項目可開圖表"), style="Muted.TLabel").pack(anchor="w", pady=(10, 0))
-        self.interval = tk.IntVar(value=500)
+        self.interval = tk.IntVar(value=app.settings.get("monitor_ms", theme.MONITOR_MS))
         logger = ttk.LabelFrame(side, text=T("數據紀錄器"), padding=10)
         logger.pack(side="bottom", fill="x", pady=(0, 4))
         self.log_btn = ttk.Button(logger, text=T("開始"), command=self.toggle_logger)
@@ -1097,19 +1300,33 @@ class MonitorPage(Page):
         self._log_rows = 0
         self._job = None
         self._pending = False
+        self._due = False
+        self._done_at: list[float] = []
+        self._read_gen = 0
         self._backoff = 0
         self._dynamic_ok = False
+        self.show_offline()
 
-    def on_connected(self, motor):
-        super().on_connected(motor)
-        self._dynamic_ok = False  # Dynamic writes RAM 09-17: ask again for every axis
-        pages = sorted(p for p in (motor.driver.dynamic if motor.driver else {}) if p <= 3)
-        self.page_box.configure(values=[f"Page{p}" for p in pages])
-        groups = list(motor.driver.monitor) if motor.driver else []
+    def _use_driver(self, driver):
+        pages = sorted(p for p in (driver.dynamic if driver else {}) if p <= 3)
+        names = [f"Page{p}" for p in pages]
+        self.page_box.configure(values=names)
+        if names and self.page.get() not in names:
+            self.page.set(names[0])
+        groups = list(driver.monitor) if driver else []
         self.user_box.configure(values=groups or ["User"])
         self.user_box.set("User" if "User" in groups or not groups else groups[0])
         self.kind.set("monitor")
         self._source_changed()
+
+    def show_offline(self):
+        if self.motor is None:
+            self._use_driver(_shown_driver(self))
+
+    def on_connected(self, motor):
+        super().on_connected(motor)
+        self._dynamic_ok = False  # Dynamic writes RAM 09-17: ask again for every axis
+        self._use_driver(motor.driver)
         self._backoff = 0
         if self._job is None:
             self._tick()
@@ -1121,17 +1338,27 @@ class MonitorPage(Page):
         self._stop_logger()
         for chart in list(self.charts.values()):
             chart._close()
+        self._read_gen += 1
+        self._reset_period()
+        self.show_unknown()
         super().on_disconnected()
+        if self.tree.exists("no-ddi2"):
+            self.show_offline()
 
     def _source_changed(self):
         self._stop_logger()  # columns would shift
-        if self.kind.get() == "dynamic" and not self._dynamic_ok:
-            if self.app.confirm("Dynamic", T("讀 Dynamic 頁會寫 RAM 09-17（選頁）。繼續？")):
+        self._backoff = 0
+        if self.kind.get() == "dynamic" and not self._dynamic_ok and self.motor is not None:
+            if self.app.mit_active():
+                self.app.warn("Dynamic", T("MIT 控制執行中，請先停止再切換到 Dynamic。"))
+                self.kind.set("monitor")
+            elif self.app.confirm("Dynamic", T("讀 Dynamic 頁會寫 RAM 09-17（選頁）。繼續？")):
                 self._dynamic_ok = True
             else:
                 self.kind.set("monitor")
+        self._read_gen += 1
         self.tree.delete(*self.tree.get_children())
-        driver = self.motor.driver if self.motor else None
+        driver = _shown_driver(self)
         items = []
         if driver is not None:
             kind = self.kind.get()
@@ -1141,9 +1368,12 @@ class MonitorPage(Page):
                 items = driver.dynamic.get(int(self.page.get()[4:] or 0), [])
             elif self.history.get() == "Alarm":
                 items = driver.alarm_history
-            elif self.history.get() == "COM_Error":
+            else:
                 items = driver.com_error_history
         self.items = {i.key: i for i in items}
+        if self.motor is None and driver is not None and not _no_data_file(self.tree, driver, (2,)):
+            self.show_unknown()
+        self.restart_ticks()  # a slow backoff tick would leave the cleared table empty
 
     def _reader(self):
         m, kind = self.motor, self.kind.get()
@@ -1151,58 +1381,121 @@ class MonitorPage(Page):
             group = self.user_box.get()
             return lambda: m.read_monitor(group=group)
         if kind == "dynamic":
-            page = int(self.page.get()[4:] or 0)
-            return lambda: m.read_dynamic(page)
+            page, app, gen = int(self.page.get()[4:] or 0), self.app, self.app.stop_gen
+            return lambda: m.read_dynamic(page, stop=lambda: app.stop_gen != gen)
         hist = self.history.get()
         if hist == "Alarm":
             return m.read_alarm_history
-        if hist == "COM_Error":
-            return m.read_com_error_history
-        return lambda: {f"W{i + 1:02d}": v for i, v in enumerate(m.read_warning_history_raw())}
+        return m.read_com_error_history
 
     def refresh(self):
-        if self.motor is None or self._pending or _no_data_file(self.tree, self.motor, (2,)):
+        if self.motor is None or self._pending or _no_data_file(self.tree, self.motor.driver, (2,)):
             return
+        if self.kind.get() == "dynamic" and not self._dynamic_ok:
+            return  # the RAM 09-17 confirm box is still open; its event loop runs this poll
         reader = self._reader()
         self._pending = True
-        m = self.motor
+        gen = self._read_gen
 
         def done(result):
             self._pending = False
-            if self.motor is not m:
-                return  # disconnected or rebuilt meanwhile
+            due, self._due = self._due, False
+            if self._read_gen != gen:
+                if due and not self.hold.get() and not self.app.stopping():
+                    self.refresh()  # the new source's own tick found this stale read running: it is that read
+                return
+            if isinstance(result, SdoAbortError) and result.code == _OBJECT_MISSING:
+                self._backoff = 5
+                self._reset_period()
+                self._show_not_provided()
+                return
             if isinstance(result, BaseException):
                 self._backoff = min(self._backoff + 1, 5)  # keep trying, slower, until the link answers
+                self._reset_period()
+                self.show_unknown()
                 return
             self._backoff = 0
             self.readings = result
             self._show(result)
+            self._note_period()
+            if due:
+                self._catch_up()
 
         self.app.worker.submit(reader, done, done)
+
+    def _catch_up(self):
+        """A tick came while the last read ran: read again now, unless that would put a read ahead of a stop or
+        another job (the next tick reads then)."""
+        if not self.hold.get() and not self.app.motion_active() and not self.app.worker.busy():
+            self.refresh()
+
+    def restart_ticks(self):
+        """The interval or the source changed: forget the old period and tick now, not after the old wait."""
+        self._reset_period()
+        if self._job is not None:
+            self.after_cancel(self._job)
+            self._tick()
+
+    def _note_period(self):
+        self._done_at = [*self._done_at[-7:], time.monotonic()]
+        if len(self._done_at) > 1:
+            ms = (self._done_at[-1] - self._done_at[0]) / (len(self._done_at) - 1) * 1000
+            self.period_label.configure(text=f"{ms:.0f} ms")
+
+    def _reset_period(self):
+        self._done_at = []
+        self._due = False
+        self.period_label.configure(text="")
+
+    def _show_not_provided(self):
+        if self.tree.exists("not-provided"):
+            return
+        self.tree.delete(*self.tree.get_children())
+        controller = self.app.controller
+        if controller is not None and controller.can_frames:
+            text = T("此驅動器韌體經 CAN 不提供這組監視（物件不存在）；請改用 UART 連線讀取")
+        else:
+            text = T("此驅動器韌體不提供這組監視（物件不存在）")
+        self.tree.insert("", "end", iid="not-provided", values=("", "", text, "", ""), tags=("section",))
+
+    def show_unknown(self):
+        if self.tree.exists("not-provided"):
+            self.tree.delete("not-provided")
+        if self.tree.exists("no-ddi2"):
+            return
+        missing = [(key, i) for key, i in self.items.items() if not self.tree.exists(key)]
+        for key, i in missing:
+            self.tree.insert(
+                "", "end", iid=key, values=(f"{i.modbus:04X}h", key, i.name, _UNKNOWN, i.description)
+            )
+        if missing:
+            _stripe(self.tree)
+        for iid in self.tree.get_children():
+            self.tree.set(iid, "value", _UNKNOWN)
 
     def _show(self, readings):
         new = False
         for key, r in readings.items():
             item = self.items.get(key)
             addr = f"{item.modbus:04X}h" if item else ""
-            row = (
-                (addr, key, "", r, "") if isinstance(r, int) else (addr, key, r.name, r.value, r.description)
-            )
+            row = (addr, key, r.name, r.value, r.description)
             if self.tree.exists(key):
                 self.tree.item(key, values=row)
             else:
                 self.tree.insert("", "end", iid=key, values=row)
                 new = True
-        if new:
+        unread = [iid for iid in self.tree.get_children() if iid not in readings]
+        self.tree.delete(*unread)
+        if new or unread:
             _stripe(self.tree)
         for key, chart in list(self.charts.items()):
             r = readings.get(key)
             if r is not None:
-                chart.add(r if isinstance(r, int) else r.value)
+                chart.add(r.value)
         if self._log_file is not None:  # A_HMI §4.6: sample time, then Data01..DataN, tab-separated text
             now = datetime.now()
             row = [f"{now:%Y/%m/%d}", f"{now:%H:%M:%S}.{now.microsecond // 1000:03d}"]
-            row += [str(r if isinstance(r, int) else r.value) for r in readings.values()]
+            row += [str(r.value) for r in readings.values()]
             self._log_file.write("\t".join(row) + "\n")
             self._log_rows += 1
             self.log_info.configure(text=T("已紀錄 {n} 筆", n=self._log_rows))
@@ -1213,12 +1506,15 @@ class MonitorPage(Page):
             self._job = None
             return
         if not self.hold.get():
+            if self._pending:
+                self._due = True
             self.refresh()
         try:
-            interval = max(100, int(self.interval.get()))
+            interval = min(int(self.interval.get()), 5000)
         except (tk.TclError, ValueError, OverflowError):
-            interval = 500
-        self._job = self.after(interval * (1 + self._backoff * 3), self._tick)
+            interval = theme.MONITOR_MS
+        floor = theme.MONITOR_MOTION_MS if self.app.motion_active() else theme.MONITOR_MIN_MS
+        self._job = self.after(max(floor, interval) * (1 + self._backoff * 3), self._tick)
 
     def clear_history(self, kind: str = ""):
         """kind "alarm" (Alarm and 1003h), "com" (COM_Error) or "" (all three). No access level (A_HMI)."""
@@ -1242,9 +1538,11 @@ class MonitorPage(Page):
 
     def _open_chart(self, _event):
         sel = self.tree.selection()
-        if not sel:
+        if not sel or self.motor is None:
             return
         key = sel[0]
+        if key not in self.items:
+            return
         if key in self.charts:
             self.charts[key].lift()
             return
@@ -1262,6 +1560,8 @@ class MonitorPage(Page):
         if not path:
             return
         self._log_file = open(path, "w", encoding="utf-8")
+        names = [f"{key} {i.name}" for key, i in self.items.items() if i.name != "-"]  # A_HMI's title line
+        self._log_file.write("\t".join(["Date", "Time", *names]) + "\n")
         self._log_rows = 0
         self.log_btn.configure(text=T("結束"))
         self.log_info.configure(text=T("紀錄中…"))
@@ -1299,7 +1599,7 @@ class ChartWindow(tk.Toplevel):
         self.value.pack(anchor="w", pady=10)
         ttk.Button(side, text=T("清除"), command=self._clear).pack(side="bottom", fill="x", pady=4)
         ttk.Button(side, text=T("存圖"), command=self._save).pack(side="bottom", fill="x", pady=4)
-        self.canvas = tk.Canvas(self, background="white", highlightthickness=0)
+        self.canvas = tk.Canvas(self, background=theme.BG, highlightthickness=0)
         self.canvas.pack(side="left", fill="both", expand=True, padx=(10, 0), pady=10)
         self.canvas.bind("<Configure>", lambda _e: self._draw())
         self.protocol("WM_DELETE_WINDOW", self._close)
@@ -1347,11 +1647,11 @@ class ChartWindow(tk.Toplevel):
         n = max(len(self.data), 2)
         for i in range(6):
             y = top + (h - top - bottom) * i / 5
-            c.create_line(left, y, w - right, y, fill="#eaeef2")
+            c.create_line(left, y, w - right, y, fill=theme.GRID)
             c.create_text(left - 6, y, anchor="e", text=f"{hi - (hi - lo) * i / 5:.6g}", fill=theme.MUTED)
         for i in range(5):
             x = left + (w - left - right) * i / 4
-            c.create_line(x, top, x, h - bottom, fill="#eaeef2")
+            c.create_line(x, top, x, h - bottom, fill=theme.GRID)
             c.create_text(x, h - bottom + 13, text=str(int((n - 1) * i / 4)), fill=theme.MUTED)
         c.create_rectangle(left, top, w - right, h - bottom, outline=theme.BORDER)
         if len(self.data) >= 2:
@@ -1385,9 +1685,21 @@ class DiagnosisPage(Page):
         self.rows: dict = {}
         self._job = None
         self._pending = False
+        self._read_gen = 0
+        self.show_offline()
+
+    def show_offline(self):
+        if self.motor is not None:
+            return
+        self.tree.delete(*self.tree.get_children())
+        self.rows = {}
+        driver = _shown_driver(self)
+        if driver is not None and not _no_data_file(self.tree, driver, (0,)):
+            self._show_placeholders(driver.diagnosis)
 
     def on_connected(self, motor):
         super().on_connected(motor)
+        self._read_gen += 1
         self.tree.delete(*self.tree.get_children())
         self.rows = {}
         self.refresh()
@@ -1398,7 +1710,34 @@ class DiagnosisPage(Page):
         if self._job is not None:
             self.after_cancel(self._job)
             self._job = None
+        self._read_gen += 1
+        self.show_unknown()
         super().on_disconnected()
+        if self.tree.exists("no-ddi2"):
+            self.show_offline()
+
+    def show_unknown(self):
+        driver = self.motor.driver if self.motor else None
+        if not self.tree.get_children() and driver is not None and driver.has_ddi2:
+            self._show_placeholders(driver.diagnosis)
+        for iid in self.tree.get_children():
+            if iid != "no-ddi2" and not iid.startswith("g:"):
+                self.tree.set(iid, "value", _UNKNOWN)
+
+    def _show_placeholders(self, items):
+        for d in items:
+            if not d.hidden:
+                self._put(d.key, d.group, (d.name, d.source, _UNKNOWN, d.description))
+        _stripe(self.tree)
+
+    def _put(self, key, group, row) -> bool:
+        if not self.tree.exists(f"g:{group}"):
+            self.tree.insert("", "end", iid=f"g:{group}", values=(group, "", "", ""), tags=("section",))
+        if self.tree.exists(key):
+            self.tree.item(key, values=row)
+            return False
+        self.tree.insert("", "end", iid=key, values=row)
+        return True
 
     def _tick(self):
         if self.motor is None:
@@ -1410,59 +1749,94 @@ class DiagnosisPage(Page):
 
     def refresh(self):
         m = self.motor
-        if m is None or self._pending or _no_data_file(self.tree, m, (0,)):
+        if m is None or self._pending:
+            return
+        if _no_data_file(self.tree, m.driver, (0,)):
+            self.rows = {}
             return
         self._pending = True
+        gen = self._read_gen
 
         def done(rows):
             self._pending = False
-            if isinstance(rows, BaseException) or self.motor is not m:
+            if self._read_gen != gen:
+                return
+            if isinstance(rows, BaseException):
+                self._drop_resolved()
+                self.show_unknown()
                 return
             new = False
-            group = None
             for r in rows:
-                if r.group != group:
-                    group = r.group
-                    if not self.tree.exists(f"g:{group}"):
-                        self.tree.insert(
-                            "", "end", iid=f"g:{group}", values=(group, "", "", ""), tags=("section",)
-                        )
+                if r.hidden:
+                    continue
                 value = "NA" if r.value is None else self._value_text(r)
-                row = (r.name, r.source, value, r.description)
-                if self.tree.exists(r.key):
-                    self.tree.item(r.key, values=row)
-                else:
-                    self.tree.insert("", "end", iid=r.key, values=row)
-                    new = True
+                new |= self._put(r.key, r.group, (r.name, r.shown_source, value, r.description))
                 self.rows[r.key] = r
             if new:
                 _stripe(self.tree)
-                for key, r in self.rows.items():
-                    if _PID.search(r.source or ""):
-                        self.tree.item(key, tags=(*self.tree.item(key, "tags"), "link"))
+            self._mark_links()
+            self._show_desc()  # the selected row's hint follows its new Source
 
         self.app.worker.submit(m.read_diagnosis, done, done)
 
+    def _param_id(self, r) -> str | None:
+        """The parameter a row's shown Source names. A resolved OP Data row names one only when this drive's
+        catalog has it and its .mdi2 row is not reserved: A_HMI opens its modifier for any id, but an id we
+        cannot edit, or one the parameter file calls reserved, keeps the row's hint."""
+        match = _PID.search(r.shown_source or "")
+        if r.resolved is None:
+            return match[0] if match else None
+        whole = _PID_TOKEN.search(r.resolved)  # the whole id: '103-05' names none
+        if whole is None or whole[0] not in ((self.motor and self.motor.catalog) or {}):
+            return None
+        driver = self.motor.driver if self.motor else None
+        row = driver.params.get(whole[0]) if driver else None
+        return None if row is None or row.reserved else whole[0]
+
+    def _drop_resolved(self) -> None:
+        """A failed read: the drive's mode or digital number may have changed, so a resolved Source no longer
+        holds. Those rows show the file's Source and its hint until a read succeeds."""
+        for key, r in self.rows.items():
+            if r.resolved is not None:
+                self.rows[key] = replace(r, resolved=None)
+                self.tree.set(key, "source", r.source)
+        self._mark_links()
+        self._show_desc()
+
+    def _mark_links(self) -> None:
+        """Blue link style for the rows that name a parameter, by what each shows now (a resolved row changes)."""
+        for key, r in self.rows.items():
+            tags = [t for t in self.tree.item(key, "tags") if t != "link"]
+            if self._param_id(r) is not None:
+                tags.append("link")
+            if tags != list(self.tree.item(key, "tags")):
+                self.tree.item(key, tags=tags)
+
     @staticmethod
     def _value_text(r):
-        for part in (r.description or "").replace(";", ",").split(","):
+        """Every row's code named from its function list (A_HMI FormManage.cpp); an IOFunction row adds ON/OFF."""
+        text = str(r.value)
+        for part in (r.functions or r.description or "").replace(";", ",").split(","):
             k, _, v = part.strip().partition("=")
             if k.strip().lstrip("-").isdigit() and int(k) == r.value and v:
-                return f"{r.value}: {v.strip()}"
-        return str(r.value)
+                text = f"{r.value}: {v.strip()}"
+                break
+        return text if r.state is None else f"{'ON' if r.state else 'OFF'}  {text}"
 
     def _show_desc(self, _event=None):
         sel = self.tree.selection()
         r = self.rows.get(sel[0]) if sel else None
-        if r is not None:
-            hint = "　" + (T("（雙擊可修改此參數）") if _PID.search(r.source or "") else self._why_not(r))
-            self.desc.configure(text=f"{r.name}\n{r.description}{hint}")
+        if r is None:
+            self.desc.configure(text="")
+            return
+        hint = "　" + (T("（雙擊可修改此參數）") if self._param_id(r) else self._why_not(r))
+        self.desc.configure(text=f"{r.name}\n{r.description}{hint}")
 
     @staticmethod
     def _why_not(r) -> str:
-        """Why a row without a parameter number cannot be edited here. Table03 rows come from a 03-xx/04-xx
-        segment picked by the drive; the rule (ReadOpTable, Diag07..09) is not parsed, so no row is guessed."""
-        if (r.source or "").startswith("Table03"):
+        """Why a row without a parameter number cannot be edited here. A Table03 row that gave no parameter
+        (the drive's values name none, or the file's rule has no answer) points to the 03/04 groups."""
+        if (r.source or "").startswith("Table03") and (r.resolved is None or _PID.search(r.resolved)):
             return T("此列由 03／04 組參數決定，請到參數分頁修改 03-xx／04-xx。")
         return T("此項為量測值，無法修改。")
 
@@ -1471,16 +1845,16 @@ class DiagnosisPage(Page):
         r = self.rows.get(sel[0]) if sel else None
         if r is None:
             return
-        match = _PID.search(r.source or "")
-        if match and self.motor is not None and self.motor is not self.app.motor:
+        pid = self._param_id(r)
+        if pid and self.app.mit_active():  # a keypad or level box is modal: it would hide the stop button
+            self.app.info(r.name, T("MIT 控制執行中，請先停止再修改參數。"), parent=self)
+        elif pid and self.motor is not None and self.motor is not self.app.motor:
             # the keypad writes the current axis: a window of another node must not open it
-            messagebox.showinfo(
-                r.name, T("要修改請先把目前軸切換到 Node {n}。", n=self.motor.node), parent=self
-            )
-        elif match and self.motor and self.motor.catalog and match[0] in self.motor.catalog:
-            self.app.pages["params"].edit(match[0])
-        elif not match:
-            messagebox.showinfo(r.name, self._why_not(r), parent=self)
+            self.app.info(r.name, T("要修改請先把目前軸切換到 Node {n}。", n=self.motor.node), parent=self)
+        elif pid and self.motor and self.motor.catalog and pid in self.motor.catalog:
+            self.app.pages["params"].edit(pid)
+        elif not pid:
+            self.app.info(r.name, self._why_not(r), parent=self)
 
 
 # --------------------------------------------------------------------------- CiA 402 (§17 over SDO)
@@ -1495,7 +1869,7 @@ ACC_DEFAULT, ACC_MAX = 200000, 1000000
 POS_MIN, POS_MAX = -(1 << 31), (1 << 31) - 1  # 6064h and 607Ah are signed 32-bit
 # 6071h in Basic Joint Control: 0.1 % of the rated torque (PJI106: 100 = 1 Nm); the SDK cap (peak torque) too
 TORQUE_DEFAULT, TORQUE_MAX = 100, 1000
-# PT/CST panels (Basic Joint Control, Kp = Ks = 0: no damping in the drive, a free PJI106 gains about
+# PT panel (Basic Joint Control, Kp = Ks = 0: no damping in the drive, a free PJI106 gains about
 # 1.1e6 inc/s^2 at 150; bench 2026-11-12). The window limits the speed itself: the torque fades to 0 over the
 # top TQ_FADE of the limit, and above TQ_TRIP x the limit the run ends in a quick stop. A set-point stays until
 # 歸零 or a stop (user 2026-11-12: the 3 s auto zero of 2026-11-11 was for testing), so this guard runs on its
@@ -1507,11 +1881,10 @@ HM_TRAVEL_DEFAULT, HM_TRAVEL_MAX = 200000, 10000000  # inc (PJI106: 180000 = one
 TQ_FADE, TQ_TRIP = 0.5, 1.5
 TQ_PERIOD = 0.005  # s between speed samples (6064h differences; 606Ch lags about 0.1 s)
 PT_SLOPE = 1000  # per mille per s: the PT panel ramps 6071h itself (the drive's 6087h reads 1000)
-CSP_PERIOD = 0.01  # s between CSP ramp steps (the bench script's 10 ms SYNC); one step = vmax x 10 ms
 
 # CiA 402 window mode list: (key, 6060h value, title, passed on hardware in this window (None: not run yet;
-# PT/CST passed 2026-11-12 at 50 per mille, no load),
-# record, hint). The window shows the one-line hint; the record is in the 說明 box (user 2026-11-12: too much text). PT and CST go out as Basic Joint Control: modes 4 and 10 give no torque on the PJI106. Every mode is
+# PT passed 2026-11-12 at 50 per mille, no load),
+# record, hint). The window shows the one-line hint; the record is in the 說明 box (user 2026-11-12: too much text). PT goes out as Basic Joint Control: mode 4 gives no torque on the PJI106. Every mode is
 # open (user decision 2026-11-11, #5). Bench: PJI106 node 3, 2026-11-11 (docs/ACCEPTANCE.md, step 23).
 CIA402_MODES = (
     (
@@ -1546,33 +1919,8 @@ CIA402_MODES = (
         "PJI106 實機：method 37 把目前位置設為 0，馬達不轉。method 33／34 只找編碼器 Z 相：33 往負方向、34 往正方向，最多約一圈馬達（20000 inc），找到後回到 Z 相並把位置歸零（Homing 速度 10000 inc/s）。method 1／2／3 以 Net IO 輸入當限位與原點開關測過（09-xx = 26／25／27，01-11 = 5）；4～30 未測。",
         "輸入 method，按「開始 Homing」。37 不轉；33／34 轉動找 Z 相。",
     ),
-    (
-        "csp",
-        CSP,
-        "CSP 週期位置",
-        True,
-        "驅動器在 CSP 沒有軌跡：本視窗每 10 ms 送一步 607Ah 再送 SYNC，一步最多 vmax × 10 ms。PJI106 實機：20000 inc 約 2.6 秒走完。",
-        "輸入絕對位置，按 Move。程式分小步走到目標，目標必須在安全窗口內。",
-    ),
-    (
-        "csv",
-        CSV,
-        "CSV 週期速度",
-        True,
-        "PJI106 實機不送 SYNC 也會跟 60FFh；本視窗只寫一次目標速度。",
-        "輸入速度，按「送出」。沒有加減速，按「歸零」或任一紅色停止鍵才會停。",
-    ),
-    (
-        "cst",
-        BASIC_JOINT,
-        "CST 力矩（直接）",
-        True,
-        "力矩以 Basic Joint Control（6060h = −1）送出，單位 ‰ 是額定力矩的千分之一。力矩直接寫入，不加斜坡；速度接近「力矩模式速度上限」時自動減小。空載時馬達會加速，最高到速度上限；歸零後滑行停下。參考：PJI106、空載、50‰ 約 25000～90000 inc/s（依個體）。",
-        "按「送出」後力矩直接給並維持；「歸零」只放掉力矩，不煞車。100‰ = 額定力矩的 10%。",
-    ),
 )
-SPEED_MODES, TORQUE_MODES = ("pv", "csv"), ("pt", "cst")
-# read with every poll while a torque mode is enabled: torque demand, torque actual, current actual (per mille)
+# read with every poll while the torque mode is enabled: torque demand, torque actual, current actual (per mille)
 # and the torque limitation status.
 TORQUE_READOUT = (0x6074, 0x6077, 0x6078, 0x60CC)
 
@@ -1759,13 +2107,14 @@ class Cia402Page(ToolPage):
         # set on the worker at the end of a successful Enable; cleared when Enable starts and by Disable Voltage
         self.center: int | None = None
         self._busy = False  # an Enable or Move is queued or running
+        self._od_writes = 0
         self._pending = False
         self._job = None
         self._backoff = 0
         self._stop_error = None  # (what, exc) from a stop thread; _tick shows it on the Tk thread
         self._pos = None  # last position shown (None: dashes); the offset estimate is computed from it
-        self.torque_cap: int | None = None  # |6071h| allowed in this window, set by a PT/CST Enable
-        self.tq_vmax: int | None = None  # speed limit of a torque run (inc/s), set by a PT/CST Enable
+        self.torque_cap: int | None = None  # |6071h| allowed in this window, set by a PT Enable
+        self.tq_vmax: int | None = None  # speed limit of a torque run (inc/s), set by a PT Enable
         self._info = None  # the 說明 window, one at a time
         self._tq_target = 0  # 6071h asked for (Tk thread writes, the guard thread reads); 0 ends the guard
         self._hm_methods = None  # 60E3h of the enabled drive, read by Enable in Homing (None: not read)
@@ -1799,10 +2148,10 @@ class Cia402Page(ToolPage):
                 stops,
                 text=text,
                 command=cmd,
-                fg="#ffffff",
-                bg="#8c0000",
-                activebackground="#8c0000",
-                activeforeground="#ffffff",
+                fg=theme.ON_ACCENT,
+                bg=theme.STOP_BG,
+                activebackground=theme.STOP_BG,
+                activeforeground=theme.ON_ACCENT,
                 font=("TkHeadingFont", 11),
                 padx=10,
                 pady=3,
@@ -1860,19 +2209,15 @@ class Cia402Page(ToolPage):
         panel = ttk.Frame(parent)
         rows = {
             "pp": (T("移動（絕對位置，inc）"), T("目標位置 (inc)"), ((T("Move"), self.do_move),)),
-            "csp": (T("斜坡移動（絕對位置，inc）"), T("目標位置 (inc)"), ((T("Move"), self.do_csp_move),)),
             "hm": (T("原點復歸"), T("Homing method（6098h）"), ((T("開始 Homing"), self.do_homing),)),
         }
-        for k in SPEED_MODES:
+        for k, frame_title, label in (
+            ("pv", T("目標速度（60FFh）"), T("目標速度 (inc/s)")),
+            ("pt", T("目標力矩（6071h）"), T("目標力矩 (‰)")),
+        ):
             rows[k] = (
-                T("目標速度（60FFh）"),
-                T("目標速度 (inc/s)"),
-                ((T("送出"), self.do_setpoint), (T("歸零"), lambda: self.do_setpoint(zero=True))),
-            )
-        for k in TORQUE_MODES:
-            rows[k] = (
-                T("目標力矩（6071h）"),
-                T("目標力矩 (‰)"),
+                frame_title,
+                label,
                 ((T("送出"), self.do_setpoint), (T("歸零"), lambda: self.do_setpoint(zero=True))),
             )
         frame_title, label, buttons = rows[key]
@@ -1911,17 +2256,11 @@ class Cia402Page(ToolPage):
         self._limit_rows = []  # (widgets of one row, the modes that use it)
         for r, (label, entry, default, top, modes) in enumerate(
             (
-                (T("安全窗口 ±N (inc)"), self.window_inc, WINDOW_DEFAULT, WINDOW_MAX, ("pp", "csp")),
-                (
-                    T("速度上限 vmax (inc/s)"),
-                    self.vmax_inc,
-                    VMAX_DEFAULT,
-                    VMAX_MAX,
-                    ("pp", "pv", "hm", "csp", "csv"),
-                ),
+                (T("安全窗口 ±N (inc)"), self.window_inc, WINDOW_DEFAULT, WINDOW_MAX, ("pp",)),
+                (T("速度上限 vmax (inc/s)"), self.vmax_inc, VMAX_DEFAULT, VMAX_MAX, ("pp", "pv", "hm")),
                 (T("加減速 (inc/s²)"), self.acc_inc, ACC_DEFAULT, ACC_MAX, ("pp", "pv")),
-                (T("力矩上限 (‰)"), self.torque_pm, TORQUE_DEFAULT, TORQUE_MAX, TORQUE_MODES),
-                (T("力矩模式速度上限 (inc/s)"), self.tq_vmax_inc, TQ_VMAX_DEFAULT, TQ_VMAX_MAX, TORQUE_MODES),
+                (T("力矩上限 (‰)"), self.torque_pm, TORQUE_DEFAULT, TORQUE_MAX, ("pt",)),
+                (T("力矩模式速度上限 (inc/s)"), self.tq_vmax_inc, TQ_VMAX_DEFAULT, TQ_VMAX_MAX, ("pt",)),
                 (T("Homing 逾時 (秒)"), self.hm_timeout_s, HM_TIMEOUT_DEFAULT, HM_TIMEOUT_MAX, ("hm",)),
                 (T("Homing 行程上限 (inc)"), self.hm_travel_inc, HM_TRAVEL_DEFAULT, HM_TRAVEL_MAX, ("hm",)),
             )
@@ -1941,14 +2280,14 @@ class Cia402Page(ToolPage):
         key = self.mode_key
         _key, number, title, _passed, record, _hint = next(m for m in CIA402_MODES if m[0] == key)
         notes = []
-        if key in ("pp", "csp"):
+        if key == "pp":
             notes += [
                 T("只支援絕對位置移動，不支援相對移動。"),
                 T("Enable 時把目前位置記為安全窗口中心，之後只能移到中心 ± N inc 之內。"),
             ]
-        if key in SPEED_MODES + TORQUE_MODES:
+        if key in ("pv", "pt"):
             notes.append(T("目標會一直維持，直到按「歸零」或任一紅色停止鍵。"))
-        if key in TORQUE_MODES:
+        if key == "pt":
             notes += [
                 T(
                     "速度到「力矩模式速度上限」的一半開始減力矩，到上限時力矩為 0；超過 1.5 倍時歸零並送 Quick stop。"
@@ -2020,9 +2359,17 @@ class Cia402Page(ToolPage):
         self._show(None)
 
     def active(self) -> bool:
-        """True while the drive may be energized: an Enable or Move is queued or running, or the SDK's enabled
-        flag is set (only an acknowledged Disable voltage clears it). Axis switch and language change wait for this."""
-        return self._busy or (self.motor is not None and self.motor.cia402().enabled)
+        if self._busy or self._od_writes:
+            return True
+        return self.motor is not None and self.motor.cia402().enabled
+
+    def hold_for_od_write(self):
+        self._od_writes += 1
+
+        def release(_result=None):
+            self._od_writes -= 1
+
+        return release
 
     # polling: no SDO read while the tab is hidden or the motor is gone
     def _tick(self):
@@ -2052,7 +2399,7 @@ class Cia402Page(ToolPage):
             c = m.cia402()
             sw, mode, pos = c.statusword(), c.mode_display(), c.position()
             torque = None
-            if mode in (PROFILE_TORQUE, CST, BASIC_JOINT) and decode_state(sw) == "operation_enabled":
+            if mode in (PROFILE_TORQUE, BASIC_JOINT) and decode_state(sw) == "operation_enabled":
                 try:
                     torque = tuple(c.read_object(index) for index in TORQUE_READOUT)
                 except (SdoAbortError, SdoProtocolError):
@@ -2158,7 +2505,7 @@ class Cia402Page(ToolPage):
 
     def _warn(self, text: str) -> None:
         log.info("cia402 warning", text=text)  # a box hidden behind another window still leaves a trace
-        messagebox.showwarning(T("CiA 402"), text, parent=self)
+        self.app.warn(T("CiA 402"), text, parent=self)
 
     def _error(self, title: str, exc: BaseException) -> None:
         messagebox.showerror(title, describe(exc), parent=self)
@@ -2218,25 +2565,24 @@ class Cia402Page(ToolPage):
             return self._warn(T("CiA 402 仍啟用：請先按 Disable Voltage。"))
         if not c.prepared:
             return self._warn(T("請先 Prepare"))
+        if self.app.refuse_beside_minimaster(T("CiA 402 Enable")):
+            return
         key = self.mode_key
         _key, number, title, *_ = next(x for x in CIA402_MODES if x[0] == key)
         try:
             # only the fields this mode applies are checked: a blank unused field never blocks an Enable
             vmax = (
                 _int_in(self.tq_vmax_inc.get(), 1, TQ_VMAX_MAX, T("力矩模式速度上限 (inc/s)"))
-                if key in TORQUE_MODES
+                if key == "pt"
                 else _int_in(self.vmax_inc.get(), 1, VMAX_MAX, T("速度上限 vmax (inc/s)"))
             )
             acc = (
                 _int_in(self.acc_inc.get(), 1, ACC_MAX, T("加減速 (inc/s²)")) if key in ("pp", "pv") else None
             )
-            torque = (
-                _int_in(self.torque_pm.get(), 1, TORQUE_MAX, T("力矩上限 (‰)"))
-                if key in TORQUE_MODES
-                else None
-            )
+            torque = _int_in(self.torque_pm.get(), 1, TORQUE_MAX, T("力矩上限 (‰)")) if key == "pt" else None
         except ValueError as exc:
             return self._warn(str(exc))
+        gen = self.app.stop_gen
         if not self.app.confirm(
             T("CiA 402 Enable"),
             T(
@@ -2246,10 +2592,12 @@ class Cia402Page(ToolPage):
                 limits=self._limits_text(key, vmax, acc, torque),
             ),
             m,
-        ):
+        ) or not self.app.still_free_after_confirm(T("CiA 402 Enable"), m, gen):
             return
-        gen = self.app.stop_gen
+        if self.app.refuse_beside_minimaster(T("CiA 402 Enable")):
+            return
         self._busy = True
+        self.app.minimaster.hand_back_cia402(m.node)
 
         self._hm_run = None  # a homing watch never outlives its Enable
 
@@ -2265,10 +2613,10 @@ class Cia402Page(ToolPage):
             try:
                 check()
                 cap = None
-                if key in TORQUE_MODES:  # read before anything is written: no cap, no Enable
+                if key == "pt":  # read before anything is written: no cap, no Enable
                     limit = c.torque_limit(BASIC_JOINT)
                     if limit is None:
-                        raise SafetyError(T("型號沒有額定／峰值力矩：沒有力矩上限，不能 Enable PT／CST。"))
+                        raise SafetyError(T("型號沒有額定／峰值力矩：沒有力矩上限，不能 Enable PT。"))
                     cap = min(torque, limit)
                     # the speed limit of these modes lives in this program: without the drive's own CAN
                     # timeout a crash or a pulled cable leaves the last torque on (bench 2026-11-16: with
@@ -2277,10 +2625,10 @@ class Cia402Page(ToolPage):
                     if m.read_raw("05-23", "ram") == 0:
                         raise SafetyError(
                             T(
-                                "05-23（CAN 通訊逾時）是 0：程式關閉或 CAN 斷線時驅動器會保持最後的力矩。請把 05-23 設成非 0（例如 500）並按 Configure，再 Enable PT／CST。"
+                                "05-23（CAN 通訊逾時）是 0：程式關閉或 CAN 斷線時驅動器會保持最後的力矩。請把 05-23 設成非 0（例如 500）並按 Configure，再 Enable PT。"
                             )
                         )
-                else:  # PT/CST have no velocity set-point: their vmax is the window's own speed limit
+                else:  # PT has no velocity set-point: its vmax is the window's own speed limit
                     c.set_velocity_limit(vmax)
                 c.set_mode(number, confirm=True)
                 check()
@@ -2323,7 +2671,7 @@ class Cia402Page(ToolPage):
     @staticmethod
     def _limits_text(key: str, vmax: int, acc: int, torque: int) -> str:
         """Only the limits Enable applies in this mode."""
-        if key in TORQUE_MODES:
+        if key == "pt":
             return (
                 T("力矩上限 {t}‰（1‰ = 額定力矩的 0.1%）；速度上限 {v} inc/s；Kp = Ks = 0", t=torque, v=vmax)
                 + "\n"
@@ -2332,10 +2680,8 @@ class Cia402Page(ToolPage):
         parts = [T("速度上限 {v} inc/s", v=vmax)]
         if key in ("pp", "pv"):
             parts.append(T("加減速 {a} inc/s²", a=acc))
-        elif key == "hm":
+        else:
             parts.append(T("Homing 速度 {s}／{z} inc/s", s=vmax, z=max(1, vmax // 4)))
-        else:  # CSV writes 60FFh once with no ramp; CSP ramps vmax x 10 ms per step
-            parts.append(T("沒有加減速（驅動器直接跟目標）"))
         return "；".join(parts)
 
     def _submit(
@@ -2392,15 +2738,18 @@ class Cia402Page(ToolPage):
             return self._warn(T("請先 Enable"))
         return m
 
+    def _beside_minimaster(self) -> bool:
+        return self.app.refuse_beside_minimaster(T("CiA 402"), box=False)
+
     def do_setpoint(self, zero: bool = False):
-        """PV/CSV 60FFh or PT/CST 6071h, within the caps applied at Enable. The set-point stays until 歸零 or a
+        """PV 60FFh or PT 6071h, within the caps applied at Enable. The set-point stays until 歸零 or a
         stop. Zero is sent without asking."""
         key = self.mode_key
         m = self._enabled_motor(zero=zero)
         if m is None:
             return
         c = m.cia402()
-        torque = key in TORQUE_MODES
+        torque = key == "pt"
         name = T("目標力矩 (‰)") if torque else T("目標速度 (inc/s)")
         cap = self.torque_cap if torque else c.max_velocity
         if cap is None:
@@ -2412,14 +2761,18 @@ class Cia402Page(ToolPage):
         unit = "‰" if torque else " inc/s"
         if torque and value and c.stopped:  # the guard would end at once and the note would still say sent
             return self._warn(T("已送過停止：請先按 Disable Voltage 再 Enable，才能送出力矩。"))
-        if value and not self.app.confirm(
-            T("CiA 402"),
-            T(
-                "送出{name} = {v}{u}？\n會一直維持，直到按「歸零」或任一紅色停止鍵。\n請確認軸周圍淨空。",
-                name=name,
-                v=value,
-                u=unit,
-            ),
+        if value and (
+            self._beside_minimaster()
+            or not self.app.confirm(
+                T("CiA 402"),
+                T(
+                    "送出{name} = {v}{u}？\n會一直維持，直到按「歸零」或任一紅色停止鍵。\n請確認軸周圍淨空。",
+                    name=name,
+                    v=value,
+                    u=unit,
+                ),
+            )
+            or self._beside_minimaster()
         ):
             return
         ok_text = T("已送出{name} = {v}{u}", name=name, v=value, u=unit)
@@ -2429,7 +2782,7 @@ class Cia402Page(ToolPage):
                 start = bool(value) and not self._tq_running
                 self._tq_running = self._tq_running or start
             if value:
-                vmax, slope = self.tq_vmax, PT_SLOPE if key == "pt" else None
+                vmax, slope = self.tq_vmax, PT_SLOPE
                 _cia402_log("torque", m.node, self.center, detail=f"start {value} vmax={vmax} slope={slope}")
                 log.info("cia402 torque", node=m.node, target=value, vmax=vmax, slope=slope)
                 if start:
@@ -2458,8 +2811,8 @@ class Cia402Page(ToolPage):
             setpoint=True,
         )
 
-    def _torque_guard(self, m, c, vmax: int, slope: int | None, gen: int) -> None:
-        """Daemon thread, alive while a PT/CST torque is on (not the worker: the polls go on beside it).
+    def _torque_guard(self, m, c, vmax: int, slope: int, gen: int) -> None:
+        """Daemon thread, alive while a PT torque is on (not the worker: the polls go on beside it).
         6071h = 0 is written however it ends (Halt keeps operation enabled and does not brake in mode -1:
         bench 2026-11-12). A failure also sends a quick stop, or Disable Voltage when that 0 could not be
         written (a stop may already be in effect then, and the SDK blocks later writes), and _tick shows a box."""
@@ -2501,8 +2854,8 @@ class Cia402Page(ToolPage):
             with self._tq_lock:
                 self._tq_running = False
 
-    def _torque_loop(self, m, c, vmax: int, slope: int | None, stopped) -> None:
-        """Follows self._tq_target until it is 0 or a stop is sent. 6071h goes to the target (PT: at `slope`
+    def _torque_loop(self, m, c, vmax: int, slope: int, stopped) -> None:
+        """Follows self._tq_target until it is 0 or a stop is sent. 6071h goes to the target (at `slope`
         per mille/s) and is scaled down to 0 over the top TQ_FADE of `vmax` as the speed (6064h differences)
         nears it, so what is sent is always between 0 and the target. Above TQ_TRIP x vmax it raises."""
         sent, goal = 0, 0.0
@@ -2528,7 +2881,7 @@ class Cia402Page(ToolPage):
                         m=vmax,
                     )
                 )
-            step = abs(target - goal) if slope is None else slope * dt
+            step = slope * dt
             goal += max(-step, min(step, target - goal))
             sign = 1 if goal > 0 else -1
             fade = (vmax - speed * sign) / (vmax * TQ_FADE)
@@ -2611,8 +2964,13 @@ class Cia402Page(ToolPage):
             what += "\n" + T(
                 "超過 {s} 秒或走超過 {n} inc 還沒完成時，程式會送出 Quick stop。", s=timeout, n=travel
             )
-        if not self.app.confirm(
-            T("CiA 402"), T("開始 Homing（method {n}）？", n=method) + f"\n{what}\n" + T("請確認軸周圍淨空。")
+        if (
+            self._beside_minimaster()
+            or not self.app.confirm(
+                T("CiA 402"),
+                T("開始 Homing（method {n}）？", n=method) + f"\n{what}\n" + T("請確認軸周圍淨空。"),
+            )
+            or self._beside_minimaster()
         ):
             return
         c = m.cia402()
@@ -2645,70 +3003,6 @@ class Cia402Page(ToolPage):
             T("已送出 {what}", what=T("開始 Homing")),
         )
 
-    def do_csp_move(self):
-        """CSP ramp to an absolute target inside center +/- N: one 607Ah step of vmax x 10 ms, then SYNC,
-        every 10 ms. A stop ends the ramp (the SDK refuses the next step)."""
-        m = self._enabled_motor()
-        if m is None:
-            return
-        c = m.cia402()
-        try:
-            window = _int_in(self.window_inc.get(), 1, WINDOW_MAX, T("安全窗口 ±N (inc)"))
-            target = _int_in(self.inputs["csp"].get(), POS_MIN, POS_MAX, T("目標位置 (inc)"))
-        except ValueError as exc:
-            return self._warn(str(exc))
-        center = self.center
-        if center is None:
-            return self._warn(T("尚未 Enable：沒有安全窗口中心，未送出。"))
-        if abs(target - center) > window:
-            return self._warn(
-                T(
-                    "目標 {t} inc 超出安全窗口（中心 {c} ± {n} inc），未送出。目標是絕對位置，可填 {lo} ~ {hi}。",
-                    t=target,
-                    c=center,
-                    n=window,
-                    lo=center - window,
-                    hi=center + window,
-                )
-            )
-        step = int((c.max_velocity or 0) * CSP_PERIOD)
-        if step < 1:
-            return self._warn(T("CSP 需要速度上限 vmax ≥ 100 inc/s（每 10 ms 至少 1 inc）。"))
-        if not self.app.confirm(
-            T("CiA 402 Move"),
-            T(
-                "CSP 斜坡移動到 {t} inc？每 10 ms 一步 {s} inc，每步送 SYNC。\n{off}\n請確認軸周圍淨空。",
-                t=target,
-                s=step,
-                off=self._offset_text(target),
-            ),
-        ):
-            return
-        controller = self.app.controller
-
-        def ramp(stopped):
-            if self.center is None or abs(target - self.center) > window:
-                raise SafetyError(T("目標 {t} inc 超出安全窗口，未送出。", t=target))
-            pos = c.csp_target
-            if pos is None:
-                raise SafetyError(T("請先 Enable"))
-            while pos != target:
-                time.sleep(CSP_PERIOD)
-                if stopped():  # after the sleep: a stop during it sends no further step
-                    raise SafetyError(T("已按停止：未送出。"))
-                pos += max(-step, min(step, target - pos))
-                c.set_position(pos, confirm=True)
-                controller.send_sync(confirm=True)
-
-        self._submit(
-            m,
-            "csp_move",
-            f"start target={target} step={step} N={window}",
-            T("CiA 402 Move"),
-            ramp,
-            T("已送出移動到 {t} inc", t=target),
-        )
-
     def do_move(self):
         """Absolute PP move, only inside center +/- N. Refused (nothing sent) outside the window or without Enable."""
         m = self.app.require_motor()
@@ -2738,15 +3032,19 @@ class Cia402Page(ToolPage):
             )
         if not c.enabled:
             return self._warn(T("請先 Enable"))
-        if not self.app.confirm(
-            T("CiA 402 Move"),
-            T(
-                "移動到 {t} inc？\n{off}\n安全窗口：{lo} ~ {hi} inc。\n請確認軸周圍淨空。",
-                t=target,
-                off=self._offset_text(target),
-                lo=center - window,
-                hi=center + window,
-            ),
+        if (
+            self._beside_minimaster()
+            or not self.app.confirm(
+                T("CiA 402 Move"),
+                T(
+                    "移動到 {t} inc？\n{off}\n安全窗口：{lo} ~ {hi} inc。\n請確認軸周圍淨空。",
+                    t=target,
+                    off=self._offset_text(target),
+                    lo=center - window,
+                    hi=center + window,
+                ),
+            )
+            or self._beside_minimaster()
         ):
             return
         gen = self.app.stop_gen
@@ -2791,7 +3089,7 @@ class Cia402Page(ToolPage):
         if m is None:
             return
         clicked = datetime.now()
-        self.app.stop_gen += 1
+        self.app.count_stop(m)
         self._hm_run = None  # a stopped homing run is no longer watched
         c = m.cia402()
 
@@ -2922,6 +3220,8 @@ class AxisMonitorWindow(tk.Toplevel):
 
     def show_online(self, online: bool):
         self.title(self._title() + ("" if online else "  " + T("（離線）")))
+        if not online:
+            self.page.show_unknown()
 
     def close(self):
         self.page.on_disconnected()
@@ -2929,7 +3229,7 @@ class AxisMonitorWindow(tk.Toplevel):
         self.destroy()
 
 
-class ToolWindow(tk.Toplevel):
+class ToolWindow(theme.ShownToplevel):
     """A hidden window that lives as long as the app; show() raises it, closing only hides it."""
 
     def __init__(self, app, title, page_cls, geometry):
@@ -3027,27 +3327,35 @@ class NetIoWindow(ToolWindow):
         super().__init__(app, "Net IO", NetIoPage, "520x560")
 
     def _close(self):  # closing does not turn the inputs off (the emergency stop does not either)
-        if self.page.motion_on() and not messagebox.askyesno(
+        if self.page.motion_on() and not self.page.app.ask(
             "Net IO",
             T(
                 "Net IO 仍開著會讓馬達運轉的輸入，關閉視窗不會停止。\n要停請按「否」，再按「全部取消」。\n仍要關閉視窗？"
             ),
-            icon="warning",
             parent=self,
+            icon="warning",
         ):
             return
         self.withdraw()
 
     def show(self):
+        if self.page.app.refuse_beside_minimaster("Net IO"):
+            return
         super().show()
         if self.page.motor is not None:
             self.page.refresh()
 
 
 # --------------------------------------------------------------------------- MIT control
-def snap_value(value: float, step: float, digits: int) -> float:
-    """Nearest multiple of step, rounded to digits so it prints without float noise."""
-    return round(round(value / step) * step, digits) + 0.0  # + 0.0 turns -0.0 into 0.0
+def snap_value(value: float, step: float, digits: int, lo: float, hi: float) -> float:
+    """Nearest multiple of step inside [lo, hi], rounded to digits so it prints without float noise.
+    A multiple that overshoots an end steps back toward zero: a slider never writes a refused value."""
+    steps = round(value / step)
+    if round(steps * step, digits) > hi:
+        steps -= 1
+    elif round(steps * step, digits) < lo:
+        steps += 1
+    return round(steps * step, digits) + 0.0  # + 0.0 turns -0.0 into 0.0
 
 
 class MitPage(ToolPage):
@@ -3070,10 +3378,10 @@ class MitPage(ToolPage):
             top,
             text="■ " + T("緊急停止 (Esc)"),
             command=app.emergency_stop,
-            fg="#ffffff",
-            bg="#8c0000",
-            activebackground="#8c0000",
-            activeforeground="#ffffff",
+            fg=theme.ON_ACCENT,
+            bg=theme.STOP_BG,
+            activebackground=theme.STOP_BG,
+            activeforeground=theme.ON_ACCENT,
             font=("TkHeadingFont", 12),
             padx=12,
             pady=4,
@@ -3110,7 +3418,12 @@ class MitPage(ToolPage):
             ttk.Label(grid, text=T(label), width=14).grid(row=r, column=0, sticky="w", pady=3)
             ttk.Label(grid, text=f"{lo:g}", style="Muted.TLabel").grid(row=r, column=1, sticky="e")
             ttk.Scale(  # no keyboard focus: Tab would land on it and End jumps to the range end
-                grid, from_=lo, to=hi, variable=var, command=self._slid(var, step, digits), takefocus=False
+                grid,
+                from_=lo,
+                to=hi,
+                variable=var,
+                command=self._slid(var, step, digits, lo, hi),
+                takefocus=False,
             ).grid(row=r, column=2, sticky="ew", padx=6)
             ttk.Label(grid, text=f"{hi:g}", style="Muted.TLabel").grid(row=r, column=3, sticky="w")
             spin = ttk.Spinbox(
@@ -3186,11 +3499,11 @@ class MitPage(ToolPage):
         self.range_note.configure(text="")
         return target
 
-    def _slid(self, var, step, digits):
+    def _slid(self, var, step, digits, lo, hi):
         """Scale callback: snap the dragged value to the step so the field shows no long float."""
 
         def snap(value):
-            var.set(snap_value(float(value), step, digits))
+            var.set(snap_value(float(value), step, digits, lo, hi))
             self._push()
 
         return snap
@@ -3283,6 +3596,11 @@ class MitPage(ToolPage):
         if self.app.mit_group.page.holds(m):
             self.app.warn("Enable", T("Node {n} 由 {w} 控制中，請先停止。", n=m.node, w=T("MIT 多軸控制")))
             return
+        if self.app.refuse_beside_minimaster("Enable"):
+            return
+        if self.app.stopping():
+            self.app.warn("Enable", T("已按停止，未送出"))
+            return
         refusal = self.app.mit_group.page.bus_refusal(self._rate())
         if refusal:
             self.app.warn("Enable", refusal)
@@ -3301,6 +3619,12 @@ class MitPage(ToolPage):
             return
         if self.app.stop_gen != gen:  # Esc while the box was open: a stop outranks the yes
             log.info("mit enable cancelled by a stop during the confirm", node=m.node)
+            self.app.stop_written_net_io([m])
+            return
+        if self.app.stopping():
+            self.app.warn("Enable", T("已按停止，未送出"))
+            return
+        if self.app.refuse_beside_minimaster("Enable"):
             return
         self.stop_stream()
         _pos, _vel, kp, kd, tau = self._target()
@@ -3310,12 +3634,20 @@ class MitPage(ToolPage):
         def cancelled():
             return self.app.stop_gen != gen or streamer is not self.streamer
 
+        pended: list = []
+
+        def pend():
+            pended.append(m)
+            self.app.pend_net_io_stops([m])
+
         def go():
             if cancelled():
+                pend()
                 return None
             m.prepare()
             seq = m.state.seq if m.state else 0
             if cancelled():
+                pend()
                 return None
             m.enable()
             log.info("mit enable", node=m.node, kp=kp, kd=kd, tau=tau)
@@ -3325,23 +3657,36 @@ class MitPage(ToolPage):
                 streamer.start()
             if cancelled():  # a stop landed during the FC: undo
                 streamer.stop()
+                pend()
                 m.disable()
                 return None
             return pos
+
+        def stop_net_io():
+            try:
+                self.app.stop_written_net_io([m])
+            finally:
+                self.app.end_net_io_stops([m])
 
         def done(pos):
             self._enabling = False
             if isinstance(pos, JobCancelled):
                 return  # dropped by the e-stop, which already sent FD and stopped the streamer
             if isinstance(pos, BaseException):
-                streamer.stop()
-                self._send_fd(m)
+                if not pended:
+                    pend()
+                try:
+                    self._stop_stream_for_fd(streamer)
+                    self._send_fd(m)
+                finally:
+                    stop_net_io()
                 log.error(
                     "mit enable failed", node=m.node, error=brief(pos)
                 )  # bench 2026-11-16: left no trace
-                messagebox.showerror("Enable", describe(pos))
+                self.after(0, lambda: self.app.error("Enable", describe(pos), parent=self))
                 return
             if pos is None:
+                stop_net_io()
                 return
             self._enabled_gen, self._enabled_motor = gen, m
             self._check = ("ok", "")
@@ -3354,24 +3699,40 @@ class MitPage(ToolPage):
 
     def disable(self):
         self._enabled_gen = None
-        self.app.stop_gen += 1
-        self.stop_stream()
+        self.app.count_stop(self.motor)
+        self._stop_stream_for_fd()
         if self.app.mit_group.page.holds(self.motor):  # never one axis of a group: FD to all of them
             self.app.mit_group.page.disable()
             return
-        if self.motor is not None and self._send_fd(self.motor):  # lock-free, on the Tk thread
-            log.info("mit disable", node=self.motor.node)  # after the FD: a slow log write must not delay it
+        m = self.motor
+        if m is None:
+            return
+        if self._send_fd(m):
+            log.info("mit disable", node=m.node)
+        self.app.stop_written_net_io([m])
+
+    def _stop_stream_for_fd(self, streamer=None) -> None:
+        """Stop streamer (default: the window's stream) before an FD; a failure is logged, never skips the FD."""
+        try:
+            if streamer is None:
+                self.stop_stream()
+            else:
+                streamer.stop()
+        except Exception as exc:
+            log.error("mit: stream stop failed", detail=f"{type(exc).__name__}: {exc}")
 
     def _send_fd(self, m) -> bool:
         """FD to m. A failed send is the one thing the operator must be told at once, in plain words."""
+        live = self.app.controller.motors if self.app.controller is not None else {}
+        if live.get(m.node) is not m:
+            return False
         try:
             m.disable()
             return True
         except Exception as exc:
             log.error("mit disable: FD not sent", node=m.node, detail=f"{type(exc).__name__}: {exc}")
-            messagebox.showerror(
-                "MIT", T("停止命令沒有送出，請立即切斷馬達電源！\n（FD 送出失敗：{e}）", e=exc), parent=self
-            )
+            text = T("停止命令沒有送出，請立即切斷馬達電源！\n（FD 送出失敗：{e}）", e=exc)
+            self.after(0, lambda: messagebox.showerror("MIT", text, parent=self))
             return False
 
     def hold_here(self):
@@ -3410,6 +3771,8 @@ class MitPage(ToolPage):
         if m and not self.can_send():
             messagebox.showwarning("MIT", T("請先按 Enable"))
             return
+        if self.app.refuse_beside_minimaster("MIT", box=False):
+            return
         target = self._checked_target() if m else None
         if target is None:
             return
@@ -3432,6 +3795,8 @@ class MitPage(ToolPage):
         self.stop_stream()
         if not self.can_send() or m.limits is None:
             messagebox.showwarning("MIT", T("請先按 Enable"))
+            return
+        if self.app.refuse_beside_minimaster("MIT", box=False):
             return
         target = self._checked_target()
         if target is None:
@@ -3559,6 +3924,10 @@ class NetIoPage(ToolPage):
         send is on its way (the axis, the language and the driver file stay as they are until it ends)."""
         return bool(self._sending) or any(self._drive_x >> b & 1 for b in self.motion_bits)
 
+    def sending_to(self, m) -> bool:
+        """A send of this window to motor m is queued or on the wire: it controls m until the send ends."""
+        return bool(self._sending) and self.motor is m
+
     def pending_bits(self) -> set[int]:
         """Inputs ticked differently from the drive's last read value (not sent yet)."""
         return {b for b, v in enumerate(self.x_vars) if v.get() != bool(self._drive_x >> b & 1)}
@@ -3597,7 +3966,7 @@ class NetIoPage(ToolPage):
     def _mark(self):
         pending = self.pending_bits() if self._read_node is not None else set()
         for bit, widgets in self._rows.items():
-            bg = "#fff3b0" if bit in pending else theme.BG
+            bg = theme.PENDING_BG if bit in pending else theme.BG
             for widget in widgets:
                 widget.configure(bg=bg)
 
@@ -3605,6 +3974,7 @@ class NetIoPage(ToolPage):
         m = m or self.app.require_motor()
         if m is None:
             return
+        gen, count, stopping = self.app.stop_gen, self.app.net_io_stop_count(m.node), self.app.stopping()
 
         def read():
             x, _y = m.read_net_io()
@@ -3614,12 +3984,13 @@ class NetIoPage(ToolPage):
                 for i, raw in enumerate(snapshot[0]):
                     names = _enum_from_text(m.catalog[f"09-{i + 1:02d}"].description)
                     funcs[i] = (raw, names.get(raw, f"{raw}（?）"), raw in names)
-            return x, funcs, snapshot
+            refused = snapshot is not None and bool(m.net_io_stop_refusal(snapshot[1]))
+            return x, funcs, snapshot, refused, m.net_io_logic_row
 
         def done(result):
             if self.motor is not m:
                 return  # the axis changed while this read was queued
-            x, funcs, snapshot = result
+            x, funcs, snapshot, refused, logic_row = result
             self._read_node = m.node
             self._drive_x = x
             self._snapshot = snapshot
@@ -3628,16 +3999,20 @@ class NetIoPage(ToolPage):
             self.motion_bits = {
                 b for b, (raw, _n, known) in funcs.items() if raw in _MOTION_FUNCTIONS or not known
             }
+            keep_ticks = self._sending or stopping or bool(self._stopped_since(m.node, gen, count))
             for bit in range(15):
-                self.x_vars[bit].set(bool(x >> bit & 1))
+                if not keep_ticks:
+                    self.x_vars[bit].set(bool(x >> bit & 1))
                 self.functions[bit].set(funcs[bit][1] if bit in funcs else "")
             assigned = [b for b in range(15) if b in funcs and funcs[b][0] != 0]
             note = ""
             if snapshot is None:
                 self._blocked = note = T("無法讀取輸入功能（沒有對應的參數檔），不能送出。")
-            elif snapshot[1] & sum(1 << b for b in assigned):
-                self._blocked = note = T(
-                    "參數 09-16 把部分輸入設成反向邏輯（不勾＝開啟），本視窗不支援，不能送出。"
+            elif refused:
+                self._blocked = note = (
+                    T("參數 09-16 不是 0（反向邏輯：不勾＝開啟），本視窗不支援，不能送出。")
+                    if logic_row
+                    else T("參數檔的 09-16 不是 Net IO 作動邏輯，停止時無法確定能關閉輸入，不能送出。")
                 )
             else:
                 self._blocked = ""
@@ -3649,20 +4024,38 @@ class NetIoPage(ToolPage):
         m = self.app.require_motor()
         if m is None:
             return None
-        if self._read_node != m.node:
-            messagebox.showwarning(T("寫入 Net IO X"), T("請先讀取 Node {n} 的 Net IO。", n=m.node))
-            return None
-        if self._blocked:
-            messagebox.showwarning(T("寫入 Net IO X"), self._blocked)
+        if reason := self._unwritable(m):
+            self.app.warn(T("寫入 Net IO X"), reason)
             return None
         return m
 
+    def _unwritable(self, m) -> str:
+        if self._read_node != m.node:
+            return T("請先讀取 Node {n} 的 Net IO。", n=m.node)
+        return self._blocked
+
+    def _stopped_since(self, node: int, gen: int, count: int) -> str:
+        if self.app.net_io_stopped_since(node, gen, count):
+            return self.app.net_io_stopped_text(node)
+        return ""
+
     def _send(self, m, x: int):
-        """Write X only if 09-01..16 still match what the window shows (no stale labels). X = 0 (全部取消) is
-        the stop of this window: the emergency stop neither drops it from the queue nor refuses it."""
-        snapshot, gen = self._snapshot, self.app.stop_gen
+        """Write X only if 09-01..16 still match what the window shows (no stale labels)."""
+        snapshot, gen, count = self._snapshot, self.app.stop_gen, self.app.net_io_stop_count(m.node)
+        if x and (reason := self._stopped_since(m.node, gen, count)):
+            self.app.warn(T("寫入 Net IO X"), reason)
+            return
+
+        stopped = ""
+
+        def stop() -> bool:
+            nonlocal stopped
+            stopped = self._stopped_since(m.node, gen, count)
+            return bool(stopped)
 
         def send():
+            if x and stop():
+                raise SafetyError(stopped)
             if _net_io_params(m) != snapshot:  # also for 0: under inverted 09-16 logic 0 switches inputs on
                 raise ConfigError(
                     T(
@@ -3670,14 +4063,21 @@ class NetIoPage(ToolPage):
                         n=m.node,
                     )
                 )
-            if x and self.app.stop_gen != gen:  # an e-stop landed while this job waited: never switch on
-                raise SafetyError(T("已按緊急停止，Node {n} 的 Net IO 沒有送出。", n=m.node))
             log.info("net io write", node=m.node, x=f"{x:04X}h")
-            m.write_net_io(x, confirm=True)
+            try:
+                m.write_net_io(x, confirm=True, stop=stop if x else None)
+            except SafetyError as exc:
+                if stopped:
+                    raise SafetyError(stopped) from exc
+                raise
 
-        def ended(_result):  # done or failed: read what X is now, from the motor that was written
+        def ended(result):
             self._sending -= 1
-            if not isinstance(_result, JobCancelled) and self.motor is m:
+            if isinstance(result, BaseException) and (
+                stopped or self.app.stop_gen != gen or self.app.net_io_stop_count(m.node) != count
+            ):
+                self.clear_ticks()
+            if not isinstance(result, JobCancelled) and self.motor is m:
                 self.refresh(m)
 
         self._sending += 1
@@ -3688,21 +4088,21 @@ class NetIoPage(ToolPage):
         if m is None:
             return
         x = sum(1 << b for b in self.visible_bits if self.x_vars[b].get())  # unassigned inputs go out as 0
-        on = [f"X{b} {self.functions[b].get()}".strip() for b in range(15) if x >> b & 1]
-        moving = [self.functions[b].get() for b in range(15) if x >> b & 1 and b in self.motion_bits]
-        if not self.app.confirm(
-            T("寫入 Net IO X"),
-            T("Node {n}：送出訊號？\n開啟：{on}", n=m.node, on=", ".join(on) or T("無"))
-            + ("\n\n" + T("會讓馬達運轉：{f}", f=", ".join(moving)) if moving else ""),
-            m,
-        ):
-            return
         self._send(m, x)
 
     def all_off(self):
-        m = self._writable()
+        m = self.app.require_motor()
         if m is None:
             return
-        if not self.app.confirm(T("寫入 Net IO X"), T("Node {n}：全部取消（全部關閉）？", n=m.node)):
+        if reason := self._unwritable(m):
+            self.app.stop_written_net_io([m])
+            self.app.note(f"{T('寫入 Net IO X')}：{reason}", theme.DANGER)
             return
-        self._send(m, 0)
+        self.clear_ticks()
+        log.info("net io all off", node=m.node)
+        self.app.stop_net_io([m])
+
+    def clear_ticks(self):
+        for var in self.x_vars:
+            var.set(False)
+        self._mark()

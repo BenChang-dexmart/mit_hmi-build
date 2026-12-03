@@ -6,11 +6,11 @@ Options given here win over the settings saved by the last session; the others c
 import argparse
 import sys
 
-from .theme import BITRATES, baud, bitrate, sdo_timeout, slave
+from .theme import BITRATES, baud, bitrate, monitor_ms, sdo_timeout, slave
 
 # Saved connection values are used only when they have the right type and a sane range (a hand-edited
 # settings.json must not crash the start-up, nor block the worker for 1e9 s on the first SDO).
-_TYPES = {"backend": str, "channel": str, "bitrate": int, "nodes": str, "current": int}
+_TYPES = {"backend": str, "channel": str, "bitrate": int, "nodes": str, "current": int, "offline_eds": str}
 BACKENDS = ("socketcan", "gs_usb", "uart", "mock", "mock-uart")
 _UART_CHOICES = {
     "protocol": ("rtu", "ascii"),
@@ -39,12 +39,15 @@ def merge_settings(defaults: dict, saved: dict, args: dict) -> dict:
         elif key == "bitrate":
             if value in BITRATES and not isinstance(value, bool):
                 settings[key] = value
-        elif key in ("baud", "slave"):
+        elif key in ("baud", "slave", "monitor_ms"):
             if isinstance(value, int) and not isinstance(value, bool):
                 try:
-                    settings[key] = (baud if key == "baud" else slave)(value)
+                    settings[key] = {"baud": baud, "slave": slave, "monitor_ms": monitor_ms}[key](value)
                 except ValueError:
                     pass
+        elif key == "od":  # 檢視 → OD
+            if isinstance(value, bool):
+                settings[key] = value
         elif key in _UART_CHOICES:
             if value in _UART_CHOICES[key] and type(value) is type(_UART_CHOICES[key][0]):
                 settings[key] = value

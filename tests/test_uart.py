@@ -75,6 +75,45 @@ def test_parameters_monitor_and_commands_over_uart():
         motor.read_monitor()
 
 
+def test_hw_info_reads_a_hmi_region_81h_over_uart():
+    controller, motor, drive, serial = _uart()
+    drive.hw_pages[0] = list(range(32))
+    with controller:
+        info = motor.read_hw_info()
+    assert next(r for r in info.readings if r.key == "HW03").raw == 2
+    # A_HMI tmHMIProcess.cpp: region COM_HW_INFO_INDEX (81h), 32 registers at COM 86
+    assert modbus.read_request(255, 0x8100, 32) in serial.requests
+
+
+def test_hw_info_reads_the_watch_page_from_the_drive_after_the_rows():
+    controller, motor, drive, serial = _uart()
+    drive.hw_pages[0] = list(range(32))
+    with controller:
+        motor.read_hw_info()
+    page_reads = [r for r in serial.requests if r[1] == modbus.READ and r[2] == 0x45]
+    assert len(page_reads) == 2  # a kept block of the first read must not answer the check after the rows
+
+
+def test_hw_info_over_uart_drops_a_page_that_changed_during_the_read():
+    from dexmart.errors import PageChangedError
+
+    controller, motor, drive, _ = _uart()
+    drive.hw_pages[0] = list(range(32))
+    drive.hw_pages[2] = list(range(32))
+    read = motor._sdo.read_u16
+
+    def read_and_switch(index, sub):
+        value = read(index, sub)
+        if index == 0x3081:
+            drive.ram[(9, 17)] = 2  # another master selects page 2 right after a row was read
+        return value
+
+    motor._sdo.read_u16 = read_and_switch
+    with controller:
+        with pytest.raises(PageChangedError, match="page changed from 0 to 2"):
+            motor.read_hw_info()
+
+
 def test_strings_of_com_83():
     controller, motor, drive, _ = _uart(com=83)
     with controller:
@@ -220,6 +259,65 @@ def test_a_late_reply_is_not_taken_for_the_next_answer():
         t._exchange(modbus.read_request(255, 0x8000, 5)[:-2])
     assert t._read(0x0100, 5) == right  # without the drain: 8000h's values (8000h's reply arrives first)
     assert t._read(0x8000, 5)[0] == 86  # the link keeps working
+
+
+def test_a_reply_to_a_request_whose_write_timed_out_is_not_taken_for_the_next_answer():
+    from dexmart.transport.modbus_serial import ModbusSerialTransport
+
+    class StallsOnce(MockSerialPort):
+        stall = False
+
+        def write(self, data):
+            sent = super().write(data)
+            if self.stall:
+                self.stall = False
+                raise TimeoutError("Write timeout")
+            return sent
+
+    port = StallsOnce(MockDrive(node=6), slave=255)
+    t = ModbusSerialTransport(serial_port=port, slave=255, timeout=0.2)
+    right = t._read(0x0100, 5)
+    port.stall, port.late, port.late_by = True, 1, 0.02
+    with pytest.raises(OSError, match="Write timeout"):
+        t._exchange(modbus.read_request(255, 0x8000, 5)[:-2])
+    port.reply_delay = 0.04
+    assert t._read(0x0100, 5) == right
+
+
+def test_the_session_port_is_opened_with_a_write_timeout(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    from dexmart.transport.modbus_serial import WRITE_TIMEOUT_S, ModbusSerialTransport
+
+    opened = {}
+
+    def fake_serial(name, baudrate, **kw):
+        opened.update(kw, name=name)
+        return ScriptedPort({})
+
+    monkeypatch.setitem(sys.modules, "serial", SimpleNamespace(Serial=fake_serial))
+    ModbusSerialTransport("fake-port")
+    assert opened["name"] == "fake-port" and WRITE_TIMEOUT_S <= opened["write_timeout"] < 2 * WRITE_TIMEOUT_S
+
+
+def test_the_session_port_write_timeout_covers_an_eight_drive_free_at_1200_baud_ascii_8e2(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    from dexmart.transport.modbus_serial import WRITE_TIMEOUT_S, ModbusSerialTransport
+
+    opened = {}
+
+    def fake_serial(name, baudrate, **kw):
+        opened.update(kw)
+        return ScriptedPort({})
+
+    monkeypatch.setitem(sys.modules, "serial", SimpleNamespace(Serial=fake_serial))
+    ModbusSerialTransport("fake-port", 1200, protocol="ascii", parity="E", stopbits=2)
+    free = modbus.UART_MULTI_DRIVE["FREE"]
+    frame = modbus.encode(modbus.multidrive_body([(i, free, 0, 0) for i in range(1, 9)]), True)
+    assert opened["write_timeout"] >= len(frame) * 12 / 1200 + WRITE_TIMEOUT_S
 
 
 def line_probe(serial, baud=115200, line=(8, "N", 1)):

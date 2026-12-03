@@ -6,13 +6,14 @@ from dataclasses import dataclass
 from .errors import ConfigError
 
 EEP_BASE = 0x3000  # 3001h..3009h = EEP groups 01..09
-DEFAULT_BASE = 0x300A  # 300Bh..3013h = default values (read-only here)
-MAX_BASE = 0x3014  # 3015h..301Dh = maximum values (read-only here)
-MIN_BASE = 0x301E  # 301Fh..3027h = minimum values (read-only here)
+DEFAULT_BASE = 0x300A  # 300Bh..3013h = default values
+MAX_BASE = 0x3014  # 3015h..301Dh = maximum values
+MIN_BASE = 0x301E  # 301Fh..3027h = minimum values
 RAM_BASE = 0x303C  # 303Dh..3045h = RAM groups 01..09
 _BASES = {"ram": RAM_BASE, "eep": EEP_BASE, "default": DEFAULT_BASE, "max": MAX_BASE, "min": MIN_BASE}
 READ_TARGETS = tuple(_BASES)
 WRITE_TARGETS = ("ram", "eep")
+LIMIT_TABLES = ("default", "max", "min")
 _ID = re.compile(r"(\d{2})-(\d{2})")
 
 
@@ -43,6 +44,17 @@ class ParamId:
         if target not in _BASES:
             raise ConfigError(f"target must be one of {', '.join(READ_TARGETS)}, not {target!r}")
         return _BASES[target] + self.group, self.item
+
+
+def parameter_at(index: int, sub: int) -> tuple[str, str] | None:
+    """('07-23', 'ram') for the object and sub-index that hold a parameter in one of the five tables (the
+    inverse of ParamId.address), else None."""
+    if not 1 <= sub <= 32:
+        return None
+    for target, base in _BASES.items():
+        if 1 <= index - base <= 9:
+            return f"{index - base:02d}-{sub:02d}", target
+    return None
 
 
 @dataclass(frozen=True)

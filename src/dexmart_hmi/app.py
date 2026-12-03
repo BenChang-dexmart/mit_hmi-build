@@ -2,6 +2,8 @@
 quick toolbar down the right edge, connection status bottom-left. MIT control, CiA 402 control and Net IO open
 as separate windows from the 工具 menu and the toolbar (MIT, 402, IO). 語言 switches the interface live."""
 
+import collections
+import itertools
 import json
 import platform
 import sys
@@ -9,16 +11,30 @@ import threading
 import time
 import tkinter as tk
 import zipfile
+from collections import Counter
 from dataclasses import dataclass
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from tkinter import messagebox, ttk
+from typing import AbstractSet, Any, Literal, NamedTuple
 
 from dexmart import Controller, __version__
+from dexmart.errors import (
+    ConfigError,
+    DexmartError,
+    PageChangedError,
+    SdoAbortError,
+    SdoProtocolError,
+    SdoTimeoutError,
+    StopNotSentError,
+)
 from dexmart.models import get_model
+from dexmart.motor import write_refusal
 
 from . import detect, log, search, theme
-from .daterange import MonthCalendar, RangePick, logged_days
+from .daterange import LOG_NAME, MonthCalendar, RangePick, logged_days
 from .i18n import LANGS, T, lang, set_lang
+from .minimaster import Holder, LinkSubIds, RunKind, UnreportedFreeErrors
 from .worker import (
     CANCELLED,
     CMD_DENY,
@@ -30,6 +46,7 @@ from .worker import (
     TIME_OUT,
     JobCancelled,
     Worker,
+    brief,
     describe,
 )
 
@@ -65,6 +82,45 @@ def status_text(status: str) -> tuple[str, str]:
     return table.get(status, (status, theme.DANGER))
 
 
+def hardware_label(version: str) -> str:
+    """1009h with its board letter, 1 = A as the .ddi2 HWInfor page writes it; whether 1009h uses the same
+    numbering is UNKNOWN (docs/ACCEPTANCE.md step 60)."""
+    text = version.strip()
+    if text.isascii() and text.isdigit() and 1 <= int(text) <= 26:
+        return T("{v}（{c} 版）", v=text, c=chr(ord("A") + int(text) - 1))
+    return version
+
+
+def _tooltip(widget: tk.Widget, text: str, delay_ms: int = 500) -> None:
+    """`text` in a small box left of `widget` while the pointer rests on it; gone on leave or click."""
+    shown: dict = {}
+
+    def show():
+        shown.pop("job", None)
+        win = tk.Toplevel(widget)
+        win.wm_overrideredirect(True)
+        tk.Label(win, text=text, bg=theme.PANEL, fg=theme.TEXT, relief="solid", bd=1, padx=6, pady=2).pack()
+        win.update_idletasks()
+        x = widget.winfo_rootx() - win.winfo_reqwidth() - 4
+        y = widget.winfo_rooty() + (widget.winfo_height() - win.winfo_reqheight()) // 2
+        win.wm_geometry(f"+{x}+{y}")
+        shown["win"] = win
+
+    def hide(_event=None):
+        if job := shown.pop("job", None):
+            widget.after_cancel(job)
+        if win := shown.pop("win", None):
+            win.destroy()
+
+    def enter(_event):
+        hide()
+        shown["job"] = widget.after(delay_ms, show)
+
+    widget.bind("<Enter>", enter, add="+")
+    widget.bind("<Leave>", hide, add="+")
+    widget.bind("<ButtonPress>", hide, add="+")
+
+
 def driver_files() -> dict[str, dict[int, tuple[str, str, int]]]:
     """{"OMS2MD1": {100: ("OMS2", "MD1", 100), 101: ...}}: every DRIVERLIST Model+FW with its versions, the
     two lists of A_HMI's 驅動器型號. Empty when the folders cannot be read (the offline view says why)."""
@@ -90,6 +146,11 @@ def parse_nodes(text: str) -> list[int]:
             raise ValueError(f"node ids must be 1-127 in ascending ranges: {part!r}")
         nodes.update(range(a, b + 1))
     return sorted(nodes)
+
+
+class FirstSearch(NamedTuple):
+    backends: list[str]
+    saved: dict
 
 
 @dataclass
@@ -183,7 +244,8 @@ def channel_choices(backend: str, current: str, bitrate: int = 1_000_000) -> tup
             if sys.platform != "win32":
                 return values, current, why
             note = T(
-                "找不到 gs_usb 轉接器：確認 USB 已插上。Windows 請重新執行安裝程式（會安裝 WinUSB 驅動）；免安裝版請依 README.txt 用 Zadig 安裝 WinUSB 驅動。"
+                "找不到 gs_usb 轉接器：確認 USB 已插上。Windows 請重新執行安裝程式並勾選 WinUSB 驅動"
+                "（重裝會清空 driverlist 與 eds 資料夾，自己加的檔案先備份）。"
             )
             return values, current, note + (f"\n{why}" if why else "")
         if backend == "socketcan":
@@ -204,6 +266,19 @@ def channel_choices(backend: str, current: str, bitrate: int = 1_000_000) -> tup
     return values, pick.label, replaced + T("找到 {n} 個通道", n=len(found))
 
 
+def search_after_failure(s: dict, exc: BaseException) -> bool:
+    """A gs_usb connect that could not send (no ACK: the adapter is not on the motor bus) or that no node
+    answered: with two adapters plugged in, the drive may sit on the other channel, so the search runs."""
+    from dexmart.errors import SdoTimeoutError, TransportError
+
+    if s["backend"] != "gs_usb":
+        return False
+    text = str(exc)
+    return (isinstance(exc, TransportError) and "send failed" in text) or (
+        isinstance(exc, SdoTimeoutError) and text.startswith("no node answered")
+    )
+
+
 def user_backends() -> list[str]:
     """Interfaces offered in 連線設定: what works on this OS. mock and mock-uart stay command-line options for
     tests and demos; socketcan is Linux only, gs_usb is offered on Windows (on Linux it detaches can0)."""
@@ -211,8 +286,9 @@ def user_backends() -> list[str]:
 
 
 def search_backends(current: str) -> list[str]:
-    """What 自動搜尋 goes through: every interface the dialog offers; a run on a mock backend searches the mocks."""
-    return list(search.MOCK_BACKENDS) if current in search.MOCK_BACKENDS else user_backends()
+    offered = list(search.MOCK_BACKENDS) if current in search.MOCK_BACKENDS else user_backends()
+    uart = current in UART_BACKENDS
+    return [b for b in offered if (b in UART_BACKENDS) == uart]
 
 
 UART_BACKENDS = search.UART_BACKENDS
@@ -330,8 +406,10 @@ class ConnectDialog(tk.Toplevel):
     _searching = False
     connect_requested = False  # the operator took a find in the chooser: connect once the dialog closes
 
-    def __init__(self, master, settings: dict):
+    def __init__(self, master, settings: dict, failed: BaseException | None = None):
+        """failed: the gs_usb connect error that opened this dialog; it searches the gs_usb channels at once."""
         super().__init__(master)
+        self.failed = failed
         self.title(T("連線設定"))
         self.resizable(False, False)
         self.configure(background=theme.BG)
@@ -417,6 +495,8 @@ class ConnectDialog(tk.Toplevel):
         self.protocol("WM_DELETE_WINDOW", self.destroy)
         theme.center(self, master)
         theme.modal(self, master)
+        if failed is not None:
+            self.after_idle(lambda: self.winfo_exists() and self._search_clicked())
 
     def _backend_box(self, parent):
         """Shows labels (gs_usb（SocketCAN）); vars["backend"] keeps the backend name."""
@@ -454,7 +534,6 @@ class ConnectDialog(tk.Toplevel):
             self.vars["stopbits"].set("1")
 
     def _rs_radio_frame(self, parent) -> ttk.Frame:
-        """Two side-by-side radio buttons for RS-232 / RS-485, sharing self.rs485."""
         frame = ttk.Frame(parent)
         ttk.Radiobutton(
             frame, text="RS-232", variable=self.rs485, value=False, command=self._rs485_changed
@@ -502,7 +581,7 @@ class ConnectDialog(tk.Toplevel):
                 **{key: check(self.vars[key].get()) for key, check in used.items()},
             }
         except ValueError as exc:
-            messagebox.showerror(T("連線設定"), T("數值錯誤：{e}", e=exc), parent=self)
+            self.nametowidget(".").error(T("連線設定"), T("數值錯誤：{e}", e=exc), parent=self)
             return
         for key, check in unused.items():  # a bad value is left out: the saved setting stays
             try:
@@ -534,12 +613,12 @@ class ConnectDialog(tk.Toplevel):
                 pass
         return saved
 
-    def _search_clicked(self, deep: bool = False, only: frozenset | None = None):
-        """自動搜尋: every channel of every interface at every setting (reads only) until a drive answers.
+    def _search_clicked(self, first: FirstSearch | None = None, only: frozenset | None = None):
+        """自動搜尋: every channel of the selected interface family (CAN or UART) at every setting (reads only).
         It runs on its own thread so the dialog keeps painting; the button becomes 停止, which ends the search
         between two attempts. The dialog cannot close meanwhile, because the search holds an adapter (gs_usb
-        opens once). deep: the slave ids the first search left out (_search_done asks first), only on the
-        (backend, channel) pairs in `only` (the ones that opened)."""
+        opens once). With `first`, it searches the slave ids that search left out, only on the (backend,
+        channel) pairs in `only`."""
         if self._searching:
             self._stop.set()
             self.search_button.state(["disabled"])
@@ -549,8 +628,14 @@ class ConnectDialog(tk.Toplevel):
             self.search_button.state(["disabled"])
             return
         s = {k: v.get() for k, v in self.vars.items()}
-        backends, saved = search_backends(s["backend"]), self._saved_link(s)
-        out = []
+        failed, self.failed = self.failed, None
+        deep = first is not None
+        if deep:
+            backends, saved = first
+        else:
+            backends = ["gs_usb"] if failed else search_backends(s["backend"])
+            saved = self._saved_link(s)
+        out, planned = [], []
         self._stop.clear()
 
         def work():
@@ -563,6 +648,7 @@ class ConnectDialog(tk.Toplevel):
                     deep=deep,
                     only=only,
                 )
+                planned.append(len({(a.backend, a.channel) for a in plan.attempts}))
                 result = search.run(
                     plan,
                     lambda a: probe_attempt(a, s),
@@ -586,7 +672,9 @@ class ConnectDialog(tk.Toplevel):
             self.search_button.state(["!disabled"])
             self.configure(cursor="")
             self.note.configure(text="")
-            self._search_done(out[0], None if deep else (backends, saved))
+            self._search_done(
+                out[0], None if deep or failed else FirstSearch(backends, saved), failed, sum(planned)
+            )
 
         self._searching = True
         self._progress = ""
@@ -599,12 +687,21 @@ class ConnectDialog(tk.Toplevel):
         if not self._searching:
             super().destroy()
 
-    def _search_done(self, outcomes, more=None):
-        """more: (backends, saved) of a first search, so that one that found nothing can offer the rest."""
+    def _search_done(
+        self,
+        outcomes,
+        more: FirstSearch | None = None,
+        failed: BaseException | None = None,
+        channels_searched: int = 0,
+    ):
+        """With `more`, a search that found nothing offers the slave ids it left out."""
         title = T("自動搜尋")
         if isinstance(outcomes, Exception):
             log.info("search", error=f"{type(outcomes).__name__}: {outcomes}")
-            messagebox.showerror(title, describe(outcomes), parent=self)
+            if failed:
+                self._failed_error(failed, channels_searched=channels_searched)
+            else:
+                messagebox.showerror(title, describe(outcomes), parent=self)
             return
         found = [o.found for o in outcomes if o.found]
         if found:  # what answered may not be a drive: only the operator's OK connects
@@ -621,6 +718,12 @@ class ConnectDialog(tk.Toplevel):
                 return
             if not all(f.candidate for f in found):
                 return
+            if failed:
+                self._failed_error(failed)
+                return
+        if failed:
+            self._failed_error(failed, channels_searched=channels_searched)
+            return
         if self._stop.is_set():
             self.note.configure(text=T("已停止"))
             return
@@ -639,7 +742,12 @@ class ConnectDialog(tk.Toplevel):
         minutes = max(1, round(search.seconds(rest) / 60))
         ask = T("站號 33～254 還沒有搜尋，約需 {n} 分鐘，可隨時按「停止」。要繼續嗎？", n=minutes)
         if messagebox.askyesno(title, text + "\n\n" + ask, parent=self):
-            self._search_clicked(deep=True, only=opened)
+            self._search_clicked(first=more, only=opened)
+
+    def _failed_error(self, failed: BaseException, *, channels_searched: int = 0):
+        several = channels_searched > 1 and not self._stop.is_set()
+        more = T("可能選到沒接馬達匯流排的通道；自動搜尋其他通道也沒有找到驅動器。") if several else ""
+        self.nametowidget(".").error(T("連線"), describe(failed, more), parent=self)
 
     def _apply(self, found: "search.Found"):
         values = search.form_values(found)
@@ -756,8 +864,8 @@ class LogWindow(tk.Toplevel):
 
     def _open_export(self) -> None:
         """Guard: refuse while MIT streams (a modal dialog would hide the stop button)."""
-        app = self.master
-        if hasattr(app, "mit_active") and app.mit_active():
+        app: Any = self.master
+        if app.mit_active():
             app.warn(T("匯出日誌…"), T("MIT 控制執行中，請先停止。"))
             return
         LogExportDialog(self, self.directory)
@@ -773,8 +881,6 @@ class LogExportDialog(tk.Toplevel):
     """匯出日誌…: export lines from the current session or from a day range clicked on a month calendar."""
 
     def __init__(self, master, directory: Path):
-        from datetime import date, timedelta
-
         super().__init__(master)
         self.directory = directory
         self.title(T("匯出日誌…"))
@@ -830,8 +936,6 @@ class LogExportDialog(tk.Toplevel):
         self.range_text.configure(text=self.pick.text())
 
     def _fill_preset(self, days: int) -> None:
-        from datetime import date, timedelta
-
         today = date.today()
         self.pick.set(today - timedelta(days=days - 1), today)
         self.calendar.show_month(today)
@@ -854,49 +958,41 @@ class LogExportDialog(tk.Toplevel):
         if not dest:
             return
 
-        import re
-
+        app = self.nametowidget(".")
         dest_path = Path(dest).resolve()
-        if dest_path.parent == self.directory.resolve() and re.match(r"hmi-\d{8}\.log$", dest_path.name):
-            messagebox.showerror(T("匯出日誌…"), T("不能覆寫來源日誌檔案"), parent=self)
+        if dest_path.parent == self.directory.resolve() and LOG_NAME.match(dest_path.name):
+            app.error(T("匯出日誌…"), T("不能覆寫來源日誌檔案"), parent=self)
             return
 
         try:
             lines = self._collect_lines()
         except (OSError, ValueError) as exc:
-            messagebox.showerror(T("匯出日誌…"), str(exc), parent=self)
+            app.error(T("匯出日誌…"), str(exc), parent=self)
             return
 
         if not lines:
-            messagebox.showinfo(T("匯出日誌…"), T("沒有連線記錄可匯出"), parent=self)
+            app.info(T("匯出日誌…"), T("沒有連線記錄可匯出"), parent=self)
             return
 
         try:
             Path(dest).write_text("\n".join(lines) + "\n", encoding="utf-8")
         except OSError as exc:
-            messagebox.showerror(T("匯出日誌…"), str(exc), parent=self)
+            app.error(T("匯出日誌…"), str(exc), parent=self)
             return
 
-        messagebox.showinfo(T("匯出日誌…"), T("已存到 {p}", p=dest), parent=self)
+        app.info(T("匯出日誌…"), T("已存到 {p}", p=dest), parent=self)
         self.destroy()
 
     def _collect_lines(self) -> list[str]:
         if self.mode.get() == "session":
             return self._session_lines()
-
         return self._range_lines(self.pick.start, self.pick.end)
 
     def _session_lines(self) -> list[str]:
-        from datetime import datetime
-
         if log.session_start is None or log.path is None:
             return []
         cutoff = datetime.fromtimestamp(log.session_start)
-        try:
-            raw = log.path.read_text(encoding="utf-8", errors="replace").splitlines()
-        except OSError as exc:
-            raise OSError(str(exc)) from exc
-
+        raw = log.path.read_text(encoding="utf-8", errors="replace").splitlines()
         result: list[str] = []
         include = False
         for line in raw:
@@ -911,21 +1007,14 @@ class LogExportDialog(tk.Toplevel):
         return result
 
     def _range_lines(self, from_date, to_date) -> list[str]:
-        import re
-
         from_name = from_date.strftime("hmi-%Y%m%d.log")
         to_name = to_date.strftime("hmi-%Y%m%d.log")
         files = sorted(
-            f
-            for f in self.directory.iterdir()
-            if re.match(r"hmi-\d{8}\.log$", f.name) and from_name <= f.name <= to_name
+            f for f in self.directory.iterdir() if LOG_NAME.match(f.name) and from_name <= f.name <= to_name
         )
         result: list[str] = []
         for f in files:
-            try:
-                result.extend(f.read_text(encoding="utf-8", errors="replace").splitlines())
-            except OSError as exc:
-                raise OSError(str(exc)) from exc
+            result.extend(f.read_text(encoding="utf-8", errors="replace").splitlines())
         return result
 
 
@@ -1041,10 +1130,11 @@ class AdvancedDialog(tk.Toplevel):
     def _allowed(self) -> bool:
         return self.app.motor is None or not self._busy(T("驅動器型號"), self.app.motor)
 
-    def _busy(self, title: str, m) -> bool:
+    def _busy(self, title: str, m, gen: int | None = None) -> bool:
         """True, with a box, while a control window or a Net IO run input holds motor m (the change clears
-        prepare() and the pages are bound again)."""
-        if self.app.refuse_while_controlled(title, m):
+        prepare() and the pages are bound again). gen: also True, silently, after a stop since stop count gen."""
+        app = self.app
+        if not app.still_free_after_confirm(title, m, app.stop_gen if gen is None else gen):
             return True
         if self.app.mit_group.active():  # driver_file_changed rebinds every page: the group would get FD
             self.app.warn(title, T("MIT 多軸控制執行中，請先停止。"), parent=self)
@@ -1089,12 +1179,12 @@ class AdvancedDialog(tk.Toplevel):
         typed = self.password.get()
         self.password.set("")
         level = 3 if typed == PASSWORD else 0
-        self.app.set_access_level(level)
+        if not self.app.set_access_level(level):
+            self._show()
+            return
         self.app.send_access_level()
         self._show()
-        if messagebox.askyesno(
-            T("存取等級"), T("存取等級已設為 {n}，是否關閉進階設定？", n=level), parent=self
-        ):
+        if self.app.ask(T("存取等級"), T("存取等級已設為 {n}，是否關閉進階設定？", n=level), parent=self):
             self.destroy()
 
     # ---------------------------------------------------------------- 進階工具
@@ -1103,7 +1193,8 @@ class AdvancedDialog(tk.Toplevel):
         access level, as in A_HMI."""
         app = self.app
         m = app.require_motor()
-        if m and not self._busy(title, m) and app.confirm(title, text):
+        gen = app.stop_gen
+        if m and not self._busy(title, m) and app.confirm(title, text) and not self._busy(title, m, gen):
 
             def done(_result):
                 app.note(T("{what}：已送出", what=title), theme.OK)
@@ -1156,7 +1247,14 @@ class TimingDialog(tk.Toplevel):
             ),
             (
                 T("監視資料更新間隔（ms）"),
-                ttk.Spinbox(box, from_=100, to=5000, increment=100, textvariable=monitor.interval, width=6),
+                ttk.Spinbox(
+                    box,
+                    from_=theme.MONITOR_MIN_MS,
+                    to=5000,
+                    increment=10,
+                    textvariable=monitor.interval,
+                    width=6,
+                ),
             ),
         ]
         for r, (label, widget) in enumerate(rows):
@@ -1172,9 +1270,16 @@ class TimingDialog(tk.Toplevel):
         try:
             self.app.settings["sdo_timeout"] = theme.sdo_timeout(self.sdo.get())
         except ValueError:
-            messagebox.showerror(T("連線與更新"), T("SDO 逾時要是 0.05～10 秒"), parent=self)
+            self.app.error(T("連線與更新"), T("SDO 逾時要是 0.05～10 秒"), parent=self)
             return
+        try:
+            ms = theme.monitor_ms(self.app.pages["monitor"].interval.get())
+        except (tk.TclError, ValueError):
+            self.app.error(T("連線與更新"), T("監視資料更新間隔要是 20～5000 ms"), parent=self)
+            return
+        self.app.settings["monitor_ms"] = ms
         self.app.save()
+        self.app.pages["monitor"].restart_ticks()
         self.destroy()
 
 
@@ -1186,11 +1291,13 @@ class App(tk.Tk):
             **settings,
         }  # __main__ merged the saved connection and the command line
         set_lang(theme.load_settings().get("lang", "zh_TW"))
+        self.controller: Controller | None = None
         self.access_level = 0  # A_HMI 存取等級, 0 or 3: never saved, every start is level 0
+        self._hweep_window = None  # the open 驅動器資料 window that lists HWEEP rows
+        self.param_writes = 0  # batch parameter writes queued or running (submit_write)
         self.title("Dexmart HMI")
         self.geometry("1100x700")
-        self.minsize(820, 520)
-        self.controller: Controller | None = None
+        self.minsize(820, 570)
         self.motor = None
         self.online: set[int] = set()
         self.model_source: dict[int, str] = {}  # node -> "device_name" (1008h matched) or "dialog"
@@ -1199,6 +1306,13 @@ class App(tk.Tk):
         self.stop_gen = (
             0  # bumped by every stop: a confirmed Enable that has not run yet must not run after it
         )
+        self._stops_all = 0
+        self._stops_axis: collections.Counter[int] = collections.Counter()
+        self.stop_threads: tuple[threading.Thread, ...] = ()
+        self._net_io_stop_counts: dict[int, int] = {}
+        self._net_io_stop_tickets = itertools.count(1)
+        self._net_io_stops_pending: Counter[int] = Counter()
+        self._net_io_stops_lock = threading.Lock()
         self._connecting = False
         self.calc_target = "eep"  # 小算盤 寫入對象: the last one written in this run (A_HMI's 數值 at start)
         self.retry_s = 10.0  # one offline node is read again this often (in turn when several are offline:
@@ -1235,9 +1349,19 @@ class App(tk.Tk):
         theme.save_settings({"lang": lang(), "connection": connection})
 
     # ------------------------------------------------------------------ access level (A_HMI 存取等級)
+    @property
+    def access_level(self) -> int:
+        return self._access_level
+
+    @access_level.setter
+    def access_level(self, level: int) -> None:
+        self._access_level = level
+        if self.controller is not None:
+            self.controller.access_level = level
+
     def locked(self, entry) -> bool:
-        """An engineer-level parameter (.mdi2 Lv = 1) at access level 0: not named and not written."""
-        return self.access_level < 3 and getattr(entry, "lv", "") == "1"
+        """A row Motor refuses at this access level: not named and not written."""
+        return entry is not None and write_refusal(entry, self.access_level) is not None
 
     def locked_ids(self, catalog) -> set[str]:
         return {pid for pid, e in (catalog or {}).items() if self.locked(e)}
@@ -1245,18 +1369,32 @@ class App(tk.Tk):
     def require_level(self, title: str) -> bool:
         if self.access_level >= 3:
             return True
-        messagebox.showwarning(title, T("需要存取等級 3：到 進階 → 進階設定 輸入密碼。"))
+        self.warn(title, T("需要存取等級 3：到 進階 → 進階設定 輸入密碼。"))
         return False
 
-    def set_access_level(self, level: int):
+    def set_access_level(self, level: int) -> bool:
+        """False, with a status-bar note, while a batch parameter write is queued or running (submit_write):
+        its rows were chosen for the level it started with, and Motor.write_many knows no access level."""
+        if level != self.access_level and self.param_writes:
+            log.info("access level refused", level=level, kept=self.access_level, writes=self.param_writes)
+            self.note(
+                T("參數寫入進行中，存取等級維持 {n}，寫入結束後再變更。", n=self.access_level), theme.DANGER
+            )
+            return False
         self.access_level = level
         log.info("access level", level=level)
+        if level < 3 and self._hweep_window is not None:  # its HWEEP rows are level 3 only
+            if self._hweep_window.winfo_exists():
+                self._hweep_window.destroy()
+            self._hweep_window = None
         self._retitle()
         self.pages["params"]._fill()  # engineer-level names appear or go
+        self.pages["od"].rename()
         for window in self.winfo_children():
             if type(window).__name__ == "FileWindow":
                 window._fill()
         self.note(T("存取等級 {n}", n=level), theme.OK if level else theme.MUTED)
+        return True
 
     def send_access_level(self):
         """Write the level to the connected drives, as A_HMI does on Ok (Motor.write_access_level). Left out:
@@ -1265,7 +1403,7 @@ class App(tk.Tk):
         abort (no such object in that firmware) is logged only, any other failure also shows in the status bar."""
         if self.controller is None:
             return
-        level, motors, skipped = self.access_level, [], []
+        level, motors, skipped, gen = self.access_level, [], [], self.stop_gen
         for node in sorted(self.online):
             m = self.controller.motors[node]
             (skipped if self.control_holder(m) else motors).append(m)
@@ -1275,11 +1413,14 @@ class App(tk.Tk):
 
             sent, refused, failed = [], {}, {}
             for m in motors:
+                if self.stop_gen != gen:
+                    refused[m.node] = "emergency stop"
+                    continue
                 try:
                     if m.driver is None and not m.verified:
                         refused[m.node] = "no parameter file"
                         continue
-                    m.write_access_level(level)
+                    m.write_access_level(level, stop=lambda: self.stop_gen != gen)
                     sent.append(m.node)
                 except SdoAbortError as exc:
                     refused[m.node] = str(exc)
@@ -1323,6 +1464,25 @@ class App(tk.Tk):
         self.fonts = theme.apply(self, lang())
         self.body = ttk.Frame(self)
         self.body.pack(fill="both", expand=True)
+        header = tk.Frame(self.body, bg=theme.BANNER_BG)  # height follows the font, so scaling never clips it
+        header.pack(side="top", fill="x")
+        brand = ("TkHeadingFont", 15, "bold")
+        self._icons = theme.window_icons(self)
+        if self._icons:
+            self.iconphoto(True, *self._icons)
+        self._logo = theme.logo(self, brand)
+        if self._logo is not None:
+            self._logo_label = tk.Label(header, image=self._logo, bg=theme.BANNER_BG)
+        else:
+            self._logo_label = tk.Label(header, text="DEXMART", bg=theme.BANNER_BG, fg=theme.TEXT, font=brand)
+        self._logo_label.pack(side="left", padx=(14, 0), pady=6)
+        tk.Label(header, text="HMI", bg=theme.BANNER_BG, fg=theme.ACCENT, font=brand).pack(
+            side="left", padx=(8, 0), pady=6
+        )
+        tk.Label(header, text=f"v{__version__}", bg=theme.BANNER_BG, fg=theme.MUTED).pack(
+            side="right", padx=14
+        )
+        tk.Frame(self.body, bg=theme.BRAND_TEAL, height=3).pack(side="top", fill="x")
         status = ttk.Frame(self.body, style="Status.TFrame", padding=(8, 3))
         status.pack(side="bottom", fill="x")
         self.status_dot = tk.Label(status, text="●", bg=theme.PANEL, font=("TkDefaultFont", 11))
@@ -1335,7 +1495,7 @@ class App(tk.Tk):
         tools = tk.Frame(self.body, bg=theme.PANEL, highlightthickness=1, highlightbackground=theme.BORDER)
         tools.pack(side="right", fill="y")
 
-        def tool(text, cmd, fg, bg=theme.BG, width=2):
+        def tool(text, tip, cmd, fg, bg=theme.BG, width=2):
             b = tk.Button(
                 tools,
                 text=text,
@@ -1353,25 +1513,26 @@ class App(tk.Tk):
                 highlightbackground=theme.BORDER,
                 cursor="hand2",
             )
+            _tooltip(b, tip)
             return b
 
-        self.btn_connect = tool("✔", self.connect, theme.OK)
-        self.btn_disconnect = tool("✖", self.disconnect, theme.DANGER)
+        self.btn_connect = tool("✔", T("連線"), self.connect, theme.OK)
+        self.btn_disconnect = tool("✖", T("中斷連線"), self.disconnect, theme.DANGER)
         top = [
             self.btn_connect,
             self.btn_disconnect,
-            tool("MIT", self.open_mit, "#ffffff", theme.ACCENT, width=3),
-            tool("402", self.open_cia402, "#ffffff", theme.ACCENT, width=3),
-            tool("IO", self.open_netio, "#ffffff", theme.ACCENT),
-            tool("▦", self.open_overview, theme.ACCENT),
-            tool("⚙", self.edit_settings, theme.ACCENT),
+            tool("MIT", T("MIT 控制"), self.open_mit, theme.ON_ACCENT, theme.ACCENT, width=3),
+            tool("402", T("CiA 402 控制"), self.open_cia402, theme.ON_ACCENT, theme.ACCENT, width=3),
+            tool("IO", T("Net IO"), self.open_netio, theme.ON_ACCENT, theme.ACCENT),
+            tool("╬", T("多軸總覽"), self.open_overview, theme.ACCENT),
+            tool("⚙", T("連線設定"), self.edit_settings, theme.ACCENT),
         ]
         for b in top:
             b.pack(side="top", pady=(6, 0), padx=6, ipadx=4, ipady=4)
         bottom = [
-            tool("■", self.emergency_stop, "#ffffff", "#8c0000"),
-            tool("C", self.configure_drive, "#ffffff", theme.ACCENT),
-            tool("R", self.alarm_reset, "#ffffff", theme.DANGER),
+            tool("■", T("緊急停止 (Esc)"), self.emergency_stop, theme.ON_ACCENT, theme.STOP_BG),
+            tool("C", "Configure", self.configure_drive, theme.ON_ACCENT, theme.ACCENT),
+            tool("R", "Alarm Reset", self.alarm_reset, theme.ON_ACCENT, theme.DANGER),
         ]
         for b in bottom:
             b.pack(side="bottom", pady=(0, 6), padx=6, ipadx=4, ipady=4)
@@ -1387,6 +1548,7 @@ class App(tk.Tk):
         self.notebook = ttk.Notebook(self.body)
         self.notebook.pack(side="left", fill="both", expand=True, padx=(6, 4), pady=(4, 2))
 
+        from .od_page import OdPage
         from .pages import Cia402Window, DiagnosisPage, MitWindow, MonitorPage, NetIoWindow, ParamsPage
 
         self.pages = {}
@@ -1394,10 +1556,12 @@ class App(tk.Tk):
             ("params", T("參數"), ParamsPage),
             ("monitor", T("監視資料"), MonitorPage),
             ("diag", T("診斷"), DiagnosisPage),
+            ("od", T("CANopen OD（物件字典）"), OdPage),
         ):
             page = cls(self.notebook, self)
             self.notebook.add(page, text=title)
             self.pages[key] = page
+        self.show_od()
         self.mit = MitWindow(self)  # tool windows exist all the time, hidden until opened
         from .mit_group_window import MitGroupWindow
 
@@ -1452,7 +1616,7 @@ class App(tk.Tk):
                 ("離開", self._quit),
             ],
         )
-        cascade(
+        view = cascade(
             "檢視",
             [
                 ("驅動器資料", self.show_info),
@@ -1460,8 +1624,14 @@ class App(tk.Tk):
                 None,
                 ("監視資料（另開視窗）", lambda: self.detach("monitor")),
                 ("診斷（另開視窗）", lambda: self.detach("diag")),
+                None,
             ],
         )
+        self.od_var = tk.BooleanVar(value=self.settings.get("od") is True)
+        od_label = "CANopen OD（物件字典）"
+        view.add_checkbutton(label=T(od_label), variable=self.od_var, command=self._od_toggled)
+        self._view_menu = view  # show_od() switches its last entry, this one
+        self._menu_labels.append((view, view.index("end"), od_label))
         cascade(
             "工具",
             [
@@ -1481,8 +1651,14 @@ class App(tk.Tk):
         cascade(
             "進階",
             [
-                ("進階設定", lambda: AdvancedDialog(self, self)),
-                ("連線與更新", lambda: TimingDialog(self, self)),
+                (
+                    "進階設定",
+                    lambda: self.refuse_modal_while_mit(T("進階設定")) or AdvancedDialog(self, self),
+                ),
+                (
+                    "連線與更新",
+                    lambda: self.refuse_modal_while_mit(T("連線與更新")) or TimingDialog(self, self),
+                ),
             ],
         )
         lang_menu = tk.Menu(menu, tearoff=False)
@@ -1497,12 +1673,27 @@ class App(tk.Tk):
             "幫助",
             [
                 ("使用說明書", self.open_manual),
-                ("檢視日誌", lambda: LogWindow(self)),
+                ("檢視日誌", self.open_log),
                 ("匯出診斷包…", self.export_diagnostics_dialog),
                 ("關於", self.show_about),
             ],
         )
         self.configure(menu=menu)
+
+    def _od_toggled(self):
+        self.settings["od"] = self.od_var.get()
+        self.save()
+        self.show_od()
+        self.pages["od"].refresh()
+        if self.od_var.get():
+            self.notebook.select(self.pages["od"])
+
+    def show_od(self, uart: bool = False):
+        """The OD tab, right after 診斷, follows 檢視 → OD. A UART link has no object dictionary: the tab and
+        the menu entry are off while it is connected."""
+        self._view_menu.entryconfigure("end", state="disabled" if uart else "normal")
+        on = self.od_var.get() and not uart
+        self.notebook.tab(self.pages["od"], state="normal" if on else "hidden")
 
     def _label_menu(self):
         for sub, index, text in self._menu_labels:
@@ -1514,7 +1705,7 @@ class App(tk.Tk):
         if code == lang():
             return
         if self.mit_active():
-            messagebox.showwarning(T("語言"), T("MIT 控制執行中，請先停止再切換語言。"))
+            self.warn(T("語言"), T("MIT 控制執行中，請先停止再切換語言。"))
             self.lang_var.set(lang())
             return
         if self.cia402.active():  # the rebuild would drop the window while the drive stays enabled
@@ -1529,6 +1720,10 @@ class App(tk.Tk):
                 T("語言"),
                 T("Multi-Drive 視窗送過運轉指令或有指令未完成，請先關閉該視窗（會送 FREE）再切換語言。"),
             )
+            self.lang_var.set(lang())
+            return
+        if self.minimaster.busy():
+            self.warn(T("語言"), T("Mini-Master 有指令執行中或讓馬達運轉中，請先停止再切換語言。"))
             self.lang_var.set(lang())
             return
         if self.netio.page.motion_on():  # the new window would not know the input is on (as select_axis)
@@ -1546,7 +1741,7 @@ class App(tk.Tk):
 
     def _rebuild(self):
         self._close_axis_windows()  # reopened in the new language on demand
-        capture = self.minimaster.capture  # the bus capture outlives the window rebuild
+        old = self.minimaster
         for page in self._listeners:
             page.on_disconnected()
         for win in (
@@ -1563,7 +1758,12 @@ class App(tk.Tk):
         self._label_menu()
         self._build()
         self._retitle()
-        self.minimaster.capture = capture
+        self.minimaster.capture, self.minimaster.held, self.minimaster.pending, self.minimaster.subids = (
+            old.capture,
+            old.held,
+            old.pending,
+            old.subids,
+        )
         if self.motor is not None:
             self._show_connection()
             for page in self._listeners:
@@ -1630,13 +1830,30 @@ class App(tk.Tk):
     # ------------------------------------------------------------------ helpers for pages
     def require_motor(self):
         if self.motor is None:
-            messagebox.showwarning(T("未連線"), T("請先連線"))
+            self.warn(T("未連線"), T("請先連線"))
             return None
         return self.motor
 
-    def run(self, fn, done=None, what: str = "", *, keep: bool = False, on_error=None):
+    def submit_write(self, fn, done, error, *, keep: bool = False) -> None:
+        """Queue a job that writes a batch of parameters. set_access_level refuses from here until the job's
+        done or error callback has run (a job the emergency stop drops gets its error callback too)."""
+        self.param_writes += 1
+
+        def ended(callback):
+            def call(result):
+                self.param_writes -= 1
+                callback(result)
+
+            return call
+
+        self.worker.submit(fn, ended(done), ended(error), keep=keep)
+
+    def run(
+        self, fn, done=None, what: str = "", *, keep: bool = False, on_error=None, writes_params: bool = False
+    ):
         """Run fn() on the worker; errors pop up with `what` as title (status bar only while MIT runs).
-        on_error(exc), if given, runs first on any failure, a cancelled job included (to reset a status line)."""
+        on_error(exc), if given, runs first on any failure, a cancelled job included (to reset a status line).
+        writes_params: fn writes a batch of parameters (submit_write)."""
 
         def error(exc):
             if on_error is not None:
@@ -1648,7 +1865,8 @@ class App(tk.Tk):
                     )
                 return
             log.info("action", what=what, error=f"{type(exc).__name__}: {exc}")
-            if self.mit_active():  # no modal box while MIT runs: it would hide the stop button
+            # no modal box while MIT runs: it would hide the stop button
+            if self.mit_active() and not isinstance(exc, StopNotSentError):
                 self._set_status(T("{what} 失敗", what=what or T("錯誤")), exc)
                 return
             messagebox.showerror(what or T("錯誤"), describe(exc))
@@ -1659,7 +1877,10 @@ class App(tk.Tk):
             if done is not None:
                 done(result)
 
-        self.worker.submit(fn, ok, error, keep=keep)
+        if writes_params:
+            self.submit_write(fn, ok, error, keep=keep)
+        else:
+            self.worker.submit(fn, ok, error, keep=keep)
 
     def open_copy(self):
         if self.require_motor() is None:
@@ -1713,16 +1934,18 @@ class App(tk.Tk):
         )
 
     # ------------------------------------------------------------------ connection
-    def edit_settings(self):
-        dialog = ConnectDialog(self, self.settings)
+    def edit_settings(self, failed: BaseException | None = None):
+        if self.refuse_modal_while_mit(T("連線設定")):
+            return
+        dialog = ConnectDialog(self, self.settings, failed)
         self.wait_window(dialog)
         if dialog.result:
             self.settings.update(dialog.result)
             self.save()
             if dialog.connect_requested:
-                self.connect()
+                self.connect(search_on_failure=False)
 
-    def connect(self):
+    def connect(self, search_on_failure: bool = True):
         if self.controller is not None or self._connecting:
             return
         self._connecting = True
@@ -1781,15 +2004,21 @@ class App(tk.Tk):
             if isinstance(result, BaseException):
                 self._update_buttons()
                 self._set_status(READY, None)
-                if not isinstance(result, JobCancelled):
-                    log.info("connect", error=f"{type(result).__name__}: {result}")
+                if isinstance(result, JobCancelled):
+                    return
+                log.info("connect", error=f"{type(result).__name__}: {result}")
+                if search_on_failure and search_after_failure(s, result):
+                    self.after(0, lambda: self.edit_settings(failed=result))
+                else:
                     messagebox.showerror(T("連線"), describe(result))
                 return
-            log.session_start = (
-                int(time.time() * 1000) / 1000.0
-            )  # truncate to ms so connect record is included
+            # truncated to ms like the log's timestamps, so the connect record is included
+            log.session_start = int(time.time() * 1000) / 1000.0
             log.info("connect", backend=s["backend"], channel=s["channel"], online=list(result[1]))
-            self.controller, online, current, self.model_source = result
+            controller, online, current, self.model_source = result
+            controller.access_level = self.access_level
+            self.minimaster.subids = LinkSubIds()
+            self.controller = controller
             self.online = set(online)
             self._last_retry, self._tried = 0.0, {}
             self.motor = self.controller.motors[current]
@@ -1846,10 +2075,10 @@ class App(tk.Tk):
         if self.controller is None or self.motor is None or node == self.motor.node:
             return
         if node not in self.online:
-            messagebox.showwarning(T("目前軸"), T("Node {n} 離線，不能切換。", n=node))
+            self.warn(T("目前軸"), T("Node {n} 離線，不能切換。", n=node))
             return
         if self.mit_active():
-            messagebox.showwarning(T("目前軸"), T("MIT 控制執行中，請先停止再切換軸。"))
+            self.warn(T("目前軸"), T("MIT 控制執行中，請先停止再切換軸。"))
             return
         if self.cia402.active():  # same as MIT: the drive stays enabled and its window would be gone
             messagebox.showwarning(
@@ -1872,6 +2101,14 @@ class App(tk.Tk):
 
     def driver_file_changed(self, m):
         """After Motor.use_driver_file(): every page reads its names, ranges and monitor items again."""
+        from .pages import CalcDialog
+
+        for window in list(self.axis_windows.values()):
+            if window.node == m.node:  # its rows and links come from the old file; reopened on demand
+                window.close()
+        for window in self.winfo_children():
+            if isinstance(window, CalcDialog) and window.motor is m:  # names and range of the old file
+                window.destroy()
         if m is not self.motor:
             return
         for page in self._listeners:
@@ -1903,7 +2140,7 @@ class App(tk.Tk):
         """True, with a box, on a UART link: this function needs CAN frames."""
         if self.controller is None or self.controller.can_frames:
             return False
-        messagebox.showwarning(title, T("{w} 需要 CAN 連線，UART 連線不能使用。", w=title))
+        self.warn(title, T("{w} 需要 CAN 連線，UART 連線不能使用。", w=title))
         return True
 
     def open_mit(self):
@@ -1917,12 +2154,53 @@ class App(tk.Tk):
     def mit_active(self) -> bool:
         return self.mit.active() or self.mit_group.active()
 
-    def warn(self, title: str, text: str, parent=None) -> None:
-        """A warning box, or the status bar while MIT streams (a modal box would hide the stop button)."""
+    def motion_active(self) -> bool:
+        """Some window may be sending motion frames, holding a drive enabled or stopping one: pollers keep their
+        long floor and queue nothing extra ahead of a stop. Multi-Drive's motion_sent is not used: FREE never
+        clears it, so the floor would stay for the whole session after one command."""
+        c = self.controller
+        return (
+            self.stopping()
+            or self.mit_active()
+            or self.cia402.active()
+            or self.minimaster.drives()
+            or any(w.page.driven or w.page.queued for w in (self.md_window, self.md_lite_window))
+            or (c is not None and (self._controlled() or any(m.net_io_on for m in c.motors.values())))
+        )
+
+    def refuse_modal_while_mit(self, title: str) -> bool:
+        """True, with a status-bar note, while MIT streams: a modal dialog's grab would block the stop button."""
         if self.mit_active():
-            self.note(f"{title}：{text}".replace("\n", " "), theme.DANGER)
+            self.warn(title, T("MIT 控制執行中，請先停止。"))
+            return True
+        return False
+
+    def _box(self, show, title: str, text: str, parent, colour: str = theme.WARN) -> None:
+        """The messagebox `show`, or the status bar while MIT streams (a modal box would hide the stop button)."""
+        if self.mit_active():
+            self.note(f"{title}：{text}".replace("\n", " "), colour)
         else:
-            messagebox.showwarning(title, text, parent=parent or self)
+            show(title, text, parent=parent)
+
+    def warn(self, title: str, text: str, parent=None) -> None:
+        self._box(messagebox.showwarning, title, text, parent, theme.DANGER)
+
+    def error(self, title: str, text: str, parent=None) -> None:
+        self._box(messagebox.showerror, title, text, parent, theme.DANGER)
+
+    def info(self, title: str, text: str, parent=None) -> None:
+        self._box(messagebox.showinfo, title, text, parent)
+
+    def ask(
+        self, title: str, text: str, parent=None, icon: Literal["question", "warning"] = "question"
+    ) -> bool:
+        """Yes/no; while MIT streams no box opens and the answer is no."""
+        if self.mit_active():
+            self.note(f"{title}：{T('MIT 控制執行中，請先停止。')}", theme.DANGER)
+            return False
+        if parent is None:
+            return messagebox.askyesno(title, text, icon=icon)
+        return messagebox.askyesno(title, text, icon=icon, parent=parent)
 
     def open_cia402(self):
         if not self.can_only(T("CiA 402 控制")):
@@ -1948,7 +2226,7 @@ class App(tk.Tk):
         if self.controller is None or node not in self.controller.motors:
             return
         if node not in self.online:
-            messagebox.showwarning(T("多軸總覽"), T("Node {n} 離線，不能切換。", n=node))
+            self.warn(T("多軸總覽"), T("Node {n} 離線，不能切換。", n=node))
             return
         key = node if kind == "monitor" else (node, kind)
         window = self.axis_windows.get(key)
@@ -1982,7 +2260,11 @@ class App(tk.Tk):
         at a time (Session._sdo_lock), so a CiA 402 stop word or the Net IO clear would wait behind that read
         for its timeout (review 2026-11-16: the stops themselves do not use the worker)."""
         motors = self.controller.motors.values()
-        return any(self.control_holder(m) for m in motors) or self.netio.page.motion_on()
+        return (
+            any(self.control_holder(m) for m in motors)
+            or self.netio.page.motion_on()
+            or bool(self.minimaster.in_flight)
+        )
 
     def probe(self, node: int, read=None, then=None) -> bool:
         """Queue one read of a connected node: an SDO timeout marks it offline, an answer from an offline node
@@ -2066,6 +2348,9 @@ class App(tk.Tk):
         for window in list(self.axis_windows.values()):
             if window.node == node:
                 window.show_online(False)
+        if self.motor is not None and self.motor.node == node:
+            self.pages["monitor"].show_unknown()
+            self.pages["diag"].show_unknown()
 
     def _close_axis_windows(self):
         for window in list(self.axis_windows.values()):
@@ -2074,9 +2359,14 @@ class App(tk.Tk):
             self.overview.close()
 
     def show_about(self):
-        messagebox.showinfo(
+        self.info(
             T("關於"),
-            T("{v}\n© 2026 創盟電子工業股份有限公司\n部分型號的參數名稱與說明只有繁體中文。", v=APP_VERSION),
+            T(
+                "{v}\n© 2026 創盟電子工業股份有限公司\n"
+                "本軟體包含第三方開放原始碼元件，授權條款見安裝資料夾的 THIRD-PARTY-NOTICES.txt。\n"
+                "部分型號的參數名稱與說明只有繁體中文。",
+                v=APP_VERSION,
+            ),
         )
 
     def open_manual(self):
@@ -2088,13 +2378,13 @@ class App(tk.Tk):
             if (folder / MANUAL_NAME).is_file():
                 webbrowser.open((folder / MANUAL_NAME).as_uri())
                 return
-        messagebox.showinfo(
-            T("使用說明書"), T("找不到 {f}，請從安裝資料夾或下載的壓縮檔開啟。", f=MANUAL_NAME)
-        )
+        self.info(T("使用說明書"), T("找不到 {f}，請從安裝資料夾或下載的壓縮檔開啟。", f=MANUAL_NAME))
 
     def export_diagnostics_dialog(self):
         from tkinter import filedialog
 
+        if self.refuse_modal_while_mit(T("匯出診斷包…")):
+            return
         dest = filedialog.asksaveasfilename(
             title=T("匯出診斷包…"),
             defaultextension=".zip",
@@ -2106,9 +2396,9 @@ class App(tk.Tk):
         try:
             self.export_diagnostics(Path(dest))
         except OSError as exc:
-            messagebox.showerror(T("匯出診斷包…"), describe(exc))
+            self.error(T("匯出診斷包…"), describe(exc))
             return
-        messagebox.showinfo(T("匯出診斷包…"), T("已存到 {p}", p=dest))
+        self.info(T("匯出診斷包…"), T("已存到 {p}", p=dest))
 
     def export_diagnostics(self, dest: Path) -> Path:
         """A zip for a bug report: the log files, settings.json, and what the window knows right now."""
@@ -2157,11 +2447,54 @@ class App(tk.Tk):
         log.info("diagnostics exported", path=str(dest))
         return dest
 
+    def open_log(self) -> None:
+        """While a modal window holds the grab, a log window would get no clicks (dead scrollbar on Windows,
+        where the menu stays clickable); it never borrows the grab, so it does not open then."""
+        holder = self.grab_current()
+        if holder is not None:
+            title = holder.winfo_toplevel().title()
+            self.note(T("請先關閉「{w}」視窗，再開啟日誌。", w=title))
+            return
+        LogWindow(self)
+
     def show_info(self):
         m = self.require_motor()
         if m is None:
             return
-        can_frames = self.controller.can_frames  # here: self.controller is None once a disconnect starts
+        # A_HMI shows HWEEP in 進階設定 only; level 0 and an MIT stream send no 3081h read
+        hw = self.access_level >= 3 and not self.mit_active()
+
+        def hweep() -> tuple[str, list[str]] | None:
+            if self.access_level < 3:  # it may have dropped while the job waited in the queue
+                return None
+            try:
+                info = m.read_hw_info()
+            except SdoAbortError as exc:
+                return "HWEEP", [T("不提供") + f" ({exc.index:04X}h:{exc.sub:02X}h 0x{exc.code:08X})"]
+            except ConfigError:
+                return "HWEEP", [T("不提供")]
+            except PageChangedError:
+                return "HWEEP", [T("讀取中頁碼改變，請再開一次。")]
+            except DexmartError as exc:
+                return "HWEEP", [T("讀取失敗：{e}", e=brief(exc))]
+            rows = []
+            for r in info.readings:
+                row = f"{r.key}　{r.name}：{r.value}" if r.name else f"{r.key}：{r.value}"
+                rows.append(f"{row}　{r.description}" if r.description else row)
+            return T("HWEEP（第 {page} 頁）", page=info.page), rows
+
+        def show(result):
+            text, hw_section = result
+            if hw_section is None or self.access_level < 3 or self.mit_active():
+                self.info(T("驅動器資料"), text)
+                return
+            from . import pages
+
+            if self._hweep_window is not None and self._hweep_window.winfo_exists():
+                self._hweep_window.destroy()  # one at a time, so a drop of the level closes every copy
+            self._hweep_window = pages.NoteWindow(
+                self, T("驅動器資料"), [(T("驅動器"), text.splitlines()), hw_section]
+            )
 
         def read():
             from dexmart.driverlist import EXTERNAL_DIR, scan_files
@@ -2169,9 +2502,10 @@ class App(tk.Tk):
             ident = m.identity
             driver = m.driver
             folder = EXTERNAL_DIR.resolve()
-            source = {"device_name": "device name (1008h)", "none": T("未辨識") + "（Auto）"}.get(
-                self.model_source.get(m.node), "--model"
-            )
+            try:
+                serial = m.read_serial_number() or "—"
+            except (SdoAbortError, SdoProtocolError, SdoTimeoutError):
+                serial = "—"
             extra = [T("識別讀取失敗：{e}", e=f"{k} {v}") for k, v in m.identity_errors.items()]
             if m.driver_error:
                 extra.append(T("參數檔資料夾問題：{e}", e=m.driver_error))
@@ -2182,58 +2516,55 @@ class App(tk.Tk):
             return "\n".join(
                 [
                     f"Device name (1008h): {ident.device_name}",
-                    f"Hardware (1009h): {ident.hardware_version}",
+                    f"Hardware (1009h): {hardware_label(ident.hardware_version)}",
                     f"Firmware (100Ah): {ident.firmware_version}",
+                    f"SN (3082h): {serial}",
                     T(
                         "參數說明檔：{f}",
                         f=f"{driver.model}{driver.fw}_V{driver.version:04d}"
                         if driver
                         else T("無（只能原始讀寫）"),
                     ),
-                    T("參數檔來源：{p}", p=f"{driver.source} ({driver.origin})" if driver else "-"),
+                    T(
+                        "參數檔來源：{p}",
+                        p=f"{driver.source} ({driver.origin if driver.published else T('外部，未驗證')})"
+                        if driver
+                        else "-",
+                    ),
                     T(
                         "外部參數檔資料夾：{d}",
                         d=f"{folder}" + ("" if folder.is_dir() else " " + T("（不存在）")),
                     ),
-                    T("型號：{m}（峰值力矩 {t} Nm）", m=m.model.name, t=m.model.peak_torque_nm),
-                    T("型號來源：{s}", s=source),
-                    T(
-                        "韌體已驗證：{v}",
-                        v=T("是") if ident.firmware_version in m.model.verified_firmware else T("否"),
-                    ),
-                    T("可控制（MIT 等）：{v}", v=T("是") if m.control_allowed else T("否")),
                     *extra,
-                    *(  # a UART link has neither object
-                        [
-                            f"Error register (1001h): {m.read_error_register():#04x}",
-                            f"Heartbeat (1017h): {m.read_heartbeat_time()} ms",
-                        ]
-                        if can_frames
-                        else []
-                    ),
                 ]
             )
 
-        self.run(read, lambda text: messagebox.showinfo(T("驅動器資料"), text), T("驅動器資料"))
+        self.run(lambda: (read(), hweep() if hw else None), show, T("驅動器資料"))
 
     def alarm_reset(self):
         m = self.require_motor()
-        if m and self.confirm(
-            "Alarm Reset",
-            T(
-                "送出 Alarm Reset？\n警報解除後，先前的運轉指令可能繼續執行：請確認軸周圍淨空。\n通訊逾時（alarm 21）無法用此解除：CiA 402 模式用 CiA 402 視窗的 Fault reset，其他模式需 Reset Drive。"
-            ),
+        if (
+            m
+            and not self.refuse_modal_while_mit("Alarm Reset")
+            and self.confirm(
+                "Alarm Reset",
+                T(
+                    "送出 Alarm Reset？\n警報解除後，先前的運轉指令可能繼續執行：請確認軸周圍淨空。\n通訊逾時（alarm 21）無法用此解除：CiA 402 模式用 CiA 402 視窗的 Fault reset，其他模式需 Reset Drive。"
+                ),
+            )
         ):
             self.run(lambda: m.alarm_reset(confirm=True), None, "Alarm Reset")
 
     def configure_drive(self):
         m = self.require_motor()
+        gen = self.stop_gen
         if (
             m
             and not self.refuse_while_controlled("Configure", m)
             and self.confirm(
                 "Configure", T("送出 Configure？\nRAM 中生效方式為 C 的參數會生效（不會寫入 EEP）。")
             )
+            and self.still_free_after_confirm("Configure", m, gen)
         ):
             self.run(
                 lambda: m.configure(confirm=True),
@@ -2245,7 +2576,7 @@ class App(tk.Tk):
         """CAN: NMT Reset Node. UART: A_HMI's 重置驅動器, a DTR pulse (what it resets depends on the adapter's
         wiring); A_HMI asks nothing, here the same confirm as on CAN."""
         m = self.require_motor()
-        if m is None:
+        if m is None or self.refuse_modal_while_mit("Reset Drive"):
             return
         controller = self.controller
         if not controller.can_frames:
@@ -2258,10 +2589,27 @@ class App(tk.Tk):
             self.mit.stop_stream()
             self.run(lambda: controller.nmt_reset_node(m.node, confirm=True), None, "Reset Drive")
 
+    def count_stop(self, m=None) -> None:
+        """Every stop button counts here, at the press. m: the one axis it was pressed for (MIT Disable, a
+        CiA 402 stop word); None when it stops every axis (the emergency stop)."""
+        self.stop_gen += 1
+        if m is None:
+            self._stops_all += 1
+        else:
+            self._stops_axis[m.node] += 1
+
+    def stops_for(self, m) -> tuple[int, int, int]:
+        return self._stops_all, self._stops_axis[m.node], m.stop_count
+
     def emergency_stop(self):
+        failed = self._emergency_stop()
+        if failed:
+            self.after(0, self.minimaster.report_free_failed, failed)
+
+    def _emergency_stop(self) -> UnreportedFreeErrors:
         """FD to every motor right now on the Tk thread (disable() is lock-free), then the registered
         Multi-Drive / CiA 402 stops on a side thread so a slow SDO never delays an FD."""
-        self.stop_gen += 1
+        self.count_stop()
         self.worker.clear()  # dropped jobs get JobCancelled: their pending flags and buttons reset themselves
         controller = self.controller
         self.mit._enabling = False
@@ -2277,16 +2625,14 @@ class App(tk.Tk):
             self.mit_group.page.stop_streams()
         except Exception:
             pass
+        self.netio.page.clear_ticks()
         if controller is None:
-            return
+            return self._stop_minimaster()
         motors = list(controller.motors.values())
-        failed: dict[int, list[str]] = {}
-        thread = threading.Thread(
-            target=self._run_stops, args=(controller, motors, failed), name="hmi-estop", daemon=True
-        )
-        net_io = [m for m in motors if m._net_io_written]
-        thread.start()
-        self.after(100, lambda: self._await_stops(thread, failed, net_io))
+        net_io = [m for m in motors if m.net_io_on]
+        cia402 = {m.node for m in motors if m._cia402 is not None}
+        self._start_stops(lambda failed: self._run_stops(controller, motors, failed), net_io, cia402)
+        free_failed = self._stop_minimaster()
         if fd_errors:
             detail = "; ".join(f"Node {n}: {', '.join(e)}" for n, e in sorted(fd_errors.items()))
             log.error("emergency stop: FD not sent", detail=detail)
@@ -2297,8 +2643,82 @@ class App(tk.Tk):
             for window in (self.md_window, self.md_lite_window):  # FREE to the SubIDs they drove
                 window.page.close_stop()
             self.note(T("UART 連線沒有停止命令：Net IO 請按「全部取消」，必要時切斷電源。"), theme.DANGER)
-            return
+            return free_failed
         self.note(T("已送出停止（FD）"), theme.DANGER)
+        return free_failed
+
+    def _stop_minimaster(self) -> UnreportedFreeErrors:
+        try:
+            return self.minimaster.on_stop()
+        except Exception as exc:
+            log.error("emergency stop: Mini-Master stop failed", error=repr(exc))
+            return UnreportedFreeErrors([])
+
+    def _start_stops(self, run, net_io, cia402: AbstractSet[int] = frozenset()) -> None:
+        failed: dict[int, list[str]] = {}
+        thread = threading.Thread(target=run, args=(failed,), name="hmi-estop", daemon=True)
+        thread.start()
+        self.stop_threads = (*self.stop_threads, thread)
+        self.after(100, lambda: self._await_stops(thread, failed, net_io, cia402))
+
+    def stop_written_net_io(self, motors) -> None:
+        """FD does not stop a run a Net IO input started (bench 2026-11-16): X = 0 where this session wrote X."""
+        self.count_net_io_stops(motors)
+        live = self.controller.motors if self.controller is not None else {}
+        motors = [m for m in motors if m._net_io_written and live.get(m.node) is m]
+        if self.netio.page.motor in motors:
+            self.netio.page.clear_ticks()
+        if motors:
+            self._start_net_io_stops(motors, lambda m: m._net_io_off())
+
+    def stop_net_io(self, motors) -> None:
+        """Motor.stop_net_io for each motor: also an X from before the connection."""
+        self.count_net_io_stops(motors)
+        self._start_net_io_stops(motors, lambda m: m.stop_net_io(confirm=True))
+
+    def _start_net_io_stops(self, motors, off) -> None:
+        def run(failed):
+            for m in motors:
+                try:
+                    off(m)
+                except Exception as exc:
+                    failed.setdefault(m.node, []).append(f"{type(exc).__name__}: {exc}")
+
+        self._start_stops(run, motors)
+
+    def stopping(self) -> bool:
+        return any(t.is_alive() for t in self.stop_threads)
+
+    def stop_pending_since(self, gen: int) -> bool:
+        return self.stop_gen != gen or self.stopping()
+
+    def count_net_io_stops(self, motors) -> None:
+        for m in motors:
+            self._net_io_stop_counts[m.node] = next(self._net_io_stop_tickets)
+
+    def pend_net_io_stops(self, motors) -> None:
+        """From the worker: X = 0 for motors is due, scheduled later on Tk; end_net_io_stops after scheduling."""
+        self.count_net_io_stops(motors)
+        with self._net_io_stops_lock:
+            self._net_io_stops_pending.update(m.node for m in motors)
+
+    def end_net_io_stops(self, motors) -> None:
+        with self._net_io_stops_lock:
+            self._net_io_stops_pending.subtract(m.node for m in motors)
+            self._net_io_stops_pending = +self._net_io_stops_pending
+
+    def net_io_stopping(self, node: int) -> bool:
+        return self.stopping() or node in self._net_io_stops_pending
+
+    def net_io_stop_count(self, node: int) -> int:
+        return self._net_io_stop_counts.get(node, 0)
+
+    def net_io_stopped_since(self, node: int, gen: int, count: int) -> bool:
+        return self.stop_gen != gen or self.net_io_stopping(node) or self.net_io_stop_count(node) != count
+
+    @staticmethod
+    def net_io_stopped_text(node: int) -> str:
+        return T("已按停止，Node {n} 的 Net IO 沒有送出。", n=node)
 
     @staticmethod
     def _run_stops(controller, motors, failed: dict) -> None:
@@ -2310,54 +2730,87 @@ class App(tk.Tk):
             if c is not None and c.enabled:
                 failed.setdefault(m.node, []).append("CiA 402 Disable Voltage not acknowledged")
 
-    def _await_stops(self, thread, failed: dict, net_io=()) -> None:
+    def _await_stops(self, thread, failed: dict, net_io=(), cia402: AbstractSet[int] = frozenset()) -> None:
         """Tk thread: a box once the stop thread has ended with a stop that failed or was not acknowledged.
-        net_io: the motors whose Net IO X this session wrote (the stops clear it)."""
+        It stays modal when a failed node had a CiA 402 object (src/dexmart_hmi/CLAUDE.md); otherwise it goes
+        to the status bar while MIT streams on another axis.
+        net_io: the motors whose Net IO X this session wrote (the stops clear it).
+        cia402: the nodes that had a CiA 402 object when the stop started."""
         if thread.is_alive():
-            self.after(100, lambda: self._await_stops(thread, failed, net_io))
+            self.after(100, lambda: self._await_stops(thread, failed, net_io, cia402))
             return
+        self.stop_threads = tuple(t for t in self.stop_threads if t is not thread)
         page = self.netio.page
         if self.controller is not None and page.motor in net_io:
             page.refresh(page.motor)  # the stops set X = 0 (Motor._net_io_off): show what the drive has now
         if failed:
             detail = "; ".join(f"Node {n}: {', '.join(e)}" for n, e in sorted(failed.items()))
             log.error("emergency stop: stop not confirmed", detail=detail)
-            messagebox.showerror(
-                T("緊急停止"), T("停止命令沒有確認，請立即切斷馬達電源！\n（{e}）", e=detail)
-            )
+            show = messagebox.showerror if failed.keys() & cia402 else self.error
+            show(T("緊急停止"), T("停止命令沒有確認，請立即切斷馬達電源！\n（{e}）", e=detail))
 
-    def control_holder(self, m=None) -> str:
-        """Name of the window that controls motor m (default: the current axis) right now, else ""."""
+    def control_holder(self, m=None, *, own: bool = True) -> Holder | None:
+        """The window that controls motor m (default: the current axis) right now. Mini-Master last: a run it
+        started on m that the SDK still has on (any axis); own=False leaves Mini-Master out (it asks)."""
         m = m or self.motor
         if m is None:
-            return ""
-        if (m is self.motor and self.mit.active()) or self.mit_group.page.holds(m):
-            return "MIT"
-        if m is self.motor and self.cia402.active():
-            return "CiA 402"
-        for window, name in ((self.md_window, "Multi-Drive"), (self.md_lite_window, "Multi-Drive Lite")):
-            if m.node in window.page.driven:
-                return name
-        return ""
+            return None
+        mine = self.minimaster.holds(m) if own else None
+        if (m is self.motor and self.mit.active()) or self.mit_group.page.holds(m) or mine is Holder.MIT:
+            return Holder.MIT
+        if self.netio.page.sending_to(m):
+            return Holder.NET_IO
+        if (
+            m is self.motor
+            and self.cia402.active()
+            and (m.node, RunKind.CIA402) not in {*self.minimaster.held, *self.minimaster.pending}
+        ):
+            return Holder.CIA402
+        for window, holder in (
+            (self.md_window, Holder.MULTI_DRIVE),
+            (self.md_lite_window, Holder.MULTI_DRIVE_LITE),
+        ):
+            if m.node in window.page.driven or m.node in window.page.queued:
+                return holder
+        return mine
+
+    def refuse_beside_minimaster(self, title: str, *, box: bool = True) -> bool:
+        """Any node: Mini-Master refuses motion beside another control path, so none opens beside it."""
+        if not self.minimaster.drives():
+            return False
+        text = T("Mini-Master 讓馬達運轉中或有指令未完成，請先在 Mini-Master 停止。")
+        if box:
+            self.warn(title, text)
+        else:
+            self.note(f"{title}：{text}", theme.DANGER)
+        return True
 
     def refuse_while_controlled(self, title: str, m=None, *, mit_only: bool = False) -> bool:
         """True, with a box, when motor m is under control: a parameter write makes MIT stop sending (the
         watchdog then sends FD and a held load drops), and Configure or a 01-11 write changes the mode."""
         holder = self.control_holder(m)
-        if not holder or (mit_only and holder != "MIT"):
+        if not holder or (mit_only and holder is not Holder.MIT):
             return False
-        log.info("refused while controlled", what=title, holder=holder)  # bench 2026-11-16: left no trace
-        self.warn(title, T("{w} 控制中：請先停止（Disable、Disable Voltage 或關閉該視窗）再執行。", w=holder))
+        w = holder.value
+        log.info("refused while controlled", what=title, holder=w)  # bench 2026-11-16: left no trace
+        self.warn(title, T("{w} 控制中：請先停止（Disable、Disable Voltage 或關閉該視窗）再執行。", w=w))
         return True
+
+    def still_free_after_confirm(self, title: str, m, gen: int, *, mit_only: bool = False) -> bool:
+        return self.stop_gen == gen and not self.refuse_while_controlled(title, m, mit_only=mit_only)
 
     def _quit(self):
         self.save()
         if self.controller is not None:
-            self.emergency_stop()
+            free_failed = self._emergency_stop()
             controller = self.controller
+            if not controller.can_frames:
+                free_failed.extend(self.minimaster.free_after_broadcast(controller.transport))
             self.controller = None
             try:
                 controller.close()
             except Exception:
                 pass
+            if free_failed:
+                self.minimaster.report_free_failed(free_failed)
         self.destroy()

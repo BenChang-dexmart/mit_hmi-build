@@ -6,9 +6,17 @@ import queue
 import threading
 from collections.abc import Callable
 
-from .errors import ConfigError, SdoTimeoutError, SessionClosedError, TransportError
+from .errors import (
+    ClosedBeforeSendError,
+    ConfigError,
+    SdoTimeoutError,
+    SendTimeoutError,
+    SessionClosedError,
+    TransportError,
+)
 from .frame import Frame
 from .sdo import RX_BASE, TX_BASE
+from .transport import WriteTimeoutError
 
 log = logging.getLogger(__name__)
 _RX_FAILED = object()
@@ -95,7 +103,8 @@ class Session:
         try:
             self.transport.send(frame)
         except OSError as exc:
-            raise TransportError(f"CAN send failed: {exc}") from exc
+            error = SendTimeoutError if isinstance(exc, WriteTimeoutError) else TransportError
+            raise error(f"CAN send failed: {exc}") from exc
         self._tap("tx", frame)
 
     @property
@@ -142,7 +151,7 @@ class Session:
                 if gated:
                     with self._control_lock:
                         if self._control_stopped.is_set():
-                            raise SessionClosedError("session is closing; SDO writes are refused")
+                            raise ClosedBeforeSendError("session is closing; SDO writes are refused")
                         self._send(Frame(TX_BASE + node, request))
                 else:
                     self._send(Frame(TX_BASE + node, request))

@@ -5,7 +5,7 @@ Dexmart 關節模組（PJI106／PJI78／PJI57）的設定與控制工具，分�
 - **Dexmart HMI**：桌面程式，介面依照 A_HMI，有參數、監視、診斷，另外加上 MIT 控制、CiA 402、Net IO 和多軸總覽。Windows 和 Linux 都可以直接執行。
 - **dexmart SDK**：純 Python 函式庫，只用標準函式庫，提供 OMX MIT 控制，以及 CANopen 的 SDO、PDO、NMT、EMCY、Multi-Drive、CiA 402。
 
-![version](https://img.shields.io/badge/version-1.7.1-blue) ![python](https://img.shields.io/badge/python-3.11%2B-blue) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-lightgrey) ![deps](https://img.shields.io/badge/SDK%20dependencies-none-green)
+![version](https://img.shields.io/badge/version-1.9.0-blue) ![python](https://img.shields.io/badge/python-3.11%2B-blue) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-lightgrey) ![deps](https://img.shields.io/badge/SDK%20dependencies-none-green)
 
 公司內部使用（[LICENSE](LICENSE)）。
 
@@ -13,13 +13,14 @@ Dexmart 關節模組（PJI106／PJI78／PJI57）的設定與控制工具，分�
 
 | | |
 |---|---|
-| **自動辨識** | 從 1008h device name 判斷型號，再依韌體版號載入對應的 A_HMI 參數檔（`.mdi2`／`.ddi2`）。遇到新韌體，把檔案放進 `driverlist/` 就好，不用重新建置 |
+| **自動辨識** | 從 1008h device name 判斷型號，再依韌體版號載入對應的 A_HMI 參數檔（`.mdi2`／`.ddi2`）。遇到新韌體，把檔案放進 `driverlist/`（或其中的系列資料夾，例如 `driverlist/OMS2MD1/`）就好，不用重新建置 |
 | **參數** | 全部參數都能讀寫（EEP／RAM）。寫入前依參數檔和驅動器自己的 Max／Min 檢查，寫完讀回確認；參數檔（PELB）可以比對、整批寫入、另存 |
-| **監視與診斷** | Monitor、Dynamic、Alarm／COM Error／Warning 歷史，即時圖表，數據紀錄器 |
+| **監視與診斷** | Monitor、Dynamic、Alarm／COM Error 歷史，即時圖表，數據紀錄器 |
+| **物件字典（OD）** | 依公司的 EDS 檔列出驅動器的全部 CANopen 物件並讀值（HMI 的 OD 分頁，CAN）；只有參數物件可以改，其他唯讀。EDS 檔隨發行資料夾的 `eds/` 提供 |
 | **MIT 控制** | 200 Hz 位置／速度／力矩控制；tau 上限是型號的峰值力矩；0.1 s 看門狗 |
 | **CANopen** | CiA 402（PP、PV、PT、CSP、CSV、CST、Homing）、Multi-Drive、PDO、NMT、EMCY、心跳 |
 | **多軸** | 同一條匯流排接多顆，用 `send_mit_many` 一次送出；HMI 有多軸總覽 |
-| **工具** | Multi-Drive、Multi-Drive Lite 視窗（照 A_HMI）；Mini-Master 匯流排監聽（只送 SDO 讀取與停止幀，可存 candump .log）；CiA 402 視窗七種模式 |
+| **工具** | Multi-Drive、Multi-Drive Lite 視窗（照 A_HMI）；Mini-Master 匯流排監聽（送 SDO 讀取與停止幀；存取等級 3 可送運轉幀，經 SDK 的檢查與停止；可存 candump .log）；CiA 402 視窗四種模式（PP、PV、PT、Homing） |
 | **轉接器** | CAN：gs_usb（InnoMaker、candleLight），Windows 經 WinUSB，Linux 經 SocketCAN。UART：USB 轉 RS-485（Modbus RTU／ASCII，照 A_HMI），可用參數、監視、診斷、Net IO、Multi-Drive／Lite、Mini-Master；MIT 與 CiA 402 需要 CAN |
 
 ## 支援的硬體
@@ -30,13 +31,13 @@ Dexmart 關節模組（PJI106／PJI78／PJI57）的設定與控制工具，分�
 | PJI78 | OMS1 | `01-OMS1C-N010RE` | 完整控制，實機驗證過：參數寫入、MIT、CiA 402 |
 | PJI57 | OMJ1 | 尚未登記 | 未實機驗證；要控制請用命令列 `--model PJI57` 啟動（力矩上限跟著型號） |
 
-CiA 402 視窗的 PT、CST 以 Basic Joint Control（6060h = −1）送力矩（標準的 PT／CST 在 PJI106 不出力）；實機只測過空載 50‰；新版參數檔的驅動板尚未在實機驗證。
+CiA 402 視窗的 PT 以 Basic Joint Control（6060h = −1）送力矩（標準的 PT 在 PJI106 不出力）；視窗只有 PP、PV、PT、Homing；實機只測過空載 50‰；新版參數檔的驅動板尚未在實機驗證。
 
 控制的條件：同一型號的 `.mdi2` 和 `.ddi2` 都在。device name 對不到型號時不能控制；要控制請用命令列 `--model 型號` 啟動，力矩上限用這個型號，確認框會寫出來。只有 `.mdi2` 時只能讀寫參數；連 `.mdi2` 都沒有時只能讀取。
 
 ## 下載與執行
 
-**免安裝版**：到 [Releases](https://github.com/Dexmart-electronics/mit_hmi/releases) 下載 `DexmartHMI-<版本>.zip`，解壓後雙擊 Windows exe 或 Linux 執行檔。zip 裡的 `README.txt` 有轉接器設定說明。
+**Windows 安裝檔**：到 [Releases](https://github.com/Dexmart-electronics/mit_hmi/releases) 下載 `Dexmart_hmi_setup.exe`，執行後選擇安裝位置，程式、參數檔、EDS、說明書、授權與 WinUSB 驅動都裝在那裡。Release 只放這一個檔案；Linux 請從原始碼執行。
 
 **從原始碼執行**（Python 3.11 以上）：
 
@@ -102,4 +103,4 @@ tests/              自動測試（mock）
 bench_evidence/     實機量測紀錄
 ```
 
-測試：`bash scripts/check.sh`（ruff 加 pytest，用 mock）；GitHub Actions 在每次 push 也跑同一套，打 `v<版本>` tag 會自動建置 Linux／Windows 執行檔並掛到 Release 草稿。mock 測試通過，不代表實機驗證過。
+測試：`bash scripts/check.sh`（ruff 加 pytest，用 mock）；GitHub Actions 在每次 push 也跑同一套，打 `v<版本>` tag 會自動建置並把 Windows Setup.exe 掛到 Release 草稿。mock 測試通過，不代表實機驗證過。

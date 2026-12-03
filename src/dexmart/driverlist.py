@@ -1,6 +1,8 @@
 """A_HMI DRIVERLIST files (.mdi2 parameters, .ddi2 data pages) and the Modbus -> CANopen address rule."""
 
 import csv
+import functools
+import hashlib
 import io
 import itertools
 import re
@@ -9,6 +11,7 @@ from dataclasses import dataclass, field, replace
 from importlib.resources import files
 from importlib.resources.abc import Traversable
 from pathlib import Path, PurePath
+from typing import NamedTuple
 
 from .errors import ConfigError
 
@@ -16,6 +19,7 @@ from .errors import ConfigError
 _MAPPED_HIGH = frozenset([0x00, *range(0x01, 0x0A), 0x33, *range(0x3D, 0x4B)])
 _FIRMWARE = re.compile(r"(OM[A-Z]\d)(MD\d)V0*(\d+)")
 _PARAM_ROW = re.compile(r"(\d\d-\d\d):")
+_PARAM_ID = re.compile(r"(?<![0-9A-Za-z-])\d\d-\d\d(?![0-9A-Za-z-])")
 _BAD_FILE = (OSError, ValueError, IndexError, KeyError, csv.Error)  # what a broken .mdi2 or .ddi2 raises
 # File languages by the stem's _CH / _CHS / _EN token. Numbers (Default/Max/Min, registers, signedness) always
 # come from the CH file: some EN files carry other ranges (E02VDU1 V0405, I04VDU1 V0503, J06VDU1 V0204), and the
@@ -104,10 +108,40 @@ class DiagItem:
     modbus: int
     description: str
     source: str
+    function: str = ""  # "Special Function" column; ReadOpTable rows are resolved by optable.py
+    arguments: tuple[str, ...] = ()  # the argument columns up to the first empty cell
 
     @property
     def signed(self) -> bool:
         return self.data_type == "Signed"
+
+    @property
+    def hidden(self) -> bool:
+        return self.data_type == "Hide"
+
+
+@dataclass(frozen=True)
+class DiagTable:
+    """One 'TableNN' block of a .ddi2 Diagnosis section, as A_HMI's Struct_Diagnosis_Table holds it."""
+
+    name: str
+    rows: tuple[str, ...]  # first cell of every data row read (A_HMI D1)
+    columns: tuple[str, ...]  # header cells after the first, up to the first empty one (D2)
+    cells: tuple[tuple[str, ...], ...]  # len(columns) cells for each row kept (Dimension_1)
+
+
+@dataclass(frozen=True)
+class OpTables:
+    """What the rule of ReadOpTable rows needs from a .ddi2: its Code, the five Digital* lists
+    ('Speed', 'Duty', 'ACC', 'DEC', 'Torque') and the tables in file order (Table03 is tables[2])."""
+
+    code: str = ""
+    digital: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    tables: tuple[DiagTable, ...] = ()
+    trusted: bool = True  # False when the Diag rows A_HMI counts are not our items in order: positions differ
+    # positions of Diag rows whose register A_HMI reads otherwise than we do (a quoted newline, an address not
+    # four hex digits first): the rule gets no value there
+    unreadable: frozenset[int] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -128,6 +162,11 @@ class DriverFile:
     origin: str = ""  # "external" (EXTERNAL_DIR) or "bundled"
     source: str = ""  # the .mdi2 path, or its file name when bundled
     has_ddi2: bool = True
+    published: bool = True
+    optables: OpTables = field(default_factory=OpTables)
+    # HWInfor rows by page (A_HMI 進階設定 HWEEP list); every page has the same rows at 8100h + n
+    hw_info: dict[int, list[DataItem]] = field(default_factory=dict)
+    watch_page: int | None = None  # Modbus register of the page Dynamic and HWInfor show (WatchPage Address)
 
 
 def parse_firmware(firmware: str) -> tuple[str, str, int] | None:
@@ -193,25 +232,194 @@ def _item(key: str, name: str, description: str, kind: str, modbus: int) -> Data
     return DataItem(key, name, description, kind == "Signed", modbus)
 
 
+def _pages(header: list[str], data: list[list[str]]) -> dict[int, list[DataItem]]:
+    """A Dynamic or HWInfor block. Header: Reg, Index, then (Page, "<page numbers>", Type) per column group."""
+    out = {}
+    for g in range((len(header) - 2) // 3):
+        pages = [int(p) for p in header[3 + 3 * g].split()]
+        if not pages:
+            continue
+        items = [_item(r[1], r[2 + 3 * g], r[3 + 3 * g], r[4 + 3 * g], _hex(r[0])) for r in data]
+        for page in pages:
+            out[page] = items
+    return out
+
+
+def _watch_page(rows: list[list[str]]) -> int | None:
+    """The 'WatchPage Address' of the Dynamic title row (DataType,Dynamic,TotalPages,10,...,WatchPage Address,4510h)."""
+    title = next((r for r in rows if r[:2] == ["DataType", "Dynamic"]), [])
+    address = dict(zip(title[2::2], title[3::2])).get("WatchPage Address", "")
+    return _hex(address) if re.fullmatch(r"[0-9A-Fa-f]{4}h", address) else None
+
+
+_DIGITAL_LISTS = {
+    "DigitalSpeed": "Speed",
+    "DigitalDuty": "Duty",
+    "DigitalACC": "ACC",
+    "DigitalDEC": "DEC",
+    "DigitalTorque": "Torque",
+}
+
+
+def _ahmi_fields(line: str) -> list[str]:
+    """The fields A_HMI's own CSV reader (tm_ReadCSV) makes of one line, including what it keeps when it
+    gives up on a bad quote. It drops the empty field after the last comma, but a single final comma after
+    a text stays in that text ('Speed,'): C05IDA1 V0300 and F02MDB V0203, V0300 and V0400 have such lines."""
+    out: list[str] = []
+    state, text, last = "start", "", len(line) - 1
+    i = 0
+    while i <= last:
+        c = line[i]
+        if state == "start":
+            if c == '"':
+                state = "quoted"
+            elif c == ",":
+                out.append(text)
+            else:
+                text += c
+                if i == last:
+                    out.append(text)
+                else:
+                    state = "plain"
+        elif state == "quoted":
+            if c != '"':
+                text += c
+            elif i == last:
+                out.append(text)
+                text, state = "", "start"
+            elif line[i + 1] == '"':
+                text += c
+                i += 1
+            elif line[i + 1] == ",":
+                out.append(text)
+                i += 1
+                text, state = "", "start"
+            else:
+                return out
+        elif c == '"':
+            return out
+        elif i == last:
+            out.append(text + c)
+            text, state = "", "start"
+        elif c == ",":
+            out.append(text)
+            text, state = "", "start"
+        else:
+            text += c
+        i += 1
+    return out
+
+
+def _diagnosis_lines(text: str) -> list[str]:
+    """The lines of the Diagnosis section after its header line, up to DataEnd (A_HMI reads it line by line)."""
+    lines = re.split(r"\r\n|\n|\r", text)
+    start = next(
+        (i for i, line in enumerate(lines) if _ahmi_fields(line)[:2] == ["DataType", "Diagnosis"]), None
+    )
+    if start is None:
+        return []
+    out = []
+    for line in lines[start + 2 :]:
+        if _ahmi_fields(line)[:1] == ["DataEnd"]:
+            break
+        out.append(line)
+    return out
+
+
+def _until_empty(cells: list[str]) -> tuple[str, ...]:
+    return tuple(itertools.takewhile(lambda cell: cell != "", cells))
+
+
+class _DiagRule(NamedTuple):
+    """A Diag row as A_HMI's line reader sees it (tmReadDiagItemCode85)."""
+
+    key: str
+    address: str | None  # None when the row has too few fields: A_HMI then leaves the address unset
+    function: str
+    arguments: tuple[str, ...]
+
+
+def _same_register(ahmi: str | None, ours: str) -> bool:
+    """True when A_HMI's address field names the register we read: A_HMI (tmHMIProcess.cpp) takes its first
+    four characters as two hex bytes, we parse the whole CSV field."""
+    if ahmi != ours or ahmi is None or not re.fullmatch(r"[0-9A-Fa-f]{4}", ahmi[:4]):
+        return False
+    return int(ahmi[:4], 16) == _hex(ours)
+
+
+def _parse_diagnosis(lines: list[str]) -> tuple[list[_DiagRule], OpTables]:
+    """The Diag rows, the Digital* lists and the tables of a Diagnosis section, read as A_HMI's
+    tmReadDiagnosisCode85 reads them: line by line with its CSV reader, Digital* lines appended, a table ending
+    at TableEnd or at its first row that is too short. A_HMI counts every row whose first cell starts with
+    'Diag' as an item, so the first list has one entry per such row. A table that runs to the end of the
+    section is not trusted: A_HMI reads on past DataEnd there."""
+    rules: list[_DiagRule] = []
+    digital: dict[str, tuple[str, ...]] = {}
+    tables: list[DiagTable] = []
+    trusted = True
+    pos = 0
+    while pos < len(lines):
+        line = lines[pos]
+        pos += 1
+        fields = _ahmi_fields(line)
+        head = fields[0] if fields else ""
+        if head in _DIGITAL_LISTS:
+            key = _DIGITAL_LISTS[head]
+            digital[key] = (*digital.get(key, ()), *_until_empty(fields[1:]))
+        elif head.startswith("Diag"):
+            function = fields[7] if len(fields) > 7 else ""
+            address = fields[4] if len(fields) > 6 else None
+            rules.append(_DiagRule(head, address, function, _until_empty(fields[8:]) if function else ()))
+        elif head.startswith("Table"):
+            if pos >= len(lines):
+                trusted = False
+                break
+            columns = _until_empty(_ahmi_fields(lines[pos])[1:])
+            pos += 1
+            labels: list[str] = []
+            cells: list[tuple[str, ...]] = []
+            closed = False
+            while pos < len(lines):
+                cur = _ahmi_fields(lines[pos])
+                pos += 1
+                label = cur[0] if cur else ""
+                if label == "TableEnd":
+                    closed = True
+                    break
+                labels.append(label)
+                if len(cur) < len(columns) + 1:
+                    closed = True
+                    break
+                cells.append(tuple(cur[1 : 1 + len(columns)]))
+            trusted = trusted and closed
+            name = fields[1] if len(fields) > 1 else ""
+            tables.append(DiagTable(name, tuple(labels), columns, tuple(cells)))
+    return rules, OpTables("", digital, tuple(tables), trusted)
+
+
 def parse_ddi2(text: str) -> dict:
     rows = list(csv.reader(io.StringIO(text)))
+    # tmOpenDDI2File: the second line is the Code line, whatever its first cell says
+    second = re.split(r"\r\n|\n|\r", text)[1:2]
+    fields = _ahmi_fields(second[0]) if second else []
+    code = fields[1] if len(fields) > 1 else ""
     out = {
         "dynamic": {},
+        "hw_info": {},
+        "watch_page": _watch_page(rows),
         "monitor_user": [],
         "monitor_engineer": [],
         "monitor": {},
         "alarm_history": [],
         "com_error_history": [],
         "diagnosis": [],
+        "optables": OpTables(code),
     }
     for kind, sub, header, data in _sections(rows):
         if kind == "Dynamic":
-            # header: Reg, Index, then (Page, "<page numbers>", Type) per column group
-            for g in range((len(header) - 2) // 3):
-                pages = [int(p) for p in header[3 + 3 * g].split()]
-                items = [_item(r[1], r[2 + 3 * g], r[3 + 3 * g], r[4 + 3 * g], _hex(r[0])) for r in data]
-                for page in pages:
-                    out["dynamic"][page] = items
+            out["dynamic"] = _pages(header, data)
+        elif kind == "HWInfor":
+            out["hw_info"] = _pages(header, data)
         elif kind == "Monitor":
             items = [_item(r[1], r[2], r[3], r[4], _hex(r[0])) for r in data]
             out["monitor"][sub] = items
@@ -221,16 +429,81 @@ def parse_ddi2(text: str) -> dict:
             key = {"Alarm": "alarm_history", "COM_Error": "com_error_history"}[sub]
             out[key] = [_item(r[1], r[2], r[3], "Unsigned", _hex(r[0])) for r in data]
         elif kind == "Diagnosis":
-            out["diagnosis"] = [
-                DiagItem(r[0], r[1], r[2], r[3], _hex(r[4]), r[5], r[6])
-                for r in data
-                if re.fullmatch(r"Diag\d+", r[0])
-            ]
+            kept = [r for r in data if re.fullmatch(r"Diag\d+", r[0])]
+            items = [DiagItem(r[0], r[1], r[2], r[3], _hex(r[4]), r[5], r[6]) for r in kept]
+            rules, tables = _parse_diagnosis(_diagnosis_lines(text))
+            # the rule reads Diag rows by A_HMI's positions: both readers must see the same rows in order
+            trusted = tables.trusted and [u.key for u in rules] == [r[0] for r in kept]
+            unreadable = frozenset(
+                i for i, (u, r) in enumerate(zip(rules, kept)) if not _same_register(u.address, r[4])
+            )
+            if trusted:
+                items = [
+                    replace(d, function=u.function, arguments=u.arguments) if i not in unreadable else d
+                    for i, (d, u) in enumerate(zip(items, rules))
+                ]
+            out["diagnosis"] = items
+            out["optables"] = replace(tables, code=code, trusted=trusted, unreadable=unreadable)
     return out
 
 
 def _text(path: Path | Traversable) -> str:
     return path.read_text(encoding="utf-8-sig")
+
+
+TRUSTED_LIST = "driverlist-trusted.txt"
+
+
+def _read_as_scanned(path: Path | Traversable, found: "FileSet") -> str:
+    """The file's text, refused (ValueError) when its header is no longer the one the scan matched."""
+    text = _text(path)
+    header = _header(list(itertools.islice(csv.reader(io.StringIO(text)), 8)))
+    if header != (found.model, found.fw, found.version):
+        raise ValueError(f"{path.name}: header {header} changed after the scan")
+    return text
+
+
+def _digest(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def content_hash(path: Path | Traversable) -> str:
+    """SHA-256 of the decoded text: a copy with a BOM or other line endings has the same hash, any edit does not."""
+    return _digest(_text(path))
+
+
+def _suffix(name: str) -> str:
+    return Path(name).suffix.lower()
+
+
+@functools.cache
+def published_hashes() -> dict[str, str]:
+    """Content hash -> the published file's suffix (.mdi2 or .ddi2)."""
+    text = files("dexmart").joinpath("data", TRUSTED_LIST).read_text(encoding="utf-8")
+    rows = (line.split(None, 1) for line in text.splitlines() if line.strip() and not line.startswith("#"))
+    return {digest: _suffix(name.strip()) for digest, name in rows}
+
+
+def _all_published(read: list[tuple[Path | Traversable, str]]) -> bool:
+    """Every (file, text) is a published file of the same kind. A list that cannot be read counts as not
+    published."""
+    try:
+        listed = published_hashes()
+    except _BAD_FILE:
+        return False
+    return all(listed.get(_digest(text)) == _suffix(path.name) for path, text in read)
+
+
+def is_published(found: "FileSet") -> bool:
+    """Bundled, or every file the set uses is a published file. A file that cannot be read counts as not
+    published. _load() decides from the text it parsed; this reads the files again, for listings."""
+    if found.origin == "bundled":
+        return True
+    used = (found.mdi2, found.ddi2, found.text_mdi2, found.text_ddi2)
+    try:
+        return _all_published([(p, _text(p)) for p in used if p is not None])
+    except _BAD_FILE:
+        return False
 
 
 @dataclass(frozen=True)
@@ -254,62 +527,106 @@ class ScanResult:
     problems: list[str]  # skipped files as "path: reason", shown in the log and the info window
 
 
+def _entries(directory: Path | Traversable, problems: list[str]) -> list[tuple[str, Path | Traversable]]:
+    """(name inside the folder, file) for the files of a folder and of its subfolders, one level down
+    (driverlist/<series>/<file>), sorted by that name. A folder deeper down is reported, not read."""
+    out: list[tuple[str, Path | Traversable]] = []
+    for entry in directory.iterdir():
+        if not entry.is_dir():
+            out.append((entry.name, entry))
+            continue
+        try:
+            for inner in entry.iterdir():
+                if inner.is_dir():
+                    problems.append(f"{entry.name}/{inner.name}: a folder two levels down is not read")
+                else:
+                    out.append((f"{entry.name}/{inner.name}", inner))
+        except OSError as exc:
+            problems.append(f"{entry.name}: {exc}")
+    return sorted(out, key=lambda e: e[0].split("/"))
+
+
 def _scan_dir(
     directory: Path | Traversable, origin: str, problems: list[str]
 ) -> dict[tuple[str, str, int], FileSet]:
-    """The .mdi2 files of one folder, keyed by header. Unreadable files and files without a header go to
-    problems. Only the first 8 rows are read here; a broken body raises in _load() when the file is used."""
+    """The .mdi2 files of one folder and its subfolders, keyed by header. Unreadable files and files without a
+    header go to problems, named by their path inside the folder. Only the first 8 rows are read here; a broken
+    body raises in _load() when the file is used. The same header twice (in one folder or in two) is an error."""
     found: dict[tuple[str, str, int], FileSet] = {}
     try:
-        entries = sorted(directory.iterdir(), key=lambda p: p.name)
+        entries = _entries(directory, problems)
     except OSError as exc:
         problems.append(f"{directory}: {exc}")
         return found
 
-    def read_header(path):
+    def read_header(name, path):
         try:
             header = _header(list(itertools.islice(csv.reader(io.StringIO(_text(path))), 8)))
         except _BAD_FILE as exc:
-            problems.append(f"{path}: {type(exc).__name__}: {exc}")
+            problems.append(f"{name}: {type(exc).__name__}: {exc}")
             return None
         if header is None:
-            problems.append(f"{path}: no Model, FW or Version row in the first 8 rows")
+            problems.append(f"{name}: no Model, FW or Version row in the first 8 rows")
         return header
 
-    # a .ddi2 pairs with the .mdi2 of the same header (user 2026-10-19: same model, both files); the same stem
-    # is preferred, so _Note_CH.mdi2 takes _Note_CH.ddi2 when two languages are present
-    ddi2s = [(p, read_header(p)) for p in entries if PurePath(p.name).suffix.lower() == ".ddi2"]
-    by_header: dict[tuple[str, str, int], dict[str, Path | Traversable]] = {}
-    for path in entries:
-        if PurePath(path.name).suffix.lower() != ".mdi2":
+    def kind(name):
+        return PurePath(name).suffix.lower()
+
+    def stem(name):  # with the subfolder: A/x.mdi2 and B/x.ddi2 are not the same stem
+        return name.rsplit(".", 1)[0]
+
+    # a .ddi2 pairs with the .mdi2 of the same header (user 2026-10-19: same model, both files), in any
+    # subfolder; the same stem in the same folder is preferred, then the same file name, then the same language,
+    # so _Note_CH.mdi2 takes _Note_CH.ddi2 when two languages are present
+    ddi2s = [(n, p, read_header(n, p)) for n, p in entries if kind(n) == ".ddi2"]
+    # indexes keep the ddi2s order, so problems and min() ties come out as a scan of ddi2s would give them
+    ddi2_by_stem: dict[str, list[tuple[str, tuple[str, str, int]]]] = {}
+    ddi2_by_header: dict[tuple[str, str, int], list[tuple[str, Path | Traversable]]] = {}
+    for n, p, h in ddi2s:
+        if h is not None:
+            ddi2_by_stem.setdefault(stem(n), []).append((n, h))
+            ddi2_by_header.setdefault(h, []).append((n, p))
+    by_header: dict[tuple[str, str, int], dict[str, tuple[str, Path | Traversable]]] = {}
+    for name, path in entries:
+        if kind(name) != ".mdi2":
             continue
-        header = read_header(path)
+        header = read_header(name, path)
         if header is None:
             continue
         langs = by_header.setdefault(header, {})
-        lang = file_language(path.name)
+        lang = file_language(name)
         if lang in langs:
             raise ConfigError(
-                f"duplicate driver file for {header[0]}{header[1]} V{header[2]:04d}: {langs[lang]} and {path}"
+                f"duplicate driver file for {header[0]}{header[1]} V{header[2]:04d}: {langs[lang][0]} and {name}"
             )
-        langs[lang] = path
-        stem = PurePath(path.name).stem
-        for p, h in ddi2s:
-            if PurePath(p.name).stem == stem and h is not None and h != header:
-                problems.append(f"{p}: header {h[0]}{h[1]} V{h[2]:04d} does not match {path.name}; not used")
+        langs[lang] = name, path
+        for n, h in ddi2_by_stem.get(stem(name), ()):
+            if h != header:
+                problems.append(f"{n}: header {h[0]}{h[1]} V{h[2]:04d} does not match {name}; not used")
 
     def pair(header, mdi2):
-        stem = PurePath(mdi2.name).stem
-        same = [p for p, h in ddi2s if h == header]
-        by_lang = [p for p in same if file_language(p.name) == file_language(mdi2.name)]
-        return next((p for p in same if PurePath(p.name).stem == stem), (by_lang or same or [None])[0])
+        def rank(e):
+            n = e[0]
+            return (
+                stem(n) != stem(mdi2),
+                PurePath(n).stem != PurePath(mdi2).stem,
+                file_language(n) != file_language(mdi2),
+            )
+
+        same = ddi2_by_header.get(header)
+        return min(same, key=rank)[1] if same else None
 
     for header, langs in by_header.items():
         base = langs.get("CH") or next(iter(langs.values()))
         text = langs.get(_language)
         text = None if text is base else text
         found[header] = FileSet(
-            *header, base, pair(header, base), origin, text, pair(header, text) if text else None
+            *header,
+            base[1],
+            pair(header, base[0]),
+            origin,
+            text[1] if text else None,
+            pair(header, text[0]) if text else None,
         )
     return found
 
@@ -339,10 +656,24 @@ def _texts_from(base: list, other: list) -> list:
         if o is None:
             out.append(item)
         elif isinstance(item, DiagItem):  # its source column is text too ("參數 01-11" / "Parameter 01-11")
-            out.append(replace(item, name=o.name, description=o.description, source=o.source))
+            source = item.source if item.function == "ReadOpTable" else o.source
+            out.append(replace(item, name=o.name, description=o.description, source=source))
         else:
             out.append(replace(item, name=o.name, description=o.description))
     return out
+
+
+def _localize_optables(base: OpTables, other: OpTables) -> OpTables:
+    """The base tables with the other language's texts for the Digital* lists, a list only when it names the
+    same parameters in the same places. Tables and keys stay from the base: they decide which cell is read."""
+    digital = {}
+    for key, cells in base.digital.items():
+        theirs = other.digital.get(key, ())
+        same = len(theirs) == len(cells) and all(
+            _PARAM_ID.findall(a) == _PARAM_ID.findall(b) for a, b in zip(cells, theirs)
+        )
+        digital[key] = theirs if same else cells
+    return replace(base, digital=digital)
 
 
 def misaligned_groups(params: dict, groups: dict, texts: dict, titles: dict) -> set[int]:
@@ -361,10 +692,13 @@ def misaligned_groups(params: dict, groups: dict, texts: dict, titles: dict) -> 
     }
 
 
-def _localize(params: dict, groups: dict, data: dict, found: FileSet) -> None:
+def _localize(params: dict, groups: dict, data: dict, found: FileSet) -> list[tuple[Path | Traversable, str]]:
     """Replace names and descriptions with the chosen language's file, in these (copied) containers. Numbers
-    stay from the base."""
-    text = _text(found.text_mdi2)
+    stay from the base. Returns the (file, text) pairs it read."""
+    if found.text_mdi2 is None:
+        return []
+    text = _read_as_scanned(found.text_mdi2, found)
+    read: list[tuple[Path | Traversable, str]] = [(found.text_mdi2, text)]
     other = parse_mdi2(text)[1]
     titles = parse_group_titles(text)
     texts = {
@@ -379,8 +713,10 @@ def _localize(params: dict, groups: dict, data: dict, found: FileSet) -> None:
             params[pid] = q
     groups.update({g: t for g, t in titles.items() if g not in bad})
     if found.ddi2 is None or found.text_ddi2 is None:
-        return
-    odata = parse_ddi2(_text(found.text_ddi2))
+        return read
+    other_text = _read_as_scanned(found.text_ddi2, found)
+    read.append((found.text_ddi2, other_text))
+    odata = parse_ddi2(other_text)
     for key in ("monitor_user", "monitor_engineer", "alarm_history", "com_error_history", "diagnosis"):
         data[key] = _texts_from(data[key], odata[key])
     data["monitor"] = {
@@ -389,23 +725,31 @@ def _localize(params: dict, groups: dict, data: dict, found: FileSet) -> None:
     for g, items in data["monitor"].items():  # keep monitor_user/engineer the same lists as monitor[...]
         if g in ("User", "Engineer"):
             data[f"monitor_{g.lower()}"] = items
-    data["dynamic"] = {
-        pg: _texts_from(items, odata["dynamic"].get(pg, [])) for pg, items in data["dynamic"].items()
-    }
+    for key in ("dynamic", "hw_info"):
+        data[key] = {pg: _texts_from(items, odata[key].get(pg, [])) for pg, items in data[key].items()}
+    data["optables"] = _localize_optables(data["optables"], odata["optables"])
+    return read
 
 
 def _load(found: FileSet) -> DriverFile:
     """Parse one file set. A broken file raises ConfigError naming it: the scan checked only the headers."""
     source = str(found.mdi2) if found.origin == "external" else found.mdi2.name
     try:
-        text = _text(found.mdi2)
-        data = parse_ddi2(_text(found.ddi2)) if found.ddi2 is not None else {}
+        # published is decided from the texts parsed here, not from a second read the file may change under
+        text = _read_as_scanned(found.mdi2, found)
+        read: list[tuple[Path | Traversable, str]] = [(found.mdi2, text)]
+        data = {}
+        if found.ddi2 is not None:
+            ddi2_text = _read_as_scanned(found.ddi2, found)
+            read.append((found.ddi2, ddi2_text))
+            data = parse_ddi2(ddi2_text)
         params, groups = parse_mdi2(text)[1], parse_group_titles(text)
         if found.text_mdi2 is not None:
             p2, g2, d2 = dict(params), dict(groups), dict(data)
             try:
-                _localize(p2, g2, d2, found)
+                translated = _localize(p2, g2, d2, found)
                 params, groups, data = p2, g2, d2
+                read += translated
             except _BAD_FILE:
                 pass  # a broken translation keeps the base (CH) texts; numbers never come from it
         return DriverFile(
@@ -418,6 +762,7 @@ def _load(found: FileSet) -> DriverFile:
             origin=found.origin,
             source=source,
             has_ddi2=found.ddi2 is not None,
+            published=found.origin == "bundled" or _all_published(read),
         )
     except _BAD_FILE as exc:
         raise ConfigError(

@@ -40,10 +40,11 @@ def rig(verified_model):
 
 
 @pytest.fixture(autouse=True)
-def _driverlist_language_ch():
-    """An HMI test that switches to English sets the module-wide DRIVERLIST language; start each test at CH."""
-    from dexmart import driverlist
+def _language_zh_tw():
+    """An HMI test that switches to English sets the module-wide interface and DRIVERLIST language;
+    start and end each test in Traditional Chinese, so a test without a window does not inherit English."""
+    from dexmart_hmi.i18n import set_lang
 
-    driverlist.set_language("CH")
+    set_lang("zh_TW")  # also sets the DRIVERLIST language to CH
     yield
-    driverlist.set_language("CH")
+    set_lang("zh_TW")

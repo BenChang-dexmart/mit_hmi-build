@@ -26,6 +26,15 @@ def default_cob_id(kind: str, n: int, node: int) -> int:
     return _COB_BASE[kind][n - 1] + node
 
 
+def default_cob_owner(cob_id: int) -> int | None:
+    """The node (1..127) whose pre-defined PDO COB-ID (§3) this is, else None. Bits 30 (no RTR) and 31 (not
+    valid) are ignored; bit 29 (29-bit frame) makes it no pre-defined COB-ID."""
+    can_id = cob_id & 0x3FFFFFFF
+    return next(
+        (can_id - base for bases in _COB_BASE.values() for base in bases if 0 < can_id - base <= 0x7F), None
+    )
+
+
 @dataclass(frozen=True)
 class MapEntry:
     index: int

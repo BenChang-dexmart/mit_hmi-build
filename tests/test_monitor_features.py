@@ -96,6 +96,68 @@ def test_dynamic_page_limits(bench):
         motor.read_dynamic(11)
 
 
+def test_hw_info_reads_the_rows_of_the_page_ram_09_17_shows(bench):
+    motor, drive, *_ = bench
+    drive.ram[(9, 17)] = 1
+    drive.hw_pages[1] = list(range(200, 232))
+    info = motor.read_hw_info()
+    assert info.page == 1 and drive.ram[(9, 17)] == 1  # read only: the page is never selected
+    hw03 = next(r for r in info.readings if r.key == "HW03")
+    assert (hw03.name, hw03.raw, hw03.description) == ("MosOT過溫值", 202, "單位：ADC")
+    assert "HW01" not in [
+        r.key for r in info.readings
+    ]  # "-": not on this page, not read (as monitor.read_items)
+
+
+def test_hw_info_of_a_page_the_file_does_not_describe_keeps_raw_values(bench):
+    motor, drive, *_ = bench
+    drive.ram[(9, 17)] = 12  # the OMS2 file describes pages 0..10
+    drive.hw_pages[12] = [7] * 32
+    info = motor.read_hw_info()
+    assert info.page == 12 and len(info.readings) == 32
+    assert {(r.name, r.raw) for r in info.readings} == {("", 7)}
+
+
+def test_hw_info_without_the_object_is_an_abort(bench):
+    motor, drive, *_ = bench
+    drive.hw_pages = None
+    with pytest.raises(SdoAbortError) as err:
+        motor.read_hw_info()
+    assert (err.value.index, err.value.code) == (0x3081, 0x06020000)
+
+
+def test_hw_info_is_dropped_when_the_page_changes_during_the_read(bench, monkeypatch):
+    from dexmart.errors import PageChangedError
+
+    motor, drive, *_ = bench
+    read = motor._sdo.read_u16
+
+    def read_and_switch(index, sub):
+        if index == 0x3081:
+            drive.ram[(9, 17)] = 2  # another master selects page 2 meanwhile
+        return read(index, sub)
+
+    monkeypatch.setattr(motor._sdo, "read_u16", read_and_switch)
+    with pytest.raises(PageChangedError, match="page changed from 0 to 2"):
+        motor.read_hw_info()
+
+
+def test_hw_info_keeps_every_row_when_a_file_repeats_an_index_key(bench, monkeypatch):
+    from dexmart.driverlist import load_driver_file
+
+    motor, drive, *_ = bench
+    driver = load_driver_file("H06", "MDS1", 100)
+    rows = driver.hw_info[0]
+    assert len({i.key for i in rows}) < len(rows)  # H06MDS1 V0100 numbers HW01 and HW02 twice
+    monkeypatch.setattr(motor, "_require_data_file", lambda: driver)
+    drive.hw_pages[0] = list(range(100, 132))
+    info = motor.read_hw_info()
+    shown = [i for i in rows if i.name != "-"]
+    assert [(r.key, r.name, r.raw) for r in info.readings] == [
+        (i.key, i.name, 100 + (i.modbus & 0xFF)) for i in shown
+    ]
+
+
 def test_diagnosis_reads_mapped_registers(bench):
     motor, drive, *_ = bench
     drive.od[(0x3046, 5)] = 0xFFF6
@@ -104,6 +166,52 @@ def test_diagnosis_reads_mapped_registers(bench):
     assert diag["Diag05"].value == -10  # 4604h, Signed
     assert diag["Diag07"].raw == drive.ram[(1, 11)]  # 3D0Ah = RAM 01-11
     assert diag["Diag16"].raw == 3  # 4200h = RAM 06-01, the STO1 function setting
+
+
+class _Registers:
+    """read_u16 over Modbus addresses; every other register reads 0."""
+
+    def __init__(self, values: dict[int, int]):
+        from dexmart.driverlist import modbus_to_sdo
+
+        self.values = {modbus_to_sdo(address): value for address, value in values.items()}
+
+    def read_u16(self, index, sub):
+        return self.values.get((index, sub), 0)
+
+
+def test_io_rows_carry_the_state_bit_and_the_function_list():
+    """A_HMI FormManage.cpp, IOFunction: arguments are the status row, its bit and the function list; the
+    row's own value is the function code. OMS2MD1 V0101: Diag15 (4605h) is the X status, Diag18 (4611h) Y."""
+    from dexmart.driverlist import load_driver_file
+    from dexmart.monitor import read_diagnosis
+
+    f = load_driver_file("OMS2", "MD1", 101)
+    registers = _Registers({0x4605: 0b10, 0x4611: 0b1, 0x4200: 23, 0x4201: 24, 0x4210: 1, 0x4211: 2})
+    rows = {r.key: r for r in read_diagnosis(registers, f.diagnosis, f.optables)}
+    assert {k for k, r in rows.items() if r.hidden} == {"Diag15", "Diag18"}
+    assert (rows["Diag16"].state, rows["Diag16"].value) == (False, 23)  # STO1: X bit 0
+    assert (rows["Diag17"].state, rows["Diag17"].value) == (True, 24)  # STO2: X bit 1
+    assert (rows["Diag19"].state, rows["Diag20"].state) == (True, False)  # Y0, Y1: Y bits 0 and 1
+    assert rows["Diag16"].functions == "23 = STO1, 24 = STO2 "
+    assert rows["Diag19"].functions.startswith("0 = NC, 1 = SPD-OUT, 2 = ALM-OUT")
+    assert (rows["Diag07"].state, rows["Diag07"].functions) == (None, "")
+
+
+@pytest.mark.parametrize(
+    ("model", "fw", "version", "key"),
+    [
+        ("K04", "MDS2", 402, "Diag20"),  # names Diag18, an IO row of its own, not a status row
+        ("RMS1", "MD1", 101, "Diag22"),  # names 'Dia21'; A_HMI's substr(4, 2) would read Diag01
+    ],
+)
+def test_an_io_row_whose_status_row_is_not_a_hidden_status_row_has_no_state(model, fw, version, key):
+    from dexmart.driverlist import load_driver_file
+    from dexmart.monitor import read_diagnosis
+
+    f = load_driver_file(model, fw, version)
+    rows = {r.key: r for r in read_diagnosis(_Registers({}), f.diagnosis, f.optables)}
+    assert rows[key].state is None and rows[key].functions
 
 
 def test_diagnosis_item_without_mapping():
@@ -115,10 +223,17 @@ def test_diagnosis_item_without_mapping():
     assert reading.raw is None and reading.value is None
 
 
-def test_maintenance_and_net_io_follow_the_unknown_result_block(bench):
+def test_maintenance_and_net_io_follow_the_unknown_result_block(bench, monkeypatch):
     motor, drive, *_ = bench
     motor.identity
-    drive.inject = "sdo_timeout"
+    logic = motor._net_io_logic
+
+    def then_time_out():
+        value = logic()
+        drive.inject = "sdo_timeout"
+        return value
+
+    monkeypatch.setattr(motor, "_net_io_logic", then_time_out)
     with pytest.raises(SdoTimeoutError):
         motor.write_net_io(1, confirm=True)
     for call in (

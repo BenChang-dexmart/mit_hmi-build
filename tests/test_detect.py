@@ -1,5 +1,8 @@
 """Channel detection for the connect dialog (no Tk, no hardware)."""
 
+import sys
+import types
+
 import pytest
 
 from dexmart_hmi import detect
@@ -26,12 +29,232 @@ def test_socketcan_without_sysfs_finds_nothing(tmp_path):
     assert detect.channels("socketcan", sys_net=tmp_path / "missing") == []
 
 
-def test_gs_usb_lists_adapters_in_scan_order(monkeypatch):
+def test_gs_usb_numbers_the_adapters_it_lists(monkeypatch):
     monkeypatch.setattr(detect.sys, "platform", "win32")
-    monkeypatch.setattr(detect, "_gs_usb_devices", lambda: ["candleLight (serial 1)", ""])
+    monkeypatch.setattr(
+        detect,
+        "_gs_usb_devices",
+        lambda: [detect.GsUsbAdapter("candleLight", "A1", "1-3"), detect.GsUsbAdapter("", "B2", "1-4")],
+    )
     found = detect.channels("gs_usb")
     assert [c.channel for c in found] == ["0", "1"]
     assert "candleLight" in found[0].label and found[1].label.startswith("1")
+
+
+def test_two_gs_usb_adapters_are_told_apart_at_the_start_of_the_label(monkeypatch):
+    from dexmart_hmi.app import channel_from_text
+
+    monkeypatch.setattr(detect.sys, "platform", "win32")
+    name = "USB2CAN V3.3 (<DEVICE ID 1d50:606f on Bus 001 Address 005>)"
+    monkeypatch.setattr(
+        detect,
+        "_gs_usb_devices",
+        lambda: [detect.GsUsbAdapter(name, "0035001A", "1-3"), detect.GsUsbAdapter(name, "00420017", "1-4")],
+    )
+    labels = [c.label for c in detect.channels("gs_usb")]
+    assert labels == [f"0  SN 0035001A  {name}", f"1  SN 00420017  {name}"]
+    assert [channel_from_text("gs_usb", t) for t in labels] == ["0", "1"]
+
+
+def test_a_missing_or_shared_serial_falls_back_to_the_usb_port(monkeypatch):
+    monkeypatch.setattr(detect.sys, "platform", "win32")
+    monkeypatch.setattr(
+        detect,
+        "_gs_usb_devices",
+        lambda: [
+            detect.GsUsbAdapter("a", "SAME", "1-3"),
+            detect.GsUsbAdapter("b", "SAME", "1-4.2"),
+            detect.GsUsbAdapter("c", "", "2-1"),
+            detect.GsUsbAdapter("d", "OWN", "2-2"),
+        ],
+    )
+    labels = [c.label for c in detect.channels("gs_usb")]
+    assert labels == ["0  USB 1-3  a", "1  USB 1-4.2  b", "2  USB 2-1  c", "3  SN OWN  d"]
+
+
+def _fake_pyusb(monkeypatch, devices):
+    disposed = []
+    util = types.ModuleType("usb.util")
+    util.dispose_resources = disposed.append
+    usb = types.ModuleType("usb")
+    usb.util = util
+    gs_mod = types.ModuleType("gs_usb.gs_usb")
+    gs_mod.GsUsb = types.SimpleNamespace(
+        scan=lambda: list(devices),
+        find=lambda bus, address: next(
+            (d for d in devices if (d.gs_usb.bus, d.gs_usb.address) == (bus, address)), None
+        ),
+    )
+    monkeypatch.setitem(sys.modules, "usb", usb)
+    monkeypatch.setitem(sys.modules, "usb.util", util)
+    monkeypatch.setitem(sys.modules, "gs_usb", types.ModuleType("gs_usb"))
+    monkeypatch.setitem(sys.modules, "gs_usb.gs_usb", gs_mod)
+    return disposed
+
+
+class _FakeGsUsb:
+    def __init__(self, name, serial, bus, ports, address=5):
+        self.name, self._serial = name, serial
+        self.gs_usb = types.SimpleNamespace(bus=bus, port_numbers=ports, address=address)
+        self.calls = []
+
+    def __str__(self):
+        return self.name
+
+    def set_bitrate(self, bitrate):
+        self.calls.append(("set_bitrate", bitrate))
+
+    def start(self):
+        self.calls.append(("start",))
+
+    def stop(self):
+        self.calls.append(("stop",))
+
+    @property
+    def serial_number(self):
+        if isinstance(self._serial, Exception):
+            raise self._serial
+        return self._serial
+
+
+def test_gs_usb_scan_reads_serial_and_port_and_releases_every_handle(monkeypatch):
+    devices = [
+        _FakeGsUsb("USB2CAN V3.3", "0035001A", 1, (3,)),
+        _FakeGsUsb("USB2CAN V3.3", ValueError("The device has no langid"), 1, (4, 2)),
+        _FakeGsUsb("candleLight", None, 2, None, address=7),
+    ]
+    disposed = _fake_pyusb(monkeypatch, devices)
+    assert detect._gs_usb_devices() == [
+        detect.GsUsbAdapter("USB2CAN V3.3", "0035001A", "1-3"),
+        detect.GsUsbAdapter("USB2CAN V3.3", "", "1-4.2"),
+        detect.GsUsbAdapter("candleLight", "", "2 addr 7"),
+    ]
+    assert disposed == [d.gs_usb for d in devices]
+
+
+def _two_halves_listed_upper_first():
+    """A dual adapter whose halves libusb lists in reverse port order; bus 0 is a valid USB bus number."""
+    return [
+        _FakeGsUsb("upper", "B", 0, (4, 2), address=3),
+        _FakeGsUsb("lower", "A", 0, (4, 1), address=9),
+    ]
+
+
+def _fake_can(monkeypatch):
+    """A stand-in `can` module so these tests also run where python-can is not installed (CI)."""
+    can = types.ModuleType("can")
+
+    class CanOperationError(Exception):
+        pass
+
+    class Message:
+        def __init__(self, **kwargs):
+            self.__dict__.update(kwargs)
+
+    class Bus:
+        pass
+
+    can.CanOperationError, can.Message, can.Bus = CanOperationError, Message, Bus
+    monkeypatch.setitem(sys.modules, "can", can)
+    return can
+
+
+def _capture_can_bus(monkeypatch):
+    can = _fake_can(monkeypatch)
+    opened = []
+
+    class Bus:
+        def __init__(self, **kwargs):
+            opened.append(kwargs)
+
+        def shutdown(self):
+            pass
+
+    monkeypatch.setattr(can, "Bus", Bus)
+    return opened
+
+
+def test_gs_usb_channels_count_adapters_by_usb_port_not_scan_order(monkeypatch):
+    monkeypatch.setattr(detect.sys, "platform", "win32")
+    _fake_pyusb(monkeypatch, _two_halves_listed_upper_first())
+    found = detect.channels("gs_usb")
+    assert [(c.channel, c.label) for c in found] == [("0", "0  SN A  lower"), ("1", "1  SN B  upper")]
+
+
+def test_the_log_records_each_gs_usb_adapter_with_serial_and_usb_port(monkeypatch, caplog):
+    caplog.set_level("INFO", logger="dexmart_hmi")
+    monkeypatch.setattr(detect.sys, "platform", "win32")
+    _fake_pyusb(monkeypatch, _two_halves_listed_upper_first())
+    detect.channels("gs_usb")
+    lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith("gs_usb adapters")]
+    assert lines == ["gs_usb adapters found=['0 serial=A port=0-4.1 lower', '1 serial=B port=0-4.2 upper']"]
+
+
+def test_a_gs_usb_channel_opens_the_adapter_its_label_names(monkeypatch):
+    from dexmart.transport.pycan import PyCanTransport
+
+    monkeypatch.setattr(detect.sys, "platform", "win32")
+    _fake_pyusb(monkeypatch, _two_halves_listed_upper_first())
+    opened = _capture_can_bus(monkeypatch)
+    labels = {c.channel: c.label for c in detect.channels("gs_usb")}
+    PyCanTransport("gs_usb", "0", 1_000_000)
+    PyCanTransport("gs_usb", "1", 500_000)
+    assert "lower" in labels["0"] and "upper" in labels["1"]
+    assert [(o["bus"], o["address"], o["bitrate"]) for o in opened] == [(0, 9, 1_000_000), (0, 3, 500_000)]
+    assert all("index" not in o for o in opened)
+
+
+@pytest.mark.parametrize("channel", ["2", "-1"])
+def test_a_gs_usb_channel_past_the_adapters_found_is_refused(monkeypatch, channel):
+    from dexmart.transport.pycan import PyCanTransport
+
+    _fake_pyusb(monkeypatch, _two_halves_listed_upper_first())
+    opened = _capture_can_bus(monkeypatch)
+    with pytest.raises(OSError, match=f"channel {channel}.*2 gs_usb adapter"):
+        PyCanTransport("gs_usb", channel)
+    assert opened == []
+
+
+def test_closing_a_gs_usb_channel_restarts_and_releases_that_same_adapter(monkeypatch):
+    """python-can starts and stops the adapter again after shutdown so the next open works, but only when it
+    opened by index; the transport opens by bus and address, so it does that step itself, on that adapter."""
+    from dexmart.transport.pycan import PyCanTransport
+
+    devices = _two_halves_listed_upper_first()
+    disposed = _fake_pyusb(monkeypatch, devices)
+    _capture_can_bus(monkeypatch)
+    t = PyCanTransport("gs_usb", "0", 250_000)
+    t.close()
+    upper, lower = devices
+    assert lower.calls == [("set_bitrate", 250_000), ("start",), ("stop",)] and upper.calls == []
+    assert disposed == [lower.gs_usb]
+
+
+def test_closing_a_gs_usb_channel_releases_the_open_handle_before_the_restart(monkeypatch):
+    """WinUSB allows one handle per adapter: while the original is open, the restart's device is refused
+    access and the swallowed error leaves the adapter unrestarted."""
+    from dexmart.transport.pycan import PyCanTransport
+
+    devices = _two_halves_listed_upper_first()
+    disposed = _fake_pyusb(monkeypatch, devices)
+    can = _fake_can(monkeypatch)
+
+    class Bus:
+        gs_usb = types.SimpleNamespace(gs_usb="original-handle")
+
+        def __init__(self, **kwargs):
+            pass
+
+        def shutdown(self):
+            pass
+
+    can.Bus = Bus
+    lower = devices[1]
+    released_at_restart = []
+    lower.set_bitrate = lambda bitrate: released_at_restart.append(list(disposed))
+    PyCanTransport("gs_usb", "0", 250_000).close()
+    assert released_at_restart == [["original-handle"]]
+    assert disposed == ["original-handle", lower.gs_usb]
 
 
 def test_gs_usb_error_is_reported_not_raised(monkeypatch):
@@ -97,9 +320,9 @@ def test_choices_explain_an_empty_result(monkeypatch):
     _fake(monkeypatch, [])
     monkeypatch.setattr("sys.platform", "win32")
     values, selected, note = channel_choices("gs_usb", "0")
-    assert values == [] and selected == "0" and "Zadig" in note
+    assert values == [] and selected == "0" and "安裝程式" in note
     monkeypatch.setattr("sys.platform", "linux")
-    assert "Zadig" not in channel_choices("gs_usb", "0")[2]
+    assert "安裝程式" not in channel_choices("gs_usb", "0")[2]
     assert channel_choices("socketcan", "can0")[2]
 
 
@@ -132,7 +355,7 @@ def test_open_controller_accepts_either_spelling(monkeypatch):
 
 def test_gs_usb_detection_only_runs_on_windows(monkeypatch):
     """On Linux, python-can's gs_usb open detaches the kernel driver: can0/can1 of that adapter would vanish."""
-    monkeypatch.setattr(detect, "_gs_usb_devices", lambda: ["candleLight"])
+    monkeypatch.setattr(detect, "_gs_usb_devices", lambda: [detect.GsUsbAdapter("candleLight", "", "1-3")])
     monkeypatch.setattr(detect.sys, "platform", "linux")
     assert detect.channels("gs_usb") == [] and "socketcan" in detect.last_error()
     monkeypatch.setattr(detect.sys, "platform", "win32")
@@ -160,42 +383,15 @@ def test_dialog_text_with_a_space_after_can():
     assert channel_from_text("gs_usb", "can 1") == "1"
 
 
-def test_gs_usb_handles_are_released(monkeypatch):
-    """pyusb never closes a handle and WinUSB allows one: listing adapters and closing a bus both dispose it,
-    or the next open fails with "[Errno 13] Access denied" (Windows, 2026-11-16)."""
-    import sys
-    import types
-
+def test_a_closed_gs_usb_bus_releases_its_handle(monkeypatch):
+    """pyusb never closes a handle and WinUSB allows one: closing a bus disposes it, or the next open fails
+    with "[Errno 13] Access denied" (Windows, 2026-11-16)."""
     from dexmart.transport.pycan import PyCanTransport
 
-    disposed = []
-    usb = types.ModuleType("usb")
-    usb.util = types.ModuleType("usb.util")
-    usb.util.dispose_resources = disposed.append
-
-    class GsUsb:
-        def __init__(self, d):
-            self.gs_usb = d
-
-        def __str__(self):
-            return "candleLight"
-
-        @classmethod
-        def scan(cls):
-            return [cls("pyusb-dev-0")]
-
-    gs = types.ModuleType("gs_usb")
-    gs.gs_usb = types.ModuleType("gs_usb.gs_usb")
-    gs.gs_usb.GsUsb = GsUsb
-    monkeypatch.setitem(sys.modules, "usb", usb)
-    monkeypatch.setitem(sys.modules, "usb.util", usb.util)
-    monkeypatch.setitem(sys.modules, "gs_usb", gs)
-    monkeypatch.setitem(sys.modules, "gs_usb.gs_usb", gs.gs_usb)
-    assert detect._gs_usb_devices() == ["candleLight"]
-    assert disposed == ["pyusb-dev-0"]
+    disposed = _fake_pyusb(monkeypatch, [])
 
     class Bus:
-        gs_usb = GsUsb("pyusb-dev-1")
+        gs_usb = types.SimpleNamespace(gs_usb="pyusb-dev-1")
 
         def shutdown(self):
             raise RuntimeError("stop failed")  # released even then
@@ -205,7 +401,52 @@ def test_gs_usb_handles_are_released(monkeypatch):
         t.close()
     except RuntimeError:
         pass
-    assert disposed == ["pyusb-dev-0", "pyusb-dev-1"]
+    assert disposed == ["pyusb-dev-1"]
+
+
+def test_a_gs_usb_write_that_timed_out_is_told_apart_from_other_send_failures(monkeypatch):
+    """python-can's gs_usb raises CanOperationError("The message could not be sent") from pyusb's USBError; only
+    a USBTimeoutError (pyusb's libusb1 backend: LIBUSB_ERROR_TIMEOUT) means the adapter took no frame."""
+    can = _fake_can(monkeypatch)
+
+    from dexmart.frame import Frame
+    from dexmart.transport import WriteTimeoutError
+    from dexmart.transport.pycan import PyCanTransport
+
+    core = types.ModuleType("usb.core")
+
+    class USBError(OSError):
+        pass
+
+    class USBTimeoutError(USBError):
+        pass
+
+    core.USBError, core.USBTimeoutError = USBError, USBTimeoutError
+    usb = types.ModuleType("usb")
+    usb.core = core
+    monkeypatch.setitem(sys.modules, "usb", usb)
+    monkeypatch.setitem(sys.modules, "usb.core", core)
+
+    class Bus:
+        cause: Exception = USBTimeoutError("Operation timed out")
+
+        def send(self, msg, timeout=None):
+            raise can.CanOperationError("The message could not be sent") from self.cause
+
+    bus = Bus()
+    t = PyCanTransport(bus=bus)
+    with pytest.raises(WriteTimeoutError, match="The message could not be sent"):
+        t.send(Frame(0x601, bytes(8)))
+    bus.cause = USBError("Pipe error")
+    with pytest.raises(OSError, match="The message could not be sent") as raised:
+        t.send(Frame(0x601, bytes(8)))
+    assert not isinstance(raised.value, WriteTimeoutError)
+    monkeypatch.delitem(sys.modules, "usb")
+    monkeypatch.delitem(sys.modules, "usb.core")
+    bus.cause = USBTimeoutError("Operation timed out")
+    with pytest.raises(OSError) as raised:
+        t.send(Frame(0x601, bytes(8)))
+    assert not isinstance(raised.value, WriteTimeoutError)
 
 
 def test_uart_ports_use_the_stable_by_id_name(monkeypatch, tmp_path):

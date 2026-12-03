@@ -17,6 +17,11 @@ Data01 follows the effective 01-11: 0 -> 0 (Stop), 2 -> 7 (Moving), anything els
 when the mode changes (bench: mode 0 and 2 after Configure; mode 5 showed 6, other modes UNKNOWN). The
 Multi-Drive TPDO echo carries the state from before the command is processed (bench round 3).
 
+Diagnosis page: Diag07 and Diag08 (3D0Ah, 3D0Bh) read RAM 01-11 and 01-12, so a test sets the control mode and the
+speed setting method there. Diag09 (4602h, the digital number "M1 x 2 + M0") is Data03: the mock keeps 0 until a
+test writes `od[(0x3046, 3)]`; how a real drive forms it from its inputs is UNKNOWN. The OP Data rows (4603h,
+4608h, 460Ah..460Ch) stay 0: whether they hold the value of the parameter the rule names is UNKNOWN.
+
 CAN timeout (05-23 > 0 and applied, MIT enabled): `tick()` latches it once 05-23 ms pass without a frame
 addressed to this node (MIT, SDO, NMT, RPDO): EMCY 8100h with M1 alarm 21, Data01 5 (Fault), Data02 21, MIT
 error 0xD. Alarm Reset (300Ah or ALM-RST) does not clear it; NMT reset node and power_cycle() do.
@@ -81,6 +86,9 @@ class MockDrive:
         self.max.update(dict.fromkeys(_FIXED, 0))
         self.min = {key: 0 for key in self.eep}
         self.dynamic_pages: dict[int, list[int]] = {}
+        # HWEEP rows (3081h sub 1..32) by RAM 09-17, as 3000h serves dynamic_pages. None: no 3081h object.
+        # PJI106 answers 3081h (bench 2026-12-02); that the rows follow 09-17 is inferred from A_HMI, UNKNOWN.
+        self.hw_pages: dict[int, list[int]] | None = {}
         self.od = {(index, sub): 0 for index in _DATA_OBJECTS for sub in range(1, 33)}
         self.od[(_NET_IO_X, 0)] = 0
         self.od[(_NET_IO_Y, 0)] = 0
@@ -416,18 +424,20 @@ class MockDrive:
     def _object(self, index: int, sub: int):
         """(store, key, writable) for an object this drive has, or None."""
         tables = (
-            (RAM_BASE, self.ram, True),
-            (EEP_BASE, self.eep, True),
-            (DEFAULT_BASE, self.default, False),
-            (MAX_BASE, self.max, False),
-            (MIN_BASE, self.min, False),
+            (RAM_BASE, self.ram),
+            (EEP_BASE, self.eep),
+            (DEFAULT_BASE, self.default),
+            (MAX_BASE, self.max),
+            (MIN_BASE, self.min),
         )
-        for base, store, writable in tables:
+        for base, store in tables:
             if base + 1 <= index <= base + 9 and 1 <= sub <= 32:
-                return store, (index - base, sub), writable
+                return store, (index - base, sub), True
         if index == 0x3000 and 1 <= sub <= 32:
             page = self.dynamic_pages.setdefault(self.ram[(9, 17)], [0] * 32)
             return page, sub - 1, False
+        if index == 0x3081 and self.hw_pages is not None and 1 <= sub <= 32:
+            return self.hw_pages.setdefault(self.ram[(9, 17)], [0] * 32), sub - 1, False
         if (index, sub) in self.od:
             return self.od, (index, sub), (index, sub) in self.od_writable
         return None
@@ -793,7 +803,7 @@ class MockSerialPort:
         special = {0x1400: (0x3014, 0), 0x1E00: (0x301E, 0), 0x647B: (0x3064, 0x7B)}
         if address in special:
             return special[address]
-        if address >> 8 == 0x0A or address >= 0x6200:
+        if address >> 8 == 0x0A or (address >= 0x6200 and address >> 8 != 0x81):  # 81xxh: HWEEP rows
             raise _Refused(2)
         return 0x3000 + (address >> 8), (address & 0xFF) + 1
 

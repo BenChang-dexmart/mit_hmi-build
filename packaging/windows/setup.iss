@@ -1,6 +1,6 @@
 ﻿; Dexmart HMI Windows installer (Inno Setup 6). Built by .github/workflows/release.yml:
 ;   iscc /DAppVersion=1.2.0 /DCertThumb=<sha1> packaging\windows\setup.iss
-; Expects app\DexmartHMI-<ver>-Windows.exe, app\driverlist\, and packaging\windows\driver\ (inf, signed cat, cer).
+; Expects app\DexmartHMI\ (PyInstaller one-folder build), app\driverlist\, app\eds\, and packaging\windows\driver\ (inf, signed cat, cer).
 #ifndef AppVersion
   #error AppVersion is required
 #endif
@@ -17,50 +17,77 @@ AppPublisher=Dexmart
 DefaultDirName={autopf}\Dexmart HMI
 DefaultGroupName=Dexmart HMI
 DisableProgramGroupPage=yes
+DisableDirPage=no
 PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=..\..\release
-OutputBaseFilename=DexmartHMI-{#AppVersion}-Windows-Setup
+OutputBaseFilename=Dexmart_hmi_setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
-UninstallDisplayIcon={app}\DexmartHMI.exe
-LicenseFile=..\..\LICENSE
+; packaging/make_wizard_images.py; Setup picks the size nearest the screen's scaling
+WizardImageFile=wizard\large-100.bmp,wizard\large-150.bmp,wizard\large-200.bmp
+WizardSmallImageFile=wizard\small-100.bmp,wizard\small-150.bmp,wizard\small-200.bmp
+; the welcome page shows the large image and the version, which the file name no longer carries
+DisableWelcomePage=no
+; 繁體中文／English chosen at start (user 2026-12-02)
+ShowLanguageDialog=yes
+UninstallDisplayIcon={app}\DexmartHMI.ico
+SetupIconFile=DexmartHMI.ico
+LicenseFile=..\LICENSE-customer.txt
 
 [Languages]
-#if FileExists(AddBackslash(CompilerPath) + "Languages\ChineseTraditional.isl")
-Name: "zh_TW"; MessagesFile: "compiler:Languages\ChineseTraditional.isl"
-#endif
+; Inno ships Traditional Chinese as an unofficial translation, outside its Languages folder, so the
+; repo carries the file: issrc tag is-6_7_4 Files/Languages/Unofficial. The first entry is the default
+; when Windows' UI language matches neither.
+Name: "zh_TW"; MessagesFile: "ChineseTraditional.isl"
 Name: "en"; MessagesFile: "compiler:Default.isl"
 
+[CustomMessages]
+zh_TW.WinUsbTask=安裝 gs_usb 轉接器（InnoMaker／candleLight）的 WinUSB 驅動（不用 Zadig）
+en.WinUsbTask=Install the WinUSB driver for gs_usb adapters (InnoMaker / candleLight), no Zadig needed
+zh_TW.WinUsbCert=WinUSB 驅動：安裝憑證
+en.WinUsbCert=WinUSB driver: certificate
+zh_TW.WinUsbInstall=WinUSB 驅動：安裝驅動
+en.WinUsbInstall=WinUSB driver: install
+
 [Tasks]
-Name: "winusb"; Description: "安裝 gs_usb 轉接器（InnoMaker／candleLight）的 WinUSB 驅動（不用 Zadig）"
+Name: "winusb"; Description: "{cm:WinUsbTask}"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"
 
 [InstallDelete]
 ; an upgrade must not keep parameter files that a newer version dropped or renamed: a file left here
-; overrides the bundled one, and two files with one header make an older build refuse them all
-Type: files; Name: "{app}\driverlist\*"
+; overrides the bundled one, and two files with one header refuse them all (the files now sit in
+; series subfolders, so each flat file of an older install would be a second copy)
+Type: filesandordirs; Name: "{app}\driverlist\*"
+; the same for EDS files: one left here would be used instead of the bundled one of that firmware
+Type: files; Name: "{app}\eds\*"
 
 [Files]
-Source: "..\..\app\DexmartHMI-{#AppVersion}-Windows.exe"; DestDir: "{app}"; DestName: "DexmartHMI.exe"; Flags: ignoreversion
-Source: "..\..\app\driverlist\*"; DestDir: "{app}\driverlist"; Flags: ignoreversion
+Source: "..\..\app\DexmartHMI\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; the shortcuts take their icon from this file, not from the exe: Windows caches a shortcut's icon by the
+; target path, so an upgrade over a version without the icon kept showing the old one (1.9.0, 2026-12-02)
+Source: "DexmartHMI.ico"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\app\driverlist\*"; DestDir: "{app}\driverlist"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\..\app\eds\*"; DestDir: "{app}\eds"; Flags: ignoreversion
 Source: "..\..\app\README.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\docs\manual\DexmartHMI-Manual.pdf"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\LICENSE-customer.txt"; DestDir: "{app}"; DestName: "LICENSE"; Flags: ignoreversion
+Source: "..\THIRD-PARTY-NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\third-party-sources\*"; DestDir: "{app}\third-party-sources"; Flags: ignoreversion
 Source: "driver\*"; DestDir: "{app}\driver"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\Dexmart HMI"; Filename: "{app}\DexmartHMI.exe"
+Name: "{group}\Dexmart HMI"; Filename: "{app}\DexmartHMI.exe"; IconFilename: "{app}\DexmartHMI.ico"
 Name: "{group}\README"; Filename: "{app}\README.txt"
 Name: "{group}\Manual"; Filename: "{app}\DexmartHMI-Manual.pdf"
-Name: "{autodesktop}\Dexmart HMI"; Filename: "{app}\DexmartHMI.exe"; Tasks: desktopicon
+Name: "{autodesktop}\Dexmart HMI"; Filename: "{app}\DexmartHMI.exe"; IconFilename: "{app}\DexmartHMI.ico"; Tasks: desktopicon
 
 [Run]
-Filename: "{sys}\certutil.exe"; Parameters: "-f -addstore Root ""{app}\driver\dexmart_winusb.cer"""; Flags: runhidden waituntilterminated; Tasks: winusb; StatusMsg: "WinUSB driver: certificate"
+Filename: "{sys}\certutil.exe"; Parameters: "-f -addstore Root ""{app}\driver\dexmart_winusb.cer"""; Flags: runhidden waituntilterminated; Tasks: winusb; StatusMsg: "{cm:WinUsbCert}"
 Filename: "{sys}\certutil.exe"; Parameters: "-f -addstore TrustedPublisher ""{app}\driver\dexmart_winusb.cer"""; Flags: runhidden waituntilterminated; Tasks: winusb
-Filename: "{sys}\pnputil.exe"; Parameters: "/add-driver ""{app}\driver\dexmart_winusb.inf"" /install"; Flags: runhidden waituntilterminated; Tasks: winusb; StatusMsg: "WinUSB driver: install"
+Filename: "{sys}\pnputil.exe"; Parameters: "/add-driver ""{app}\driver\dexmart_winusb.inf"" /install"; Flags: runhidden waituntilterminated; Tasks: winusb; StatusMsg: "{cm:WinUsbInstall}"
 Filename: "{app}\DexmartHMI.exe"; Description: "{cm:LaunchProgram,Dexmart HMI}"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]

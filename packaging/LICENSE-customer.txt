@@ -1,0 +1,73 @@
+﻿Dexmart HMI Software License
+Copyright (c) 2026 創盟電子工業股份有限公司 (Dexmart Co., Ltd.). All rights reserved.
+
+1. Grant. 創盟電子工業股份有限公司 (Dexmart Co., Ltd., "Dexmart") grants
+   customers who purchased Dexmart motor drives or joint modules, and their
+   employees, a non-exclusive, non-transferable, free-of-charge license to
+   install and use this software (the "Dexmart HMI" application, its data
+   files and documentation) on any number of computers, only to configure,
+   monitor, test and operate Dexmart products.
+
+2. Restrictions. You may not sell, rent, sublicense or redistribute the
+   software, alone or as part of another product, except as an unmodified copy
+   given together with Dexmart products to your own customers. You may not
+   modify, decompile or reverse engineer it, except where the law allows this
+   despite this restriction. This does not limit modification of the
+   third-party components named in section 8, or reverse engineering of the
+   software to debug such modifications, as their licenses require.
+
+3. Ownership. Dexmart keeps all rights, title and intellectual property in the
+   software. This license does not transfer ownership.
+
+4. Safety. The software controls motors that can move and hold torque. The
+   user is responsible for the safety of the machine and of people near it,
+   for an emergency stop that does not depend on this software, and for every
+   parameter written to a drive. Parameters marked reserved in the parameter
+   file have no documented meaning; writing them is at the user's own risk.
+
+5. No warranty. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
+   KIND. TO THE EXTENT THE LAW ALLOWS, DEXMART IS NOT LIABLE FOR ANY DAMAGE
+   ARISING FROM ITS USE.
+
+6. Termination. This license ends automatically if you break its terms; you
+   must then delete all copies.
+
+7. Law. This license is governed by the laws of Taiwan (R.O.C.).
+
+8. Third-party components. The software includes open-source components under
+   their own licenses, among them python-can (LGPL-3.0-only) and libusb
+   (LGPL-2.1-or-later). Sections 2 and 3 do not apply to those components;
+   their own licenses take precedence. The list and full license texts are
+   in THIRD-PARTY-NOTICES.txt.
+
+------------------------------------------------------------------------------
+
+Dexmart HMI 軟體授權條款
+Copyright (c) 2026 創盟電子工業股份有限公司（Dexmart Co., Ltd.）版權所有。
+
+一、授權。創盟電子工業股份有限公司（以下簡稱「創盟」）授權購買創盟馬達驅動器或
+    關節模組的客戶及其員工，以非專屬、不可轉讓、免費的方式，在任意台數的電腦上
+    安裝並使用本軟體（「Dexmart HMI」應用程式、其資料檔與說明文件），僅限用於設定、
+    監看、測試與操作創盟產品。
+
+二、限制。不得出售、出租、再授權或散布本軟體，不論單獨或包含在其他產品中；唯一例外是
+    與創盟產品一併交付給您自己的客戶的未修改副本。除法律另有允許外，不得修改、反編譯
+    或還原工程；但第八條所列第三方元件依其授權條款所需的修改，以及為除錯此等修改而對
+    本軟體進行的還原工程，不在此限。
+
+三、所有權。本軟體的一切權利與智慧財產權歸創盟所有，本授權不移轉所有權。
+
+四、安全。本軟體控制的馬達會運轉，靜止時也可能持續出力。使用者須自行負責機台與周遭人員的安全、
+    設置不依賴本軟體的緊急停止，並對寫入驅動器的每一個參數負責。參數檔中標示為保留的
+    參數沒有公開的用途說明，寫入風險由使用者自負。
+
+五、不擔保。本軟體依「現狀」提供，不附任何擔保。在法律允許的範圍內，創盟對使用本軟體
+    所生的任何損害不負責任。
+
+六、終止。違反本條款時，授權自動終止，您須刪除所有副本。
+
+七、準據法。本條款以中華民國（台灣）法律為準據法。
+
+八、第三方元件。本軟體包含依各自授權條款提供的開放原始碼元件，例如 python-can
+    （LGPL-3.0-only）與 libusb（LGPL-2.1-or-later）。第二條與第三條不適用於這些
+    元件，以其各自的授權條款為準。元件清單與授權全文見 THIRD-PARTY-NOTICES.txt。

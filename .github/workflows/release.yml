@@ -1,8 +1,7 @@
 # Tag v<version> (matching src/dexmart/__init__.py) → Linux build on ubuntu-22.04 (glibc 2.35: runs on Ubuntu 22.04
-# and newer; checked), Windows build on a real Windows runner, then on the draft GitHub Release:
-#   DexmartHMI-<ver>-Windows-Setup.exe  installer with the signed WinUSB driver for gs_usb (no Zadig); test-installed here
-#   dexmart-hmi_<ver>_amd64.deb         /opt + menu entry + udev rules (no sudo ip link, no dialout); test-installed here
-#   DexmartHMI-<ver>.zip                the portable app/ folder
+# and newer; checked), Windows build on a real Windows runner, then on the draft GitHub Release only:
+#   Dexmart_hmi_setup.exe  installer (version in its file properties) with the signed WinUSB driver for gs_usb (no Zadig); test-installed here
+# The .deb (/opt + menu entry + udev rules) is still built and test-installed, not released (2026-11-30).
 # Mock runs are not hardware tests, and no adapter is plugged into the runners: driver binding needs a real PC.
 # No backslash escapes in this file (the CAN guard reads them as obfuscation): grep/cut, forward slashes.
 name: release
@@ -60,9 +59,12 @@ jobs:
         run: |
           ver=$(grep -m1 '^__version__' src/dexmart/__init__.py | cut -d'"' -f2)
           bash packaging/linux/build_deb.sh dist/linux/DexmartHMI "$ver" dist/deb
+          dpkg-deb -c dist/deb/dexmart-hmi_${ver}_amd64.deb > deb-files.txt
+          for f in usr/share/doc/dexmart-hmi/THIRD-PARTY-NOTICES.txt opt/dexmart-hmi/LICENSE opt/dexmart-hmi/THIRD-PARTY-NOTICES.txt; do grep -q "/$f\$" deb-files.txt; done
           sudo apt-get install -y -q ./dist/deb/dexmart-hmi_${ver}_amd64.deb
           test -f /lib/udev/rules.d/99-dexmart-gsusb-can.rules
-          test -f /opt/dexmart-hmi/driverlist/OMS2MD1_V0100_Note_CH.mdi2
+          test -f /opt/dexmart-hmi/driverlist/OMS2MD1/OMS2MD1_V0100_Note_CH.mdi2
+          test -f /opt/dexmart-hmi/eds/OMS2MD1_V0100_20260506_R10_CIA402CAN.eds
           dexmart-hmi --help >/dev/null
           rm -rf ~/.config/dexmart_hmi
           rc=0
@@ -86,11 +88,15 @@ jobs:
         with:
           python-version: "3.13"
       - run: python -m pip install --require-hashes -r requirements-windows.txt -r requirements-build-windows.txt
+      # a folder, not one exe: a one-file exe unpacks itself to %TEMP% on every start (slow, user 2026-12-02)
       - run: pyinstaller --noconfirm --clean packaging/dexmart_hmi.spec
+        env:
+          HMI_ONEDIR: "1"
       - name: mock smoke run (the window must stay open 10 s and the log must show a clean start)
         shell: pwsh
         run: |
-          $p = Start-Process -FilePath dist/DexmartHMI.exe -ArgumentList '--backend','mock' -PassThru
+          if (-not (Test-Path dist/DexmartHMI/_internal/libusb-1.0.dll)) { throw "libusb-1.0.dll not in the bundle" }
+          $p = Start-Process -FilePath dist/DexmartHMI/DexmartHMI.exe -ArgumentList '--backend','mock' -PassThru
           Start-Sleep -Seconds 10
           if ($p.HasExited) { throw "DexmartHMI.exe exited early: $($p.ExitCode)" }
           Stop-Process -Id $p.Id
@@ -109,9 +115,10 @@ jobs:
         shell: bash
         run: |
           ver=$(grep -m1 '^__version__' src/dexmart/__init__.py | cut -d'"' -f2)
-          mkdir -p app/driverlist release
-          cp dist/DexmartHMI.exe "app/DexmartHMI-$ver-Windows.exe"
-          cp src/dexmart/data/driverlist/*.mdi2 src/dexmart/data/driverlist/*.ddi2 app/driverlist/
+          mkdir -p app/eds release
+          cp -r dist/DexmartHMI app/DexmartHMI
+          bash scripts/layout_driverlist.sh app/driverlist
+          cp src/dexmart/data/eds/*.eds app/eds/
           sed "s/@VERSION@/$ver/g" packaging/README.txt > app/README.txt
           choco install innosetup -y --no-progress >/dev/null
           "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" -Q "-DAppVersion=$ver" "-DCertThumb=${{ steps.sign.outputs.thumb }}" packaging/windows/setup.iss
@@ -121,13 +128,22 @@ jobs:
         run: |
           # the runner's own store must not make the check pass: drop the signing certificate first
           Get-ChildItem Cert:/CurrentUser/My | Where-Object Subject -like "*Dexmart HMI WinUSB*" | Remove-Item
-          $setup = Get-ChildItem release/*-Windows-Setup.exe | Select-Object -First 1
+          $setup = Get-ChildItem release/Dexmart_hmi_setup.exe | Select-Object -First 1
           $p = Start-Process $setup.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/TASKS=winusb','/LOG=setup.log' -Wait -PassThru
           Get-Content setup.log -Tail 40
           if ($p.ExitCode -ne 0) { throw "setup exit $($p.ExitCode)" }
           $drivers = pnputil /enum-drivers | Out-String
           if ($drivers -notmatch 'dexmart_winusb[.]inf') { Write-Output $drivers; throw "WinUSB driver not in the driver store" }
           $dir = Join-Path $env:ProgramFiles "Dexmart HMI"
+          if (-not (Test-Path (Join-Path $dir 'driverlist\OMS2MD1\OMS2MD1_V0100_Note_CH.mdi2'))) { throw "driverlist series folders not installed" }
+          if (Get-ChildItem (Join-Path $dir 'driverlist') -File) { throw "files left at the top of driverlist" }
+          foreach ($f in Get-ChildItem 'packaging/third-party-sources' -File) {
+            $got = Join-Path $dir "third-party-sources/$($f.Name)"
+            if (-not (Test-Path $got)) { throw "third-party-sources/$($f.Name) not installed" }
+            if ((Get-FileHash $got).Hash -ne (Get-FileHash $f.FullName).Hash) { throw "the installed third-party-sources/$($f.Name) differs" }
+          }
+          foreach ($f in 'LICENSE', 'THIRD-PARTY-NOTICES.txt') { if (-not (Test-Path (Join-Path $dir $f))) { throw "$f not installed" } }
+          if ((Get-FileHash (Join-Path $dir 'LICENSE')).Hash -ne (Get-FileHash 'packaging\LICENSE-customer.txt').Hash) { throw "the installed LICENSE is not packaging\LICENSE-customer.txt" }
           $q = Start-Process (Join-Path $dir "DexmartHMI.exe") -ArgumentList '--backend','mock' -PassThru
           Start-Sleep -Seconds 10
           if ($q.HasExited) { throw "installed exe exited early: $($q.ExitCode)" }
@@ -139,8 +155,7 @@ jobs:
           name: windows
           retention-days: 1
           path: |
-            dist/DexmartHMI.exe
-            release/*-Windows-Setup.exe
+            release/Dexmart_hmi_setup.exe
   release:
     needs: [linux, windows]
     runs-on: ubuntu-latest
@@ -156,12 +171,10 @@ jobs:
         run: |
           ver=$(grep -m1 '^__version__' src/dexmart/__init__.py | cut -d'"' -f2)
           test "v$ver" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME, __version__ $ver"; exit 1; }
-      - run: bash scripts/assemble_app.sh built/windows/dist/DexmartHMI.exe built/linux/linux/DexmartHMI
       - run: |
-          ver=$(grep -m1 '^__version__' src/dexmart/__init__.py | cut -d'"' -f2)
-          ( cd app && zip -qr "../DexmartHMI-$ver.zip" . )
-          mkdir release && cp "DexmartHMI-$ver.zip" built/windows/release/*-Windows-Setup.exe built/linux/deb/*.deb release/
-          ( cd release && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt )
+          # one uploaded path: the artifact root is its folder, so the file sits at the top
+          mkdir release && cp built/windows/Dexmart_hmi_setup.exe release/
+          sha256sum release/*
       - uses: actions/upload-artifact@v4
         with:
           name: release

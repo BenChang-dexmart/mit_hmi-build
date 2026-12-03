@@ -41,6 +41,13 @@ LITE = {
 STOPS = frozenset({"ISTOP", "FREE", "SVOFF", "BRAKE"})
 MOTION = frozenset({"SVON", "JG", "IMR", "CS", "CMR", "CMA", "NET_IO", "SO"})
 
+
+def starts_motion(name: str) -> bool:
+    """The command may set the drive running: MOTION, and ALM_RST (whether the drive resumes after it is
+    UNKNOWN). Such a command sets motion_sent and is gated like motion."""
+    return name in MOTION or name == "ALM_RST"
+
+
 MULTI_DRIVE_MAPPING = PdoMapping((MapEntry(0x3051, 1, 8), MapEntry(0x3051, 2, 16), MapEntry(0x3051, 3, 16)))
 LITE_MAPPING = PdoMapping((MapEntry(0x305B, 1, 8), MapEntry(0x305B, 2, 16)))
 DUTY_MODE = 1  # 01-11 = 1 (Duty, §16): Lite JG DATA is PWM duty in 0.1 % (§15.2)
@@ -87,6 +94,7 @@ class MultiDrive:
         self.rpdo: int | None = None  # kept for stops even after prepared is cleared
         self.prepared = False  # cleared by a reset, boot-up or 01-11 write: motion needs prepare() again
         self.motion_sent = False
+        self.running = False  # a motion command went out and no stop since (Motor.write_object refuses)
         self._stops = 0  # bumped by every stop: a motion command racing one re-sends it (see _send)
         self._last_stop: str | None = None
         self.max_jog: int | None = None  # |JG DATA| cap set by the caller; None refuses jog
@@ -97,8 +105,8 @@ class MultiDrive:
         """Check firmware and control mode, find the RPDO that carries this command set. Returns its number."""
         m = self._motor
         m._require_can("Multi-Drive over RPDO")
+        generation = m._mode_generation()  # before the gate: a file reload after it bumps the generation
         m._require_control()
-        generation = m._mode_generation()
         m._require_mode_applied()
         mode = m.read_raw("01-11", "ram")
         if mode not in (0, 1, 2):
@@ -146,16 +154,17 @@ class MultiDrive:
             raise SafetyError("call prepare() first")
         return self.rpdo
 
-    def _send(self, name: str, data1: int = 0, data2: int = 0, *, echo: bool = True) -> None:
+    def _send(self, name: str, data1: int = 0, data2: int = 0, *, stops: int, echo: bool = True) -> None:
         values = self._values(name, echo, data1, data2)
-        stops = self._stops  # before the lock: a stop sent while this command waits for it must count
         with self._motor._op_lock:  # an SDK 01-11 write or configure() cannot slip in before the send
             n = self._require_prepared()
-            motion = name in MOTION or name == "ALM_RST"  # whether the drive resumes after ALM-RST is UNKNOWN
+            motion = starts_motion(name)
             if motion and self._stops != stops:
                 raise SafetyError(f"a stop was sent while {name} waited to be sent: it was not sent")
             if motion:
-                self.motion_sent = True
+                self._motor._require_control()  # again at the action: the file may have changed since prepare()
+            if motion:
+                self.motion_sent = self.running = True
             try:
                 self._motor._send_rpdo(
                     n, values, confirm=True, expect_mapping=self._mapping, signed=SIGNED, multidrive=True
@@ -169,11 +178,13 @@ class MultiDrive:
     def _stop(self, name: str, echo: bool = True) -> None:
         """Stop commands bypass confirm and write gates: they must work when everything else is refused,
         also after prepared was cleared (the RPDO number found by prepare() is kept)."""
+        self._motor._count_stop()
         n = self.rpdo
         if n is None:
             raise SafetyError("call prepare() first: no RPDO is known for this command set")
         data = self._mapping.pack(self._values(name, echo, 0, 0), SIGNED)
         self._last_stop, self._stops = name, self._stops + 1
+        self.running = False
         m = self._motor
         m._session.send_best_effort(Frame(default_cob_id("rpdo", n, m.node), data))
 
@@ -188,12 +199,12 @@ class MultiDrive:
 
     # commands that do not start motion
     def null(self, *, echo: bool = True) -> None:
-        self._send("NULL", echo=echo)
+        self._send("NULL", stops=self._stops, echo=echo)
 
     def alarm_reset(self, *, confirm: bool = False, echo: bool = True) -> None:
         """Whether the drive resumes motion after ALM-RST is UNKNOWN, so it needs confirm=True."""
         self._need(confirm, "ALM-RST")
-        self._send("ALM_RST", echo=echo)
+        self._send("ALM_RST", stops=self._stops, echo=echo)
 
     def free(self, *, echo: bool = True) -> None:
         self._stop("FREE", echo)
@@ -210,7 +221,7 @@ class MultiDrive:
     # commands that can start motion or move the position reference
     def svon(self, *, confirm: bool = False, echo: bool = True) -> None:
         self._need(confirm, "SVON")
-        self._send("SVON", echo=echo)
+        self._send("SVON", stops=self._stops, echo=echo)
 
     def set_speed_limit(self, rpm: int) -> None:
         """Cap for |JG DATA| in its own unit (r/min; Lite in Duty mode 0.1 %). No default: jog refuses until set."""
@@ -232,19 +243,34 @@ class MultiDrive:
             raise SafetyError(f"jog {rpm} ({rpm_eff} r/min effective) exceeds the limit {self.max_jog}")
         if self.lite and self.mode == DUTY_MODE and abs(rpm) > 1000:
             raise SafetyError(f"jog {rpm} exceeds 100.0 % duty (0.1 % units, §15.2)")
-        self._send("JG", 0, rpm, echo=echo)
+        self._send("JG", 0, rpm, stops=self._stops, echo=echo)
 
-    def net_io(self, bits: int, *, confirm: bool = False, echo: bool = True) -> None:
+    def net_io(
+        self, bits: int, *, confirm: bool = False, echo: bool = True, stop=None, writer: object | None = None
+    ) -> None:
+        """NET_IO: set the Net IO X word. stop, writer: as Motor.write_net_io, checked under the Net IO lock; stop
+        must only read state, never block, send, or run the stops (Controller.run_stops). 0 is refused where it
+        might not switch every input off, as Motor.clear_net_io."""
         self._need(confirm, "NET-IO")
         if isinstance(bits, bool) or not isinstance(bits, int) or not 0 <= bits <= 0xFFFF:
             raise ConfigError(f"net io bits {bits!r} do not fit 16 bits")
-        self._send("NET_IO", 0, bits - 0x10000 if bits & 0x8000 else bits, echo=echo)  # DATA2 is signed16
+        m, stops = self._motor, self._stops
+        with m._op_lock:
+            self._require_prepared()
+            m._check_writable()
+            m._require_control()
+            logic = m._net_io_logic() if not bits and m.net_io_logic_row else None
+            if not bits and (refusal := m.net_io_stop_refusal(logic)):
+                raise SafetyError(f"{refusal}; X = 0 not written")
+            with m._net_io_x(bits, stop, logic, writer):
+                data2 = bits - 0x10000 if bits & 0x8000 else bits  # DATA2 is signed16
+                self._send("NET_IO", 0, data2, stops=stops, echo=echo)
 
     def _position(self, name: str, value: int, confirm: bool, echo: bool) -> None:
         if self.lite:
             raise ConfigError(f"{name} is not a Multi-Drive Lite command (§15.2)")
         self._need(confirm, name)
-        self._send(name, *split32(value), echo=echo)
+        self._send(name, *split32(value), stops=self._stops, echo=echo)
 
     def move_absolute(self, position: int, *, confirm: bool = False, echo: bool = True) -> None:
         self._position("CMA", position, confirm, echo)

@@ -3,9 +3,10 @@ import time
 
 import pytest
 
-from dexmart.errors import SdoTimeoutError, SessionClosedError, TransportError
+from dexmart.errors import SdoTimeoutError, SendTimeoutError, SessionClosedError, TransportError
 from dexmart.frame import Frame
 from dexmart.session import Session
+from dexmart.transport import WriteTimeoutError
 from dexmart.transport.mock import MockDrive, MockTransport
 
 READ_PMAX = bytes.fromhex("40 43 30 17 00 00 00 00")
@@ -106,8 +107,21 @@ def test_close_wakes_pending_sdo_call_and_is_idempotent():
 def test_send_failure_becomes_transport_error(setup):
     session, transport, _ = setup
     transport.fail_send = True
-    with pytest.raises(TransportError, match="send failed"):
+    with pytest.raises(TransportError, match="send failed") as raised:
         session.send(Frame(6, bytes(8)))
+    assert not isinstance(raised.value, SendTimeoutError)
+
+
+def test_a_write_timeout_stays_a_timeout_through_the_session(setup):
+    """The scan tells an adapter that waited out its write timeout from one that refused at once."""
+    session, transport, _ = setup
+
+    def timed_out(frame):
+        raise WriteTimeoutError("The message could not be sent")
+
+    transport.send = timed_out
+    with pytest.raises(SendTimeoutError, match="CAN send failed: The message could not be sent"):
+        session.send_best_effort(Frame(6, bytes(8)))
 
 
 def test_concurrent_segmented_uploads_on_one_node_do_not_interleave():

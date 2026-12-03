@@ -51,7 +51,7 @@ from .worker import (
 
 APP_VERSION = f"Dexmart HMI {__version__}"
 PASSWORD = "225"  # as A_HMI (MD.h): it keeps a user out of engineer settings by mistake, it is not a secret
-AUTO = "Auto"  # 驅動器型號: the DRIVERLIST file the firmware names
+AUTO = "Auto"
 _UNSET = object()
 
 
@@ -1918,7 +1918,7 @@ class App(tk.Tk):
                         raise ValueError(f"09-19 (node id) is {nodes[0]}, not 1..127")
                 online = []
                 for n in nodes:
-                    motor = controller.add_motor(n)  # offline nodes are kept, the overview retries
+                    motor = controller.add_motor(n)
                     try:
                         # with upload retries; an abort or protocol error gives UNKNOWN
                         ident = motor.identity
@@ -2242,7 +2242,7 @@ class App(tk.Tk):
                 pass  # the node answered (a UART link refuses 1001h after a real read of its 8000h)
             if was_online:
                 return None
-            motor.identity  # as at connect: identity and file loaded here, off the Tk thread
+            motor.identity
             motor.driver
             return None
 

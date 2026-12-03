@@ -3250,7 +3250,7 @@ class ToolWindow(theme.ShownToplevel):
     can_only = False  # needs CAN frames: hidden on a UART link
 
     def on_connected(self, motor):
-        self.title(f"{self._title}　Node {motor.node}")  # which axis this window drives
+        self.title(f"{self._title}　Node {motor.node}")
         if self.can_only and not self.master.controller.can_frames:
             self._close()  # not only hidden: a page left visible keeps polling objects a UART link lacks
         self.page.on_connected(motor)

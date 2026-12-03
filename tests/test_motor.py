@@ -41,7 +41,6 @@ def test_invalid_node_id(bench):
 
 
 def test_a_published_driver_file_with_its_ddi2_gives_control(bench):
-    # user decisions 2026-10-19 (.mdi2 + .ddi2 give full control) and 2026-12-03 (only the drive counts)
     _, drive, _, session = bench
     motor = Motor(session, 6, load_params())
     assert motor.control_allowed
@@ -51,7 +50,6 @@ def test_a_published_driver_file_with_its_ddi2_gives_control(bench):
 
 
 def test_the_device_name_does_not_gate_control(bench):
-    # user decision 2026-11-09: test drives carry names like "test"
     _, drive, _, session = bench
     drive.strings[0x1008] = "test"
     motor = Motor(session, 6, load_params())
@@ -161,7 +159,7 @@ def test_an_unpublished_external_file_needs_access_level_3_for_every_write(bench
     before = drive.ram[(1, 4)]
     with pytest.raises(SafetyError, match="not a published"):
         motor.write_raw("01-04", 4000, "ram")
-    with pytest.raises(ConfigError, match="not a published"):  # _check_writable runs before any row rule
+    with pytest.raises(ConfigError, match="not a published"):
         motor.write_many({"01-04": 4000}, "ram")
     assert drive.ram[(1, 4)] == before
     motor.access_level = 3
@@ -483,7 +481,6 @@ def test_control_requires_prepare_and_write_resets_it(bench):
 
 
 def test_an_om11_drive_with_its_published_driver_file_controls_without_a_motor_model(bench):
-    # supervisor 2026-12-02 on 1.8.0: OM11MD1 with its .ddi2, refused as "model 未辨識 has no peak torque"
     from dexmart.transport.mock import MockDrive
 
     _, _, _, session = bench
@@ -686,7 +683,7 @@ def test_firmware_without_driver_file_is_raw_only(bench):
     assert motor.driver is None and motor.catalog is None
     assert motor.read_raw("07-23", "ram") == 0
     with pytest.raises(SafetyError, match="ddi2"):
-        motor.prepare()  # only the drive's file gives control, whatever the firmware string
+        motor.prepare()
     with pytest.raises(ConfigError, match="no DRIVERLIST file"):
         motor.read_param("07-23", "ram")
     with pytest.raises(ConfigError, match="no DRIVERLIST file"):

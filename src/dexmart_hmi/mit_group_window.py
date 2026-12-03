@@ -27,7 +27,7 @@ class MitTarget(NamedTuple):
 
 KEYS = MitTarget._fields
 _FIELDS = {f[0]: f for f in MitPage.FIELDS}
-TAU_SLIDER_MAX = 5.0  # Nm: the slider never goes past the field range or the drive's T_MAX (07-25)
+TAU_SLIDER_MAX = 5.0
 
 
 def _stop_streams(group) -> None:

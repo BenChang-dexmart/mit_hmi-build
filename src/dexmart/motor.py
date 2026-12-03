@@ -334,9 +334,7 @@ class Motor:
 
     def _require_control(self) -> None:
         """Gate for every path that can make the motor produce force: MIT prepare(), Multi-Drive and CiA 402
-        prepare(), Net IO X. Only the drive counts (user decision 2026-12-03): its DRIVERLIST file has a .ddi2
-        and is a published file. The motor model and the 1008h device name do not gate; the torque caps are
-        the drive's own (MIT: RAM 07-25, CiA 402: 6072h)."""
+        prepare(), Net IO X."""
         driver = self.driver
         firmware = self.identity.firmware_version
         if driver is None or not driver.has_ddi2:
@@ -785,7 +783,7 @@ class Motor:
 
     def _check_writable(self, *, need_published: bool = True) -> None:
         """Gates shared by every gated SDO download: session not closing, no earlier unknown result, and a
-        DRIVERLIST file (2026-10-16: the file enables SDO writes; motion paths go through _require_control()).
+        DRIVERLIST file.
         Stop paths (CiA 402 stop words) do not come through here."""
         if self._session.control_stopped:
             raise ClosedBeforeSendError("session is closing; SDO writes are refused")

@@ -638,8 +638,8 @@ class Cia402:
             raise SafetyError(f"{index:04X}h:{sub:02X}h = {value} exceeds the limit {self.max_velocity}")
 
     def torque_limit(self) -> int | None:
-        """6071h cap: the drive's own 6072h (Max torque), read now, in every torque mode (user decision
-        2026-12-03: only the drive's data counts). None when the drive aborts the read or reads 0: no cap, so
+        """6071h cap: the drive's own 6072h (Max torque), read now, in every torque mode.
+        None when the drive aborts the read or reads 0: no cap, so
         no torque. Whether the drive itself holds 6071h to 6072h, and whether both share one unit in Basic
         Joint Control (6071h is 0.1 % of rated torque there), is UNKNOWN (an operator step in docs/ACCEPTANCE.md)."""
         try:

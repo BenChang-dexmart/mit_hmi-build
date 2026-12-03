@@ -26,7 +26,6 @@ def test_configure_clears_prepare(bench):
 
 
 def test_maintenance_without_driver_file_is_refused(bench):
-    # 2026-10-16: maintenance and Net IO writes are gated by the DRIVERLIST file
     _, drive, _, session = bench
     drive.strings[0x100A] = "ZZZ9MD1V999"  # no file for this firmware
     motor = Motor(session, 6, load_params())

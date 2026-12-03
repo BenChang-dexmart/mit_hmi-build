@@ -427,7 +427,7 @@ def test_torque_is_capped_at_the_drives_own_6072h(cia, mode):
     with pytest.raises(SafetyError, match="6072h"):
         c.set_torque(801, confirm=True)
     c.set_torque(-800, confirm=True)
-    drive.od[(0x6072, 0)] = 300  # read again at each torque: a lower 6072h holds at once
+    drive.od[(0x6072, 0)] = 300
     with pytest.raises(SafetyError, match="6072h"):
         c.set_torque(301, confirm=True)
     assert c.read_object(0x6071) == -800
@@ -442,7 +442,7 @@ def test_torque_is_refused_when_6072h_is_0_or_unreadable(cia):
     assert c.torque_limit() is None
     with pytest.raises(SafetyError, match="no torque cap"):
         c.set_torque(1, confirm=True)
-    del drive.od[(0x6072, 0)]  # the drive aborts the read
+    del drive.od[(0x6072, 0)]
     assert c.torque_limit() is None
     with pytest.raises(SafetyError, match="no torque cap"):
         c.set_torque(1, confirm=True)

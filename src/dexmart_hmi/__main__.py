@@ -57,7 +57,6 @@ def merge_settings(defaults: dict, saved: dict, args: dict) -> dict:
             or (key in _TYPES and isinstance(value, _TYPES[key]) and not isinstance(value, bool))
         ):
             settings[key] = value
-    # A saved "model" (the motor model before 2026-12-03) or "drive_model" (進階設定 of 2026-11-12) is ignored.
     settings.update({k: v for k, v in args.items() if k in defaults and v is not None})
     return settings
 

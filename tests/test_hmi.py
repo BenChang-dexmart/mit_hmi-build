@@ -996,7 +996,7 @@ def test_settings_file_of_the_wrong_shape_is_ignored(tmp_path, monkeypatch):
                 "sdo_timeout": 1e9,
                 "bitrate": "fast",
                 "channel": ["x"],
-                "model": "PJI78",  # the motor model saved before 2026-12-03, or 進階設定: ignored
+                "model": "PJI78",
                 "drive_model": "PJI57",
             }
         },
@@ -2086,7 +2086,6 @@ def test_cia402_angle_and_target_show_the_offset_from_the_center(cia):
 
 
 def test_an_om11_drive_with_its_published_file_connects_with_control(app, monkeypatch):
-    # supervisor 2026-12-02 on 1.8.0: every control path refused as "model 未辨識 has no peak torque"
     from dexmart import MockDrive
     from dexmart_hmi import app as app_mod
 
@@ -2127,7 +2126,6 @@ def test_firmware_of_another_build_date_with_the_same_file_has_full_control(app,
 
 
 def test_any_device_name_controls_and_confirms_name_the_node(app, monkeypatch):
-    # user decisions 2026-11-09 (the device name does not gate) and 2026-12-03 (no motor model)
     from dexmart import MockDrive
     from dexmart_hmi import app as app_mod
 
@@ -4262,7 +4260,7 @@ def test_copy_marks_another_device_name(multi):
     m7 = multi.controller.motors[7]
     m7._identity = replace(m7.identity, device_name="01-OMS1C-N010RE")
     dialog = _copy_dialog(multi)
-    assert dialog.mismatch == {7: "裝置名稱不同"}  # node 8 is offline, node 6 is the source
+    assert dialog.mismatch == {7: "裝置名稱不同"}
     dialog.destroy()
 
 
@@ -9857,15 +9855,15 @@ def test_mit_page_refuses_tau_above_the_drives_t_max_before_any_fc(app, monkeypa
     rec = _recorder(app, monkeypatch)
     _connect(app)
     page, drive = app.mit.page, _drive(app)
-    drive.ram[(7, 25)] = 20  # MIT_TMax 2.0 Nm; read by prepare() inside Enable
-    page.vars["tau"].set(3.0)  # inside the field range of +-5
+    drive.ram[(7, 25)] = 20  # MIT_TMax 2.0 Nm
+    page.vars["tau"].set(3.0)
     page.enable()
     _until(app, lambda: not page._enabling)
     _pump(app, 0.3)
     from dexmart import mit
 
     shown = " ".join(map(str, rec.errors + rec.warnings)) + app.status_label.cget("text")
-    assert [f for f in drive.mit_frames if f != mit.EXIT_MOTOR_MODE] == [] and "T_MAX" in shown  # FD only
+    assert [f for f in drive.mit_frames if f != mit.EXIT_MOTOR_MODE] == [] and "T_MAX" in shown
 
 
 def test_mit_page_stream_is_refused_while_minimaster_drives_the_node(app, monkeypatch):
@@ -10510,15 +10508,15 @@ def test_mit_group_refuses_tau_above_the_drives_t_max_before_any_fc(multi, monke
     def sent_beyond_fd():
         return [f for d in drives.values() for f in d.mit_frames if f != mit.EXIT_MOTOR_MODE]
 
-    drives[7].ram[(7, 25)] = 20  # MIT_TMax 2.0 Nm, read by prepare() after the confirm
-    page.rows[7]["tau"].set("3")  # inside the field range of +-5
+    drives[7].ram[(7, 25)] = 20  # MIT_TMax 2.0 Nm
+    page.rows[7]["tau"].set("3")
     page.enable()
     _until(multi, lambda: not page._enabling)
     _pump(multi, 0.3)
-    assert not page.active() and sent_beyond_fd() == []  # the refusal's stop sends FD only
+    assert not page.active() and sent_beyond_fd() == []
     assert any("T_MAX" in str(a) for a in asked[1:])
     asked.clear()
-    page.enable()  # node 7's range is read now: refused before the confirm
+    page.enable()
     _pump(multi, 0.3)
     assert asked and not isinstance(asked[0], str) and "T_MAX" in str(asked[0])
     assert sent_beyond_fd() == []
@@ -10805,7 +10803,6 @@ def _radio(page, n):
 
 
 def _entry(page, n, key):
-    """The table entry of a node's field (rows start at 1, fields at column 3)."""
     from dexmart_hmi.mit_group_window import KEYS
 
     row = sorted(page.rows).index(n) + 1
@@ -10857,7 +10854,7 @@ def test_mit_group_tau_slider_range_is_the_smaller_of_5_and_the_drives_t_max(mul
 
 def test_mit_group_slider_dragged_to_an_end_stays_inside_the_slider_range(multi, monkeypatch):
     page, _asked = _group(multi, monkeypatch)
-    multi.controller.transport.drives[7].ram[(7, 25)] = 21  # T_MAX 2.1 Nm: a slider end that is not 5
+    multi.controller.transport.drives[7].ram[(7, 25)] = 21  # T_MAX 2.1 Nm
     multi.controller.motors[7].prepare()
     _radio(page, 7).invoke()
     for k, scale in page.scales.items():

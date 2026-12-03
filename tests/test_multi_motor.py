@@ -12,7 +12,7 @@ from dexmart.errors import BusyError, ConfigError
 
 @pytest.fixture
 def pair():
-    """(controller, {node: motor}, {node: drive}) with nodes 6 and 7; MockDrive's default firmware has a file."""
+    """(controller, {node: motor}, {node: drive}) with nodes 6 and 7."""
     drives = {n: MockDrive(n) for n in (6, 7)}
     controller = Controller.mock(*drives.values(), sdo_timeout=0.2)
     motors = {n: controller.add_motor(n, watchdog=None) for n in drives}  # no FD mid-test
@@ -79,7 +79,7 @@ def test_send_mit_many_skips_a_busy_or_refused_motor(pair):
     t.join()
     assert sent == {6: False, 7: False}
     assert isinstance(controller.last_mit_errors[6], BusyError)
-    assert isinstance(controller.last_mit_errors[7], ConfigError)  # tau above the drive's T_MAX
+    assert isinstance(controller.last_mit_errors[7], ConfigError)
 
 
 def test_wait_states_returns_none_for_a_silent_motor(pair):

@@ -5,7 +5,7 @@ from dexmart.params import load_params
 from dexmart.session import Session
 from dexmart.transport.mock import MockDrive, MockTransport
 
-FW = "OMS2MD1V100b 2026070210T11"  # the bundled OMS2MD1 V0100 file, published, with its .ddi2
+FW = "OMS2MD1V100b 2026070210T11"
 
 
 @pytest.fixture

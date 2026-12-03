@@ -1728,6 +1728,9 @@ class DiagnosisPage(Page):
         for iid in self.tree.get_children():
             if iid != "no-ddi2" and not iid.startswith("g:"):
                 self.tree.set(iid, "value", _UNKNOWN)
+                tags = self.tree.item(iid, "tags")
+                if "io_on" in tags or "io_off" in tags:
+                    self.tree.item(iid, tags=[t for t in tags if t not in ("io_on", "io_off")])
 
     def _show_placeholders(self, items):
         for d in items:
@@ -1814,7 +1817,7 @@ class DiagnosisPage(Page):
         An IO row also takes green (ON) or red (OFF) bold; theme.table configures those tags before link."""
         for key, r in self.rows.items():
             tags = [t for t in self.tree.item(key, "tags") if t not in ("link", "io_on", "io_off")]
-            if r.state is not None and r.value is not None:
+            if r.state is not None and r.value is not None and self.tree.set(key, "value") != _UNKNOWN:
                 tags.append("io_on" if r.state else "io_off")
             if self._param_id(r) is not None:
                 tags.append("link")

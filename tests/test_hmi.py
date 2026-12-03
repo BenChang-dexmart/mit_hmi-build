@@ -2903,6 +2903,31 @@ def test_diagnosis_io_rows_are_green_when_on_and_red_when_off_in_bold(app):
     assert "io_on" not in diag.tree.item("Diag17", "tags")
 
 
+def _io_state_tags(diag):
+    return {k: {"io_on", "io_off"} & set(diag.tree.item(k, "tags")) for k in ("Diag16", "Diag17")}
+
+
+def test_diagnosis_unknown_io_rows_carry_no_state_colour_after_disconnect(app):
+    _connect(app)
+    _drive(app).od[(0x3046, 6)] = 0b10
+    diag = _diag_refresh(app, lambda rows: "Diag17" in rows and rows["Diag17"].state)
+    assert _io_state_tags(diag) == {"Diag16": {"io_off"}, "Diag17": {"io_on"}}
+    app.disconnect()
+    assert diag.tree.set("Diag17", "value") == "？"
+    assert _io_state_tags(diag) == {"Diag16": set(), "Diag17": set()}
+
+
+def test_diagnosis_unknown_io_rows_carry_no_state_colour_after_a_failed_read(app):
+    _connect(app)
+    drive = _drive(app)
+    drive.od[(0x3046, 6)] = 0b10
+    diag = _diag_refresh(app, lambda rows: "Diag17" in rows and rows["Diag17"].state)
+    assert _io_state_tags(diag)["Diag17"] == {"io_on"}
+    drive.inject = "sdo_abort"
+    _until(app, lambda: (diag.refresh(), diag.tree.set("Diag17", "value") == "？")[1])
+    assert _io_state_tags(diag) == {"Diag16": set(), "Diag17": set()}
+
+
 def test_io_state_tags_are_configured_before_link():
     """Tk gives a tag configured earlier the win (theme.py note); the state colours must beat link's blue."""
     import inspect

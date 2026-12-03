@@ -2917,13 +2917,12 @@ def test_diagnosis_unknown_io_rows_carry_no_state_colour_after_disconnect(app):
     assert _io_state_tags(diag) == {"Diag16": set(), "Diag17": set()}
 
 
-def test_diagnosis_unknown_io_rows_carry_no_state_colour_after_a_failed_read(app):
+def test_diagnosis_unknown_io_rows_carry_no_state_colour_after_a_failed_read(app, monkeypatch):
     _connect(app)
-    drive = _drive(app)
-    drive.od[(0x3046, 6)] = 0b10
+    _drive(app).od[(0x3046, 6)] = 0b10
     diag = _diag_refresh(app, lambda rows: "Diag17" in rows and rows["Diag17"].state)
     assert _io_state_tags(diag)["Diag17"] == {"io_on"}
-    drive.inject = "sdo_abort"
+    _fail_reads(app, monkeypatch, "read_diagnosis")
     _until(app, lambda: (diag.refresh(), diag.tree.set("Diag17", "value") == "？")[1])
     assert _io_state_tags(diag) == {"Diag16": set(), "Diag17": set()}
 

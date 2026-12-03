@@ -1747,6 +1747,7 @@ class App(tk.Tk):
     def _rebuild(self):
         self._close_axis_windows()  # reopened in the new language on demand
         old = self.minimaster
+        instant = self.netio.page.instant.get()
         for page in self._listeners:
             page.on_disconnected()
         for win in (
@@ -1763,6 +1764,7 @@ class App(tk.Tk):
         self._label_menu()
         self._build()
         self._retitle()
+        self.netio.page.instant.set(instant)
         self.minimaster.capture, self.minimaster.held, self.minimaster.pending, self.minimaster.subids = (
             old.capture,
             old.held,

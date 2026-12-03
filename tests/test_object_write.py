@@ -781,6 +781,29 @@ def test_a_pp_start_by_controlword_is_capped_at_the_drives_607fh_without_a_page_
     assert drive.controlwords[-1] == 0x1F
 
 
+def test_the_documented_od_order_writes_6081h_first_and_a_cap_breach_is_refused(od):
+    """ACCEPTANCE step 71 (c)(d): 6081h, then 6060h, 607Ah and 6040h; after one command object 6081h stays refused."""
+    controller, motor, drive = od
+    drive.ram[(1, 11)] = 5
+    drive.od[(0x607F, 0)] = 1000
+    motor.write_object(_entry(0x6081), 500, confirm=True)
+    motor.write_object(_entry(0x6060), PROFILE_POSITION, confirm=True)
+    drive.od[(0x6061, 0)] = PROFILE_POSITION
+    motor.write_object(_entry(0x607A), 2000, confirm=True)
+    for word in (0x06, 0x07, 0x0F, 0x1F):
+        motor.write_object(_entry(0x6040), word, confirm=True)
+    assert drive.od[(0x6081, 0)] == 500
+    assert drive.controlwords[-1] == 0x1F
+    with pytest.raises(SafetyError, match="stop it first"):
+        motor.write_object(_entry(0x6081), 2000, confirm=True)
+    motor.write_object(_entry(0x6040), 0x07, confirm=True)
+    motor.cia402().disable_voltage()
+    motor.write_object(_entry(0x6081), 2000, confirm=True)
+    with pytest.raises(SafetyError, match="607Fh"):
+        motor.write_object(_entry(0x6040), 0x1F, confirm=True)
+    assert drive.controlwords[-1] != 0x1F
+
+
 def test_a_profile_position_set_point_needs_the_profile_velocity_within_the_page_cap(od):
     controller, motor, drive = od
     _enable_by_od(motor, drive, PROFILE_POSITION)

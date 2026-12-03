@@ -63,14 +63,63 @@ def test_enable_operation_walks_the_state_machine(cia):
     assert c.state() == "switch_on_disabled"
 
 
-def test_enable_operation_sends_no_word_above_shutdown_once_stop_says_so(cia):
+def _downloads(controller, motor) -> int:
+    return sum(1 for f in controller.transport.sent if f.can_id == 0x600 + motor.node and f.data[0] >> 5 == 1)
+
+
+@pytest.mark.parametrize(
+    "after, state",
+    [
+        ("mode read", "switch_on_disabled"),
+        ("ready_to_switch_on", "ready_to_switch_on"),
+        ("switched_on", "switched_on"),
+    ],
+)
+def test_enable_operation_writes_nothing_once_stop_says_so(cia, monkeypatch, after, state):
     controller, motor, drive, c = cia
-    with pytest.raises(SafetyError, match="stop"):
-        c.enable_operation(confirm=True, stop=lambda: drive.controlwords[-1:] == [0x07])
-    assert drive.controlwords == [0x06, 0x07] and c.state() == "switched_on"
+    c.set_mode(cia402.PROFILE_VELOCITY, confirm=True)
+    sent_at_stop: list[int] = []
+    real_mode, real_wait = c.mode_display, c._wait_state
+
+    def mode_display():
+        value = real_mode()
+        if after == "mode read" and not sent_at_stop:
+            sent_at_stop.append(_downloads(controller, motor))
+        return value
+
+    def wait_state(wanted, timeout):
+        real_wait(wanted, timeout)
+        if wanted == after:
+            sent_at_stop.append(_downloads(controller, motor))
+
+    monkeypatch.setattr(c, "mode_display", mode_display)
+    monkeypatch.setattr(c, "_wait_state", wait_state)
+    with pytest.raises(SafetyError, match="stopped before"):
+        c.enable_operation(confirm=True, stop=lambda: bool(sent_at_stop))
+    assert _downloads(controller, motor) == sent_at_stop[0] and c.state() == state
+    assert c.enabled is (after != "mode read")
     with pytest.raises(SafetyError, match="stop"):
         c.switch_on(confirm=True, stop=lambda: True)
-    assert drive.controlwords == [0x06, 0x07]
+    assert _downloads(controller, motor) == sent_at_stop[0]
+
+
+@pytest.mark.parametrize("setter", ["set_mode", "set_velocity", "set_position", "fault_reset"])
+def test_a_cia402_setter_writes_nothing_once_stop_says_so_after_its_reads(cia, monkeypatch, setter):
+    controller, motor, drive, c = cia
+    mode = {"set_velocity": cia402.PROFILE_VELOCITY, "set_position": cia402.CSP}.get(setter)
+    if mode is not None:
+        c.set_mode(mode, confirm=True)
+        c.enable_operation(confirm=True)
+    value = {"set_mode": cia402.PROFILE_VELOCITY, "set_velocity": 100, "set_position": c.csp_target}
+    before, reads = _downloads(controller, motor), []
+    real = c.read_object
+    monkeypatch.setattr(c, "read_object", lambda *a: reads.append(a) or real(*a))
+    with pytest.raises(SafetyError, match="stopped before"):
+        if setter == "fault_reset":
+            c.fault_reset(stop=lambda: True)
+        else:
+            getattr(c, setter)(value[setter], confirm=True, stop=lambda: bool(reads))
+    assert _downloads(controller, motor) == before and (reads or setter == "fault_reset")
 
 
 def test_enable_refuses_in_fault_and_fault_reset_recovers(cia):

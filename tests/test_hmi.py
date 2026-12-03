@@ -12282,6 +12282,81 @@ def test_minimaster_stop_with_a_line_in_the_worker_does_not_send_it_and_resume_s
     assert win.list_state is ListState.LOADED and win.at == 0
 
 
+def _block_once_after_the_call(monkeypatch, obj, name, when=lambda *a: True):
+    hit, release = threading.Event(), threading.Event()
+    real = getattr(obj, name)
+
+    def blocking(*args):
+        result = real(*args)
+        if not hit.is_set() and when(*args):
+            hit.set()
+            release.wait(5.0)
+        return result
+
+    monkeypatch.setattr(obj, name, blocking)
+    return hit, release
+
+
+def _downloads_before_pausing_the_blocked_line(app, win, hit, release) -> int:
+    _until(app, hit.is_set)
+    before = _download_count(app, 6)
+    win.stop_list()
+    assert win.list_state is ListState.STOPPING
+    release.set()
+    _until(app, lambda: win.list_state is not ListState.STOPPING)
+    _pump(app, 0.2)
+    return before
+
+
+def _minimaster_cia402(app, monkeypatch, frames):
+    rec = _recorder(app, monkeypatch)
+    drive = _ready(rec)
+    app.cia402._close()
+    app.access_level = 3
+    win = app.minimaster
+    for frame in frames:
+        win.send_frame(frame)
+        _until(app, lambda: not win.in_flight)
+    assert not rec.errors
+    return rec, drive, win, app.motor.cia402()
+
+
+def test_minimaster_pause_during_the_mode_read_of_a_60ffh_line_sends_no_60ffh(app, monkeypatch, tmp_path):
+    rec, drive, win, c = _minimaster_cia402(
+        app, monkeypatch, ["606#2F60600003000000", "606#2B4060000F000000"]
+    )
+    assert c.state() == "operation_enabled"
+    c.set_velocity_limit(1000)
+    hit, release = _block_once_after_the_call(monkeypatch, c, "mode_display")
+    path = tmp_path / "pv.CL"
+    path.write_text("CMD 606#23FF600064000000\n")
+    _run_list(win, path)
+    before = _downloads_before_pausing_the_blocked_line(app, win, hit, release)
+    assert _download_count(app, 6) == before and drive.od[(0x60FF, 0)] == 0
+    assert win.list_state is ListState.PAUSED and win.at == 0 and not rec.errors
+    app.emergency_stop()
+    _until(app, lambda: not app.stopping())
+
+
+@pytest.mark.parametrize("after", ["ready_to_switch_on", "switched_on"])
+def test_minimaster_pause_during_the_enable_walk_sends_nothing_after_it(app, monkeypatch, tmp_path, after):
+    from dexmart import cia402
+
+    rec, drive, win, c = _minimaster_cia402(app, monkeypatch, ["606#2F60600003000000"])
+    hit, release = _block_once_after_the_call(
+        monkeypatch, c, "_wait_state", lambda wanted, _timeout: wanted == after
+    )
+    path = tmp_path / "enable.CL"
+    path.write_text("CMD 606#2B4060000F000000\n")
+    _run_list(win, path)
+    before = _downloads_before_pausing_the_blocked_line(app, win, hit, release)
+    assert _download_count(app, 6) == before and c.state() == after
+    assert cia402.ENABLE_OPERATION not in drive.controlwords and not rec.errors
+    assert win.list_state is ListState.PAUSED and win.at == 0
+    app.emergency_stop()
+    _until(app, lambda: not app.stopping())
+
+
 @pytest.mark.parametrize("how", ["esc", "disconnect", "reload", "close"])
 def test_minimaster_esc_disconnect_reload_or_close_puts_the_list_back_to_line_one(
     app, monkeypatch, tmp_path, how

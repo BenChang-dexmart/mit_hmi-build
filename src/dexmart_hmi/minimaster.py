@@ -180,9 +180,9 @@ class Holder(Enum):
 
 class Send(NamedTuple):
     """A frame the window sends now. kind: "stop" (on the Tk thread), "read" (worker), "motion" (level 3:
-    refusal check, confirm, worker; call(stop) with the job's stop predicate, the SDK's Net IO stop= for an
-    X != 0). nodes: those it may set running or stops. tx: the UART bytes shown with
-    the reply (None on CAN, whose tap shows both directions). hold / release: the run it starts or ends on its
+    refusal check, confirm, worker; call(stop) with the job's stop predicate, passed as stop= to every SDK
+    call that waits on a reply before it writes). nodes: those it may set running or stops. tx: the UART
+    bytes shown with the reply (None on CAN, whose tap shows both directions). hold / release: the run it starts or ends on its
     nodes. mode: it changes the control mode (01-11, 6060h), refused on a node in motion. lite: a UART
     Multi-Drive Lite broadcast. net_io_stops: refused once a Net IO stop reached one of its nodes since the
     click or the list's confirm (SYNC applies an RPDO X that 全部取消 cleared)."""
@@ -247,13 +247,13 @@ _CONTROLWORDS: dict[int, tuple[str, Callable]] = {
         "Enable Operation",
         lambda m, s: m.cia402().enable_operation(confirm=True, allow_torque=False, stop=s),
     ),
-    cia402.FAULT_RESET: ("Fault Reset", lambda m, _s: m.cia402().fault_reset()),
+    cia402.FAULT_RESET: ("Fault Reset", lambda m, s: m.cia402().fault_reset(stop=s)),
 }
 _PREPARED_WORDS = frozenset({cia402.SWITCH_ON, cia402.ENABLE_OPERATION, cia402.FAULT_RESET})
 _CIA402_TARGETS: dict[int, Callable] = {
-    0x6060: lambda c, v: c.set_mode(v, confirm=True),
-    0x60FF: lambda c, v: c.set_velocity(v, confirm=True),
-    0x607A: lambda c, v: c.set_position(v, confirm=True),
+    0x6060: lambda c, v, s: c.set_mode(v, confirm=True, stop=s),
+    0x60FF: lambda c, v, s: c.set_velocity(v, confirm=True, stop=s),
+    0x607A: lambda c, v, s: c.set_position(v, confirm=True, stop=s),
 }
 # Multi-Drive command -> (DATA the SDK sends, method). "none": DATA1 = DATA2 = 0; "value": DATA1 = 0, DATA2 the
 # value; "position": DATA1:DATA2 one signed 32-bit value (§15.1)
@@ -292,7 +292,7 @@ def plan_motion(controller, frame: Frame) -> Send:
         return Send(
             "motion",
             what,
-            lambda _stop: controller.nmt(command, node, confirm=True),
+            lambda stop: controller.nmt(command, node, confirm=True, stop=stop),
             nodes,
             net_io_stops=True,
         )
@@ -457,7 +457,7 @@ def _sdo_motion(m, data: bytes) -> Send:
         return Send(
             "motion",
             f"CiA 402 {index:04X}h = {value}（Node {m.node}）",
-            lambda _stop: target(m.cia402(), value),
+            lambda stop: target(m.cia402(), value, stop),
             nodes,
             hold=RunKind.CIA402,
             mode=index == 0x6060,

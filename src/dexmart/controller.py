@@ -264,7 +264,9 @@ class Controller:
             log.warning("MIT bus load estimate %.0f%% (> 50%%); expect late or lost frames", load * 100)
 
     # NMT (CANopen v8 §7.4). Every command needs confirm=True and an explicit node; node 0 addresses every node.
-    def nmt(self, command: int, node: int, *, confirm: bool = False) -> None:
+    def nmt(self, command: int, node: int, *, confirm: bool = False, stop=None) -> None:
+        """stop: asked right before the NMT frame, after the stops it sends first (SDO stops wait on their
+        replies); True (or a raise) refuses the frame."""
         if not confirm:
             raise SafetyError("NMT commands need confirm=True (reset node restarts the drive)")
         if command not in (0x01, 0x02, 0x80, 0x81, 0x82):
@@ -288,6 +290,8 @@ class Controller:
                     if motor._cia402 is not None and motor._cia402.enabled:
                         motor._cia402.disable_voltage()  # SDO: not processed in Stopped (CiA 301)
                     motor._net_io_off()
+            if stop is not None and stop():
+                raise SafetyError(f"NMT 0x{command:02X} to node {node}: stopped before the frame; not sent")
             comm = command == NmtCommand.RESET_COMMUNICATION
             if comm:  # before the send: the boot-up may be handled before send() returns
                 for motor in affected:

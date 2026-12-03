@@ -180,7 +180,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <li><b>USB 轉 RS-485</b>（接驅動器的 UART 埠，Modbus RTU，同 A_HMI）：Windows 為 COM 埠，Linux 為 <code>/dev/ttyUSB0</code> 等；Linux 的使用者要在 <code>dialout</code> 群組（<code>sudo usermod -aG dialout $USER</code>，重新登入後生效）。UART 能用的功能見 2.5。</li>
 </ul>
 <p>CAN 速率固定 1 Mbps。執行檔旁的 <code>driverlist/</code> 資料夾裡，每個驅動器系列一個子資料夾（檔名 <code>_V</code> 前面的部分，例如 <code>OMS2MD1/</code>）。新的韌體需要參數檔時，把 A_HMI 的 <code>.mdi2</code>／<code>.ddi2</code> 放進該系列的子資料夾，或直接放在 <code>driverlist/</code>，重新連線即可。只讀到子資料夾這一層，再往下的資料夾不讀。同一個韌體版本、同一種語言的檔案只能有一份：兩份（例如新版解壓縮到舊資料夾上，舊版的檔案在 <code>driverlist/</code>、新版的在子資料夾）時，程式不使用任何參數檔（內建的也不用），原因列在 檢視 → 驅動器資料。換版時整個 <code>driverlist/</code> 換掉，自己放進來的檔案再放回去。<span class="unv" data-mark="M03" data-step="47(b)(c)(d)(e)">尚未經實機驗證</span></p>
-<p>程式內建一份本公司發布過的參數檔清單。放進 <code>driverlist/</code> 的檔案內容和清單上的一份完全相同時（換行方式與 BOM 不影響），用法和內建的一樣。內容不在清單上的檔案（自己修改過的、或不是本公司發布的），參數檔下拉清單標「外部，未驗證」，檢視 → 驅動器資料也這樣標；這種檔案照樣可以讀取與顯示參數、監視與診斷，但：寫入任何參數都需要存取等級 3，監視的 Dynamic 頁要寫 RAM 09-17 選頁，所以也需要存取等級 3；韌體不在已驗證清單上的驅動器，不會因為這個檔案的 <code>.ddi2</code> 而允許 MIT、CiA 402、Multi-Drive 與 Net IO 控制。韌體已驗證的驅動器照常可以控制，力矩上限依馬達型號，不看參數檔；只有 Net IO 例外：Net IO 頁每個輸入的功能是照參數檔的 09-xx 列標示的，所以用未驗證的檔案時，寫 Net IO 輸入一律需要存取等級 3（停止時把輸入清為 0 不受限制）。本公司另外提供的新韌體參數檔，會在下一版程式加入清單；在那之前它算未驗證。<span class="unv" data-mark="M36" data-step="51">尚未經實機驗證</span></p>
+<p>程式內建一份本公司發布過的參數檔清單。放進 <code>driverlist/</code> 的檔案內容和清單上的一份完全相同時（換行方式與 BOM 不影響），用法和內建的一樣。內容不在清單上的檔案（自己修改過的、或不是本公司發布的），參數檔下拉清單標「外部，未驗證」，檢視 → 驅動器資料也這樣標；這種檔案照樣可以讀取與顯示參數、監視與診斷，但：寫入任何參數都需要存取等級 3，監視的 Dynamic 頁要寫 RAM 09-17 選頁，所以也需要存取等級 3；用這種檔案時，即使它有 <code>.ddi2</code>，也不允許 MIT、CiA 402、Multi-Drive 與 Net IO 控制：控制只看驅動器的參數檔是不是本公司發布過、而且有 <code>.ddi2</code>，不看馬達型號、device name 或韌體版號。本公司另外提供的新韌體參數檔，會在下一版程式加入清單；在那之前它算未驗證。<span class="unv" data-mark="M36" data-step="51">尚未經實機驗證</span></p>
 
 <h2 id="s2-2">2.2 連線步驟</h2>
 <p>程式開啟時不會自動連線。第一次使用或要改設定時，依下列步驟；之後開啟程式按工具列的 ✔ 就用上次的設定連線：</p>
@@ -197,15 +197,15 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <figure><img src="img/connect.png" style="width:48%"><figcaption>圖 2-1　連線設定</figcaption></figure>
 <p>連線後，參數、監視資料與診斷會開始更新。請確認左下角顯示「連線正常」，右下角顯示的型號、device name 與韌體正確。沒有回應的 Node 標示「離線」，不能切換成目前軸。連線兩顆以上時，程式會輪流確認每一顆是否還有回應：斷電的 Node 幾秒內標成「離線」，左下角顯示「Node n 沒有回應，標為離線」；每 10 秒重試一顆離線的 Node，恢復後自動變回連線。離線的不是目前軸時，左下角的連線狀態不受影響。MIT、CiA 402、Multi-Drive 控制中或 Net IO 運轉輸入開著時暫停這個確認，也不重試離線的 Node（等一顆沒有回應的 Node 時，CiA 402 的停止命令要排在後面，最多慢約 1 秒）。</p>
 
-<h2 id="s2-3">2.3 型號與控制權限</h2>
-<p>程式依驅動器的 device name（1008h）判斷型號，再依韌體版號載入對應的 A_HMI 參數檔。能做的事依參數檔而定：</p>
+<h2 id="s2-3">2.3 驅動器與控制權限</h2>
+<p>程式依驅動器的 device name（1008h）與韌體版號載入對應的 A_HMI 參數檔（驅動器型號，見 7.2）。能做的事依參數檔而定：</p>
 <table>
 <tr><th style="width:45%">條件</th><th>可以做的事</th></tr>
 <tr><td>沒有參數檔</td><td>只能讀取</td></tr>
 <tr><td>只有 .mdi2</td><td>讀寫參數</td></tr>
-<tr><td>同一型號的 .mdi2 與 .ddi2 都有（或韌體已驗證）</td><td>讀寫參數，以及控制（MIT、CiA 402、Multi-Drive、Net IO）</td></tr>
+<tr><td>本公司發布過的參數檔，.mdi2 與 .ddi2 都有</td><td>讀寫參數，以及控制（MIT、CiA 402、Multi-Drive、Net IO）</td></tr>
 </table>
-<p>馬達型號（PJI106、PJI78…）由驅動器的 device name 判斷，並決定力矩上限。device name 對不到型號時只能讀寫參數，不能控制，右下角標示「馬達型號未辨識：不可控制」。要控制這種驅動器，啟動程式時在命令列加上 <code>--model 型號</code>（例如 <code>--model PJI57</code>）：此時力矩上限改用指定的型號，右下角標示「型號由 --model 指定」，控制的確認框第一段會寫出型號與峰值力矩。<b>型號選錯，力矩上限就會錯</b>，請確認後再按「是」。device name 列在另一個型號時（例如 PJI106 的馬達被指定成 PJI78），程式拒絕控制。<span class="unv" data-mark="M05" data-step="21；8.1 PJI57；8.2">尚未經實機驗證</span></p>
+<p>控制只看驅動器：參數檔是本公司發布過的、而且有 .ddi2，就可以控制，不需要指定馬達型號，也不看 device name 或韌體版號是否在某份清單上。MIT 的力矩範圍是驅動器自己的 07-25（T_MAX，Nm；0 代表預設 18 Nm），超出範圍的值一律拒絕、不裁切。CiA 402 的 Profile Torque、CST 與 Basic Joint 的目標力矩上限是驅動器的 6072h（最大力矩），每次寫力矩目標時重新讀取；讀不到或是 0 就拒絕。程式不再有馬達型號的概念，沒有 <code>--model</code> 命令列選項，右下角也沒有「馬達型號未辨識」的標示。<b>力矩範圍由驅動器的設定決定</b>：07-25 與 6072h 設得比馬達實際能承受的大時，程式不會擋，請在控制前確認這兩個值。驅動器是否自己也限制 6072h，尚未在實機確認。<span class="unv" data-mark="M05" data-step="66">尚未經實機驗證</span></p>
 
 <!-- ================================================================ 3 -->
 <h2 id="s2-4">2.4 連不上時</h2>
@@ -354,7 +354,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <li>控制功能會讓馬達出力或轉動。操作前確認軸周圍淨空、馬達固定好，並能隨時切斷電源。</li>
 <li>■／Esc 與 Disable 只是送出停止命令，不是硬體急停。</li>
 <li>目前實機測試只在<b>無負載</b>下做過，請先空載測試，並把速度、力矩上限設低。</li>
-<li>每個控制視窗的標題與確認框的第一行都寫出 Node 與型號：按「是」之前先確認是要動的那一顆。</li>
+<li>每個控制視窗的標題與確認框的第一行都寫出 Node：按「是」之前先確認是要動的那一顆。</li>
 <li>力矩模式（CiA 402 的 PT）不保持位置：Enable 後軸可以自由轉動，「歸零」只放掉力矩，不煞車。有負載時負載會落下。</li>
 <li>CAN 沒有身分驗證，只能用在獨立、可信任的匯流排上。</li>
 </ul></div>
@@ -371,7 +371,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <figure><img src="img/mit.png" style="width:75%"><figcaption>圖 6-1　MIT 控制視窗</figcaption></figure>
 <p><span class="step">Step 1</span>　開啟視窗時自動檢查（只讀取）：MIT ID、控制權限、RAM 01-11、位置／速度／力矩範圍。第二列顯示「就緒」與範圍；未就緒時寫出原因。修改設定後可按「重新檢查」。</p>
 <p><span class="step">Step 2</span>　設定 Kp、Kd、前饋力矩。</p>
-<p><span class="step">Step 3</span>　按 Enable (FC)，確認框寫出 Node、型號、Kp、Kd 與前饋力矩（型號由 --model 指定時另外寫出峰值力矩），按「是」。Enable 後立刻以設定的頻率（預設 200 Hz）連續送出，目標位置先設成目前位置。</p>
+<p><span class="step">Step 3</span>　按 Enable (FC)，確認框寫出 Node、Kp、Kd 與前饋力矩，按「是」。Enable 後立刻以設定的頻率（預設 200 Hz）連續送出，目標位置先設成目前位置。</p>
 <p><span class="step">Step 4</span>　拖動滑桿或輸入數值，改動立即套用。輸入的值超出滑桿兩側標示的範圍時不會送出（視窗內以紅字寫出原因），連續送出維持上一個目標。下方「回饋」顯示實際位置、速度、力矩。</p>
 <p><span class="step">Step 5</span>　結束時按 Disable (FD)。關閉視窗也會停止並送 FD。</p>
 <p>同時控制多顆馬達請用 MIT 多軸控制（6.7）。</p>
@@ -382,7 +382,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <li>停止連續送出／開始連續送出：停止後驅動器 0.1 秒內會被看門狗送 FD，要再 Enable。</li>
 <li>送一幀：只送一個 MIT 封包（Enable 後才能用）。</li>
 </ul>
-<div class="info">保護：力矩上限為型號的峰值力矩（只限前饋項，Kp／Kd 產生的力矩不受限）；看門狗 0.1 秒，0.1 秒內沒有送出新幀會自動送 FD。位置是輸出軸角度（rad）；到達位置範圍的邊界時驅動器會鎖住（error 6），只能 Reset Drive。參考（PJI106）：位置範圍 ±12.5 rad，速度上限約 1.75 rad/s，回饋力矩有約 +0.3 Nm 偏移。</div>
+<div class="info">保護：力矩上限為驅動器自己的 07-25（T_MAX，0 代表預設 18 Nm）（只限前饋項，Kp／Kd 產生的力矩不受限）；看門狗 0.1 秒，0.1 秒內沒有送出新幀會自動送 FD。位置是輸出軸角度（rad）；到達位置範圍的邊界時驅動器會鎖住（error 6），只能 Reset Drive。參考（PJI106）：位置範圍 ±12.5 rad，速度上限約 1.75 rad/s，回饋力矩有約 +0.3 Nm 偏移。</div>
 
 <h2 id="s6-2">6.2 CiA 402 控制</h2>
 <p>工具 → CiA 402 控制，或工具列 402。需要 RAM 01-11 = 5（CiA 402 模式）。視窗分三欄：左側模式清單（PP、PV、PT、Homing）、中間是所選模式的操作與共用的安全設定、右側是驅動器狀態（約 0.2 秒讀取一次）。命令都經 SDO 送出。</p>
@@ -420,7 +420,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <tr><td>目標位置 (inc)</td><td>絕對位置</td><td>PP。要移動到的位置（編碼器 inc），不是相對量。下方顯示相對中心的 inc 與估算角度。</td></tr>
 <tr><td>Move</td><td>—</td><td>確認後移動到目標位置。目標超出安全窗口、或尚未 Enable 時拒絕，不送出；訊息會寫出可填的範圍。</td></tr>
 <tr><td>目標速度 (inc/s)</td><td>−vmax～vmax</td><td>PV。</td></tr>
-<tr><td>目標力矩 (‰)</td><td>± 力矩上限</td><td>PT。額定力矩的千分比（PJI106 實測 150 ≈ 1.46 Nm）。</td></tr>
+<tr><td>目標力矩 (‰)</td><td>± 力矩上限</td><td>PT。額定力矩的千分比（PJI106 實測 150 ≈ 1.46 Nm）。上限另受驅動器的 6072h（最大力矩）限制，每次送出時重新讀取；讀不到或是 0 時拒絕。</td></tr>
 <tr><td>送出</td><td>—</td><td>確認後送出目標速度或力矩。目標會一直維持，直到按「歸零」或任一紅色停止鍵。目標或歸零送出失敗時（例如通訊逾時），程式會立即送 Quick stop（力矩歸零失敗時送 Disable Voltage）。按過停止之後要先 Disable Voltage 再 Enable，才能再送力矩。</td></tr>
 <tr><td>歸零</td><td>—</td><td>立即把目標設回 0，不需確認。前一個指令還沒完成時也會送出。</td></tr>
 <tr><td>Homing method</td><td>37</td><td>6098h 的原點復歸方法。37：把目前位置設為 0，馬達不轉；33／34：轉動找 Z 相；1～30：轉動找開關。確認框會寫出所選 method 的動作。只能填驅動器支援的 method（Enable 時從驅動器讀取）。</td></tr>
@@ -429,7 +429,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <tr><td>Homing 逾時 (秒)</td><td>1～3600（120）</td><td>Homing（method 37 除外）。按「開始 Homing」後超過這個時間還沒完成，程式送出 Quick stop 並跳出訊息。</td></tr>
 <tr><td>Homing 行程上限 (inc)</td><td>1～10000000（200000）</td><td>Homing（method 37 除外）。找到原點之前，離開始位置超過這個距離，程式送出 Quick stop 並跳出訊息。PJI106 輸出軸一圈是 180000 inc。這兩項在按「開始 Homing」時讀取，確認框會寫出數值；只在本視窗開著時有作用。同一次 Enable 內做完一次 Homing 後，要先 Disable voltage 再 Enable 才能開始下一次（method 37 除外）：驅動器的完成狀態會留著，程式無法判斷第二次的行程。</td></tr>
 <tr><td>加減速 (inc/s²)</td><td>1～1000000（200000）</td><td>PP、PV 的加速與減速。太小時馬達不會動（實機 2000 不動，200000 正常）。</td></tr>
-<tr><td>力矩上限 (‰)</td><td>1～1000（100）</td><td>PT 目標力矩的上限，另受型號峰值力矩限制。</td></tr>
+<tr><td>力矩上限 (‰)</td><td>1～1000（100）</td><td>PT 目標力矩的上限，另受驅動器 6072h（最大力矩）限制。</td></tr>
 <tr><td>力矩模式速度上限 (inc/s)</td><td>1～300000（100000）</td><td>PT。速度到上限的一半開始減力矩，到上限時力矩為 0；超過 1.5 倍時歸零並送 Quick stop。Enable 時 Kp／Ks（參數 07-21、07-22）必須是 0，否則拒絕。</td></tr>
 </table>
 <p class="small">數值超出範圍會拒絕，不會自動截斷。只檢查所選模式用得到的欄位。</p>
@@ -567,7 +567,7 @@ DELAY 500</pre>
 <figure><img src="img/mit-group.png" style="width:75%"><figcaption>圖 6-7　MIT 多軸控制視窗</figcaption></figure>
 <p><span class="step">Step 1</span>　勾選要控制的軸。清單只列出目前連線中、可以用 MIT 控制的軸。在各列填入 Kp、Kd、前饋力矩。速度欄在 Enable 時一律從 0 開始，Enable 後再調整。</p>
 <p><span class="step">Step 2</span>　按 Enable (FC)。確認框列出每一軸的 Node、型號、Kp、Kd 與前饋力矩，按「是」。程式先檢查每一軸，有一軸不通過就一軸都不送。通過後逐軸送出 FC 並開始連續送出，目標位置先設成各軸目前位置、目標速度設成 0（與 MIT 控制視窗相同），狀態欄出現 ●。</p>
-<p><span class="step">Step 3</span>　調整目標。點選 Node 號碼，下方的拉桿就調整那一軸；拖動拉桿，改動立即套用到該軸。也可以直接在表格輸入數值：按 Enter 只套用該列，按「送出目標」一次套用全部軸。速度欄與拉桿的範圍與 MIT 控制視窗相同（±1.75 rad/s，每格 0.1）。<span class="unv" data-mark="M38" data-step="42(s)">尚未經實機驗證</span>前饋力矩拉桿的範圍在該型號的峰值力矩以內。輸入的值超出範圍時不會送出，原因以紅字寫在視窗內與主視窗狀態列，該軸維持上一個目標。</p>
+<p><span class="step">Step 3</span>　調整目標。點選 Node 號碼，下方的拉桿就調整那一軸；拖動拉桿，改動立即套用到該軸。也可以直接在表格輸入數值：按 Enter 只套用該列，按「送出目標」一次套用全部軸。速度欄與拉桿的範圍與 MIT 控制視窗相同（±1.75 rad/s，每格 0.1）。<span class="unv" data-mark="M38" data-step="42(s)">尚未經實機驗證</span>前饋力矩拉桿的範圍在該驅動器的 07-25（T_MAX）以內。輸入的值超出範圍時不會送出，原因以紅字寫在視窗內與主視窗狀態列，該軸維持上一個目標。</p>
 <p><span class="step">Step 4</span>　結束時按 Disable (FD)，全部軸一起停止。按 ■／Esc、關閉視窗、中斷連線也會對全部軸送 FD。</p>
 <div class="info">保護：
 <ul>
@@ -658,7 +658,7 @@ DELAY 500</pre>
 <ul>
 <li>雙擊後開出寫入視窗：顯示資料型別與它的範圍、存取類型與最近一次讀到的數值。輸入 10 進位整數，或 <code>0x</code> 開頭的 16 進位（例如 <code>0x60400010</code>）。範圍是資料型別的範圍；EDS 檔對這個物件另外寫了下限或上限（LowLimit、HighLimit）時，取較窄的（例如 1600h:00 是 0～8，1005h 與 PDO 的 COB-ID 最小是 1）。超出範圍的值不寫入（不會自動改成上下限）。EDS 檔寫的上下限不是數字、超出資料型別，或下限大於上限時，這一列在 OD 分頁是唯讀。</li>
 <li>按「寫入」後先出確認框，寫明 Node、型號、物件與數值；CiA 402 的 Controlword、運轉模式、目標值與偏移（6040h、6060h、607Ah、60FFh、6071h、60B0h～60B2h）、Net IO（3014h）與維護命令（300Ah）另外警告「此物件可能讓馬達運轉或出力」。除了下一項的 CiA 402 規則，程式不限制這些值的大小，驅動器收到後怎麼動作由寫入的人負責確認。</li>
-<li>CiA 402 物件照 CiA 402 視窗同一個功能的規則檢查，只拒絕、不代為修改：運轉中（operation enabled），或最後寫的 6040h 會 Enable Operation（bit 0～3 全為 1，6041h 可能還沒更新）時不能改 6060h，先寫 6040h = <code>0x07</code>（Disable operation）；60FFh 不是 0 時不能超過速度上限；6071h 不是 0 時不能超過型號的峰值電流（Basic Joint 為峰值力矩）上限；CSP 運轉中 607Ah 每次最多離上一個目標「速度上限 × 10 ms」，寫 0 也一樣（607Ah 的 0 是位置，不是停止）；PP 模式下帶 bit 4 的 6040h（開始移動）要 6081h 不超過速度上限；Homing 模式下帶 bit 4 的 6040h（開始 Homing）一律拒絕，請用 CiA 402 視窗開始 Homing（逾時與行程保護只看那裡開始的 Homing）。速度上限是 CiA 402 視窗 Enable 時設定的 vmax：還沒在 CiA 402 視窗 Enable 過時，60FFh 只能寫 0，PP 的開始移動被拒絕；CSP 運轉中的 607Ah 要在 CiA 402 視窗 Enable 過才能寫（從 OD 分頁 Enable 的 CSP 沒有上一個目標，任何值都拒絕）；型號沒有額定／峰值資料時 6071h 只能寫 0。<span class="unv" data-mark="M37" data-step="56(j)">尚未經實機驗證</span></li>
+<li>CiA 402 物件照 CiA 402 視窗同一個功能的規則檢查，只拒絕、不代為修改：運轉中（operation enabled），或最後寫的 6040h 會 Enable Operation（bit 0～3 全為 1，6041h 可能還沒更新）時不能改 6060h，先寫 6040h = <code>0x07</code>（Disable operation）；60FFh 不是 0 時不能超過速度上限；6071h 不是 0 時不能超過驅動器的 6072h（最大力矩），每次寫入時重新讀取，讀不到或是 0 就拒絕；CSP 運轉中 607Ah 每次最多離上一個目標「速度上限 × 10 ms」，寫 0 也一樣（607Ah 的 0 是位置，不是停止）；PP 模式下帶 bit 4 的 6040h（開始移動）要 6081h 不超過速度上限；Homing 模式下帶 bit 4 的 6040h（開始 Homing）一律拒絕，請用 CiA 402 視窗開始 Homing（逾時與行程保護只看那裡開始的 Homing）。速度上限是 CiA 402 視窗 Enable 時設定的 vmax：還沒在 CiA 402 視窗 Enable 過時，60FFh 只能寫 0，PP 的開始移動被拒絕；CSP 運轉中的 607Ah 要在 CiA 402 視窗 Enable 過才能寫（從 OD 分頁 Enable 的 CSP 沒有上一個目標，任何值都拒絕）；型號沒有額定／峰值資料時 6071h 只能寫 0。<span class="unv" data-mark="M37" data-step="56(j)">尚未經實機驗證</span></li>
 <li>6040h 寫入會讓驅動器 Enable Operation 的值（bit 0～3 全為 1，例如 <code>0x0F</code>）時，程式先做 CiA 402 視窗 Enable 前的同樣檢查，但只拒絕、不代為修改：速度或力矩模式（PV、CSV、PT、CST）的目標值（60FFh、6071h）要是 0；CSP 與 Basic Joint 的 607Ah 要等於目前位置 6064h；Basic Joint 的 6071h、60B2h、60FFh 要是 0，RAM 07-21、07-22（Kp、Ks）也要是 0。不符合時錯誤訊息寫出是哪個物件，先把它寫成要求的值，或改用 CiA 402 視窗的 Enable。<span class="unv" data-mark="M37" data-step="56(h)">尚未經實機驗證</span></li>
 <li>PDO 的 COB-ID（RPDO 1400h～15FFh、TPDO 1800h～19FFh 的 sub 01h）不能設成其他 node 的預設 PDO COB-ID（180h～57Fh 中 node 號不是這顆的，不論那個 node 有沒有連線）：RPDO 會讓這顆驅動器跟著另一軸的幀動作，TPDO 會讓這顆送出的幀變成另一軸的命令或蓋掉它的回授，這一軸的停止都涵蓋不到。改過、不是預設值的 COB-ID 程式不知道，不會擋。</li>
 <li>寫入後，可讀的物件會再讀一次，數值欄顯示驅動器讀回的值；讀回與寫入不同時顯示錯誤。唯寫（wo）的物件不讀回。</li>
@@ -694,7 +694,7 @@ DELAY 500</pre>
 <tr><td>參數名稱多語</td><td>內建的參數檔在英文介面都顯示英文；多數英文文字由中文檔翻譯而來，與中文不一致時以中文為準。放在外部 <code>driverlist/</code> 資料夾、沒有英文檔的參數檔顯示繁體中文。</td></tr>
 <tr><td>I01SMD1 參數檔</td><td>本版沒有內建參數檔，只能讀取。</td></tr>
 <tr><td>Windows 安裝檔簽章</td><td>Setup.exe 沒有程式碼簽章，會出現 SmartScreen 警告。</td></tr>
-<tr><td>PJI57</td><td>device name 尚未登記：介面上只能讀寫參數，要控制需以命令列 <code>--model PJI57</code> 啟動程式；尚未在實機測試。</td></tr>
+<tr><td>PJI57</td><td>尚未在實機測試。</td></tr>
 <tr><td>存取等級寫入驅動器</td><td>按 Ok 時程式把等級寫入驅動器（CAN：物件 3064h sub 7Bh；UART：Modbus 647Bh；取自 A_HMI）。驅動器收到等級後內部做什麼沒有文件；驅動器不接受時只記錄在紀錄檔，程式內的存取等級照常生效。</td></tr>
 </table>
 
@@ -702,7 +702,7 @@ DELAY 500</pre>
 <table>
 <tr><th style="width:24%">項目</th><th>說明</th></tr>
 <tr><td>MIT 多軸控制</td><td>本版新增（6.7）。兩顆 PJI106（空載）已在實機驗證（步驟 42，2026-11-19）：兩軸 Enable、同時改目標、Disable、Esc、確認框開著時按 Esc、單顆拉桿、超出範圍的 Kp 被拒絕、Enable 中 Multi-Drive 與 Configure 被拒絕、Enable 中切斷一顆的電源時兩顆都收到 FD；200 Hz 與 20 Hz 沒有誤跳脫；1 Mbps 下兩軸 500 Hz 可以 Enable，每顆約 113,400 筆命令中有 35～40 筆沒有對應的回授（約 0.03%，原因 UNKNOWN），介面全程 ERROR-PASSIVE（原因 UNKNOWN）。尚未在實機驗證：匯流排負載超過 50% 的拒絕、Set Zero 與更換驅動器型號的拒絕、速度欄與速度拉桿（步驟 42(s)）、三顆以上、帶負載。</td></tr>
-<tr><td>device name 對不到型號的馬達</td><td>確認框顯示型號與峰值力矩、Enable、移動、Disable 都只在模擬下測過。</td></tr>
+<tr><td>OM11MD1 驅動器（device name <code>01-OM11C-N010RE</code>）</td><td>控制只看驅動器的參數檔，不看馬達型號：MIT 的力矩範圍用 07-25，CiA 402 的力矩上限用 6072h。這兩項都只在模擬下測過；驅動器自己是否限制 6072h 尚未確認。<span class="unv" data-mark="M05" data-step="66">尚未經實機驗證</span></td></tr>
 <tr><td>新版參數檔的驅動板</td><td>本版新增的參數檔（OMS1 V0102、OMS2 V0101、OMJ1 V0101、OM11、OM21、RMS1 與其他系列）都沒有在實機連線過；Monitor 的新分區（Motor1、「HIMI, GW」等）也未在實機確認。</td></tr>
 <tr><td>進階工具的三個命令</td><td>三個命令碼取自 A_HMI，CANopen 說明文件沒有記載。PJI106 實機：三個命令驅動器都接受。「參數回復預設」立刻把 RAM 與 EEP 寫回預設值（當時改掉的是 01-11、01-24、09-19，其他參數本來就是預設值）；Node ID 改了之後要 Reset Drive 才以新的 Node 回應。「清除警告紀錄」「IO功能回復預設」執行時紀錄與 IO 設定本來就是空的／預設值，效果沒有看到。其他型號未測。</td></tr>
 <tr><td>驅動器型號（強制使用其他參數說明檔）</td><td>選 OMS2MD1 V0101 再選回 Auto，已由操作員在 PJI106（V0100b）實機做過（步驟 34 (a)(b)，2026-11-16，操作員回報沒有異常）。沒有在實機驗證：換檔後關閉小算盤與監視／診斷視窗、丟棄排隊中的寫入、在 V0101 韌體上選擇、中斷再連線後是否回到 Auto（見 7.2 的記號）。</td></tr>

@@ -12306,6 +12306,57 @@ def test_drive_info_page_select_is_refused_while_mit_streams(app, monkeypatch):
     assert notes and _drive(app).ram[(9, 17)] == 0 and window.page.get() == "Page0"
 
 
+def test_drive_info_asks_no_configure_when_mit_started_during_the_page_change(app, monkeypatch):
+    from dexmart_hmi import theme
+
+    asked, notes = [], []
+
+    def answer(_t, text, **_k):
+        asked.append(text)
+        monkeypatch.setattr(app, "mit_active", lambda: True)  # an MIT group starts on another axis
+        return True
+
+    monkeypatch.setattr("tkinter.messagebox.askyesno", answer)
+    _connect(app)
+    window = _drive_info_window(app)
+    monkeypatch.setattr(app, "note", lambda text, *a: notes.append(text))
+    window.page.set("Page1")
+    window._page_picked()
+    _until(app, lambda: "HWEEP（第 1 頁）" in _text(window), 30.0)
+    _pump(app, 0.3)
+    assert len(asked) == 1 and any("MIT" in n for n in notes)
+    assert _drive(app).maintenance == [] and theme.WARN in _blinks(app)
+
+
+def test_drive_info_reads_no_hweep_again_while_mit_streams(app, monkeypatch):
+    _connect(app)
+    drive = _drive(app)
+    window = _drive_info_window(app)
+    drive.hw_pages[0] = list(range(2000, 2032))
+    monkeypatch.setattr(app, "mit_active", lambda: True)
+    window.reread()
+    done = []
+    app.run(lambda: None, done.append)
+    _until(app, lambda: done, 30.0)
+    assert "：2002" not in _text(window)
+
+
+def test_drive_info_page_change_writes_nothing_when_the_level_dropped_in_the_queue(app, monkeypatch):
+    def answer(*_a, **_k):
+        app.set_access_level(0)
+        return True
+
+    _connect(app)
+    window = _drive_info_window(app)
+    monkeypatch.setattr("tkinter.messagebox.askyesno", answer)
+    window.page.set("Page1")
+    window._page_picked()
+    done = []
+    app.run(lambda: None, done.append)
+    _until(app, lambda: done, 30.0)
+    assert _drive(app).ram[(9, 17)] == 0 and not app.motor.config_pending
+
+
 def test_drive_info_configure_button_sends_configure_and_reads_the_rows_again(app, monkeypatch):
     monkeypatch.setattr("tkinter.messagebox.askyesno", lambda *_a, **_k: True)
     _connect(app)

@@ -2580,6 +2580,7 @@ class App(tk.Tk):
 
         if (
             m
+            and not self.refuse_modal_while_mit("Configure")
             and not self.refuse_while_controlled("Configure", m)
             and self.confirm(
                 "Configure",

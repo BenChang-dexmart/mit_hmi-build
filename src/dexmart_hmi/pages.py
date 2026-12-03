@@ -2196,13 +2196,20 @@ class DriveInfoWindow(NoteWindow):
             self._show_page()
             return
         app.run(
-            lambda: m.select_hw_page(page, stop=lambda: app.stop_gen != gen or m.mit_on),
+            lambda: (
+                m.select_hw_page(page, stop=lambda: app.stop_gen != gen or m.mit_on)
+                if app.access_level >= 3  # it may have dropped while the job waited in the queue
+                else None
+            ),
             self._page_selected,
             title,
             on_error=lambda _e: self._show_page(),
         )
 
     def _page_selected(self, info) -> None:
+        if info is None:
+            self._show_page()
+            return
         self.app.pages["monitor"].follow_page(self.motor, info.page)
         if not self.winfo_exists():
             return
@@ -2219,7 +2226,9 @@ class DriveInfoWindow(NoteWindow):
         app, m = self.app, self.motor
         if self.winfo_exists():
             app.run(
-                lambda: read_hweep(m) if app.access_level >= 3 else None, self._reread_done, T("驅動器資料")
+                lambda: read_hweep(m) if app.access_level >= 3 and not app.mit_active() else None,
+                self._reread_done,
+                T("驅動器資料"),
             )
 
     def _reread_done(self, result) -> None:

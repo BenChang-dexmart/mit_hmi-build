@@ -2111,7 +2111,7 @@ class App(tk.Tk):
                 T("目前軸"), T("Net IO 仍開著會讓馬達運轉的輸入：請先在 Net IO 視窗按「全部取消」再切換軸。")
             )
             return
-        self._close_hweep()  # it acts on the axis it was opened for
+        self._close_hweep()
         for page in self._listeners:
             page.on_disconnected()
         self.motor = self.controller.motors[node]

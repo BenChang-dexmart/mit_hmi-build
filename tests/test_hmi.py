@@ -12435,7 +12435,7 @@ def test_drive_info_asks_no_configure_after_a_stop_during_the_page_read(app, mon
 
     def read_then_stop():
         info = read()
-        app.count_stop()  # Esc while the rows were read
+        app.count_stop()
         return info
 
     monkeypatch.setattr(m, "read_hw_info", read_then_stop)
@@ -12447,7 +12447,7 @@ def test_drive_info_asks_no_configure_after_a_stop_during_the_page_read(app, mon
 
 
 def test_a_dynamic_poll_queued_behind_a_page_change_reads_the_new_page(app, monkeypatch):
-    answers = iter([True, False])  # the page change, then no Configure
+    answers = iter([True, False])
     monkeypatch.setattr("tkinter.messagebox.askyesno", lambda *_a, **_k: next(answers))
     _connect(app)
     monitor = app.pages["monitor"]

@@ -282,7 +282,7 @@ class Motor:
         self.malformed_frames = 0  # EMCY/heartbeat/MIT feedback frames dropped as malformed
         self._mode_gen = 0  # bumped whenever RAM 01-11 may have changed (see _invalidate_modes)
         self._mode_pending = False  # RAM 01-11 written, not yet applied by Configure, reset or boot-up
-        self._config_pending = False  # an Apply-C row written, no Configure, reset or boot-up since
+        self._config_pending = False
         self._comm_reset = False  # the next boot-up follows a reset communication: RAM 01-11 may be unapplied
         self.set_watchdog(watchdog)
         # Serializes prepare/write_param/enable/set_zero/send_mit so a control frame is never encoded
@@ -292,7 +292,7 @@ class Motor:
             threading.RLock()
         )  # page select + page read as one step; also held by 09-17 writes
         # The page read_dynamic() selects when called without one, read when it runs (not when it was queued).
-        # A caller sets it (the HMI Monitor's page box, plain assignment); select_hw_page() sets it with its write.
+        # select_hw_page() also sets it, with its write.
         self.dynamic_page: int | None = None
         self._emcy: collections.deque = collections.deque(maxlen=64)
         self._emcy_seq = 0

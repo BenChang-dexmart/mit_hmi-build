@@ -420,7 +420,8 @@ class Cia402:
             self._require_no_torque_mode(modes)
         if not allow_gains and BASIC_JOINT in modes:
             self._require_no_gains()
-        self._enable_starts()
+        if not self._enable_starts(stop):
+            raise SafetyError(f"node {self._motor.node}: stopped before the enable walk; not written")
         state = self.state()
         if state in ("fault", "fault_reaction_active"):
             raise SafetyError(f"drive is in {state}; call fault_reset() first")

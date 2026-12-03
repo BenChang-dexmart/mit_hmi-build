@@ -63,6 +63,10 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"
 Type: filesandordirs; Name: "{app}\driverlist\*"
 ; the same for EDS files: one left here would be used instead of the bundled one of that firmware
 Type: files; Name: "{app}\eds\*"
+; the bundled copies inside the onedir build are scanned too: a renamed .mdi2 left from an older install
+; would be a second file with one header. Only these folders: _internal as a whole stays (a061f50)
+Type: files; Name: "{app}\_internal\dexmart\data\driverlist\*"
+Type: files; Name: "{app}\_internal\dexmart\data\eds\*"
 
 [Files]
 Source: "..\..\app\DexmartHMI\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs

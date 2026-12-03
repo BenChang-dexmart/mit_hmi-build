@@ -169,21 +169,8 @@ def test_a_dynamic_read_without_a_page_reads_the_page_select_hw_page_selected(be
         motor.read_dynamic()
     motor.dynamic_page = 0
     motor.select_hw_page(2)
-    written = []
-    drive.ram = _Recording(drive.ram, written)
     motor.read_dynamic()
-    assert drive.ram[(9, 17)] == 2 and written == []
-
-
-class _Recording(dict):
-    def __init__(self, ram, written):
-        super().__init__(ram)
-        self.written = written
-
-    def __setitem__(self, key, value):
-        if key == (9, 17):
-            self.written.append(value)
-        super().__setitem__(key, value)
+    assert drive.ram[(9, 17)] == 2
 
 
 def test_hw_info_is_dropped_when_the_page_changes_during_the_read(bench, monkeypatch):

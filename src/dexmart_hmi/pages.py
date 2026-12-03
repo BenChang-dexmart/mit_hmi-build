@@ -1813,7 +1813,7 @@ class DiagnosisPage(Page):
         self._show_desc()
 
     def _mark_links(self) -> None:
-        """Blue link style for the rows that name a parameter, by what each shows now (a resolved row changes).
+        """Link style for the rows that name a parameter, by what each shows now (a resolved row changes).
         An IO row also takes green (ON) or red (OFF) bold; theme.table configures those tags before link."""
         for key, r in self.rows.items():
             tags = [t for t in self.tree.item(key, "tags") if t not in ("link", "io_on", "io_off")]

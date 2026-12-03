@@ -2928,7 +2928,7 @@ def test_diagnosis_unknown_io_rows_carry_no_state_colour_after_a_failed_read(app
 
 
 def test_io_state_tags_are_configured_before_link():
-    """Tk gives a tag configured earlier the win (theme.py note); the state colours must beat link's blue."""
+    """Tk gives a tag configured earlier the win (theme.py note); the state colours must beat the link colour."""
     import inspect
 
     from dexmart_hmi import theme

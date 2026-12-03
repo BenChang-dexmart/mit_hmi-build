@@ -710,8 +710,9 @@ class Cia402:
         """6071h in PT, CST (per mille of rated current, §17.9) or Basic Joint Control (0.1 % of rated torque,
         §17.12), capped at the drive's own 6072h (torque_limit)."""
         self._require((PROFILE_TORQUE, CST, BASIC_JOINT), confirm)
-        self._check_torque(torque)
-        self._write(0x6071, 0, torque, f"target torque {torque}", motion=True)
+        with self._motor._op_lock:  # an OD write of 6072h cannot land between the cap read and the target
+            self._check_torque(torque)
+            self._write(0x6071, 0, torque, f"target torque {torque}", motion=True)
 
     def _check_torque(self, torque: int) -> None:
         limit = self.torque_limit()

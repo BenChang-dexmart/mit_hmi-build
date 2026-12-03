@@ -480,6 +480,41 @@ def test_a_target_torque_is_held_to_the_cia402_page_cap(od, mode):
     assert _written(controller, start, 0x6071) == [-limit]
 
 
+def test_an_od_write_that_lowers_6072h_cannot_land_between_the_torque_check_and_the_target(od):
+    """The drive was enabled by another master, so CiA 402 is not on here and the OD write of 6072h is
+    admitted; set_torque starts while its download goes out and must read the lowered 6072h."""
+    controller, motor, drive = od
+    drive.ram[(1, 11)] = 5
+    drive.od[(0x6072, 0)] = 800
+    drive.od[(0x6060, 0)] = drive.od[(0x6061, 0)] = PROFILE_TORQUE
+    drive.od[(0x6041, 0)] = 0x0227
+    c = motor.cia402()
+    c.prepare()
+    errors: list[BaseException] = []
+
+    def torque():
+        try:
+            c.set_torque(700, confirm=True)
+        except SafetyError as exc:
+            errors.append(exc)
+
+    racer = threading.Thread(target=torque)
+    real = motor._download
+
+    def download(index, *args, **kwargs):
+        if index == 0x6072:
+            racer.start()
+            racer.join(0.5)
+        return real(index, *args, **kwargs)
+
+    motor._download = download
+    start = len(controller.transport.sent)
+    motor.write_object(_entry(0x6072), 300, confirm=True)
+    racer.join(5)
+    assert [i for i, _, _ in _downloads(controller, start) if i in (0x6071, 0x6072)] == [0x6072]
+    assert errors and "6072h = 300" in str(errors[0])
+
+
 def test_a_target_torque_without_a_known_cap_is_refused_unless_0(od):
     controller, motor, drive = od
     drive.od[(0x6060, 0)] = drive.od[(0x6061, 0)] = 0xFF  # Basic Joint

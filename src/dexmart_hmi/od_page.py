@@ -1,6 +1,6 @@
 """The OD tab (檢視 → OD): the CANopen object dictionary of the drive, from its EDS file (dexmart.eds). One row
 per object, the sub-indexes under it. Values are read when an object is opened, and the rows in view again every
-REFRESH_MS while the tab is shown (Chaim 2026-12-03); never all at once.
+REFRESH_MS while the tab is shown; never all at once.
 
 A double-click on an EEP or RAM parameter (eds.writable_parameter) opens the 參數 page's keypad, which owns
 every parameter rule. At access level 3 a double-click on any other object the EDS calls writable (user
@@ -24,7 +24,7 @@ from .i18n import T
 from .pages import Page
 from .worker import brief
 
-REFRESH_MS = 500  # a failed read waits 3 x longer per failure in a row, up to 16 x, as MonitorPage
+REFRESH_MS = 500
 
 _ACCESS = {
     "ro": "唯讀",
@@ -200,8 +200,8 @@ class OdPage(Page):
         self._retry: str | None = None
         self._tree_gen = 0  # counts refresh(): a job started for an earlier tree ends and shows nothing
         self._edit_row = ""  # a row whose keypad or ObjectDialog opens once its value has been read again
-        self._job = None  # the next _tick
-        self._backoff = 0  # failed read jobs in a row
+        self._tick_job = None
+        self._failed_reads = 0
         self.refresh()
 
     # ------------------------------------------------------------------ what the tree shows
@@ -209,9 +209,9 @@ class OdPage(Page):
         super().on_connected(motor)
         self.app.show_od(uart=not self.app.controller.can_frames)
         self.refresh()
-        self._backoff = 0
-        if self._job is None:
-            self._job = self.after(REFRESH_MS, self._tick)
+        self._failed_reads = 0
+        if self._tick_job is None:
+            self._tick_job = self.after(REFRESH_MS, self._tick)
 
     def on_disconnected(self):
         self._cancel_tick()
@@ -409,19 +409,17 @@ class OdPage(Page):
         ]
 
     def _tick(self):
-        """The rows in view are read again while the tab is shown, after the last read job ended. Another
-        window's job is not waited for: the read job gives way after one row (_start)."""
         if self.motor is None:
-            self._job = None
+            self._tick_job = None
             return
-        self._job = self.after(REFRESH_MS * (1 + self._backoff * 3), self._tick)
+        self._tick_job = self.after(REFRESH_MS * (1 + self._failed_reads * 3), self._tick)
         if self.shown() and not self._reading and not self.app.stopping():
             self._read([iid for iid in self._listed() if self.tree.bbox(iid)])
 
     def _cancel_tick(self):
-        if self._job is not None:
-            self.after_cancel(self._job)
-            self._job = None
+        if self._tick_job is not None:
+            self.after_cancel(self._tick_job)
+            self._tick_job = None
 
     def _read(self, iids):
         """Ask for these rows' values (write-only rows are skipped). The page has one read job at a time:
@@ -468,7 +466,7 @@ class OdPage(Page):
 
         def done(result):
             self._reading = False
-            self._backoff = min(self._backoff + 1, 5) if isinstance(result, BaseException) else 0
+            self._failed_reads = min(self._failed_reads + 1, 5) if isinstance(result, BaseException) else 0
             if self._tree_gen == tree:
                 for iid, entry in batch:
                     if iid in got and iid in self._rows:

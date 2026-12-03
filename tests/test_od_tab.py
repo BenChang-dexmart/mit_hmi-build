@@ -34,7 +34,6 @@ REFRESH_MS = od_page.REFRESH_MS
 
 @pytest.fixture(autouse=True)
 def no_refresh(monkeypatch):
-    """The tests that count reads see only the ones they ask for; the refresh tests turn it back on."""
     monkeypatch.setattr(od_page, "REFRESH_MS", 10_000_000)
 
 
@@ -1057,7 +1056,7 @@ def test_the_rows_in_view_refresh_by_themselves_with_the_monitor_page_polling(ap
     assert od.tree.selection() == ()
     drive.od[(0x6041, 0)] = 0x0250
     _until(app, lambda: od.tree.set("6041", "value") == "592 (0x0250)")
-    assert od.tree.set("3001:0B", "value") == ""  # a closed object's sub-indexes are not in view
+    assert od.tree.set("3001:0B", "value") == ""
     assert not [r for r in _sdo(app) if r[0] == "down"]
 
 
@@ -1074,7 +1073,7 @@ def test_a_hidden_tab_or_a_disconnect_stops_the_refresh(app, monkeypatch):
     _until(app, lambda: _reads_of(app, start, 0x6041))
     app.disconnect()
     _until(app, lambda: app.controller is None)
-    assert od._job is None
+    assert od._tick_job is None
 
 
 def test_a_refresh_leaves_the_value_typed_in_an_open_dialog(app, boxes, monkeypatch):
@@ -1093,7 +1092,7 @@ def test_a_refresh_leaves_the_value_typed_in_an_open_dialog(app, boxes, monkeypa
 
 def test_a_rebuilt_tab_leaves_no_pending_refresh_of_the_old_page(app, monkeypatch):
     od = _refreshing(app, monkeypatch)
-    job = od._job
+    job = od._tick_job
     assert job is not None
     app.set_language("en")
     app.update_idletasks()

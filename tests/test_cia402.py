@@ -437,7 +437,7 @@ def test_without_a_caller_cap_velocity_is_capped_at_the_drives_607fh_read_each_t
     with pytest.raises(SafetyError, match="607Fh = 200"):
         c.set_velocity(201, confirm=True)
     assert c.read_object(0x60FF) == -500
-    c.set_velocity_limit(1000)  # the caller's cap wins over 607Fh
+    c.set_velocity_limit(1000)
     c.set_velocity(900, confirm=True)
     c.disable_voltage()
 

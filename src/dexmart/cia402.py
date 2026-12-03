@@ -181,7 +181,7 @@ class Cia402:
         self.prepared = False
         self.enabled = False
         self._stopped = False
-        self.max_velocity: int | None = None  # |60FFh| and 6081h cap in drive units; None: the drive's 607Fh
+        self.max_velocity: int | None = None
         self.csp_target: int | None = None  # last 607Ah written in CSP (set_position steps from it)
         self._csp_time = 0.0
         self._enable_word = False  # the last controlword sent has bits 0..3 set (see _operating)
@@ -637,9 +637,8 @@ class Cia402:
         self.max_velocity = max_abs
 
     def _velocity_cap(self) -> tuple[int, str]:
-        """(cap, how a refusal names it): set_velocity_limit(), else the drive's own 607Fh (Max profile
-        velocity, same unit as 6081h, v8 §17) read now. 0 or an abort refuses: no cap, so no velocity.
-        Whether the drive itself holds 6081h or 60FFh to 607Fh is UNKNOWN (docs/ACCEPTANCE.md)."""
+        """607Fh (Max profile velocity) uses the unit of 6081h (v8 §17). Whether the drive itself holds 6081h
+        or 60FFh to 607Fh is UNKNOWN (docs/ACCEPTANCE.md)."""
         if self.max_velocity is not None:
             return self.max_velocity, f"the limit {self.max_velocity}"
         try:
@@ -659,7 +658,6 @@ class Cia402:
             raise SafetyError(f"velocity {velocity} exceeds {name}")
 
     def _check_drive_velocity(self, index: int, sub: int = 0) -> None:
-        """The profile/homing speed the drive will use, as it is set now, must be within the cap."""
         limit, name = self._velocity_cap()
         value = self.read_object(index, sub)
         if value > limit:

@@ -65,7 +65,7 @@ def _explain(exc: BaseException) -> tuple[str, str]:
             T("先前一次寫入的結果不明，之後的寫入都被封鎖"),
             T("請按 ✖ 再按 ✔ 重新連線，並重新讀取參數確認。"),
         )
-    if "no velocity cap" in text:  # Cia402._velocity_cap: no set_velocity_limit() and 607Fh 0 or unreadable
+    if "no velocity cap" in text:
         return T("沒有速度上限：驅動器的 607Fh（最大輪廓速度）是 0 或讀不到"), ""
     if "exceeds the drive's 607Fh" in text:
         return T("速度超過驅動器的 607Fh（最大輪廓速度）"), ""

@@ -3,7 +3,8 @@
 Commands go out in one RPDO frame so CMD and data arrive together; when SDO writes to 3051h would take
 effect is not documented. The drive answers on the TPDO with the same number when its transmission type
 is FEh (§5.2.3). Stop commands (FREE, ISTOP, SVOFF, BRAKE) use a best-effort path that no write gate can
-block, the same way disable() works for MIT.
+block, the same way disable() works for MIT. The motion commands take stop=, asked under the op lock right
+before the frame: a true answer refuses the command.
 """
 
 from .errors import ConfigError, SafetyError
@@ -154,13 +155,17 @@ class MultiDrive:
             raise SafetyError("call prepare() first")
         return self.rpdo
 
-    def _send(self, name: str, data1: int = 0, data2: int = 0, *, stops: int, echo: bool = True) -> None:
+    def _send(
+        self, name: str, data1: int = 0, data2: int = 0, *, stops: int, echo: bool = True, stop=None
+    ) -> None:
         values = self._values(name, echo, data1, data2)
         with self._motor._op_lock:  # an SDK 01-11 write or configure() cannot slip in before the send
             n = self._require_prepared()
             motion = starts_motion(name)
             if motion and self._stops != stops:
                 raise SafetyError(f"a stop was sent while {name} waited to be sent: it was not sent")
+            if stop is not None and stop():
+                raise SafetyError(f"node {self._motor.node}: stopped before {name}; not sent")
             if motion:
                 self._motor._require_control()  # again at the action: the file may have changed since prepare()
             if motion:
@@ -201,10 +206,10 @@ class MultiDrive:
     def null(self, *, echo: bool = True) -> None:
         self._send("NULL", stops=self._stops, echo=echo)
 
-    def alarm_reset(self, *, confirm: bool = False, echo: bool = True) -> None:
+    def alarm_reset(self, *, confirm: bool = False, echo: bool = True, stop=None) -> None:
         """Whether the drive resumes motion after ALM-RST is UNKNOWN, so it needs confirm=True."""
         self._need(confirm, "ALM-RST")
-        self._send("ALM_RST", stops=self._stops, echo=echo)
+        self._send("ALM_RST", stops=self._stops, echo=echo, stop=stop)
 
     def free(self, *, echo: bool = True) -> None:
         self._stop("FREE", echo)
@@ -219,9 +224,9 @@ class MultiDrive:
         self._stop("BRAKE", echo)
 
     # commands that can start motion or move the position reference
-    def svon(self, *, confirm: bool = False, echo: bool = True) -> None:
+    def svon(self, *, confirm: bool = False, echo: bool = True, stop=None) -> None:
         self._need(confirm, "SVON")
-        self._send("SVON", stops=self._stops, echo=echo)
+        self._send("SVON", stops=self._stops, echo=echo, stop=stop)
 
     def set_speed_limit(self, rpm: int) -> None:
         """Cap for |JG DATA| in its own unit (r/min; Lite in Duty mode 0.1 %). No default: jog refuses until set."""
@@ -229,7 +234,7 @@ class MultiDrive:
             raise ConfigError(f"speed limit must be a positive int, not {rpm!r}")
         self.max_jog = rpm
 
-    def jog(self, rpm: int, *, confirm: bool = False, echo: bool = True) -> None:
+    def jog(self, rpm: int, *, confirm: bool = False, echo: bool = True, stop=None) -> None:
         """JG: speed in r/min (Lite in Duty mode: 0.1 %). Positive = CW, 0 = stop (§15)."""
         self._need(confirm, "JG")
         _int16(rpm, "data")
@@ -243,7 +248,7 @@ class MultiDrive:
             raise SafetyError(f"jog {rpm} ({rpm_eff} r/min effective) exceeds the limit {self.max_jog}")
         if self.lite and self.mode == DUTY_MODE and abs(rpm) > 1000:
             raise SafetyError(f"jog {rpm} exceeds 100.0 % duty (0.1 % units, §15.2)")
-        self._send("JG", 0, rpm, stops=self._stops, echo=echo)
+        self._send("JG", 0, rpm, stops=self._stops, echo=echo, stop=stop)
 
     def net_io(
         self, bits: int, *, confirm: bool = False, echo: bool = True, stop=None, writer: object | None = None
@@ -266,27 +271,27 @@ class MultiDrive:
                 data2 = bits - 0x10000 if bits & 0x8000 else bits  # DATA2 is signed16
                 self._send("NET_IO", 0, data2, stops=stops, echo=echo)
 
-    def _position(self, name: str, value: int, confirm: bool, echo: bool) -> None:
+    def _position(self, name: str, value: int, confirm: bool, echo: bool, stop) -> None:
         if self.lite:
             raise ConfigError(f"{name} is not a Multi-Drive Lite command (§15.2)")
         self._need(confirm, name)
-        self._send(name, *split32(value), stops=self._stops, echo=echo)
+        self._send(name, *split32(value), stops=self._stops, echo=echo, stop=stop)
 
-    def move_absolute(self, position: int, *, confirm: bool = False, echo: bool = True) -> None:
-        self._position("CMA", position, confirm, echo)
+    def move_absolute(self, position: int, *, confirm: bool = False, echo: bool = True, stop=None) -> None:
+        self._position("CMA", position, confirm, echo, stop)
 
-    def move_relative(self, distance: int, *, confirm: bool = False, echo: bool = True) -> None:
-        self._position("CMR", distance, confirm, echo)
+    def move_relative(self, distance: int, *, confirm: bool = False, echo: bool = True, stop=None) -> None:
+        self._position("CMR", distance, confirm, echo, stop)
 
-    def interrupt_move(self, distance: int, *, confirm: bool = False, echo: bool = True) -> None:
-        self._position("IMR", distance, confirm, echo)
+    def interrupt_move(self, distance: int, *, confirm: bool = False, echo: bool = True, stop=None) -> None:
+        self._position("IMR", distance, confirm, echo, stop)
 
-    def set_position(self, position: int, *, confirm: bool = False, echo: bool = True) -> None:
-        self._position("CS", position, confirm, echo)
+    def set_position(self, position: int, *, confirm: bool = False, echo: bool = True, stop=None) -> None:
+        self._position("CS", position, confirm, echo, stop)
 
-    def set_origin(self, position: int, *, confirm: bool = False, echo: bool = True) -> None:
+    def set_origin(self, position: int, *, confirm: bool = False, echo: bool = True, stop=None) -> None:
         """SO: like CS but kept across power cycles; OMS1 only (§15.1)."""
-        self._position("SO", position, confirm, echo)
+        self._position("SO", position, confirm, echo, stop)
 
     def wait_echo(self, timeout: float, after_seq: int = 0):
         """Next TPDO echo. It carries the drive state from before the command was processed (bench

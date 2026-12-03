@@ -359,6 +359,34 @@ def test_a_multidrive_net_io_after_its_stop_began_is_not_sent(md_rig):
     assert controller.run_stops([motor]) == {} and _sdo_x_writes(controller) == []
 
 
+@pytest.mark.parametrize(
+    "lite, call",
+    [
+        (False, lambda m, s: m.svon(confirm=True, stop=s)),
+        (False, lambda m, s: m.alarm_reset(confirm=True, stop=s)),
+        (False, lambda m, s: m.jog(60, confirm=True, stop=s)),
+        (False, lambda m, s: m.move_absolute(100, confirm=True, stop=s)),
+        (False, lambda m, s: m.move_relative(100, confirm=True, stop=s)),
+        (False, lambda m, s: m.interrupt_move(100, confirm=True, stop=s)),
+        (False, lambda m, s: m.set_position(100, confirm=True, stop=s)),
+        (False, lambda m, s: m.set_origin(100, confirm=True, stop=s)),
+        (True, lambda m, s: m.svon(confirm=True, stop=s)),
+        (True, lambda m, s: m.alarm_reset(confirm=True, stop=s)),
+        (True, lambda m, s: m.jog(60, confirm=True, stop=s)),
+    ],
+)
+def test_a_multidrive_motion_command_is_not_sent_once_stop_says_so(md_rig, lite, call):
+    controller, motor, drive = md_rig
+    m = motor.multidrive_lite() if lite else motor.multidrive()
+    m.prepare()
+    m.set_speed_limit(100)
+    with pytest.raises(SafetyError, match="stopped before"):
+        call(m, lambda: True)
+    assert drive.rpdo_log == [] and not m.motion_sent
+    call(m, lambda: False)
+    assert len(drive.rpdo_log) == 1
+
+
 def test_motion_refused_when_the_rpdo_mapping_changed_after_prepare(md_rig):
     controller, motor, drive = md_rig
     m = motor.multidrive()

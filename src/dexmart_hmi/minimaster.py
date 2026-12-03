@@ -258,23 +258,23 @@ _CIA402_TARGETS: dict[int, Callable] = {
 # Multi-Drive command -> (DATA the SDK sends, method). "none": DATA1 = DATA2 = 0; "value": DATA1 = 0, DATA2 the
 # value; "position": DATA1:DATA2 one signed 32-bit value (§15.1)
 _MD_CALLS: dict[str, tuple[str, Callable]] = {
-    "SVON": ("none", lambda o, _v, e, _s: o.svon(confirm=True, echo=e)),
-    "ALM_RST": ("none", lambda o, _v, e, _s: o.alarm_reset(confirm=True, echo=e)),
+    "SVON": ("none", lambda o, _v, e, s: o.svon(confirm=True, echo=e, stop=s)),
+    "ALM_RST": ("none", lambda o, _v, e, s: o.alarm_reset(confirm=True, echo=e, stop=s)),
     "NULL": ("none", lambda o, _v, e, _s: o.null(echo=e)),
     "SVOFF": ("none", lambda o, _v, e, _s: o.svoff(echo=e)),
     "BRAKE": ("none", lambda o, _v, e, _s: o.brake(echo=e)),
-    "JG": ("value", lambda o, v, e, _s: o.jog(v, confirm=True, echo=e)),
+    "JG": ("value", lambda o, v, e, s: o.jog(v, confirm=True, echo=e, stop=s)),
     "NET_IO": (
         "value",
         lambda o, v, e, s: o.net_io(
             x := v & 0xFFFF, confirm=True, echo=e, stop=s if x else None, writer=Holder.MINI_MASTER
         ),
     ),
-    "CMA": ("position", lambda o, v, e, _s: o.move_absolute(v, confirm=True, echo=e)),
-    "CMR": ("position", lambda o, v, e, _s: o.move_relative(v, confirm=True, echo=e)),
-    "IMR": ("position", lambda o, v, e, _s: o.interrupt_move(v, confirm=True, echo=e)),
-    "CS": ("position", lambda o, v, e, _s: o.set_position(v, confirm=True, echo=e)),
-    "SO": ("position", lambda o, v, e, _s: o.set_origin(v, confirm=True, echo=e)),
+    "CMA": ("position", lambda o, v, e, s: o.move_absolute(v, confirm=True, echo=e, stop=s)),
+    "CMR": ("position", lambda o, v, e, s: o.move_relative(v, confirm=True, echo=e, stop=s)),
+    "IMR": ("position", lambda o, v, e, s: o.interrupt_move(v, confirm=True, echo=e, stop=s)),
+    "CS": ("position", lambda o, v, e, s: o.set_position(v, confirm=True, echo=e, stop=s)),
+    "SO": ("position", lambda o, v, e, s: o.set_origin(v, confirm=True, echo=e, stop=s)),
 }
 
 
@@ -911,6 +911,8 @@ class MiniMasterWindow(tk.Toplevel):
                 return refused
 
             try:
+                if stop():
+                    raise SafetyError(_stopped_unsent())
                 result = send.call(stop)
                 sent = True
                 return result

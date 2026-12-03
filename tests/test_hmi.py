@@ -12286,8 +12286,8 @@ def _block_once_after_the_call(monkeypatch, obj, name, when=lambda *a: True):
     hit, release = threading.Event(), threading.Event()
     real = getattr(obj, name)
 
-    def blocking(*args):
-        result = real(*args)
+    def blocking(*args, **kwargs):
+        result = real(*args, **kwargs)
         if not hit.is_set() and when(*args):
             hit.set()
             release.wait(5.0)
@@ -12355,6 +12355,52 @@ def test_minimaster_pause_during_the_enable_walk_sends_nothing_after_it(app, mon
     assert win.list_state is ListState.PAUSED and win.at == 0
     app.emergency_stop()
     _until(app, lambda: not app.stopping())
+
+
+@pytest.mark.parametrize("name, data2", [("JG", 50), ("CMA", 100)])
+def test_minimaster_pause_during_the_log_write_of_a_multidrive_line_sends_no_rpdo(
+    app, monkeypatch, tmp_path, name, data2
+):
+    from dexmart_hmi import log
+
+    rec, win, drive = _md_jog_ready(app, monkeypatch)
+    hit, release = _block_once_after_the_call(
+        monkeypatch, log, "info", lambda msg: msg == "Mini-Master motion"
+    )
+    path = tmp_path / "md.CL"
+    path.write_text(f"CMD {_multidrive_frame(6, name, data2)}\n")
+    _run_list(win, path)
+    _until(app, hit.is_set)
+    win.stop_list()
+    assert win.list_state is ListState.STOPPING
+    release.set()
+    _until(app, lambda: win.list_state is not ListState.STOPPING)
+    _pump(app, 0.2)
+    assert drive.rpdo_log == [] and not rec.errors
+    assert win.list_state is ListState.PAUSED and win.at == 0
+
+
+def test_minimaster_pause_during_the_log_write_of_an_fc_line_sends_no_fc(app, monkeypatch, tmp_path):
+    from dexmart import mit
+    from dexmart_hmi import log
+
+    rec = _recorder(app, monkeypatch)
+    _connect(app)
+    app.access_level = 3
+    win, drive = app.minimaster, _drive(app)
+    hit, release = _block_once_after_the_call(
+        monkeypatch, log, "info", lambda msg: msg == "Mini-Master motion"
+    )
+    path = tmp_path / "fc.CL"
+    path.write_text("CMD 006#FFFFFFFFFFFFFFFC\n")
+    _run_list(win, path)
+    _until(app, hit.is_set)
+    win.stop_list()
+    release.set()
+    _until(app, lambda: win.list_state is not ListState.STOPPING)
+    _pump(app, 0.2)
+    assert mit.ENTER_MOTOR_MODE not in drive.mit_frames and not app.motor.enable_attempted and not rec.errors
+    assert win.list_state is ListState.PAUSED and win.at == 0
 
 
 @pytest.mark.parametrize("how", ["esc", "disconnect", "reload", "close"])

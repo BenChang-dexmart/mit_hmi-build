@@ -291,6 +291,9 @@ class Motor:
         self._dynamic_lock = (
             threading.RLock()
         )  # page select + page read as one step; also held by 09-17 writes
+        # The page read_dynamic() selects when called without one, read when it runs (not when it was queued).
+        # A caller sets it (the HMI Monitor's page box, plain assignment); select_hw_page() sets it with its write.
+        self.dynamic_page: int | None = None
         self._emcy: collections.deque = collections.deque(maxlen=64)
         self._emcy_seq = 0
         self._heartbeat: _nmt.Heartbeat | None = None
@@ -1400,14 +1403,19 @@ class Motor:
         data = self._require_data_file()
         return _monitor.read_diagnosis(self._sdo, data.diagnosis, data.optables)
 
-    def read_dynamic(self, page: int, stop=None) -> dict[str, "_monitor.Reading"]:
+    def read_dynamic(self, page: int | None = None, stop=None) -> dict[str, "_monitor.Reading"]:
         """Select a dynamic page with RAM 09-17, then read 3000h. Does not clear prepare().
+        page: None reads dynamic_page as it is when this runs.
         stop: optional callable checked right before the page write; True refuses it (SafetyError)."""
         driver = self._require_data_file()
-        if page not in driver.dynamic:
-            raise ConfigError(f"page {page} not in {sorted(driver.dynamic)}")
-        self._catalog["09-17"].check_raw(page)  # the file limits 09-17 to 0..3
         with self._dynamic_lock:  # another thread must not switch pages between select and read
+            if page is None:
+                page = self.dynamic_page
+            if page is None:
+                raise ConfigError("no dynamic page selected")
+            if page not in driver.dynamic:
+                raise ConfigError(f"page {page} not in {sorted(driver.dynamic)}")
+            self._catalog["09-17"].check_raw(page)  # the file limits 09-17 to 0..3
             if self.read_raw("09-17", "ram") != page:
                 self._write(
                     "09-17",
@@ -1446,8 +1454,10 @@ class Motor:
     def select_hw_page(self, page: int, stop=None) -> "_monitor.HwInfo":
         """A_HMI's 進階設定 page select: write the page to RAM 09-17 (Apply C, so config_pending is set), then
         read_hw_info(), as one step against read_dynamic(). Refused unless the file's WatchPage register is
-        RAM 09-17; a page outside the file's 09-17 range is refused, never clipped.
-        stop: optional callable checked right before the page write; True refuses it (SafetyError)."""
+        RAM 09-17; a page outside the file's 09-17 range is refused, never clipped. The written page becomes
+        dynamic_page, so a read_dynamic() queued behind this one does not write the old page back.
+        stop: optional callable checked right before the page write and again before the HWEEP read; True
+        refuses the step (SafetyError)."""
         driver = self._require_data_file()
         register = driver.watch_page
         if register is None or modbus_to_sdo(register) != ParamId.parse("09-17").address("ram"):
@@ -1466,6 +1476,11 @@ class Motor:
                 page_select=True,
                 stop=stop,
             )
+            self.dynamic_page = page
+            if stop is not None and stop():
+                raise _Stopped(
+                    f"node {self.node}: page {page} written to RAM 09-17; stopped before the HWEEP read"
+                )
             return self.read_hw_info()
 
     # EMCY, heartbeat, error history (CANopen v8 §6, §7, §14.1)

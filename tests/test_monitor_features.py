@@ -153,6 +153,39 @@ def test_select_hw_page_is_refused_by_a_stop_and_where_the_watch_page_is_not_09_
     assert drive.ram[(9, 17)] == 0 and not motor.config_pending
 
 
+def test_a_stop_after_the_page_write_reads_no_hweep(bench, monkeypatch):
+    motor, drive, *_ = bench
+    checks = iter([False, True])
+    read = []
+    monkeypatch.setattr(motor, "read_hw_info", lambda: read.append(1))
+    with pytest.raises(SafetyError, match="stopped"):
+        motor.select_hw_page(1, stop=lambda: next(checks))
+    assert drive.ram[(9, 17)] == 1 and not read
+
+
+def test_a_dynamic_read_without_a_page_reads_the_page_select_hw_page_selected(bench):
+    motor, drive, *_ = bench
+    with pytest.raises(ConfigError, match="no dynamic page"):
+        motor.read_dynamic()
+    motor.dynamic_page = 0
+    motor.select_hw_page(2)
+    written = []
+    drive.ram = _Recording(drive.ram, written)
+    motor.read_dynamic()
+    assert drive.ram[(9, 17)] == 2 and written == []
+
+
+class _Recording(dict):
+    def __init__(self, ram, written):
+        super().__init__(ram)
+        self.written = written
+
+    def __setitem__(self, key, value):
+        if key == (9, 17):
+            self.written.append(value)
+        super().__setitem__(key, value)
+
+
 def test_hw_info_is_dropped_when_the_page_changes_during_the_read(bench, monkeypatch):
     from dexmart.errors import PageChangedError
 

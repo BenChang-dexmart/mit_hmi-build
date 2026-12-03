@@ -5677,7 +5677,7 @@ def test_minimaster_holds_a_node_it_set_running_and_refuses_its_own_mode_change(
     monkeypatch.undo()
     rec = _recorder(app, monkeypatch)
     win.send_frame("607#2B14300000000000")  # X = 0: the run ends
-    _until(app, lambda: drive7.od[(0x3014, 0)] == 0 and not win.held)
+    _until(app, lambda: drive7.od[(0x3014, 0)] == 0 and not win.in_flight)
     assert not app.control_holder(m7)
 
 

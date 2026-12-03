@@ -282,6 +282,7 @@ class Motor:
         self.malformed_frames = 0  # EMCY/heartbeat/MIT feedback frames dropped as malformed
         self._mode_gen = 0  # bumped whenever RAM 01-11 may have changed (see _invalidate_modes)
         self._mode_pending = False  # RAM 01-11 written, not yet applied by Configure, reset or boot-up
+        self._config_pending = False  # an Apply-C row written, no Configure, reset or boot-up since
         self._comm_reset = False  # the next boot-up follows a reset communication: RAM 01-11 may be unapplied
         self.set_watchdog(watchdog)
         # Serializes prepare/write_param/enable/set_zero/send_mit so a control frame is never encoded
@@ -786,7 +787,10 @@ class Motor:
         page_select: bool = False,
         stop=None,
         expected: int | None = None,
+        marks_pending: bool = True,
     ) -> int:
+        """marks_pending=False: an Apply-C write that leaves config_pending as it was (read_dynamic's page
+        select, which would otherwise mark it at every Monitor page change)."""
         if target not in WRITE_TARGETS + LIMIT_TABLES:
             raise ConfigError(f"writes go to {', '.join(WRITE_TARGETS + LIMIT_TABLES)}, not {target!r}")
         if target == "eep" and not confirm:
@@ -817,7 +821,7 @@ class Motor:
                 raise SafetyError(f"{pid} (Basic Joint Control gain) is not written while CiA 402 is enabled")
             self._check_net_io_row(param, target)
             return self._write_locked(
-                pid, entry, index, sub, raw, target, invalidate, stop, page_select, expected
+                pid, entry, index, sub, raw, target, invalidate, stop, page_select, expected, marks_pending
             )
 
     def _check_pinned_locked(self, driver: DriverFile | None, what: str) -> None:
@@ -963,6 +967,7 @@ class Motor:
         stop,
         page_select: bool,
         expected: int | None,
+        marks_pending: bool,
     ) -> int:
         """The last checks before the download, after the round-trip reads: a stop or a lower access level
         may have landed during them. The driver file cannot change: use_driver_file() waits for _op_lock."""
@@ -981,6 +986,7 @@ class Motor:
         # RAM or EEP: an EEP write also changed RAM 01-11 at once while the drive kept its power-on mode
         # (bench 2026-11-19, OMS2MD1 V100b and V101b)
         mode_write = pid == "01-11" and not limit_table
+        needs_configure = marks_pending and not limit_table and entry.apply.strip().upper() == "C"
         if mode_write:
             self._invalidate_modes()
         if invalidate:
@@ -1000,9 +1006,13 @@ class Motor:
         except BaseException:
             if mode_write:  # result unknown: keep it pending, also over a boot-up seen meanwhile
                 self._set_mode_pending()
+            if needs_configure:
+                self._mark_config_pending()
             raise
         if mode_write:  # again: a boot-up seen during the download must not clear it
             self._set_mode_pending()
+        if needs_configure:
+            self._mark_config_pending()
         try:
             back = self._sdo.read_u16(index, sub)
         except DexmartError as exc:  # the download was acknowledged: written, as for a mismatch no block
@@ -1058,6 +1068,19 @@ class Motor:
             self._download(MAINTENANCE_INDEX, 0, CONFIGURE, f"maintenance command {CONFIGURE:04X}h")
             with self._cond:
                 self._mode_pending = False
+                self._config_pending = False
+
+    @property
+    def config_pending(self) -> bool:
+        """An Apply-C row (RAM or EEP) was written in this session, or its write ended with an unknown result,
+        and no acknowledged configure(), NMT reset or boot-up has followed. Not seen: writes by another tool
+        or an earlier session."""
+        with self._cond:
+            return self._config_pending
+
+    def _mark_config_pending(self) -> None:
+        with self._cond:
+            self._config_pending = True
 
     def clear_alarm_history(self, *, confirm: bool = False) -> None:
         if not confirm:
@@ -1395,6 +1418,7 @@ class Motor:
                     driver=driver,
                     page_select=True,
                     stop=stop,
+                    marks_pending=False,
                 )
             return _monitor.read_items(self._sdo, driver.dynamic[page])
 
@@ -1418,6 +1442,31 @@ class Motor:
         if after != page:
             raise PageChangedError(f"watch page changed from {page} to {after} during the HWEEP read")
         return _monitor.HwInfo(page, readings)
+
+    def select_hw_page(self, page: int, stop=None) -> "_monitor.HwInfo":
+        """A_HMI's 進階設定 page select: write the page to RAM 09-17 (Apply C, so config_pending is set), then
+        read_hw_info(), as one step against read_dynamic(). Refused unless the file's WatchPage register is
+        RAM 09-17; a page outside the file's 09-17 range is refused, never clipped.
+        stop: optional callable checked right before the page write; True refuses it (SafetyError)."""
+        driver = self._require_data_file()
+        register = driver.watch_page
+        if register is None or modbus_to_sdo(register) != ParamId.parse("09-17").address("ram"):
+            where = "no page register" if register is None else f"page register {register:04X}h"
+            raise ConfigError(
+                f"{driver.model}{driver.fw} V{driver.version}: {where}, not RAM 09-17; page {page} not written"
+            )
+        with self._dynamic_lock:
+            self._write(
+                "09-17",
+                page,
+                "ram",
+                confirm=False,
+                invalidate=False,
+                driver=driver,
+                page_select=True,
+                stop=stop,
+            )
+            return self.read_hw_info()
 
     # EMCY, heartbeat, error history (CANopen v8 §6, §7, §14.1)
     def _malformed(self, what: str, exc: ValueError) -> None:  # RX thread
@@ -1452,6 +1501,7 @@ class Motor:
             self._state = None
             if reset and applied:
                 self._mode_pending = False
+                self._config_pending = False
         if reset:
             self._invalidate_modes()
 

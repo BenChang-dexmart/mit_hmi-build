@@ -12303,7 +12303,9 @@ def test_minimaster_esc_disconnect_reload_or_close_puts_the_list_back_to_line_on
     elif how == "reload":
         win.load_list(path)
     else:
+        total = len(app.controller.transport.sent)
         win._close()
+        assert len(app.controller.transport.sent) == total  # closing stops nothing
     _pump(app, 0.5)
     assert win.list_state is ListState.LOADED and win.at == 0 and win.listbox.size() == 3
     if how != "disconnect":

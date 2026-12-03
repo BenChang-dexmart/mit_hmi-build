@@ -23,8 +23,9 @@ Command list (A_HMI's .CL file, Mini_Master.h): `CMD <frame as typed>` and `DELA
 again from the top with 循環. Opening a file only shows it (`ListState`, A_HMI Browse);
 開始執行 checks every CMD against the rules above and confirms before the first one goes out, also when it
 resumes. 停止執行 pauses the list without sending anything (A_HMI Pause); 開始執行 then continues after the last
-line that went out. A failing line pauses the list at that line; Esc, 急停, disconnect and closing the window
-stop the drives and put the list back to line 1 (A_HMI checks nothing and never stops)."""
+line that went out. A failing line pauses the list at that line; Esc, 急停 and disconnect stop the drives and put
+the list back to line 1; closing the window or switching the axis only puts the list back to line 1 and stops
+nothing (A_HMI checks nothing and never stops)."""
 
 import collections
 import re

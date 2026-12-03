@@ -458,7 +458,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <tr><td>2</td><td>正限位</td><td>25 = CW-LIMIT</td><td>往正方向；開關 ON 後反轉；OFF 後停在第一個 Z 相</td></tr>
 <tr><td>3</td><td>原點開關</td><td>27 = HOME</td><td>往正方向；開關 ON 後反轉；OFF 後停在第一個 Z 相。開始時開關已經 ON，依驅動器文件會直接往負方向（未測）</td></tr>
 </table>
-<p><span class="step">Step 1</span>　把一個沒有用到的輸入設成上表的功能（例如 09-08 = 26，就是 X7），01-11 設為 5，按 Configure。沒有按 Configure，驅動器收不到這個輸入；寫在 RAM 時，斷電後要重寫並再按一次。　<span class="step">Step 2</span>　Net IO 視窗按「重新讀取」，先勾好該輸入，不送出。　<span class="step">Step 3</span>　CiA 402 視窗選 Homing，Prepare、Enable，輸入 method，按「開始 Homing」。　<span class="step">Step 4</span>　馬達轉動後，在 Net IO 視窗按「送出訊號」：馬達反轉。　<span class="step">Step 5</span>　按「全部取消」：馬達繼續走到第一個 Z 相，位置歸零。　<span class="step">Step 6</span>　按 Disable Voltage。</p>
+<p><span class="step">Step 1</span>　把一個沒有用到的輸入設成上表的功能（例如 09-08 = 26，就是 X7），01-11 設為 5，按 Configure。沒有按 Configure，驅動器收不到這個輸入；寫在 RAM 時，斷電後要重寫並再按一次。　<span class="step">Step 2</span>　Net IO 視窗按「重新讀取」，取消「立即傳送」，再勾好該輸入，不送出。　<span class="step">Step 3</span>　CiA 402 視窗選 Homing，Prepare、Enable，輸入 method，按「開始 Homing」。　<span class="step">Step 4</span>　馬達轉動後，在 Net IO 視窗按「送出訊號」：馬達反轉。　<span class="step">Step 5</span>　按「全部取消」：馬達繼續走到第一個 Z 相，位置歸零。　<span class="step">Step 6</span>　按 Disable Voltage。</p>
 <p class="small">往開關方向的速度是 vmax，反轉後是 vmax ÷ 4。原點落在哪一個 Z 相取決於何時取消開關。已測試：PJI106、空載、vmax 4000。其中一次 method 1 在開關 ON 時停住不動，取消後才往回走。</p>
 
 <h2 id="s6-3">6.3 Net IO</h2>

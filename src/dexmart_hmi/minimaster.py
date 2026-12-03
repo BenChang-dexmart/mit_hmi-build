@@ -20,11 +20,11 @@ sent at every level; at level 3 also a broadcast with motion rows to connected S
 disconnect and close). Writes (FC6) stay refused.
 
 Command list (A_HMI's .CL file, Mini_Master.h): `CMD <frame as typed>` and `DELAY <ms>` lines, run in order,
-again from the top with 循環. Opening a file only shows it (`ListState`, Chaim 2026-12-03, A_HMI Browse);
+again from the top with 循環. Opening a file only shows it (`ListState`, A_HMI Browse);
 開始執行 checks every CMD against the rules above and confirms before the first one goes out, also when it
 resumes. 停止執行 pauses the list without sending anything (A_HMI Pause); 開始執行 then continues after the last
 line that went out. A failing line pauses the list at that line; Esc, 急停, disconnect and closing the window
-stop as before and put the list back to line 1 (A_HMI checks nothing and never stops)."""
+stop the drives and put the list back to line 1 (A_HMI checks nothing and never stops)."""
 
 import collections
 import re
@@ -148,7 +148,7 @@ class ListState(Enum):
     開始執行 starts at (LOADED, PAUSED)."""
 
     EMPTY = "empty"
-    LOADED = "loaded"  # shown at line 1: after opening, the last line, Esc, 急停, disconnect, close
+    LOADED = "loaded"
     RUNNING = "running"
     STOPPING = "stopping"  # 停止執行 while a line is on the worker; PAUSED once its result is in
     PAUSED = "paused"
@@ -1179,7 +1179,7 @@ class MiniMasterWindow(tk.Toplevel):
             if not self._confirm(list(dict.fromkeys(s.what for s in motion)), nodes, note):
                 return
             if (
-                (self.list_state, self.at, self.steps) != where  # Esc, a disconnect, a close or a new file
+                (self.list_state, self.at, self.steps) != where
                 or self.app.controller is not controller
                 or self.app.stop_pending_since(gen)
                 or any(self.app.net_io_stopped_since(n, gen, c) for n, c in counts.items())
@@ -1197,7 +1197,7 @@ class MiniMasterWindow(tk.Toplevel):
 
     def stop_list(self) -> None:
         """停止執行 (A_HMI Pause): stops the list only and sends nothing to the drive; what the last line
-        started keeps running. A line already on the worker is not sent (its job checks `alive`), so 開始執行
+        started keeps running. A line already on the worker is not sent, so 開始執行
         continues after the last line that went out; an interrupted DELAY waits its whole time again."""
         if self.list_state is not ListState.RUNNING:
             return
@@ -1205,8 +1205,7 @@ class MiniMasterWindow(tk.Toplevel):
         self._go(ListState.STOPPING if self._line is not None else ListState.PAUSED, self.at)
 
     def reset_list(self) -> None:
-        """Back to line 1 (Esc, 急停, disconnect, closing the window, a new file); a line on the worker is not
-        sent. The stops themselves are the callers'."""
+        """Back to line 1; a line on the worker is not sent. The stops themselves are the callers'."""
         self._cancel_after()
         self._line = None
         self._go(ListState.LOADED if self.steps else ListState.EMPTY)
@@ -1233,7 +1232,7 @@ class MiniMasterWindow(tk.Toplevel):
         """Line `at`: a DELAY waits on the event loop, a CMD goes out through send_frame; the line after it
         only once its result is in."""
         self._after = None
-        _n, _kind, value = self.steps[self.at]
+        value = self.steps[self.at][2]
         if isinstance(value, int):  # DELAY ms
             self._after = self.after(value, self._advance)
             return

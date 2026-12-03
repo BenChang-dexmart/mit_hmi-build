@@ -4854,7 +4854,6 @@ def test_minimaster_parses_cansend_and_sends_only_safe_frames(app):
 
 
 def _run_list(win, path) -> None:
-    """開啟指令清單…, then 開始執行."""
     win.load_list(path)
     win.start_list()
 
@@ -12195,7 +12194,7 @@ def _x_frames(app) -> list[Frame]:
 
 
 def test_minimaster_opening_a_command_list_shows_its_lines_and_sends_nothing(app, monkeypatch, tmp_path):
-    """Chaim 2026-12-03: opening a list only shows it; 開始執行 sends. No connection is needed to open one."""
+    """No connection is needed to open one."""
     from dexmart_hmi import theme
 
     rec = _recorder(app, monkeypatch)
@@ -12254,7 +12253,6 @@ def test_minimaster_stop_keeps_the_position_and_start_resumes_after_the_last_sen
 def test_minimaster_stop_with_a_line_in_the_worker_does_not_send_it_and_resume_sends_it(
     multi, monkeypatch, tmp_path
 ):
-    """Report chaim-1203-E: 停止執行 did not move stop_gen, so a queued motion line still went out."""
     rec = _recorder(multi, monkeypatch)
     _page, drive = _net_io(multi, {(9, 1): FWD}, x=0, shown=False)
     multi.access_level = 3
@@ -12329,7 +12327,7 @@ def test_minimaster_resume_checks_the_list_again_and_asks_again(app, monkeypatch
     assert len(rec.asked) == 1
     _until(app, lambda: win.at == 3)
     win.stop_list()
-    _until(app, lambda: drive.mit_frames[-1] == mit.EXIT_MOTOR_MODE)  # the SDK watchdog, 0.1 s
+    _until(app, lambda: drive.mit_frames[-1] == mit.EXIT_MOTOR_MODE)  # the SDK watchdog
     sent = len(drive.mit_frames)
     if change == "watchdog":
         win.start_list()

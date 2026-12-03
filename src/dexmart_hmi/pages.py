@@ -2149,7 +2149,15 @@ class DriveInfoWindow(NoteWindow):
         bar.pack(side="top", fill="x", pady=(0, 8))
         ttk.Label(bar, text=T("頁碼")).pack(side="left")
         driver = self.motor.driver
-        pages = range(max(driver.hw_info) + 1) if driver is not None and driver.hw_info else range(0)
+        try:
+            file_max = self.motor.param_info("09-17").raw_max
+        except ConfigError:
+            file_max = -1
+        pages = (
+            range(min(file_max, max(driver.hw_info)) + 1)
+            if driver is not None and driver.hw_info
+            else range(0)
+        )
         self.page = tk.StringVar(self, value=self._page_name())
         # no page read (no HWEEP on this drive): a page write would leave rows the window cannot show
         self.page_box = ttk.Combobox(

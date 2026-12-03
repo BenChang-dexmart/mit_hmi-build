@@ -5,7 +5,7 @@
 ### 新增
 
 - **寫過生效方式為 C 的參數後，工具列的 C 會閃爍，直到 Configure**（Chaim 2026-12-03，照 A_HMI 的 Config. 按鈕；使用者：「都按照chaim的想法改」）：參數頁、參數檔視窗、參數複製、OD 分頁、Mini-Master 的 RAM 或 EEP 寫入都算（SDK `Motor.config_pending`）；驅動器確認 Configure、NMT Reset Node 或連線中看到 boot-up 後停止。只看目前軸。監視頁 Dynamic 選頁寫的 RAM 09-17 不算。寫入結果不明時也算；Configure 被拒或結果不明時繼續閃。
-- **驅動器資料（存取等級 3）可以換 HWEEP 頁並送 Configure**（Chaim 2026-12-03，照 A_HMI 進階設定的頁碼與 Config. 按鈕）：頁碼列出 Page0 到參數說明檔的最後一頁；換頁先確認，寫 RAM 09-17（SDK `Motor.select_hw_page`），讀出該頁，再像 A_HMI 一樣問要不要送 Configure。超出參數說明檔 09-17 範圍的頁（OMS2 系列大於 3）被拒絕，不截斷。監視頁的 Dynamic 跟著換到同一頁。HWEEP 數值仍只讀。驅動器是否接受大於 3 的頁、換頁是否需要 Configure：UNKNOWN，ACCEPTANCE 步驟 66。只在 mock 測過。
+- **驅動器資料（存取等級 3）可以換 HWEEP 頁並送 Configure**（Chaim 2026-12-03，照 A_HMI 進階設定的頁碼與 Config. 按鈕）：頁碼列出 Page0 到參數說明檔 09-17 的最大值（OMS2MD1 是 Page3，PJI106 實機只有第 0～3 頁）；換頁先確認，寫 RAM 09-17（SDK `Motor.select_hw_page`），讀出該頁，再像 A_HMI 一樣問要不要送 Configure。超出參數說明檔 09-17 範圍的頁仍被拒絕，不截斷。監視頁的 Dynamic 跟著換到同一頁。HWEEP 數值仍只讀。換頁是否需要 Configure：UNKNOWN，ACCEPTANCE 步驟 66。只在 mock 測過。
 
 ### 變更
 

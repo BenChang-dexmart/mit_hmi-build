@@ -12246,8 +12246,7 @@ def test_drive_info_page_select_writes_09_17_asks_for_configure_and_reads_the_pa
     drive = _drive(app)
     drive.hw_pages[2] = list(range(1000, 1032))
     window = _drive_info_window(app)
-    pages = tuple(f"Page{p}" for p in range(11))  # A_HMI: Page0..Page{TotalPages}
-    assert tuple(window.page_box.cget("values")) == pages
+    assert tuple(window.page_box.cget("values")) == ("Page0", "Page1", "Page2", "Page3")  # .mdi2 09-17 Max
     assert window.page.get() == "Page0" and "HWEEP（第 0 頁）" in _text(window)
     window.page.set("Page2")
     window._page_picked()

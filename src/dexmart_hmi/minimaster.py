@@ -20,8 +20,11 @@ sent at every level; at level 3 also a broadcast with motion rows to connected S
 disconnect and close). Writes (FC6) stay refused.
 
 Command list (A_HMI's .CL file, Mini_Master.h): `CMD <frame as typed>` and `DELAY <ms>` lines, run in order,
-again from the top with 循環. Every CMD is checked against the rules above before the first one goes out, and
-the run stops at the first frame that fails and at any stop (A_HMI checks nothing and never stops)."""
+again from the top with 循環. Opening a file only shows it (`ListState`, Chaim 2026-12-03, A_HMI Browse);
+開始執行 checks every CMD against the rules above and confirms before the first one goes out, also when it
+resumes. 停止執行 pauses the list without sending anything (A_HMI Pause); 開始執行 then continues after the last
+line that went out. A failing line pauses the list at that line; Esc, 急停, disconnect and closing the window
+stop as before and put the list back to line 1 (A_HMI checks nothing and never stops)."""
 
 import collections
 import re
@@ -138,6 +141,23 @@ def plan(controller, frame: Frame) -> "Send":
             "其他幀可能讓馬達運轉，不送出。"
         )
     )
+
+
+class ListState(Enum):
+    """The command list. `MiniMasterWindow.at` is the line that runs now (RUNNING, STOPPING) or that
+    開始執行 starts at (LOADED, PAUSED)."""
+
+    EMPTY = "empty"
+    LOADED = "loaded"  # shown at line 1: after opening, the last line, Esc, 急停, disconnect, close
+    RUNNING = "running"
+    STOPPING = "stopping"  # 停止執行 while a line is on the worker; PAUSED once its result is in
+    PAUSED = "paused"
+
+
+class _Line:
+    """A CMD of the list handed to send_frame; cancelled once its job found the list paused or reset."""
+
+    cancelled = False
 
 
 class RunKind(Enum):
@@ -555,8 +575,11 @@ class MiniMasterWindow(tk.Toplevel):
         self._new: collections.deque = collections.deque()  # frames not shown yet (filled on other threads)
         self._session = None
         self._job = None
-        self._script = None  # steps of the command list that is running
-        self._at = 0
+        self.steps: list[tuple[int, str, object]] = []
+        self.list_state = ListState.EMPTY
+        self.at = 0
+        self._line: _Line | None = None  # the CMD on its way
+        self._after: str | None = None  # the pending DELAY or next line
         self._script_gen = 0
         self._script_net_io_stop_counts: dict[int, int] = {}
         self.held: set[tuple[int, RunKind]] = set()
@@ -591,20 +614,33 @@ class MiniMasterWindow(tk.Toplevel):
         self.listen_box.pack(side="left", padx=(12, 0))
         ttk.Button(bar, text=T("清除"), command=self.clear).pack(side="right")
         ttk.Button(bar, text=T("存檔…"), command=self.save_dialog).pack(side="right", padx=6)
-        script_bar = ttk.Frame(outer)
+        self.script_bar = script_bar = ttk.Frame(outer)
         script_bar.pack(fill="x", pady=(6, 0))
-        self.run_button = ttk.Button(script_bar, text=T("執行指令清單…"), command=self.run_dialog)
-        self.run_button.pack(side="left")
+        self.open_button = ttk.Button(script_bar, text=T("開啟指令清單…"), command=self.open_dialog)
+        self.open_button.pack(side="left")
+        self.start_button = ttk.Button(script_bar, text=T("開始執行"), command=self.start_list)
+        self.start_button.pack(side="left", padx=(12, 0))
+        self.stop_button = ttk.Button(script_bar, text=T("停止執行"), command=self.stop_list)
+        self.stop_button.pack(side="left", padx=(6, 0))
         self.cycle = tk.BooleanVar(value=False)
         ttk.Checkbutton(script_bar, text=T("循環"), variable=self.cycle).pack(side="left", padx=(12, 0))
-        self.stop_button = ttk.Button(script_bar, text=T("停止執行"), command=self.stop_script)
-        self.stop_button.pack(side="left", padx=(12, 0))
-        self.stop_button.state(["disabled"])
+        lines = ttk.Frame(outer)
+        lines.pack(fill="x", pady=(6, 0))
+        self.listbox = tk.Listbox(
+            lines, height=6, font="TkFixedFont", activestyle="none", exportselection=False, takefocus=0
+        )
+        for event in ("<Button-1>", "<B1-Motion>"):  # shows where the list is; a click picks nothing
+            self.listbox.bind(event, lambda _e: "break")
+        scroll = ttk.Scrollbar(lines, orient="vertical", command=self.listbox.yview)
+        self.listbox.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y")
+        self.listbox.pack(side="left", fill="x", expand=True)
         self.text = tk.Text(outer, height=24, width=70, state="disabled", font="TkFixedFont")
         self.text.pack(fill="both", expand=True, pady=(8, 0))
         self.status = ttk.Label(outer, text="", style="Muted.TLabel")
         self.status.pack(anchor="w", pady=(4, 0))
         self._layout()
+        self._go(ListState.EMPTY)
         self.protocol("WM_DELETE_WINDOW", self._close)
         self.withdraw()
 
@@ -623,7 +659,7 @@ class MiniMasterWindow(tk.Toplevel):
         """CAN: cansend form and the bus monitor; UART: A_HMI's hex form and its two check boxes."""
         if self.uart:
             self.hint.configure(text=T("16 進位位元組，以空白分開，例如 11 03 80 00 00 05。"))
-            self.uart_bar.pack(fill="x", pady=(4, 0), before=self.text)
+            self.uart_bar.pack(fill="x", pady=(4, 0), before=self.script_bar)
             self.listen_box.state(["disabled"])
         else:
             self.hint.configure(
@@ -755,10 +791,11 @@ class MiniMasterWindow(tk.Toplevel):
     def _md_page(self, lite: bool):
         return (self.app.md_lite_window if lite else self.app.md_window).page
 
-    def send_frame(self, text=None, then=None, gen=None, net_io_stop_counts=None):
+    def send_frame(self, text=None, then=None, gen=None, net_io_stop_counts=None, alive=None):
         """Sends the typed frame, or text for a command list: then(None) when it is done, then(why) when it
         was not sent or failed (no box). gen: App.stop_gen when the command list was confirmed, so its frames
-        open no box of their own; net_io_stop_counts: each of its nodes' Net IO stop count at that confirm."""
+        open no box of their own; net_io_stop_counts: each of its nodes' Net IO stop count at that confirm;
+        alive: False once the list was paused or reset, checked by the worker job right before it sends."""
         controller = self.app.controller
         if controller is None:
             if then is None:
@@ -782,9 +819,15 @@ class MiniMasterWindow(tk.Toplevel):
                 self.app.stop_written_net_io([controller.motors[n] for n in send.nodes])
             done(result)
         elif send.kind == "read":
-            self.app.worker.submit(send.call, done, done)
+
+            def read():
+                if alive is not None and not alive():
+                    raise JobCancelled(_stopped_unsent())
+                return send.call()
+
+            self.app.worker.submit(read, done, done)
         else:
-            self._send_motion(send, done, then, gen, net_io_stop_counts)
+            self._send_motion(send, done, then, gen, net_io_stop_counts, alive)
 
     def _count_typed_stop(self, controller, send: Send, gen) -> None:
         """A typed stop counts as a stop button: motion queued before it is not sent. The running command
@@ -795,7 +838,7 @@ class MiniMasterWindow(tk.Toplevel):
         if gen is not None and gen == self._script_gen == counted:
             self._script_gen = self.app.stop_gen
 
-    def _send_motion(self, send: Send, done, then, gen, net_io_stop_counts) -> None:
+    def _send_motion(self, send: Send, done, then, gen, net_io_stop_counts, alive=None) -> None:
         """Level 3: refused while MIT streams or another window controls a node; one confirm unless a command
         list was confirmed (gen); the job checks the stop count and the level again right before the SDK call.
         Every enable path of the other windows is queued on the same worker, after this job. A mode change is
@@ -810,6 +853,8 @@ class MiniMasterWindow(tk.Toplevel):
             net_io_stop_counts = {n: net_io_stop_counts[n] for n in send.nodes}
 
         def stopped() -> bool:
+            if alive is not None and not alive():
+                return True
             return self.app.stop_pending_since(gen) or any(
                 self.app.net_io_stopped_since(n, gen, count) for n, count in net_io_stop_counts.items()
             )
@@ -850,7 +895,7 @@ class MiniMasterWindow(tk.Toplevel):
             require_free()
             if send.prepare is not None:
                 send.prepare()
-                if self.app.stop_gen != gen:
+                if stopped():
                     raise JobCancelled(_stopped_unsent())
                 require_level()
                 require_free()
@@ -955,7 +1000,7 @@ class MiniMasterWindow(tk.Toplevel):
         return bool(self.in_flight) or any(self.holds(m) for m in motors)
 
     def busy(self) -> bool:
-        return bool(self._script) or self.drives()
+        return self.list_state in (ListState.RUNNING, ListState.STOPPING) or self.drives()
 
     def hand_back_cia402(self, node: int) -> None:
         """The CiA 402 window's Enable takes over a CiA 402 run this window started on node."""
@@ -1026,16 +1071,16 @@ class MiniMasterWindow(tk.Toplevel):
                 return self._mode_refusal(n)
         return None
 
-    def _confirm(self, lines: list[str], nodes) -> bool:
+    def _confirm(self, lines: list[str], nodes, note: str = "") -> bool:
         motor = self.app.controller.motors[nodes[0]] if len(nodes) == 1 else None
         shown = lines if len(lines) <= 12 else [*lines[:12], "…"]
         text = T("以下幀可能讓馬達運轉：\n{l}\n\n請確認軸周圍淨空。", l="\n".join(shown))
-        return self.app.confirm("Mini-Master", text, motor, name=motor is not None)
+        return self.app.confirm("Mini-Master", note + text, motor, name=motor is not None)
 
     def on_stop(self) -> UnreportedFreeErrors:
-        """App.emergency_stop (Esc, 急停, disconnect, quit): the command list ends; on UART, FREE to every SubID
-        a level-3 broadcast drove (CAN runs stop through Controller.run_stops)."""
-        self.stop_script()
+        """App.emergency_stop (Esc, 急停, disconnect, quit): the command list goes back to line 1; on UART, FREE
+        to every SubID a level-3 broadcast drove (CAN runs stop through Controller.run_stops)."""
+        self.reset_list()
         self.held.clear()
         controller = self.app.controller
         if controller is None or controller.can_frames:
@@ -1069,19 +1114,17 @@ class MiniMasterWindow(tk.Toplevel):
         return failed
 
     # ---------------------------------------------------------------- command list
-    def run_dialog(self):
+    def open_dialog(self):
         path = filedialog.askopenfilename(
-            parent=self, title=T("執行指令清單…"), filetypes=[("Command List", "*.CL *.cl"), ("*", "*")]
+            parent=self, title=T("開啟指令清單…"), filetypes=[("Command List", "*.CL *.cl"), ("*", "*")]
         )
         if path:
-            self.run_script(path)
+            self.load_list(path)
 
-    def run_script(self, path) -> None:
-        """Checks the whole file against the send rules, then runs it; nothing goes out when a line fails.
-        Motion frames (level 3) get one confirm for the whole list; any stop ends the list."""
-        controller = self.app.controller
-        if controller is None:
-            messagebox.showwarning(T("未連線"), T("請先連線"), parent=self)
+    def load_list(self, path) -> None:
+        """Reads the file and shows its lines at line 1; nothing is sent and no connection is needed. A file
+        that does not parse keeps the list shown."""
+        if self.list_state in (ListState.RUNNING, ListState.STOPPING):
             return
         try:
             with open(path, encoding="utf-8", errors="replace") as f:
@@ -1089,8 +1132,25 @@ class MiniMasterWindow(tk.Toplevel):
         except (OSError, ValueError) as exc:
             self._fail(str(exc) if isinstance(exc, ValueError) else describe(exc), None)
             return
-        motion: list[Send] = []
+        self.reset_list()
+        self.steps = steps
+        self.listbox.delete(0, "end")
         for n, kind, value in steps:
+            self.listbox.insert("end", f"{n:>4}  {kind} {value}")
+        self._go(ListState.LOADED)
+
+    def start_list(self) -> None:
+        """Runs the list from `at`. Every CMD is checked against the send rules first, also when it resumes
+        (the link, the level and the other windows may have changed while it was paused); motion frames
+        (level 3) get one confirm, and the stop counts are taken again. Nothing goes out when a check fails."""
+        if self.list_state not in (ListState.LOADED, ListState.PAUSED):
+            return
+        controller = self.app.controller
+        if controller is None:
+            self.app.warn(T("未連線"), T("請先連線"), parent=self)
+            return
+        motion: list[Send] = []
+        for n, kind, value in self.steps:
             if kind != "CMD":
                 continue
             try:
@@ -1110,9 +1170,20 @@ class MiniMasterWindow(tk.Toplevel):
             if refusal is not None:
                 self._fail(refusal, None)
                 return
-            if not self._confirm(list(dict.fromkeys(s.what for s in motion)), nodes):
+            where = self.list_state, self.at, self.steps
+            note = (
+                T("從第 {n} 行繼續。", n=self.steps[self.at][0]) + "\n"
+                if self.list_state is ListState.PAUSED
+                else ""
+            )
+            if not self._confirm(list(dict.fromkeys(s.what for s in motion)), nodes, note):
                 return
-            if any(self.app.net_io_stopped_since(n, gen, c) for n, c in counts.items()):
+            if (
+                (self.list_state, self.at, self.steps) != where  # Esc, a disconnect, a close or a new file
+                or self.app.controller is not controller
+                or self.app.stop_pending_since(gen)
+                or any(self.app.net_io_stopped_since(n, gen, c) for n, c in counts.items())
+            ):
                 refusal = _stopped_unsent()
             else:
                 refusal = self._refusal(nodes)
@@ -1121,41 +1192,92 @@ class MiniMasterWindow(tk.Toplevel):
                 return
         self._script_gen = gen
         self._script_net_io_stop_counts = counts
-        self._set_script(steps)
-        self._step(steps)
+        self._go(ListState.RUNNING, self.at)
+        self._next()
 
-    def stop_script(self) -> None:
-        self._set_script(None)
-
-    def _set_script(self, steps) -> None:
-        self._script, self._at = steps, 0
-        self.run_button.state(["disabled" if steps else "!disabled"])
-        self.stop_button.state(["!disabled" if steps else "disabled"])
-
-    def _step(self, steps, error=None) -> None:
-        if steps is not self._script:  # stopped, or another list runs now
+    def stop_list(self) -> None:
+        """停止執行 (A_HMI Pause): stops the list only and sends nothing to the drive; what the last line
+        started keeps running. A line already on the worker is not sent (its job checks `alive`), so 開始執行
+        continues after the last line that went out; an interrupted DELAY waits its whole time again."""
+        if self.list_state is not ListState.RUNNING:
             return
-        if error is not None:
-            line = steps[self._at - 1][0]
-            self._set_script(None)
-            self._fail(T("指令清單停在第 {n} 行。", n=line) + f"\n\n{error}", None)
+        self._cancel_after()
+        self._go(ListState.STOPPING if self._line is not None else ListState.PAUSED, self.at)
+
+    def reset_list(self) -> None:
+        """Back to line 1 (Esc, 急停, disconnect, closing the window, a new file); a line on the worker is not
+        sent. The stops themselves are the callers'."""
+        self._cancel_after()
+        self._line = None
+        self._go(ListState.LOADED if self.steps else ListState.EMPTY)
+
+    def _cancel_after(self) -> None:
+        if self._after is not None:
+            self.after_cancel(self._after)
+            self._after = None
+
+    def _go(self, state: ListState, at: int = 0) -> None:
+        if self.steps:
+            self.listbox.itemconfigure(min(self.at, len(self.steps) - 1), background="")
+            self.listbox.itemconfigure(at, background=theme.MATCH_BG)
+            self.listbox.see(at)
+        self.list_state, self.at = state, at
+        moving = state in (ListState.RUNNING, ListState.STOPPING)
+        self.open_button.state(["disabled" if moving else "!disabled"])
+        self.start_button.state(
+            ["!disabled" if state in (ListState.LOADED, ListState.PAUSED) else "disabled"]
+        )
+        self.stop_button.state(["!disabled" if state is ListState.RUNNING else "disabled"])
+
+    def _next(self) -> None:
+        """Line `at`: a DELAY waits on the event loop, a CMD goes out through send_frame; the line after it
+        only once its result is in."""
+        self._after = None
+        _n, _kind, value = self.steps[self.at]
+        if isinstance(value, int):  # DELAY ms
+            self._after = self.after(value, self._advance)
             return
-        if self._at >= len(steps):
+        line = self._line = _Line()
+
+        def alive() -> bool:  # the worker job, right before it sends: no Tk calls
+            if self._line is line and self.list_state is ListState.RUNNING:
+                return True
+            line.cancelled = True
+            return False
+
+        self.send_frame(
+            value,
+            lambda error: self._line_done(line, error),
+            self._script_gen,
+            self._script_net_io_stop_counts,
+            alive,
+        )
+
+    def _line_done(self, line: _Line, error) -> None:
+        """A failed line pauses the list at that line, with one box (opened from after(0): this may run in a
+        worker done callback). A line that the pause kept from going out shows none."""
+        if line is not self._line:  # the list was reset since
+            return
+        self._line = None
+        if error is None:
+            return self._advance()
+        self._go(ListState.PAUSED, self.at)
+        if not line.cancelled:
+            text = T("指令清單停在第 {n} 行。", n=self.steps[self.at][0]) + f"\n\n{error}"
+            self.after(0, self._fail, text, None)
+
+    def _advance(self) -> None:
+        self._after = None
+        at = self.at + 1
+        if at == len(self.steps):
             if not self.cycle.get():
-                self._set_script(None)
-                return
-            self._at = 0
-        _line, kind, value = steps[self._at]
-        self._at += 1
-        if kind == "DELAY":
-            self.after(value, self._step, steps)
-        else:  # the next line from the event loop: a list of stops must not hold the window
-            self.send_frame(
-                value,
-                lambda err: self.after(1, self._step, steps, err),
-                self._script_gen,
-                self._script_net_io_stop_counts,
-            )
+                return self._go(ListState.LOADED)
+            at = 0
+        if self.list_state is ListState.STOPPING:
+            return self._go(ListState.PAUSED, at)
+        self._go(ListState.RUNNING, at)
+        # from the event loop: a list of stops must not hold the window
+        self._after = self.after(1, self._next)
 
     # ---------------------------------------------------------------- window
     def show(self):
@@ -1165,7 +1287,7 @@ class MiniMasterWindow(tk.Toplevel):
         self._tap_changed()
 
     def _close(self):
-        self.stop_script()
+        self.reset_list()
         self.withdraw()
         self._tap_changed()
 
@@ -1174,11 +1296,13 @@ class MiniMasterWindow(tk.Toplevel):
         self._tap_changed()
 
     def on_disconnected(self):
-        self.stop_script()
+        self.reset_list()
         self._layout()
         self._tap_changed()
 
     def destroy(self):  # language rebuild: the session must not keep calling into a dead window
+        self._cancel_after()
+        self._line = None
         if self._session is not None and self._session.tap == self._on_frame:
             self._session.tap = None
         self._session = None

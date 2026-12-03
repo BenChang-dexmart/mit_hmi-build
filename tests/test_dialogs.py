@@ -9,7 +9,7 @@ HMI = Path(__file__).resolve().parents[1] / "src" / "dexmart_hmi"
 
 BASELINE = {
     "app.py": 24,
-    "minimaster.py": 3,
+    "minimaster.py": 2,
     "mit_group_window.py": 1,
     "multidrive_window.py": 3,
     "pages.py": 5,

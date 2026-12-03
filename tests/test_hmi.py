@@ -9866,6 +9866,28 @@ def test_mit_page_refuses_tau_above_the_drives_t_max_before_any_fc(app, monkeypa
     assert [f for f in drive.mit_frames if f != mit.EXIT_MOTOR_MODE] == [] and "T_MAX" in shown
 
 
+def test_mit_page_refuses_when_t_max_drops_while_the_enable_confirm_is_open(app, monkeypatch):
+    rec = _recorder(app, monkeypatch)
+    _connect(app)
+    page, drive, m = app.mit.page, _drive(app), app.motor
+    m.prepare()
+    page.vars["tau"].set(3.0)
+
+    def confirm_then_lower_t_max(title, text, motor=None, **k):
+        drive.ram[(7, 25)] = 20  # MIT_TMax 2.0 Nm
+        m.prepare()
+        return True
+
+    monkeypatch.setattr(app, "confirm", confirm_then_lower_t_max)
+    page.enable()
+    _pump(app, 0.3)
+    from dexmart import mit
+
+    shown = " ".join(map(str, rec.errors + rec.warnings)) + app.status_label.cget("text")
+    assert [f for f in drive.mit_frames if f != mit.EXIT_MOTOR_MODE] == [] and "T_MAX" in shown
+    assert not page.active()
+
+
 def test_mit_page_stream_is_refused_while_minimaster_drives_the_node(app, monkeypatch):
     """Codex 5bee864 (F4): Mini-Master's FC cleared the trip latch, and Start Stream ran beside its run."""
     from dexmart import mit

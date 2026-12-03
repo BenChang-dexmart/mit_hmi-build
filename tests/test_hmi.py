@@ -1550,11 +1550,11 @@ def test_cia402_pt_enable_need_the_drive_can_timeout(cia):
     assert "05-23" in cia.errors.pop() and drive.controlwords == [] and drive.od[(0x6061, 0)] == 0
 
 
-def test_cia402_pt_enable_is_refused_without_model_currents(cia, monkeypatch):
+def test_cia402_pt_enable_is_refused_while_6072h_is_0(cia):
     app = cia.app
     drive = _ready(cia)
     page = _page(app)
-    monkeypatch.setattr(app.motor.cia402(), "torque_limit", lambda mode=None: None)
+    drive.od[(0x6072, 0)] = 0
     page.pick_mode("pt")
     page.do_enable()
     _until(app, lambda: cia.errors and not page._busy)

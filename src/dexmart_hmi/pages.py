@@ -2614,9 +2614,11 @@ class Cia402Page(ToolPage):
                 check()
                 cap = None
                 if key == "pt":  # read before anything is written: no cap, no Enable
-                    limit = c.torque_limit(BASIC_JOINT)
+                    limit = c.torque_limit()
                     if limit is None:
-                        raise SafetyError(T("型號沒有額定／峰值力矩：沒有力矩上限，不能 Enable PT。"))
+                        raise SafetyError(
+                            T("驅動器的 6072h（最大扭矩）是 0 或讀不到：沒有力矩上限，不能 Enable PT。")
+                        )
                     cap = min(torque, limit)
                     # the speed limit of these modes lives in this program: without the drive's own CAN
                     # timeout a crash or a pulled cable leaves the last torque on (bench 2026-11-16: with

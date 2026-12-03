@@ -531,7 +531,7 @@ TABLE: dict[str, str] = {
     "力矩以 Basic Joint Control（6060h = −1）送出，單位 ‰ 是額定力矩的千分之一。力矩以 1000‰/s 加上去；速度接近「力矩模式速度上限」時自動減小。空載時馬達會加速，最高到速度上限；歸零後滑行停下。參考：PJI106、空載、50‰ 約 25000～90000 inc/s（依個體）。": "Torque is sent in Basic Joint Control (6060h = −1); the unit ‰ is one thousandth of the rated torque. It ramps at 1000‰/s and is reduced as the speed nears the torque-mode speed limit. With no load the motor accelerates, at most to that limit; after Zero it coasts to a stop. Reference: PJI106, no load, 50‰, about 25000 to 90000 inc/s (varies by unit).",
     "尚未實機測試": "Not tested on hardware yet",
     "力矩模式速度上限 (inc/s)": "Torque-mode speed limit (inc/s)",
-    "型號沒有額定／峰值力矩：沒有力矩上限，不能 Enable PT。": "The model has no rated or peak torque: no torque cap, so PT cannot be enabled.",
+    "驅動器的 6072h（最大扭矩）是 0 或讀不到：沒有力矩上限，不能 Enable PT。": "The drive's 6072h (Max torque) is 0 or unreadable: no torque cap, so PT cannot be enabled.",
     "力矩上限 {t}‰（1‰ = 額定力矩的 0.1%）；速度上限 {v} inc/s；Kp = Ks = 0": "torque limit {t}‰ (1‰ = 0.1% of the rated torque); speed limit {v} inc/s; Kp = Ks = 0",
     "速度 {s} inc/s 超過上限 {m} inc/s 的 1.5 倍：力矩已歸零，接著送出 Quick stop。": "Speed {s} inc/s is above 1.5 times the limit {m} inc/s: the torque is back at 0 and a Quick stop follows.",
     "輸入絕對位置，按 Move。目標必須在安全窗口內。": "Enter an absolute position and press Move. The target must be inside the safety window.",

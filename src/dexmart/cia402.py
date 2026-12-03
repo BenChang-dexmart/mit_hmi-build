@@ -12,6 +12,7 @@ import time
 from .errors import (
     ConfigError,
     SafetyError,
+    SdoAbortError,
     SessionClosedError,
     StaleStateError,
     TorqueModeError,
@@ -505,8 +506,7 @@ class Cia402:
         if index == 0x60FF:
             self._check_velocity(value)
         else:
-            for mode in self._modes() & {PROFILE_TORQUE, CST, BASIC_JOINT} or {None}:
-                self._check_torque(value, mode)
+            self._check_torque(value)
 
     @staticmethod
     def enables(index: int, raw: int) -> bool:
@@ -637,20 +637,16 @@ class Cia402:
         if value > self.max_velocity:
             raise SafetyError(f"{index:04X}h:{sub:02X}h = {value} exceeds the limit {self.max_velocity}")
 
-    def torque_limit(self, mode: int | None = None) -> int | None:
-        """6071h cap in per mille of rated current: the model's peak current over the larger of the datasheet
-        rated current and the drive's 6075h (the documented base; PJI106 reads 15 A, datasheet 5.2 A), so the
-        cap holds whichever base the drive uses. None if the model's currents are UNKNOWN.
-        mode=BASIC_JOINT: 6071h is 0.1 % of the rated torque there, so the cap is peak over rated torque."""
-        spec = self._motor.model
-        if mode == BASIC_JOINT:
-            if not spec.peak_torque_nm or not spec.rated_torque_nm:
-                return None
-            return int(spec.peak_torque_nm / spec.rated_torque_nm * 1000)
-        if not spec.peak_current_a or not spec.rated_current_a:
+    def torque_limit(self) -> int | None:
+        """6071h cap: the drive's own 6072h (Max torque), read now, in every torque mode (user decision
+        2026-12-03: only the drive's data counts). None when the drive aborts the read or reads 0: no cap, so
+        no torque. Whether the drive itself holds 6071h to 6072h, and whether both share one unit in Basic
+        Joint Control (6071h is 0.1 % of rated torque there), is UNKNOWN (an operator step in docs/ACCEPTANCE.md)."""
+        try:
+            limit = self.read_object(0x6072)
+        except SdoAbortError:
             return None
-        base = max(spec.rated_current_a, self.read_object(0x6075) / 1000)
-        return int(spec.peak_current_a / base * 1000)
+        return limit or None
 
     def set_profile(
         self, *, velocity=None, acceleration=None, deceleration=None, confirm: bool = False
@@ -712,20 +708,19 @@ class Cia402:
 
     def set_torque(self, torque: int, *, confirm: bool = False) -> None:
         """6071h in PT, CST (per mille of rated current, §17.9) or Basic Joint Control (0.1 % of rated torque,
-        §17.12), capped at the model's peak over rated current or torque (torque_limit)."""
-        mode = self._require((PROFILE_TORQUE, CST, BASIC_JOINT), confirm)
-        self._check_torque(torque, mode)
+        §17.12), capped at the drive's own 6072h (torque_limit)."""
+        self._require((PROFILE_TORQUE, CST, BASIC_JOINT), confirm)
+        self._check_torque(torque)
         self._write(0x6071, 0, torque, f"target torque {torque}", motion=True)
 
-    def _check_torque(self, torque: int, mode: int | None) -> None:
-        limit = self.torque_limit(mode)
+    def _check_torque(self, torque: int) -> None:
+        limit = self.torque_limit()
         if limit is None:
             raise SafetyError(
-                f"{self._motor.model.name}: peak or rated current/torque UNKNOWN, no torque cap"
+                f"node {self._motor.node}: 6072h (Max torque) is 0 or unreadable: no torque cap"
             )
         if isinstance(torque, int) and not isinstance(torque, bool) and abs(torque) > limit:
-            what = "torque" if mode == BASIC_JOINT else "current"
-            raise SafetyError(f"torque {torque} per mille exceeds the peak {what} cap {limit}")
+            raise SafetyError(f"torque {torque} exceeds the drive's 6072h = {limit}")
 
     def set_position(self, position: int, *, confirm: bool = False) -> None:
         """CSP 607Ah. The drive has no trajectory in CSP (§17.4.7), so each target may move at most

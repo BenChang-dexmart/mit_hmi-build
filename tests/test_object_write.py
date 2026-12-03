@@ -468,14 +468,13 @@ def test_a_target_velocity_is_held_to_the_cia402_page_cap(od, mode):
     assert _written(controller, start, 0x60FF) == [0, -1000]
 
 
-@pytest.mark.parametrize("mode", [PROFILE_TORQUE, CST])
+@pytest.mark.parametrize("mode", [PROFILE_TORQUE, CST, 0xFF])
 def test_a_target_torque_is_held_to_the_cia402_page_cap(od, mode):
     controller, motor, drive = od
     drive.od[(0x6060, 0)] = drive.od[(0x6061, 0)] = mode
-    limit = motor.cia402().torque_limit()
-    assert limit is not None
+    drive.od[(0x6072, 0)] = limit = 900
     start = len(controller.transport.sent)
-    with pytest.raises(SafetyError, match=f"cap {limit}"):
+    with pytest.raises(SafetyError, match=f"6072h = {limit}"):
         motor.write_object(_entry(0x6071), limit + 1, confirm=True)
     motor.write_object(_entry(0x6071), -limit, confirm=True)
     assert _written(controller, start, 0x6071) == [-limit]
@@ -483,8 +482,9 @@ def test_a_target_torque_is_held_to_the_cia402_page_cap(od, mode):
 
 def test_a_target_torque_without_a_known_cap_is_refused_unless_0(od):
     controller, motor, drive = od
-    drive.od[(0x6060, 0)] = drive.od[(0x6061, 0)] = 0xFF  # Basic Joint: the test model has no rated torque
-    assert motor.cia402().torque_limit(-1) is None
+    drive.od[(0x6060, 0)] = drive.od[(0x6061, 0)] = 0xFF  # Basic Joint
+    drive.od[(0x6072, 0)] = 0
+    assert motor.cia402().torque_limit() is None
     start = len(controller.transport.sent)
     with pytest.raises(SafetyError, match="no torque cap"):
         motor.write_object(_entry(0x6071), 1, confirm=True)

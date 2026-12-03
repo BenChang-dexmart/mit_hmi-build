@@ -217,6 +217,9 @@ class MockDrive:
         for i, method in enumerate([len(supported), *supported]):
             self.od[(0x60E3, i)], self.od_size[(0x60E3, i)] = method, 1
         self.od[(0x6075, 0)] = 15000  # mA, PJI106 bench 2026-10-06
+        # Max torque as PJI106 node 3 and node 6 read it (bench 2026-11-12, 20261127-141807-od-readonly-candump.log);
+        # whether the drive holds 6071h to it is UNKNOWN
+        self.od[(0x6072, 0)] = 3000
         self.od[(0x605A, 0)], self.od_size[(0x605A, 0)] = 2, 2  # quick stop option, PJI106 bench 2026-10-06
         self.controlwords: list[int] = []
         self.cia_frozen = False  # True: ignore controlwords (to test SDK timeouts)

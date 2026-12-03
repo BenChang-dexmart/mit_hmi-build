@@ -3885,7 +3885,7 @@ class NetIoPage(ToolPage):
         ttk.Button(bar, text=T("送出訊號"), style="Accent.TButton", command=self.write).pack(side="left")
         ttk.Button(bar, text=T("全部取消"), command=self.all_off).pack(side="left", padx=6)
         ttk.Button(bar, text=T("重新讀取"), command=self.refresh).pack(side="left")
-        self.instant = tk.BooleanVar(value=True)  # A_HMI 立即傳送指令, ticked by default; not saved
+        self.instant = tk.BooleanVar(value=True)
         ttk.Checkbutton(bar, text=T("立即傳送"), variable=self.instant).pack(side="left", padx=6)
         self.x_vars = [tk.BooleanVar() for _ in range(15)]  # X0..X14: 09-01..09-15 (X15 has no function)
         self.functions = [tk.StringVar(value="") for _ in range(15)]
@@ -3939,8 +3939,6 @@ class NetIoPage(ToolPage):
         self._clicked()
 
     def _clicked(self):
-        """A user's click on an X row. Only clicks send at once: reads and stops redraw through _mark, and a
-        send from there would repeat X on every read and race the stop thread's X = 0."""
         self._mark()
         if self.instant.get():
             self.write()

@@ -2798,7 +2798,7 @@ class App(tk.Tk):
             return False
         w = holder.value
         log.info("refused while controlled", what=title, holder=w)  # bench 2026-11-16: left no trace
-        if holder is Holder.MINI_MASTER and self.refuse_beside_minimaster(title):  # closing it stops nothing
+        if holder is Holder.MINI_MASTER and self.refuse_beside_minimaster(title):
             return True
         self.warn(title, T("{w} 控制中：請先停止（Disable、Disable Voltage 或關閉該視窗）再執行。", w=w))
         return True

@@ -7,7 +7,7 @@ import time
 import pytest
 
 from dexmart import Controller, MockDrive, mit
-from dexmart.errors import BusyError, ConfigError, SafetyError
+from dexmart.errors import BusyError, ConfigError
 
 
 @pytest.fixture
@@ -73,15 +73,13 @@ def test_send_mit_many_skips_a_busy_or_refused_motor(pair):
     t.start()
     held.wait(1.0)
     start = time.monotonic()
-    sent = controller.send_mit_many(
-        {6: (0, 0, 10, 1, 0), 7: (0, 0, 10, 1, 15.0)}
-    )  # 15 Nm: inside the 18 Nm range, above the 10 Nm peak
+    sent = controller.send_mit_many({6: (0, 0, 10, 1, 0), 7: (0, 0, 10, 1, 19.0)})  # above 07-25 = 18 Nm
     assert time.monotonic() - start < 0.05  # node 6 did not delay the batch
     release.set()
     t.join()
     assert sent == {6: False, 7: False}
     assert isinstance(controller.last_mit_errors[6], BusyError)
-    assert isinstance(controller.last_mit_errors[7], SafetyError)  # tau above peak torque
+    assert isinstance(controller.last_mit_errors[7], ConfigError)  # tau above the drive's T_MAX
 
 
 def test_wait_states_returns_none_for_a_silent_motor(pair):

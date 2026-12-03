@@ -35,7 +35,7 @@ from .errors import (
     StopNotSentError,
 )
 from .frame import Frame
-from .models import ModelSpec, model_for_device
+from .models import ModelSpec
 from .params import (
     EEP_BASE,
     LIMIT_TABLES,
@@ -248,7 +248,6 @@ class Motor:
         self.node = node
         self.model = model
         self.enable_attempted = False
-        self._name_warned = False  # the unlisted device name warning is logged once
         self._session = session
         self._params = params
         self._sdo = SdoClient(session.sdo_exchange, node, session.node_lock(node), send=session.sdo_send)
@@ -338,49 +337,19 @@ class Motor:
 
     def _require_control(self) -> None:
         """Gate for every path that can make the motor produce force: MIT prepare(), Multi-Drive and CiA 402
-        prepare(), Net IO X. Allowed when the firmware is verified, or (user decision 2026-10-19) when the
-        DRIVERLIST file has its .ddi2. The 1008h device name does not gate (user decision 2026-11-09: test
-        drives carry names like "test"); the tau cap is then the model the caller gave, so a wrong model gives
-        a wrong cap. A name that no model lists is logged once per motor. A name that another model lists is
-        still refused when this model lists names of its own (PJI78 given for a PJI106 drive): that drive is
-        known to be the other model. A model without names (PJI57 so far, test models) is not compared."""
-        if not (
-            isinstance(self.model.peak_torque_nm, (int, float))
-            and 0 < self.model.peak_torque_nm < float("inf")
-        ):
-            raise SafetyError(  # no tau cap: never control
-                f"node {self.node}: model {self.model.name} has no peak torque; control is refused"
-            )
-        ident = self.identity
-        named = model_for_device(ident.device_name)
-        if named is not None and self.model.device_names and ident.device_name not in self.model.device_names:
+        prepare(), Net IO X. Only the drive counts (user decision 2026-12-03): its DRIVERLIST file has a .ddi2
+        and is a published file. The motor model and the 1008h device name do not gate; the torque caps are
+        the drive's own (MIT: RAM 07-25, CiA 402: 6072h)."""
+        driver = self.driver
+        firmware = self.identity.firmware_version
+        if driver is None or not driver.has_ddi2:
             raise SafetyError(
-                f"node {self.node}: device {ident.device_name!r} is listed for {named.name}, not {self.model.name}; "
-                f"use the {named.name} model (its peak torque sets the tau cap)"
+                f"node {self.node}: firmware {firmware!r} has no DRIVERLIST file with a .ddi2; control is refused"
             )
-        if ident.firmware_version not in self.model.verified_firmware:
-            driver = self.driver
-            if driver is None or not driver.has_ddi2:
-                raise SafetyError(
-                    f"node {self.node}: firmware {ident.firmware_version!r} is not in {self.model.name} "
-                    "verified_firmware and has no DRIVERLIST file with a .ddi2; control is refused"
-                )
-            if not driver.published:
-                raise SafetyError(
-                    f"node {self.node}: firmware {ident.firmware_version!r} is not in {self.model.name} "
-                    f"verified_firmware and its DRIVERLIST file {driver.source} is not a published file; "
-                    "control is refused"
-                )
-        if ident.device_name not in self.model.device_names and not self._name_warned:
-            self._name_warned = True
-            log.warning(
-                "node %d: device name %r is not listed for %s %s; control uses %s limits (peak torque %s Nm)",
-                self.node,
-                ident.device_name,
-                self.model.name,
-                list(self.model.device_names),
-                self.model.name,
-                self.model.peak_torque_nm,
+        if not driver.published:
+            raise SafetyError(
+                f"node {self.node}: the DRIVERLIST file {driver.source} of firmware {firmware!r} is not a "
+                "published file; control is refused"
             )
 
     def _require_can(self, what: str) -> None:
@@ -1258,19 +1227,12 @@ class Motor:
 
     def _require_net_io(self, x: int, logic_read_under_lock: int | None = None) -> int | None:
         self._require_control()
-        driver = self.driver
-        gated = driver is not None and not driver.published and self.access_level < ENGINEER_LEVEL
         logic = logic_read_under_lock
         if logic is None and self.net_io_logic_row:
             logic = self._net_io_logic()
         refusal = self.net_io_stop_refusal(logic)
         if x and refusal:
             raise SafetyError(refusal)
-        if driver is not None and gated and (x or refusal):
-            raise SafetyError(
-                f"node {self.node}: the DRIVERLIST file {driver.source} is not a published file; "
-                f"Net IO X needs access level {ENGINEER_LEVEL}"
-            )
         if logic:
             raise SafetyError(
                 f"node {self.node}: 09-16 = {logic:04X}h inverts Net IO inputs; X = 0 would switch them on, not written"
@@ -2148,10 +2110,11 @@ class Motor:
     ) -> None:
         """Send one MIT frame. No repeat: the caller's loop sets the rate.
 
-        tau is capped at the model's peak torque, but that caps only the feed-forward term: the drive adds
-        kp*(pos - p) + kd*(vel - v), which this SDK does not limit. send_mit waits for _op_lock, which
-        parameter writes, prepare(), read_pdo() and the other SDO calls of this motor hold for their whole
-        exchange: an SDO timeout there (sdo_timeout, 1 s default) can outlast the watchdog, which then sends FD.
+        tau is refused above the drive's own T_MAX (RAM 07-25, read by prepare()), but that caps only the
+        feed-forward term: the drive adds kp*(pos - p) + kd*(vel - v), which this SDK does not limit.
+        send_mit waits for _op_lock, which parameter writes, prepare(), read_pdo() and the other SDO calls of
+        this motor hold for their whole exchange: an SDO timeout there (sdo_timeout, 1 s default) can outlast
+        the watchdog, which then sends FD.
         Do not mix those calls into a MIT loop on the same motor. blocking=False raises BusyError instead of
         waiting for _op_lock (used by Controller.send_mit_many)."""
         self._require_mit_id()
@@ -2160,10 +2123,6 @@ class Motor:
         try:
             limits = self._require_prepared()
             data = mit.encode_command(pos, vel, kp, kd, tau, limits)  # rejects NaN, Inf, out of range
-            if abs(tau) > self.model.peak_torque_nm:
-                raise SafetyError(
-                    f"tau={tau} exceeds {self.model.name} peak torque {self.model.peak_torque_nm} Nm"
-                )
             if data[:7] == mit.COMMAND_PREFIX:
                 # FF×7 FC/FD/FE are enter/exit/set-zero; other endings are undocumented. Never send them.
                 raise SafetyError(f"MIT values encode to a command frame {data.hex(' ')}; refused")

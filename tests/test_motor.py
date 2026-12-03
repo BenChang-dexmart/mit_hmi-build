@@ -51,22 +51,17 @@ def test_unverified_firmware_with_ddi2_and_listed_device_can_control(bench):
     motor.write_net_io(0, confirm=True)
 
 
-def test_unlisted_device_name_with_ddi2_can_control_and_caps_tau_by_the_given_model(bench, caplog):
-    # user decision 2026-11-09: the device name no longer gates control (test drives carry names like "test");
-    # the tau cap is the model the caller gave, and the unlisted name is logged once
+def test_the_device_name_does_not_gate_control(bench):
+    # user decision 2026-11-09: test drives carry names like "test"
     _, drive, _, session = bench
-    drive.strings[0x1008] = "test"  # no model lists it
+    drive.strings[0x1008] = "test"
     motor = Motor(session, 6, get_model("PJI57"), load_params())
     assert motor.driver.has_ddi2 and motor.control_allowed
     motor.prepare()  # MIT; Multi-Drive and CiA 402 share _require_control but need another 01-11
     motor.write_net_io(0, confirm=True)
-    assert sum("not listed for PJI57" in r.getMessage() for r in caplog.records) == 1
-    with pytest.raises(SafetyError, match="PJI57 peak torque 14"):
-        motor.send_mit(0.0, 0.0, 0.0, 0.0, 15.0)
-    assert drive.mit_frames == []
 
 
-def test_unlisted_device_name_without_ddi2_or_verified_firmware_is_refused(bench, tmp_path, monkeypatch):
+def test_a_drive_without_a_ddi2_is_refused(bench, tmp_path, monkeypatch):
     import dexmart.driverlist as driverlist
 
     _, drive, _, session = bench
@@ -129,17 +124,8 @@ def test_an_unpublished_file_does_not_unlock_fixed_writes_on_unverified_firmware
     motor.clear_alarm_history(confirm=True)
 
 
-def test_a_verified_firmware_still_gives_control_with_an_unpublished_file(bench, tmp_path, monkeypatch):
-    _, _, _, session = bench
-    _edited_external_file(tmp_path, monkeypatch)
-    motor = Motor(session, 6, get_model("PJI106"), load_params())
-    assert motor.verified and not motor.driver.published and motor.control_allowed
-
-
 @pytest.mark.parametrize("path", ["write_net_io", "rpdo"])
-def test_net_io_with_an_unpublished_file_needs_access_level_3_also_on_verified_firmware(
-    bench, tmp_path, monkeypatch, path
-):
+def test_net_io_with_an_unpublished_file_is_refused_at_every_access_level(bench, tmp_path, monkeypatch, path):
     from dexmart import pdo
 
     _, drive, _, session = bench
@@ -147,38 +133,15 @@ def test_net_io_with_an_unpublished_file_needs_access_level_3_also_on_verified_f
     motor = Motor(session, 6, get_model("PJI106"), load_params())
     motor.access_level = 3  # the RPDO mapping is a write too
     motor.set_pdo_mapping("rpdo", 2, [pdo.MapEntry(0x3014, 0, 16)], confirm=True)
-    motor.access_level = 0
     send = {
         "write_net_io": lambda x: motor.write_net_io(x, confirm=True),
         "rpdo": lambda x: motor.send_rpdo(2, iter([x]), confirm=True),  # a one-shot iterable is gated too
     }[path]
-    with pytest.raises(SafetyError, match="Net IO.*access level 3"):
-        send(1)
+    for level in (0, 3):
+        motor.access_level = level
+        with pytest.raises((SafetyError, ConfigError), match="not a published"):
+            send(1)
     assert drive.od[(0x3014, 0)] == 0
-    motor.access_level = 3
-    send(1)
-    if path == "write_net_io":
-        assert drive.od[(0x3014, 0)] == 1
-        motor.access_level = 0
-        motor.write_net_io(0, confirm=True)  # the Net IO page's all-off is a stop: never refused here
-        assert drive.od[(0x3014, 0)] == 0
-        drive.ram[(9, 16)] = 1  # inverted logic: X = 0 would switch every input on
-        with pytest.raises(SafetyError, match="Net IO.*access level 3"):
-            motor.write_net_io(0, confirm=True)
-
-
-def test_multidrive_net_io_with_an_unpublished_file_needs_access_level_3(bench, tmp_path, monkeypatch):
-    _, drive, _, session = bench
-    _edited_external_file(tmp_path, monkeypatch)
-    motor = Motor(session, 6, get_model("PJI106"), load_params())
-    drive.ram[(1, 11)] = 0
-    md = motor.multidrive()
-    md.prepare()
-    with pytest.raises(SafetyError, match="Net IO.*access level 3"):
-        md.net_io(1, confirm=True)
-    md.net_io(0, confirm=True)  # all off stays allowed
-    motor.access_level = 3
-    md.net_io(1, confirm=True)
 
 
 def test_multidrive_net_io_0_under_inverted_09_16_is_refused(bench):
@@ -429,16 +392,6 @@ def test_mdi2_only_driver_refuses_monitor(bench, verified_model, tmp_path, monke
         motor.prepare()  # no .ddi2: parameters only
 
 
-def test_device_name_listed_for_another_model_is_refused(bench, verified_model):
-    # 2026-11-09 the unlisted names are allowed; a name another model lists still names the wrong model
-    _, _, _, session = bench
-    for model in (get_model("PJI78"), replace(verified_model, device_names=("01-OMS1C-N010RE",))):
-        motor = Motor(session, 6, model, load_params())  # drive answers 01-OMS2C-N015RE (PJI106)
-        assert not motor.control_allowed
-        with pytest.raises(SafetyError, match="listed for PJI106"):
-            motor.prepare()
-
-
 def test_read_param_and_raw(bench):
     motor, drive, *_ = bench
     drive.ram[(7, 25)] = 50
@@ -533,13 +486,35 @@ def test_control_requires_prepare_and_write_resets_it(bench):
         motor.send_mit(0, 0, 0, 0, 0)
 
 
+def test_an_om11_drive_with_its_published_driver_file_controls_without_a_motor_model(bench):
+    # supervisor 2026-12-02 on 1.8.0: OM11MD1 with its .ddi2, refused as "model 未辨識 has no peak torque"
+    from dexmart.models import ModelSpec
+    from dexmart.transport.mock import MockDrive
+
+    _, _, _, session = bench
+    drive = MockDrive(7, device_name="01-OM11C-N010RE", firmware_version="OM11MD1V102b 2026092110")
+    session.transport.drives[7] = drive
+    motor = Motor(session, 7, ModelSpec(name="未辨識", peak_torque_nm=0.0), load_params())
+    assert motor.driver.has_ddi2 and motor.driver.published and motor.control_allowed
+    drive.ram[(7, 25)] = 50  # MIT_TMax 5.0 Nm
+    assert motor.prepare().t_max == 5.0
+    motor.enable()
+    motor.send_mit(0, 0, 0, 0, 5.0)
+    sent = list(drive.mit_frames)
+    with pytest.raises(ConfigError, match="tau"):
+        motor.send_mit(0, 0, 0, 0, 5.01)
+    assert drive.mit_frames == sent
+    motor.disable()
+
+
 def test_tau_limits_send_nothing(bench):
     motor, drive, *_ = bench
+    drive.ram[(7, 25)] = 100  # MIT_TMax 10.0 Nm
     motor.prepare()
-    with pytest.raises(SafetyError, match="peak torque"):
-        motor.send_mit(0, 0, 0, 0, 11.0)  # inside ±18 encoding range, above 10 Nm peak
-    with pytest.raises(SafetyError, match="peak torque"):
-        motor.send_mit(0, 0, 0, 0, -11.0)
+    with pytest.raises(ConfigError, match="tau"):
+        motor.send_mit(0, 0, 0, 0, 10.5)
+    with pytest.raises(ConfigError, match="tau"):
+        motor.send_mit(0, 0, 0, 0, -10.5)
     for bad in (math.nan, math.inf):
         with pytest.raises(ConfigError, match="tau"):
             motor.send_mit(0, 0, 0, 0, bad)
@@ -715,7 +690,8 @@ def test_firmware_without_driver_file_is_raw_only(bench, verified_model):
     motor = Motor(session, 7, replace(verified_model, verified_firmware=("OMS2MD1V0200b",)), load_params())
     assert motor.driver is None and motor.catalog is None
     assert motor.read_raw("07-23", "ram") == 0
-    assert motor.prepare().p_max == 12.5  # MIT control does not need the file
+    with pytest.raises(SafetyError, match="ddi2"):
+        motor.prepare()  # only the drive's file gives control, whatever the firmware string
     with pytest.raises(ConfigError, match="no DRIVERLIST file"):
         motor.read_param("07-23", "ram")
     with pytest.raises(ConfigError, match="no DRIVERLIST file"):
@@ -1497,7 +1473,7 @@ def test_net_io_x_is_refused_where_the_stop_could_not_clear_it(rig, monkeypatch,
     else:
         drive.ram[(9, 16)] = int(case, 16)
     sent = len(controller.transport.sent)
-    with pytest.raises(SafetyError, match="09-16"):
+    with pytest.raises((SafetyError, ConfigError), match="DRIVERLIST file" if case == "no file" else "09-16"):
         motor.write_net_io(1, confirm=True)
     assert _net_io_x_writes(controller, sent) == [] and controller.run_stops([motor]) == {}
 

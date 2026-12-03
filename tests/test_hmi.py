@@ -12288,6 +12288,13 @@ def test_drive_info_page_above_the_file_max_is_refused(app, monkeypatch):
     assert _drive(app).maintenance == [] and not app.motor.config_pending
 
 
+def test_drive_info_offers_no_page_change_when_the_drive_has_no_hweep(app):
+    _connect(app)
+    _drive(app).hw_pages = None
+    window = _drive_info_window(app)
+    assert "不提供" in _text(window) and str(window.page_box.cget("state")) == "disabled"
+
+
 def test_drive_info_page_select_is_refused_while_mit_streams(app, monkeypatch):
     notes = []
     _connect(app)

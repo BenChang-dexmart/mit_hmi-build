@@ -2151,8 +2151,13 @@ class DriveInfoWindow(NoteWindow):
         driver = self.motor.driver
         pages = range(max(driver.hw_info) + 1) if driver is not None and driver.hw_info else range(0)
         self.page = tk.StringVar(self, value=self._page_name())
+        # no page read (no HWEEP on this drive): a page write would leave rows the window cannot show
         self.page_box = ttk.Combobox(
-            bar, textvariable=self.page, values=[f"Page{p}" for p in pages], state="readonly", width=8
+            bar,
+            textvariable=self.page,
+            values=[f"Page{p}" for p in pages],
+            state="disabled" if self.shown_page is None else "readonly",
+            width=8,
         )
         self.page_box.pack(side="left", padx=(6, 0))
         self.page_box.bind("<<ComboboxSelected>>", lambda _e: self._page_picked())

@@ -202,7 +202,7 @@ md.set_speed_limit(60)                     # 必填，沒有預設值（rpm）
 md.svon(confirm=True); md.jog(60, confirm=True); md.wait_echo(0.5); md.istop(); md.free()
 
 c = m.cia402(); c.prepare()                 # 需要 01-11 = 5（CIA402_CAN）
-c.set_velocity_limit(2000)                  # 必填，沒有預設值；單位 inc/s（PJI106：20000 inc/rev）
+c.set_velocity_limit(2000)                  # 不設時用驅動器的 607Fh（0 或讀不到就拒絕）；單位 inc/s（PJI106：20000 inc/rev）
 c.set_mode(cia402.PROFILE_VELOCITY, confirm=True)
 c.enable_operation(confirm=True); c.set_velocity(2000, confirm=True); c.disable_voltage()
 ```
@@ -232,7 +232,7 @@ c.enable_operation(confirm=True); c.set_velocity(2000, confirm=True); c.disable_
 | SDO 寫入逾時 | 結果未知，之後封鎖寫入；需建立新的 Controller 並重新讀取 |
 | tau | 前饋 tau 超過驅動器的 T_MAX（RAM 07-25）直接拒絕（Kp、Kd 產生的力矩不受限） |
 | MIT 控制迴圈中斷 | 看門狗預設 0.1 秒後送 FD |
-| CiA 402 速度／力矩 | 速度要先 `set_velocity_limit()`；力矩上限為驅動器的 6072h（0 或讀不到時拒絕） |
+| CiA 402 速度／力矩 | 速度上限為 `set_velocity_limit()`，沒有設時為驅動器的 607Fh（0 或讀不到時拒絕）；力矩上限為驅動器的 6072h（0 或讀不到時拒絕） |
 | Multi-Drive JG | 要先 `set_speed_limit()` |
 | 寫 RAM 01-11 | `configure()` 或重開機前，`prepare()` 一律拒絕 |
 

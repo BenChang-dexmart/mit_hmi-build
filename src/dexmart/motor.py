@@ -35,7 +35,6 @@ from .errors import (
     StopNotSentError,
 )
 from .frame import Frame
-from .models import ModelSpec
 from .params import (
     EEP_BASE,
     LIMIT_TABLES,
@@ -238,7 +237,6 @@ class Motor:
         self,
         session,
         node: int,
-        model: ModelSpec,
         params: dict[str, ParamSpec],
         *,
         watchdog: float | None = WATCHDOG_DEFAULT,
@@ -246,7 +244,6 @@ class Motor:
         if isinstance(node, bool) or not isinstance(node, int) or not 1 <= node <= 127:
             raise ConfigError(f"node {node!r} is outside the CANopen range 1-127")
         self.node = node
-        self.model = model
         self.enable_attempted = False
         self._session = session
         self._params = params
@@ -359,15 +356,6 @@ class Motor:
             raise SafetyError(f"node {self.node}: {what} needs a CAN link; this link carries no CAN frame")
 
     @property
-    def verified(self) -> bool:
-        """Device name (when the model lists any) and firmware string are both on the model's lists. This only
-        answers: _require_control() raises for the control paths. An identity SDO timeout still propagates."""
-        ident = self.identity
-        if self.model.device_names and ident.device_name not in self.model.device_names:
-            return False
-        return ident.firmware_version in self.model.verified_firmware
-
-    @property
     def control_allowed(self) -> bool:
         """True when _require_control() passes. Reads the identity and the DRIVERLIST file if not cached."""
         try:
@@ -427,8 +415,8 @@ class Motor:
         driver model box does; None goes back to the firmware match. Names, ranges, monitor and diagnosis
         addresses then come from that file, and it counts as this drive's file everywhere, as in A_HMI (user
         decision 2026-11-12): parameter writes are checked against its ranges, and a file with a .ddi2 opens
-        the control gate (_require_control) also for a firmware that has no file of its own. The tau cap stays
-        the model's. prepare() is cleared. A missing or broken file raises ConfigError and changes nothing."""
+        the control gate (_require_control) also for a firmware that has no file of its own. prepare() is
+        cleared. A missing or broken file raises ConfigError and changes nothing."""
         with self._op_lock:
             driver = None
             if key is not None:
@@ -547,7 +535,7 @@ class Motor:
         MIT is on, and while CiA 402, Net IO or a Multi-Drive run is on unless the object is that control's
         own. Values are not capped, except that a CiA 402 command meets the caps of the CiA 402 method that
         writes it (Cia402.check_object_write): a nonzero 60FFh or any 607Ah in CSP operation (0 is a position)
-        needs set_velocity_limit(), a nonzero 6071h the model's currents or torques. Otherwise what the
+        needs set_velocity_limit(), a nonzero 6071h the drive's 6072h. Otherwise what the
         drive does is the caller's to confirm.
         A stop for this motor during the call (any stop this SDK issues for it: stop_count; or `stop`)
         refuses the write before its frame, unless the write is itself a stop (object_is_stop: X = 0,
@@ -797,8 +785,8 @@ class Motor:
 
     def _check_writable(self, *, need_published: bool = True) -> None:
         """Gates shared by every gated SDO download: session not closing, no earlier unknown result, and a
-        DRIVERLIST file or verified firmware (2026-10-16: the file enables SDO writes; motion paths go through
-        _require_control()). Stop paths (CiA 402 stop words) do not come through here."""
+        DRIVERLIST file (2026-10-16: the file enables SDO writes; motion paths go through _require_control()).
+        Stop paths (CiA 402 stop words) do not come through here."""
         if self._session.control_stopped:
             raise ClosedBeforeSendError("session is closing; SDO writes are refused")
         if self._write_blocked:
@@ -807,21 +795,15 @@ class Motor:
                 "create a new Controller and re-read before writing"
             )
         driver = self.driver
-        if driver is None and not self.verified:
+        if driver is None:
             raise ConfigError(
-                f"node {self.node}: no DRIVERLIST file for firmware {self.identity.firmware_version!r} and "
-                "firmware not verified; SDO writes are refused"
+                f"node {self.node}: no DRIVERLIST file for firmware {self.identity.firmware_version!r}; "
+                "SDO writes are refused"
             )
-        if (
-            need_published
-            and driver is not None
-            and not driver.published
-            and self.access_level < ENGINEER_LEVEL
-            and not self.verified
-        ):
+        if need_published and not driver.published and self.access_level < ENGINEER_LEVEL:
             raise ConfigError(
-                f"node {self.node}: firmware not verified and its DRIVERLIST file {driver.source} is not a "
-                f"published file; SDO writes need access level {ENGINEER_LEVEL}"
+                f"node {self.node}: its DRIVERLIST file {driver.source} is not a published file; "
+                f"SDO writes need access level {ENGINEER_LEVEL}"
             )
 
     def _download(self, index: int, sub: int, value: int, what: str, size: int = 2) -> None:

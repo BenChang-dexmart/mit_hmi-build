@@ -393,8 +393,7 @@ def test_rpdo_with_net_io_x_follows_the_control_gate(rig):
     controller.nmt_pre_operational(6, confirm=True)
     motor.set_pdo_mapping("rpdo", 2, [pdo.MapEntry(0x3014, 0, 16)], confirm=True)
     controller.nmt_start(6, confirm=True)
-    motor.model = replace(motor.model, verified_firmware=())
-    motor._driver = replace(motor.driver, has_ddi2=False)  # not verified and no .ddi2: no control
+    motor._driver = replace(motor.driver, has_ddi2=False)  # no .ddi2: no control
     with pytest.raises(SafetyError, match="ddi2"):
         motor.send_rpdo(2, [1], confirm=True)
     assert drive.rpdo_log == [] and drive.od[(0x3014, 0)] == 0

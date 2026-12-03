@@ -15,9 +15,8 @@ from dexmart import eds
 from dexmart.catalog import build_catalog
 from dexmart.driverlist import _load
 from dexmart.errors import ReadbackMismatchError, SdoAbortError, SdoProtocolError
-from dexmart.models import load_params
 from dexmart.motor import ENGINEER_LEVEL, ObjectPath, ObjectRefusal, object_is_stop, object_route
-from dexmart.params import ParamId, parameter_at
+from dexmart.params import ParamId, load_params, parameter_at
 
 from . import log, theme
 from .i18n import T
@@ -639,8 +638,7 @@ class ObjectDialog(tk.Toplevel):
         if self._gone(is_stop):
             return
         route, moves = object_route(entry.index), _moves(entry)
-        text = f"Node {m.node}　{m.model.name}\n\n"
-        text += (app.model_note(m) if moves else "") + T(
+        text = f"Node {m.node}\n\n" + T(
             "寫入 {o} {n} = {v}（0x{h:X}）？", o=row.label, n=row.name, v=value, h=entry.encode(value)
         )
         if moves:

@@ -5,8 +5,8 @@ import pytest
 
 from dexmart.catalog import build_catalog
 from dexmart.driverlist import load_driver_file
-from dexmart.models import load_params
 from dexmart.motor import write_refusal
+from dexmart.params import load_params
 from dexmart_hmi import copy_plan
 from dexmart_hmi.copy_plan import Comparison, Report, TargetView
 
@@ -186,7 +186,7 @@ def test_the_comparison_refuses_net_io_input_rows_of_a_target_whose_x_may_be_on(
     drives = [MockDrive(6), MockDrive(7)]
     drives[0].eep.update({(1, 4): 3500, (9, 5): 1})
     with Controller.mock(*drives, sdo_timeout=0.2) as controller:
-        source, target = (controller.add_motor(n, "PJI106") for n in (6, 7))
+        source, target = (controller.add_motor(n) for n in (6, 7))
         controller.access_level = 3
         target.write_net_io(0b10, confirm=True)
         excluded = set(source.catalog) - {"01-04", "09-05"}
@@ -203,7 +203,7 @@ def test_a_row_locked_in_the_targets_own_file_is_refused_for_that_target():
     drives = [MockDrive(6), MockDrive(7), MockDrive(8, firmware_version="OMS2MD1V101b 2026070210T11")]
     drives[0].eep.update({(1, 4): 3500, (2, 1): 20000, (8, 4): 5})  # 02-01: the files allow 1..10000
     with Controller.mock(*drives, sdo_timeout=0.2) as controller:
-        source, *targets = (controller.add_motor(n, "PJI106") for n in (6, 7, 8))
+        source, *targets = (controller.add_motor(n) for n in (6, 7, 8))
         copied = {"01-04", "02-01", "08-04"}
         excluded = set(source.catalog) - copied
         c = read_comparison(source, targets, excluded)

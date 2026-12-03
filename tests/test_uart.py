@@ -49,7 +49,7 @@ def _uart(drive=None, **port):
     serial = MockSerialPort(drive, **port)
     controller = Controller.uart("mock", serial_port=serial, sdo_timeout=0.5)
     node = controller.transport.read_node()
-    return controller, controller.add_motor(node, "PJI106", watchdog=None), drive, serial
+    return controller, controller.add_motor(node, watchdog=None), drive, serial
 
 
 def test_parameters_monitor_and_commands_over_uart():
@@ -148,7 +148,7 @@ def test_wrong_slave_is_silent():
         with pytest.raises(OSError, match="no answer"):  # not the transport's private exception
             controller.transport.send_raw(modbus.encode(modbus.multidrive_body([(6, 5, 0, 0)])))
         assert not controller.probe_node(6)
-        motor = controller.add_motor(6, "PJI106", watchdog=None)
+        motor = controller.add_motor(6, watchdog=None)
         with pytest.raises(SdoTimeoutError):
             motor.read_raw("01-11", "eep")
 
@@ -178,7 +178,7 @@ def test_ascii_link():
         serial = MockSerialPort(drive, ascii=True, com=com)
         controller = Controller.uart("mock", protocol="ascii", serial_port=serial, sdo_timeout=0.5)
         with controller:
-            motor = controller.add_motor(controller.transport.read_node(), "PJI106", watchdog=None)
+            motor = controller.add_motor(controller.transport.read_node(), watchdog=None)
             assert motor.identity.device_name == "01-OMS2C-N015RE"
             assert motor.identity.firmware_version == drive.strings[0x100A]
             motor.write_raw("05-23", 9, "ram")

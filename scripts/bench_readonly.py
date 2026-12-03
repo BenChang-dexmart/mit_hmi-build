@@ -1,7 +1,7 @@
 """Read-only bench check (docs/ACCEPTANCE.md part A). Sends SDO read requests only; never writes.
 
 Usage:
-    env -u PYTHONPATH .venv/bin/python scripts/bench_readonly.py --channel can0 --node 6 --model PJI106
+    env -u PYTHONPATH .venv/bin/python scripts/bench_readonly.py --channel can0 --node 6
     env -u PYTHONPATH .venv/bin/python scripts/bench_readonly.py --mock          # offline smoke test
 
 Output: <out>/<timestamp>-node<N>/readonly.json and current.PELB. Every section records its own error,
@@ -58,9 +58,9 @@ def _plain(value):
     return value
 
 
-def run(controller: Controller, node: int, model: str, out: Path) -> dict:
-    report: dict = {"node": node, "model": model, "started": datetime.now().isoformat(timespec="seconds")}
-    motor = controller.add_motor(node, model)
+def run(controller: Controller, node: int, out: Path) -> dict:
+    report: dict = {"node": node, "started": datetime.now().isoformat(timespec="seconds")}
+    motor = controller.add_motor(node)
 
     def section(name, fn):
         t0 = time.monotonic()
@@ -124,10 +124,15 @@ def run(controller: Controller, node: int, model: str, out: Path) -> dict:
     section("listen_2s", listen)
     # CiA 402 factor group (608Fh..6097h): SDO reads only; may abort outside CiA 402 mode, which is a finding too
     section("cia402_factors", lambda: motor.cia402().read_factors())
-    # 605Ah quick stop option (decides whether quick_stop_active keeps torque), 6075h rated current (6071h base)
+    # 605Ah quick stop option (decides whether quick_stop_active keeps torque), 6075h rated current (6071h base),
+    # 6072h max torque (the SDK's cap for every 6071h)
     section(
         "cia402_extra",
-        lambda: {"605Ah": motor._sdo.read_u16(0x605A, 0), "6075h": motor.cia402().read_object(0x6075)},
+        lambda: {
+            "605Ah": motor._sdo.read_u16(0x605A, 0),
+            "6075h": motor.cia402().read_object(0x6075),
+            "6072h": motor.cia402().read_object(0x6072),
+        },
     )
     report["finished"] = datetime.now().isoformat(timespec="seconds")
     return report
@@ -137,7 +142,6 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--channel", default="can0")
     ap.add_argument("--node", type=int, default=6)
-    ap.add_argument("--model", default="PJI106")
     ap.add_argument("--sdo-timeout", type=float, default=1.0)
     ap.add_argument("--out", type=Path, default=Path(__file__).resolve().parents[1] / "bench_evidence")
     ap.add_argument("--mock", action="store_true", help="use the in-process mock drive instead of CAN")
@@ -151,11 +155,9 @@ def main(argv=None) -> int:
         controller = Controller.mock(MockDrive(args.node), sdo_timeout=args.sdo_timeout)
     else:
         controller = Controller.socketcan(args.channel, sdo_timeout=args.sdo_timeout)
-    print(
-        f"read-only survey: {'mock' if args.mock else args.channel} node {args.node} ({args.model}) -> {out}"
-    )
+    print(f"read-only survey: {'mock' if args.mock else args.channel} node {args.node} -> {out}")
     with controller:
-        report = run(controller, args.node, args.model, out)
+        report = run(controller, args.node, out)
         report["dropped_frames"] = controller.session.dropped
     (out / "readonly.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     errors = [k for k, v in report.items() if isinstance(v, dict) and "error" in v]

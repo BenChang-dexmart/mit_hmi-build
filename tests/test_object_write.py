@@ -933,13 +933,13 @@ def test_every_stop_frame_for_the_motor_counts_for_an_object_write_it_overlaps(o
 
 
 @pytest.mark.parametrize("route", sorted(_RACED))
-def test_a_stop_frame_for_another_motor_leaves_this_motors_object_write_alone(verified_model, route):
+def test_a_stop_frame_for_another_motor_leaves_this_motors_object_write_alone(route):
     from dexmart import Controller, MockDrive
 
     drives = [MockDrive(n, firmware_version=FW) for n in (6, 7)]
     controller = Controller.mock(*drives, sdo_timeout=0.2)
     try:
-        motor, other = (controller.add_motor(n, verified_model) for n in (6, 7))
+        motor, other = (controller.add_motor(n) for n in (6, 7))
         controller.access_level = 3
         drives[1].ram[(1, 11)] = 2
         controller.nmt_start(7, confirm=True)

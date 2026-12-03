@@ -2,16 +2,15 @@
 drive settings. Only the operator runs this, in their own terminal, with the motor unloaded and clear.
 
 Usage:
-    env -u PYTHONPATH .venv/bin/python scripts/bench_operator.py --node 6 --model PJI106 <step>
+    env -u PYTHONPATH .venv/bin/python scripts/bench_operator.py --node 6 <step>
     env -u PYTHONPATH .venv/bin/python scripts/bench_operator.py --mock --yes <step>   # offline rehearsal
 
 Run `candump -L can0 > bench_evidence/<name>.log` in another terminal during every step.
 Each step prints what it will send and waits for "YES". --yes skips that and is accepted only with --mock.
 Results go to bench_evidence/.
 
-Control steps pass Motor._require_control() first (firmware in verified_firmware, or the same model's .mdi2
-and .ddi2 plus 1008h listed in the model's device_names); otherwise they stop with SafetyError before anything
-that moves the motor is sent.
+Control steps pass Motor._require_control() first (the drive's published DRIVERLIST file with its .ddi2);
+otherwise they stop with SafetyError before anything that moves the motor is sent.
 """
 
 import argparse
@@ -1380,7 +1379,7 @@ def s_cia402_torque_probe(m, log, args):
     torque = args.torque
     limit = c.torque_limit()
     if limit is None or not 0 < torque <= limit:
-        raise RuntimeError(f"--torque {torque} must be 1..{limit} per mille (the model's peak current cap)")
+        raise RuntimeError(f"--torque {torque} must be 1..{limit} per mille (the drive's 6072h)")
     log["torque_per_mille"] = torque
     log["objects_before"] = before = {f"{index:04X}h": c.read_object(index) for index in PROBE_OBJECTS}
     print("before:", before)
@@ -1491,11 +1490,9 @@ def _bjc_run(m, c, sub, torque, ks, duty) -> str | None:
 def s_cia402_bjc_damping(m, log, args):
     c = _cia_prepare(m, log)
     torque = args.torque
-    limit = c.torque_limit(cia402.BASIC_JOINT)
+    limit = c.torque_limit()
     if limit is None or not 0 < torque <= limit:
-        raise RuntimeError(
-            f"--torque {torque} must be 1..{limit} (0.1 % of rated torque, the peak torque cap)"
-        )
+        raise RuntimeError(f"--torque {torque} must be 1..{limit} (0.1 % of rated torque, the drive's 6072h)")
     log["torque_per_mille"] = torque
     log["ram_before"] = before = {pid: m.read_raw(pid, "ram") for pid in ("07-21", "07-22", "03-05")}
     print("before:", before)
@@ -2494,7 +2491,7 @@ def _multi_track(controller, motors, samples, missed, label, seconds, rate, targ
 def s_multi_mit_move(m, log, args):
     motors = {args.node: m}
     for node in args.nodes_list[1:]:
-        motors[node] = args.controller.add_motor(node, args.motor_model, watchdog=args.watchdog)
+        motors[node] = args.controller.add_motor(node, watchdog=args.watchdog)
     samples = {node: [] for node in motors}
     missed = {node: 0 for node in motors}
     log["samples"], log["missed_feedback"], log["summary"] = samples, missed, {n: {} for n in motors}
@@ -2552,7 +2549,6 @@ def main(argv=None) -> int:
         help="SocketCAN interface (default can0)",
     )
     ap.add_argument("--node", type=int, default=6)
-    ap.add_argument("--model", default="PJI106")
     ap.add_argument("--kp", type=float, default=5.0)
     ap.add_argument("--kd", type=float, default=0.5)
     ap.add_argument("--rate", type=float, default=100.0)
@@ -2608,11 +2604,11 @@ def main(argv=None) -> int:
         args.node = args.nodes_list[0]
 
     print(f"step {args.step}: {summary}")
-    print(f"target: {'mock' if args.mock else args.channel} node {args.node} model {args.model}")
+    print(f"target: {'mock' if args.mock else args.channel} node {args.node}")
     if args.step == MULTI_STEP:
         print(
             f"nodes: {', '.join(map(str, args.nodes_list))}; node {args.node} is the main motor of this run "
-            "(the first id of --nodes), the step adds the others with the same model and watchdog"
+            "(the first id of --nodes), the step adds the others with the same watchdog"
         )
         question = f'motors {args.nodes_list} unloaded and clear? type "YES" to send: '
     else:
@@ -2632,26 +2628,15 @@ def main(argv=None) -> int:
         log["main_motor_note"] = f"node {args.node} = first id of --nodes; the others are added by the step"
     try:  # evidence is written also for Ctrl-C and failures before the step (connect, identity)
         if args.mock:
-            from dexmart import MockDrive, ModelSpec
+            from dexmart import MockDrive
 
-            drives = [MockDrive(n) for n in args.nodes_list]
-            controller = Controller.mock(*drives)
-            model = ModelSpec(
-                name="MOCK",
-                peak_torque_nm=10.0,
-                rated_torque_nm=2.0,
-                rated_current_a=5.2,
-                peak_current_a=45.0,
-                verified_firmware=(drives[0].strings[0x100A],),
-            )
+            controller = Controller.mock(*(MockDrive(n) for n in args.nodes_list))
         else:
             controller = Controller.socketcan(args.channel)
-            model = args.model
         with controller:  # close() sends FD before the error is recorded
             controller.access_level = ENGINEER_LEVEL
-            m = controller.add_motor(args.node, model, watchdog=args.watchdog)
+            m = controller.add_motor(args.node, watchdog=args.watchdog)
             args.controller = controller
-            args.motor_model = model
             log["identity"] = asdict(m.identity)
             fn(m, log, args)
             log["result"] = "completed"

@@ -159,17 +159,15 @@ def test_write_many_rejects_masked_bit_changes_before_any_write(bench):
     assert not [f for f in transport.sent if f.data[:1] == b"\x2b"]
 
 
-def test_write_many_checks_firmware_and_block_before_any_write(bench, verified_model):
-    from dataclasses import replace
-
-    from dexmart.models import load_params
+def test_write_many_checks_firmware_and_block_before_any_write(bench):
     from dexmart.motor import Motor
+    from dexmart.params import load_params
 
     motor, drive, transport, session = bench
     drive.strings[0x100A] = "ZZZ9MD1V999"  # no DRIVERLIST file: refused before any frame (2026-10-16)
-    unverified = Motor(session, 6, replace(verified_model, verified_firmware=()), load_params())
+    no_file = Motor(session, 6, load_params())
     with pytest.raises(ConfigError, match="no DRIVERLIST file"):
-        unverified.write_many({"01-04": 4000}, "ram")
+        no_file.write_many({"01-04": 4000}, "ram")
     assert not [f for f in transport.sent if f.data[:1] == b"\x2b"]
 
 

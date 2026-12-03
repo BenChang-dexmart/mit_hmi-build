@@ -10,7 +10,7 @@ from dexmart.errors import SafetyError
 
 from . import detect, log, theme
 from .i18n import T
-from .pages import MitPage, snap_value
+from .pages import MitPage, snap_value, tau_refusal
 from .worker import JobCancelled, MitStreamer, brief, describe
 
 MAX_AGE = 0.1  # s: feedback older than this (or 3 frame periods at a low rate) disables the group
@@ -27,7 +27,7 @@ class MitTarget(NamedTuple):
 
 KEYS = MitTarget._fields
 _FIELDS = {f[0]: f for f in MitPage.FIELDS}
-TAU_SLIDER_MAX = 5.0  # Nm: the slider never goes past the field range or the model's peak torque
+TAU_SLIDER_MAX = 5.0  # Nm: the slider never goes past the field range or the drive's T_MAX (07-25)
 
 
 def _stop_streams(group) -> None:
@@ -102,7 +102,7 @@ class MitGroupPage(ttk.Frame):
     def _slider_range(self, k: str, m) -> tuple[float, float]:
         _key, _label, lo, hi, *_ = _FIELDS[k]
         if k == "tau":
-            limit = min(TAU_SLIDER_MAX, m.model.peak_torque_nm)
+            limit = min(TAU_SLIDER_MAX, m.limits.t_max) if m.limits else TAU_SLIDER_MAX
             return -limit, limit
         return lo, hi
 
@@ -111,9 +111,7 @@ class MitGroupPage(ttk.Frame):
         n = self.selected.get()
         controller = self.app.controller
         m = controller.motors.get(n) if controller and n in self.rows else None
-        self.panel.configure(
-            text=T("拉桿：Node {n}　{model}", n=n, model=m.model.name) if m is not None else T("拉桿：—")
-        )
+        self.panel.configure(text=T("拉桿：Node {n}", n=n) if m is not None else T("拉桿：—"))
         for k, scale in self.scales.items():
             lo_label, hi_label = self._range_labels[k]
             if m is None:
@@ -169,25 +167,23 @@ class MitGroupPage(ttk.Frame):
         for w in self.table.winfo_children():
             w.destroy()
         self.rows = {}
-        heads = ("", "Node", T("型號"), T("狀態"), *(T(_FIELDS[k][1]) for k in KEYS))
+        heads = ("", "Node", T("狀態"), *(T(_FIELDS[k][1]) for k in KEYS))
         for c, text in enumerate(heads):
             ttk.Label(self.table, text=text).grid(row=0, column=c, sticky="w", padx=3)
         controller = self.app.controller
         motors = controller.motors if controller else {}
         nodes = [n for n in sorted(motors) if n in self.app.online and motors[n].mit_capable]
         for r, n in enumerate(nodes, start=1):
-            m = motors[n]
             row = {"on": tk.BooleanVar(value=False), "state": tk.StringVar(value="—")}
             row.update({k: tk.StringVar(value=f"{_FIELDS[k][4]:g}") for k in KEYS})
             ttk.Checkbutton(self.table, variable=row["on"]).grid(row=r, column=0)
             ttk.Radiobutton(self.table, text=str(n), variable=self.selected, value=n).grid(
                 row=r, column=1, sticky="w", padx=3
             )
-            ttk.Label(self.table, text=m.model.name).grid(row=r, column=2, sticky="w", padx=3)
             ttk.Label(self.table, textvariable=row["state"], width=16).grid(
-                row=r, column=3, sticky="w", padx=3
+                row=r, column=2, sticky="w", padx=3
             )
-            for c, k in enumerate(KEYS, start=4):
+            for c, k in enumerate(KEYS, start=3):
                 entry = ttk.Entry(self.table, textvariable=row[k], width=9)
                 entry.grid(row=r, column=c, padx=3, pady=2)
                 entry.bind("<Return>", lambda _e, n=n: self.push(n))
@@ -211,8 +207,8 @@ class MitGroupPage(ttk.Frame):
         return m is not None and m.node in self.group and self.group[m.node][0] is m
 
     def _targets(self, n: int, m) -> MitTarget:
-        """A value of row n outside the MitPage range, or |tau| above the model's peak torque, is refused
-        (ValueError), never clipped. The held position passes outside the range."""
+        """A value of row n outside the MitPage range, or |tau| above the drive's T_MAX once prepare() read it,
+        is refused (ValueError), never clipped. The held position passes outside the range."""
         out = []
         for k in KEYS:
             _key, label, lo, hi, *_ = _FIELDS[k]
@@ -234,16 +230,8 @@ class MitGroupPage(ttk.Frame):
                 )
             out.append(value)
         target = MitTarget(*out)
-        if abs(target.tau) > m.model.peak_torque_nm:
-            raise ValueError(
-                f"Node {n}: "
-                + T(
-                    "前饋力矩 {v} Nm 超過 {model} 峰值力矩 {p} Nm，未送出",
-                    v=f"{target.tau:g}",
-                    model=m.model.name,
-                    p=m.model.peak_torque_nm,
-                )
-            )
+        if refusal := tau_refusal(target.tau, m.limits):
+            raise ValueError(f"Node {n}: {refusal}")
         return target
 
     def _bitrate(self) -> int:
@@ -310,25 +298,15 @@ class MitGroupPage(ttk.Frame):
             self._refuse(refusal)
             return
         lines = [
-            f"Node {n}　{m.model.name}　Kp {targets[n].kp:g}　Kd {targets[n].kd:g}　tau {targets[n].tau:g} Nm"
-            for n, m in motors.items()
+            f"Node {n}　Kp {targets[n].kp:g}　Kd {targets[n].kd:g}　tau {targets[n].tau:g} Nm" for n in motors
         ]
         text = T(
             "馬達會激磁並出力，請確認軸周圍淨空。\n\n以下各軸送出 FC 並開始連續送出 MIT，目標位置先設成各軸目前位置："
         )
-        # model_note is "" unless the model came from the dialog; each warning comes before the text
-        notes = "".join(self.app.model_note(m) for m in motors.values())
         gen = self.app.stop_gen
-        answer = self.app.confirm("Enable", notes + text + "\n" + "\n".join(lines), name=False)
-        for n, m in motors.items():  # App.confirm logs one motor; this box lists all of them
-            log.info(
-                "confirm",
-                what="Enable",
-                node=n,
-                model=m.model.name,
-                source=self.app.model_source.get(n, "dialog"),
-                answer=answer,
-            )
+        answer = self.app.confirm("Enable", text + "\n" + "\n".join(lines), name=False)
+        for n in motors:  # App.confirm logs one motor; this box lists all of them
+            log.info("confirm", what="Enable", node=n, answer=answer)
         if not answer:
             return
         if self.app.stop_gen != gen:  # Esc while the box was open: a stop outranks the yes
@@ -366,7 +344,8 @@ class MitGroupPage(ttk.Frame):
                 if cancelled():
                     pend()
                     raise JobCancelled()
-                m.prepare()
+                if refusal := tau_refusal(targets[m.node].tau, m.prepare()):
+                    raise SafetyError(f"Node {m.node}: {refusal}")
             held = {}
             started = {}  # node -> (motor, streamer) of the axes this job has started
             for n, (m, s) in group.items():  # one axis at a time, so no armed watchdog waits for another

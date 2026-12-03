@@ -37,7 +37,7 @@ def _dictionary():
 
 def _rows(**kw):
     from dexmart.catalog import build_catalog
-    from dexmart.models import load_params
+    from dexmart.params import load_params
 
     driver = driver_file_for(FW)
     args = {"driver": driver, "catalog": build_catalog(driver, load_params()), "locked": frozenset()}

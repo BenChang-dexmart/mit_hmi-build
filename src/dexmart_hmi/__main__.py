@@ -1,5 +1,5 @@
 """python -m dexmart_hmi [--backend socketcan|gs_usb|uart|mock|mock-uart] [--channel can0 | COM3 | /dev/ttyUSB0]
-[--node 6 | --nodes 1-4,6] [--baud 115200] [--protocol rtu|ascii] [--slave 255 | --rs232] [--model PJI106]
+[--node 6 | --nodes 1-4,6] [--baud 115200] [--protocol rtu|ascii] [--slave 255 | --rs232]
 
 Options given here win over the settings saved by the last session; the others come from that file."""
 
@@ -57,8 +57,7 @@ def merge_settings(defaults: dict, saved: dict, args: dict) -> dict:
             or (key in _TYPES and isinstance(value, _TYPES[key]) and not isinstance(value, bool))
         ):
             settings[key] = value
-    # A saved "model" (the old connection dialog) or "drive_model" (進階設定 of 2026-11-12) is ignored: the
-    # motor model comes from the 1008h device name, or from --model for this run.
+    # A saved "model" (the motor model before 2026-12-03) or "drive_model" (進階設定 of 2026-11-12) is ignored.
     settings.update({k: v for k, v in args.items() if k in defaults and v is not None})
     return settings
 
@@ -74,7 +73,6 @@ def main(argv=None) -> int:
         "baud": 115200,
         "slave": 255,
         "current": None,
-        "model": "Auto",
         "sdo_timeout": 1.0,
     }
     ap = argparse.ArgumentParser(prog="dexmart_hmi", description=__doc__)
@@ -88,7 +86,6 @@ def main(argv=None) -> int:
     ap.add_argument(
         "--rs232", dest="rs485", action="store_const", const=False, help="UART: slave id 17 (A_HMI)"
     )
-    ap.add_argument("--model", help="for a drive whose device name no model lists; default Auto")
     ap.add_argument("--sdo-timeout", type=sdo_timeout, dest="sdo_timeout", help="seconds, 0.05..10")
     ap.add_argument("--lang", choices=["zh_TW", "en"])
     args = vars(ap.parse_args(argv))

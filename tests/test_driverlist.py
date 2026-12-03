@@ -536,7 +536,7 @@ def test_every_joint_module_file_has_english_texts():
 
     from dexmart import driverlist
     from dexmart.catalog import MIT_FILES, build_catalog
-    from dexmart.models import load_params
+    from dexmart.params import load_params
 
     cjk = re.compile(r"[\u4e00-\u9fff]")
     for key in sorted(MIT_FILES):
@@ -564,8 +564,8 @@ def test_two_files_of_one_language_and_header_are_a_duplicate(tmp_path):
 
 def test_motor_reloads_texts_after_a_language_change():
     from dexmart import driverlist
-    from dexmart.models import ModelSpec, load_params
     from dexmart.motor import Motor
+    from dexmart.params import load_params
     from dexmart.session import Session
     from dexmart.transport.mock import MockDrive, MockTransport
 
@@ -573,7 +573,7 @@ def test_motor_reloads_texts_after_a_language_change():
         MockTransport([MockDrive(6, firmware_version="OMS2MD1V101b 2026110110")]), sdo_timeout=0.2
     )
     try:
-        motor = Motor(session, 6, ModelSpec(name="T", peak_torque_nm=1.0), load_params())
+        motor = Motor(session, 6, load_params())
         ch_name, ch_max = motor.driver.params["01-11"].name, motor.catalog["01-11"].raw_max
         driverlist.set_language("EN")
         motor.reload_driver_texts()
@@ -587,7 +587,7 @@ def test_motor_reloads_texts_after_a_language_change():
 def test_new_files_with_max_5_still_offer_mit(model, version):
     """The 2026-11-11 files list 6 = MIT_Mode in 01-11 but give Max 5 (user 2026-11-11: let 6 through)."""
     from dexmart.catalog import build_catalog
-    from dexmart.models import load_params
+    from dexmart.params import load_params
 
     d = load_driver_file(model, "MD1", version)
     entry = build_catalog(d, load_params())["01-11"]
@@ -599,7 +599,7 @@ def test_language_never_changes_a_catalog_number():
     """Reviewer 2026-11-11: I04VDU1 V0503 02-21..23 are plain rows in CH but "Reserved" in EN."""
     from dexmart import driverlist
     from dexmart.catalog import build_catalog
-    from dexmart.models import load_params
+    from dexmart.params import load_params
 
     overlay = load_params()
 

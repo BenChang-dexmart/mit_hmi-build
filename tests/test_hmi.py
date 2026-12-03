@@ -154,7 +154,6 @@ def app(tmp_path, monkeypatch):
         "bitrate": 1000000,
         "nodes": "6",
         "current": None,
-        "model": "PJI106",
         "sdo_timeout": 0.5,
     }
     try:
@@ -986,7 +985,6 @@ def test_settings_file_of_the_wrong_shape_is_ignored(tmp_path, monkeypatch):
         "bitrate": 1_000_000,
         "nodes": "6",
         "current": None,
-        "model": "PJI106",
         "sdo_timeout": 1.0,
     }
     assert merge_settings(defaults, {"connection": 5}, {}) == defaults
@@ -998,14 +996,14 @@ def test_settings_file_of_the_wrong_shape_is_ignored(tmp_path, monkeypatch):
                 "sdo_timeout": 1e9,
                 "bitrate": "fast",
                 "channel": ["x"],
-                "model": "PJI78",  # saved by the old connection dialog or 進階設定: ignored
+                "model": "PJI78",  # the motor model saved before 2026-12-03, or 進階設定: ignored
                 "drive_model": "PJI57",
             }
         },
         {},
     )
     assert merged["nodes"] == "7" and merged["sdo_timeout"] == 1.0 and merged["bitrate"] == 1_000_000
-    assert merged["channel"] == "can0" and merged["model"] == defaults["model"]
+    assert merged["channel"] == "can0" and "model" not in merged and "drive_model" not in merged
     set_lang(["en"])
     assert lang() == "zh_TW"
     set_lang("en")
@@ -1362,7 +1360,6 @@ def test_saved_backend_that_no_longer_exists_falls_back_to_defaults(monkeypatch)
         "bitrate": 1_000_000,
         "nodes": "6",
         "current": None,
-        "model": "PJI106",
         "sdo_timeout": 1.0,
     }
     old = {"connection": {"backend": "retired_backend", "channel": "/dev/ttyACM0", "nodes": "1-4"}}
@@ -2088,14 +2085,17 @@ def test_cia402_angle_and_target_show_the_offset_from_the_center(cia):
     assert offset in cia.asked[-1] and drive.od[(0x607A, 0)] == before
 
 
-def test_connect_picks_model_from_device_name(app, monkeypatch):
+def test_an_om11_drive_with_its_published_file_connects_with_control(app, monkeypatch):
+    # supervisor 2026-12-02 on 1.8.0: every control path refused as "model 未辨識 has no peak torque"
     from dexmart import MockDrive
     from dexmart_hmi import app as app_mod
 
-    monkeypatch.setattr(app_mod, "_mock_drives", lambda nodes: [MockDrive(6)])
-    app.settings["model"] = "PJI78"  # the dialog says PJI78; the drive answers 01-OMS2C-N015RE
+    drive = MockDrive(6, device_name="01-OM11C-N010RE", firmware_version="OM11MD1V102b 2026092110")
+    monkeypatch.setattr(app_mod, "_mock_drives", lambda nodes: [drive])
     _connect(app)
-    assert app.motor.model.name == "PJI106" and app.model_source[6] == "device_name"
+    text = app.conn_text.cget("text")
+    assert app.motor.control_allowed and "不可控制" not in text and "型號" not in text
+    assert "01-OM11C-N010RE" in text and "OM11MD1V102b 2026092110" in text
 
 
 def test_connect_with_firmware_abort_is_online_raw_only(app, monkeypatch):
@@ -2115,7 +2115,7 @@ def test_connect_with_firmware_abort_is_online_raw_only(app, monkeypatch):
     _until(app, lambda: app.pages["monitor"].tree.exists("no-ddi2"), 5.0)
 
 
-def test_unverified_firmware_with_ddi2_and_known_device_has_full_control(app, monkeypatch):
+def test_firmware_of_another_build_date_with_the_same_file_has_full_control(app, monkeypatch):
     from dexmart import MockDrive
     from dexmart_hmi import app as app_mod
 
@@ -2126,26 +2126,21 @@ def test_unverified_firmware_with_ddi2_and_known_device_has_full_control(app, mo
     assert "不可控制" not in app.conn_text.cget("text") and app.motor.control_allowed
 
 
-def test_unknown_device_name_controls_with_the_settings_model_and_warns(app, monkeypatch):
-    # user decision 2026-11-09: the device name no longer gates control; the model (tau cap) comes from the
-    # connection settings, the status bar says so and every control confirm names the model and its peak torque
+def test_any_device_name_controls_and_confirms_name_the_node(app, monkeypatch):
+    # user decisions 2026-11-09 (the device name does not gate) and 2026-12-03 (no motor model)
     from dexmart import MockDrive
     from dexmart_hmi import app as app_mod
 
     drive = MockDrive(6)
-    drive.strings[0x1008] = "test"  # no model lists it
+    drive.strings[0x1008] = "test"
     monkeypatch.setattr(app_mod, "_mock_drives", lambda nodes: [drive])
     _connect(app)
     m = app.motor
-    assert m.control_allowed and m.model.name == "PJI106" and app.model_source[6] == "dialog"
-    assert "型號由 --model 指定" in app.conn_text.cget("text")
+    assert m.control_allowed and "test" in app.conn_text.cget("text")
     asked = []
     monkeypatch.setattr(app_mod.messagebox, "askyesno", lambda title, text, **k: asked.append(text) or False)
     assert app.confirm("Enable", "go?", m) is False
-    assert "test" in asked[0] and "PJI106" in asked[0] and "60" in asked[0]
-    app.model_source[6] = "device_name"
-    app.confirm("Enable", "go?", m)
-    assert asked[1] == "Node 6　PJI106\n\ngo?"  # every confirm names the node and model it acts on
+    assert asked == ["Node 6\n\ngo?"]
 
 
 def test_connect_with_duplicate_external_file_still_connects(app, monkeypatch, tmp_path):
@@ -2199,7 +2194,8 @@ def test_connect_writes_log_with_identity(app, tmp_path):
     _connect(app)
     text = _log_text(tmp_path)
     assert "start" in text and "Dexmart HMI" in text
-    assert "node=6 online" in text and "model='PJI106'" in text and "OMS2MD1V100b" in text
+    assert "node=6 online" in text and "device='01-OMS2C-N015RE'" in text and "OMS2MD1V100b" in text
+    assert "model=" not in text.split("node=6 online")[1].split("\n")[0]
 
 
 def test_run_logs_action_outcome(app, tmp_path, monkeypatch):
@@ -4260,13 +4256,13 @@ def test_copy_to_two_targets_marks_the_other_firmware_and_asks_again(app, copy_b
     dialog.destroy()
 
 
-def test_copy_marks_another_model(multi):
+def test_copy_marks_another_device_name(multi):
     from dataclasses import replace
 
     m7 = multi.controller.motors[7]
-    m7.model = replace(m7.model, name="PJI78")
+    m7._identity = replace(m7.identity, device_name="01-OMS1C-N010RE")
     dialog = _copy_dialog(multi)
-    assert dialog.mismatch == {7: "型號不同"}  # node 8 is offline, node 6 is the source
+    assert dialog.mismatch == {7: "裝置名稱不同"}  # node 8 is offline, node 6 is the source
     dialog.destroy()
 
 
@@ -4601,15 +4597,6 @@ def test_copy_params_dialog_refuses_after_the_source_changed(multi, monkeypatch,
 
 def _drive_of(app, node):
     return app.controller.transport.drives[node]
-
-
-def test_copy_params_marks_a_model_from_the_connection_settings(multi):
-    from dexmart_hmi import copy_params
-
-    multi.model_source[7] = "dialog"  # 1008h named no model: PJI106 only because the settings say so
-    dialog = copy_params.CopyDialog(multi)
-    assert "型號未確認" in dialog.mismatch[7]
-    dialog.destroy()
 
 
 def test_offline_file_window_names_its_file_and_disables_drive_buttons_until_connected(app):
@@ -6641,9 +6628,9 @@ def test_tool_windows_and_confirms_name_the_axis(multi, monkeypatch):
     assert "Node 6" in multi.mit.title() and "Node 6" in multi.cia402.title()
     multi.select_axis(7)
     _pump(multi, 0.5)
-    assert "Node 7" in multi.mit.title() and "PJI106" in multi.cia402.title()
+    assert multi.mit.title().endswith("Node 7") and multi.cia402.title().endswith("Node 7")
     multi.confirm("Dynamic", "go?")
-    assert asked[0].startswith("Node 7　PJI106")
+    assert asked[0] == "Node 7\n\ngo?"
 
 
 def test_net_io_window_warns_before_hiding_an_input_that_runs_the_motor(multi, monkeypatch):
@@ -6934,27 +6921,26 @@ def test_clearing_history_needs_no_access_level_as_in_a_hmi(app, monkeypatch):
     assert cleared[-1] == "clear_com_error_history"
 
 
-def test_drive_model_auto_names_registered_drives_and_refuses_control_of_the_rest(app, monkeypatch):
+def test_a_drive_without_a_ddi2_is_named_as_not_controllable(app, monkeypatch):
     import json
+    from dataclasses import replace
 
     from dexmart import MockDrive
     from dexmart_hmi import app as app_mod
     from dexmart_hmi import theme
 
-    odd = MockDrive(7)
-    odd.strings[0x1008] = "test"  # no model lists it
-    monkeypatch.setattr(app_mod, "_mock_drives", lambda nodes: [MockDrive(6), odd])
-    app.settings.update(model="Auto", nodes="6,7")
+    monkeypatch.setattr(app_mod, "_mock_drives", lambda nodes: [MockDrive(6), MockDrive(7)])
+    app.settings.update(nodes="6,7")
     _connect(app)
-    known, unknown = app.controller.motors[6], app.controller.motors[7]
-    assert known.model.name == "PJI106" and app.model_source[6] == "device_name" and known.control_allowed
-    assert app.model_source[7] == "none" and not unknown.control_allowed and unknown.model.peak_torque_nm == 0
+    known, no_ddi2 = app.controller.motors[6], app.controller.motors[7]
+    no_ddi2._driver = replace(no_ddi2.driver, has_ddi2=False)
+    assert known.control_allowed and not no_ddi2.control_allowed
     app.select_axis(7)
     _pump(app, 0.5)
-    assert "馬達型號未辨識：不可控制" in app.conn_text.cget("text")
+    assert "不可控制" in app.conn_text.cget("text")
     app.save()
     saved = json.loads(theme._settings_path().read_text(encoding="utf-8"))["connection"]
-    assert "drive_model" not in saved and "model" not in saved  # the motor model is never saved
+    assert "drive_model" not in saved and "model" not in saved
 
 
 def test_connection_dialog_has_no_model_field(app):
@@ -8155,7 +8141,7 @@ def test_uart_multidrive_frees_every_driven_subid_and_keeps_failures(app, monkey
 
 def test_uart_multidrive_motion_needs_the_control_gate(app, monkeypatch):
     """Review 2026-11-13: the broadcast went out for a drive the SDK refuses to control."""
-    from dexmart_hmi.app import unknown_model
+    from dataclasses import replace
 
     errors = []
     monkeypatch.setattr("tkinter.messagebox.showerror", lambda *a, **k: errors.append(a))
@@ -8163,7 +8149,7 @@ def test_uart_multidrive_motion_needs_the_control_gate(app, monkeypatch):
     _connect(app)
     serial = app.controller.transport._port
     monkeypatch.setattr(app, "confirm", lambda *a, **k: True)
-    monkeypatch.setattr(app.motor, "model", unknown_model())
+    monkeypatch.setattr(app.motor, "_driver", replace(app.motor.driver, has_ddi2=False))
     page = app.md_window.page
     names = [n for n, _l in page.commands]
     page.rows[0]["cmd"].set(page.commands[names.index("SVON")][1])
@@ -9867,6 +9853,21 @@ def test_cia402_motion_sends_are_refused_beside_minimaster(cia, monkeypatch, act
     _until(app, lambda: not app.motor.cia402().enabled)
 
 
+def test_mit_page_refuses_tau_above_the_drives_t_max_before_any_fc(app, monkeypatch):
+    rec = _recorder(app, monkeypatch)
+    _connect(app)
+    page, drive = app.mit.page, _drive(app)
+    drive.ram[(7, 25)] = 20  # MIT_TMax 2.0 Nm; read by prepare() inside Enable
+    page.vars["tau"].set(3.0)  # inside the field range of +-5
+    page.enable()
+    _until(app, lambda: not page._enabling)
+    _pump(app, 0.3)
+    from dexmart import mit
+
+    shown = " ".join(map(str, rec.errors + rec.warnings)) + app.status_label.cget("text")
+    assert [f for f in drive.mit_frames if f != mit.EXIT_MOTOR_MODE] == [] and "T_MAX" in shown  # FD only
+
+
 def test_mit_page_stream_is_refused_while_minimaster_drives_the_node(app, monkeypatch):
     """Codex 5bee864 (F4): Mini-Master's FC cleared the trip latch, and Start Stream ran beside its run."""
     from dexmart import mit
@@ -10500,18 +10501,27 @@ def test_mit_group_is_stopped_by_the_emergency_stop(multi, monkeypatch):
     assert not drives[6].enabled and not drives[7].enabled and not page.active() and not _hmi_mit_threads()
 
 
-def test_mit_group_refuses_tau_above_peak_torque(multi, monkeypatch):
-    page, asked = _group(multi, monkeypatch)
-    import dataclasses
+def test_mit_group_refuses_tau_above_the_drives_t_max_before_any_fc(multi, monkeypatch):
+    from dexmart import mit
 
-    m7 = multi.controller.motors[7]
-    monkeypatch.setattr(m7, "model", dataclasses.replace(m7.model, peak_torque_nm=2.0))
-    page.rows[7]["tau"].set("3")  # inside the field range of +-5, above this peak
-    page.enable()
-    _pump(multi, 0.3)
+    page, asked = _group(multi, monkeypatch)
     drives = multi.controller.transport.drives
-    assert not page.active() and not any(d.enabled for d in drives.values())
-    assert asked and not isinstance(asked[0], str)  # a refusal box, no confirm
+
+    def sent_beyond_fd():
+        return [f for d in drives.values() for f in d.mit_frames if f != mit.EXIT_MOTOR_MODE]
+
+    drives[7].ram[(7, 25)] = 20  # MIT_TMax 2.0 Nm, read by prepare() after the confirm
+    page.rows[7]["tau"].set("3")  # inside the field range of +-5
+    page.enable()
+    _until(multi, lambda: not page._enabling)
+    _pump(multi, 0.3)
+    assert not page.active() and sent_beyond_fd() == []  # the refusal's stop sends FD only
+    assert any("T_MAX" in str(a) for a in asked[1:])
+    asked.clear()
+    page.enable()  # node 7's range is read now: refused before the confirm
+    _pump(multi, 0.3)
+    assert asked and not isinstance(asked[0], str) and "T_MAX" in str(asked[0])
+    assert sent_beyond_fd() == []
 
 
 def test_mit_group_emergency_stop_during_enable_disables_both(multi, monkeypatch):
@@ -10620,28 +10630,23 @@ def test_mit_group_disable_sends_fd_even_when_a_stream_stop_fails(multi, monkeyp
         real_stop()  # end the thread the broken stop() left running
 
 
-def test_mit_group_confirm_names_the_model_note_and_decline_starts_nothing(multi, monkeypatch, tmp_path):
-    multi.model_source[7] = "dialog"  # node 7's model was not identified from 1008h: the note is due
+def test_mit_group_confirm_lists_each_node_and_decline_starts_nothing(multi, monkeypatch, tmp_path):
     page, asked = _group(multi, monkeypatch)
     drives = multi.controller.transport.drives
-    m6, m7 = multi.controller.motors[6], multi.controller.motors[7]
-    assert multi.model_note(m6) == "" and multi.model_note(m7)
     monkeypatch.setattr(multi, "confirm", lambda title, text, *a, **k: asked.append(text) or False)
     page.enable()
     _pump(multi, 0.2)
-    assert asked[0].startswith(multi.model_note(m7))  # the model warning comes first
+    assert "Node 6　Kp" in asked[0] and "Node 7　Kp" in asked[0]
     assert not page.active() and not page.group and not any(d.enabled for d in drives.values())
     log_text = _log_text(tmp_path)
-    assert f"confirm what='Enable' node=7 model={m7.model.name!r} source='dialog' answer=False" in log_text
-    assert (
-        f"confirm what='Enable' node=6 model={m6.model.name!r} source='device_name' answer=False" in log_text
-    )
+    assert "confirm what='Enable' node=7 answer=False" in log_text
+    assert "confirm what='Enable' node=6 answer=False" in log_text
     monkeypatch.setattr(multi, "confirm", lambda title, text, *a, **k: asked.append(text) or True)
     page.enable()
     _until(multi, lambda: not page._enabling)
     assert drives[6].enabled and drives[7].enabled
     log_text = _log_text(tmp_path)
-    assert f"confirm what='Enable' node=7 model={m7.model.name!r} source='dialog' answer=True" in log_text
+    assert "confirm what='Enable' node=7 answer=True" in log_text
     page.disable()
     _pump(multi, 0.3)
     assert not drives[6].enabled and not drives[7].enabled and not _hmi_mit_threads()
@@ -10800,11 +10805,11 @@ def _radio(page, n):
 
 
 def _entry(page, n, key):
-    """The table entry of a node's field (rows start at 1, fields at column 4)."""
+    """The table entry of a node's field (rows start at 1, fields at column 3)."""
     from dexmart_hmi.mit_group_window import KEYS
 
     row = sorted(page.rows).index(n) + 1
-    return page.table.grid_slaves(row=row, column=4 + KEYS.index(key))[0]
+    return page.table.grid_slaves(row=row, column=3 + KEYS.index(key))[0]
 
 
 def _target(page, n):
@@ -10819,11 +10824,7 @@ def _press_enter(window, entry):
 
 
 def test_mit_group_radio_button_moves_the_sliders_to_that_axis(multi, monkeypatch):
-    import dataclasses
-
     page, _asked = _group(multi, monkeypatch)
-    m7 = multi.controller.motors[7]
-    monkeypatch.setattr(m7, "model", dataclasses.replace(m7.model, peak_torque_nm=2.0))
     assert page.selected.get() == 6 and "Node 6" in page.panel.cget("text")
     page.rows[6]["pos"].set("0.5")
     page.rows[7]["pos"].set("1.5")
@@ -10832,7 +10833,7 @@ def test_mit_group_radio_button_moves_the_sliders_to_that_axis(multi, monkeypatc
     assert page.scales["pos"].get() == pytest.approx(0.5)
     _radio(page, 7).invoke()
     assert page.selected.get() == 7
-    assert "Node 7" in page.panel.cget("text") and m7.model.name in page.panel.cget("text")
+    assert "Node 7" in page.panel.cget("text")
     assert page.scales["pos"].get() == pytest.approx(1.5)
     assert page.scales["kp"].get() == pytest.approx(30)
     assert page.scales["tau"].get() == pytest.approx(-1)
@@ -10840,13 +10841,12 @@ def test_mit_group_radio_button_moves_the_sliders_to_that_axis(multi, monkeypatc
     assert page.selected.get() == 7 and "Node 7" in page.panel.cget("text")
 
 
-def test_mit_group_tau_slider_range_is_the_smaller_of_5_and_the_peak_torque(multi, monkeypatch):
-    import dataclasses
-
+def test_mit_group_tau_slider_range_is_the_smaller_of_5_and_the_drives_t_max(multi, monkeypatch):
     page, _asked = _group(multi, monkeypatch)
-    for n, peak, limit in ((6, 8.0, 5.0), (7, 2.0, 2.0)):
-        m = multi.controller.motors[n]
-        monkeypatch.setattr(m, "model", dataclasses.replace(m.model, peak_torque_nm=peak))
+    drives = multi.controller.transport.drives
+    for n, t_max_raw, limit in ((6, 80, 5.0), (7, 20, 2.0)):  # 07-25 in 0.1 Nm
+        drives[n].ram[(7, 25)] = t_max_raw
+        multi.controller.motors[n].prepare()
         _radio(page, n).invoke()
         scale = page.scales["tau"]
         assert float(scale.cget("from")) == -limit and float(scale.cget("to")) == limit
@@ -10856,11 +10856,9 @@ def test_mit_group_tau_slider_range_is_the_smaller_of_5_and_the_peak_torque(mult
 
 
 def test_mit_group_slider_dragged_to_an_end_stays_inside_the_slider_range(multi, monkeypatch):
-    import dataclasses
-
     page, _asked = _group(multi, monkeypatch)
-    m = multi.controller.motors[7]
-    monkeypatch.setattr(m, "model", dataclasses.replace(m.model, peak_torque_nm=2.005))
+    multi.controller.transport.drives[7].ram[(7, 25)] = 21  # T_MAX 2.1 Nm: a slider end that is not 5
+    multi.controller.motors[7].prepare()
     _radio(page, 7).invoke()
     for k, scale in page.scales.items():
         lo, hi = float(scale.cget("from")), float(scale.cget("to"))

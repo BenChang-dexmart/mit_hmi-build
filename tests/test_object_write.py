@@ -515,6 +515,57 @@ def test_an_od_write_that_lowers_6072h_cannot_land_between_the_torque_check_and_
     assert errors and "6072h) changed" in str(errors[0])
 
 
+def _quick_stop_then_enable(c):
+    c.quick_stop()
+    c.enable_operation(confirm=True)
+
+
+@pytest.mark.parametrize(
+    ("interrupt", "targets"),
+    [
+        (lambda c: c.quick_stop(), []),
+        (lambda c: c.disable_voltage(), []),
+        (_quick_stop_then_enable, [0]),
+    ],
+    ids=["quick_stop", "disable_voltage", "quick_stop_then_enable"],
+)
+def test_a_torque_target_whose_cap_was_read_before_a_stop_is_never_sent(od, interrupt, targets):
+    controller, motor, drive = od
+    drive.ram[(1, 11)] = 5
+    drive.od[(0x6060, 0)] = drive.od[(0x6061, 0)] = PROFILE_TORQUE
+    drive.od[(0x6041, 0)] = 0x0227
+    c = motor.cia402()
+    c.prepare()
+    stalled, release = threading.Event(), threading.Event()
+    real = c.read_object
+
+    def read_object(index, sub=0):
+        if index == 0x6072 and not stalled.is_set():
+            stalled.set()
+            release.wait(5)
+        return real(index, sub)
+
+    c.read_object = read_object
+    errors: list[Exception] = []
+
+    def torque():
+        try:
+            c.set_torque(100, confirm=True)
+        except Exception as exc:
+            errors.append(exc)
+
+    racer = threading.Thread(target=torque)
+    racer.start()
+    assert stalled.wait(5)
+    start = len(controller.transport.sent)
+    interrupt(c)
+    release.set()
+    racer.join(5)
+    assert not racer.is_alive()
+    assert _written(controller, start, 0x6071) == targets
+    assert errors and isinstance(errors[0], SafetyError)
+
+
 def test_a_stalled_6072h_read_of_set_torque_does_not_hold_up_zero_torque(od):
     controller, motor, drive = od
     drive.ram[(1, 11)] = 5
@@ -544,7 +595,7 @@ def test_a_stalled_6072h_read_of_set_torque_does_not_hold_up_zero_torque(od):
     torque.join(5)
     zero.join(5)
     assert finished, "zero_torque waited for set_torque's 6072h read"
-    assert _written(controller, start, 0x6071)[0] == 0
+    assert _written(controller, start, 0x6071) == [0]
 
 
 def test_an_rpdo_that_writes_6072h_during_the_torque_check_refuses_the_target(od):

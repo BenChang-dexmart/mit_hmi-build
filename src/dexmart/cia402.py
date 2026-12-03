@@ -199,7 +199,7 @@ class Cia402:
 
     def _write(
         self, index: int, sub: int, value: int, what: str, *, motion: bool = False, stop=None,
-        cap_version: int | None = None,
+        torque_epoch: int | None = None,
     ) -> None:  # fmt: skip
         size, _ = _spec(index)
         raw = to_raw(value, index)
@@ -213,10 +213,10 @@ class Cia402:
             _require_not_stopped(stop, m.node, what)
             m._require_control()  # again at the action: the file may have changed since prepare(); stops skip _write
             m._check_writable()
-            if cap_version is not None and m._torque_cap_version != cap_version:
+            if torque_epoch is not None and m._torque_epoch != torque_epoch:
                 raise SafetyError(
-                    f"node {m.node}: the torque limit (6072h) changed while {what} was checked; not sent, "
-                    "write it again"
+                    f"node {m.node}: the torque limit (6072h) changed, or a stop or zero torque was sent, while "
+                    f"{what} was checked; not sent"
                 )
             if index == 0x6040 and raw & ENABLE_OPERATION == ENABLE_OPERATION:
                 self._enable_word = True  # before the frame: the outcome may be unknown
@@ -274,6 +274,7 @@ class Cia402:
                 word = QUICK_STOP
             halt_word = bool(word & HALT)
             self._stopped = True  # with the word, under the lock: _enable_starts() cannot clear it in between
+            m._new_torque_epoch()
             self._last_stop = word
             self._stops += 1
             m._count_stop()
@@ -583,6 +584,7 @@ class Cia402:
     def zero_torque(self) -> None:
         """6071h = 0. Not a motion write: it goes out after a stop too (it cannot energize anything), because
         what Halt and Quick stop do to the 6071h term in Basic Joint Control is UNKNOWN."""
+        self._motor._new_torque_epoch()
         self._write(0x6071, 0, 0, "target torque 0")
 
     def _stop_on_close(self) -> None:
@@ -718,9 +720,9 @@ class Cia402:
         """6071h in PT, CST (per mille of rated current, §17.9) or Basic Joint Control (0.1 % of rated torque,
         §17.12), capped at the drive's own 6072h (torque_limit)."""
         self._require((PROFILE_TORQUE, CST, BASIC_JOINT), confirm)
-        cap_version = self._motor._torque_cap_version
+        epoch = self._motor._torque_epoch
         self._check_torque(torque)
-        self._write(0x6071, 0, torque, f"target torque {torque}", motion=True, cap_version=cap_version)
+        self._write(0x6071, 0, torque, f"target torque {torque}", motion=True, torque_epoch=epoch)
 
     def _check_torque(self, torque: int) -> None:
         limit = self.torque_limit()

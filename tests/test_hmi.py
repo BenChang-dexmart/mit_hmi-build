@@ -841,6 +841,65 @@ def test_net_io_send_goes_out_without_a_confirm_box(multi, monkeypatch):
     assert page.motion_on() and page.pending_bits() == set()
 
 
+def test_net_io_click_sends_at_once_with_immediate_send_ticked_by_default(multi, monkeypatch):
+    """Chaim 2026-12-03, as A_HMI's 立即傳送指令 (ticked by default): a click on an X box or its label sends
+    the whole X word through the same path as 送出訊號, red (motion) inputs included."""
+
+    def no_box(*a, **k):
+        raise AssertionError("an immediate send opened a confirm box")
+
+    monkeypatch.setattr(multi, "confirm", no_box)
+    page, drive = _net_io(multi, {(9, 1): FWD, (9, 4): ALM_RST})  # X0 FWD (red), X3 ALM-RST
+    written = _net_io_writes(monkeypatch, page.motor)
+    assert page.instant.get()
+    page._rows[0][1].invoke()  # the X0 check box
+    _until(multi, lambda: drive.od[(0x3014, 0)] == 1 and not page._sending and page._drive_x == 1)
+    page._rows[3][3].event_generate("<Button-1>")  # the ALM-RST label
+    _until(multi, lambda: drive.od[(0x3014, 0)] == 0b1001 and not page._sending and page._drive_x == 0b1001)
+    page._rows[0][2].event_generate("<Button-1>")  # the "X0" number
+    _until(multi, lambda: drive.od[(0x3014, 0)] == 0b1000 and not page._sending and page._drive_x == 0b1000)
+    assert written == [1, 0b1001, 0b1000] and page.pending_bits() == set()
+
+
+def test_net_io_reads_and_cleared_ticks_never_send(multi, monkeypatch):
+    """Only a click sends: a read redraws every row and the stops clear the ticks, and a send from there
+    would repeat X on every read and race the stop thread's X = 0."""
+    _quiet(monkeypatch, multi)
+    page, drive = _net_io(multi, {(9, 1): FWD, (9, 4): ALM_RST}, x=1)
+    written = _net_io_writes(monkeypatch, page.motor)
+    page.refresh()
+    _pump(multi, 0.5)
+    page.clear_ticks()
+    _pump(multi, 0.3)
+    assert written == [] and drive.od[(0x3014, 0)] == 1 and page.pending_bits() == {0}
+
+
+def test_net_io_click_without_immediate_send_waits_for_the_send_button(multi, monkeypatch):
+    _quiet(monkeypatch, multi)
+    page, drive = _net_io(multi, {(9, 1): FWD, (9, 4): ALM_RST})
+    written = _net_io_writes(monkeypatch, page.motor)
+    page.instant.set(False)
+    page._rows[3][1].invoke()
+    _pump(multi, 0.3)
+    assert written == [] and page.pending_bits() == {3}
+    page.instant.set(True)  # as A_HMI: ticking the option itself sends nothing
+    _pump(multi, 0.3)
+    assert written == [] and page.pending_bits() == {3}
+    page.write()
+    _until(multi, lambda: drive.od[(0x3014, 0)] == 0b1000 and not page._sending)
+    assert written == [0b1000]
+
+
+def test_net_io_immediate_click_refusal_goes_to_the_status_bar_while_mit_streams(multi, monkeypatch):
+    boxes = []
+    monkeypatch.setattr("tkinter.messagebox.showwarning", lambda *a, **k: boxes.append(a))
+    page, drive = _net_io(multi, {(9, 1): FWD, (9, 16): 1})  # inverted 09-16: refused
+    monkeypatch.setattr(multi, "mit_active", lambda: True)
+    page._rows[0][1].invoke()
+    _pump(multi, 0.3)
+    assert not boxes and "09-16" in multi.status_label.cget("text") and drive.od[(0x3014, 0)] == 0
+
+
 def test_net_io_refusal_goes_to_the_status_bar_while_mit_streams(multi, monkeypatch):
     boxes = []
     monkeypatch.setattr("tkinter.messagebox.showwarning", lambda *a, **k: boxes.append(a))
@@ -9678,6 +9737,26 @@ def _minimaster_holds_node_6(multi, monkeypatch):
     _until(multi, lambda: drive6.od[(0x3014, 0)] == 1 and not mm.in_flight)
     assert mm.holds(multi.controller.motors[6])
     return rec
+
+
+@pytest.mark.parametrize("action", ["net_io_window", "configure", "language"])
+def test_refusal_beside_a_minimaster_run_points_to_the_emergency_stop(multi, monkeypatch, action):
+    """Chaim 2026-12-03: 停止執行 ends the command list only, as in A_HMI; the motor keeps running. The
+    refusal sent him back to Mini-Master, where no button stops it: it must name ■ / Esc instead."""
+    rec = _minimaster_holds_node_6(multi, monkeypatch)
+    multi.minimaster.stop_script()
+    if action == "net_io_window":
+        multi.netio.show()
+        _pump(multi, 0.2)
+        assert multi.netio.state() == "withdrawn"
+    elif action == "configure":
+        assert multi.refuse_while_controlled("Configure", multi.controller.motors[6])
+    else:
+        multi.set_language("en")
+        _pump(multi, 0.2)
+    text = rec.warnings[-1]
+    assert "Esc" in text and "■" in text
+    assert "在 Mini-Master 停止" not in text and "關閉該視窗" not in text
 
 
 @pytest.mark.parametrize("action", ["net_io_window", "cia402_enable", "mit_enable", "mit_group_window"])

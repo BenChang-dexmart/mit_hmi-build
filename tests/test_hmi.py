@@ -2884,6 +2884,59 @@ def test_diagnosis_hides_status_rows_and_shows_io_state_with_the_function(app):
     assert diag.tree.exists("Diag16") and not diag.tree.exists("Diag15")
 
 
+def test_diagnosis_io_rows_are_green_when_on_and_red_when_off_in_bold(app):
+    from dexmart_hmi import theme
+
+    _connect(app)
+    _drive(app).od[(0x3046, 6)] = 0b10  # Diag17 (STO2) on, Diag16 (STO1) off
+    diag = _diag_refresh(app, lambda rows: "Diag17" in rows and rows["Diag17"].state)
+    assert "io_on" in diag.tree.item("Diag17", "tags") and "io_off" not in diag.tree.item("Diag17", "tags")
+    assert "io_off" in diag.tree.item("Diag16", "tags") and "io_on" not in diag.tree.item("Diag16", "tags")
+    assert "link" in diag.tree.item("Diag17", "tags")  # a parameter row keeps its link tag
+    assert str(diag.tree.tag_configure("io_on", "foreground")) == theme.OK
+    assert str(diag.tree.tag_configure("io_off", "foreground")) == theme.DANGER
+    for tag in ("io_on", "io_off"):
+        assert diag.tree.tag_configure(tag, "font")
+    assert not {"io_on", "io_off"} & set(diag.tree.item("Diag03", "tags"))  # a measured value has no state
+    _drive(app).od[(0x3046, 6)] = 0
+    _until(app, lambda: (diag.refresh(), "io_off" in diag.tree.item("Diag17", "tags"))[1])
+    assert "io_on" not in diag.tree.item("Diag17", "tags")
+
+
+def test_io_state_tags_are_configured_before_link():
+    """Tk gives a tag configured earlier the win (theme.py note); the state colours must beat link's blue."""
+    import inspect
+
+    from dexmart_hmi import theme
+
+    src = inspect.getsource(theme)
+    link = src.index('tag_configure("link"')
+    assert src.index('tag_configure("io_on"') < link and src.index('tag_configure("io_off"') < link
+
+
+def test_diagnosis_io_detail_lists_the_function_codes(app):
+    _connect(app)
+    diag = _diag_refresh(app, lambda rows: "Diag19" in rows)
+    diag.tree.selection_set("Diag19")
+    diag.update()
+    text = diag.desc.cget("text")
+    assert diag.rows["Diag19"].functions in text and "23=STO-OUT2" in text
+    diag.tree.selection_set("Diag03")
+    diag.update()
+    assert "STO-OUT2" not in diag.desc.cget("text")
+
+
+def test_diagnosis_shows_the_io_state_output_header_spelled_right(app):
+    _connect(app)
+    diag = _diag_refresh(app, lambda rows: "Diag19" in rows)
+    heads = [diag.tree.set(i, "name") for i in diag.tree.get_children() if i.startswith("g:")]
+    assert "IO State Output" in heads and "IO State Ouput" not in heads
+    diag.tree.delete(*diag.tree.get_children())
+    diag.show_unknown()
+    heads = [diag.tree.set(i, "name") for i in diag.tree.get_children() if i.startswith("g:")]
+    assert "IO State Output" in heads and "IO State Ouput" not in heads
+
+
 def test_diagnosis_rows_without_a_parameter_explain_why_instead_of_opening_the_keypad(app, monkeypatch):
     from dexmart_hmi import pages
     from dexmart_hmi.pages import CalcDialog

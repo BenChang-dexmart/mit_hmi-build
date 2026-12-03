@@ -1665,6 +1665,11 @@ class ChartWindow(tk.Toplevel):
 
 
 # --------------------------------------------------------------------------- 診斷 (A_HMI §5)
+_GROUP_SPELLING = {
+    "IO State Ouput": "IO State Output"
+}  # the DRIVERLIST files spell it so; they stay as published
+
+
 class DiagnosisPage(Page):
     def __init__(self, master, app):
         super().__init__(master, app)
@@ -1732,7 +1737,8 @@ class DiagnosisPage(Page):
 
     def _put(self, key, group, row) -> bool:
         if not self.tree.exists(f"g:{group}"):
-            self.tree.insert("", "end", iid=f"g:{group}", values=(group, "", "", ""), tags=("section",))
+            shown = _GROUP_SPELLING.get(group, group)
+            self.tree.insert("", "end", iid=f"g:{group}", values=(shown, "", "", ""), tags=("section",))
         if self.tree.exists(key):
             self.tree.item(key, values=row)
             return False
@@ -1804,9 +1810,12 @@ class DiagnosisPage(Page):
         self._show_desc()
 
     def _mark_links(self) -> None:
-        """Blue link style for the rows that name a parameter, by what each shows now (a resolved row changes)."""
+        """Blue link style for the rows that name a parameter, by what each shows now (a resolved row changes).
+        An IO row also takes green (ON) or red (OFF) bold; theme.table configures those tags before link."""
         for key, r in self.rows.items():
-            tags = [t for t in self.tree.item(key, "tags") if t != "link"]
+            tags = [t for t in self.tree.item(key, "tags") if t not in ("link", "io_on", "io_off")]
+            if r.state is not None and r.value is not None:
+                tags.append("io_on" if r.state else "io_off")
             if self._param_id(r) is not None:
                 tags.append("link")
             if tags != list(self.tree.item(key, "tags")):
@@ -1830,7 +1839,8 @@ class DiagnosisPage(Page):
             self.desc.configure(text="")
             return
         hint = "　" + (T("（雙擊可修改此參數）") if self._param_id(r) else self._why_not(r))
-        self.desc.configure(text=f"{r.name}\n{r.description}{hint}")
+        functions = f"\n{r.functions}" if r.functions else ""
+        self.desc.configure(text=f"{r.name}\n{r.description}{functions}{hint}")
 
     @staticmethod
     def _why_not(r) -> str:

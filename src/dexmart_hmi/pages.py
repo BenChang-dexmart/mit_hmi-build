@@ -1347,13 +1347,18 @@ class MonitorPage(Page):
         if self.tree.exists("no-ddi2"):
             self.show_offline()
 
-    def follow_page(self, m, page: int) -> None:
-        """驅動器資料 selected `page` on m. Dynamic takes the same page (A_HMI keeps one page index for both),
-        so its next read does not select the old page again."""
-        name = f"Page{page}"
-        if m is not self.motor or name not in self.page_box.cget("values") or self.page.get() == name:
+    def follow_page(self, m) -> None:
+        """驅動器資料 changed m's page: the page box shows m.dynamic_page (A_HMI keeps one page index for
+        Dynamic and HWInfor). A page Dynamic does not list ends Dynamic, which could not read it."""
+        page = m.dynamic_page
+        if m is not self.motor or page is None or self.page.get() == f"Page{page}":
             return
-        self.page.set(name)
+        if f"Page{page}" not in self.page_box.cget("values"):
+            if self.kind.get() == "dynamic":
+                self.kind.set("monitor")
+                self._source_changed()
+            return
+        self.page.set(f"Page{page}")
         if self.kind.get() == "dynamic":
             self._source_changed()
 
@@ -1368,6 +1373,8 @@ class MonitorPage(Page):
                 self._dynamic_ok = True
             else:
                 self.kind.set("monitor")
+        if self.kind.get() == "dynamic" and self.motor is not None:
+            self.motor.dynamic_page = int(self.page.get()[4:] or 0)
         self._read_gen += 1
         self.tree.delete(*self.tree.get_children())
         driver = _shown_driver(self)
@@ -1392,9 +1399,9 @@ class MonitorPage(Page):
         if kind == "monitor":
             group = self.user_box.get()
             return lambda: m.read_monitor(group=group)
-        if kind == "dynamic":
-            page, app, gen = int(self.page.get()[4:] or 0), self.app, self.app.stop_gen
-            return lambda: m.read_dynamic(page, stop=lambda: app.stop_gen != gen)
+        if kind == "dynamic":  # the page is m.dynamic_page when the job runs: a page change may run first
+            app, gen = self.app, self.app.stop_gen
+            return lambda: m.read_dynamic(stop=lambda: app.stop_gen != gen)
         hist = self.history.get()
         if hist == "Alarm":
             return m.read_alarm_history
@@ -2137,7 +2144,10 @@ class DriveInfoWindow(NoteWindow):
     """驅動器資料 at access level 3, for one motor: the drive's identity, the HWEEP rows of the page the drive
     shows, and A_HMI's 進階設定 page box and Config. button. A page change writes RAM 09-17
     (Motor.select_hw_page), then asks for Configure as A_HMI does. HWEEP values stay read-only.
-    App closes it on an axis switch, a driver-file change, a disconnect and a drop of the access level."""
+    App closes it on an axis switch, a driver-file change, a disconnect and a drop of the access level.
+    A page change or Configure runs over several worker and Tk steps; each step checks the one condition
+    flow() captured at its confirm, so none of them acts after a stop, an axis switch, a disconnect, a level
+    drop or an MIT start on any axis."""
 
     def __init__(self, app, motor, sections, page: int | None):
         self.app, self.motor, self.shown_page = app, motor, page
@@ -2148,16 +2158,12 @@ class DriveInfoWindow(NoteWindow):
         bar = ttk.Frame(outer)
         bar.pack(side="top", fill="x", pady=(0, 8))
         ttk.Label(bar, text=T("頁碼")).pack(side="left")
-        driver = self.motor.driver
         try:
             file_max = self.motor.param_info("09-17").raw_max
         except ConfigError:
             file_max = -1
-        pages = (
-            range(min(file_max, max(driver.hw_info)) + 1)
-            if driver is not None and driver.hw_info
-            else range(0)
-        )
+        # A_HMI 0..Total_Pages: the .mdi2 09-17 Max; a page the .ddi2 does not name reads as unnamed rows
+        pages = range(file_max + 1)
         self.page = tk.StringVar(self, value=self._page_name())
         # no page read (no HWEEP on this drive): a page write would leave rows the window cannot show
         self.page_box = ttk.Combobox(
@@ -2169,10 +2175,24 @@ class DriveInfoWindow(NoteWindow):
         )
         self.page_box.pack(side="left", padx=(6, 0))
         self.page_box.bind("<<ComboboxSelected>>", lambda _e: self._page_picked())
-        self.configure_button = ttk.Button(
-            bar, text="Configure", command=lambda: self.app.configure_drive(self.motor, then=self.reread)
-        )
+        self.configure_button = ttk.Button(bar, text="Configure", command=self._configure_clicked)
         self.configure_button.pack(side="left", padx=(12, 0))
+
+    def flow(self, gen: int):
+        """The condition every step of a page change or Configure checks, from its confirm to its last step.
+        Attribute reads only, so the worker may call it."""
+        app, m = self.app, self.motor
+        return lambda: (
+            app.stop_gen == gen
+            and app.controller is not None
+            and app.motor is m
+            and app.access_level >= 3
+            and not app.mit_active()
+        )
+
+    def _configure_clicked(self) -> None:
+        ok = self.flow(self.app.stop_gen)
+        self.app.configure_drive(self.motor, then=lambda: self.reread(ok), valid=ok)
 
     def _page_name(self) -> str:
         return "" if self.shown_page is None else f"Page{self.shown_page}"
@@ -2187,49 +2207,52 @@ class DriveInfoWindow(NoteWindow):
             return
         app, m, title = self.app, self.motor, T("驅動器資料")
         gen = app.stop_gen
+        ok = self.flow(gen)
         if (
             app.refuse_modal_while_mit(title)
             or app.refuse_while_controlled(title, m, mit_only=True)
             or not app.confirm(title, T("切換到第 {p} 頁：寫入 RAM 09-17 = {p}。繼續？", p=page))
             or not app.still_free_after_confirm(title, m, gen, mit_only=True)
+            or not ok()
         ):
             self._show_page()
             return
         app.run(
-            lambda: (
-                m.select_hw_page(page, stop=lambda: app.stop_gen != gen or m.mit_on or app.access_level < 3)
-                if app.access_level >= 3  # it may have dropped while the job waited in the queue
-                else None
-            ),
-            self._page_selected,
+            lambda: m.select_hw_page(page, stop=lambda: not ok()) if ok() else None,
+            lambda info: self._page_selected(info, ok),
             title,
-            on_error=lambda _e: self._show_page(),
+            on_error=lambda exc: self._page_failed(page, exc),
         )
 
-    def _page_selected(self, info) -> None:
+    def _page_selected(self, info, ok) -> None:
+        self.app.pages["monitor"].follow_page(self.motor)
         if info is None:
             self._show_page()
             return
-        self.app.pages["monitor"].follow_page(self.motor, info.page)
         if not self.winfo_exists():
             return
         self._show(hweep_section(info), info.page)
         # a box opened inside the worker's done callback would hold its queue
-        self.app.after(0, self._offer_configure)
+        self.app.after(0, lambda: self._offer_configure(ok))
 
-    def _offer_configure(self) -> None:
-        if self.winfo_exists():
+    def _page_failed(self, page: int, exc) -> None:
+        self.app.pages["monitor"].follow_page(self.motor)
+        if not self.winfo_exists():
+            return
+        if self.motor.dynamic_page == page:  # written, rows not read
+            self._show(("HWEEP", [T("讀取失敗：{e}", e=brief(exc))]), page)
+        else:
+            self._show_page()
+
+    def _offer_configure(self, ok) -> None:
+        if self.winfo_exists() and ok():
             question = T("需要傳送 Configure 指令，資料才會對應正確。現在送出 Configure？")
-            self.app.configure_drive(self.motor, question=question, then=self.reread)
+            self.app.configure_drive(self.motor, question=question, then=lambda: self.reread(ok), valid=ok)
 
-    def reread(self) -> None:
-        app, m = self.app, self.motor
-        if self.winfo_exists():
-            app.run(
-                lambda: read_hweep(m) if app.access_level >= 3 and not app.mit_active() else None,
-                self._reread_done,
-                T("驅動器資料"),
-            )
+    def reread(self, ok) -> None:
+        m = self.motor
+        if self.winfo_exists() and ok():
+            self.app.run(lambda: read_hweep(m) if ok() else None, self._reread_done, T("驅動器資料"))
 
     def _reread_done(self, result) -> None:
         if result is not None and self.winfo_exists():

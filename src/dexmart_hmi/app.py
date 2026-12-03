@@ -2565,30 +2565,41 @@ class App(tk.Tk):
         ):
             self.run(lambda: m.alarm_reset(confirm=True), None, "Alarm Reset")
 
-    def configure_drive(self, m=None, *, question: str = "", then=None):
+    def configure_drive(self, m=None, *, question: str = "", then=None, valid=None):
         """m: 驅動器資料's motor, which is the current axis (the window closes on an axis switch). question:
         the confirm text in place of the default (A_HMI's notice after a page change). then: runs after an
-        acknowledged Configure."""
+        acknowledged Configure. valid: the caller's flow condition (DriveInfoWindow.flow), checked after the
+        confirm and again on the worker right before the Configure; False sends nothing."""
         if m is None:
             m = self.require_motor()
-        gen = self.stop_gen
+        if m is None:
+            return
+        motor, gen = m, self.stop_gen
 
-        def done(_r):
+        def send() -> bool:
+            if valid is not None and not valid():
+                return False
+            motor.configure(confirm=True)
+            return True
+
+        def done(sent):
+            if not sent:
+                return
             self.note(T("Configure 已送出"), theme.OK)
             if then is not None:
                 then()
 
         if (
-            m
-            and not self.refuse_modal_while_mit("Configure")
+            not self.refuse_modal_while_mit("Configure")
             and not self.refuse_while_controlled("Configure", m)
             and self.confirm(
                 "Configure",
                 question or T("送出 Configure？\nRAM 中生效方式為 C 的參數會生效（不會寫入 EEP）。"),
             )
             and self.still_free_after_confirm("Configure", m, gen)
+            and (valid is None or valid())
         ):
-            self.run(lambda: m.configure(confirm=True), done, "Configure")
+            self.run(send, done, "Configure")
 
     def reset_node(self):
         """CAN: NMT Reset Node. UART: A_HMI's 重置驅動器, a DTR pulse (what it resets depends on the adapter's

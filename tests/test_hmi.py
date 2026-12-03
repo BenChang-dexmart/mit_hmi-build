@@ -11765,7 +11765,7 @@ def test_monitor_dynamic_reader_passes_the_emergency_stop_check(app):
     monitor._dynamic_ok = True
     monitor.kind.set("dynamic")
     seen = []
-    app.motor.read_dynamic = lambda page, stop=None: seen.append(stop) or {}
+    app.motor.read_dynamic = lambda page=None, stop=None: seen.append(stop) or {}
     reader = monitor._reader()
     app.stop_gen += 1
     reader()
@@ -11789,7 +11789,7 @@ def test_dynamic_is_not_read_while_its_confirm_box_is_open(app, monkeypatch):
     monitor = app.pages["monitor"]
     _until(app, lambda: not monitor._pending)
     read = []
-    monkeypatch.setattr(app.motor, "read_dynamic", lambda page, stop=None: read.append(page) or {})
+    monkeypatch.setattr(app.motor, "read_dynamic", lambda page=None, stop=None: read.append(page) or {})
 
     def poll_while_the_box_is_open(*_a, **_k):
         monitor.refresh()
@@ -12306,10 +12306,8 @@ def test_drive_info_page_select_is_refused_while_mit_streams(app, monkeypatch):
     assert notes and _drive(app).ram[(9, 17)] == 0 and window.page.get() == "Page0"
 
 
-def test_drive_info_asks_no_configure_when_mit_started_during_the_page_change(app, monkeypatch):
-    from dexmart_hmi import theme
-
-    asked, notes = [], []
+def test_drive_info_writes_nothing_when_mit_started_during_the_page_confirm(app, monkeypatch):
+    asked = []
 
     def answer(_t, text, **_k):
         asked.append(text)
@@ -12319,13 +12317,14 @@ def test_drive_info_asks_no_configure_when_mit_started_during_the_page_change(ap
     monkeypatch.setattr("tkinter.messagebox.askyesno", answer)
     _connect(app)
     window = _drive_info_window(app)
-    monkeypatch.setattr(app, "note", lambda text, *a: notes.append(text))
     window.page.set("Page1")
     window._page_picked()
-    _until(app, lambda: "HWEEP（第 1 頁）" in _text(window), 30.0)
+    done = []
+    app.run(lambda: None, done.append)
+    _until(app, lambda: done, 30.0)
     _pump(app, 0.3)
-    assert len(asked) == 1 and any("MIT" in n for n in notes)
-    assert _drive(app).maintenance == [] and theme.WARN in _blinks(app)
+    assert len(asked) == 1 and window.page.get() == "Page0"
+    assert _drive(app).ram[(9, 17)] == 0 and _drive(app).maintenance == [] and not app.motor.config_pending
 
 
 def test_drive_info_reads_no_hweep_again_while_mit_streams(app, monkeypatch):
@@ -12334,7 +12333,7 @@ def test_drive_info_reads_no_hweep_again_while_mit_streams(app, monkeypatch):
     window = _drive_info_window(app)
     drive.hw_pages[0] = list(range(2000, 2032))
     monkeypatch.setattr(app, "mit_active", lambda: True)
-    window.reread()
+    window.reread(window.flow(app.stop_gen))
     done = []
     app.run(lambda: None, done.append)
     _until(app, lambda: done, 30.0)
@@ -12380,3 +12379,96 @@ def test_drive_info_closes_on_axis_switch_and_disconnect(multi, monkeypatch):
     multi.disconnect()
     multi.update()
     assert windows() == []
+
+
+class _Ram(dict):
+    """A mock drive's RAM that records every value written to 09-17."""
+
+    def __init__(self, ram):
+        super().__init__(ram)
+        self.pages = []
+
+    def __setitem__(self, key, value):
+        if key == (9, 17):
+            self.pages.append(value)
+        super().__setitem__(key, value)
+
+
+def _queue_page_change(app, window, page: str, between) -> None:
+    """Pick `page` while the worker is busy, run `between` once the page job is queued, then let the worker go."""
+    gate = threading.Event()
+    app.worker.submit(gate.wait)
+    window.page.set(page)
+    window._page_picked()
+    between()
+    gate.set()
+    done = []
+    app.run(lambda: None, done.append)
+    _until(app, lambda: done, 30.0)
+
+
+def test_drive_info_page_change_writes_nothing_when_mit_starts_on_another_axis_in_the_queue(app, monkeypatch):
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda *_a, **_k: True)
+    _connect(app)
+    window = _drive_info_window(app)
+    _queue_page_change(app, window, "Page1", lambda: setattr(app.mit_group.page, "_enabling", True))
+    app.mit_group.page._enabling = False
+    assert _drive(app).ram[(9, 17)] == 0 and not app.motor.config_pending
+
+
+def test_drive_info_page_change_writes_nothing_when_the_axis_changed_in_the_queue(multi, monkeypatch):
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda *_a, **_k: True)
+    six = multi.motor
+    window = _drive_info_window(multi)
+    _queue_page_change(multi, window, "Page1", lambda: multi.select_axis(7))
+    assert multi.motor.node == 7
+    assert multi.controller.transport.drives[6].ram[(9, 17)] == 0 and not six.config_pending
+
+
+def test_drive_info_asks_no_configure_after_a_stop_during_the_page_read(app, monkeypatch):
+    asked = []
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda _t, text, **_k: asked.append(text) or True)
+    _connect(app)
+    window = _drive_info_window(app)
+    m = app.motor
+    read = m.read_hw_info
+
+    def read_then_stop():
+        info = read()
+        app.count_stop()  # Esc while the rows were read
+        return info
+
+    monkeypatch.setattr(m, "read_hw_info", read_then_stop)
+    window.page.set("Page1")
+    window._page_picked()
+    _until(app, lambda: "HWEEP（第 1 頁）" in _text(window), 30.0)
+    _pump(app, 0.3)
+    assert len(asked) == 1 and _drive(app).maintenance == []
+
+
+def test_a_dynamic_poll_queued_behind_a_page_change_reads_the_new_page(app, monkeypatch):
+    answers = iter([True, False])  # the page change, then no Configure
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda *_a, **_k: next(answers))
+    _connect(app)
+    monitor = app.pages["monitor"]
+    monitor._dynamic_ok = True
+    monitor.kind.set("dynamic")
+    monitor._source_changed()
+    window = _drive_info_window(app)
+    monitor.hold.set(True)
+    _until(app, lambda: not monitor._pending, 30.0)
+    drive = _drive(app)
+    drive.ram = _Ram(drive.ram)
+    _queue_page_change(app, window, "Page2", monitor.refresh)
+    _until(app, lambda: not monitor._pending, 30.0)
+    assert drive.ram.pages == [2] and monitor.page.get() == "Page2"
+
+
+def test_drive_info_lists_every_page_up_to_the_09_17_max_named_or_not(app):
+    from dataclasses import replace
+
+    _connect(app)
+    m = app.motor
+    m._driver = replace(m.driver, hw_info={0: m.driver.hw_info[0]})
+    window = _drive_info_window(app)
+    assert tuple(window.page_box.cget("values")) == ("Page0", "Page1", "Page2", "Page3")

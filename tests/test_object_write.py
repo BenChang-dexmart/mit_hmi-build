@@ -607,6 +607,43 @@ def test_a_stalled_6072h_read_of_set_torque_does_not_hold_up_zero_torque(od):
     assert len(refused) == 1
 
 
+def test_a_zero_torque_during_set_torques_mode_check_is_not_overwritten(od):
+    controller, motor, drive = od
+    drive.ram[(1, 11)] = 5
+    drive.od[(0x6060, 0)] = drive.od[(0x6061, 0)] = PROFILE_TORQUE
+    drive.od[(0x6041, 0)] = 0x0227
+    c = motor.cia402()
+    c.prepare()
+    stalled, release = threading.Event(), threading.Event()
+    real = c.read_object
+
+    def read_object(index, sub=0):
+        if index == 0x6061 and not stalled.is_set():
+            stalled.set()
+            release.wait(5)
+        return real(index, sub)
+
+    c.read_object = read_object
+    refused: list[BaseException] = []
+
+    def set_torque():
+        try:
+            c.set_torque(100, confirm=True)
+        except SafetyError as exc:
+            refused.append(exc)
+
+    torque = threading.Thread(target=set_torque)
+    torque.start()
+    assert stalled.wait(5)
+    start = len(controller.transport.sent)
+    c.zero_torque()
+    release.set()
+    torque.join(5)
+    assert not torque.is_alive()
+    assert _written(controller, start, 0x6071) == [0]
+    assert len(refused) == 1
+
+
 def test_an_rpdo_that_writes_6072h_during_the_torque_check_refuses_the_target(od):
     controller, motor, drive = od
     drive.ram[(1, 11)] = 5

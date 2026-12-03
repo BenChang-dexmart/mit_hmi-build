@@ -719,8 +719,8 @@ class Cia402:
     def set_torque(self, torque: int, *, confirm: bool = False) -> None:
         """6071h in PT, CST (per mille of rated current, §17.9) or Basic Joint Control (0.1 % of rated torque,
         §17.12), capped at the drive's own 6072h (torque_limit)."""
-        self._require((PROFILE_TORQUE, CST, BASIC_JOINT), confirm)
         epoch = self._motor._torque_epoch
+        self._require((PROFILE_TORQUE, CST, BASIC_JOINT), confirm)
         self._check_torque(torque)
         self._write(0x6071, 0, torque, f"target torque {torque}", motion=True, torque_epoch=epoch)
 

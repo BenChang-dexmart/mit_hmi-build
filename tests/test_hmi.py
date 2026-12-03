@@ -12188,9 +12188,9 @@ def test_c_button_blinks_after_an_apply_c_write_until_configure(app, monkeypatch
     monkeypatch.setattr("tkinter.messagebox.askyesno", lambda _t, text, **_k: asked.append(text) or True)
     _connect(app)
     assert _blinks(app) == [theme.ACCENT] * 4
-    _write_on_worker(app, app.motor, "03-05", 200)  # apply A
+    _write_on_worker(app, app.motor, "03-05", 200)
     assert _blinks(app) == [theme.ACCENT] * 4
-    _write_on_worker(app, app.motor, "01-04", 4000)  # apply C
+    _write_on_worker(app, app.motor, "01-04", 4000)
     colours = _blinks(app)  # the 500 ms loop may have left either colour up: the phase is not fixed
     assert set(colours) == {theme.WARN, theme.ACCENT} and colours[0::2] == [colours[0]] * 2
     assert colours[1::2] == [colours[1]] * 2

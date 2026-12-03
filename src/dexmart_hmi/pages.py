@@ -2881,7 +2881,8 @@ class Cia402Page(ToolPage):
                 try:
                     c.set_torque(want, confirm=True)
                 except SafetyError:
-                    if c.stopped:  # a stop landed after the loop check (bench 2026-11-12: Halt): a normal end
+                    # a stop or a zero landed after the loop check (bench 2026-11-12: Halt): a normal end
+                    if c.stopped or not self._tq_target:
                         break
                     raise
                 sent = want

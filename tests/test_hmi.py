@@ -6387,6 +6387,31 @@ def test_cia402_torque_guard_ends_quietly_when_a_stop_beats_its_next_write(cia, 
     _until(app, lambda: not c.enabled)
 
 
+def test_cia402_zero_during_the_ramp_cap_read_ends_the_ramp_quietly(cia, monkeypatch):
+    app = cia.app
+    drive = _ready(cia)
+    page = _page(app)
+    _enable_mode(cia, "pt")
+    c = app.motor.cia402()
+    read = c.read_object
+    landed = []
+
+    def read_object(index, sub=0):
+        if index == 0x6072 and not landed:
+            landed.append(True)
+            page._tq_target = 0
+            c.zero_torque()  # the zero lands while the cap read is under way
+        return read(index, sub)
+
+    monkeypatch.setattr(c, "read_object", read_object)
+    page._tq_target, page._tq_running = 100, True
+    page._torque_guard(app.motor, c, 100000, FAST_SLOPE, app.stop_gen)
+    assert drive.od[(0x6071, 0)] == 0 and page._stop_error is None and not page._tq_running
+    assert not c.stopped and drive.od[(0x6040, 0)] != 0x02
+    page.do_disable_voltage()
+    _until(app, lambda: not c.enabled)
+
+
 def test_cia402_a_torque_failure_is_shown_as_a_box(cia, monkeypatch):
     app = cia.app
     _ready(cia)

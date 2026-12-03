@@ -583,7 +583,15 @@ def test_a_stalled_6072h_read_of_set_torque_does_not_hold_up_zero_torque(od):
         return real(index, sub)
 
     c.read_object = read_object
-    torque = threading.Thread(target=lambda: c.set_torque(100, confirm=True))
+    refused: list[BaseException] = []
+
+    def set_torque():
+        try:
+            c.set_torque(100, confirm=True)
+        except SafetyError as exc:
+            refused.append(exc)
+
+    torque = threading.Thread(target=set_torque)
     torque.start()
     assert stalled.wait(5)
     start = len(controller.transport.sent)
@@ -596,6 +604,7 @@ def test_a_stalled_6072h_read_of_set_torque_does_not_hold_up_zero_torque(od):
     zero.join(5)
     assert finished, "zero_torque waited for set_torque's 6072h read"
     assert _written(controller, start, 0x6071) == [0]
+    assert len(refused) == 1
 
 
 def test_an_rpdo_that_writes_6072h_during_the_torque_check_refuses_the_target(od):

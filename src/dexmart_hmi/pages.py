@@ -2152,7 +2152,13 @@ class DriveInfoWindow(NoteWindow):
     def __init__(self, app, motor, sections, page: int | None):
         self.app, self.motor, self.shown_page = app, motor, page
         self._identity = sections[0]
+        self._closed = False
         super().__init__(app, T("驅動器資料"), sections)
+        self.bind("<Destroy>", self._destroyed, add="+")
+
+    def _destroyed(self, event) -> None:
+        if event.widget is self:
+            self._closed = True
 
     def _header(self, outer) -> None:
         bar = ttk.Frame(outer)
@@ -2180,10 +2186,11 @@ class DriveInfoWindow(NoteWindow):
 
     def flow(self, gen: int):
         """The condition every step of a page change or Configure checks, from its confirm to its last step.
-        Attribute reads only, so the worker may call it."""
+        Attribute reads only, so the worker may call it. False for good once the window is destroyed."""
         app, m = self.app, self.motor
         return lambda: (
-            app.stop_gen == gen
+            not self._closed
+            and app.stop_gen == gen
             and app.controller is not None
             and app.motor is m
             and app.access_level >= 3

@@ -12425,6 +12425,20 @@ def test_drive_info_page_change_writes_nothing_when_the_axis_changed_in_the_queu
     assert multi.controller.transport.drives[6].ram[(9, 17)] == 0 and not six.config_pending
 
 
+def test_drive_info_page_change_writes_nothing_after_an_axis_switch_and_back_in_the_queue(multi, monkeypatch):
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda *_a, **_k: True)
+    six = multi.motor
+    window = _drive_info_window(multi)
+
+    def away_and_back():
+        multi.select_axis(7)
+        multi.select_axis(6)
+
+    _queue_page_change(multi, window, "Page1", away_and_back)
+    assert multi.motor is six
+    assert multi.controller.transport.drives[6].ram[(9, 17)] == 0 and not six.config_pending
+
+
 def test_drive_info_asks_no_configure_after_a_stop_during_the_page_read(app, monkeypatch):
     asked = []
     monkeypatch.setattr("tkinter.messagebox.askyesno", lambda _t, text, **_k: asked.append(text) or True)

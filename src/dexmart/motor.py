@@ -292,7 +292,6 @@ class Motor:
             threading.RLock()
         )  # page select + page read as one step; also held by 09-17 writes
         # The page read_dynamic() selects when called without one, read when it runs (not when it was queued).
-        # select_hw_page() also sets it, with its write.
         self.dynamic_page: int | None = None
         self._emcy: collections.deque = collections.deque(maxlen=64)
         self._emcy_seq = 0
@@ -1454,8 +1453,9 @@ class Motor:
     def select_hw_page(self, page: int, stop=None) -> "_monitor.HwInfo":
         """A_HMI's 進階設定 page select: write the page to RAM 09-17 (Apply C, so config_pending is set), then
         read_hw_info(), as one step against read_dynamic(). Refused unless the file's WatchPage register is
-        RAM 09-17; a page outside the file's 09-17 range is refused, never clipped. The written page becomes
-        dynamic_page, so a read_dynamic() queued behind this one does not write the old page back.
+        RAM 09-17; a page outside the file's 09-17 range is refused, never clipped. The page becomes
+        dynamic_page unless the write was refused (unsent, or aborted by the drive), also when its result is
+        unknown or its read-back failed.
         stop: optional callable checked right before the page write and again before the HWEEP read; True
         refuses the step (SafetyError)."""
         driver = self._require_data_file()
@@ -1466,17 +1466,21 @@ class Motor:
                 f"{driver.model}{driver.fw} V{driver.version}: {where}, not RAM 09-17; page {page} not written"
             )
         with self._dynamic_lock:
-            self._write(
-                "09-17",
-                page,
-                "ram",
-                confirm=False,
-                invalidate=False,
-                driver=driver,
-                page_select=True,
-                stop=stop,
-            )
-            self.dynamic_page = page
+            previous, self.dynamic_page = self.dynamic_page, page
+            try:
+                self._write(
+                    "09-17",
+                    page,
+                    "ram",
+                    confirm=False,
+                    invalidate=False,
+                    driver=driver,
+                    page_select=True,
+                    stop=stop,
+                )
+            except _NOT_SENT:
+                self.dynamic_page = previous
+                raise
             if stop is not None and stop():
                 raise _Stopped(
                     f"node {self.node}: page {page} written to RAM 09-17; stopped before the HWEEP read"

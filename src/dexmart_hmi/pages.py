@@ -1856,7 +1856,7 @@ VMAX_DEFAULT, VMAX_MAX = 1000, 10000  # inc/s
 # PJI78 (2026-10-19) and the PJI106 default is 500000. Why 2000 does not ramp: UNKNOWN.
 ACC_DEFAULT, ACC_MAX = 200000, 1000000
 POS_MIN, POS_MAX = -(1 << 31), (1 << 31) - 1  # 6064h and 607Ah are signed 32-bit
-# 6071h in Basic Joint Control: 0.1 % of the rated torque (PJI106: 100 = 1 Nm); the SDK cap (peak torque) too
+# 6071h in Basic Joint Control: 0.1 % of the rated torque (PJI106: 100 = 1 Nm); the SDK also caps it at 6072h
 TORQUE_DEFAULT, TORQUE_MAX = 100, 1000
 # PT panel (Basic Joint Control, Kp = Ks = 0: no damping in the drive, a free PJI106 gains about
 # 1.1e6 inc/s^2 at 150; bench 2026-11-12). The window limits the speed itself: the torque fades to 0 over the
@@ -3626,8 +3626,12 @@ class MitPage(ToolPage):
             return
         if self.app.refuse_beside_minimaster("Enable"):
             return
+        target = self._checked_target()  # the range may have been read again while the box was open
+        if target is None:
+            self.app.warn("Enable", self.range_note.cget("text"))
+            return
         self.stop_stream()
-        _pos, _vel, kp, kd, tau = self._target()
+        _pos, _vel, kp, kd, tau = target
         streamer = self.streamer = MitStreamer(m, self._rate())
         self._enabling = True
 

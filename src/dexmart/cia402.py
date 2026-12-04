@@ -634,7 +634,8 @@ class Cia402:
         smaller."""
         if isinstance(max_abs, bool) or not isinstance(max_abs, int) or max_abs <= 0:
             raise ConfigError(f"velocity limit must be a positive int, not {max_abs!r}")
-        self.max_velocity = max_abs
+        with self._motor._op_lock:  # a motion check and its download see one cap
+            self.max_velocity = max_abs
 
     def _velocity_cap(self) -> tuple[int, str]:
         """607Fh (Max profile velocity) uses the unit of 6081h (v8 §17). Whether the drive itself holds 6081h

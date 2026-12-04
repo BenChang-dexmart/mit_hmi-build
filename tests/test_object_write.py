@@ -804,6 +804,38 @@ def test_the_documented_od_order_writes_6081h_first_and_a_cap_breach_is_refused(
     assert drive.controlwords[-1] != 0x1F
 
 
+def test_a_caller_cap_set_during_the_6081h_read_waits_for_that_pp_start(od):
+    controller, motor, drive = od
+    _enable_by_od(motor, drive, PROFILE_POSITION)
+    drive.od[(0x607F, 0)] = 1000
+    drive.od[(0x6081, 0)] = 500
+    c = motor.cia402()
+    stalled, release = threading.Event(), threading.Event()
+    real = c.read_object
+
+    def read_object(index, sub=0):
+        if index == 0x6081 and not stalled.is_set():
+            stalled.set()
+            release.wait(5)
+        return real(index, sub)
+
+    c.read_object = read_object
+    start = threading.Thread(target=lambda: motor.write_object(_entry(0x6040), 0x1F, confirm=True))
+    start.start()
+    assert stalled.wait(5)
+    cap = threading.Thread(target=c.set_velocity_limit, args=(100,))
+    cap.start()
+    cap.join(0.2)
+    set_early = not cap.is_alive()
+    release.set()
+    start.join(5)
+    cap.join(5)
+    assert not set_early, "set_velocity_limit returned while a PP start checked the old cap"
+    assert c.max_velocity == 100
+    with pytest.raises(SafetyError, match="6081h:00h = 500 exceeds"):
+        motor.write_object(_entry(0x6040), 0x1F, confirm=True)
+
+
 def test_a_profile_position_set_point_needs_the_profile_velocity_within_the_page_cap(od):
     controller, motor, drive = od
     _enable_by_od(motor, drive, PROFILE_POSITION)

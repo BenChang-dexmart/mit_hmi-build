@@ -13,7 +13,7 @@
 
 ### 修正
 
-- **Mini-Master 按「停止執行」後，已排隊的那一行仍會送出**：停止執行沒有讓背景工作知道清單已停，排在背景工作裡的一行（例如 Net IO X）照樣送出，失敗訊息也被丟掉。現在那一行在送出前檢查清單是否仍在執行，停了就不送；它在暫停前已經失敗時仍顯示訊息。那一行已在 SDK 裡等驅動器回覆時（例如 60FFh 行先讀 6061h／6041h、Enable Operation 的啟用流程、NMT 先送的停止）也一樣：暫停之後不再寫入會讓馬達動作的物件，啟用流程停在最後送出的那一步（Shutdown 之後 ready_to_switch_on，Switch on 之後 switched_on）。SDK：CiA 402 的 `set_mode`、`set_velocity`、`set_position`、`fault_reset` 與 `Controller.nmt` 新增 `stop=`（在下載或送幀前一刻檢查）；`enable_operation(stop=)` 改為在第一幀之前與每一筆寫入（包括 Shutdown 與 Enable Operation 前的歸零寫入）之前檢查；Multi-Drive／Lite 的 `svon`、`alarm_reset`、`jog`、`move_absolute`、`move_relative`、`interrupt_move`、`set_position`、`set_origin` 也新增 `stop=`（在 op lock 之內、送 RPDO 前一刻檢查）。每一行在寫日誌之後、呼叫 SDK 之前再檢查一次清單是否已停，所以 MIT FC、FE、MIT 控制幀與 SYNC 這類只送一幀的行在暫停後也不送。只在 mock 測過。
+- **Mini-Master 按「停止執行」後，已排隊的那一行仍會送出**：停止執行沒有讓背景工作知道清單已停，排在背景工作裡的一行（例如 Net IO X）照樣送出，失敗訊息也被丟掉。現在那一行在送出前檢查清單是否仍在執行，停了就不送；它在暫停前已經失敗時仍顯示訊息。那一行已在 SDK 裡等驅動器回覆時（例如 60FFh 行先讀 6061h／6041h、Enable Operation 的啟用流程、NMT 先送的停止）也一樣：暫停之後不再寫入會讓馬達動作的物件，啟用流程停在最後送出的那一步（Shutdown 之後 ready_to_switch_on，Switch on 之後 switched_on）。限制：已通過最後一次檢查、正在等匯流排（等其他 SDO 回覆或 SDK 的鎖）的那一幀仍可能在暫停後送出；停止執行不是停止，要讓馬達停下請按 Esc 或 ■。SDK：CiA 402 的 `set_mode`、`set_velocity`、`set_position`、`fault_reset` 與 `Controller.nmt` 新增 `stop=`（在下載或送幀前一刻檢查）；`enable_operation(stop=)` 改為在第一幀之前與每一筆寫入（包括 Shutdown 與 Enable Operation 前的歸零寫入）之前檢查；Multi-Drive／Lite 的 `svon`、`alarm_reset`、`jog`、`move_absolute`、`move_relative`、`interrupt_move`、`set_position`、`set_origin` 也新增 `stop=`（在 op lock 之內、送 RPDO 前一刻檢查）。每一行在寫日誌之後、呼叫 SDK 之前再檢查一次清單是否已停，所以 MIT FC、FE、MIT 控制幀與 SYNC 這類只送一幀的行在暫停後也不送。只在 mock 測過。
 - **OD 分頁標題被截斷**（使用者 2026-12-02，Windows 1.9.0 顯示成「CANopen OD (」）：分頁寬度原本固定 12 個字寬，改成最少 12 個字寬，標題較長的分頁會變寬，其他分頁不變。
 
 ## 1.9.0 — 2026-12-02（預先發行版）

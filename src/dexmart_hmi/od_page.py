@@ -203,6 +203,7 @@ class OdPage(Page):
         self._edit_row = ""  # a row whose keypad or ObjectDialog opens once its value has been read again
         self._tick_job = None
         self._failed_reads = 0
+        self._round_read = False  # a job of the round in progress read a value
         master.bind("<<NotebookTabChanged>>", lambda _e: self.shown() or self._hidden(), add="+")
         self.refresh()
 
@@ -474,16 +475,16 @@ class OdPage(Page):
 
         def done(result):
             self._reading = False
-            failed = isinstance(result, BaseException) or (
-                bool(got) and all(isinstance(v, BaseException) for v in got.values())
-            )
-            self._failed_reads = min(self._failed_reads + 1, 5) if failed else 0
+            self._round_read = self._round_read or any(not isinstance(v, BaseException) for v in got.values())
+            raised = isinstance(result, BaseException)
+            cut = self._tree_gen != tree or self._hide_gen != hides or self.app.stop_gen != stop
+            left: dict[str, eds.OdEntry] = {}
             if self._tree_gen == tree and self._hide_gen == hides:
                 for iid, entry in batch:
                     if iid in got and iid in self._rows:
                         self._data[iid] = got[iid]
                         self._show_value(iid, entry)
-                if isinstance(result, BaseException) or self.app.stop_gen != stop:
+                if raised or self.app.stop_gen != stop:
                     self._wanted.clear()
                     self._edit_row = ""
                 else:
@@ -491,7 +492,12 @@ class OdPage(Page):
                     self._wanted = {**left, **self._wanted}  # before the rows asked for meanwhile
                     if self._edit_row in got and self._edit_row not in self._wanted:
                         self._open_editor(m)  # still waiting: this job read the row before the double-click
-            self._start()  # rows asked for meanwhile, also those of the tree that replaced this job's
+            if raised or not (cut or left):  # one round may run as several jobs: count it once, at its end
+                failed = raised or not self._round_read
+                self._failed_reads = min(self._failed_reads + 1, 5) if failed else 0
+            if raised or cut or not left:
+                self._round_read = False
+            self._start()  # rows asked for meanwhile, also those of the tree that replaced this job's  # rows asked for meanwhile, also those of the tree that replaced this job's
 
         self.app.worker.submit(read, done, done)
 

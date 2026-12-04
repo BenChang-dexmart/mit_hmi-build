@@ -1093,28 +1093,32 @@ def test_a_hidden_tab_or_a_disconnect_stops_the_refresh(app, monkeypatch):
     assert od._tick_job is None
 
 
-@pytest.mark.parametrize(
-    "fails, slowed",
-    [(lambda index: True, True), (lambda index: index == 0x6041, False)],
-    ids=["every row fails", "one row fails"],
-)
-def test_a_refresh_where_every_row_fails_backs_off(app, monkeypatch, fails, slowed):
-    """Codex 2026-12-04: an abort on every row in view counted as a good read, so polling stayed at 500 ms."""
+@pytest.mark.parametrize("every_row_fails", [True, False], ids=["every row fails", "the last row fails"])
+def test_a_refresh_where_every_row_fails_backs_off_one_step_per_round(app, monkeypatch, every_row_fails):
+    """Codex 2026-12-04: an abort on every row in view counted as a good read, so polling stayed at 500 ms.
+    With other jobs queued a round runs as one job per row, so the round, not the job, decides."""
     od = _refreshing(app, monkeypatch)
+    monkeypatch.setattr(app.worker, "busy", lambda: True)
+    od.tree.see("6041")
+    app.update()
+    in_view = [od._rows[i].entry for i in od._listed() if od.tree.bbox(i) and od._rows[i].entry.readable]
+    last = (in_view[-1].index, in_view[-1].sub)
     read, reads = app.motor.read_object, []
 
     def aborting(index, sub):
         if index == 0x6041:
             reads.append(time.monotonic())
-        if fails(index):
+        if every_row_fails or (index, sub) == last:
             raise SdoAbortError(6, index, sub, 0x06020000, "object does not exist")
         return read(index, sub)
 
     monkeypatch.setattr(app.motor, "read_object", aborting)
-    od.tree.see("6041")
     _until(app, lambda: reads)
-    _pump(app, 2.3)
-    assert (len(reads) <= 2) if slowed else (len(reads) >= 4), reads
+    _pump(app, 3.0)
+    if every_row_fails:
+        assert len(reads) == 3, reads  # 0.5 s, then 2 s: one step per round, not one per row
+    else:
+        assert len(reads) >= 5, reads
 
 
 def test_a_refresh_leaves_the_value_typed_in_an_open_dialog(app, boxes, monkeypatch):

@@ -1076,6 +1076,30 @@ def test_a_hidden_tab_or_a_disconnect_stops_the_refresh(app, monkeypatch):
     assert od._tick_job is None
 
 
+@pytest.mark.parametrize(
+    "fails, slowed",
+    [(lambda index: True, True), (lambda index: index == 0x6041, False)],
+    ids=["every row fails", "one row fails"],
+)
+def test_a_refresh_where_every_row_fails_backs_off(app, monkeypatch, fails, slowed):
+    """Codex 2026-12-04: an abort on every row in view counted as a good read, so polling stayed at 500 ms."""
+    od = _refreshing(app, monkeypatch)
+    read, reads = app.motor.read_object, []
+
+    def aborting(index, sub):
+        if index == 0x6041:
+            reads.append(time.monotonic())
+        if fails(index):
+            raise SdoAbortError(6, index, sub, 0x06020000, "object does not exist")
+        return read(index, sub)
+
+    monkeypatch.setattr(app.motor, "read_object", aborting)
+    od.tree.see("6041")
+    _until(app, lambda: reads)
+    _pump(app, 2.3)
+    assert (len(reads) <= 2) if slowed else (len(reads) >= 4), reads
+
+
 def test_a_refresh_leaves_the_value_typed_in_an_open_dialog(app, boxes, monkeypatch):
     od = _refreshing(app, monkeypatch)
     app.set_access_level(3)

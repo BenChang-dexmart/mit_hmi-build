@@ -466,7 +466,10 @@ class OdPage(Page):
 
         def done(result):
             self._reading = False
-            self._failed_reads = min(self._failed_reads + 1, 5) if isinstance(result, BaseException) else 0
+            failed = isinstance(result, BaseException) or (
+                bool(got) and all(isinstance(v, BaseException) for v in got.values())
+            )
+            self._failed_reads = min(self._failed_reads + 1, 5) if failed else 0
             if self._tree_gen == tree:
                 for iid, entry in batch:
                     if iid in got and iid in self._rows:

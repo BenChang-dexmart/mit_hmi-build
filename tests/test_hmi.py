@@ -5052,7 +5052,7 @@ def test_minimaster_level3_writes_go_through_the_sdk_rules_and_esc_stops_them(ap
     _until(app, lambda: drive.od[(0x3014, 0)] == 1)
     assert m.net_io_on and "Node 6" in rec.asked[-1]
     app.emergency_stop()
-    _until(app, lambda: drive.od[(0x3014, 0)] == 0)  # the Net IO stop (X = 0) of Controller.run_stops
+    _until(app, lambda: drive.od[(0x3014, 0)] == 0 and not app.stopping())  # run_stops' X = 0, then it ends
     drive.ram[(1, 11)] = 5
     drive.ram[(5, 23)] = 500
     words = len(drive.controlwords)

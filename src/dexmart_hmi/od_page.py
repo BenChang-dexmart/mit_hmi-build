@@ -199,9 +199,11 @@ class OdPage(Page):
         self._reading = False  # the page's one read job is queued or running
         self._retry: str | None = None
         self._tree_gen = 0  # counts refresh(): a job started for an earlier tree ends and shows nothing
+        self._hide_gen = 0
         self._edit_row = ""  # a row whose keypad or ObjectDialog opens once its value has been read again
         self._tick_job = None
         self._failed_reads = 0
+        master.bind("<<NotebookTabChanged>>", lambda _e: self.shown() or self._hidden(), add="+")
         self.refresh()
 
     # ------------------------------------------------------------------ what the tree shows
@@ -435,7 +437,8 @@ class OdPage(Page):
         is still read. A silent drive ends the job at its first timeout (the status bar says so) and the
         rows still waiting are dropped; an emergency stop does the same. While a stop thread runs no job
         starts: the rows wait and are read after it. The job also ends when the tree
-        was filled again (another axis, a disconnect, the tab hidden): its values belong to the old tree.
+        was filled again (another axis, a disconnect, 檢視 → OD off): its values belong to the old tree;
+        and when another tab comes to the front or the page closes: the rows it did not read are dropped.
         Motor.read_object takes no operation lock, so MIT frames are not held up."""
         m = self.motor
         if m is None or self._reading or not self._wanted:
@@ -446,12 +449,17 @@ class OdPage(Page):
             return
         batch, self._wanted = list(self._wanted.items()), {}
         self._reading = True
-        tree, stop = self._tree_gen, self.app.stop_gen
+        tree, hides, stop = self._tree_gen, self._hide_gen, self.app.stop_gen
         got: dict[str, bytes | BaseException] = {}
 
         def read():
             for iid, entry in batch:
-                if self._tree_gen != tree or self.app.stop_gen != stop or self.app.stopping():
+                if (
+                    self._tree_gen != tree
+                    or self._hide_gen != hides
+                    or self.app.stop_gen != stop
+                    or self.app.stopping()
+                ):
                     return
                 # one row first: a queue that is never empty must not starve the tab
                 if got and self.app.worker.busy():
@@ -470,7 +478,7 @@ class OdPage(Page):
                 bool(got) and all(isinstance(v, BaseException) for v in got.values())
             )
             self._failed_reads = min(self._failed_reads + 1, 5) if failed else 0
-            if self._tree_gen == tree:
+            if self._tree_gen == tree and self._hide_gen == hides:
                 for iid, entry in batch:
                     if iid in got and iid in self._rows:
                         self._data[iid] = got[iid]
@@ -491,11 +499,17 @@ class OdPage(Page):
         self._retry = None
         self._start()
 
+    def _hidden(self):
+        self._hide_gen += 1
+        self._edit_row = ""
+
     def destroy(self):
         if self._retry is not None:
             self.app.after_cancel(self._retry)
             self._retry = None
         self._cancel_tick()
+        self._hidden()
+        self._wanted.clear()
         super().destroy()
 
     # ------------------------------------------------------------------ writing: the keypad or ObjectDialog

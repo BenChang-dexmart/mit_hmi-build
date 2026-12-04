@@ -712,6 +712,23 @@ def test_hiding_the_tab_ends_the_read_that_is_running(app, boxes, monkeypatch):
     assert _uploads_of_3045_after(app, monkeypatch, od, lambda: view.invoke(index)) == [("up", 0x3045, 3)]
 
 
+def test_another_tab_ends_the_read_that_is_running_and_queues_nothing(app, boxes, monkeypatch):
+    """Codex 2026-12-04: the job read the rest of its rows after a tab switch and queued the unread ones."""
+    od = _show(app)
+    _connect(app)
+    _settle(app)
+    start = len(app.controller.transport.sent)
+
+    def show_a_tab_that_reads_no_3045h():
+        app.notebook.select(app.pages["monitor"])
+        app.update()
+
+    assert _uploads_of_3045_after(app, monkeypatch, od, show_a_tab_that_reads_no_3045h) == [("up", 0x3045, 3)]
+    app.notebook.select(od)
+    _pump(app, 1.0)
+    assert [r for r in _sdo(app, start) if r[:2] == ("up", 0x3045)] == [("up", 0x3045, s) for s in range(4)]
+
+
 def test_a_stop_on_the_stop_thread_goes_out_before_the_rows_still_to_read(multi, monkeypatch):
     app = multi
     _quiet(monkeypatch, app)

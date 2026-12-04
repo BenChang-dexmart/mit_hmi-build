@@ -12358,15 +12358,11 @@ def test_minimaster_pause_during_the_enable_walk_sends_nothing_after_it(app, mon
 
 
 @pytest.mark.parametrize("name, data2", [("JG", 50), ("CMA", 100)])
-def test_minimaster_pause_during_the_log_write_of_a_multidrive_line_sends_no_rpdo(
+def test_minimaster_pause_inside_the_sdk_send_of_a_multidrive_line_sends_no_rpdo(
     app, monkeypatch, tmp_path, name, data2
 ):
-    from dexmart_hmi import log
-
     rec, win, drive = _md_jog_ready(app, monkeypatch)
-    hit, release = _block_once_after_the_call(
-        monkeypatch, log, "info", lambda msg: msg == "Mini-Master motion"
-    )
+    hit, release = _block_once_after_the_call(monkeypatch, app.motor.multidrive(), "_require_prepared")
     path = tmp_path / "md.CL"
     path.write_text(f"CMD {_multidrive_frame(6, name, data2)}\n")
     _run_list(win, path)

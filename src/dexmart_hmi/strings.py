@@ -532,6 +532,8 @@ TABLE: dict[str, str] = {
     "驅動器的 6072h（最大扭矩）是 0 或讀不到：沒有力矩上限，不能 Enable PT。": "The drive's 6072h (Max torque) is 0 or unreadable: no torque cap, so PT cannot be enabled.",
     "沒有速度上限：驅動器的 607Fh（最大輪廓速度）是 0 或讀不到": "No velocity cap: the drive's 607Fh (Max profile velocity) is 0 or unreadable",
     "速度超過驅動器的 607Fh（最大輪廓速度）": "The velocity is above the drive's 607Fh (Max profile velocity)",
+    "速度超過設定的速度上限": "The velocity is above the velocity limit that was set",
+    "CSP 目標位置與上一個目標相差太多（超過速度上限 × 10 ms）": "The CSP target is too far from the last one (more than the velocity limit × 10 ms)",
     "力矩上限 {t}‰（1‰ = 額定力矩的 0.1%）；速度上限 {v} inc/s；Kp = Ks = 0": "torque limit {t}‰ (1‰ = 0.1% of the rated torque); speed limit {v} inc/s; Kp = Ks = 0",
     "速度 {s} inc/s 超過上限 {m} inc/s 的 1.5 倍：力矩已歸零，接著送出 Quick stop。": "Speed {s} inc/s is above 1.5 times the limit {m} inc/s: the torque is back at 0 and a Quick stop follows.",
     "輸入絕對位置，按 Move。目標必須在安全窗口內。": "Enter an absolute position and press Move. The target must be inside the safety window.",

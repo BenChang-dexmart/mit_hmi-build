@@ -729,7 +729,7 @@ class Cia402:
         return bool(self.statusword() & (1 << 10))
 
     def set_velocity(self, velocity: int, *, confirm: bool = False) -> None:
-        with self._motor._op_lock:  # a 607Fh write cannot land between the cap check and the target
+        with self._motor._op_lock:
             self._check_velocity(velocity)
             self._require((PROFILE_VELOCITY, CSV), confirm)
             self._write(0x60FF, 0, velocity, f"target velocity {velocity}", motion=True)

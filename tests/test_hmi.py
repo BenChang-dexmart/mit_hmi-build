@@ -35,6 +35,28 @@ def test_status_mapping_follows_a_hmi():
     assert worker.classify(ConfigError("x")) == worker.REFUSED
 
 
+def test_velocity_cap_refusals_are_explained_in_chinese(rig):
+    """Codex 2026-12-04: a caller-cap overrun and a CSP step refusal fell back to the generic refusal text."""
+    from dexmart import cia402
+
+    _controller, motor, drive = rig
+    drive.ram[(1, 11)] = 5
+    c = motor.cia402()
+    c.prepare()
+    c.set_velocity_limit(100)
+    c.set_mode(cia402.CSP, confirm=True)
+    c.enable_operation(confirm=True)
+    cases = [
+        (lambda: c.set_profile(velocity=101, confirm=True), "速度超過設定的速度上限"),
+        (lambda: c.set_position(c.csp_target + 10**6, confirm=True), "CSP 目標位置與上一個目標相差太多"),
+    ]
+    for call, text in cases:
+        with pytest.raises(SafetyError) as refused:
+            call()
+        assert worker.describe(refused.value).startswith(text)
+    c.disable_voltage()
+
+
 class FakeBus:
     def __init__(self, incoming):
         self.incoming = list(incoming)

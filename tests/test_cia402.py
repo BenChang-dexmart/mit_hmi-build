@@ -454,6 +454,46 @@ def test_without_a_caller_cap_a_607fh_of_0_or_an_abort_refuses_velocity(rig):
     c.disable_voltage()
 
 
+@pytest.mark.parametrize(
+    "mode, target, move",
+    [
+        (cia402.PROFILE_VELOCITY, 0x60FF, lambda c: c.set_velocity(400, confirm=True)),
+        (cia402.CSP, 0x607A, lambda c: c.set_position(c.csp_target + 4, confirm=True)),
+    ],
+)
+def test_a_607fh_write_cannot_land_between_the_cap_check_and_the_target(rig, monkeypatch, mode, target, move):
+    """Codex 2026-12-04: the cap was read before _op_lock, so a lower 607Fh written in that gap let the target
+    go out against the old cap."""
+    import threading
+    import time
+
+    controller, _motor, _drive = rig
+    drive, c = _enabled_without_a_cap(rig, mode)
+    drive.od[(0x607F, 0)] = 500
+    lower = threading.Thread(target=c._write, args=(0x607F, 0, 100, "607Fh = 100"))
+    read = c.read_object
+
+    def racing(index, sub=0):
+        value = read(index, sub)
+        if index == 0x607F and lower.ident is None:
+            lower.start()
+            lower.join(0.2)
+        return value
+
+    monkeypatch.setattr(c, "read_object", racing)
+    start = len(controller.transport.sent)
+    time.sleep(0.02)
+    move(c)
+    lower.join()
+    downloads = [
+        f.data[1] | f.data[2] << 8
+        for f in controller.transport.sent[start:]
+        if f.can_id == 0x606 and f.data[0] >> 5 == 1
+    ]
+    assert downloads == [target, 0x607F]
+    c.disable_voltage()
+
+
 def test_a_pp_move_without_a_caller_cap_needs_6081h_within_607fh(rig):
     drive, c = _enabled_without_a_cap(rig, cia402.PROFILE_POSITION)
     drive.od[(0x607F, 0)] = 1000

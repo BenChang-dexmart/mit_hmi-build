@@ -704,12 +704,13 @@ class Cia402:
         confirm: bool = False,
     ) -> None:  # fmt: skip
         """PP: write 607Ah, raise bit 4 (new set-point), wait for set-point acknowledge (bit 12), clear bit 4."""
-        self._require(PROFILE_POSITION, confirm)
-        self._check_drive_velocity(0x6081)
-        self._write(0x607A, 0, position, f"target position {position}", motion=True)
         base = ENABLE_OPERATION | (CHANGE_IMMEDIATELY if immediate else 0) | (RELATIVE if relative else 0)
-        self._write(0x6040, 0, base, "controlword PP base", motion=True)
-        self._write(0x6040, 0, base | NEW_SET_POINT, "controlword PP new set-point", motion=True)
+        with self._motor._op_lock:
+            self._require(PROFILE_POSITION, confirm)
+            self._check_drive_velocity(0x6081)
+            self._write(0x607A, 0, position, f"target position {position}", motion=True)
+            self._write(0x6040, 0, base, "controlword PP base", motion=True)
+            self._write(0x6040, 0, base | NEW_SET_POINT, "controlword PP new set-point", motion=True)
         deadline = time.monotonic() + timeout
         try:
             while not self.statusword() & (1 << 12):
@@ -728,9 +729,10 @@ class Cia402:
         return bool(self.statusword() & (1 << 10))
 
     def set_velocity(self, velocity: int, *, confirm: bool = False) -> None:
-        self._check_velocity(velocity)
-        self._require((PROFILE_VELOCITY, CSV), confirm)
-        self._write(0x60FF, 0, velocity, f"target velocity {velocity}", motion=True)
+        with self._motor._op_lock:  # a 607Fh write cannot land between the cap check and the target
+            self._check_velocity(velocity)
+            self._require((PROFILE_VELOCITY, CSV), confirm)
+            self._write(0x60FF, 0, velocity, f"target velocity {velocity}", motion=True)
 
     def set_torque(self, torque: int, *, confirm: bool = False) -> None:
         """6071h in PT, CST (per mille of rated current, §17.9) or Basic Joint Control (0.1 % of rated torque,
@@ -753,10 +755,11 @@ class Cia402:
         """CSP 607Ah. The drive has no trajectory in CSP (§17.4.7), so each target may move at most
         the velocity cap x min(time since the last target, 10 ms) from the last one (6064h at
         enable_operation). Callers ramp in steps of about 10 ms."""
-        self._require(CSP, confirm)
-        self._check_csp_step(position)
-        self._write(0x607A, 0, position, f"CSP target position {position}", motion=True)
-        self.csp_target, self._csp_time = position, time.monotonic()
+        with self._motor._op_lock:
+            self._require(CSP, confirm)
+            self._check_csp_step(position)
+            self._write(0x607A, 0, position, f"CSP target position {position}", motion=True)
+            self.csp_target, self._csp_time = position, time.monotonic()
 
     def _check_csp_step(self, position: int) -> None:
         limit, _ = self._velocity_cap()
@@ -768,13 +771,14 @@ class Cia402:
             raise SafetyError(f"CSP target {position!r} is more than {allowed:.0f} inc from the last {last}")
 
     def start_homing(self, method: int | None = None, *, confirm: bool = False) -> None:
-        self._require(HOMING, confirm)
-        self._check_drive_velocity(0x6099, 1)
-        self._check_drive_velocity(0x6099, 2)
-        if method is not None:
-            self._write(0x6098, 0, method, f"homing method {method}")
-        self._write(0x6040, 0, ENABLE_OPERATION, "controlword homing base", motion=True)
-        self._write(0x6040, 0, ENABLE_OPERATION | HOMING_START, "controlword homing start", motion=True)
+        with self._motor._op_lock:
+            self._require(HOMING, confirm)
+            self._check_drive_velocity(0x6099, 1)
+            self._check_drive_velocity(0x6099, 2)
+            if method is not None:
+                self._write(0x6098, 0, method, f"homing method {method}")
+            self._write(0x6040, 0, ENABLE_OPERATION, "controlword homing base", motion=True)
+            self._write(0x6040, 0, ENABLE_OPERATION | HOMING_START, "controlword homing start", motion=True)
 
     def homing_methods(self) -> list[int]:
         """The methods the drive lists in 60E3h (§17.6.6.2). PJI106 and PJI78: 1-14, 17-30, 33, 34, 37."""

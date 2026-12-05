@@ -255,6 +255,8 @@ class Motor:
             session.node_lock(node),
             send=session.sdo_send,
         )
+        # CiA 402 stop words only: Session.sdo_stop sends ahead of the exchange in flight and takes the locks itself
+        self._sdo_stop = SdoClient(session.sdo_stop, node, contextlib.nullcontext())
         self._identity: Identity | None = None
         self.driver_error = ""  # why the DRIVERLIST lookup failed (duplicate or broken file), else ""
         self.identity_errors: dict[str, str] = {}  # "1008h" etc. -> reason, for each string read as UNKNOWN
@@ -540,7 +542,9 @@ class Motor:
         drive does is the caller's to confirm.
         A stop for this motor during the call (any stop this SDK issues for it: stop_count; or `stop`)
         refuses the write before its frame, unless the write is itself a stop (object_is_stop: X = 0,
-        disable voltage, quick stop), which goes out whatever stop overlaps it. Landing while the frame
+        disable voltage, quick stop), which goes out whatever stop overlaps it. Disable voltage and quick stop
+        to 6040h are the CiA 402 stops themselves (Cia402.stop_from_object): sent before _op_lock and past
+        the write gates, so a motion call in progress does not hold them back. Landing while the frame
         goes out, it is followed by a stop of its own only after a write that can start the motor: a
         controlword that can enable operation (the stop's own word again, else disable voltage) and 3014h
         (X = 0), also when the download itself failed.
@@ -572,6 +576,11 @@ class Motor:
         if route is ObjectPath.PARAMETER:
             self._write_parameter_object(entry, raw, stopped)
             return value
+        if cia is not None and is_stop and entry.sub == 0:
+            # before _op_lock: a motion section in progress (move_to) does not hold a stop word back
+            cia.stop_from_object(raw)
+            with self._op_lock:  # that section ends with its own stop resend: read what the drive holds then
+                return self._read_object_back(entry, value, where)
         with self._op_lock:
             self._check_object_write(entry, raw)
             if stopped():
@@ -587,12 +596,15 @@ class Motor:
                 if route is ObjectPath.PDO:
                     self._forget_pdo_object(entry.index)
                 self._download(entry.index, entry.sub, raw, f"write {where} = {value}", size=entry.size)
-            if not entry.readable:
-                return None
-            back = entry.decode(self._sdo.upload(entry.index, entry.sub))
-            if back != value:
-                raise ReadbackMismatchError(f"node {self.node} {where}: wrote {value}, read back {back!r}")
-            return value
+            return self._read_object_back(entry, value, where)
+
+    def _read_object_back(self, entry: OdEntry, value: int, where: str) -> int | None:
+        if not entry.readable:
+            return None
+        back = entry.decode(self._sdo.upload(entry.index, entry.sub))
+        if back != value:
+            raise ReadbackMismatchError(f"node {self.node} {where}: wrote {value}, read back {back!r}")
+        return value
 
     def object_write_refusal(self, entry: OdEntry, raw: int | None = None) -> str | None:
         """Why write_object() refuses this object now, else None: no path covers it, the access level, or a

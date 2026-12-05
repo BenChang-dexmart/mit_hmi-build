@@ -1228,9 +1228,11 @@ _ALL_SDK_STOPS = {
 }
 
 
-def _stop_once_after(motor, name: str, stop) -> list[bool]:
+def _stop_once_after(motor, name: str, stop, owner=None) -> list[bool]:
+    """Runs stop(motor) once, right after the first call of `name` on the motor (or on `owner`)."""
     fired: list[bool] = []
-    real = getattr(motor, name)
+    owner = motor if owner is None else owner
+    real = getattr(owner, name)
 
     def hooked(*args, **kwargs):
         result = real(*args, **kwargs)
@@ -1239,7 +1241,7 @@ def _stop_once_after(motor, name: str, stop) -> list[bool]:
             stop(motor)
         return result
 
-    setattr(motor, name, hooked)
+    setattr(owner, name, hooked)
     return fired
 
 
@@ -1249,11 +1251,17 @@ def _multidrive_axis(controller, motor, drive) -> None:
     motor.multidrive().prepare()
 
 
-_STOP_WRITE_HOOKS = [
-    (write, hook)
-    for write in sorted(_STOP_WRITES)
-    for hook in ("_check_object_write", "net_io_stop_refusal", "_require_control", "_download")
-    if hook != "net_io_stop_refusal" or write == "X = 0"
+_AFTER_THE_STOP_WORD = "stop_from_object"  # on the Cia402 object: the word is out, the read-back is not
+_STOP_WRITE_HOOKS = [  # X = 0 takes the gated Net IO path; a CiA 402 stop word is the stop itself, past the gates
+    *(
+        ("X = 0", hook)
+        for hook in ("_check_object_write", "net_io_stop_refusal", "_require_control", "_download")
+    ),
+    *(
+        (word, hook)
+        for word in ("disable voltage", "quick stop")
+        for hook in ("_check_object_write", _AFTER_THE_STOP_WORD)
+    ),
 ]
 
 
@@ -1267,7 +1275,8 @@ def test_a_write_that_is_itself_a_stop_goes_out_whatever_stop_overlaps_it(od, wr
     _multidrive_axis(controller, motor, drive)
     if index == 0x3014:
         motor.write_net_io(1, confirm=True)
-    fired = _stop_once_after(motor, hook, _ALL_SDK_STOPS[stop])
+    owner = motor.cia402() if hook == _AFTER_THE_STOP_WORD else None
+    fired = _stop_once_after(motor, hook, _ALL_SDK_STOPS[stop], owner)
     start = len(controller.transport.sent)
     seen = motor.stop_count
     try:
@@ -1276,7 +1285,7 @@ def test_a_write_that_is_itself_a_stop_goes_out_whatever_stop_overlaps_it(od, wr
             == value
         )
     except ReadbackMismatchError:
-        assert hook == "_download"
+        assert hook in ("_download", _AFTER_THE_STOP_WORD)
     assert fired
     assert (index, 0, value.to_bytes(2, "little")) in _downloads(controller, start)
     if index == 0x3014:
@@ -1395,3 +1404,29 @@ def test_a_stop_word_written_as_an_object_is_a_stop_for_the_cia402_set_points(od
     with pytest.raises(SafetyError, match="access level 3"):
         motor.write_object(_entry(0x6040), 0x00, confirm=True)
     assert len(controller.transport.sent) == sent
+
+
+def test_disable_voltage_written_as_an_object_ends_the_cia402_hold_like_the_stop_it_is(od):
+    controller, motor, drive = od
+    drive.ram[(1, 11)] = 5
+    motor.write_object(_entry(0x6040), 0x06, confirm=True)  # a CiA 402 command: its control is on from here
+    with pytest.raises(SafetyError, match="CiA 402 control is on"):
+        motor.write_object(_entry(0x6081), 500, confirm=True)
+    assert motor.write_object(_entry(0x6040), 0x00, confirm=True) == 0x00
+    assert not motor.cia402().enabled
+    motor.write_object(_entry(0x6081), 500, confirm=True)
+    assert drive.od[(0x6081, 0)] == 500
+
+
+def test_a_stop_word_written_as_an_object_goes_out_while_writes_are_blocked(od):
+    """A stop is not a write to refuse: Cia402.disable_voltage() goes out in the same state."""
+    controller, motor, drive = od
+    drive.ram[(1, 11)] = 5
+    motor.write_object(_entry(0x6040), 0x06, confirm=True)
+    drive.inject = "sdo_timeout"
+    with pytest.raises(SdoTimeoutError):
+        motor.write_object(_entry(0x6040), 0x07, confirm=True)
+    with pytest.raises(SafetyError, match="result unknown"):
+        motor.write_object(_entry(0x6040), 0x06, confirm=True)
+    assert motor.write_object(_entry(0x6040), 0x00, confirm=True) == 0x00
+    assert drive.controlwords[-1] == 0x00

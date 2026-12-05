@@ -9976,18 +9976,18 @@ def test_minimaster_keeps_a_cia402_hold_its_unacknowledged_disable_voltage_left_
     mm.send_frame("606#2B4060000F000000")
     _until(app, lambda: not mm.in_flight)
     assert c.enabled and mm.holds(m)
-    real = m._sdo.write_u16
+    real = m._sdo_stop.write_u16
 
     def lost(index, sub, value):
         if (index, value) == (0x6040, 0):
             raise SdoTimeoutError("no reply")
         return real(index, sub, value)
 
-    monkeypatch.setattr(m._sdo, "write_u16", lost)
+    monkeypatch.setattr(m._sdo_stop, "write_u16", lost)
     mm.send_frame("606#2B40600000000000")  # Disable Voltage
     _until(app, lambda: not mm.in_flight)
     assert c.enabled and mm.holds(m) and mm.drives()
-    monkeypatch.setattr(m._sdo, "write_u16", real)
+    monkeypatch.setattr(m._sdo_stop, "write_u16", real)
     app.emergency_stop()
     _until(app, lambda: not app.stopping() and not c.enabled)
 

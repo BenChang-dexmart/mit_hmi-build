@@ -264,7 +264,8 @@ class Cia402:
         return True
 
     def _stop_word(self, word: int) -> None:
-        """Ungated controlword write for stops: works when writes are blocked or close() is running.
+        """Ungated controlword write for stops: works when writes are blocked or close() is running, and goes
+        out ahead of an SDO exchange in flight (Session.sdo_stop).
 
         If the SDO exchange fails (RX dead, no reply) the same expedited download goes out unacknowledged.
         """
@@ -283,7 +284,7 @@ class Cia402:
             if word & ENABLE_OPERATION == ENABLE_OPERATION:
                 self._enable_word = True  # halt keeps operation enabled
             try:
-                m._sdo.write_u16(0x6040, 0, word)
+                m._sdo_stop.write_u16(0x6040, 0, word)
                 self._sent_word(word)  # acknowledged; unacknowledged keeps the flag
                 if word == DISABLE_VOLTAGE:
                     self.enabled = False  # acknowledged; unacknowledged keeps enabled so close() retries
@@ -392,6 +393,10 @@ class Cia402:
     def quick_stop(self) -> None:
         self.enabled = True  # may be energized by someone else: close() must disable voltage
         self._stop_word(QUICK_STOP)
+
+    def stop_from_object(self, raw: int) -> None:
+        """Motor.write_object's 6040h = disable voltage or quick stop (object_is_stop): that stop itself."""
+        {DISABLE_VOLTAGE: self.disable_voltage, QUICK_STOP: self.quick_stop}[raw]()
 
     def halt(self) -> None:
         """Halt bit only while operating: 0x0F is "switch on + enable operation" (§17.1.4.1) and can

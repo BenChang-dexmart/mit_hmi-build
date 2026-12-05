@@ -126,6 +126,82 @@ def test_hw_info_without_the_object_is_an_abort(bench):
     assert (err.value.index, err.value.code) == (0x3081, 0x06020000)
 
 
+def test_select_hw_page_writes_ram_09_17_then_reads_that_page(bench):
+    motor, drive, *_ = bench
+    drive.hw_pages[2] = list(range(300, 332))
+    info = motor.select_hw_page(2)
+    assert drive.ram[(9, 17)] == 2 and info.page == 2
+    assert next(r.raw for r in info.readings if r.key == "HW03") == 302
+    assert motor.config_pending  # A_HMI asks for Configure after a page change
+
+
+def test_select_hw_page_above_the_file_max_is_refused_not_clipped(bench):
+    motor, drive, *_ = bench
+    assert max(motor.driver.hw_info) == 10 and motor.param_info("09-17").raw_max == 3
+    with pytest.raises(ConfigError, match="09-17: raw 4 outside 0..3"):
+        motor.select_hw_page(4)
+    assert drive.ram[(9, 17)] == 0 and not motor.config_pending
+
+
+def test_select_hw_page_is_refused_by_a_stop_and_where_the_watch_page_is_not_09_17(bench):
+    motor, drive, *_ = bench
+    with pytest.raises(SafetyError, match="stopped"):
+        motor.select_hw_page(1, stop=lambda: True)
+    motor._driver = replace(motor.driver, watch_page=0x4508)
+    with pytest.raises(ConfigError, match="4508h"):
+        motor.select_hw_page(1)
+    assert drive.ram[(9, 17)] == 0 and not motor.config_pending
+
+
+def test_a_stop_after_the_page_write_reads_no_hweep(bench, monkeypatch):
+    motor, drive, *_ = bench
+    checks = iter([False, True])
+    read = []
+    monkeypatch.setattr(motor, "read_hw_info", lambda: read.append(1))
+    with pytest.raises(SafetyError, match="stopped"):
+        motor.select_hw_page(1, stop=lambda: next(checks))
+    assert drive.ram[(9, 17)] == 1 and not read
+
+
+def test_a_dynamic_read_without_a_page_reads_the_page_select_hw_page_selected(bench):
+    motor, drive, *_ = bench
+    with pytest.raises(ConfigError, match="no dynamic page"):
+        motor.read_dynamic()
+    motor.dynamic_page = 0
+    motor.select_hw_page(2)
+    motor.read_dynamic()
+    assert drive.ram[(9, 17)] == 2
+
+
+def test_a_dynamic_read_after_a_page_write_whose_read_back_failed_keeps_the_new_page(bench, monkeypatch):
+    from dexmart.errors import ReadbackError
+
+    motor, drive, *_ = bench
+    motor.dynamic_page = 0
+    read = motor._sdo.read_u16
+    failed = []
+
+    def read_back_times_out_once(index, sub):
+        if drive.ram[(9, 17)] == 2 and not failed:
+            failed.append(1)
+            raise SdoTimeoutError("no reply")
+        return read(index, sub)
+
+    monkeypatch.setattr(motor._sdo, "read_u16", read_back_times_out_once)
+    with pytest.raises(ReadbackError):
+        motor.select_hw_page(2)
+    motor.read_dynamic()
+    assert failed and drive.ram[(9, 17)] == 2
+
+
+def test_a_refused_page_write_keeps_the_old_dynamic_page(bench):
+    motor, drive, *_ = bench
+    motor.dynamic_page = 1
+    with pytest.raises(SafetyError, match="stopped"):
+        motor.select_hw_page(2, stop=lambda: True)
+    assert motor.dynamic_page == 1 and drive.ram[(9, 17)] == 0
+
+
 def test_hw_info_is_dropped_when_the_page_changes_during_the_read(bench, monkeypatch):
     from dexmart.errors import PageChangedError
 

@@ -2498,3 +2498,88 @@ def test_the_dynamic_page_select_is_written_where_the_file_marks_09_17_reserved(
     drive.max[(9, 17)] = page
     motor.read_dynamic(page)
     assert drive.ram[(9, 17)] == page
+
+
+@pytest.mark.parametrize("target", ["ram", "eep"])
+def test_an_apply_c_write_leaves_configure_pending_until_configure(bench, target):
+    motor, *_ = bench
+    assert not motor.config_pending
+    motor.write_raw("01-04", 4000, target, confirm=True)  # 01-04: apply C in OMS2MD1 V100b
+    assert motor.config_pending
+    motor.write_raw("03-05", 200, target, confirm=True)  # an A row after it does not clear it
+    assert motor.config_pending
+    motor.configure(confirm=True)
+    assert not motor.config_pending
+
+
+def test_rows_of_other_apply_methods_leave_configure_not_pending(bench):
+    motor, *_ = bench
+    applies = {pid: motor.param_info(pid).apply.strip() for pid in ("03-05", "01-02", "01-29")}
+    assert applies == {"03-05": "A", "01-02": "D", "01-29": "-"}
+    motor.write_raw("03-05", 200, "ram")
+    motor.write_raw("01-02", 1, "eep", confirm=True)
+    motor.write_raw("01-29", 10, "ram")
+    assert not motor.config_pending
+
+
+def test_the_monitor_page_select_leaves_configure_not_pending(bench):
+    motor, drive, *_ = bench
+    assert motor.param_info("09-17").apply.strip() == "C"
+    motor.read_dynamic(2)
+    assert drive.ram[(9, 17)] == 2 and not motor.config_pending
+
+
+def test_batch_and_object_writes_of_a_c_row_leave_configure_pending(bench):
+    from dexmart.eds import OdEntry
+
+    motor, *_ = bench
+    motor.write_many({"01-04": 4100}, "ram")
+    assert motor.config_pending
+    motor.configure(confirm=True)
+    motor.access_level = 3
+    motor.write_object(OdEntry(0x303D, 4, "RAM 01-04", 0x0006, "rw"), 4200, confirm=True)
+    assert motor.config_pending
+
+
+def test_a_c_write_with_an_unknown_result_leaves_configure_pending(bench, monkeypatch):
+    motor, *_ = bench
+
+    def lost(*_a):
+        raise SdoTimeoutError("no answer")
+
+    monkeypatch.setattr(motor._sdo_gated, "write_u16", lost)
+    with pytest.raises(SdoTimeoutError):
+        motor.write_raw("01-04", 4000, "ram")
+    assert motor.config_pending
+
+
+def test_a_refused_c_write_or_configure_changes_nothing(bench, monkeypatch):
+    motor, *_ = bench
+    real = motor._sdo_gated.write_u16
+
+    def abort(index, sub, value):
+        raise SdoAbortError(6, index, sub, 0x06090030, "value range exceeded")
+
+    monkeypatch.setattr(motor._sdo_gated, "write_u16", abort)
+    with pytest.raises(SdoAbortError):
+        motor.write_raw("01-04", 4000, "ram")
+    assert not motor.config_pending
+    monkeypatch.setattr(motor._sdo_gated, "write_u16", real)
+    motor.write_raw("01-04", 4000, "ram")
+    monkeypatch.setattr(motor._sdo_gated, "write_u16", abort)
+    with pytest.raises(SdoAbortError):
+        motor.configure(confirm=True)
+    assert motor.config_pending  # the drive refused Configure: the value is still not applied
+
+
+def test_configure_pending_ends_at_a_boot_up_not_after_a_reset_communication(rig):
+    controller, motor, _drive = rig
+    motor.write_raw("01-04", 4000, "ram")
+    seq = motor._hb_seq
+    controller.nmt_reset_communication(6, confirm=True)
+    motor.wait_heartbeat(1.0, after_seq=seq)
+    assert motor.config_pending  # whether a reset communication reloads RAM: UNKNOWN
+    seq = motor._hb_seq
+    controller.nmt_reset_node(6, confirm=True)
+    motor.wait_heartbeat(1.0, after_seq=seq)
+    assert not motor.config_pending

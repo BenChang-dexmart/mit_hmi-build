@@ -20,9 +20,6 @@ from typing import AbstractSet, Any, Literal, NamedTuple
 
 from dexmart import Controller, __version__
 from dexmart.errors import (
-    ConfigError,
-    DexmartError,
-    PageChangedError,
     SdoAbortError,
     SdoProtocolError,
     SdoTimeoutError,
@@ -46,7 +43,6 @@ from .worker import (
     TIME_OUT,
     JobCancelled,
     Worker,
-    brief,
     describe,
 )
 
@@ -1342,6 +1338,24 @@ class App(tk.Tk):
         self.bind_all("<Escape>", lambda _e: self.emergency_stop(), add="+")
         self.protocol("WM_DELETE_WINDOW", self._quit)
         self.after(self.WATCH_MS, self._watch)
+        self._config_lit = False
+        self._config_job = self.after(self.CONFIG_BLINK_MS, self._config_blink)
+
+    CONFIG_BLINK_MS = 500
+
+    def _config_blink(self):
+        self._config_tick()
+        self._config_job = self.after(self.CONFIG_BLINK_MS, self._config_blink)
+
+    def _config_tick(self):
+        """C blinks, as A_HMI's Config. button does, while the current axis has an Apply-C write that no
+        Configure has applied (Motor.config_pending)."""
+        m = self.motor
+        lit = m is not None and m.config_pending and not self._config_lit
+        if lit != self._config_lit:
+            self._config_lit = lit
+            bg = theme.WARN if lit else theme.ACCENT
+            self.btn_config.configure(bg=bg, activebackground=bg)
 
     def save(self):
         # the motor model is not saved: it comes from the device name, or from --model for this run
@@ -1383,10 +1397,8 @@ class App(tk.Tk):
             return False
         self.access_level = level
         log.info("access level", level=level)
-        if level < 3 and self._hweep_window is not None:  # its HWEEP rows are level 3 only
-            if self._hweep_window.winfo_exists():
-                self._hweep_window.destroy()
-            self._hweep_window = None
+        if level < 3:  # its HWEEP rows are level 3 only
+            self._close_hweep()
         self._retitle()
         self.pages["params"]._fill()  # engineer-level names appear or go
         self.pages["od"].rename()
@@ -1395,6 +1407,14 @@ class App(tk.Tk):
                 window._fill()
         self.note(T("存取等級 {n}", n=level), theme.OK if level else theme.MUTED)
         return True
+
+    def _close_hweep(self, m=None) -> None:
+        """Close 驅動器資料 (level 3), or only when it shows motor m."""
+        window = self._hweep_window
+        if window is not None and (m is None or window.motor is m):
+            if window.winfo_exists():
+                window.destroy()
+            self._hweep_window = None
 
     def send_access_level(self):
         """Write the level to the connected drives, as A_HMI does on Ok (Motor.write_access_level). Left out:
@@ -1529,9 +1549,10 @@ class App(tk.Tk):
         ]
         for b in top:
             b.pack(side="top", pady=(6, 0), padx=6, ipadx=4, ipady=4)
+        self.btn_config = tool("C", "Configure", self.configure_drive, theme.ON_ACCENT, theme.ACCENT)
         bottom = [
             tool("■", T("緊急停止 (Esc)"), self.emergency_stop, theme.ON_ACCENT, theme.STOP_BG),
-            tool("C", "Configure", self.configure_drive, theme.ON_ACCENT, theme.ACCENT),
+            self.btn_config,
             tool("R", "Alarm Reset", self.alarm_reset, theme.ON_ACCENT, theme.DANGER),
         ]
         for b in bottom:
@@ -2097,6 +2118,7 @@ class App(tk.Tk):
                 T("目前軸"), T("Net IO 仍開著會讓馬達運轉的輸入：請先在 Net IO 視窗按「全部取消」再切換軸。")
             )
             return
+        self._close_hweep()
         for page in self._listeners:
             page.on_disconnected()
         self.motor = self.controller.motors[node]
@@ -2116,6 +2138,7 @@ class App(tk.Tk):
         for window in self.winfo_children():
             if isinstance(window, CalcDialog) and window.motor is m:  # names and range of the old file
                 window.destroy()
+        self._close_hweep(m)  # its page names and range come from the old file
         if m is not self.motor:
             return
         for page in self._listeners:
@@ -2133,6 +2156,7 @@ class App(tk.Tk):
         log.info("disconnect")  # after the FD
         log.session_start = None
         self._close_axis_windows()
+        self._close_hweep()
         for page in self._listeners:
             page.on_disconnected()
         controller, self.controller, self.motor = self.controller, None, None
@@ -2471,36 +2495,22 @@ class App(tk.Tk):
         # A_HMI shows HWEEP in 進階設定 only; level 0 and an MIT stream send no 3081h read
         hw = self.access_level >= 3 and not self.mit_active()
 
-        def hweep() -> tuple[str, list[str]] | None:
+        from . import pages
+
+        def hweep():
             if self.access_level < 3:  # it may have dropped while the job waited in the queue
                 return None
-            try:
-                info = m.read_hw_info()
-            except SdoAbortError as exc:
-                return "HWEEP", [T("不提供") + f" ({exc.index:04X}h:{exc.sub:02X}h 0x{exc.code:08X})"]
-            except ConfigError:
-                return "HWEEP", [T("不提供")]
-            except PageChangedError:
-                return "HWEEP", [T("讀取中頁碼改變，請再開一次。")]
-            except DexmartError as exc:
-                return "HWEEP", [T("讀取失敗：{e}", e=brief(exc))]
-            rows = []
-            for r in info.readings:
-                row = f"{r.key}　{r.name}：{r.value}" if r.name else f"{r.key}：{r.value}"
-                rows.append(f"{row}　{r.description}" if r.description else row)
-            return T("HWEEP（第 {page} 頁）", page=info.page), rows
+            return pages.read_hweep(m)
 
         def show(result):
-            text, hw_section = result
-            if hw_section is None or self.access_level < 3 or self.mit_active():
+            text, found = result
+            if found is None or self.access_level < 3 or self.mit_active() or self.motor is not m:
                 self.info(T("驅動器資料"), text)
                 return
-            from . import pages
-
-            if self._hweep_window is not None and self._hweep_window.winfo_exists():
-                self._hweep_window.destroy()  # one at a time, so a drop of the level closes every copy
-            self._hweep_window = pages.NoteWindow(
-                self, T("驅動器資料"), [(T("驅動器"), text.splitlines()), hw_section]
+            self._close_hweep()  # one at a time, so a drop of the level closes every copy
+            section, page = found
+            self._hweep_window = pages.DriveInfoWindow(
+                self, m, [(T("驅動器"), text.splitlines()), section], page
             )
 
         def read():
@@ -2562,22 +2572,41 @@ class App(tk.Tk):
         ):
             self.run(lambda: m.alarm_reset(confirm=True), None, "Alarm Reset")
 
-    def configure_drive(self):
-        m = self.require_motor()
-        gen = self.stop_gen
+    def configure_drive(self, m=None, *, question: str = "", then=None, valid=None):
+        """m: 驅動器資料's motor, which is the current axis (the window closes on an axis switch). question:
+        the confirm text in place of the default (A_HMI's notice after a page change). then: runs after an
+        acknowledged Configure. valid: the caller's flow condition (DriveInfoWindow.flow), checked after the
+        confirm and again on the worker right before the Configure; False sends nothing."""
+        if m is None:
+            m = self.require_motor()
+        if m is None:
+            return
+        motor, gen = m, self.stop_gen
+
+        def send() -> bool:
+            if valid is not None and not valid():
+                return False
+            motor.configure(confirm=True)
+            return True
+
+        def done(sent):
+            if not sent:
+                return
+            self.note(T("Configure 已送出"), theme.OK)
+            if then is not None:
+                then()
+
         if (
-            m
+            not self.refuse_modal_while_mit("Configure")
             and not self.refuse_while_controlled("Configure", m)
             and self.confirm(
-                "Configure", T("送出 Configure？\nRAM 中生效方式為 C 的參數會生效（不會寫入 EEP）。")
+                "Configure",
+                question or T("送出 Configure？\nRAM 中生效方式為 C 的參數會生效（不會寫入 EEP）。"),
             )
             and self.still_free_after_confirm("Configure", m, gen)
+            and (valid is None or valid())
         ):
-            self.run(
-                lambda: m.configure(confirm=True),
-                lambda _r: self.note(T("Configure 已送出"), theme.OK),
-                "Configure",
-            )
+            self.run(send, done, "Configure")
 
     def reset_node(self):
         """CAN: NMT Reset Node. UART: A_HMI's 重置驅動器, a DTR pulse (what it resets depends on the adapter's
@@ -2809,6 +2838,7 @@ class App(tk.Tk):
         return self.stop_gen == gen and not self.refuse_while_controlled(title, m, mit_only=mit_only)
 
     def _quit(self):
+        self.after_cancel(self._config_job)
         self.save()
         if self.controller is not None:
             free_failed = self._emergency_stop()

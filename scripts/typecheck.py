@@ -61,16 +61,16 @@ def run_pyright() -> list[dict]:
     return [d for d in report["generalDiagnostics"] if d["severity"] == "error"]
 
 
-def baseline_growth(baseline: dict[str, list[str]], ref: str) -> list[str]:
+def baseline_growth(
+    baseline: dict[str, list[str]], ref: str, name: str = "pyright-baseline.json"
+) -> list[str]:
     """Entries the baseline has that the one at `ref` lacks: an --update that recorded new errors."""
     known = subprocess.run(
         ["git", "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"], cwd=ROOT, capture_output=True
     )
     if known.returncode != 0:
         sys.exit(f"--base {ref}: no such commit here (fetch it first)")
-    shown = subprocess.run(
-        ["git", "show", f"{ref}:scripts/pyright-baseline.json"], cwd=ROOT, capture_output=True, text=True
-    )
+    shown = subprocess.run(["git", "show", f"{ref}:scripts/{name}"], cwd=ROOT, capture_output=True, text=True)
     if shown.returncode != 0:
         print(f"no baseline at {ref}: nothing to compare the baseline with")
         return []
@@ -157,6 +157,24 @@ def by_file(errors: list[dict]) -> tuple[dict[str, list[str]], dict[tuple[str, s
     return {path: sorted(items) for path, items in sorted(found.items())}, lines
 
 
+def compare(
+    current: dict[str, list[str]],
+    baseline: dict[str, list[str]],
+    where_is: dict[tuple[str, str], list[int]],
+) -> tuple[list[str], int, int]:
+    added, new, fixed = [], 0, 0
+    for path in sorted(set(current) | set(baseline)):
+        now, before = collections.Counter(current.get(path, [])), collections.Counter(baseline.get(path, []))
+        fixed += sum((before - now).values())
+        for item, count in sorted((now - before).items()):
+            new += count
+            lines = sorted(where_is[path, item])
+            where = ",".join(map(str, lines))
+            extra = f" ({count} new; lines {where} carry this error)" if len(lines) > 1 else ""
+            added.append(f"{path}:{where}: {item}{extra}")
+    return added, new, fixed
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--update", action="store_true", help="write the current errors as the new baseline")
@@ -180,16 +198,7 @@ def main() -> int:
         print(f"{BASELINE.relative_to(ROOT)}: {len(errors)} errors in {len(current)} files")
         return 0
     baseline = json.loads(BASELINE.read_text(encoding="utf-8"))
-    added, new, fixed = [], 0, 0
-    for path in sorted(set(current) | set(baseline)):
-        now, before = collections.Counter(current.get(path, [])), collections.Counter(baseline.get(path, []))
-        fixed += sum((before - now).values())
-        for item, count in sorted((now - before).items()):
-            new += count
-            lines = sorted(where_is[path, item])
-            where = ",".join(map(str, lines))
-            extra = f" ({count} new; lines {where} carry this error)" if len(lines) > 1 else ""
-            added.append(f"{path}:{where}: {item}{extra}")
+    added, new, fixed = compare(current, baseline, where_is)
     if added:
         print(
             f"{new} new type errors (pyright {PYRIGHT_VERSION}); fix them, do not add them to the baseline:"

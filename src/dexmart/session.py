@@ -36,7 +36,10 @@ class StopsFirstLock:
 
     def __init__(self, mark: _StopMark):
         self._mark = mark
-        self._state = threading.Condition(threading.Lock())
+        # Entered through `with` on the lock itself, never on the condition: Condition.__enter__ is Python
+        # code (Lib/threading.py), and a Ctrl-C that lands inside it leaves the lock locked for good.
+        self._state_lock = threading.Lock()
+        self._changed = threading.Condition(self._state_lock)
         self._owner: int | None = None
         self._entries = 0
         self._stop_turns: deque[object] = deque()
@@ -44,32 +47,33 @@ class StopsFirstLock:
 
     def acquire(self) -> None:
         me = threading.get_ident()
-        with self._state:
+        with self._state_lock:
             if self._owner == me:
                 self._entries += 1
                 return
             turn = object()
             turns = self._stop_turns if self._mark.stops_first_blocks_entered else self._other_turns
-            turns.append(turn)
             try:
-                self._state.wait_for(lambda: self._owner is None and self._next_turn() is turn)
+                turns.append(turn)
+                self._changed.wait_for(lambda: self._owner is None and self._next_turn() is turn)
                 self._entries, self._owner = 1, me
             finally:
-                turns.remove(turn)
+                if turn in turns:
+                    turns.remove(turn)
                 if self._owner != me:
-                    self._state.notify_all()
+                    self._changed.notify_all()
 
     def _next_turn(self) -> object:
         return (self._stop_turns or self._other_turns)[0]
 
     def release(self) -> None:
-        with self._state:
+        with self._state_lock:
             if self._owner != threading.get_ident():
                 raise RuntimeError("cannot release a lock this thread does not hold")
             self._entries -= 1
             if not self._entries:
                 self._owner = None
-                self._state.notify_all()
+                self._changed.notify_all()
 
     def __enter__(self) -> None:
         self.acquire()

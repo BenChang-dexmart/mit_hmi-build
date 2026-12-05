@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import pytest
 
 from dexmart.errors import ConfigError, SafetyError, SdoAbortError, SdoTimeoutError

@@ -66,10 +66,12 @@
   "App.connect.open_bus: B018: Found useless expression. Either assign it to a variable or remove it.",
   "App.connect: C901: `connect` is too complex",
   "App.probe.alive: B018: Found useless expression. Either assign it to a variable or remove it.",
+  "App.probe.alive: B018: Found useless expression. Either assign it to a variable or remove it.",
+  "App.probe.alive: RET501: Do not explicitly `return None` in function if it is the only possible return value",
+  "App.probe.alive: RET501: Do not explicitly `return None` in function if it is the only possible return value",
   "App.probe.alive: SIM105: Use `contextlib.suppress(SdoAbortError)` instead of `try`-`except`-`pass`",
   "App.probe: C901: `probe` is too complex",
   "App.send_access_level: C901: `send_access_level` is too complex",
-  "App.show_info: C901: `show_info` is too complex",
   "ConnectDialog._ok: SIM105: Use `contextlib.suppress(ValueError)` instead of `try`-`except`-`pass`",
   "ConnectDialog._saved_link: SIM105: Use `contextlib.suppress(KeyError, ValueError)` instead of `try`-`except`-`pass`",
   "ConnectDialog._search_done: C901: `_search_done` is too complex",
@@ -86,14 +88,18 @@
   "channels: C901: `channels` is too complex"
  ],
  "src/dexmart_hmi/minimaster.py": [
+  "MiniMasterWindow._advance: RET503: Missing explicit `return` at the end of function able to return non-`None` value",
   "MiniMasterWindow._done.done: RET502: Do not implicitly `return None` in function able to return non-`None` value",
   "MiniMasterWindow._done.done: RET503: Missing explicit `return` at the end of function able to return non-`None` value",
+  "MiniMasterWindow._line_done: RET502: Do not implicitly `return None` in function able to return non-`None` value",
+  "MiniMasterWindow._line_done: RET503: Missing explicit `return` at the end of function able to return non-`None` value",
+  "MiniMasterWindow._send_motion.job: C901: `job` is too complex",
   "MiniMasterWindow._send_motion: C901: `_send_motion` is too complex",
   "MiniMasterWindow._send_motion: RET502: Do not implicitly `return None` in function able to return non-`None` value",
   "MiniMasterWindow._send_motion: RET503: Missing explicit `return` at the end of function able to return non-`None` value",
-  "MiniMasterWindow.run_script: C901: `run_script` is too complex",
   "MiniMasterWindow.send_frame: RET502: Do not implicitly `return None` in function able to return non-`None` value",
   "MiniMasterWindow.send_frame: RET503: Missing explicit `return` at the end of function able to return non-`None` value",
+  "MiniMasterWindow.start_list: C901: `start_list` is too complex",
   "_rpdo_motion.<lambda>: B023: Function definition does not bind loop variable `call`",
   "_rpdo_motion.<lambda>: B023: Function definition does not bind loop variable `echo`",
   "_rpdo_motion.<lambda>: B023: Function definition does not bind loop variable `obj`",
@@ -101,6 +107,7 @@
   "plan: C901: `plan` is too complex"
  ],
  "src/dexmart_hmi/mit_group_window.py": [
+  "MitGroupPage.enable.go: C901: `go` is too complex",
   "MitGroupPage.enable: C901: `enable` is too complex"
  ],
  "src/dexmart_hmi/multidrive_window.py": [

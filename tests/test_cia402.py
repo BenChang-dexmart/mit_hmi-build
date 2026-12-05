@@ -966,3 +966,126 @@ def test_a_stop_word_goes_out_between_two_attempts_of_a_read_that_retries(cia):
     stopper.join(5)
     reader.join(5)
     assert stop_words() and waited < 0.9, f"the stop word left {waited:.2f} s after the press"
+
+
+@pytest.mark.parametrize(
+    "stop, its_requests",
+    [
+        ("disable_voltage", [0x6040]),
+        ("quick_stop", [0x6040]),
+        ("halt", [0x6041, 0x6040]),
+        ("shutdown", [0x6041, 0x6040]),
+        ("disable_operation", [0x6041, 0x6040]),
+        ("zero_torque", [0x6071]),
+    ],
+)
+def test_a_cia402_stop_goes_out_whole_right_after_the_exchange_in_flight_while_another_thread_reads_on(
+    cia, press_beside, stop, its_requests
+):
+    controller, motor, drive, c = cia
+    c.enable_operation(confirm=True)
+    requests = press_beside(lambda: motor.read_object(0x6064, 0), getattr(c, stop))
+    first = [index for _, _, index in requests[: 1 + len(its_requests)]]
+    assert first == [0x6064, *its_requests], [hex(index) for _, _, index in requests[:8]]
+
+
+def test_a_stop_word_goes_out_right_after_the_probe_in_flight_while_a_search_probes_on(cia, press_beside):
+    controller, motor, drive, c = cia
+    c.enable_operation(confirm=True)
+    requests = press_beside(lambda: controller.probe_node(7), c.quick_stop)
+    assert requests[:2] == [(7, "read", 0x1001), (6, "write", 0x6040)], requests[:8]
+
+
+def test_a_stop_word_goes_out_right_after_the_write_in_flight_while_another_thread_writes_on(
+    cia, press_beside
+):
+    controller, motor, drive, c = cia
+    c.enable_operation(confirm=True)
+    requests = press_beside(lambda: motor.write_access_level(3), c.quick_stop)
+    assert requests[:2] == [(6, "write", 0x3064), (6, "write", 0x6040)], requests[:8]
+
+
+def test_a_stop_word_goes_out_when_the_segmented_upload_of_its_node_ends(cia):
+    controller, motor, drive, c = cia
+    c.enable_operation(confirm=True)
+    bus_send, segments_asked = controller.transport.send, threading.Event()
+
+    def send_segments_slowly(frame):
+        if frame.can_id == 0x606 and frame.data[0] in (0x60, 0x70):
+            segments_asked.set()
+            time.sleep(0.02)
+        bus_send(frame)
+
+    controller.transport.send = send_segments_slowly
+    name = []
+    upload = threading.Thread(target=lambda: name.append(motor.read_object(0x100A, 0)))
+    upload.start()
+    assert segments_asked.wait(2), "the upload never asked for a segment"
+    pressed = time.monotonic()
+    c.quick_stop()
+    waited = time.monotonic() - pressed
+    upload.join(5)
+    # the segments left take under 0.1 s; a wait of 2 * sdo_timeout before each of them would take 0.4 s each
+    assert name and waited < 0.3, f"the stop word left {waited:.2f} s after the press"
+
+
+def _a_stop_that_does_not_end(session):
+    """Starts a thread that stays inside session.stops_first(); returns what ends it."""
+    inside, over = threading.Event(), threading.Event()
+
+    def hang():
+        with session.stops_first():
+            inside.set()
+            over.wait()
+
+    thread = threading.Thread(target=hang)
+    thread.start()
+    assert inside.wait(2)
+
+    def end():
+        over.set()
+        thread.join(5)
+
+    return end
+
+
+def test_a_stop_does_not_wait_for_another_stop_that_is_under_way(cia):
+    controller, motor, drive, c = cia
+    c.enable_operation(confirm=True)
+    end = _a_stop_that_does_not_end(controller.session)
+    try:
+        pressed = time.monotonic()
+        c.halt()
+        waited = time.monotonic() - pressed
+    finally:
+        end()
+    assert drive.controlwords[-1] == 0x10F and waited < 0.2, f"halt took {waited:.2f} s"
+
+
+def test_a_read_waits_for_a_stop_under_way_and_no_longer_than_two_sdo_timeouts(cia):
+    controller, motor, drive, c = cia
+    end = _a_stop_that_does_not_end(controller.session)
+    try:
+        asked = time.monotonic()
+        motor.read_object(0x6064, 0)
+        waited = time.monotonic() - asked
+    finally:
+        end()
+    assert 0.3 < waited < 1.0, f"the read took {waited:.2f} s at an SDO timeout of 0.2 s"
+
+
+def test_zero_torque_does_not_hold_up_the_write_it_waits_for(cia):
+    controller, motor, drive, c = cia
+    c.enable_operation(confirm=True)
+    zero = threading.Thread(target=c.zero_torque)
+
+    def zero_torque_starts_to_wait_for_this_write():
+        zero.start()
+        time.sleep(0.05)
+        return False
+
+    asked = time.monotonic()
+    motor.write_access_level(3, stop=zero_torque_starts_to_wait_for_this_write)
+    waited = time.monotonic() - asked
+    zero.join(5)
+    assert not zero.is_alive() and waited < 0.3, f"the write took {waited:.2f} s"

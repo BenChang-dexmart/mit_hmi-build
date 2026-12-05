@@ -122,6 +122,8 @@ class Worker:
         self._results: queue.Queue = queue.Queue()
         self._undelivered = 0  # jobs submitted whose result the pump has not handed back yet
         self._count = threading.Lock()
+        self._stops: tuple[threading.Thread, ...] = ()  # now=True jobs that may still run; under _count
+        self._clears = 0
         self._thread = threading.Thread(target=self._run, name="hmi-worker", daemon=True)
         self._thread.start()
         self._idle_timer = self._root.after(self.PUMP_IDLE_MS, self._pump)
@@ -129,20 +131,23 @@ class Worker:
     def submit(self, fn, done=None, error=None, *, keep: bool = False, now: bool = False) -> None:
         """keep=True: the job survives clear() (used for Controller.close). now=True: fn is a stop and runs
         at once on a thread of its own, never behind the job that runs or the queue; clear() cannot drop it.
-        Its result comes back through the pump like any job's. When no thread can start for it, it waits in
-        the queue as a kept job."""
+        A job submitted after it starts only once it has ended, as when both were queued: the disconnect's
+        close cannot end the session before the stop went out. Its result comes back through the pump like
+        any job's. When no thread can start for it, it waits in the queue as a kept job."""
         with self._count:
             self._undelivered += 1
-        if now:
-            try:
-                threading.Thread(
-                    target=self._do, args=(fn, done, error), name="hmi-stop", daemon=True
-                ).start()
-            except RuntimeError as exc:
-                log.error("stop thread not started: the stop waits in the worker queue", error=str(exc))
-                now, keep = False, True
+            self._stops = stops = tuple(t for t in self._stops if t.is_alive())
+            if now:
+                stop = threading.Thread(target=self._do, args=(fn, done, error), name="hmi-stop", daemon=True)
+                try:
+                    stop.start()
+                except RuntimeError as exc:
+                    log.error("stop thread not started: the stop waits in the worker queue", error=str(exc))
+                    now, keep = False, True
+                else:
+                    self._stops += (stop,)
         if not now:
-            self._jobs.put((fn, done, error, keep))
+            self._jobs.put((fn, done, error, keep, stops))
         if self._idle_timer is not None and threading.current_thread() is threading.main_thread():
             self._root.after_cancel(self._idle_timer)  # Tk calls only from its own thread
             self._idle_timer = None
@@ -152,27 +157,38 @@ class Worker:
         return not self._jobs.empty()
 
     def clear(self) -> None:
-        """Drop queued jobs (emergency stop): a confirmed Enable still waiting must not run afterwards.
-        Each dropped job's error callback receives JobCancelled, so pending flags and buttons reset."""
+        """Drop queued jobs (emergency stop): a confirmed Enable still waiting must not run afterwards, in the
+        queue or behind a now=True job. Each dropped job's error callback receives JobCancelled, so pending
+        flags and buttons reset."""
+        with self._count:
+            self._clears += 1
         kept = []
         try:
             while True:
-                fn, done, error, keep = self._jobs.get_nowait()
+                job = self._jobs.get_nowait()
+                fn, _done, error, keep, _stops = job
                 if keep:
-                    kept.append((fn, done, error, keep))
+                    kept.append(job)
                 else:
-                    self._results.put(
-                        (error, None, JobCancelled(f"{getattr(fn, '__qualname__', fn)} dropped"))
-                    )
+                    self._cancel(fn, error)
         except queue.Empty:
             pass
         for job in kept:
             self._jobs.put(job)
 
+    def _cancel(self, fn, error) -> None:
+        self._results.put((error, None, JobCancelled(f"{getattr(fn, '__qualname__', fn)} dropped")))
+
     def _run(self) -> None:
         while True:
-            fn, done, error, _keep = self._jobs.get()
-            self._do(fn, done, error)
+            fn, done, error, keep, stops = self._jobs.get()
+            clears = self._clears
+            for stop in stops:
+                stop.join()
+            if keep or self._clears == clears:
+                self._do(fn, done, error)
+            else:
+                self._cancel(fn, error)
 
     def _do(self, fn, done, error) -> None:
         try:

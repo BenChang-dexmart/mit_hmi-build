@@ -26,6 +26,7 @@ from dexmart.driverlist import driver_file_for
 from dexmart.errors import SdoAbortError
 from dexmart_hmi import od_page
 from dexmart_hmi.i18n import T
+from dexmart_hmi.worker import JobCancelled
 
 FW = "OMS2MD1V100b 2026070210T11"
 OD_LABEL = "CANopen OD（物件字典）"
@@ -1569,6 +1570,25 @@ def test_a_job_submitted_after_a_stop_job_runs_only_after_that_stop_ended(app):
         stop_may_end.set()
     _until(app, lambda: len(ran) == 2)
     assert ran_before_the_stop_ended == [] and ran == ["stop", "later"]
+
+
+def test_the_emergency_stop_drops_a_job_that_waits_for_a_stop_job_and_keeps_a_kept_one(app):
+    ran: list[str] = []
+    results: list = []
+    stop_may_end = threading.Event()
+    app.worker.submit(lambda: stop_may_end.wait(5), now=True)
+    app.worker.submit(
+        lambda: ran.append("confirmed before the emergency stop"), results.append, results.append
+    )
+    app.worker.submit(lambda: ran.append("kept"), keep=True)
+    try:
+        _pump(app, 0.3)
+        app.emergency_stop()
+    finally:
+        stop_may_end.set()
+    _until(app, lambda: results and ran)
+    _pump(app, 0.3)
+    assert ran == ["kept"] and isinstance(results[0], JobCancelled)
 
 
 def test_net_io_all_off_drops_an_x_queued_from_the_od_tab(app, boxes, monkeypatch):

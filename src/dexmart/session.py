@@ -197,9 +197,6 @@ class Session:
             )
 
     def sdo_stop_unawaited(self, node: int, request: bytes) -> None:
-        """A stop sent with nobody waiting for its reply (ahead of its turn, or again after sdo_stop() got no
-        confirmation). Best effort, like disable. The reply is dropped when it comes: no other exchange gets
-        it."""
         unawaited = _Unawaited(_Request(RX_BASE + node, request), time.monotonic() + self.sdo_timeout)
         with self._unawaited_lock:
             self._unawaited.append(unawaited)

@@ -394,9 +394,7 @@ class Cia402:
         self._stop_word(QUICK_STOP)
 
     def stop_from_object(self, raw: int) -> None:
-        """Motor.write_object's 6040h = disable voltage or quick stop (object_is_stop): that stop itself. Marked
-        enabled first, as by any CiA 402 command written as an object: the drive may be energized by something
-        else, so a disable voltage that nobody confirmed is sent again by close()."""
+        """Motor.write_object's 6040h = disable voltage or quick stop (object_is_stop): that stop itself."""
         self._mark_enabled()
         {DISABLE_VOLTAGE: self.disable_voltage, QUICK_STOP: self.quick_stop}[raw]()
 

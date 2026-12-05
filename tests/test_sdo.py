@@ -328,3 +328,26 @@ def test_download_takes_the_node_lock_between_upload_attempts():
         assert len(errors) == 1 and isinstance(errors[0], SdoTimeoutError)
     finally:
         session.close()
+
+
+@pytest.mark.parametrize(
+    "request_, reply, answered",
+    [  # CANopen v8 §4.2 (download), §4.3.1 (upload initiate), §4.3.2 (segment), §4.4 (abort)
+        ("2B 40 60 00 02 00 00 00", "60 40 60 00 00 00 00 00", True),
+        ("2B 40 60 00 02 00 00 00", "80 40 60 00 22 00 00 08", True),  # the drive refused this download
+        ("2B 40 60 00 02 00 00 00", "60 41 60 00 00 00 00 00", False),  # another object
+        ("2B 40 60 00 02 00 00 00", "60 40 60 01 00 00 00 00", False),  # another sub-index
+        ("2B 40 60 00 02 00 00 00", "4B 40 60 00 02 00 00 00", False),  # an upload response
+        ("40 40 60 00 00 00 00 00", "4B 40 60 00 02 00 00 00", True),
+        ("40 40 60 00 00 00 00 00", "60 40 60 00 00 00 00 00", False),  # a download response
+        ("40 08 10 00 00 00 00 00", "41 08 10 00 0F 00 00 00", True),  # segmented upload opens
+        ("60 00 00 00 00 00 00 00", "00 30 31 2D 4F 4D 53 32", True),  # a segment carries no index
+        ("70 00 00 00 00 00 00 00", "1D 45 00 00 00 00 00 00", True),
+        ("60 00 00 00 00 00 00 00", "60 40 60 00 00 00 00 00", False),
+        ("60 00 00 00 00 00 00 00", "80 08 10 00 00 00 04 05", False),  # names the object: not decided here
+        ("80 08 10 00 00 00 04 05", "80 08 10 00 00 00 04 05", False),  # a client abort gets no reply
+        ("2B 40 60 00 02 00 00 00", "60 40 60 00", False),
+    ],
+)
+def test_a_reply_answers_the_request_it_names(request_, reply, answered):
+    assert sdo.answers(bytes.fromhex(request_), bytes.fromhex(reply)) is answered

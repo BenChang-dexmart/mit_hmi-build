@@ -8,6 +8,8 @@ the mock still answers SDO there). Still UNKNOWN and modelled simply: when a dyn
 1800h:05h was 10 ms). The mock powers on in pre-operational, but the bench
 drive boots straight into operational; with the CiA 301 rule below (mapping edits refused in Operational,
 drive: UNKNOWN) a real drive may refuse mapping edits after power-on. See docs/ACCEPTANCE.md.
+The mock answers every SDO request inside send(), so a request never arrives while another waits for its
+answer. What a real drive does with one that does (Session.sdo_stop sends a stop that way) is UNKNOWN: step 73.
 
 Apply-C parameters (01-11, 05-23) take effect at Configure or power-on, not on the RAM write (bench).
 An EEP write of 01-11 also changes RAM 01-11 at once and leaves the running mode alone (bench 2026-11-19,

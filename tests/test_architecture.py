@@ -247,7 +247,7 @@ def test_a_direct_bump_of_the_stop_count_is_found():
 
 def _sends_a_stop(call: ast.Call) -> bool:
     name = call.func.attr if isinstance(call.func, ast.Attribute) else ""
-    if name == "send_best_effort":
+    if name in ("send_best_effort", "sdo_stop"):
         return True
     if name not in ("write_u16", "_download", "download") or len(call.args) < 3:
         return False
@@ -275,7 +275,12 @@ def test_every_stop_frame_the_sdk_sends_counts_for_its_motor():
         for path in sorted((SRC / "dexmart").glob("*.py"))
         for function in uncounted_stop_senders(path.read_text(encoding="utf-8"))
     }
-    assert senders == {("controller.py", "probe_nodes"), ("session.py", "sdo_send")}
+    # Session._send_ahead is the first frame of Session.sdo_stop: its caller counts (Cia402._stop_word)
+    assert senders == {
+        ("controller.py", "probe_nodes"),
+        ("session.py", "sdo_send"),
+        ("session.py", "_send_ahead"),
+    }
 
 
 def test_a_stop_frame_sent_without_counting_is_found():
@@ -288,6 +293,8 @@ def test_a_stop_frame_sent_without_counting_is_found():
     [
         ("self._sdo.write_u16(NET_IO_X, 0, 0)", True),
         ("m._sdo.write_u16(0x6040, 0, word)", True),
+        ("m._sdo_stop.write_u16(0x6040, 0, word)", True),
+        ("self._session.sdo_stop(self.node, request)", True),
         ("self._download(NET_IO_X, 0, x, 'what')", False),
         ("self._sdo.write_u16(0x3045, 0x11, 0)", False),
     ],

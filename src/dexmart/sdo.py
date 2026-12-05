@@ -84,6 +84,19 @@ def download_u16_request(index: int, sub: int, value: int) -> bytes:
     return download_request(index, sub, _pack(value, 2))
 
 
+def answers(request: bytes, reply: bytes) -> bool:
+    """The reply is the one §4 gives this request. An initiate response and an abort carry the request's index
+    and sub-index (§4.2, §4.3.1, §4.4); a segment response (§4.3.2) carries none, so any answers a segment
+    request. False for the abort of a segmented transfer: it names the object, the segment request does not."""
+    if len(request) != 8 or len(reply) != 8:
+        return False
+    ccs, cs = request[0] >> 5, reply[0] >> 5
+    if ccs == 3:
+        return cs == 0
+    initiate_response = {1: 3, 2: 2}.get(ccs)
+    return initiate_response is not None and cs in (initiate_response, 4) and reply[1:4] == request[1:4]
+
+
 class SdoClient:
     """SDO client for one node. `exchange` sends one request and returns the matching 8-byte reply."""
 

@@ -1723,7 +1723,12 @@ class App(tk.Tk):
             self.lang_var.set(lang())
             return
         if self.minimaster.busy():
-            self.warn(T("語言"), T("Mini-Master 有指令執行中或讓馬達運轉中，請先停止再切換語言。"))
+            self.warn(
+                T("語言"),
+                T(
+                    "Mini-Master 的指令清單執行中，或它送出的指令讓馬達運轉中：清單按「停止執行」，馬達按 ■ 緊急停止 (Esc)，再切換語言。"
+                ),
+            )
             self.lang_var.set(lang())
             return
         if self.netio.page.motion_on():  # the new window would not know the input is on (as select_axis)
@@ -1742,6 +1747,7 @@ class App(tk.Tk):
     def _rebuild(self):
         self._close_axis_windows()  # reopened in the new language on demand
         old = self.minimaster
+        instant = self.netio.page.instant.get()
         for page in self._listeners:
             page.on_disconnected()
         for win in (
@@ -1758,6 +1764,7 @@ class App(tk.Tk):
         self._label_menu()
         self._build()
         self._retitle()
+        self.netio.page.instant.set(instant)
         self.minimaster.capture, self.minimaster.held, self.minimaster.pending, self.minimaster.subids = (
             old.capture,
             old.held,
@@ -2778,7 +2785,7 @@ class App(tk.Tk):
         """Any node: Mini-Master refuses motion beside another control path, so none opens beside it."""
         if not self.minimaster.drives():
             return False
-        text = T("Mini-Master 讓馬達運轉中或有指令未完成，請先在 Mini-Master 停止。")
+        text = T("Mini-Master 送出的指令讓馬達運轉中或還在送出：請按 ■ 緊急停止 (Esc)。")
         if box:
             self.warn(title, text)
         else:
@@ -2793,6 +2800,8 @@ class App(tk.Tk):
             return False
         w = holder.value
         log.info("refused while controlled", what=title, holder=w)  # bench 2026-11-16: left no trace
+        if holder is Holder.MINI_MASTER and self.refuse_beside_minimaster(title):
+            return True
         self.warn(title, T("{w} 控制中：請先停止（Disable、Disable Voltage 或關閉該視窗）再執行。", w=w))
         return True
 

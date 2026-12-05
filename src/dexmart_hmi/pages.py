@@ -3885,7 +3885,7 @@ class NetIoPage(ToolPage):
         self.header.pack(anchor="w")
         ttk.Label(
             self,
-            text=T("勾選要開啟的功能，按「送出訊號」。紅字功能會讓馬達運轉；黃色＝尚未送出。"),
+            text=T("紅字功能會讓馬達運轉；黃色＝尚未送出。"),
             style="Muted.TLabel",
             wraplength=theme.em(37),
         ).pack(anchor="w", pady=(2, 8))
@@ -3898,6 +3898,8 @@ class NetIoPage(ToolPage):
         ttk.Button(bar, text=T("送出訊號"), style="Accent.TButton", command=self.write).pack(side="left")
         ttk.Button(bar, text=T("全部取消"), command=self.all_off).pack(side="left", padx=6)
         ttk.Button(bar, text=T("重新讀取"), command=self.refresh).pack(side="left")
+        self.instant = tk.BooleanVar(value=True)
+        ttk.Checkbutton(bar, text=T("立即傳送"), variable=self.instant).pack(side="left", padx=6)
         self.x_vars = [tk.BooleanVar() for _ in range(15)]  # X0..X14: 09-01..09-15 (X15 has no function)
         self.functions = [tk.StringVar(value="") for _ in range(15)]
         self.visible_bits: list[int] = []
@@ -3947,7 +3949,12 @@ class NetIoPage(ToolPage):
 
     def _toggle(self, bit: int):
         self.x_vars[bit].set(not self.x_vars[bit].get())
+        self._clicked()
+
+    def _clicked(self):
         self._mark()
+        if self.instant.get():
+            self.write()
 
     def _show_rows(self, bits: list[int], unassigned: int, note: str = ""):
         """One check box per assigned input; NC inputs are only counted in the note."""
@@ -3959,7 +3966,7 @@ class NetIoPage(ToolPage):
             row = tk.Frame(self.box, bg=theme.BG)
             row.pack(fill="x", pady=1)
             box = tk.Checkbutton(
-                row, variable=self.x_vars[bit], command=self._mark, bg=theme.BG, highlightthickness=0
+                row, variable=self.x_vars[bit], command=self._clicked, bg=theme.BG, highlightthickness=0
             )
             box.pack(side="left")
             num = tk.Label(row, text=f"X{bit}", width=4, anchor="w", bg=theme.BG)

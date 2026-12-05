@@ -31,6 +31,7 @@
 
 ## 只在 mock
 
+- 2026-12-03：Net IO 視窗「立即傳送」（Chaim 12-03；程式啟動時預設勾選，選擇保留到關閉程式，照 A_HMI；點 X 就走「送出訊號」的同一條路，讀取與停止（全部取消、急停）不會觸發立即傳送，停止只送 X = 0）；Mini-Master 控制中的拒絕訊息改指向 ■ 緊急停止 (Esc)（「停止執行」只停清單、不停馬達）。實機（操作員 2026-12-03，PJI106 node 6）：點 X0／X1 各送一筆寫入，正常；快速連點與停止競態未在實機測過，見 `docs/ACCEPTANCE.md` 步驟 69。
 - 2026-11-30：OD 分頁存取等級 3 寫入任何可寫物件（`Motor.write_object`、`object_route`，`ObjectDialog`）；控制中只准寫該控制自己的物件，CiA 402 命令物件讓停止送 Disable Voltage、3014h 讓停止清 X；第二軸 CiA 402 命令與 SDO 的 Multi-Drive 命令拒絕。實機步驟 56 待操作員；驅動器收到 OD 寫入的 6040h、6060h、PDO 設定等之後怎麼動作 UNKNOWN。
 - 2026-12-02：監視頁間隔下限 20 ms、預設 50 ms、顯示實際更新週期；馬達運轉中、Net IO 輸入開著或停止命令還在送時下限 100 ms。Linux 實機（PJI106，1 Mbps）通過 `docs/ACCEPTANCE.md` 步驟 65 (a)(c)(d)：設 50／100 ms 量到 51／101 ms，設 20 ms 約 38 ms，MIT 送出與 Net IO 開著時 100～109 ms。(b)、Windows、其他 bitrate 未量；「背景有工作排隊時不接著讀」只在 mock 測過。
 - 2026-12-02：Windows 只交付 Setup.exe（`Dexmart_hmi_setup.exe`，精靈可選繁體中文或 English），程式裝成資料夾（PyInstaller onedir）；捷徑圖示指向安裝的 `DexmartHMI.ico`；OD 分頁寬度改為最少 12 字寬；標題列改白底、logo 用原色。Wine 上編譯、安裝、執行、解除安裝過（開啟到啟動紀錄：單一 exe 4.5～5.2 秒，資料夾版 1.9～2.6 秒）；Windows 實機的秒數與捷徑圖示待使用者確認，CI 的 Windows 建置尚未跑。

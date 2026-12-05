@@ -983,3 +983,46 @@ def test_a_stop_word_goes_before_reads_of_other_nodes_that_waited_longer():
         assert (8, 0x6064) in requests
     finally:
         controller.close()
+
+
+def test_a_stop_word_goes_out_while_its_node_uploads_in_segments_and_another_node_is_read_back_to_back():
+    from dexmart import Controller, MockDrive
+
+    controller = Controller.mock(MockDrive(6), MockDrive(7), sdo_timeout=1.0)
+    other_reads_on = threading.Event()
+    other_reads_on.set()
+    try:
+        node_6, node_7 = (controller.add_motor(n, watchdog=None) for n in (6, 7))
+        bus_send, segments_asked = controller.transport.send, threading.Event()
+
+        def send_segments_slowly(frame):
+            if frame.can_id == 0x606 and frame.data[0] in (0x60, 0x70):
+                segments_asked.set()
+                time.sleep(0.02)
+            bus_send(frame)
+
+        controller.transport.send = send_segments_slowly
+
+        def read_node_7():
+            while other_reads_on.is_set():
+                node_7.read_object(0x6041, 0)
+
+        other = threading.Thread(target=read_node_7)
+        other.start()
+        time.sleep(0.02)
+        name = []
+        upload = threading.Thread(target=lambda: name.append(node_6.read_object(0x100A, 0)))
+        upload.start()
+        assert segments_asked.wait(2), "the segmented upload never got the SDO channel"
+        stopper = threading.Thread(target=node_6.cia402().quick_stop)
+        stopper.start()
+        stopper.join(2)
+        still_waiting = stopper.is_alive()
+        other_reads_on.clear()
+        for thread in (other, upload, stopper):
+            thread.join(5)
+        stop_words = [f for f in controller.transport.sent if f.data[:4] == bytes([0x2B, 0x40, 0x60, 0x00])]
+        assert not still_waiting and stop_words and name
+    finally:
+        other_reads_on.clear()
+        controller.close()

@@ -207,7 +207,36 @@ def test_a_waiting_stop_takes_the_node_lock_before_waiters_that_came_first_and_t
             time.sleep(0.05)
     for thread in threads:
         thread.join(5)
-    assert order[0] == "stop" and sorted(order[1:]) == ["read 1", "read 2"]
+    assert order == ["stop", "read 1", "read 2"]
+
+
+def test_a_read_gets_its_turn_while_another_thread_reads_back_to_back():
+    from dexmart import Controller
+
+    controller = Controller.mock(MockDrive(6), MockDrive(7), sdo_timeout=1.0)
+    looping = threading.Event()
+    looping.set()
+    try:
+        node_6, node_7 = (controller.add_motor(n, watchdog=None) for n in (6, 7))
+
+        def read_node_7():
+            while looping.is_set():
+                node_7.read_object(0x6041, 0)
+
+        loop = threading.Thread(target=read_node_7)
+        loop.start()
+        time.sleep(0.02)
+        one_read = threading.Thread(target=node_6.read_object, args=(0x6041, 0))
+        one_read.start()
+        one_read.join(2)
+        kept_out = one_read.is_alive()
+        looping.clear()
+        loop.join(5)
+        one_read.join(5)
+        assert not kept_out
+    finally:
+        looping.clear()
+        controller.close()
 
 
 def test_the_node_lock_admits_one_thread_at_a_time_and_its_owner_again(setup):

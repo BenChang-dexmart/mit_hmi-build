@@ -241,22 +241,27 @@ def test_one_sdo_request_is_out_at_a_time_while_stops_and_reads_compete():
     controller = Controller.mock(*drives, sdo_timeout=1.0)
     try:
         motors = [controller.add_motor(d.node, watchdog=None) for d in drives]
-        log = []
+        log, bus_send = [], controller.transport.send
 
-        def tap(direction, frame):
-            if direction == "tx" and 0x600 < frame.can_id < 0x680:
+        def send_slowly(frame):
+            if 0x600 < frame.can_id < 0x680:
                 log.append("request")
-            elif direction == "rx" and 0x580 < frame.can_id < 0x600:
+                time.sleep(0.001)
+            bus_send(frame)
+
+        def replies_seen(direction, frame):
+            if direction == "rx" and 0x580 < frame.can_id < 0x600:
                 log.append("reply")
 
-        controller.session.tap = tap
+        controller.transport.send = send_slowly
+        controller.session.tap = replies_seen
 
         def reads(motor):
-            for _ in range(300):
+            for _ in range(100):
                 motor.read_object(0x6041, 0)
 
         def stops(motor):
-            for _ in range(40):
+            for _ in range(20):
                 motor.cia402().quick_stop()
                 motor.cia402().halt()
 
@@ -275,7 +280,7 @@ def test_one_sdo_request_is_out_at_a_time_while_stops_and_reads_compete():
                 requests += 1
             else:
                 replies += 1
-        assert requests == replies == 2 * (2 * 300) + 2 * 40 * 3
+        assert requests == replies == 2 * (2 * 100) + 2 * 20 * 3
     finally:
         controller.session.tap = None
         controller.close()

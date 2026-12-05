@@ -596,7 +596,7 @@ class Motor:
             elif route is ObjectPath.NET_IO:
                 self._write_net_io_object(raw, where, stopped)
             elif cia is not None:
-                self._write_cia402_object(cia, entry, raw, where, stopped)
+                self._write_cia402_object(cia, entry, raw, where, stopped, gen)
             else:
                 self._check_writable()
                 if route is ObjectPath.PDO:
@@ -691,15 +691,15 @@ class Motor:
         if failure is not None:
             raise failure
 
-    def _write_cia402_object(self, cia, entry: OdEntry, raw: int, where: str, stopped) -> None:
+    def _write_cia402_object(self, cia, entry: OdEntry, raw: int, where: str, stopped, gen: int) -> None:
+        """gen: the stop count write_object read first, which `stopped` compares too."""
         self._check_writable()
         self._require_control()
         cia.check_object_write(entry.index, raw)
         self.enable_attempted = True
         was_on = cia._mark_enabled()
         enables = cia.enables(entry.index, raw)
-        go = cia._enable_starts(stopped) if enables else not stopped()
-        if not go:
+        if stopped() or (enables and not cia._enable_starts(gen)):
             if not was_on:
                 # the stop found CiA 402 off and sent nothing: disable voltage never energizes, and its answer
                 # takes this call's mark off again. An axis that was on keeps the torque its stop left it.

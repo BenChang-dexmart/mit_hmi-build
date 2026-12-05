@@ -435,8 +435,9 @@ class Cia402:
         A stop ends the walk (SafetyError, nothing more written): any stop this SDK issues for the motor from
         the start of this call on (Motor.stop_count, so also one that found nothing to stop), and `stop`, an
         optional callable that is True (or raises) once a stop ran that the SDK did not send itself. Both are
-        asked right before each write. `stop` must only read state. A walk ended half way leaves the drive
-        where its last word put it, marked enabled: the stops and close() send disable voltage."""
+        asked right before each write, under _op_lock: `stop` may read through this SDK and must not wait
+        for another thread. A walk ended half way leaves the drive where its last word put it, marked
+        enabled: the stops and close() send disable voltage."""
         m = self._motor
         count = m.stop_count
 
@@ -451,7 +452,7 @@ class Cia402:
             self._require_no_torque_mode(modes)
         if not allow_gains and BASIC_JOINT in modes:
             self._require_no_gains()
-        if not self._enable_starts(stopped):
+        if stopped() or not self._enable_starts(count):
             raise SafetyError(f"node {m.node}: stopped before enable operation began; nothing written")
         state = self.state()
         if state in ("fault", "fault_reaction_active"):
@@ -493,9 +494,12 @@ class Cia402:
             self._control(ENABLE_OPERATION, "controlword enable operation", motion=True, stop=stopped)
         self._wait_state("operation_enabled", timeout)
 
-    def _enable_starts(self, stopped=None) -> bool:
+    def _enable_starts(self, count: int) -> bool:
+        """Forgets the stops before this enable. False, with them kept, when a stop was issued for the motor
+        since the caller read `count` (Motor.stop_count). A caller's own stop check is asked before this, never
+        in here: every CiA 402 stop word of the axis waits for _stop_lock."""
         with self._stop_lock:
-            if stopped is not None and stopped():
+            if self._motor.stop_count != count:
                 return False
             self._stopped = False
             self._last_stop = None

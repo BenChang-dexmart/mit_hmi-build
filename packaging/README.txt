@@ -1,12 +1,14 @@
 Dexmart HMI @VERSION@
-Dexmart 關節模組（PJI57／PJI78／PJI106）的參數、監視、診斷與 控制（MIT、CiA 402、Multi-Drive）。授權條款見 LICENSE。
+Dexmart 馬達驅動器的參數、監視、診斷與控制（MIT、CiA 402、Multi-Drive、Net IO）工具。
+程式只看驅動器，不看馬達型號：驅動器用的是本公司發布過的參數檔就能控制，馬達可以是你自己的。授權條款見 LICENSE。
 
 快速開始
   執行 Dexmart_hmi_setup.exe（版本 @VERSION@），按「是」允許系統管理員權限，選擇安裝位置。
   會一起裝好 gs_usb 轉接器（InnoMaker／candleLight）的 WinUSB 驅動，不用 Zadig；裝完從開始選單或安裝資料夾開啟。
   安裝檔沒有程式碼簽章：若出現「Windows 已保護您的電腦」，按「其他資訊」→「仍要執行」。
-  接好轉接器、CAN 線，馬達上電，再開程式：會自動找到馬達並連線。
-  Linux：Release 只提供 Windows 安裝檔；Linux 請從原始碼執行（見原始碼的 README）。
+  接好轉接器、CAN 線，驅動器上電，再開程式。程式開啟時不會自動連線：
+  第一次使用先按「⚙ 連線設定」選介面、通道與 Node，按 OK，再按工具列的「✔」連線；之後按「✔」就用上次的設定。
+  只提供 Windows 版（Windows 10/11 x64），不提供 Linux 版。
 
 安裝資料夾裡的檔案
   DexmartHMI.exe                     Windows 10/11 x64，不需安裝 Python。
@@ -37,32 +39,30 @@ Dexmart 關節模組（PJI57／PJI78／PJI106）的參數、監視、診斷與 �
     「⚙ 連線設定」的介面選「UART（RS-485）」，選序列埠，鮑率 115200、站號 255（與 A_HMI 預設相同），按 OK 再按「✔」。
     一個序列埠連一台驅動器。可用：參數、參數檔、監視、診斷、Net IO、Multi-Drive／Lite、Mini-Master、進階設定。
     MIT 與 CiA 402 需要 CAN。選 Modbus ASCII 時會自動改成 8、N、1（驅動器的 09-18 要先改成 ASCII 並斷電重開）。
-    Linux：使用者要在 dialout 群組才能開序列埠（sudo usermod -aG dialout $USER，登出再登入）。
     同一個序列埠不能同時給 A_HMI 和本程式用。細節見說明書 2.5。
-  開啟時會自動掃描介面上的 node 1–32（只讀取），找到就連線。沒找到時，狀態列會寫原因。
-  手動：「⚙ 連線設定」→「自動搜尋」會試每個通道與通訊設定，找到後列出結果，按 OK 連線。
+  按「✔」時只讀取連線設定裡填的 Node（預設 6）。gs_usb 送不出去或沒有 Node 回應時，程式自動搜尋所有 gs_usb 通道，
+  找到的驅動器列出來，按 OK 才連線。
+  不知道通訊設定時：「⚙ 連線設定」→「自動搜尋」會試每個通道與通訊設定，找到後列出結果，按 OK 才連線。
 
 連不上時（依序檢查）
   1. 找不到轉接器：換 USB 孔或線，拔插一次。
-     gs_usb：Linux 用 ip -br link 確認有 can0；Windows 在裝置管理員確認轉接器用的是 WinUSB 驅動（不是時重新執行安裝檔並勾選驅動）。換了 USB 孔，Windows 可能要重綁一次。
-     gs_usb 在 Linux 是 DOWN：執行 sudo ip link set can0 type can bitrate 1000000 && sudo ip link set can0 up。
-     gs_usb 在 Windows 開不起來：WinUSB 同時只給一個程式用，先關掉其他 CAN 工具。
+     gs_usb：在裝置管理員確認轉接器用的是 WinUSB 驅動（不是時重新執行安裝檔並勾選驅動）。換了 USB 孔，可能要重綁一次。
+     gs_usb 開不起來：WinUSB 同時只給一個程式用，先關掉其他 CAN 工具。
   2. is in use by another program：轉接器同時只能一個程式開。關掉其他 HMI、A_HMI、CAN 工具，或拔插 USB。
   3. 轉接器有開，但掃不到 node：
-     - 馬達有上電嗎？
+     - 驅動器有上電嗎？
      - 通道對嗎？接了兩支轉接器時，用「自動搜尋」找出馬達在哪一個。
      - CAN_H／CAN_L 有沒有接反？線要接牢。匯流排兩端各要一個 120 Ω 終端。
      - 驅動器的 CAN 速率要是 1 Mbps。
-  4. 以上都對還是沒回應：先拔插轉接器 USB，再把馬達斷電重開，然後重掃。
-  5. ip -details link show can0 要是 UP、ERROR-ACTIVE。如果是 ERROR-PASSIVE 或 BUS-OFF，執行 sudo ip link set can0 down && sudo ip link set can0 up。
-  6. 還是不行：用 幫助 → 匯出診斷包…，把 zip 連同操作步驟交給 Dexmart 的聯絡窗口。
+  4. 以上都對還是沒回應：先拔插轉接器 USB，再把驅動器斷電重開，然後重新連線。
+  5. 還是不行：用 幫助 → 匯出診斷包…，把 zip 連同操作步驟交給 Dexmart（聯絡方式見下方「聯絡我們」）。
 
 試用與設定
   全部命令列參數：--help。
-  設定檔：Windows %APPDATA%\dexmart_hmi\settings.json，Linux ~/.config/dexmart_hmi/settings.json。出問題可刪掉。
-  資訊視窗（驅動器資料）列出型號來源、參數檔來源、外部資料夾路徑與讀取失敗原因。
-  日誌：Linux ~/.config/dexmart_hmi/logs/、Windows %APPDATA%\dexmart_hmi\logs\，每天一檔，保留 14 天。
-  回報問題：幫助 → 匯出診斷包…，把存出的 zip（日誌、設定、版本與各 node 的識別資訊）附上。
+  設定檔：%APPDATA%\dexmart_hmi\settings.json。出問題可刪掉。
+  檢視 → 驅動器資料列出使用的參數說明檔與來源、外部參數檔資料夾與參數檔的問題。
+  日誌：%APPDATA%\dexmart_hmi\logs\，每天一檔，保留 14 天。
+  回報問題：幫助 → 匯出診斷包…，把存出的 zip（日誌、設定、版本與各 node 的識別資訊）連同操作步驟寄給 Dexmart（見「聯絡我們」）。
 
 安全
   緊急處置：1. 立即切斷馬達電源。2. 按 ■ 或 Esc（對全部馬達送停止，釋放扭力）。
@@ -71,7 +71,10 @@ Dexmart 關節模組（PJI57／PJI78／PJI106）的參數、監視、診斷與 �
   （驅動器保持最後的力矩）；轉接器被拔掉；程式跳出「停止命令沒有送出／沒有確認」的訊息。
   讓馬達出力前，確認機構與負載安全；有負載時，停止會讓負載落下。
   力矩模式（CiA 402 的 PT）不保持位置：Enable 後軸可以自由轉動，「歸零」只放掉力矩，不煞車。
-  每個控制視窗的標題與確認框的第一行都寫出 Node 與型號：按「是」之前先確認是要動的那一顆。
+  每個控制視窗的標題與確認框的第一行都寫出 Node：按「是」之前先確認是要動的那一顆。
   寫入 EEP 前會先詢問；寫入整個參數檔前會先備份驅動器的 EEP（設定資料夾的 backups/）。
-  尚未在實機測試：有負載、多顆同時 MIT、新版參數檔的驅動板、外部 driverlist 資料夾。
+  尚未在實機測試：有負載、三顆以上同時 MIT、新版參數檔的驅動板、外部 driverlist 資料夾。
   第一次使用先只讀取，再空載、低速、低力矩測試。已知限制見 DexmartHMI-Manual.pdf 第 8 章。
+
+聯絡我們
+  https://www.dexmart.com.tw/contact

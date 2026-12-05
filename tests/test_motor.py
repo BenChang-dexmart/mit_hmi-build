@@ -22,6 +22,7 @@ from dexmart.errors import (
 from dexmart.frame import Frame
 from dexmart.motor import Motor
 from dexmart.params import RAM_BASE, load_params
+from dexmart.session import SECONDS_A_TRANSFER_WAITS_FOR_STOPS
 
 
 def test_identity(bench):
@@ -2495,18 +2496,19 @@ def test_the_net_io_stop_does_not_hold_up_the_x_write_it_waits_for(rig):
     motor.prepare()
     motor.write_net_io(1, confirm=True)
     stopper = threading.Thread(target=motor.stop_net_io, kwargs={"confirm": True})
+    goes_out_from = []
 
     def the_stop_starts_to_wait_for_this_write():
         stopper.start()
         time.sleep(0.05)
+        goes_out_from.append(time.monotonic())
         return False
 
-    asked = time.monotonic()
     motor.write_net_io(2, confirm=True, stop=the_stop_starts_to_wait_for_this_write)
-    waited = time.monotonic() - asked
+    waited = time.monotonic() - goes_out_from[0]
     stopper.join(5)
     assert not stopper.is_alive() and drive.od[(0x3014, 0)] == 0
-    assert waited < 0.3, f"the X write took {waited:.2f} s"
+    assert waited < SECONDS_A_TRANSFER_WAITS_FOR_STOPS / 2, f"the X write took {waited:.2f} s"
 
 
 @pytest.mark.parametrize(
@@ -2523,15 +2525,16 @@ def test_a_gated_net_io_stop_does_not_hold_up_the_write_it_waits_for(rig, stop):
     motor.prepare()
     drive.od[(0x3014, 0)] = 1
     stopper = threading.Thread(target=stop, args=(motor,))
+    goes_out_from = []
 
     def the_stop_starts_to_wait_for_this_write():
         stopper.start()
         time.sleep(0.05)
+        goes_out_from.append(time.monotonic())
         return False
 
-    asked = time.monotonic()
     motor.write_access_level(3, stop=the_stop_starts_to_wait_for_this_write)
-    waited = time.monotonic() - asked
+    waited = time.monotonic() - goes_out_from[0]
     stopper.join(5)
     assert not stopper.is_alive() and drive.od[(0x3014, 0)] == 0
-    assert waited < 0.3, f"the write took {waited:.2f} s"
+    assert waited < SECONDS_A_TRANSFER_WAITS_FOR_STOPS / 2, f"the write took {waited:.2f} s"

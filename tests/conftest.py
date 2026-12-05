@@ -46,23 +46,28 @@ def press_beside(rig):
     controller, _, _ = rig
     transport = controller.transport
     bus_send, requests_from_the_one_in_flight_on, busy_on = transport.send, [], threading.Event()
-    long_enough_for_the_other_thread_to_get_in = 0.05
+    long_enough_for_the_stop_to_begin = 0.05
+    long_enough_for_the_busy_thread_to_get_in = 0.02
 
     def send_node_6_requests_slowly(frame):
         kind = {2: "read", 1: "write"}.get(frame.data[0] >> 5) if 0x600 < frame.can_id < 0x680 else None
         if kind:
             index = int.from_bytes(frame.data[1:3], "little")
             requests_from_the_one_in_flight_on.append(SdoRequest(frame.can_id - 0x600, kind, index))
-            if frame.can_id == 0x606:
-                time.sleep(long_enough_for_the_other_thread_to_get_in)
+            if frame.can_id == 0x606 and threading.current_thread() is threads[0]:
+                time.sleep(long_enough_for_the_stop_to_begin)
+            elif frame.can_id == 0x606:
+                time.sleep(long_enough_for_the_busy_thread_to_get_in)
         bus_send(frame)
+
+    threads = []
 
     def press(busy, stop):
         def keep_busy():
             while busy_on.is_set():
                 busy()
 
-        threads = [threading.Thread(target=keep_busy), threading.Thread(target=stop)]
+        threads[:] = [threading.Thread(target=keep_busy), threading.Thread(target=stop)]
         transport.send = send_node_6_requests_slowly
         busy_on.set()
         threads[0].start()

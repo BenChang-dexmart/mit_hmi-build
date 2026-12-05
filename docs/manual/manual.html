@@ -228,7 +228,7 @@ code { font-family: "Noto Sans Mono CJK TC", monospace; font-size: 9.5pt; backgr
 <li>通訊協議：Modbus RTU 或 Modbus ASCII，要與驅動器的設定相同（參數 09-18 Bit0：0 = RTU、1 = ASCII，寫 EEP 後要斷電重開才生效）。PJI 驅動器的 ASCII 也是 8 個資料位元、無同位、1 個停止位元（8N1），選 Modbus ASCII 時資料位元、同位、停止位元會自動改成 8、N、1。</li>
 <li>RS-232 / RS-485 與站號（Slave ID）：選 RS-485 時用站號欄的值（預設 255）；選 RS-232 時固定用 17，與 A_HMI 相同，站號欄停用。<span class="unv" data-mark="M08" data-step="35「未做：RS232」">尚未經實機驗證</span></li>
 </ul>
-<p>一個序列埠只連一台驅動器，Node 取自驅動器的 09-19。程式開啟時不掃描，直接用設定的序列埠與站號連線。</p>
+<p>一個序列埠只連一台驅動器，Node 取自驅動器的 09-19。按 ✔ 時不掃描，直接用設定的序列埠與站號連線。</p>
 <table>
 <tr><th style="width:30%">UART 連線</th><th>功能</th></tr>
 <tr><td>可以使用</td><td>參數讀寫、參數檔、參數複製、監視資料、歷史紀錄、診斷、多軸總覽、Net IO、Configure（C）、Alarm Reset（R）、進階設定、Multi-Drive／Lite、Mini-Master、Reset Drive</td></tr>
@@ -700,9 +700,9 @@ DELAY 500</pre>
 <tr><td>I01SMD1 參數檔</td><td>本版沒有內建參數檔，只能讀取。</td></tr>
 <tr><td>Windows 安裝檔簽章</td><td>Setup.exe 沒有程式碼簽章，會出現 SmartScreen 警告。</td></tr>
 <tr><td>PJI57</td><td>尚未在實機測試。</td></tr>
-<tr><td>CiA 402 停止要等 SDO</td><td>CiA 402 的停止（■、Esc 與 CiA 402 視窗的停止按鈕）以 SDO 寫入 6040h，要等正在進行的一筆 SDO 讀寫結束才送出。驅動器沒有回應時，停止最多晚約一次 SDO 逾時（預設 1 秒，見 7.2）。在 OD 分頁手動寫入 6040h 的停止字，還要等進行中的 CiA 402 移動指令寫完，可能更久。需要立即停止時，切斷馬達電源。</td></tr>
+<tr><td>CiA 402 停止要等 SDO</td><td>CiA 402 的停止（■、Esc 與 CiA 402 視窗的停止按鈕）以 SDO 寫入 6040h，要等正在進行的 SDO 讀寫結束才送出。驅動器沒有回應時：Quick stop、Disable Voltage 與只連一顆時的 ■／Esc，最多晚約一次 SDO 逾時（預設 1 秒，見 7.2）；Halt 送出前先讀狀態，約晚 3～4 秒；連多顆時按 ■／Esc，若有一顆用過 Net IO 的 Node 已經離線，其他 CiA 402 軸的停止也要多等約 3 秒。在 OD 分頁手動寫入 6040h 的停止字，還要等進行中的 CiA 402 移動指令寫完，可能更久。需要立即停止時，切斷馬達電源。</td></tr>
 <tr><td>Enable 與停止同時按下</td><td>MIT 的 Enable 還沒送完時按 Disable、■ 或 Esc，Enable 命令可能在停止之後才送到驅動器，馬達會出力最多約 0.3 秒，之後程式再送一次停止。</td></tr>
-<tr><td>離線的 Node 拖慢畫面</td><td>所有 SDO 讀寫依序執行。重試一顆離線的 Node 時要等滿 SDO 逾時（預設 1 秒），這段時間其他視窗的更新會延後，畫面看起來像停住，不是當機。</td></tr>
+<tr><td>離線的 Node 拖慢畫面</td><td>所有 SDO 讀寫依序執行。重試一顆離線的 Node 時，每次約等 3 秒（讀取最多試三次，每次等滿 SDO 逾時，預設 1 秒），這段時間其他視窗的更新會延後，畫面看起來像停住，不是當機。</td></tr>
 <tr><td>存取等級寫入驅動器</td><td>按 Ok 時程式把等級寫入驅動器（CAN：物件 3064h sub 7Bh；UART：Modbus 647Bh；取自 A_HMI）。驅動器收到等級後內部做什麼沒有文件；驅動器不接受時只記錄在紀錄檔，程式內的存取等級照常生效。</td></tr>
 </table>
 
@@ -722,7 +722,7 @@ DELAY 500</pre>
 <tr><td>寫入預設值、最大值、最小值</td><td>存取等級 3 從小算盤寫驅動器的預設值表與最大／最小值表（見 3.2），只在模擬下測過。驅動器是否接受這些寫入、斷電後是否保留、「參數回復預設」是否改用新的預設值，都還沒有在實機確認。</td></tr>
 <tr><td>診斷 Table03 列</td><td>依 A_HMI 的規則解讀（來源欄顯示參數檔指出的參數），只在模擬下測過。這些列的數值是否等於所指參數的值，沒有在實機驗證。</td></tr>
 <tr><td>外部參數檔資料夾</td><td><code>driverlist/</code> 放新檔案的流程（系列子資料夾與最上層）只在模擬下測過。</td></tr>
-<tr><td>OD 分頁</td><td>見 7.5。唯讀部分已在實機驗證（PJI106 韌體 V0101）：OD 分頁顯示、EDS 選用最接近的 V0100（156 個物件）、全部展開重讀 1872 列有值，沒有 SDO abort 也沒有逾時（6 列只能寫的物件不讀）、參數物件的值與參數頁相同、雙擊唯讀物件只提示、沒有送出任何寫入。60E3h 在 EDS 是單一數值，驅動器回 1 byte（個數 31），以驅動器為準。之後用安裝版的執行檔再驗一次（PJI106 韌體 V0101）：Linux 上全部重新讀取沒有 abort，Windows 11 上 OD 分頁可讀值。尚未在實機驗證：雙擊參數物件的寫入、MIT 連續送出時讀 OD、讀取途中插入 Net IO「全部取消」、UART 連線時停用（見 7.5 的記號）。</td></tr>
+<tr><td>OD 分頁</td><td>見 7.5。唯讀部分已在實機驗證（PJI106 韌體 V0101）：OD 分頁顯示、EDS 選用最接近的 V0100（156 個物件）、全部展開重讀 1872 列有值，沒有 SDO abort 也沒有逾時（6 列只能寫的物件不讀）、參數物件的值與參數頁相同、雙擊唯讀物件只提示、沒有送出任何寫入。60E3h 在 EDS 是單一數值，驅動器回 1 byte（個數 31），以驅動器為準。之後用打包好的執行檔再驗一次（PJI106 韌體 V0101）：Linux 上全部重新讀取沒有 abort，Windows 11 上 OD 分頁可讀值。尚未在實機驗證：雙擊參數物件的寫入、MIT 連續送出時讀 OD、讀取途中插入 Net IO「全部取消」、UART 連線時停用（見 7.5 的記號）。</td></tr>
 </table>
 
 <h2>8.3 尚未在實機測試的情境</h2>
@@ -734,7 +734,7 @@ DELAY 500</pre>
 <tr><td>參數複製</td><td>1.8.0 之前的視窗實機只驗證過 PJI106 → PJI106（同韌體，一顆目標）；重做後的視窗（3.6）<span class="unv" data-mark="M31" data-step="49；1.5.0 實機驗收">尚未經實機驗證</span>。01-23、01-24（位置校正值）與名稱含 Offset 的參數是每顆各自的值，預設不複製。不同型號或韌體之間的複製未驗證。</td></tr>
 <tr><td>Multi-Drive 三顆以上</td><td>Multi-Drive／Lite 視窗只驗證到兩顆；Lite 沒有回傳時每列相隔 0.3 秒送出。</td></tr>
 <tr><td>Net IO</td><td>已在實機測過（PJI106、CAN、Speed 模式）：FWD、反轉、FREE、全部取消；FD 停不住 Net IO 的運轉，緊急停止與中斷連線會把輸入設為 OFF 來停。未測：SERVO-ON 的作用、D0／D1、Duty／Position 模式、反向邏輯（09-16）、UART 連線上的緊急停止。</td></tr>
-<tr><td>Windows</td><td>前一版的 Setup.exe 已在一台 Windows 11 電腦上裝好 WinUSB 驅動並連線（PJI106）。本版的安裝精靈（安裝成資料夾、繁體中文／English）尚未在 Windows 實機安裝或從舊版升級；Windows 100%／125%／150% 縮放的版面未檢查。</td></tr>
+<tr><td>Windows</td><td>1.8.0 的 Setup.exe 已在一台 Windows 11 電腦上裝好 WinUSB 驅動並連線（PJI106）。本版的安裝精靈（安裝成資料夾、繁體中文／English）尚未在 Windows 實機安裝或從舊版升級；Windows 100%／125%／150% 縮放的版面未檢查。</td></tr>
 <tr><td>Alarm Reset</td><td>Net IO 的 ALM-RST 在實機清掉過 EXT-ERROR 產生的警報 15（PJI106，Speed 模式）。工具列 R（Alarm Reset）清不掉 CAN 通訊逾時的警報 21，要用 CiA 402 的 Fault reset；R 對其他警報的效果未驗證。</td></tr>
 <tr><td>回饋力矩</td><td>回饋力矩有約 ±0.5 Nm 的量測偏移，原因尚未確認。</td></tr>
 </table>

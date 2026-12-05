@@ -1096,3 +1096,39 @@ def test_zero_torque_does_not_hold_up_the_write_it_waits_for(cia):
     waited = time.monotonic() - asked
     zero.join(5)
     assert not zero.is_alive() and waited < 0.3, f"the write took {waited:.2f} s"
+
+
+@pytest.mark.parametrize("stop", ["halt", "shutdown", "quick_stop"])
+def test_reads_of_another_node_pause_about_one_sdo_timeout_at_a_time_while_a_stop_gets_no_answer(stop):
+    from dexmart import Controller, MockDrive
+
+    sdo_timeout = 0.4
+    controller = Controller.mock(MockDrive(6), MockDrive(7), sdo_timeout=sdo_timeout)
+    reading = threading.Event()
+    reading.set()
+    try:
+        silent, answering = (controller.add_motor(node, watchdog=None) for node in (6, 7))
+        bus_send = controller.transport.send
+        controller.transport.send = lambda frame: None if frame.can_id == 0x606 else bus_send(frame)
+        read_at = []
+
+        def read_on():
+            while reading.is_set():
+                answering.read_object(0x6041, 0)
+                read_at.append(time.monotonic())
+
+        reader = threading.Thread(target=read_on)
+        reader.start()
+        time.sleep(0.1)
+        pressed = time.monotonic()
+        getattr(silent.cia402(), stop)()
+        ended = time.monotonic()
+        time.sleep(0.1)
+        reading.clear()
+        reader.join(5)
+        during = [at for at in read_at if pressed - 0.05 <= at <= ended + 0.1]
+        longest = max(later - earlier for earlier, later in zip(during, during[1:], strict=False))
+        assert longest < 1.6 * sdo_timeout, f"reads of node 7 stood still for {longest:.2f} s"
+    finally:
+        reading.clear()
+        controller.close()

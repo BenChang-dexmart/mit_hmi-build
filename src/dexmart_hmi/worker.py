@@ -17,6 +17,7 @@ from dexmart.errors import (
     TransportError,
 )
 
+from . import log
 from .i18n import T
 
 # Status bar texts, after A_HMI (manual p.4); CAN has no LRC/CRC, so "Frame Error" means an SDO protocol error.
@@ -128,12 +129,19 @@ class Worker:
     def submit(self, fn, done=None, error=None, *, keep: bool = False, now: bool = False) -> None:
         """keep=True: the job survives clear() (used for Controller.close). now=True: fn is a stop and runs
         at once on a thread of its own, never behind the job that runs or the queue; clear() cannot drop it.
-        Its result comes back through the pump like any job's."""
+        Its result comes back through the pump like any job's. When no thread can start for it, it waits in
+        the queue as a kept job."""
         with self._count:
             self._undelivered += 1
         if now:
-            threading.Thread(target=self._do, args=(fn, done, error), name="hmi-stop", daemon=True).start()
-        else:
+            try:
+                threading.Thread(
+                    target=self._do, args=(fn, done, error), name="hmi-stop", daemon=True
+                ).start()
+            except RuntimeError as exc:
+                log.error("stop thread not started: the stop waits in the worker queue", error=str(exc))
+                now, keep = False, True
+        if not now:
             self._jobs.put((fn, done, error, keep))
         if self._idle_timer is not None and threading.current_thread() is threading.main_thread():
             self._root.after_cancel(self._idle_timer)  # Tk calls only from its own thread

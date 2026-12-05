@@ -727,7 +727,7 @@ class ObjectDialog(tk.Toplevel):
             keep=is_stop,
             on_error=release,
             writes_params=True,
-            stop_for=m if object_is_cia402_stop(entry.index, entry.encode(value)) else None,
+            stop_for=m if object_is_cia402_stop(entry, entry.encode(value)) else None,
         )
 
     def _stopped(self) -> bool:

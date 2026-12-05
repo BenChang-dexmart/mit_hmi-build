@@ -209,8 +209,11 @@ def object_is_stop(index: int, raw: int) -> bool:
     return (index, raw) in _STOP_WRITES
 
 
-def object_is_cia402_stop(index: int, raw: int) -> bool:
-    return index == 0x6040 and object_is_stop(index, raw)
+def object_is_cia402_stop(entry: OdEntry, raw: int) -> bool:
+    """Disable voltage or quick stop for the controlword itself, the two bytes at 6040h:00h that
+    Cia402.stop_from_object sends. Another sub-index or size is not that frame: write_object sends it as the
+    entry says."""
+    return (entry.index, entry.sub, entry.size) == (0x6040, 0, 2) and object_is_stop(entry.index, raw)
 
 
 def _send_rpdo_allowed(mapping, values) -> bool:
@@ -581,7 +584,7 @@ class Motor:
         if route is ObjectPath.PARAMETER:
             self._write_parameter_object(entry, raw, stopped)
             return value
-        if object_is_cia402_stop(entry.index, raw):
+        if object_is_cia402_stop(entry, raw):
             self.enable_attempted = True
             self.cia402().stop_from_object(raw)
             return self._read_back_unless_mit_is_on_or_closed(entry, value, where)

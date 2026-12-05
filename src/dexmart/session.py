@@ -50,9 +50,11 @@ class _Unawaited:
     forget_at: float
 
 
-class _Flight(NamedTuple):
+@dataclass(eq=False)
+class _Flight:
     request: _Request
     stops_sent_before: tuple[_Unawaited, ...]
+    answered: bool = False
 
 
 class Session:
@@ -114,6 +116,7 @@ class Session:
             flight = self._sdo_flight
             if flight is not None and flight.request.answered_by(frame):
                 if not (flight.stops_sent_before and self._answers_a_stop_sent_before(flight, frame)):
+                    flight.answered = True
                     self._sdo_replies.put(frame.data)
             elif self._unawaited and self._answers_an_unawaited_stop(frame):
                 pass
@@ -254,7 +257,8 @@ class Session:
         one SDO server answering in turn gives it; docs/ACCEPTANCE.md step 73 (a) records the drive's order.
         When every one of them is the exchange's own request (the frame sent ahead of this stop), the
         exchange takes the reply: whichever of the two the drive served, it was that value. The other answer
-        may still come, until the SDO timeout from now."""
+        may still come, until the SDO timeout from now; one that comes while the exchange is still in flight
+        is theirs."""
         now = time.monotonic()
         with self._outstanding_lock:
             unanswered = [
@@ -262,12 +266,12 @@ class Session:
                 for stop in flight.stops_sent_before
                 if stop in self._unawaited and stop.forget_at > now and stop.request.answered_by(frame)
             ]
-            if all(stop.request == flight.request for stop in unanswered):
-                for stop in unanswered:
-                    stop.forget_at = now + self.sdo_timeout
-                return False
-            self._unawaited.remove(unanswered[0])
-            return True
+            if unanswered and (flight.answered or any(stop.request != flight.request for stop in unanswered)):
+                self._unawaited.remove(unanswered[0])
+                return True
+            for stop in unanswered:
+                stop.forget_at = now + self.sdo_timeout
+            return False
 
     def _exchange_locked(self, node: int, request: bytes, gated: bool) -> bytes:
         self._check_open()

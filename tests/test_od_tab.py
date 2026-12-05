@@ -1348,6 +1348,103 @@ def test_an_emergency_stop_keeps_a_queued_object_write_that_is_itself_a_stop(app
     assert ("down", int(iid, 16), 0) in _sdo(app, start)
 
 
+def test_a_stop_word_typed_in_the_od_tab_does_not_wait_for_the_job_the_worker_runs(app, boxes, monkeypatch):
+    od = _show(app)
+    _connect(app)
+    app.set_access_level(3)
+    drive = _drive(app)
+    _settle(app)
+    gate = _queue_object_write(app, od, "6040", "2", monkeypatch)
+    try:
+        _until(app, lambda: drive.controlwords[-1:] == [0x02], timeout=2.0)
+    finally:
+        gate.set()
+    _until(app, lambda: app.param_writes == 0)
+    assert od.tree.set("6040", "value").startswith("2 ") and not boxes
+
+
+def test_an_enable_confirmed_before_a_stop_word_typed_in_the_od_tab_does_not_energize_the_motor(
+    app, boxes, monkeypatch
+):
+    od = _show(app)
+    _connect(app)
+    app.set_access_level(3)
+    drive = _drive(app)
+    drive.ram[(1, 11)] = 5
+    drive.ram[(5, 23)] = 500
+    _settle(app)
+    app.open_cia402()
+    page = app.cia402.page
+    page.do_prepare()
+    _until(app, lambda: app.motor.cia402().prepared)
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda *a, **k: True)
+    _double_click(app, od, "6040")
+    _until(app, lambda: _object_dialogs(app))
+    [dialog] = _object_dialogs(app)
+    gate = threading.Event()
+    app.worker.submit(lambda: gate.wait(5))
+    page.do_enable()
+    assert page._busy
+    dialog.value.set("0")
+    dialog._ok()
+    try:
+        _until(app, lambda: drive.controlwords[-1:] == [0x00], timeout=2.0)
+    finally:
+        gate.set()
+    _until(app, lambda: not page._busy and app.param_writes == 0)
+    _pump(app, 0.3)
+    assert 0x0F not in drive.controlwords and app.motor.cia402().state() == "switch_on_disabled"
+
+
+@pytest.mark.parametrize("fault", ["sdo_abort", "sdo_timeout"], ids=["refused", "lost"])
+def test_a_stop_word_typed_in_the_od_tab_that_the_drive_did_not_confirm_is_an_error_box(
+    app, boxes, monkeypatch, fault
+):
+    od = _show(app)
+    _connect(app)
+    app.set_access_level(3)
+    drive = _drive(app)
+    _settle(app)
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda *a, **k: True)
+    _double_click(app, od, "6040")
+    _until(app, lambda: _object_dialogs(app))
+    [dialog] = _object_dialogs(app)
+    _until(app, lambda: not app.worker.busy())
+    drive.inject = fault
+    dialog.value.set("2")
+    dialog._ok()
+    _until(app, lambda: app.param_writes == 0)
+    _pump(app, 0.3)
+    assert [(kind, title) for kind, title, *_ in boxes] == [("showerror", T("寫入 {o}", o="6040h"))]
+    assert T("已寫入") not in app.status_label.cget("text")
+    assert drive.controlwords == [0x02], "the stop word was not sent again"
+
+
+def test_a_disconnect_that_overtakes_the_read_back_of_a_typed_stop_word_shows_no_error_box(
+    app, boxes, monkeypatch
+):
+    od = _show(app)
+    _connect(app)
+    app.set_access_level(3)
+    drive = _drive(app)
+    _settle(app)
+    motor, session = app.motor, app.controller.session
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda *a, **k: True)
+    _double_click(app, od, "6040")
+    _until(app, lambda: _object_dialogs(app))
+    [dialog] = _object_dialogs(app)
+    _until(app, lambda: not app.worker.busy())
+    with motor._op_lock:  # the read-back waits here while the disconnect closes the session
+        dialog.value.set("0")
+        dialog._ok()
+        _until(app, lambda: drive.controlwords == [0x00] and not motor.cia402().enabled, timeout=2.0)
+        app.disconnect()
+        _until(app, lambda: session._closed.is_set())
+    _until(app, lambda: app.param_writes == 0)
+    _pump(app, 0.3)
+    assert not boxes and drive.controlwords == [0x00]
+
+
 def test_net_io_all_off_drops_an_x_queued_from_the_od_tab(app, boxes, monkeypatch):
     """全部取消 is a stop for its axis (user 2026-12-01): an X other than 0 queued before it does not go out."""
     od = _show(app)

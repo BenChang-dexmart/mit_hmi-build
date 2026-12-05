@@ -1,3 +1,4 @@
+import contextlib
 import threading
 import time
 
@@ -188,3 +189,93 @@ def test_session_refuses_a_timeout_that_would_block_or_crash(bad):
     with pytest.raises(ConfigError):
         Controller(transport, sdo_timeout=bad)
     assert transport.closed  # no RX thread left running on the adapter
+
+
+def test_a_waiting_stop_takes_the_node_lock_before_waiters_that_came_first_and_they_follow(setup):
+    session, _, _ = setup
+    lock, order = session.node_lock(6), []
+
+    def take(name, stop):
+        with session.stops_first() if stop else contextlib.nullcontext(), lock:
+            order.append(name)
+
+    threads = []
+    with lock:
+        for name, stop in (("read 1", False), ("read 2", False), ("stop", True)):
+            threads.append(threading.Thread(target=take, args=(name, stop)))
+            threads[-1].start()
+            time.sleep(0.05)  # each waits for the lock before the next one starts
+    for thread in threads:
+        thread.join(5)
+    assert order[0] == "stop" and sorted(order[1:]) == ["read 1", "read 2"]
+
+
+def test_the_node_lock_admits_one_thread_at_a_time_and_its_owner_again(setup):
+    session, _, _ = setup
+    lock, inside, most, done = session.node_lock(6), 0, 0, []
+
+    def work(stop):
+        nonlocal inside, most
+        for _ in range(200):
+            with session.stops_first() if stop else contextlib.nullcontext(), lock, lock:
+                inside += 1
+                most = max(most, inside)
+                time.sleep(0)  # another thread runs while this one is inside
+                inside -= 1
+        done.append(stop)
+
+    threads = [threading.Thread(target=work, args=(stop,)) for stop in (False, False, False, True, True)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(20)
+    assert most == 1 and len(done) == 5
+    with pytest.raises(RuntimeError):
+        lock.release()  # not held
+
+
+def test_one_sdo_request_is_out_at_a_time_while_stops_and_reads_compete():
+    from dexmart import Controller
+
+    drives = [MockDrive(6), MockDrive(7)]
+    controller = Controller.mock(*drives, sdo_timeout=1.0)
+    try:
+        motors = [controller.add_motor(d.node, watchdog=None) for d in drives]
+        log = []
+
+        def tap(direction, frame):
+            if direction == "tx" and 0x600 < frame.can_id < 0x680:
+                log.append("request")
+            elif direction == "rx" and 0x580 < frame.can_id < 0x600:
+                log.append("reply")
+
+        controller.session.tap = tap
+
+        def reads(motor):
+            for _ in range(300):
+                motor.read_object(0x6041, 0)
+
+        def stops(motor):
+            for _ in range(40):
+                motor.cia402().quick_stop()
+                motor.cia402().halt()
+
+        threads = [threading.Thread(target=fn, args=(m,)) for m in motors for fn in (reads, reads, stops)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(30)
+            assert not thread.is_alive()
+        requests = replies = 0
+        for event in log:
+            if event == "request":
+                assert replies == requests, (
+                    f"request {requests + 1} left before request {requests} was answered"
+                )
+                requests += 1
+            else:
+                replies += 1
+        assert requests == replies == 2 * (2 * 300) + 2 * 40 * 3
+    finally:
+        controller.session.tap = None
+        controller.close()

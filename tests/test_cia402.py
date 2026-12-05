@@ -1,5 +1,4 @@
 import contextlib
-import sys
 import threading
 import time
 
@@ -881,13 +880,6 @@ def test_homing_methods_reads_the_drive_list(rig):
     assert m.cia402().homing_methods() == [*range(1, 15), *range(17, 31), 33, 34, 37]
 
 
-@pytest.mark.xfail(
-    sys.version_info < (3, 14),
-    reason="known limit, ACCEPTANCE step 74 (d): before Python 3.14 a released lock goes back to the thread that "
-    "takes it again at once, so the stop word waits for every attempt of the read (1.50 s here on 3.13, the "
-    "release build)",
-    strict=False,
-)
 def test_a_stop_word_goes_out_between_two_attempts_of_a_read_that_retries(cia):
     controller, motor, drive, c = cia
     c.enable_operation(confirm=True)
@@ -918,3 +910,82 @@ def test_a_stop_word_goes_out_between_two_attempts_of_a_read_that_retries(cia):
     stopper.join(5)
     reader.join(5)
     assert stop_words() and waited < 0.9, f"the stop word left {waited:.2f} s after the press"
+
+
+def _wait_for_a_request(sent, before):
+    end = time.monotonic() + 2.0
+    while len(sent) == before:
+        assert time.monotonic() < end, "the read never went out"
+        time.sleep(0.005)
+
+
+@pytest.mark.parametrize(
+    "stop, reads_before_the_word",
+    [
+        ("disable_voltage", []),
+        ("quick_stop", []),
+        ("halt", [0x6041]),
+        ("shutdown", [0x6041]),
+        ("disable_operation", [0x6041]),
+    ],
+)
+def test_a_cia402_stop_takes_the_sdo_channel_before_reads_that_waited_longer(
+    cia, stop, reads_before_the_word
+):
+    controller, motor, drive, c = cia
+    c.enable_operation(confirm=True)
+    controller.session.sdo_timeout = 0.4
+    drive.inject = (
+        "sdo_timeout"  # the next request gets no answer: the read in flight keeps the node for 0.4 s
+    )
+    sent = controller.transport.sent
+    before = len(sent)
+    got = {}
+
+    def read(index):
+        got[index] = motor.read_object(index, 0)
+
+    in_flight = threading.Thread(target=read, args=(0x6072,))
+    in_flight.start()
+    _wait_for_a_request(sent, before)
+    waiting = threading.Thread(target=read, args=(0x6064,))
+    waiting.start()
+    time.sleep(0.05)  # it waits for the node now, longer than the stop will have
+    stopper = threading.Thread(target=getattr(c, stop))
+    stopper.start()
+    for thread in (in_flight, waiting, stopper):
+        thread.join(5)
+        assert not thread.is_alive()
+    requests = [int.from_bytes(f.data[1:3], "little") for f in sent[before:] if f.can_id == 0x606]
+    word = requests.index(0x6040)
+    # after the read in flight nothing but the stop's own state read precedes the stop word
+    assert requests[0] == 0x6072 and requests[1:word] == reads_before_the_word, [hex(i) for i in requests]
+    assert sorted(got) == [0x6064, 0x6072]  # both reads went on after the stop
+
+
+def test_a_stop_word_goes_before_reads_of_other_nodes_that_waited_longer():
+    from dexmart import Controller, MockDrive
+
+    drives = {n: MockDrive(n) for n in (6, 7, 8)}
+    controller = Controller.mock(*drives.values(), sdo_timeout=0.4)
+    try:
+        motors = {n: controller.add_motor(n, watchdog=None) for n in drives}
+        drives[7].inject = "sdo_timeout"  # the read of node 7 keeps the bus's one SDO exchange for 0.4 s
+        sent = controller.transport.sent
+        before = len(sent)
+        in_flight = threading.Thread(target=motors[7].read_object, args=(0x6072, 0))
+        in_flight.start()
+        _wait_for_a_request(sent, before)
+        waiting = threading.Thread(target=motors[8].read_object, args=(0x6064, 0))
+        waiting.start()
+        time.sleep(0.05)  # node 8's read waits for the exchange now, longer than the stop will have
+        stopper = threading.Thread(target=motors[6].cia402().quick_stop)
+        stopper.start()
+        for thread in (in_flight, waiting, stopper):
+            thread.join(5)
+            assert not thread.is_alive()
+        requests = [(f.can_id - 0x600, int.from_bytes(f.data[1:3], "little")) for f in sent[before:]]
+        assert requests[:2] == [(7, 0x6072), (6, 0x6040)], requests
+        assert (8, 0x6064) in requests
+    finally:
+        controller.close()

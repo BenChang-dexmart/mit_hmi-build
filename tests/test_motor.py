@@ -1509,6 +1509,50 @@ def _net_io_x_writes(controller, since=0) -> list[int]:
     ]
 
 
+@pytest.mark.parametrize(
+    "stop", ["run_stops", "stop_net_io", "stop_net_io of an X this session did not write"]
+)
+def test_net_io_x_0_takes_the_sdo_channel_before_reads_that_waited_longer(rig, stop):
+    controller, motor, drive = rig
+    motor.prepare()
+    if stop == "stop_net_io of an X this session did not write":
+        drive.od[(0x3014, 0)] = 1
+    else:
+        motor.write_net_io(1, confirm=True)
+    controller.session.sdo_timeout = 0.4
+    drive.inject = (
+        "sdo_timeout"  # the next request gets no answer: the read in flight keeps the node for 0.4 s
+    )
+    sent = controller.transport.sent
+    before = len(sent)
+    in_flight = threading.Thread(target=motor.read_object, args=(0x6072, 0))
+    in_flight.start()
+    deadline = time.monotonic() + 2.0
+    while len(sent) == before:
+        assert time.monotonic() < deadline, "the read never went out"
+        time.sleep(0.005)
+    waiting = threading.Thread(target=motor.read_object, args=(0x6064, 0))
+    waiting.start()
+    time.sleep(0.05)  # it waits for the node now, longer than the stop will have
+    off = (
+        (lambda: controller.run_stops([motor]))
+        if stop == "run_stops"
+        else lambda: motor.stop_net_io(confirm=True)
+    )
+    stopper = threading.Thread(target=off)
+    stopper.start()
+    for thread in (in_flight, waiting, stopper):
+        thread.join(5)
+        assert not thread.is_alive()
+    requests = [
+        (f.data[0] >> 5, int.from_bytes(f.data[1:3], "little")) for f in sent[before:] if f.can_id == 0x606
+    ]
+    x_0 = requests.index((1, 0x3014))
+    behind = [index for _, index in requests[1:x_0] if index in (0x6072, 0x6064)]
+    assert requests[0] == (2, 0x6072) and not behind, requests
+    assert drive.od[(0x3014, 0)] == 0 and (2, 0x6064) in requests
+
+
 def test_after_a_stop_during_a_net_io_download_the_last_x_written_is_0(rig, monkeypatch):
     controller, motor, drive = rig
     motor.prepare()

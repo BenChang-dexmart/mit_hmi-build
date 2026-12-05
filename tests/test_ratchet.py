@@ -65,6 +65,13 @@ def test_fixed_finding_fails_until_update(tree, capsys):
     assert ratchet.main([]) == 0
 
 
+def test_a_message_that_quotes_code_like_a_rule_code_still_reports(tree, capsys):
+    ternary = 'def f(c):\n    if c:\n        x = ": A1: "\n    else:\n        x = "b"\n    return x\n'
+    (tree / "src" / "mod.py").write_text(ternary, encoding="utf-8")
+    assert ratchet.main([]) == 1
+    assert "SIM108" in capsys.readouterr().out
+
+
 def test_tests_are_covered_too(tree):
     (tree / "tests" / "test_x.py").write_text(RAISE_IN_EXCEPT, encoding="utf-8")
     assert ratchet.main([]) == 1

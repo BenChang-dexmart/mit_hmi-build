@@ -154,7 +154,8 @@ def main(argv: list[str] | None = None) -> int:
         failed = True
         print(f"{new} new ruff findings (rules {RULES}); fix them, do not add them to the baseline:")
         print("\n".join(added))
-        for code in sorted({m for line in added for m in re.findall(r": ([A-Z]+\d+): ", line)}):
+        codes = {m.group(1) for line in added if (m := re.search(r": ([A-Z]+\d+): ", line))}
+        for code in sorted(codes):
             print(f"{code}: {FIXES.get(code) or FIXES[code.rstrip('0123456789')]}")
     if broke:
         failed = True

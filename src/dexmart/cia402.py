@@ -262,10 +262,11 @@ class Cia402:
             return False
         return True
 
-    def _stop_word(self, word: int) -> None:
+    def _stop_word(self, word: int) -> Exception | None:
         """Ungated controlword write for stops: works when writes are blocked or close() is running.
 
         If the SDO exchange fails (RX dead, no reply) the same expedited download goes out unacknowledged.
+        Returns why the drive did not confirm the word, None when it did.
         """
         m = self._motor
         with self._stop_lock:
@@ -283,12 +284,16 @@ class Cia402:
                 self._enable_word = True  # halt keeps operation enabled
             try:
                 m._sdo_stop.write_u16(0x6040, 0, word)
-                self._sent_word(word)  # acknowledged; unacknowledged keeps the flag
-                if word == DISABLE_VOLTAGE:
-                    self.enabled = False  # acknowledged; unacknowledged keeps enabled so close() retries
             except Exception as exc:
-                log.warning("node %d: stop word %#06x not confirmed (%s); sent again", m.node, word, exc)
+                log.warning(
+                    "node %d: stop word %#06x not confirmed (%s); sending it again", m.node, word, exc
+                )
                 m._session.sdo_stop_unawaited(m.node, download_u16_request(0x6040, 0, word))
+                return exc
+            self._sent_word(word)  # acknowledged; unacknowledged keeps the flag
+            if word == DISABLE_VOLTAGE:
+                self.enabled = False  # acknowledged; unacknowledged keeps enabled so close() retries
+            return None
 
     # state
     def prepare(self) -> str:
@@ -394,9 +399,14 @@ class Cia402:
         self._stop_word(QUICK_STOP)
 
     def stop_from_object(self, raw: int) -> None:
-        """Motor.write_object's 6040h = disable voltage or quick stop (object_is_stop): that stop itself."""
+        """Motor.write_object's 6040h = disable voltage or quick stop (object_is_stop): that stop itself.
+        Raises what kept the drive from confirming the word, after the word went out a second time."""
+        if raw not in (DISABLE_VOLTAGE, QUICK_STOP):
+            raise ValueError(f"{raw:#06x} is not a stop word")
         self._mark_enabled()
-        {DISABLE_VOLTAGE: self.disable_voltage, QUICK_STOP: self.quick_stop}[raw]()
+        unconfirmed = self._stop_word(raw)
+        if unconfirmed is not None:
+            raise unconfirmed
 
     def halt(self) -> None:
         """Halt bit only while operating: 0x0F is "switch on + enable operation" (§17.1.4.1) and can

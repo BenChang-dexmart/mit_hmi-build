@@ -25,7 +25,7 @@ _CLOSED = object()
 
 
 class _StopMark(threading.local):
-    depth = 0  # how many Session.stops_first() blocks the calling thread is inside
+    stops_first_blocks_entered = 0
 
 
 class StopsFirstLock:
@@ -36,35 +36,36 @@ class StopsFirstLock:
 
     def __init__(self, mark: _StopMark):
         self._mark = mark
-        self._turn = threading.Condition(threading.Lock())  # guards the three fields below
+        self._state = threading.Condition(threading.Lock())
         self._owner: int | None = None
-        self._depth = 0
+        self._entries = 0
         self._stops_waiting = 0
 
     def acquire(self) -> None:
-        me, stop = threading.get_ident(), self._mark.depth > 0
-        with self._turn:
+        me = threading.get_ident()
+        with self._state:
             if self._owner == me:
-                self._depth += 1
+                self._entries += 1
                 return
-            self._stops_waiting += stop
-            try:
-                while self._owner is not None or (self._stops_waiting and not stop):
-                    self._turn.wait()
-                self._owner, self._depth = me, 1
-            finally:
-                if stop:
+            if self._mark.stops_first_blocks_entered:
+                self._stops_waiting += 1
+                try:
+                    self._state.wait_for(lambda: self._owner is None)
+                finally:
                     self._stops_waiting -= 1
-                    self._turn.notify_all()  # an interrupted wait too: nobody may wait for a stop that left
+                    self._state.notify_all()
+            else:
+                self._state.wait_for(lambda: self._owner is None and not self._stops_waiting)
+            self._owner, self._entries = me, 1
 
     def release(self) -> None:
-        with self._turn:
+        with self._state:
             if self._owner != threading.get_ident():
                 raise RuntimeError("cannot release a lock this thread does not hold")
-            self._depth -= 1
-            if not self._depth:
+            self._entries -= 1
+            if not self._entries:
                 self._owner = None
-                self._turn.notify_all()
+                self._state.notify_all()
 
     def __enter__(self) -> None:
         self.acquire()
@@ -114,11 +115,11 @@ class Session:
         thread that waits for them outside such a block: it waits for the node's transfer in flight, then for
         at most one exchange of another node. Only for the requests of one stop (its word, and a read the word
         depends on): reads wait as long as the calling thread keeps sending in here."""
-        self._stop_mark.depth += 1
+        self._stop_mark.stops_first_blocks_entered += 1
         try:
             yield
         finally:
-            self._stop_mark.depth -= 1
+            self._stop_mark.stops_first_blocks_entered -= 1
 
     def subscribe(self, can_id: int, handler: Callable[[Frame], None]) -> None:
         """Call `handler(frame)` on the RX thread for every frame with `can_id`."""

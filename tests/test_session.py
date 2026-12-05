@@ -204,7 +204,7 @@ def test_a_waiting_stop_takes_the_node_lock_before_waiters_that_came_first_and_t
         for name, stop in (("read 1", False), ("read 2", False), ("stop", True)):
             threads.append(threading.Thread(target=take, args=(name, stop)))
             threads[-1].start()
-            time.sleep(0.05)  # each waits for the lock before the next one starts
+            time.sleep(0.05)
     for thread in threads:
         thread.join(5)
     assert order[0] == "stop" and sorted(order[1:]) == ["read 1", "read 2"]
@@ -220,7 +220,7 @@ def test_the_node_lock_admits_one_thread_at_a_time_and_its_owner_again(setup):
             with session.stops_first() if stop else contextlib.nullcontext(), lock, lock:
                 inside += 1
                 most = max(most, inside)
-                time.sleep(0)  # another thread runs while this one is inside
+                time.sleep(0)
                 inside -= 1
         done.append(stop)
 
@@ -231,7 +231,7 @@ def test_the_node_lock_admits_one_thread_at_a_time_and_its_owner_again(setup):
         thread.join(20)
     assert most == 1 and len(done) == 5
     with pytest.raises(RuntimeError):
-        lock.release()  # not held
+        lock.release()
 
 
 def test_one_sdo_request_is_out_at_a_time_while_stops_and_reads_compete():

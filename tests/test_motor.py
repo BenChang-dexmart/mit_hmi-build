@@ -21,7 +21,7 @@ from dexmart.errors import (
 )
 from dexmart.frame import Frame
 from dexmart.motor import Motor
-from dexmart.params import load_params
+from dexmart.params import RAM_BASE, load_params
 
 
 def test_identity(bench):
@@ -1510,19 +1510,25 @@ def _net_io_x_writes(controller, since=0) -> list[int]:
 
 
 @pytest.mark.parametrize(
-    "stop", ["run_stops", "stop_net_io", "stop_net_io of an X this session did not write"]
+    "x_written_by_this_session, stop",
+    [
+        (True, lambda controller, motor: controller.run_stops([motor])),
+        (True, lambda controller, motor: motor.stop_net_io(confirm=True)),
+        (False, lambda controller, motor: motor.stop_net_io(confirm=True)),
+    ],
+    ids=["run_stops", "stop_net_io", "stop_net_io of an X from before the connection"],
 )
-def test_net_io_x_0_takes_the_sdo_channel_before_reads_that_waited_longer(rig, stop):
+def test_net_io_x_0_takes_the_sdo_channel_before_reads_that_waited_longer(
+    rig, x_written_by_this_session, stop
+):
     controller, motor, drive = rig
     motor.prepare()
-    if stop == "stop_net_io of an X this session did not write":
-        drive.od[(0x3014, 0)] = 1
-    else:
+    if x_written_by_this_session:
         motor.write_net_io(1, confirm=True)
+    else:
+        drive.od[(0x3014, 0)] = 1
     controller.session.sdo_timeout = 0.4
-    drive.inject = (
-        "sdo_timeout"  # the next request gets no answer: the read in flight keeps the node for 0.4 s
-    )
+    drive.inject = "sdo_timeout"
     sent = controller.transport.sent
     before = len(sent)
     in_flight = threading.Thread(target=motor.read_object, args=(0x6072, 0))
@@ -1533,13 +1539,8 @@ def test_net_io_x_0_takes_the_sdo_channel_before_reads_that_waited_longer(rig, s
         time.sleep(0.005)
     waiting = threading.Thread(target=motor.read_object, args=(0x6064, 0))
     waiting.start()
-    time.sleep(0.05)  # it waits for the node now, longer than the stop will have
-    off = (
-        (lambda: controller.run_stops([motor]))
-        if stop == "run_stops"
-        else lambda: motor.stop_net_io(confirm=True)
-    )
-    stopper = threading.Thread(target=off)
+    time.sleep(0.05)
+    stopper = threading.Thread(target=stop, args=(controller, motor))
     stopper.start()
     for thread in (in_flight, waiting, stopper):
         thread.join(5)
@@ -1547,8 +1548,8 @@ def test_net_io_x_0_takes_the_sdo_channel_before_reads_that_waited_longer(rig, s
     requests = [
         (f.data[0] >> 5, int.from_bytes(f.data[1:3], "little")) for f in sent[before:] if f.can_id == 0x606
     ]
-    # right after the read in flight: the 09-16 read that X = 0 depends on
-    assert requests[:2] == [(2, 0x6072), (2, 0x3045)] and (1, 0x3014) in requests, requests
+    ram_09_16 = (2, RAM_BASE + 9)
+    assert requests[:2] == [(2, 0x6072), ram_09_16] and (1, 0x3014) in requests, requests
     assert drive.od[(0x3014, 0)] == 0 and (2, 0x6064) in requests
 
 

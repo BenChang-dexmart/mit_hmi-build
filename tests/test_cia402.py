@@ -924,7 +924,7 @@ def _wait_for_a_request(sent, before):
     [
         ("disable_voltage", 0x6040),
         ("quick_stop", 0x6040),
-        ("halt", 0x6041),  # the state read the halt word depends on
+        ("halt", 0x6041),
         ("shutdown", 0x6041),
         ("disable_operation", 0x6041),
     ],
@@ -933,9 +933,7 @@ def test_a_cia402_stop_takes_the_sdo_channel_before_reads_that_waited_longer(cia
     controller, motor, drive, c = cia
     c.enable_operation(confirm=True)
     controller.session.sdo_timeout = 0.4
-    drive.inject = (
-        "sdo_timeout"  # the next request gets no answer: the read in flight keeps the node for 0.4 s
-    )
+    drive.inject = "sdo_timeout"
     sent = controller.transport.sent
     before = len(sent)
     got = {}
@@ -948,7 +946,7 @@ def test_a_cia402_stop_takes_the_sdo_channel_before_reads_that_waited_longer(cia
     _wait_for_a_request(sent, before)
     waiting = threading.Thread(target=read, args=(0x6064,))
     waiting.start()
-    time.sleep(0.05)  # it waits for the node now, longer than the stop will have
+    time.sleep(0.05)
     stopper = threading.Thread(target=getattr(c, stop))
     stopper.start()
     for thread in (in_flight, waiting, stopper):
@@ -956,7 +954,7 @@ def test_a_cia402_stop_takes_the_sdo_channel_before_reads_that_waited_longer(cia
         assert not thread.is_alive()
     requests = [int.from_bytes(f.data[1:3], "little") for f in sent[before:] if f.can_id == 0x606]
     assert requests[:2] == [0x6072, its_first_request] and 0x6040 in requests, [hex(i) for i in requests]
-    assert sorted(got) == [0x6064, 0x6072]  # both reads went on after the stop
+    assert sorted(got) == [0x6064, 0x6072]
 
 
 def test_a_stop_word_goes_before_reads_of_other_nodes_that_waited_longer():
@@ -966,7 +964,7 @@ def test_a_stop_word_goes_before_reads_of_other_nodes_that_waited_longer():
     controller = Controller.mock(*drives.values(), sdo_timeout=0.4)
     try:
         motors = {n: controller.add_motor(n, watchdog=None) for n in drives}
-        drives[7].inject = "sdo_timeout"  # the read of node 7 keeps the bus's one SDO exchange for 0.4 s
+        drives[7].inject = "sdo_timeout"
         sent = controller.transport.sent
         before = len(sent)
         in_flight = threading.Thread(target=motors[7].read_object, args=(0x6072, 0))
@@ -974,7 +972,7 @@ def test_a_stop_word_goes_before_reads_of_other_nodes_that_waited_longer():
         _wait_for_a_request(sent, before)
         waiting = threading.Thread(target=motors[8].read_object, args=(0x6064, 0))
         waiting.start()
-        time.sleep(0.05)  # node 8's read waits for the exchange now, longer than the stop will have
+        time.sleep(0.05)
         stopper = threading.Thread(target=motors[6].cia402().quick_stop)
         stopper.start()
         for thread in (in_flight, waiting, stopper):

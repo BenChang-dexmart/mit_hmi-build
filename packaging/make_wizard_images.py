@@ -13,7 +13,7 @@ from pathlib import Path
 from make_icons import mark
 from PIL import Image
 
-HEADER_BG = (0x2B, 0x2B, 0x2B)  # theme.HEADER_BG, the HMI's own header
+HEADER_BG = (0x2B, 0x2B, 0x2B)  # theme.HEADER_BG (table headings); the wizard keeps the dark banner
 BRAND_TEAL = (0x00, 0xB4, 0xA0)  # theme.BRAND_TEAL
 LARGE = {100: (202, 386), 150: (336, 643), 200: (430, 824)}  # Inno 6.6+ sizes
 SMALL = {100: (58, 58), 150: (97, 97), 200: (124, 124)}

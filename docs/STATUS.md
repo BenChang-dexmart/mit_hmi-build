@@ -3,7 +3,7 @@
 ## 版本
 
 - 1.9.0（預先發行版，2026-12-02；2026-11-30）：Windows 插兩支 gs_usb 轉接器時，通道清單標出序號或 USB 位置；gs_usb 連線送不出去或沒有 Node 回應時自動搜尋所有 gs_usb 通道，找到的由使用者按 OK 才連線，找不到時錯誤框加註可能選錯通道。只在模擬下測過，實機見 `docs/ACCEPTANCE.md` 步驟 55。
-- 1.9.0（預先發行版，2026-12-02；2026-12-02）：gs_usb 通道號碼依 USB 位置（bus、孔位、位址）排序，連線、搜尋與 SDK 都用同一個排序，並以那一筆的 USB bus／address 開啟（Chaim 的雙通道轉接器在 Windows 上 CH0／CH1 對調）。雙通道轉接器 USB 位置較小的那半是不是外殼 CH0：UNKNOWN。只在模擬下測過，實機見 `docs/ACCEPTANCE.md` 步驟 64。
+- 1.9.0（預先發行版，2026-12-02；2026-12-02）：gs_usb 通道號碼依 USB 位置（bus、孔位、位址）排序，連線、搜尋與 SDK 都用同一個排序，並以那一筆的 USB bus／address 開啟（Chaim 的雙通道轉接器在 Windows 上 CH0／CH1 對調）。Linux 實機（2026-12-02，只讀，沒有存 capture）：外殼 CH0 是 USB 位置較小的那半；Windows 上的 port path 與 HMI 顯示的通道號碼還沒看過，見 `docs/ACCEPTANCE.md` 步驟 64。
 - 1.9.0（預先發行版，2026-12-02；2026-11-26）：HMI 的 CANopen OD（物件字典）分頁（檢視選單開啟；依公司的 EDS 檔列出物件、展開時讀值；只有 EEP／RAM 參數物件可以改，走參數分頁的小算盤，其他一律唯讀）；13 個 EDS 檔內建並放進發行資料夾的 `eds/`。只在模擬下測過，實機見 `docs/ACCEPTANCE.md` 步驟 48。
 - 1.9.0（預先發行版，2026-12-02；2026-11-25）：HMI 的 CiA 402 視窗只留 PP、PV、PT、Homing，拿掉 CSP、CSV、CST（會議決定：PC 做不到毫秒級同步控制；SDK 不變）。只在模擬下測過，PT 的行為沒有改。
 - 預先發行版：1.7.1（tag `v1.7.1`，2026-11-19）= 1.7.0 加上當天實機發現的修正（01-11 寫入 EEP 後要 Configure 或重新上電才能 Enable，實機步驟 42 (r)；沒有 MIT 回授時的訊息）。1.7.0（tag `v1.7.0`）只有 tag，沒有安裝檔（建置時 Actions 儲存額度已滿）。內容：自動搜尋、參數頁搜尋、MIT 多軸控制視窗等，見 `CHANGELOG.md`。自動搜尋與參數搜尋已在 Linux 實機驗收（步驟 43 (o)(p)）；MIT 多軸控制同日在 Linux 實機跑過（兩顆 PJI106 空載，步驟 42 (p)(q)：Enable、送出目標、Disable、Esc、拉桿、占用拒絕、20 Hz、500 Hz、切斷一顆電源的跳脫；(k)(l) 與 ERROR-PASSIVE 的原因還開著）；Windows 項目還沒有實機驗收，所以不是正式版，待辦見 `docs/GO_LIVE_1.7.0.md`。
@@ -32,8 +32,8 @@
 ## 只在 mock
 
 - 2026-11-30：OD 分頁存取等級 3 寫入任何可寫物件（`Motor.write_object`、`object_route`，`ObjectDialog`）；控制中只准寫該控制自己的物件，CiA 402 命令物件讓停止送 Disable Voltage、3014h 讓停止清 X；第二軸 CiA 402 命令與 SDO 的 Multi-Drive 命令拒絕。實機步驟 56 待操作員；驅動器收到 OD 寫入的 6040h、6060h、PDO 設定等之後怎麼動作 UNKNOWN。
-- 2026-12-02：監視頁間隔下限 20 ms、預設 50 ms、顯示實際更新週期；馬達運轉中、Net IO 輸入開著或停止命令還在送時下限 100 ms；一輪讀不完時接著讀（背景有其他工作排隊時不接著讀）；背景工作結果在忙時每 5 ms 取一次。只在 mock 測過，實機量測是 `docs/ACCEPTANCE.md` 步驟 65。
-- 2026-12-02：Windows 只交付 Setup.exe，程式裝成資料夾（PyInstaller onedir）；捷徑圖示指向安裝的 `DexmartHMI.ico`；OD 分頁寬度改為最少 12 字寬。Wine 上編譯、安裝、執行、解除安裝過（開啟到啟動紀錄：單一 exe 4.5～5.2 秒，資料夾版 1.9～2.6 秒）；Windows 實機的秒數與捷徑圖示待使用者確認，CI 的 Windows 建置尚未跑。
+- 2026-12-02：監視頁間隔下限 20 ms、預設 50 ms、顯示實際更新週期；馬達運轉中、Net IO 輸入開著或停止命令還在送時下限 100 ms。Linux 實機（PJI106，1 Mbps）通過 `docs/ACCEPTANCE.md` 步驟 65 (a)(c)(d)：設 50／100 ms 量到 51／101 ms，設 20 ms 約 38 ms，MIT 送出與 Net IO 開著時 100～109 ms。(b)、Windows、其他 bitrate 未量；「背景有工作排隊時不接著讀」只在 mock 測過。
+- 2026-12-02：Windows 只交付 Setup.exe（`Dexmart_hmi_setup.exe`，精靈可選繁體中文或 English），程式裝成資料夾（PyInstaller onedir）；捷徑圖示指向安裝的 `DexmartHMI.ico`；OD 分頁寬度改為最少 12 字寬；標題列改白底、logo 用原色。Wine 上編譯、安裝、執行、解除安裝過（開啟到啟動紀錄：單一 exe 4.5～5.2 秒，資料夾版 1.9～2.6 秒）；Windows 實機的秒數與捷徑圖示待使用者確認，CI 的 Windows 建置尚未跑。
 - 2026-11-30：Chaim 回饋中不需決定的項目：OD 分頁與檢視選單改名「CANopen OD（物件字典）」；小算盤點數值直接帶入顯示欄；監視更新間隔預設 100 ms 且記住所選值；數據紀錄器檔案第一列為欄位名稱；診斷頁不列 Hide 狀態列，IOFunction 列顯示 ON／OFF 與功能名稱。只在 mock 測過。
 - 2026-11-30：MIT 多軸控制的速度欄與速度拉桿（Chaim 意見 14；範圍 ±1.75 rad/s、每格 0.1，與單軸相同；Enable 時速度從 0 開始；拖拉桿、Enter、送出目標都送該列速度）。測試與 verify（`run.sh mit_group`，解碼 MIT 幀的速度）只在 mock；實機步驟 42(s) 待操作員。
 - 2026-12-01：Mini-Master 在存取等級 3 送會讓馬達運轉的幀（Chaim 11-30 第 16 條，取代 11-11 的決定）：每一幀解讀成 SDK 裡送同一幀的呼叫（`minimaster.plan_motion`：`Controller.nmt`／`send_sync`、`Motor.prepare`+`enable`、`send_mit`、`set_zero`、`write_raw`、`write_net_io`、`Cia402` 與 `MultiDrive` 的方法），停止走既有的 `Controller.run_stops` 與 FD；每幀或每份清單確認一次；MIT 連續送出中、其他視窗控制該 Node、Node 未連線時拒送；UART 等級 3 另可送運轉的 Multi-Drive／Lite 廣播（急停送 FREE），FC6 仍不送。手打的 MIT FC 0.1 秒後由 watchdog 送 FD。Mini-Master 的 Net IO 控制由 `Motor.net_io_writer` 判斷（最後一次 X ≠ 0 的寫入者；別人寫 X、確認過的 X = 0、任何停止都會清掉），確認框之後再檢查停止與其他視窗。實機步驟 61 待操作員。

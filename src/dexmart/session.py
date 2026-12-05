@@ -53,12 +53,11 @@ class StopsFirstLock:
             turns.append(turn)
             try:
                 self._state.wait_for(lambda: self._owner is None and self._next_turn() is turn)
-            except BaseException:
+                self._entries, self._owner = 1, me
+            finally:
                 turns.remove(turn)
-                self._state.notify_all()
-                raise
-            turns.popleft()
-            self._owner, self._entries = me, 1
+                if self._owner != me:
+                    self._state.notify_all()
 
     def _next_turn(self) -> object:
         return (self._stop_turns or self._other_turns)[0]

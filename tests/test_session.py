@@ -204,7 +204,7 @@ def test_a_waiting_stop_takes_the_node_lock_before_waiters_that_came_first_and_t
         for name, stop in (("read 1", False), ("read 2", False), ("stop", True)):
             threads.append(threading.Thread(target=take, args=(name, stop)))
             threads[-1].start()
-            time.sleep(0.05)
+            time.sleep(0.2)
     for thread in threads:
         thread.join(5)
     assert order == ["stop", "read 1", "read 2"]

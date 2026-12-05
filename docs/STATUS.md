@@ -1,12 +1,14 @@
-# 進度（2026-12-03 更新）
+# 進度（2026-12-05 更新）
 
 ## 版本
 
-- 1.9.0（預先發行版，2026-12-02；2026-11-30）：Windows 插兩支 gs_usb 轉接器時，通道清單標出序號或 USB 位置；gs_usb 連線送不出去或沒有 Node 回應時自動搜尋所有 gs_usb 通道，找到的由使用者按 OK 才連線，找不到時錯誤框加註可能選錯通道。只在模擬下測過，實機見 `docs/ACCEPTANCE.md` 步驟 55。
-- 1.9.0（預先發行版，2026-12-02；2026-12-02）：gs_usb 通道號碼依 USB 位置（bus、孔位、位址）排序，連線、搜尋與 SDK 都用同一個排序，並以那一筆的 USB bus／address 開啟（Chaim 的雙通道轉接器在 Windows 上 CH0／CH1 對調）。Linux 實機（2026-12-02，只讀，沒有存 capture）：外殼 CH0 是 USB 位置較小的那半；Windows 上的 port path 與 HMI 顯示的通道號碼還沒看過，見 `docs/ACCEPTANCE.md` 步驟 64。
-- 1.9.0（預先發行版，2026-12-02；2026-11-26）：HMI 的 CANopen OD（物件字典）分頁（檢視選單開啟；依公司的 EDS 檔列出物件、展開時讀值；只有 EEP／RAM 參數物件可以改，走參數分頁的小算盤，其他一律唯讀）；13 個 EDS 檔內建並放進發行資料夾的 `eds/`。只在模擬下測過，實機見 `docs/ACCEPTANCE.md` 步驟 48。
-- 1.9.0（預先發行版，2026-12-02；2026-11-25）：HMI 的 CiA 402 視窗只留 PP、PV、PT、Homing，拿掉 CSP、CSV、CST（會議決定：PC 做不到毫秒級同步控制；SDK 不變）。只在模擬下測過，PT 的行為沒有改。
-- 未發布（2026-12-03，分支 `feat/drive-only-control`）：控制只看驅動器的參數檔，不再有馬達型號；MIT 力矩範圍用 07-25，CiA 402 力矩上限用 6072h；移除 `--model`。只在模擬下測過，實機見 `docs/ACCEPTANCE.md` 步驟 66～68。
+- 1.10.0（準備中，分支 `docs/release-1.10.0`）：要交給客戶的版本，內容是下面 1.9.0 那幾項加上 PR #22～#28（見 `CHANGELOG.md` 1.10.0 段）。版號由使用者 2026-12-05 決定：Chaim 手上已有一份 CI 建置、內容不同的 1.9.0，不再沿用 1.9.0。還沒有 tag，也沒有 Release；使用者 2026-12-07 上機測試後再決定發布。客戶只拿 Windows 的 Setup.exe 與 PDF 說明書，.deb 只留在 repo（使用者決定）。
+- Release 頁的現況（2026-12-05，`git ls-remote --tags build origin`、`gh release list`）：兩個 remote 都沒有 v1.9.0 tag。公司 repo（origin）的 tag 到 v1.7.1，Release 頁標 Latest 的是 1.6.1；個人的 build repo 只有 v1.8.0（預先發行版）。
+- 1.9.0（CI 建置交給 Chaim 測試，沒有 tag 與 Release；2026-11-30）：Windows 插兩支 gs_usb 轉接器時，通道清單標出序號或 USB 位置；gs_usb 連線送不出去或沒有 Node 回應時自動搜尋所有 gs_usb 通道，找到的由使用者按 OK 才連線，找不到時錯誤框加註可能選錯通道。只在模擬下測過，實機見 `docs/ACCEPTANCE.md` 步驟 55。
+- 1.9.0（CI 建置交給 Chaim 測試，沒有 tag 與 Release；2026-12-02）：gs_usb 通道號碼依 USB 位置（bus、孔位、位址）排序，連線、搜尋與 SDK 都用同一個排序，並以那一筆的 USB bus／address 開啟（Chaim 的雙通道轉接器在 Windows 上 CH0／CH1 對調）。Linux 實機（2026-12-02，只讀，沒有存 capture）：外殼 CH0 是 USB 位置較小的那半；Windows 上的 port path 與 HMI 顯示的通道號碼還沒看過，見 `docs/ACCEPTANCE.md` 步驟 64。
+- 1.9.0（CI 建置交給 Chaim 測試，沒有 tag 與 Release；2026-11-26）：HMI 的 CANopen OD（物件字典）分頁（檢視選單開啟；依公司的 EDS 檔列出物件、展開時讀值；只有 EEP／RAM 參數物件可以改，走參數分頁的小算盤，其他一律唯讀）；13 個 EDS 檔內建並放進發行資料夾的 `eds/`。只在模擬下測過，實機見 `docs/ACCEPTANCE.md` 步驟 48。
+- 1.9.0（CI 建置交給 Chaim 測試，沒有 tag 與 Release；2026-11-25）：HMI 的 CiA 402 視窗只留 PP、PV、PT、Homing，拿掉 CSP、CSV、CST（會議決定：PC 做不到毫秒級同步控制；SDK 不變）。只在模擬下測過，PT 的行為沒有改。
+- 1.10.0（2026-12-03，PR #26）：控制只看驅動器的參數檔，不再有馬達型號；MIT 力矩範圍用 07-25，CiA 402 力矩上限用 6072h；移除 `--model`。只在模擬下測過，實機見 `docs/ACCEPTANCE.md` 步驟 66～68。
 - 預先發行版：1.7.1（tag `v1.7.1`，2026-11-19）= 1.7.0 加上當天實機發現的修正（01-11 寫入 EEP 後要 Configure 或重新上電才能 Enable，實機步驟 42 (r)；沒有 MIT 回授時的訊息）。1.7.0（tag `v1.7.0`）只有 tag，沒有安裝檔（建置時 Actions 儲存額度已滿）。內容：自動搜尋、參數頁搜尋、MIT 多軸控制視窗等，見 `CHANGELOG.md`。自動搜尋與參數搜尋已在 Linux 實機驗收（步驟 43 (o)(p)）；MIT 多軸控制同日在 Linux 實機跑過（兩顆 PJI106 空載，步驟 42 (p)(q)：Enable、送出目標、Disable、Esc、拉桿、占用拒絕、20 Hz、500 Hz、切斷一顆電源的跳脫；(k)(l) 與 ERROR-PASSIVE 的原因還開著）；Windows 項目還沒有實機驗收，所以不是正式版，待辦見 `docs/GO_LIVE_1.7.0.md`。
 - 正式版（Latest）：1.6.1（tag `v1.6.1`，2026-11-16，master）：1.6.0 加上 2026-11-16 的實機逐項補測與修正（緊急停止會清 Net IO、Homing 檢查、不開總覽也追蹤離線、PT／CST Enable 要求 05-23、小算盤沿用寫入對象；都在 PJI106 實機測過，步驟 22、31～34、36 與「兩軸實機」）。
 - 1.6.0（tag `v1.6.0`，2026-11-16）：1.5.1 加上 UART（USB 轉 RS-485，Linux 實機測過，步驟 35；Windows 上的 UART 還沒跑過）、2026-11-13 全專案審查的修正、幫助 → 檢視日誌、背景偵測與 CAN 介面狀態提示（後三項只在模擬下測過）。
@@ -67,7 +69,7 @@
 
 - 標準 PT（4）／CST（10）不出力的原因、Basic Joint Control 的 Kp／Ks 可用範圍（Ks = 300 振盪）；HMI 力矩模式大於 100‰、帶負載未測（負方向 2026-11-16 通過）；PP／PV 加減速 2000 不起步的原因（要問公司的問題整理在 `docs/COMPANY_QUESTIONS.md`）。
 - PJI57；帶負載；同一條匯流排多顆同時運轉。
-- Windows：Setup.exe 的 WinUSB 在實際電腦上自動綁定、程式碼簽章、100%／125%／150% 縮放版面、寫入與控制、UART（RS-485）。
+- Windows：程式碼簽章、100%／125%／150% 縮放版面、1.9.0 起的新安裝精靈（資料夾版、繁中／English）在實機安裝與換版疊裝，以及下面列出以外的寫入與控制。已在實機做過的：1.8.0 的 Setup.exe 在 Windows 11 實機裝好 WinUSB 後 gs_usb 連上 node 6，MIT Enable／Disable 與 Esc 正常（`docs/ACCEPTANCE.md` 1.8.0 發布版實機段）；UART 在 Windows 11 實機連線與寫 EEP 正常（同段）。
 - UART：Reset Drive（DTR）在只有 A／B 兩線的轉接器上沒有作用；RS232（站號 17）、其他型號、一條 RS-485 線多台驅動器沒有測（使用者 2026-11-16：只需要再做 Windows 的 RS-485，其他型號跟 CAN 一致，先不接多台）；拔掉 USB 轉接器後要手動 ✖ 再 ✔（使用者 2026-11-16 決定維持）。
 - 其他 UNKNOWN：`docs/ACCEPTANCE.md`「待查」與「已知限制」。
 

@@ -1821,7 +1821,7 @@ class App(tk.Tk):
             return None
         return self.motor
 
-    def submit_write(self, fn, done, error, *, keep: bool = False) -> None:
+    def submit_write(self, fn, done, error, *, keep: bool = False, now: bool = False) -> None:
         """Queue a job that writes a batch of parameters. set_access_level refuses from here until the job's
         done or error callback has run (a job the emergency stop drops gets its error callback too)."""
         self.param_writes += 1
@@ -1833,14 +1833,24 @@ class App(tk.Tk):
 
             return call
 
-        self.worker.submit(fn, ended(done), ended(error), keep=keep)
+        self.worker.submit(fn, ended(done), ended(error), keep=keep, now=now)
 
     def run(
-        self, fn, done=None, what: str = "", *, keep: bool = False, on_error=None, writes_params: bool = False
+        self,
+        fn,
+        done=None,
+        what: str = "",
+        *,
+        keep: bool = False,
+        on_error=None,
+        writes_params: bool = False,
+        stop_for=None,
     ):
         """Run fn() on the worker; errors pop up with `what` as title (status bar only while MIT runs).
         on_error(exc), if given, runs first on any failure, a cancelled job included (to reset a status line).
-        writes_params: fn writes a batch of parameters (submit_write)."""
+        writes_params: fn writes a batch of parameters (submit_write). stop_for: fn is a stop for that motor.
+        It is counted here like a stop button's press and does not wait in the worker's queue: a job that
+        overtakes the queue is invisible to an Enable or Move queued earlier unless the count moves."""
 
         def error(exc):
             if on_error is not None:
@@ -1864,10 +1874,13 @@ class App(tk.Tk):
             if done is not None:
                 done(result)
 
+        now = stop_for is not None
+        if now:
+            self.count_stop(stop_for)
         if writes_params:
-            self.submit_write(fn, ok, error, keep=keep)
+            self.submit_write(fn, ok, error, keep=keep, now=now)
         else:
-            self.worker.submit(fn, ok, error, keep=keep)
+            self.worker.submit(fn, ok, error, keep=keep, now=now)
 
     def open_copy(self):
         if self.require_motor() is None:

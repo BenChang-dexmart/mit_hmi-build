@@ -125,11 +125,16 @@ class Worker:
         self._thread.start()
         self._idle_timer = self._root.after(self.PUMP_IDLE_MS, self._pump)
 
-    def submit(self, fn, done=None, error=None, *, keep: bool = False) -> None:
-        """keep=True: the job survives clear() (used for Controller.close)."""
+    def submit(self, fn, done=None, error=None, *, keep: bool = False, now: bool = False) -> None:
+        """keep=True: the job survives clear() (used for Controller.close). now=True: fn is a stop and runs
+        at once on a thread of its own, never behind the job that runs or the queue; clear() cannot drop it.
+        Its result comes back through the pump like any job's."""
         with self._count:
             self._undelivered += 1
-        self._jobs.put((fn, done, error, keep))
+        if now:
+            threading.Thread(target=self._do, args=(fn, done, error), name="hmi-stop", daemon=True).start()
+        else:
+            self._jobs.put((fn, done, error, keep))
         if self._idle_timer is not None and threading.current_thread() is threading.main_thread():
             self._root.after_cancel(self._idle_timer)  # Tk calls only from its own thread
             self._idle_timer = None
@@ -159,12 +164,15 @@ class Worker:
     def _run(self) -> None:
         while True:
             fn, done, error, _keep = self._jobs.get()
-            try:
-                result = fn()
-            except BaseException as exc:  # reported on the Tk thread
-                self._results.put((error, None, exc))
-            else:
-                self._results.put((done, result, None))
+            self._do(fn, done, error)
+
+    def _do(self, fn, done, error) -> None:
+        try:
+            result = fn()
+        except BaseException as exc:  # reported on the Tk thread
+            self._results.put((error, None, exc))
+        else:
+            self._results.put((done, result, None))
 
     def _pump(self) -> None:
         self._idle_timer = None  # this call is the timer; a submit now must not start a second pump chain

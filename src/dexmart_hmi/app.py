@@ -1821,9 +1821,10 @@ class App(tk.Tk):
             return None
         return self.motor
 
-    def submit_write(self, fn, done, error, *, keep: bool = False) -> None:
+    def submit_write(self, fn, done, error, *, keep: bool = False, now: bool = False) -> None:
         """Queue a job that writes a batch of parameters. set_access_level refuses from here until the job's
-        done or error callback has run (a job the emergency stop drops gets its error callback too)."""
+        done or error callback has run (a job the emergency stop drops gets its error callback too).
+        keep, now: as Worker.submit."""
         self.param_writes += 1
 
         def ended(callback):
@@ -1833,14 +1834,23 @@ class App(tk.Tk):
 
             return call
 
-        self.worker.submit(fn, ended(done), ended(error), keep=keep)
+        self.worker.submit(fn, ended(done), ended(error), keep=keep, now=now)
 
     def run(
-        self, fn, done=None, what: str = "", *, keep: bool = False, on_error=None, writes_params: bool = False
+        self,
+        fn,
+        done=None,
+        what: str = "",
+        *,
+        keep: bool = False,
+        on_error=None,
+        writes_params: bool = False,
+        now: bool = False,
     ):
         """Run fn() on the worker; errors pop up with `what` as title (status bar only while MIT runs).
         on_error(exc), if given, runs first on any failure, a cancelled job included (to reset a status line).
-        writes_params: fn writes a batch of parameters (submit_write)."""
+        writes_params: fn writes a batch of parameters (submit_write). now: fn is a stop and does not wait
+        in the worker's queue (Worker.submit)."""
 
         def error(exc):
             if on_error is not None:
@@ -1865,9 +1875,9 @@ class App(tk.Tk):
                 done(result)
 
         if writes_params:
-            self.submit_write(fn, ok, error, keep=keep)
+            self.submit_write(fn, ok, error, keep=keep, now=now)
         else:
-            self.worker.submit(fn, ok, error, keep=keep)
+            self.worker.submit(fn, ok, error, keep=keep, now=now)
 
     def open_copy(self):
         if self.require_motor() is None:
@@ -2200,8 +2210,9 @@ class App(tk.Tk):
 
     def _controlled(self) -> bool:
         """A window drives an axis: no read of a node that may be dead then. The session runs one SDO exchange
-        at a time (Session._sdo_lock), so a CiA 402 stop word or the Net IO clear would wait behind that read
-        for its timeout (review 2026-11-16: the stops themselves do not use the worker)."""
+        at a time (Session._sdo_lock), so the Net IO clear, a 6041h read before Halt and the confirmation of a
+        CiA 402 stop word would wait behind that read for its timeout (the stop word itself goes out ahead of
+        it: Session.sdo_stop; review 2026-11-16: the stops themselves do not use the worker)."""
         motors = self.controller.motors.values()
         return (
             any(self.control_holder(m) for m in motors)

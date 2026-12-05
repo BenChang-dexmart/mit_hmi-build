@@ -32,9 +32,7 @@ class _StopMark(threading.local):
 class StopsFirstLock:
     """Reentrant lock of the SDO channel. Waiting threads get it in the order they asked, those inside
     Session.stops_first() ahead of all others; a thread that releases it and asks again waits behind those
-    already waiting. Python's own locks do not give that order: before 3.14 the thread that released one
-    usually took it again at once, and 3.14 serves the thread that waited longest, so either way a stop waited
-    behind reads sent back to back."""
+    already waiting."""
 
     def __init__(self, mark: _StopMark):
         self._mark = mark
@@ -119,10 +117,8 @@ class Session:
     @contextlib.contextmanager
     def stops_first(self) -> Iterator[None]:
         """For a stop: inside the block the calling thread gets node_lock() and the SDO exchange ahead of every
-        thread that waits for them outside such a block: it waits for the node's transfer in flight (a
-        segmented one takes the exchange once per segment, in its turn among the other nodes' exchanges), then
-        for at most one exchange of another node. Only for the requests of one stop (its word, and a read the
-        word depends on): reads wait as long as the calling thread keeps sending in here."""
+        thread that waits for them outside such a block. Only for the requests of one stop (its word, and a
+        read the word depends on): reads wait as long as the calling thread keeps sending in here."""
         self._stop_mark.stops_first_blocks_entered += 1
         try:
             yield

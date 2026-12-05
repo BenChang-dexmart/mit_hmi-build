@@ -97,6 +97,12 @@ def answers(request: bytes, reply: bytes) -> bool:
     return initiate_response is not None and cs in (initiate_response, 4) and reply[1:4] == request[1:4]
 
 
+def same_object(request: bytes, other: bytes) -> bool:
+    """Two initiate requests for one index and sub-index. A download response does not carry the value written
+    (§4.2) and an abort names only the object (§4.4), so a reply to one can pass for the reply to the other."""
+    return request[0] >> 5 in (1, 2) and other[0] >> 5 in (1, 2) and request[1:4] == other[1:4]
+
+
 class SdoClient:
     """SDO client for one node. `exchange` sends one request and returns the matching 8-byte reply."""
 

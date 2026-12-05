@@ -278,8 +278,7 @@ def test_every_stop_frame_the_sdk_sends_counts_for_its_motor():
     assert senders == {
         ("controller.py", "probe_nodes"),
         ("session.py", "sdo_send"),
-        ("session.py", "_send_ahead"),
-        ("session.py", "sdo_stop_unawaited"),
+        ("session.py", "_send_unawaited"),
     }
 
 

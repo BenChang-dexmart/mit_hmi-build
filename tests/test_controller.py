@@ -3,7 +3,7 @@ import time
 import pytest
 
 from dexmart import Controller, MockDrive, mit
-from dexmart.errors import ConfigError, SendTimeoutError, SessionClosedError, TransportError
+from dexmart.errors import ConfigError, SafetyError, SendTimeoutError, SessionClosedError, TransportError
 from dexmart.frame import Frame
 from dexmart.transport import WriteTimeoutError
 from dexmart.transport.mock import MockTransport
@@ -179,6 +179,15 @@ def test_nmt_stop_disables_cia402_voltage_first(rig):
     controller.nmt_stop(6, confirm=True)
     *_, dv, nmt = controller.transport.sent
     assert dv.data[1:3] == b"\x40\x60" and dv.data[4] == 0 and nmt.data == bytes([0x02, 6])
+
+
+def test_nmt_sends_no_frame_once_stop_says_so_after_its_stops(rig):
+    controller, motor, drive = rig
+    motor.cia402().enabled = True
+    sent = controller.transport.sent
+    with pytest.raises(SafetyError, match="not sent"):
+        controller.nmt(0x81, 6, confirm=True, stop=lambda: sent[-1].data[1:3] == b"\x40\x60")
+    assert sent[-1].can_id == 0x606 and not [f for f in sent if f.can_id == 0]
 
 
 @pytest.mark.parametrize("command", [0x02, 0x80, 0x81, 0x82])

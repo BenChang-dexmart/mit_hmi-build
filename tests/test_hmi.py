@@ -22,7 +22,7 @@ from dexmart.frame import Frame
 from dexmart.motor import NET_IO_X
 from dexmart.pdo import default_cob_id
 from dexmart_hmi import worker
-from dexmart_hmi.minimaster import Holder, RunKind
+from dexmart_hmi.minimaster import Holder, ListState, RunKind
 
 FWD = 1
 
@@ -4994,6 +4994,11 @@ def test_minimaster_parses_cansend_and_sends_only_safe_frames(app):
         plan(c, parse_cansend("206#0600000000"))  # SVON
 
 
+def _run_list(win, path) -> None:
+    win.load_list(path)
+    win.start_list()
+
+
 def test_minimaster_runs_a_command_list_and_refuses_one_with_an_unsafe_frame(app, monkeypatch, tmp_path):
     """A_HMI's .CL file (CMD / DELAY). A_HMI sends any frame; here the whole file passes the send rules first."""
     from dexmart_hmi.minimaster import parse_command_list
@@ -5018,45 +5023,47 @@ def test_minimaster_runs_a_command_list_and_refuses_one_with_an_unsafe_frame(app
         "send_frame",
         lambda text=None, then=None, *since: (reads.append(text), real(text, then, *since)),
     )
-    window.run_script(bad)
-    assert "3" in rec.errors.pop() and not reads and window._script is None  # not even the read of line 1
+    _run_list(window, bad)
+    assert "3" in rec.errors.pop() and not reads and window.list_state is ListState.LOADED  # not even line 1
     good = tmp_path / "good.CL"
     good.write_text("CMD 606#4001100000000000\nDELAY 5\nCMD 606#4041600000000000\n")
-    window.run_script(good)
-    assert window.run_button.instate(["disabled"]) and window.stop_button.instate(["!disabled"])
-    _until(app, lambda: window._script is None)
+    _run_list(window, good)
+    assert window.start_button.instate(["disabled"]) and window.stop_button.instate(["!disabled"])
+    _until(app, lambda: window.list_state is ListState.LOADED)
     assert reads == ["606#4001100000000000", "606#4041600000000000"] and not rec.errors
     window.cycle.set(True)  # again from the top until stopped
-    window.run_script(good)
+    window.start_list()
     _until(app, lambda: len(reads) >= 6)
-    window.stop_script()
+    window.stop_list()
     count = len(reads)
     for _ in range(20):
         app.update()
         time.sleep(0.005)
-    assert len(reads) <= count + 1 and window._script is None and window.run_button.instate(["!disabled"])
+    assert len(reads) <= count and window.list_state is ListState.PAUSED
+    assert window.start_button.instate(["!disabled"])
     window.cycle.set(False)
     timeout = tmp_path / "timeout.CL"
     timeout.write_text("CMD 607#4001100000000000\nCMD 606#4001100000000000\n")  # node 7 is not on the bus
-    window.run_script(timeout)
-    _until(app, lambda: window._script is None, 15.0)
+    _run_list(window, timeout)
+    _until(app, lambda: window.list_state is ListState.PAUSED, 15.0)
+    _pump(app, 0.05)
     assert "第 1 行" in rec.errors.pop() and reads[-1].startswith("607#") and len(drive.controlwords) == words
     stops = tmp_path / "stops.CL"
     stops.write_text("CMD 006#FFFFFFFFFFFFFFFD\nDELAY 1\nCMD 606#4001100000000000\n")  # FD, then a read
-    window.run_script(stops)
-    _until(app, lambda: window._script is None)
+    _run_list(window, stops)
+    _until(app, lambda: window.list_state is ListState.LOADED)
     assert reads[-2:] == ["006#FFFFFFFFFFFFFFFD", "606#4001100000000000"] and not rec.errors
 
     def dead():
         raise OSError("No buffer space available")
 
-    monkeypatch.setattr(app.motor, "disable", dead)  # a stop that cannot go out ends the list, with one box
-    window.run_script(stops)
-    _until(app, lambda: window._script is None)
+    monkeypatch.setattr(app.motor, "disable", dead)  # a stop that cannot go out pauses the list, with one box
+    window.start_list()
+    _until(app, lambda: window.list_state is ListState.PAUSED and rec.errors)
     assert (
         "第 1 行" in rec.errors[-1]
         and reads[-1].startswith("006#")
-        and window.run_button.instate(["!disabled"])
+        and window.start_button.instate(["!disabled"])
     )
 
 
@@ -5208,7 +5215,7 @@ def test_minimaster_level3_writes_go_through_the_sdk_rules_and_esc_stops_them(ap
     _until(app, lambda: drive.od[(0x3014, 0)] == 1)
     assert m.net_io_on and "Node 6" in rec.asked[-1]
     app.emergency_stop()
-    _until(app, lambda: drive.od[(0x3014, 0)] == 0)  # the Net IO stop (X = 0) of Controller.run_stops
+    _until(app, lambda: drive.od[(0x3014, 0)] == 0 and not app.stopping())  # run_stops' X = 0, then it ends
     drive.ram[(1, 11)] = 5
     drive.ram[(5, 23)] = 500
     words = len(drive.controlwords)
@@ -5539,16 +5546,16 @@ def test_minimaster_motion_command_list_confirms_once_and_ends_on_esc(app, monke
     app.motor.set_watchdog(1.0)
     path = tmp_path / "mit.CL"
     path.write_text("CMD 006#FFFFFFFFFFFFFFFC\nDELAY 30\nCMD 006#7FFF7FF000000800\nDELAY 30\n")
-    win.run_script(path)
-    assert "存取等級 3" in rec.errors.pop() and win._script is None
+    _run_list(win, path)
+    assert "存取等級 3" in rec.errors.pop() and win.list_state is ListState.LOADED
     app.access_level = 3
     win.cycle.set(True)
-    win.run_script(path)
+    win.start_list()
     assert len(rec.asked) == 1 and "MIT FC" in rec.asked[0] and "控制幀" in rec.asked[0]
     _until(app, lambda: drive.mit_frames.count(mit.ENTER_MOTOR_MODE) >= 2)
     assert len(rec.asked) == 1
     app.emergency_stop()
-    assert win._script is None
+    assert win.list_state is ListState.LOADED and win.at == 0
     sent = len(drive.mit_frames)
     _pump(app, 0.3)
     assert len(drive.mit_frames) == sent and drive.mit_frames[-1] == mit.EXIT_MOTOR_MODE
@@ -5811,7 +5818,7 @@ def test_minimaster_holds_a_node_it_set_running_and_refuses_its_own_mode_change(
     monkeypatch.undo()
     rec = _recorder(app, monkeypatch)
     win.send_frame("607#2B14300000000000")  # X = 0: the run ends
-    _until(app, lambda: drive7.od[(0x3014, 0)] == 0 and not win.held and not app.control_holder(m7))
+    _until(app, lambda: drive7.od[(0x3014, 0)] == 0 and not win.in_flight and not app.control_holder(m7))
 
 
 def test_minimaster_holds_a_node_while_its_motion_job_waits_in_the_queue(app, monkeypatch):
@@ -9456,7 +9463,7 @@ def test_net_io_all_off_keeps_a_looping_minimaster_command_list_from_setting_x_a
     path = tmp_path / "netio.CL"
     path.write_text(f"CMD {_net_io_x_download(6, 1)}\nDELAY 50\nCMD {_net_io_x_download(6, 0)}\nDELAY 50\n")
     win.cycle.set(True)
-    win.run_script(path)
+    _run_list(win, path)
     _until(multi, lambda: drive.od[(0x3014, 0)] == 1)
     page.all_off()
     _until(multi, lambda: not multi.stopping() and drive.od[(0x3014, 0)] == 0)
@@ -9464,7 +9471,7 @@ def test_net_io_all_off_keeps_a_looping_minimaster_command_list_from_setting_x_a
     while time.monotonic() < end:
         _pump(multi, 0.01)
         assert drive.od[(0x3014, 0)] == 0
-    assert win._script is None and "已按停止" in rec.errors.pop()
+    assert win.list_state is ListState.PAUSED and "已按停止" in rec.errors.pop()
 
 
 @pytest.mark.parametrize("stop", ["all_off", "mit_disable"])
@@ -9570,7 +9577,7 @@ def test_minimaster_x_after_a_queued_net_io_window_send_is_refused(multi, monkey
     if script:
         path = tmp_path / "netio.CL"
         path.write_text(f"CMD {_net_io_x_download(6, 1)}\nDELAY 500\nCMD {_net_io_x_download(6, 2)}\n")
-        win.run_script(path)
+        _run_list(win, path)
     else:
         win.send_frame(_net_io_x_download(6, 1))
     _until(multi, lambda: drive.od[(0x3014, 0)] == 1 and not win.in_flight)
@@ -9582,7 +9589,10 @@ def test_minimaster_x_after_a_queued_net_io_window_send_is_refused(multi, monkey
     else:
         win.send_frame(_net_io_x_download(6, 2))
     gate.set()
-    _until(multi, lambda: not win.in_flight and not multi.worker.busy() and not win._script)
+    _until(
+        multi,
+        lambda: not win.in_flight and not multi.worker.busy() and win.list_state is not ListState.RUNNING,
+    )
     _pump(multi, 0.3)
     assert drive.od[(0x3014, 0)] == 1
     assert any("Net IO 控制中" in e for e in rec.errors)
@@ -9949,8 +9959,8 @@ def test_minimaster_command_list_runs_on_after_its_own_stop_line(app, monkeypatc
     path.write_text(
         f"CMD 206#0A00003200\nDELAY 50\nCMD {free}\nDELAY 50\nCMD 206#0A00003200\nDELAY 50\nCMD {free}\n"
     )
-    win.run_script(path)
-    _until(app, lambda: win._script is None)
+    _run_list(win, path)
+    _until(app, lambda: win.list_state is ListState.LOADED)
     _pump(app, 0.2)
     assert not rec.errors and len(_jg_sent(drive)) == 2
     assert drive.rpdo_log[-1][1].get((0x3051, 1)) == multidrive.code("FREE")
@@ -10117,10 +10127,10 @@ def test_minimaster_list_sync_after_a_net_io_stop_on_its_rpdo_x_node_is_refused(
     monkeypatch.setattr(app.controller, "send_sync", lambda **k: syncs.append(1))
     path = tmp_path / "sync.CL"
     path.write_text(f"CMD {_multidrive_frame(6, 'NET_IO', data2=1)}\nDELAY 800\nCMD 080#\n")
-    win.run_script(path)
+    _run_list(win, path)
     _until(app, lambda: m.net_io_on and not win.in_flight)
     app.stop_net_io([m])
-    _until(app, lambda: win._script is None)
+    _until(app, lambda: win.list_state is ListState.PAUSED and rec.errors)
     assert not syncs
     assert any("已按停止" in e for e in rec.errors)
 
@@ -10214,13 +10224,13 @@ def test_minimaster_command_list_is_refused_without_a_confirm_while_a_stop_runs(
     stop.start()
     multi.stop_threads = (*multi.stop_threads, stop)
     try:
-        multi.minimaster.run_script(path)
+        _run_list(multi.minimaster, path)
     finally:
         gate.set()
         stop.join(5.0)
     _pump(multi, 0.5)
     assert not rec.asked and "已按停止" in rec.errors.pop()
-    assert multi.minimaster._script is None and drive.od[(0x3014, 0)] == 0
+    assert multi.minimaster.list_state is ListState.LOADED and drive.od[(0x3014, 0)] == 0
 
 
 def _stop_while_confirming(multi, rec, stop):
@@ -10253,7 +10263,7 @@ def test_minimaster_motion_is_not_sent_when_a_stop_or_another_window_came_during
         if script:
             path = tmp_path / "netio.CL"
             path.write_text(f"CMD {_net_io_x_download(6, 1)}\n")
-            win.run_script(path)
+            _run_list(win, path)
         else:
             win.send_frame(_net_io_x_download(6, 1))
         _until(multi, lambda: rec.errors and not win.in_flight)
@@ -12644,3 +12654,295 @@ def test_drive_info_lists_every_page_up_to_the_09_17_max_named_or_not(app):
     m._driver = replace(m.driver, hw_info={0: m.driver.hw_info[0]})
     window = _drive_info_window(app)
     assert tuple(window.page_box.cget("values")) == ("Page0", "Page1", "Page2", "Page3")
+
+
+_READ_1001, _READ_6041 = "606#4001100000000000", "606#4041600000000000"
+
+
+def _sent_like(app, text: str) -> int:
+    from dexmart_hmi.minimaster import parse_cansend
+
+    frame = parse_cansend(text)
+    return sum(1 for f in app.controller.transport.sent if f == frame)
+
+
+def _x_frames(app) -> list[Frame]:
+    """Every SDO download of Net IO X (3014h) that went out to node 6."""
+    return [
+        f for f in app.controller.transport.sent if f.can_id == 0x606 and f.data[:4] == b"\x2b\x14\x30\x00"
+    ]
+
+
+def test_minimaster_opening_a_command_list_shows_its_lines_and_sends_nothing(app, monkeypatch, tmp_path):
+    """No connection is needed to open one."""
+    from dexmart_hmi import theme
+
+    rec = _recorder(app, monkeypatch)
+    win = app.minimaster
+    assert win.list_state is ListState.EMPTY and win.start_button.instate(["disabled"])
+    path = tmp_path / "list.CL"
+    path.write_text(f"CMD {_READ_1001}\n\nDELAY 5\nCMD {_READ_6041}\n")
+    win.load_list(path)
+    shown = [win.listbox.get(i) for i in range(win.listbox.size())]
+    assert len(shown) == 3 and f"CMD {_READ_1001}" in shown[0] and "DELAY 5" in shown[1] and "4" in shown[2]
+    assert win.list_state is ListState.LOADED and win.at == 0
+    assert win.listbox.itemcget(0, "background") == theme.MATCH_BG
+    assert win.start_button.instate(["!disabled"]) and win.stop_button.instate(["disabled"])
+    win.start_list()  # not connected: refused, nothing changes
+    assert rec.warnings and win.list_state is ListState.LOADED
+    _connect(app)
+    before = _sent_like(app, _READ_1001)
+    _pump(app, 0.2)
+    assert _sent_like(app, _READ_1001) == before and win.list_state is ListState.LOADED
+    bad = tmp_path / "bad.CL"
+    bad.write_text("CMD 606#40\nWAIT 5\n")
+    win.load_list(bad)
+    assert (
+        "2" in rec.errors.pop() and win.listbox.size() == 3
+    )  # a file that does not parse keeps the old list
+
+
+def test_minimaster_stop_keeps_the_position_and_start_resumes_after_the_last_sent_line(
+    app, monkeypatch, tmp_path
+):
+    rec = _recorder(app, monkeypatch)
+    _connect(app)
+    win = app.minimaster
+    path = tmp_path / "list.CL"
+    path.write_text(f"CMD {_READ_1001}\nDELAY 400\nCMD {_READ_6041}\nDELAY 5\nCMD {_READ_1001}\n")
+    win.load_list(path)
+    reads = _sent_like(app, _READ_1001), _sent_like(app, _READ_6041)
+    win.start_list()
+    assert win.list_state is ListState.RUNNING and win.stop_button.instate(["!disabled"])
+    assert win.start_button.instate(["disabled"]) and win.open_button.instate(["disabled"]) and win.busy()
+    _until(app, lambda: win.at == 1)  # in the DELAY
+    win.stop_list()
+    assert win.list_state is ListState.PAUSED and win.at == 1 and not win.busy()
+    assert win.start_button.instate(["!disabled"]) and win.stop_button.instate(["disabled"])
+    assert win.listbox.itemcget(1, "background") != win.listbox.itemcget(0, "background")
+    _pump(app, 0.6)  # the DELAY was cancelled: line 3 does not go out
+    assert _sent_like(app, _READ_6041) == reads[1] and win.list_state is ListState.PAUSED
+    win.start_list()
+    _pump(app, 0.2)  # an interrupted DELAY waits its whole time again
+    assert _sent_like(app, _READ_6041) == reads[1]
+    _until(app, lambda: win.list_state is ListState.LOADED)  # the end resets to line 1
+    assert _sent_like(app, _READ_6041) == reads[1] + 1 and _sent_like(app, _READ_1001) == reads[0] + 2
+    assert win.at == 0 and not rec.errors and not rec.asked
+
+
+def test_minimaster_stop_with_a_line_in_the_worker_does_not_send_it_and_resume_sends_it(
+    multi, monkeypatch, tmp_path
+):
+    rec = _recorder(multi, monkeypatch)
+    _page, drive = _net_io(multi, {(9, 1): FWD}, x=0, shown=False)
+    multi.access_level = 3
+    win, m = multi.minimaster, multi.controller.motors[6]
+    path = tmp_path / "netio.CL"
+    path.write_text(f"CMD {_net_io_x_download(6, 1)}\nDELAY 300\nCMD {_net_io_x_download(6, 0)}\n")
+    win.load_list(path)
+    gate = _hold_worker(multi)
+    try:
+        win.start_list()
+        assert len(rec.asked) == 1 and win.in_flight
+        win.stop_list()
+        assert win.list_state is ListState.STOPPING and win.busy()
+        assert win.start_button.instate(["disabled"]) and win.stop_button.instate(["disabled"])
+    finally:
+        gate.set()
+    _until(multi, lambda: win.list_state is ListState.PAUSED)
+    _pump(multi, 0.2)
+    assert win.at == 0 and not rec.errors and not _x_frames(multi)  # no X and no stop frame either
+    assert drive.od[(0x3014, 0)] == 0 and not m.net_io_on
+    multi.count_net_io_stops([m])  # a Net IO stop while paused: resume takes fresh counts
+    win.start_list()
+    assert len(rec.asked) == 2  # asked again
+    _until(multi, lambda: drive.od[(0x3014, 0)] == 1 and win.at == 1)
+    multi.emergency_stop()
+    _until(multi, lambda: not multi.stopping() and drive.od[(0x3014, 0)] == 0)
+    assert win.list_state is ListState.LOADED and win.at == 0
+
+
+def _block_once_after_the_call(monkeypatch, obj, name, when=lambda *a: True):
+    hit, release = threading.Event(), threading.Event()
+    real = getattr(obj, name)
+
+    def blocking(*args, **kwargs):
+        result = real(*args, **kwargs)
+        if not hit.is_set() and when(*args):
+            hit.set()
+            release.wait(5.0)
+        return result
+
+    monkeypatch.setattr(obj, name, blocking)
+    return hit, release
+
+
+def _downloads_before_pausing_the_blocked_line(app, win, hit, release) -> int:
+    _until(app, hit.is_set)
+    before = _download_count(app, 6)
+    win.stop_list()
+    assert win.list_state is ListState.STOPPING
+    release.set()
+    _until(app, lambda: win.list_state is not ListState.STOPPING)
+    _pump(app, 0.2)
+    return before
+
+
+def _minimaster_cia402(app, monkeypatch, frames):
+    rec = _recorder(app, monkeypatch)
+    drive = _ready(rec)
+    app.cia402._close()
+    app.access_level = 3
+    win = app.minimaster
+    for frame in frames:
+        win.send_frame(frame)
+        _until(app, lambda: not win.in_flight)
+    assert not rec.errors
+    return rec, drive, win, app.motor.cia402()
+
+
+def test_minimaster_pause_during_the_mode_read_of_a_60ffh_line_sends_no_60ffh(app, monkeypatch, tmp_path):
+    rec, drive, win, c = _minimaster_cia402(
+        app, monkeypatch, ["606#2F60600003000000", "606#2B4060000F000000"]
+    )
+    assert c.state() == "operation_enabled"
+    c.set_velocity_limit(1000)
+    hit, release = _block_once_after_the_call(monkeypatch, c, "mode_display")
+    path = tmp_path / "pv.CL"
+    path.write_text("CMD 606#23FF600064000000\n")
+    _run_list(win, path)
+    before = _downloads_before_pausing_the_blocked_line(app, win, hit, release)
+    assert _download_count(app, 6) == before and drive.od[(0x60FF, 0)] == 0
+    assert win.list_state is ListState.PAUSED and win.at == 0 and not rec.errors
+    app.emergency_stop()
+    _until(app, lambda: not app.stopping())
+
+
+@pytest.mark.parametrize("after", ["ready_to_switch_on", "switched_on"])
+def test_minimaster_pause_during_the_enable_walk_sends_nothing_after_it(app, monkeypatch, tmp_path, after):
+    from dexmart import cia402
+
+    rec, drive, win, c = _minimaster_cia402(app, monkeypatch, ["606#2F60600003000000"])
+    hit, release = _block_once_after_the_call(
+        monkeypatch, c, "_wait_state", lambda wanted, _timeout: wanted == after
+    )
+    path = tmp_path / "enable.CL"
+    path.write_text("CMD 606#2B4060000F000000\n")
+    _run_list(win, path)
+    before = _downloads_before_pausing_the_blocked_line(app, win, hit, release)
+    assert _download_count(app, 6) == before and c.state() == after
+    assert cia402.ENABLE_OPERATION not in drive.controlwords and not rec.errors
+    assert win.list_state is ListState.PAUSED and win.at == 0
+    app.emergency_stop()
+    _until(app, lambda: not app.stopping())
+
+
+@pytest.mark.parametrize("name, data2", [("JG", 50), ("CMA", 100)])
+def test_minimaster_pause_inside_the_sdk_send_of_a_multidrive_line_sends_no_rpdo(
+    app, monkeypatch, tmp_path, name, data2
+):
+    rec, win, drive = _md_jog_ready(app, monkeypatch)
+    hit, release = _block_once_after_the_call(monkeypatch, app.motor.multidrive(), "_require_prepared")
+    path = tmp_path / "md.CL"
+    path.write_text(f"CMD {_multidrive_frame(6, name, data2)}\n")
+    _run_list(win, path)
+    _until(app, hit.is_set)
+    win.stop_list()
+    assert win.list_state is ListState.STOPPING
+    release.set()
+    _until(app, lambda: win.list_state is not ListState.STOPPING)
+    _pump(app, 0.2)
+    assert drive.rpdo_log == [] and not rec.errors
+    assert win.list_state is ListState.PAUSED and win.at == 0
+
+
+def test_minimaster_pause_during_the_log_write_of_an_fc_line_sends_no_fc(app, monkeypatch, tmp_path):
+    from dexmart import mit
+    from dexmart_hmi import log
+
+    rec = _recorder(app, monkeypatch)
+    _connect(app)
+    app.access_level = 3
+    win, drive = app.minimaster, _drive(app)
+    hit, release = _block_once_after_the_call(
+        monkeypatch, log, "info", lambda msg: msg == "Mini-Master motion"
+    )
+    path = tmp_path / "fc.CL"
+    path.write_text("CMD 006#FFFFFFFFFFFFFFFC\n")
+    _run_list(win, path)
+    _until(app, hit.is_set)
+    win.stop_list()
+    release.set()
+    _until(app, lambda: win.list_state is not ListState.STOPPING)
+    _pump(app, 0.2)
+    assert mit.ENTER_MOTOR_MODE not in drive.mit_frames and not app.motor.enable_attempted and not rec.errors
+    assert win.list_state is ListState.PAUSED and win.at == 0
+
+
+@pytest.mark.parametrize("how", ["esc", "disconnect", "reload", "close"])
+def test_minimaster_esc_disconnect_reload_or_close_puts_the_list_back_to_line_one(
+    app, monkeypatch, tmp_path, how
+):
+    _recorder(app, monkeypatch)
+    _connect(app)
+    win = app.minimaster
+    path = tmp_path / "list.CL"
+    path.write_text(f"CMD {_READ_1001}\nDELAY 300\nCMD {_READ_6041}\n")
+    win.load_list(path)
+    win.start_list()
+    _until(app, lambda: win.at == 1)
+    win.stop_list()
+    before = _sent_like(app, _READ_6041)
+    total = len(app.controller.transport.sent)
+    if how == "esc":
+        app.emergency_stop()
+    elif how == "disconnect":
+        app.disconnect()
+    elif how == "reload":
+        win.load_list(path)
+    else:
+        win._close()
+    _pump(app, 0.5)
+    if how == "close":
+        sent = app.controller.transport.sent[total:]
+        # the pages' own polls may read meanwhile; closing sends no stop and no write
+        assert all(0x600 <= f.can_id < 0x680 and f.data[0] == 0x40 for f in sent), sent
+    assert win.list_state is ListState.LOADED and win.at == 0 and win.listbox.size() == 3
+    if how != "disconnect":
+        assert _sent_like(app, _READ_6041) == before
+
+
+@pytest.mark.parametrize("change", ["watchdog", "level", "window"])
+def test_minimaster_resume_checks_the_list_again_and_asks_again(app, monkeypatch, tmp_path, change):
+    """Resume after a pause: what changed meanwhile is checked again, and nothing goes out when it fails."""
+    from dexmart import mit
+
+    rec = _recorder(app, monkeypatch)
+    _connect(app)
+    app.access_level = 3
+    win, drive = app.minimaster, _drive(app)
+    command = "006#7FFF7FF000000800"
+    path = tmp_path / "mit.CL"
+    path.write_text(f"CMD 006#FFFFFFFFFFFFFFFC\nDELAY 30\nCMD {command}\nDELAY 300\nCMD {command}\n")
+    win.load_list(path)
+    win.start_list()
+    assert len(rec.asked) == 1
+    _until(app, lambda: win.at == 3)
+    win.stop_list()
+    _until(app, lambda: drive.mit_frames[-1] == mit.EXIT_MOTOR_MODE)  # the SDK watchdog
+    sent = len(drive.mit_frames)
+    if change == "watchdog":
+        win.start_list()
+        assert len(rec.asked) == 2 and "第 4 行" in rec.asked[-1]
+        _until(app, lambda: win.list_state is ListState.PAUSED, 3.0)
+        assert win.at == 4 and "第 5 行" in rec.errors.pop()
+    elif change == "level":
+        app.access_level = 0
+        win.start_list()
+        assert len(rec.asked) == 1 and "存取等級 3" in rec.errors.pop()
+    else:
+        monkeypatch.setattr(app.md_window, "shown", True)
+        win.start_list()
+        assert len(rec.asked) == 1 and "Multi-Drive" in rec.errors.pop()
+    _pump(app, 0.4)
+    assert len(drive.mit_frames) == sent and win.list_state is ListState.PAUSED

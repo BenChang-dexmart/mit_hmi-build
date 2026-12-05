@@ -1322,3 +1322,76 @@ def test_a_write_that_can_start_or_advance_the_drive_is_still_refused_for_an_ove
     with pytest.raises(SafetyError):
         motor.write_object(_entry(index), value, confirm=True)
     assert fired and (index, 0, value.to_bytes(2, "little")) not in _downloads(controller, start)
+
+
+def _in_thread(fn, *args, **kwargs) -> tuple[threading.Thread, list]:
+    """fn on a thread: (thread, [its result or its exception])."""
+    out: list = []
+
+    def run():
+        try:
+            out.append(fn(*args, **kwargs))
+        except Exception as exc:
+            out.append(exc)
+
+    thread = threading.Thread(target=run)
+    thread.start()
+    return thread, out
+
+
+def _until(condition, timeout: float) -> bool:
+    end = time.monotonic() + timeout
+    while not condition():
+        if time.monotonic() > end:
+            return False
+        time.sleep(0.005)
+    return True
+
+
+@pytest.mark.parametrize("word", [0x00, 0x02], ids=["disable voltage", "quick stop"])
+def test_a_stop_word_written_as_an_object_does_not_wait_for_a_move_in_progress(od, word):
+    """Codex a98c889: move_to holds the motor's operation lock across its reads and three downloads, and a
+    6040h stop typed in the OD tab took the same lock: it went out after the move had started."""
+    controller, motor, drive = od
+    drive.ram[(1, 11)] = 5
+    c = motor.cia402()
+    c.prepare()
+    c.set_velocity_limit(1000)
+    c.set_mode(PROFILE_POSITION, confirm=True)
+    c.enable_operation(confirm=True)
+    controller.session.sdo_timeout = 1.0
+    drive.inject = "sdo_timeout"  # the move's first read gets no reply: the move waits inside its section
+    sent = len(controller.transport.sent)
+    mover, moved = _in_thread(c.move_to, 5000, confirm=True)
+    assert _until(lambda: len(controller.transport.sent) > sent, 2.0)
+    words = len(drive.controlwords)
+    writer, written = _in_thread(motor.write_object, _entry(0x6040), word, confirm=True)
+    assert _until(lambda: drive.controlwords[words:] == [word], 0.5), "the stop waited for the move"
+    assert mover.is_alive()
+    mover.join(5)
+    writer.join(5)
+    assert written == [word]
+    assert isinstance(moved[0], SafetyError)  # the move saw the stop: no target, no new set-point
+    assert set(drive.controlwords[words:]) == {word} and drive.od[(0x607A, 0)] != 5000
+    assert c.stopped
+
+
+def test_a_stop_word_written_as_an_object_is_a_stop_for_the_cia402_set_points(od):
+    controller, motor, drive = od
+    drive.ram[(1, 11)] = 5
+    c = motor.cia402()
+    c.prepare()
+    c.set_velocity_limit(1000)
+    c.set_mode(PROFILE_VELOCITY, confirm=True)
+    c.enable_operation(confirm=True)
+    drive.cia_frozen = True  # the drive stays in operation enabled: only the SDK's own stop state refuses
+    epoch = motor._torque_epoch
+    assert motor.write_object(_entry(0x6040), 0x02, confirm=True) == 0x02
+    assert c.stopped and motor._torque_epoch != epoch
+    with pytest.raises(SafetyError, match="a stop was sent"):
+        c.set_velocity(10, confirm=True)
+    controller.access_level = 0
+    sent = len(controller.transport.sent)
+    with pytest.raises(SafetyError, match="access level 3"):
+        motor.write_object(_entry(0x6040), 0x00, confirm=True)
+    assert len(controller.transport.sent) == sent

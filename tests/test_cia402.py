@@ -874,3 +874,59 @@ def test_homing_methods_reads_the_drive_list(rig):
     """60E3h, bench 2026-11-16 (PJI106) and 2026-10-19 (PJI78): the same 31 methods."""
     _controller, m, _drive = rig
     assert m.cia402().homing_methods() == [*range(1, 15), *range(17, 31), 33, 34, 37]
+
+
+def _reads_6072_with_its_first_reply_lost(controller, motor, drive):
+    """A thread whose 6072h read is in flight with no reply coming: (thread, [value or exception])."""
+    import threading
+    import time
+
+    controller.session.sdo_timeout = 1.0
+    drive.inject = "sdo_timeout"
+    sent, out = len(controller.transport.sent), []
+
+    def read():
+        try:
+            out.append(motor.cia402().read_object(0x6072))
+        except Exception as exc:
+            out.append(exc)
+
+    reader = threading.Thread(target=read)
+    reader.start()
+    end = time.monotonic() + 2.0
+    while len(controller.transport.sent) == sent:
+        assert time.monotonic() < end, "the read never went out"
+        time.sleep(0.005)
+    return reader, out
+
+
+@pytest.mark.parametrize(
+    "stop, word",
+    [(lambda c: c.quick_stop(), 0x02), (lambda c: c.disable_voltage(), 0x00)],
+    ids=["quick stop", "disable voltage"],
+)
+def test_a_stop_word_reaches_the_drive_while_an_sdo_read_waits_for_a_lost_reply(cia, stop, word):
+    """Codex c14e824: the session runs one SDO exchange at a time, so the stop word waited out the timeout of
+    a read whose reply was lost (set_torque's 6072h read, an OD refresh)."""
+    import threading
+
+    controller, motor, drive, c = cia
+    c.enable_operation(confirm=True)
+    reader, read = _reads_6072_with_its_first_reply_lost(controller, motor, drive)
+    stopper = threading.Thread(target=stop, args=(c,))
+    stopper.start()
+    assert _wait_controlword(drive, word, timeout=0.5), "the stop word waited for the read's timeout"
+    assert reader.is_alive()  # the read still waits for its reply: the stop did not take its turn
+    stopper.join(5)
+    reader.join(5)
+    assert read == [3000]  # the read's retry got its own reply, not the answer to the stop word
+    assert not motor._write_blocked and c.stopped
+    assert c.state() in ("quick_stop_active", "switch_on_disabled")
+
+
+def test_a_stop_word_on_a_free_bus_is_one_frame(cia):
+    controller, motor, drive, c = cia
+    c.enable_operation(confirm=True)
+    sent = len(controller.transport.sent)
+    c.quick_stop()
+    assert [f.data.hex() for f in controller.transport.sent[sent:]] == ["2b40600002000000"]

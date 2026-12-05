@@ -1348,6 +1348,22 @@ def test_an_emergency_stop_keeps_a_queued_object_write_that_is_itself_a_stop(app
     assert ("down", int(iid, 16), 0) in _sdo(app, start)
 
 
+def test_a_stop_word_typed_in_the_od_tab_does_not_wait_for_the_job_the_worker_runs(app, boxes, monkeypatch):
+    """Stops never go through the worker: a move or a refresh that runs there would hold a typed Quick stop."""
+    od = _show(app)
+    _connect(app)
+    app.set_access_level(3)
+    drive = _drive(app)
+    _settle(app)
+    gate = _queue_object_write(app, od, "6040", "2", monkeypatch)
+    try:
+        _until(app, lambda: drive.controlwords[-1:] == [0x02], timeout=2.0)  # the job in front waits 5 s
+    finally:
+        gate.set()
+    _until(app, lambda: app.param_writes == 0)
+    assert od.tree.set("6040", "value").startswith("2 ") and not boxes
+
+
 def test_net_io_all_off_drops_an_x_queued_from_the_od_tab(app, boxes, monkeypatch):
     """全部取消 is a stop for its axis (user 2026-12-01): an X other than 0 queued before it does not go out."""
     od = _show(app)

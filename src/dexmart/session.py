@@ -36,10 +36,13 @@ class StopsFirstLock:
 
     def __init__(self, mark: _StopMark):
         self._mark = mark
-        # Entered through `with` on the lock itself, never on the condition: Condition.__enter__ is Python
-        # code (Lib/threading.py), and a Ctrl-C that lands inside it leaves the lock locked for good.
         self._state_lock = threading.Lock()
-        self._changed = threading.Condition(self._state_lock)
+        # The condition is kept only as these two calls, so that nothing enters it with `with`:
+        # Condition.__enter__ and __exit__ are Python functions (Lib/threading.py), and a KeyboardInterrupt
+        # inside one leaves the lock locked for good. `with self._state_lock` calls no Python function: that
+        # closes the window on Python 3.12 and narrows it on 3.14, whose `with` has one of its own.
+        changed = threading.Condition(self._state_lock)
+        self._wait_for, self._notify_all = changed.wait_for, changed.notify_all
         self._owner: int | None = None
         self._entries = 0
         self._stop_turns: deque[object] = deque()
@@ -55,13 +58,13 @@ class StopsFirstLock:
             turns = self._stop_turns if self._mark.stops_first_blocks_entered else self._other_turns
             try:
                 turns.append(turn)
-                self._changed.wait_for(lambda: self._owner is None and self._next_turn() is turn)
+                self._wait_for(lambda: self._owner is None and self._next_turn() is turn)
                 self._entries, self._owner = 1, me
             finally:
                 if turn in turns:
                     turns.remove(turn)
                 if self._owner != me:
-                    self._changed.notify_all()
+                    self._notify_all()
 
     def _next_turn(self) -> object:
         return (self._stop_turns or self._other_turns)[0]
@@ -73,7 +76,7 @@ class StopsFirstLock:
             self._entries -= 1
             if not self._entries:
                 self._owner = None
-                self._changed.notify_all()
+                self._notify_all()
 
     def __enter__(self) -> None:
         self.acquire()

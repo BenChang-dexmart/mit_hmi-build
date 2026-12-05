@@ -13,7 +13,7 @@ from pathlib import Path
 from make_icons import mark
 from PIL import Image
 
-HEADER_BG = (0x2B, 0x2B, 0x2B)  # theme.HEADER_BG (table headings); the wizard keeps the dark banner
+BANNER_BG = (0x2B, 0x2B, 0x2B)
 BRAND_TEAL = (0x00, 0xB4, 0xA0)  # theme.BRAND_TEAL
 LARGE = {100: (202, 386), 150: (336, 643), 200: (430, 824)}  # Inno 6.6+ sizes
 SMALL = {100: (58, 58), 150: (97, 97), 200: (124, 124)}
@@ -37,7 +37,7 @@ def wordmark(source: Path) -> Image.Image:
 
 def large(size: tuple[int, int], ring: Image.Image, words: Image.Image) -> Image.Image:
     w, h = size
-    panel = Image.new("RGB", size, HEADER_BG)
+    panel = Image.new("RGB", size, BANNER_BG)
     side = int(w * 0.62)
     disc = ring.resize((side, side), Image.LANCZOS)
     panel.paste(disc, ((w - side) // 2, int(h * 0.22)), disc)

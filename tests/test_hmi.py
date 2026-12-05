@@ -12413,6 +12413,7 @@ def test_minimaster_esc_disconnect_reload_or_close_puts_the_list_back_to_line_on
     _until(app, lambda: win.at == 1)
     win.stop_list()
     before = _sent_like(app, _READ_6041)
+    total = len(app.controller.transport.sent)
     if how == "esc":
         app.emergency_stop()
     elif how == "disconnect":
@@ -12420,10 +12421,12 @@ def test_minimaster_esc_disconnect_reload_or_close_puts_the_list_back_to_line_on
     elif how == "reload":
         win.load_list(path)
     else:
-        total = len(app.controller.transport.sent)
         win._close()
-        assert len(app.controller.transport.sent) == total  # closing stops nothing
     _pump(app, 0.5)
+    if how == "close":
+        sent = app.controller.transport.sent[total:]
+        # the pages' own polls may read meanwhile; closing sends no stop and no write
+        assert all(0x600 <= f.can_id < 0x680 and f.data[0] == 0x40 for f in sent), sent
     assert win.list_state is ListState.LOADED and win.at == 0 and win.listbox.size() == 3
     if how != "disconnect":
         assert _sent_like(app, _READ_6041) == before

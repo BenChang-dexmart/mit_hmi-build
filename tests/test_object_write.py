@@ -37,6 +37,14 @@ def _downloads(controller, since: int = 0) -> list[tuple[int, int, bytes]]:
     return out
 
 
+def _uploads(controller, since: int = 0) -> list[int]:
+    return [
+        f.data[1] | f.data[2] << 8
+        for f in controller.transport.sent[since:]
+        if f.can_id == 0x606 and f.data[0] >> 5 == 2
+    ]
+
+
 @pytest.fixture
 def od(rig):
     controller, motor, drive = rig
@@ -1431,7 +1439,61 @@ def test_close_sends_disable_voltage_again_after_one_written_as_an_object_got_no
     controller, motor, drive = od
     drive.ram[(1, 11)] = 5
     drive.inject = "sdo_timeout"
-    assert motor.write_object(_entry(0x6040), 0x00, confirm=True) == 0x00
+    with pytest.raises(SdoTimeoutError):
+        motor.write_object(_entry(0x6040), 0x00, confirm=True)
     assert drive.controlwords == [0x00] and motor.enable_attempted
     controller.close()
     assert drive.controlwords == [0x00, 0x00]
+
+
+@pytest.mark.parametrize("word", [0x00, 0x02], ids=["disable voltage", "quick stop"])
+@pytest.mark.parametrize(
+    "fault, error", [("sdo_timeout", SdoTimeoutError), ("sdo_abort", SdoAbortError)], ids=["lost", "refused"]
+)
+def test_a_stop_word_written_as_an_object_that_the_drive_did_not_confirm_is_an_error(od, word, fault, error):
+    """The word still goes out a second time, unawaited; nothing is read back and called written."""
+    controller, motor, drive = od
+    drive.ram[(1, 11)] = 5
+    motor.write_object(_entry(0x6040), 0x06, confirm=True)
+    drive.inject = fault
+    sent = len(controller.transport.sent)
+    with pytest.raises(error):
+        motor.write_object(_entry(0x6040), word, confirm=True)
+    assert _downloads(controller, sent) == [(0x6040, 0, word.to_bytes(2, "little"))] * 2
+    assert not _uploads(controller, sent)
+    assert motor.cia402().enabled and motor.cia402().stopped
+
+
+def test_a_confirmed_stop_word_written_as_an_object_is_not_read_back_into_a_running_mit_stream(od):
+    """MIT started on another thread after the checks: an SDO read under the operation lock would hold its
+    frames back and trip the watchdog."""
+    controller, motor, drive = od
+    drive.ram[(1, 11)] = 5
+    cia = motor.cia402()
+    real = cia.stop_from_object
+
+    def mit_starts_after_the_stop(raw):
+        real(raw)
+        with motor._cond:
+            motor._mit_active = True
+
+    cia.stop_from_object = mit_starts_after_the_stop
+    sent = len(controller.transport.sent)
+    assert motor.write_object(_entry(0x6040), 0x02, confirm=True) is None
+    assert drive.controlwords == [0x02]
+    assert not _uploads(controller, sent)
+
+
+def test_a_confirmed_stop_word_written_as_an_object_is_written_though_close_overtook_its_read_back(od):
+    controller, motor, drive = od
+    drive.ram[(1, 11)] = 5
+    cia = motor.cia402()
+    real = cia.stop_from_object
+
+    def close_overtakes(raw):
+        real(raw)
+        controller.close()
+
+    cia.stop_from_object = close_overtakes
+    assert motor.write_object(_entry(0x6040), 0x00, confirm=True) is None
+    assert drive.controlwords == [0x00] and not cia.enabled

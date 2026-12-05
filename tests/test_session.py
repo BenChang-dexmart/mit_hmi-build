@@ -191,13 +191,16 @@ def test_session_refuses_a_timeout_that_would_block_or_crash(bad):
 
 
 QUICK_STOP = bytes.fromhex("2B 40 60 00 02 00 00 00")
+DISABLE_VOLTAGE = bytes.fromhex("2B 40 60 00 00 00 00 00")
+SHUTDOWN = bytes.fromhex("2B 40 60 00 06 00 00 00")
+ENABLE_OPERATION = bytes.fromhex("2B 40 60 00 0F 00 00 00")
 STOP_ACK = bytes.fromhex("60 40 60 00 00 00 00 00")
 PMAX_REPLY = bytes.fromhex("4B 43 30 17")
 
 
 class _HeldReplies(MockTransport):
-    def __init__(self, drive):
-        super().__init__([drive])
+    def __init__(self, *drives):
+        super().__init__(list(drives))
         self.holding = True
         self.unanswered: list[tuple[bytes, Frame]] = []
 
@@ -220,6 +223,19 @@ class _HeldReplies(MockTransport):
 
     def answer(self, request: bytes) -> None:
         self.inject_rx(self.lose(request))
+
+    def asked(self, request: bytes) -> bool:
+        return any(asked == request for asked, _reply in self.unanswered)
+
+    def until_ended(self, *threads, lose: bytes = b"", answer: bytes = b"", timeout: float = 5.0) -> None:
+        deadline = time.monotonic() + timeout
+        while any(thread.is_alive() for thread in threads):
+            assert time.monotonic() < deadline, "the threads did not end"
+            if self.asked(lose):
+                self.lose(lose)
+            if self.asked(answer):
+                self.answer(answer)
+            time.sleep(0.005)
 
 
 @pytest.fixture
@@ -353,7 +369,7 @@ def test_a_stop_that_cannot_be_sent_ahead_still_goes_out_in_its_turn(held):
     transport.wait_for(READ_PMAX)
     transport.fail_send = True
     stopper, stopped = _in_thread(session.sdo_stop, 6, QUICK_STOP)
-    time.sleep(0.1)
+    time.sleep(0.3)
     transport.fail_send = False
     transport.answer(READ_PMAX)
     reader.join(5)
@@ -448,3 +464,137 @@ def test_the_reply_to_a_stop_word_sent_again_unconfirmed_is_not_given_to_the_nex
     finally:
         transport.holding = False
         controller.close()
+
+
+def test_a_stop_whose_turn_comes_at_once_is_one_frame(held):
+    """Real exchanges end within a millisecond or two (bench captures): the stop waits that long, as it always
+    did, and no second request reaches a drive that is still answering the first."""
+    session, transport, drive = held
+    reader, _read = _in_thread(session.sdo_exchange, 6, READ_PMAX)
+    transport.wait_for(READ_PMAX)
+    stopper, stopped = _in_thread(session.sdo_stop, 6, QUICK_STOP)
+    time.sleep(0.01)
+    transport.answer(READ_PMAX)
+    reader.join(5)
+    transport.wait_for(QUICK_STOP)
+    transport.answer(QUICK_STOP)
+    stopper.join(5)
+    assert stopped == [STOP_ACK] and drive.controlwords == [0x02]
+
+
+def _quick_stop_confirmed_by_the_first_of_two_answers(session, transport, quick_stop) -> None:
+    reader, _read = _in_thread(session.sdo_exchange, 6, READ_PMAX)
+    transport.wait_for(READ_PMAX)
+    stopper, _stopped = _in_thread(quick_stop)
+    transport.wait_for(READ_PMAX, QUICK_STOP)
+    transport.answer(READ_PMAX)
+    reader.join(5)
+    transport.wait_for(QUICK_STOP, QUICK_STOP)
+    transport.answer(QUICK_STOP)
+    stopper.join(5)
+    assert not stopper.is_alive()
+
+
+def test_a_stop_word_is_not_confirmed_by_the_answer_still_owed_to_another_stop_word(held):
+    """A download response names the object, not the value (CANopen v8 4.2): the quick stop's second answer
+    must not pass for the disable voltage the drive never got."""
+    session, transport, drive = held
+    session.sdo_timeout = 0.4
+    _quick_stop_confirmed_by_the_first_of_two_answers(
+        session, transport, lambda: session.sdo_stop(6, QUICK_STOP)
+    )
+    disabler, disabled = _in_thread(session.sdo_stop, 6, DISABLE_VOLTAGE)
+    wait_until(lambda: transport.asked(DISABLE_VOLTAGE))
+    transport.lose(DISABLE_VOLTAGE)
+    transport.answer(QUICK_STOP)
+    transport.until_ended(disabler, lose=DISABLE_VOLTAGE)
+    assert isinstance(disabled[0], SdoTimeoutError)
+
+
+def test_a_stop_word_behind_an_answer_still_owed_to_another_goes_out_before_it_waits(held):
+    session, transport, drive = held
+    _quick_stop_confirmed_by_the_first_of_two_answers(
+        session, transport, lambda: session.sdo_stop(6, QUICK_STOP)
+    )
+    disabler, disabled = _in_thread(session.sdo_stop, 6, DISABLE_VOLTAGE)
+    wait_until(lambda: drive.controlwords[-1:] == [0x00], timeout=0.5)
+    transport.answer(QUICK_STOP)
+    transport.until_ended(disabler, answer=DISABLE_VOLTAGE)
+    assert disabled == [STOP_ACK]
+
+
+def test_a_write_whose_request_was_lost_is_not_confirmed_by_the_answer_to_a_stop(held):
+    session, transport, drive = held
+    session.sdo_timeout = 0.4
+    writer, written = _in_thread(session.sdo_exchange, 6, ENABLE_OPERATION)
+    transport.wait_for(ENABLE_OPERATION)
+    transport.lose(ENABLE_OPERATION)
+    stopper, stopped = _in_thread(session.sdo_stop, 6, QUICK_STOP)
+    transport.until_ended(writer, stopper, answer=QUICK_STOP)
+    assert isinstance(written[0], SdoTimeoutError) and stopped == [STOP_ACK]
+
+
+def _held_by_another_thread(lock) -> bool:
+    if lock.acquire(blocking=False):
+        lock.release()
+        return False
+    return True
+
+
+def test_a_write_waiting_for_its_turn_is_not_confirmed_by_the_answer_to_a_stop_sent_ahead_of_it():
+    from dexmart.sdo import SdoClient
+
+    transport = _HeldReplies(MockDrive(6), MockDrive(7))
+    session = Session(transport, sdo_timeout=0.4)
+    try:
+        other, _read = _in_thread(session.sdo_exchange, 7, READ_PMAX)
+        transport.wait_for(READ_PMAX)
+        client = SdoClient(session.sdo_exchange, 6, session.node_lock(6))
+        writer, written = _in_thread(client.write_u16, 0x6040, 0, 0x0F)
+        wait_until(lambda: _held_by_another_thread(session.node_lock(6)))
+        stopper, stopped = _in_thread(session.sdo_stop, 6, QUICK_STOP)
+        transport.wait_for(READ_PMAX, QUICK_STOP)
+        transport.answer(READ_PMAX)
+        other.join(5)
+        time.sleep(0.1)
+        transport.answer(QUICK_STOP)
+        transport.until_ended(writer, stopper, lose=ENABLE_OPERATION, answer=QUICK_STOP)
+        assert isinstance(written[0], SdoTimeoutError) and stopped == [STOP_ACK]
+    finally:
+        session.close()
+
+
+@pytest.fixture
+def held_axis():
+    from dexmart import Controller
+
+    transport = _HeldReplies(MockDrive(6))
+    transport.holding = False
+    controller = Controller(transport, sdo_timeout=0.4)
+    motor = controller.add_motor(6)
+    transport.holding = True
+    yield controller, transport, motor
+    transport.holding = False
+    controller.close()
+
+
+def test_disable_voltage_is_not_taken_as_acknowledged_from_a_quick_stop_answer(held_axis):
+    controller, transport, motor = held_axis
+    cia = motor.cia402()
+    _quick_stop_confirmed_by_the_first_of_two_answers(controller.session, transport, cia.quick_stop)
+    disabler, _disabled = _in_thread(cia.disable_voltage)
+    wait_until(lambda: transport.asked(DISABLE_VOLTAGE))
+    transport.lose(DISABLE_VOLTAGE)
+    transport.answer(QUICK_STOP)
+    transport.until_ended(disabler, lose=DISABLE_VOLTAGE)
+    assert cia.enabled
+
+
+def test_a_controlword_write_whose_request_was_lost_blocks_writes_though_a_stop_was_acknowledged(held_axis):
+    controller, transport, motor = held_axis
+    writer, written = _in_thread(motor._download, 0x6040, 0, 0x06, "controlword shutdown")
+    transport.wait_for(SHUTDOWN)
+    transport.lose(SHUTDOWN)
+    stopper, _stopped = _in_thread(motor.cia402().quick_stop)
+    transport.until_ended(writer, stopper, answer=QUICK_STOP)
+    assert isinstance(written[0], SdoTimeoutError) and motor._write_blocked

@@ -209,6 +209,10 @@ def object_is_stop(index: int, raw: int) -> bool:
     return (index, raw) in _STOP_WRITES
 
 
+def object_is_cia402_stop(index: int, raw: int) -> bool:
+    return index == 0x6040 and object_is_stop(index, raw)
+
+
 def _send_rpdo_allowed(mapping, values) -> bool:
     """True when the mapping carries no Multi-Drive object, or carries only its CMD set to NULL (no action,
     asks for the echo, §15.1). Anything else must go through MultiDrive and its limits and stops."""
@@ -540,10 +544,15 @@ class Motor:
         drive does is the caller's to confirm.
         A stop for this motor during the call (any stop this SDK issues for it: stop_count; or `stop`)
         refuses the write before its frame, unless the write is itself a stop (object_is_stop: X = 0,
-        disable voltage, quick stop), which goes out whatever stop overlaps it. Landing while the frame
-        goes out, it is followed by a stop of its own only after a write that can start the motor: a
-        controlword that can enable operation (the stop's own word again, else disable voltage) and 3014h
-        (X = 0), also when the download itself failed.
+        disable voltage, quick stop), which goes out whatever stop overlaps it. Disable voltage and quick stop
+        are the CiA 402 stops themselves (Cia402.stop_from_object): sent before _op_lock and past the write
+        gates, so a motion call in progress does not hold them back (the SDO exchange in flight still does).
+        One the drive does not confirm goes out a second time and raises what kept it unconfirmed (a timeout,
+        an abort). A confirmed one is read back under _op_lock, and not at all (None) when MIT is on by then
+        (the read would hold its frames back until the watchdog trips) or the controller has closed.
+        A stop landing while the frame of any other write goes out is followed by a stop of its own only
+        after a write that can start the motor: a controlword that can enable operation (the stop's own word
+        again, else disable voltage) and 3014h (X = 0), also when the download itself failed.
         StopNotSentError when that stop could not be sent.
         A controlword that can enable operation is an enable like enable_operation(): the CiA 402 stops
         before it are history (a halt after it is a halt word again, the set-points wait for no other
@@ -572,6 +581,10 @@ class Motor:
         if route is ObjectPath.PARAMETER:
             self._write_parameter_object(entry, raw, stopped)
             return value
+        if object_is_cia402_stop(entry.index, raw):
+            self.enable_attempted = True
+            self.cia402().stop_from_object(raw)
+            return self._read_back_unless_mit_is_on_or_closed(entry, value, where)
         with self._op_lock:
             self._check_object_write(entry, raw)
             if stopped():
@@ -587,12 +600,24 @@ class Motor:
                 if route is ObjectPath.PDO:
                     self._forget_pdo_object(entry.index)
                 self._download(entry.index, entry.sub, raw, f"write {where} = {value}", size=entry.size)
-            if not entry.readable:
+            return self._read_object_back(entry, value, where)
+
+    def _read_object_back(self, entry: OdEntry, value: int, where: str) -> int | None:
+        if not entry.readable:
+            return None
+        back = entry.decode(self._sdo.upload(entry.index, entry.sub))
+        if back != value:
+            raise ReadbackMismatchError(f"node {self.node} {where}: wrote {value}, read back {back!r}")
+        return value
+
+    def _read_back_unless_mit_is_on_or_closed(self, entry: OdEntry, value: int, where: str) -> int | None:
+        with self._op_lock:
+            if self.mit_on:
                 return None
-            back = entry.decode(self._sdo.upload(entry.index, entry.sub))
-            if back != value:
-                raise ReadbackMismatchError(f"node {self.node} {where}: wrote {value}, read back {back!r}")
-            return value
+            try:
+                return self._read_object_back(entry, value, where)
+            except SessionClosedError:
+                return None
 
     def object_write_refusal(self, entry: OdEntry, raw: int | None = None) -> str | None:
         """Why write_object() refuses this object now, else None: no path covers it, the access level, or a

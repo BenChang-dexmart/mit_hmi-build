@@ -435,11 +435,10 @@ class Cia402:
         A stop ends the walk (SafetyError, nothing more written): any stop this SDK issues for the motor from
         the start of this call on (Motor.stop_count, so also one that found nothing to stop), and `stop`, an
         optional callable that is True (or raises) once a stop ran that the SDK did not send itself. Both are
-        asked before the stops of before are forgotten and right before each write. `stop` must only read
-        state. A walk ended half way leaves the drive where its last word put it, marked enabled: the stops
-        and close() send disable voltage."""
+        asked right before each write. `stop` must only read state. A walk ended half way leaves the drive
+        where its last word put it, marked enabled: the stops and close() send disable voltage."""
         m = self._motor
-        count = m.stop_count  # first: the reads below take time, and a stop during them counts
+        count = m.stop_count
 
         def stopped() -> bool:
             return (stop is not None and stop()) or m.stop_count != count

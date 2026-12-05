@@ -1,5 +1,6 @@
 """The OD tab (檢視 → OD): the CANopen object dictionary of the drive, from its EDS file (dexmart.eds). One row
-per object, the sub-indexes under it. Values are read when an object is opened, never all at once.
+per object, the sub-indexes under it. Values are read when an object is opened, and the rows in view again every
+REFRESH_MS while the tab is shown; never all at once.
 
 A double-click on an EEP or RAM parameter (eds.writable_parameter) opens the 參數 page's keypad, which owns
 every parameter rule. At access level 3 a double-click on any other object the EDS calls writable (user
@@ -15,14 +16,15 @@ from dexmart import eds
 from dexmart.catalog import build_catalog
 from dexmart.driverlist import _load
 from dexmart.errors import ReadbackMismatchError, SdoAbortError, SdoProtocolError
-from dexmart.models import load_params
 from dexmart.motor import ENGINEER_LEVEL, ObjectPath, ObjectRefusal, object_is_stop, object_route
-from dexmart.params import ParamId, parameter_at
+from dexmart.params import ParamId, load_params, parameter_at
 
 from . import log, theme
 from .i18n import T
 from .pages import Page
 from .worker import brief
+
+REFRESH_MS = 500
 
 _ACCESS = {
     "ro": "唯讀",
@@ -197,7 +199,12 @@ class OdPage(Page):
         self._reading = False  # the page's one read job is queued or running
         self._retry: str | None = None
         self._tree_gen = 0  # counts refresh(): a job started for an earlier tree ends and shows nothing
+        self._hide_gen = 0
         self._edit_row = ""  # a row whose keypad or ObjectDialog opens once its value has been read again
+        self._tick_job = None
+        self._failed_reads = 0
+        self._round_read = False  # a job of the round in progress read a value
+        master.bind("<<NotebookTabChanged>>", lambda _e: self.shown() or self._hidden(), add="+")
         self.refresh()
 
     # ------------------------------------------------------------------ what the tree shows
@@ -205,8 +212,12 @@ class OdPage(Page):
         super().on_connected(motor)
         self.app.show_od(uart=not self.app.controller.can_frames)
         self.refresh()
+        self._failed_reads = 0
+        if self._tick_job is None:
+            self._tick_job = self.after(REFRESH_MS, self._tick)
 
     def on_disconnected(self):
+        self._cancel_tick()
         super().on_disconnected()
         self.app.show_od()
         self.refresh()
@@ -391,13 +402,27 @@ class OdPage(Page):
     def read_open(self):
         """重新讀取: every single-value object the tree shows and the sub-indexes of every open object (with a
         search text, the rows it shows)."""
+        self._read(self._listed())
+
+    def _listed(self) -> list[str]:
         tops = self.tree.get_children()
-        self._read(
-            [
-                *tops,
-                *(sub for top in tops if self.tree.item(top, "open") for sub in self.tree.get_children(top)),
-            ]
-        )
+        return [
+            *tops,
+            *(sub for top in tops if self.tree.item(top, "open") for sub in self.tree.get_children(top)),
+        ]
+
+    def _tick(self):
+        if self.motor is None:
+            self._tick_job = None
+            return
+        self._tick_job = self.after(REFRESH_MS * (1 + self._failed_reads * 3), self._tick)
+        if self.shown() and not self._reading and not self.app.stopping():
+            self._read([iid for iid in self._listed() if self.tree.bbox(iid)])
+
+    def _cancel_tick(self):
+        if self._tick_job is not None:
+            self.after_cancel(self._tick_job)
+            self._tick_job = None
 
     def _read(self, iids):
         """Ask for these rows' values (write-only rows are skipped). The page has one read job at a time:
@@ -413,7 +438,8 @@ class OdPage(Page):
         is still read. A silent drive ends the job at its first timeout (the status bar says so) and the
         rows still waiting are dropped; an emergency stop does the same. While a stop thread runs no job
         starts: the rows wait and are read after it. The job also ends when the tree
-        was filled again (another axis, a disconnect, the tab hidden): its values belong to the old tree.
+        was filled again (another axis, a disconnect, 檢視 → OD off): its values belong to the old tree;
+        and when another tab comes to the front or the page closes: the rows it did not read are dropped.
         Motor.read_object takes no operation lock, so MIT frames are not held up."""
         m = self.motor
         if m is None or self._reading or not self._wanted:
@@ -424,12 +450,17 @@ class OdPage(Page):
             return
         batch, self._wanted = list(self._wanted.items()), {}
         self._reading = True
-        tree, stop = self._tree_gen, self.app.stop_gen
+        tree, hides, stop = self._tree_gen, self._hide_gen, self.app.stop_gen
         got: dict[str, bytes | BaseException] = {}
 
         def read():
             for iid, entry in batch:
-                if self._tree_gen != tree or self.app.stop_gen != stop or self.app.stopping():
+                if (
+                    self._tree_gen != tree
+                    or self._hide_gen != hides
+                    or self.app.stop_gen != stop
+                    or self.app.stopping()
+                ):
                     return
                 # one row first: a queue that is never empty must not starve the tab
                 if got and self.app.worker.busy():
@@ -444,12 +475,16 @@ class OdPage(Page):
 
         def done(result):
             self._reading = False
-            if self._tree_gen == tree:
+            self._round_read = self._round_read or any(not isinstance(v, BaseException) for v in got.values())
+            raised = isinstance(result, BaseException)
+            cut = self._tree_gen != tree or self._hide_gen != hides or self.app.stop_gen != stop
+            left: dict[str, eds.OdEntry] = {}
+            if self._tree_gen == tree and self._hide_gen == hides:
                 for iid, entry in batch:
                     if iid in got and iid in self._rows:
                         self._data[iid] = got[iid]
                         self._show_value(iid, entry)
-                if isinstance(result, BaseException) or self.app.stop_gen != stop:
+                if raised or self.app.stop_gen != stop:
                     self._wanted.clear()
                     self._edit_row = ""
                 else:
@@ -457,7 +492,12 @@ class OdPage(Page):
                     self._wanted = {**left, **self._wanted}  # before the rows asked for meanwhile
                     if self._edit_row in got and self._edit_row not in self._wanted:
                         self._open_editor(m)  # still waiting: this job read the row before the double-click
-            self._start()  # rows asked for meanwhile, also those of the tree that replaced this job's
+            if raised or not (cut or left):  # one round may run as several jobs: count it once, at its end
+                failed = raised or not self._round_read
+                self._failed_reads = min(self._failed_reads + 1, 5) if failed else 0
+            if raised or cut or not left:
+                self._round_read = False
+            self._start()  # rows asked for meanwhile, also those of the tree that replaced this job's  # rows asked for meanwhile, also those of the tree that replaced this job's
 
         self.app.worker.submit(read, done, done)
 
@@ -465,10 +505,17 @@ class OdPage(Page):
         self._retry = None
         self._start()
 
+    def _hidden(self):
+        self._hide_gen += 1
+        self._edit_row = ""
+
     def destroy(self):
         if self._retry is not None:
             self.app.after_cancel(self._retry)
             self._retry = None
+        self._cancel_tick()
+        self._hidden()
+        self._wanted.clear()
         super().destroy()
 
     # ------------------------------------------------------------------ writing: the keypad or ObjectDialog
@@ -639,8 +686,7 @@ class ObjectDialog(tk.Toplevel):
         if self._gone(is_stop):
             return
         route, moves = object_route(entry.index), _moves(entry)
-        text = f"Node {m.node}　{m.model.name}\n\n"
-        text += (app.model_note(m) if moves else "") + T(
+        text = f"Node {m.node}\n\n" + T(
             "寫入 {o} {n} = {v}（0x{h:X}）？", o=row.label, n=row.name, v=value, h=entry.encode(value)
         )
         if moves:

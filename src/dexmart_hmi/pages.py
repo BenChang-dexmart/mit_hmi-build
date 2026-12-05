@@ -448,16 +448,6 @@ class CalcDialog(tk.Toplevel):
 
 
 # --------------------------------------------------------------------------- 參數 (A_HMI §3)
-def pick_model(motor, ident) -> str:
-    """Switch the motor to the model whose device_names lists 1008h; returns "device_name", "dialog" (the model
-    given with --model stays) or "none"."""
-    from dexmart.models import model_for_device
-
-    spec = model_for_device(ident.device_name)
-    if spec is None:  # "none": no --model, the motor keeps app.unknown_model() and cannot be controlled
-        return "dialog" if motor.model.peak_torque_nm else "none"
-    motor.model = spec
-    return "device_name"
 
 
 _UNKNOWN = "？"
@@ -560,7 +550,7 @@ class ParamsPage(Page):
     def _offline_picked(self):
         from dexmart.catalog import build_catalog
         from dexmart.driverlist import _load
-        from dexmart.models import load_params
+        from dexmart.params import load_params
 
         label = self.offline_box.get()
         try:
@@ -1158,9 +1148,8 @@ class FileWindow(tk.Toplevel):
                 return
             lines = [
                 T(
-                    "Node {n}（{m}）：將把 {k} 個與驅動器不同的參數寫入 EEP。\n寫入前的參數已備份到：\n{p}",
+                    "Node {n}：將把 {k} 個與驅動器不同的參數寫入 EEP。\n寫入前的參數已備份到：\n{p}",
                     n=m.node,
-                    m=m.model.name,
                     k=len(changed),
                     p=path,
                 )
@@ -1899,7 +1888,7 @@ VMAX_DEFAULT, VMAX_MAX = 1000, 10000  # inc/s
 # PJI78 (2026-10-19) and the PJI106 default is 500000. Why 2000 does not ramp: UNKNOWN.
 ACC_DEFAULT, ACC_MAX = 200000, 1000000
 POS_MIN, POS_MAX = -(1 << 31), (1 << 31) - 1  # 6064h and 607Ah are signed 32-bit
-# 6071h in Basic Joint Control: 0.1 % of the rated torque (PJI106: 100 = 1 Nm); the SDK cap (peak torque) too
+# 6071h in Basic Joint Control: 0.1 % of the rated torque (PJI106: 100 = 1 Nm); the SDK also caps it at 6072h
 TORQUE_DEFAULT, TORQUE_MAX = 100, 1000
 # PT panel (Basic Joint Control, Kp = Ks = 0: no damping in the drive, a free PJI106 gains about
 # 1.1e6 inc/s^2 at 150; bench 2026-11-12). The window limits the speed itself: the torque fades to 0 over the
@@ -2812,9 +2801,11 @@ class Cia402Page(ToolPage):
                 check()
                 cap = None
                 if key == "pt":  # read before anything is written: no cap, no Enable
-                    limit = c.torque_limit(BASIC_JOINT)
+                    limit = c.torque_limit()
                     if limit is None:
-                        raise SafetyError(T("型號沒有額定／峰值力矩：沒有力矩上限，不能 Enable PT。"))
+                        raise SafetyError(
+                            T("驅動器的 6072h（最大扭矩）是 0 或讀不到：沒有力矩上限，不能 Enable PT。")
+                        )
                     cap = min(torque, limit)
                     # the speed limit of these modes lives in this program: without the drive's own CAN
                     # timeout a crash or a pulled cable leaves the last torque on (bench 2026-11-16: with
@@ -3088,7 +3079,8 @@ class Cia402Page(ToolPage):
                 try:
                     c.set_torque(want, confirm=True)
                 except SafetyError:
-                    if c.stopped:  # a stop landed after the loop check (bench 2026-11-12: Halt): a normal end
+                    # a stop or a zero landed after the loop check (bench 2026-11-12: Halt): a normal end
+                    if c.stopped or not self._tq_target:
                         break
                     raise
                 sent = want
@@ -3321,7 +3313,6 @@ class OverviewWindow(tk.Toplevel):
         self.configure(background=theme.BG)
         columns = [
             ("node", "Node", 60, False),
-            ("model", T("型號"), 80, False),
             ("fw", T("韌體"), 230, False),
             ("online", T("連線"), 60, False),
             ("d01", T("馬達狀態"), 80, False),
@@ -3352,7 +3343,6 @@ class OverviewWindow(tk.Toplevel):
         hb, emcy = motor.heartbeat, motor.last_emcy
         values = {
             "node": node,
-            "model": motor.model.name,
             "fw": ident.firmware_version if ident else "",
             "online": T("在線") if node in self.app.online else T("離線"),
             "emcy": f"{emcy.error_code:04X}h" if emcy else "",
@@ -3459,7 +3449,7 @@ class ToolWindow(theme.ShownToplevel):
     can_only = False  # needs CAN frames: hidden on a UART link
 
     def on_connected(self, motor):
-        self.title(f"{self._title}　Node {motor.node}　{motor.model.name}")  # which axis this window drives
+        self.title(f"{self._title}　Node {motor.node}")
         if self.can_only and not self.master.controller.can_frames:
             self._close()  # not only hidden: a page left visible keeps polling objects a UART link lacks
         self.page.on_connected(motor)
@@ -3554,6 +3544,14 @@ def snap_value(value: float, step: float, digits: int, lo: float, hi: float) -> 
     elif round(steps * step, digits) < lo:
         steps += 1
     return round(steps * step, digits) + 0.0  # + 0.0 turns -0.0 into 0.0
+
+
+def tau_refusal(tau: float, limits) -> str:
+    """Why a feed-forward tau above the drive's own T_MAX (RAM 07-25, read by prepare()) is not sent; "" when
+    it fits or the range is not read yet (prepare() reads it before the first FC)."""
+    if limits is None or abs(tau) <= limits.t_max:
+        return ""
+    return T("前饋力矩 {v} Nm 超過驅動器的 T_MAX（07-25）{t} Nm，未送出", v=f"{tau:g}", t=f"{limits.t_max:g}")
 
 
 class MitPage(ToolPage):
@@ -3685,6 +3683,9 @@ class MitPage(ToolPage):
                     )
                 )
             out.append(value)
+        m = self.app.motor
+        if m is not None and (refusal := tau_refusal(out[-1], m.limits)):
+            raise ValueError(refusal)
         return tuple(out)
 
     def _checked_target(self):
@@ -3824,8 +3825,12 @@ class MitPage(ToolPage):
             return
         if self.app.refuse_beside_minimaster("Enable"):
             return
+        target = self._checked_target()  # the range may have been read again while the box was open
+        if target is None:
+            self.app.warn("Enable", self.range_note.cget("text"))
+            return
         self.stop_stream()
-        _pos, _vel, kp, kd, tau = self._target()
+        _pos, _vel, kp, kd, tau = target
         streamer = self.streamer = MitStreamer(m, self._rate())
         self._enabling = True
 
@@ -3842,7 +3847,8 @@ class MitPage(ToolPage):
             if cancelled():
                 pend()
                 return None
-            m.prepare()
+            if refusal := tau_refusal(tau, m.prepare()):
+                raise SafetyError(refusal)
             seq = m.state.seq if m.state else 0
             if cancelled():
                 pend()

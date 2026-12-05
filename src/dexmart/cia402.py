@@ -12,6 +12,7 @@ import time
 from .errors import (
     ConfigError,
     SafetyError,
+    SdoAbortError,
     SessionClosedError,
     StaleStateError,
     TorqueModeError,
@@ -86,6 +87,7 @@ OBJECTS = {
     0x6078: (2, True),
     0x607A: (4, True),
     0x607C: (4, True),
+    0x607F: (4, False),
     0x6080: (4, False),  # max motor speed: PJI106 reads 620000 (bench 2026-10-06)
     0x6081: (4, False),
     0x6083: (4, False),
@@ -179,7 +181,7 @@ class Cia402:
         self.prepared = False
         self.enabled = False
         self._stopped = False
-        self.max_velocity: int | None = None  # |60FFh| and 6081h cap in drive units; None refuses both
+        self.max_velocity: int | None = None
         self.csp_target: int | None = None  # last 607Ah written in CSP (set_position steps from it)
         self._csp_time = 0.0
         self._enable_word = False  # the last controlword sent has bits 0..3 set (see _operating)
@@ -196,7 +198,10 @@ class Cia402:
         raw = {1: sdo.read_u8, 2: sdo.read_u16, 4: sdo.read_u32}[size](index, sub)
         return from_raw(raw, index)
 
-    def _write(self, index: int, sub: int, value: int, what: str, *, motion: bool = False, stop=None) -> None:
+    def _write(
+        self, index: int, sub: int, value: int, what: str, *, motion: bool = False, stop=None,
+        torque_epoch: int | None = None,
+    ) -> None:  # fmt: skip
         size, _ = _spec(index)
         raw = to_raw(value, index)
         m = self._motor
@@ -209,6 +214,11 @@ class Cia402:
             _require_not_stopped(stop, m.node, what)
             m._require_control()  # again at the action: the file may have changed since prepare(); stops skip _write
             m._check_writable()
+            if torque_epoch is not None and m._torque_epoch != torque_epoch:
+                raise SafetyError(
+                    f"node {m.node}: the torque limit (6072h) changed, or a stop or zero torque was sent, while "
+                    f"{what} was checked; not sent"
+                )
             if index == 0x6040 and raw & ENABLE_OPERATION == ENABLE_OPERATION:
                 self._enable_word = True  # before the frame: the outcome may be unknown
             try:
@@ -265,6 +275,7 @@ class Cia402:
                 word = QUICK_STOP
             halt_word = bool(word & HALT)
             self._stopped = True  # with the word, under the lock: _enable_starts() cannot clear it in between
+            m._new_torque_epoch()
             self._last_stop = word
             self._stops += 1
             m._count_stop()
@@ -513,8 +524,7 @@ class Cia402:
         if index == 0x60FF:
             self._check_velocity(value)
         else:
-            for mode in self._modes() & {PROFILE_TORQUE, CST, BASIC_JOINT} or {None}:
-                self._check_torque(value, mode)
+            self._check_torque(value)
 
     @staticmethod
     def enables(index: int, raw: int) -> bool:
@@ -583,6 +593,7 @@ class Cia402:
     def zero_torque(self) -> None:
         """6071h = 0. Not a motion write: it goes out after a stop too (it cannot energize anything), because
         what Halt and Quick stop do to the 6071h term in Basic Joint Control is UNKNOWN."""
+        self._motor._new_torque_epoch()
         self._write(0x6071, 0, 0, "target torque 0")
 
     def _stop_on_close(self) -> None:
@@ -628,38 +639,50 @@ class Cia402:
 
     def set_velocity_limit(self, max_abs: int) -> None:
         """Cap for set_velocity and the 6081h profile velocity, in drive units (inc/s with the PJI106
-        factor group, 20000 inc/rev; bench 2026-10-05). The SDK does not guess units, so there is no default."""
+        factor group, 20000 inc/rev; bench 2026-10-05). It replaces the drive's 607Fh as the cap, larger or
+        smaller."""
         if isinstance(max_abs, bool) or not isinstance(max_abs, int) or max_abs <= 0:
             raise ConfigError(f"velocity limit must be a positive int, not {max_abs!r}")
-        self.max_velocity = max_abs
+        with self._motor._op_lock:  # a motion check and its download see one cap
+            self.max_velocity = max_abs
+
+    def _velocity_cap(self) -> tuple[int, str]:
+        """607Fh (Max profile velocity) uses the unit of 6081h (v8 §17). Whether the drive itself holds 6081h
+        or 60FFh to 607Fh is UNKNOWN (docs/ACCEPTANCE.md)."""
+        if self.max_velocity is not None:
+            return self.max_velocity, f"the limit {self.max_velocity}"
+        try:
+            limit = self.read_object(0x607F)
+        except SdoAbortError:
+            limit = 0
+        if not limit:
+            raise SafetyError(
+                f"node {self._motor.node}: no velocity cap: 607Fh (Max profile velocity) is 0 or unreadable "
+                "and set_velocity_limit() was not called"
+            )
+        return limit, f"the drive's 607Fh = {limit}"
 
     def _check_velocity(self, velocity: int) -> None:
-        if self.max_velocity is None:
-            raise SafetyError("call set_velocity_limit() first: the SDK has no default velocity cap")
-        if isinstance(velocity, int) and not isinstance(velocity, bool) and abs(velocity) > self.max_velocity:
-            raise SafetyError(f"velocity {velocity} exceeds the limit {self.max_velocity}")
+        limit, name = self._velocity_cap()
+        if isinstance(velocity, int) and not isinstance(velocity, bool) and abs(velocity) > limit:
+            raise SafetyError(f"velocity {velocity} exceeds {name}")
 
     def _check_drive_velocity(self, index: int, sub: int = 0) -> None:
-        """The profile/homing speed the drive will use, as it is set now, must be within the caller's cap."""
-        self._check_velocity(0)
+        limit, name = self._velocity_cap()
         value = self.read_object(index, sub)
-        if value > self.max_velocity:
-            raise SafetyError(f"{index:04X}h:{sub:02X}h = {value} exceeds the limit {self.max_velocity}")
+        if value > limit:
+            raise SafetyError(f"{index:04X}h:{sub:02X}h = {value} exceeds {name}")
 
-    def torque_limit(self, mode: int | None = None) -> int | None:
-        """6071h cap in per mille of rated current: the model's peak current over the larger of the datasheet
-        rated current and the drive's 6075h (the documented base; PJI106 reads 15 A, datasheet 5.2 A), so the
-        cap holds whichever base the drive uses. None if the model's currents are UNKNOWN.
-        mode=BASIC_JOINT: 6071h is 0.1 % of the rated torque there, so the cap is peak over rated torque."""
-        spec = self._motor.model
-        if mode == BASIC_JOINT:
-            if not spec.peak_torque_nm or not spec.rated_torque_nm:
-                return None
-            return int(spec.peak_torque_nm / spec.rated_torque_nm * 1000)
-        if not spec.peak_current_a or not spec.rated_current_a:
+    def torque_limit(self) -> int | None:
+        """6071h cap: the drive's own 6072h (Max torque), read now, in every torque mode.
+        None when the drive aborts the read or reads 0: no cap, so
+        no torque. Whether the drive itself holds 6071h to 6072h, and whether both share one unit in Basic
+        Joint Control (6071h is 0.1 % of rated torque there), is UNKNOWN (an operator step in docs/ACCEPTANCE.md)."""
+        try:
+            limit = self.read_object(0x6072)
+        except SdoAbortError:
             return None
-        base = max(spec.rated_current_a, self.read_object(0x6075) / 1000)
-        return int(spec.peak_current_a / base * 1000)
+        return limit or None
 
     def set_profile(
         self, *, velocity=None, acceleration=None, deceleration=None, confirm: bool = False
@@ -691,12 +714,13 @@ class Cia402:
         confirm: bool = False,
     ) -> None:  # fmt: skip
         """PP: write 607Ah, raise bit 4 (new set-point), wait for set-point acknowledge (bit 12), clear bit 4."""
-        self._require(PROFILE_POSITION, confirm)
-        self._check_drive_velocity(0x6081)
-        self._write(0x607A, 0, position, f"target position {position}", motion=True)
         base = ENABLE_OPERATION | (CHANGE_IMMEDIATELY if immediate else 0) | (RELATIVE if relative else 0)
-        self._write(0x6040, 0, base, "controlword PP base", motion=True)
-        self._write(0x6040, 0, base | NEW_SET_POINT, "controlword PP new set-point", motion=True)
+        with self._motor._op_lock:
+            self._require(PROFILE_POSITION, confirm)
+            self._check_drive_velocity(0x6081)
+            self._write(0x607A, 0, position, f"target position {position}", motion=True)
+            self._write(0x6040, 0, base, "controlword PP base", motion=True)
+            self._write(0x6040, 0, base | NEW_SET_POINT, "controlword PP new set-point", motion=True)
         deadline = time.monotonic() + timeout
         try:
             while not self.statusword() & (1 << 12):
@@ -716,54 +740,56 @@ class Cia402:
 
     def set_velocity(self, velocity: int, *, confirm: bool = False, stop=None) -> None:
         """stop: as in enable_operation(), asked after the mode and statusword reads."""
-        self._check_velocity(velocity)
-        self._require((PROFILE_VELOCITY, CSV), confirm)
-        self._write(0x60FF, 0, velocity, f"target velocity {velocity}", motion=True, stop=stop)
+        with self._motor._op_lock:
+            self._check_velocity(velocity)
+            self._require((PROFILE_VELOCITY, CSV), confirm)
+            self._write(0x60FF, 0, velocity, f"target velocity {velocity}", motion=True, stop=stop)
 
     def set_torque(self, torque: int, *, confirm: bool = False) -> None:
         """6071h in PT, CST (per mille of rated current, §17.9) or Basic Joint Control (0.1 % of rated torque,
-        §17.12), capped at the model's peak over rated current or torque (torque_limit)."""
-        mode = self._require((PROFILE_TORQUE, CST, BASIC_JOINT), confirm)
-        self._check_torque(torque, mode)
-        self._write(0x6071, 0, torque, f"target torque {torque}", motion=True)
+        §17.12), capped at the drive's own 6072h (torque_limit)."""
+        epoch = self._motor._torque_epoch
+        self._require((PROFILE_TORQUE, CST, BASIC_JOINT), confirm)
+        self._check_torque(torque)
+        self._write(0x6071, 0, torque, f"target torque {torque}", motion=True, torque_epoch=epoch)
 
-    def _check_torque(self, torque: int, mode: int | None) -> None:
-        limit = self.torque_limit(mode)
+    def _check_torque(self, torque: int) -> None:
+        limit = self.torque_limit()
         if limit is None:
             raise SafetyError(
-                f"{self._motor.model.name}: peak or rated current/torque UNKNOWN, no torque cap"
+                f"node {self._motor.node}: 6072h (Max torque) is 0 or unreadable: no torque cap"
             )
         if isinstance(torque, int) and not isinstance(torque, bool) and abs(torque) > limit:
-            what = "torque" if mode == BASIC_JOINT else "current"
-            raise SafetyError(f"torque {torque} per mille exceeds the peak {what} cap {limit}")
+            raise SafetyError(f"torque {torque} exceeds the drive's 6072h = {limit}")
 
     def set_position(self, position: int, *, confirm: bool = False, stop=None) -> None:
         """CSP 607Ah. The drive has no trajectory in CSP (§17.4.7), so each target may move at most
-        set_velocity_limit() x min(time since the last target, 10 ms) from the last one (6064h at
+        the velocity cap x min(time since the last target, 10 ms) from the last one (6064h at
         enable_operation). Callers ramp in steps of about 10 ms. stop: as in set_velocity()."""
-        self._require(CSP, confirm)
-        self._check_csp_step(position)
-        self._write(0x607A, 0, position, f"CSP target position {position}", motion=True, stop=stop)
-        self.csp_target, self._csp_time = position, time.monotonic()
+        with self._motor._op_lock:
+            self._require(CSP, confirm)
+            self._check_csp_step(position)
+            self._write(0x607A, 0, position, f"CSP target position {position}", motion=True, stop=stop)
+            self.csp_target, self._csp_time = position, time.monotonic()
 
     def _check_csp_step(self, position: int) -> None:
-        self._check_velocity(0)
+        limit, _ = self._velocity_cap()
         last = self.csp_target
         if last is None:
             raise SafetyError("no CSP target yet: call enable_operation(confirm=True) in CSP first")
-        assert self.max_velocity is not None
-        allowed = self.max_velocity * min(time.monotonic() - self._csp_time, CSP_STEP_S)
+        allowed = limit * min(time.monotonic() - self._csp_time, CSP_STEP_S)
         if isinstance(position, bool) or not isinstance(position, int) or abs(position - last) > allowed:
             raise SafetyError(f"CSP target {position!r} is more than {allowed:.0f} inc from the last {last}")
 
     def start_homing(self, method: int | None = None, *, confirm: bool = False) -> None:
-        self._require(HOMING, confirm)
-        self._check_drive_velocity(0x6099, 1)
-        self._check_drive_velocity(0x6099, 2)
-        if method is not None:
-            self._write(0x6098, 0, method, f"homing method {method}")
-        self._write(0x6040, 0, ENABLE_OPERATION, "controlword homing base", motion=True)
-        self._write(0x6040, 0, ENABLE_OPERATION | HOMING_START, "controlword homing start", motion=True)
+        with self._motor._op_lock:
+            self._require(HOMING, confirm)
+            self._check_drive_velocity(0x6099, 1)
+            self._check_drive_velocity(0x6099, 2)
+            if method is not None:
+                self._write(0x6098, 0, method, f"homing method {method}")
+            self._write(0x6040, 0, ENABLE_OPERATION, "controlword homing base", motion=True)
+            self._write(0x6040, 0, ENABLE_OPERATION | HOMING_START, "controlword homing start", motion=True)
 
     def homing_methods(self) -> list[int]:
         """The methods the drive lists in 60E3h (§17.6.6.2). PJI106 and PJI78: 1-14, 17-30, 33, 34, 37."""

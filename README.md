@@ -13,11 +13,11 @@ Dexmart 關節模組（PJI106／PJI78／PJI57）的設定與控制工具，分�
 
 | | |
 |---|---|
-| **自動辨識** | 從 1008h device name 判斷型號，再依韌體版號載入對應的 A_HMI 參數檔（`.mdi2`／`.ddi2`）。遇到新韌體，把檔案放進 `driverlist/`（或其中的系列資料夾，例如 `driverlist/OMS2MD1/`）就好，不用重新建置 |
+| **自動辨識** | 依韌體版號（100Ah）載入對應的 A_HMI 參數檔（`.mdi2`／`.ddi2`）。遇到新韌體，把檔案放進 `driverlist/`（或其中的系列資料夾，例如 `driverlist/OMS2MD1/`）就好，不用重新建置 |
 | **參數** | 全部參數都能讀寫（EEP／RAM）。寫入前依參數檔和驅動器自己的 Max／Min 檢查，寫完讀回確認；參數檔（PELB）可以比對、整批寫入、另存 |
 | **監視與診斷** | Monitor、Dynamic、Alarm／COM Error 歷史，即時圖表，數據紀錄器 |
 | **物件字典（OD）** | 依公司的 EDS 檔列出驅動器的全部 CANopen 物件並讀值（HMI 的 OD 分頁，CAN）；只有參數物件可以改，其他唯讀。EDS 檔隨發行資料夾的 `eds/` 提供 |
-| **MIT 控制** | 200 Hz 位置／速度／力矩控制；tau 上限是型號的峰值力矩；0.1 s 看門狗 |
+| **MIT 控制** | 200 Hz 位置／速度／力矩控制；tau 上限是驅動器自己的 T_MAX（RAM 07-25）；0.1 s 看門狗 |
 | **CANopen** | CiA 402（PP、PV、PT、CSP、CSV、CST、Homing）、Multi-Drive、PDO、NMT、EMCY、心跳 |
 | **多軸** | 同一條匯流排接多顆，用 `send_mit_many` 一次送出；HMI 有多軸總覽 |
 | **工具** | Multi-Drive、Multi-Drive Lite 視窗（照 A_HMI）；Mini-Master 匯流排監聽（送 SDO 讀取與停止幀；存取等級 3 可送運轉幀，經 SDK 的檢查與停止；可存 candump .log）；CiA 402 視窗四種模式（PP、PV、PT、Homing） |
@@ -29,11 +29,11 @@ Dexmart 關節模組（PJI106／PJI78／PJI57）的設定與控制工具，分�
 |---|---|---|---|
 | PJI106 | OMS2 | `01-OMS2C-N015RE` | 完整控制，實機驗證過：參數寫入、MIT、CiA 402（PP、PV、CSV、CSP、Homing） |
 | PJI78 | OMS1 | `01-OMS1C-N010RE` | 完整控制，實機驗證過：參數寫入、MIT、CiA 402 |
-| PJI57 | OMJ1 | 尚未登記 | 未實機驗證；要控制請用命令列 `--model PJI57` 啟動（力矩上限跟著型號） |
+| PJI57 | OMJ1 | — | 未實機驗證；韌體有已發行的 `.mdi2` 與 `.ddi2` 就能控制 |
 
 CiA 402 視窗的 PT 以 Basic Joint Control（6060h = −1）送力矩（標準的 PT 在 PJI106 不出力）；視窗只有 PP、PV、PT、Homing；實機只測過空載 50‰；新版參數檔的驅動板尚未在實機驗證。
 
-控制的條件：同一型號的 `.mdi2` 和 `.ddi2` 都在。device name 對不到型號時不能控制；要控制請用命令列 `--model 型號` 啟動，力矩上限用這個型號，確認框會寫出來。只有 `.mdi2` 時只能讀寫參數；連 `.mdi2` 都沒有時只能讀取。
+控制的條件只看驅動器（2026-12-03 起）：韌體對到的參數檔是已發行的檔案，且同一型號的 `.mdi2` 和 `.ddi2` 都在。馬達型號與 1008h device name 不影響控制。力矩上限是驅動器自己的值：MIT 用 T_MAX（RAM 07-25），CiA 402 力矩用 6072h（Max torque），6072h 是 0 或讀不到時拒絕。只有 `.mdi2` 時只能讀寫參數；連 `.mdi2` 都沒有時只能讀取。
 
 ## 下載與執行
 
@@ -57,7 +57,7 @@ python -m dexmart_hmi --backend uart --channel COM3 --baud 115200 --slave 255   
 from dexmart import Controller
 
 with Controller.socketcan("can0") as bus:                     # Windows：Controller.pycan("gs_usb", 0)
-    m = bus.add_motor(3, "PJI78")
+    m = bus.add_motor(3)
     print(m.identity, m.read_param("01-11", "ram"))
 
     m.prepare()                                                 # 檢查權限與模式，讀 MIT 範圍
@@ -95,7 +95,7 @@ with Controller.socketcan("can0") as bus:                     # Windows：Contro
 
 ```
 src/dexmart/        SDK（Controller → Motor → mit / sdo → Session → Transport）
-src/dexmart/data/   型號資料（models.json）、參數補充（params.json）、內建 A_HMI 參數檔
+src/dexmart/data/   參數補充（params.json）、內建 A_HMI 參數檔
 src/dexmart_hmi/    桌面程式（tkinter）
 scripts/            測試、建置、只讀檢查、操作員 bench 步驟
 packaging/          PyInstaller 設定、發布用 README.txt

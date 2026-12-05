@@ -7,23 +7,23 @@ import time
 import pytest
 
 from dexmart import Controller, MockDrive, mit
-from dexmart.errors import BusyError, ConfigError, SafetyError
+from dexmart.errors import BusyError, ConfigError
 
 
 @pytest.fixture
-def pair(verified_model):
-    """(controller, {node: motor}, {node: drive}) with nodes 6 and 7; MockDrive's default firmware is verified."""
+def pair():
+    """(controller, {node: motor}, {node: drive}) with nodes 6 and 7."""
     drives = {n: MockDrive(n) for n in (6, 7)}
     controller = Controller.mock(*drives.values(), sdo_timeout=0.2)
-    motors = {n: controller.add_motor(n, verified_model, watchdog=None) for n in drives}  # no FD mid-test
+    motors = {n: controller.add_motor(n, watchdog=None) for n in drives}  # no FD mid-test
     yield controller, motors, drives
     controller.close()
 
 
-def test_non_mit_node_reads_sdo_but_refuses_mit(verified_model):
+def test_non_mit_node_reads_sdo_but_refuses_mit():
     drive = MockDrive(20)
     controller = Controller.mock(drive, sdo_timeout=0.2)
-    m = controller.add_motor(20, verified_model)
+    m = controller.add_motor(20)
     assert not m.mit_capable
     assert m.read_raw("01-11", "ram") == 6
     for call in (m.prepare, m.enable, lambda: m.set_zero(confirm=True), lambda: m.send_mit(0, 0, 0, 0, 0)):
@@ -35,11 +35,11 @@ def test_non_mit_node_reads_sdo_but_refuses_mit(verified_model):
     assert len(controller.transport.sent) == sent_before
 
 
-def test_node_outside_canopen_range_is_refused(verified_model):
+def test_node_outside_canopen_range_is_refused():
     controller = Controller.mock(sdo_timeout=0.2)
     for node in (0, 128):
         with pytest.raises(ConfigError):
-            controller.add_motor(node, verified_model)
+            controller.add_motor(node)
     controller.close()
 
 
@@ -73,15 +73,13 @@ def test_send_mit_many_skips_a_busy_or_refused_motor(pair):
     t.start()
     held.wait(1.0)
     start = time.monotonic()
-    sent = controller.send_mit_many(
-        {6: (0, 0, 10, 1, 0), 7: (0, 0, 10, 1, 15.0)}
-    )  # 15 Nm: inside the 18 Nm range, above the 10 Nm peak
+    sent = controller.send_mit_many({6: (0, 0, 10, 1, 0), 7: (0, 0, 10, 1, 19.0)})  # above 07-25 = 18 Nm
     assert time.monotonic() - start < 0.05  # node 6 did not delay the batch
     release.set()
     t.join()
     assert sent == {6: False, 7: False}
     assert isinstance(controller.last_mit_errors[6], BusyError)
-    assert isinstance(controller.last_mit_errors[7], SafetyError)  # tau above peak torque
+    assert isinstance(controller.last_mit_errors[7], ConfigError)
 
 
 def test_wait_states_returns_none_for_a_silent_motor(pair):
@@ -147,10 +145,10 @@ def test_mit_notes_are_appended_to_01_11_and_09_19(pair):
     assert m.param_info("09-19").description.endswith("(the MIT IDs within the file's Max 32)")
 
 
-def test_disable_all_reports_a_started_sdo_only_node(verified_model):
+def test_disable_all_reports_a_started_sdo_only_node():
     controller = Controller.mock(MockDrive(6), MockDrive(20), sdo_timeout=0.2)
-    m20 = controller.add_motor(20, verified_model)
-    controller.add_motor(6, verified_model)
+    m20 = controller.add_motor(20)
+    controller.add_motor(6)
     m20.write_net_io(1, confirm=True)  # Net IO X bits can start the motor; no FD exists for id 0x14
     sent = len(controller.transport.sent)
     errors = controller.disable_all(stops=False)

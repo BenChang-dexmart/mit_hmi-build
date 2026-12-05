@@ -14,17 +14,17 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def test_identity_prepare_mit_and_close_over_vcan(verified_model):
+def test_identity_prepare_mit_and_close_over_vcan():
     from dexmart.transport.socketcan import SocketCanTransport
 
-    drive = MockDrive(6, firmware_version=verified_model.verified_firmware[0])
+    drive = MockDrive(6)
     server = SocketCanTransport(CHANNEL)
     stop = threading.Event()
     thread = threading.Thread(target=serve, args=(drive, server, stop), daemon=True)
     thread.start()
     try:
         with Controller.socketcan(CHANNEL, sdo_timeout=0.5) as controller:
-            motor = controller.add_motor(6, verified_model)
+            motor = controller.add_motor(6)
             assert motor.identity.device_name == "01-OMS2C-N015RE"
             motor.prepare()
             motor.enable()

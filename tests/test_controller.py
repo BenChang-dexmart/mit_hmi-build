@@ -44,7 +44,7 @@ def test_close_survives_send_failure_and_is_idempotent(rig):
     controller.close()
     assert controller.transport.closed
     with pytest.raises(SessionClosedError):
-        controller.add_motor(7, "PJI78")
+        controller.add_motor(7)
 
 
 def test_user_exception_is_not_masked():
@@ -52,26 +52,24 @@ def test_user_exception_is_not_masked():
     with pytest.raises(RuntimeError, match="user"):
         with Controller.mock(drive, sdo_timeout=0.2) as controller:
             controller.transport.fail_send = True
-            controller.add_motor(6, "PJI106").enable_attempted = True
+            controller.add_motor(6).enable_attempted = True
             raise RuntimeError("user")
     assert controller.transport.closed
 
 
 def test_add_motor_errors():
     with Controller.mock() as controller:
-        controller.add_motor(6, "PJI106")
+        controller.add_motor(6)
         with pytest.raises(ConfigError, match="already"):
-            controller.add_motor(6, "PJI106")
-        with pytest.raises(ConfigError, match="unknown model"):
-            controller.add_motor(7, "PJI999")
+            controller.add_motor(6)
         with pytest.raises(ConfigError, match="CANopen range"):
-            controller.add_motor(0x80, "PJI106")
+            controller.add_motor(0x80)
 
 
 def test_two_motors_share_one_bus():
     with Controller.mock(MockDrive(6), MockDrive(7), sdo_timeout=0.2) as controller:
-        a = controller.add_motor(6, "PJI106")
-        b = controller.add_motor(7, "PJI78")
+        a = controller.add_motor(6)
+        b = controller.add_motor(7)
         assert a.read_raw("09-19", "eep") == 6
         assert b.read_raw("09-19", "eep") == 7
 
@@ -150,7 +148,7 @@ def test_nmt_sends_multidrive_free_first(rig):
 def test_close_sends_every_fd_before_the_stop_actions():
     d6, d7 = MockDrive(6), MockDrive(7)
     controller = Controller.mock(d6, d7, sdo_timeout=0.2)
-    m6, m7 = controller.add_motor(6, "PJI106"), controller.add_motor(7, "PJI106")
+    m6, m7 = controller.add_motor(6), controller.add_motor(7)
     m6.enable_attempted = m7.enable_attempted = True
     seen = []
     m6._register_stop(lambda: seen.append(mit.EXIT_MOTOR_MODE in d7.mit_frames))  # e.g. a slow SDO stop
@@ -161,7 +159,7 @@ def test_close_sends_every_fd_before_the_stop_actions():
 def test_close_sends_free_before_a_cia402_sdo_stop():
     d6, d7 = MockDrive(6), MockDrive(7)
     controller = Controller.mock(d6, d7, sdo_timeout=0.2)
-    m6, m7 = controller.add_motor(6, "PJI106"), controller.add_motor(7, "PJI106")
+    m6, m7 = controller.add_motor(6), controller.add_motor(7)
     m6.cia402().enabled = True
     md = m7.multidrive()
     md.rpdo, md.prepared, md.motion_sent = 1, True, True
@@ -205,7 +203,7 @@ def test_close_reaches_every_motor_after_a_non_dexmart_error():
     d6, d7 = MockDrive(6), MockDrive(7)
     controller = Controller.mock(d6, d7, sdo_timeout=0.2)
     for node in (6, 7):
-        controller.add_motor(node, "PJI106").enable_attempted = True
+        controller.add_motor(node).enable_attempted = True
     real = controller.transport.send
 
     def send(frame):

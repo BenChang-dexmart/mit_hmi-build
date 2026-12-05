@@ -1,5 +1,3 @@
-import dataclasses
-
 import pytest
 
 from dexmart import cia402
@@ -468,15 +466,123 @@ def test_velocity_needs_a_limit_and_respects_it(rig):
     assert c.read_object(0x60FF) == -100
 
 
-def test_torque_capped_at_peak_over_rated_current(cia):
+def _enabled_without_a_cap(rig, mode):
+    controller, motor, drive = rig
+    drive.ram[(1, 11)] = 5
+    c = motor.cia402()
+    c.prepare()
+    c.set_mode(mode, confirm=True)
+    c.enable_operation(confirm=True)
+    return drive, c
+
+
+def test_without_a_caller_cap_velocity_is_capped_at_the_drives_607fh_read_each_time(rig):
+    drive, c = _enabled_without_a_cap(rig, cia402.PROFILE_VELOCITY)
+    drive.od[(0x607F, 0)] = 500
+    c.set_velocity(-500, confirm=True)
+    with pytest.raises(SafetyError, match="607Fh = 500"):
+        c.set_velocity(501, confirm=True)
+    drive.od[(0x607F, 0)] = 200
+    with pytest.raises(SafetyError, match="607Fh = 200"):
+        c.set_velocity(201, confirm=True)
+    assert c.read_object(0x60FF) == -500
+    c.set_velocity_limit(1000)
+    c.set_velocity(900, confirm=True)
+    c.disable_voltage()
+
+
+def test_without_a_caller_cap_a_607fh_of_0_or_an_abort_refuses_velocity(rig):
+    drive, c = _enabled_without_a_cap(rig, cia402.PROFILE_VELOCITY)
+    drive.od[(0x607F, 0)] = 0
+    with pytest.raises(SafetyError, match="no velocity cap"):
+        c.set_velocity(1, confirm=True)
+    del drive.od[(0x607F, 0)]
+    with pytest.raises(SafetyError, match="no velocity cap"):
+        c.set_velocity(1, confirm=True)
+    assert drive.od[(0x60FF, 0)] == 0
+    c.disable_voltage()
+
+
+@pytest.mark.parametrize(
+    "mode, target, move",
+    [
+        (cia402.PROFILE_VELOCITY, 0x60FF, lambda c: c.set_velocity(400, confirm=True)),
+        (cia402.CSP, 0x607A, lambda c: c.set_position(c.csp_target + 4, confirm=True)),
+    ],
+)
+def test_a_607fh_write_cannot_land_between_the_cap_check_and_the_target(rig, monkeypatch, mode, target, move):
+    """Codex 2026-12-04: the cap was read before _op_lock, so a lower 607Fh written in that gap let the target
+    go out against the old cap."""
+    import threading
+    import time
+
+    controller, _motor, _drive = rig
+    drive, c = _enabled_without_a_cap(rig, mode)
+    drive.od[(0x607F, 0)] = 500
+    lower = threading.Thread(target=c._write, args=(0x607F, 0, 100, "607Fh = 100"))
+    read = c.read_object
+
+    def racing(index, sub=0):
+        value = read(index, sub)
+        if index == 0x607F and lower.ident is None:
+            lower.start()
+            lower.join(0.2)
+        return value
+
+    monkeypatch.setattr(c, "read_object", racing)
+    start = len(controller.transport.sent)
+    time.sleep(0.02)
+    move(c)
+    lower.join()
+    downloads = [
+        f.data[1] | f.data[2] << 8
+        for f in controller.transport.sent[start:]
+        if f.can_id == 0x606 and f.data[0] >> 5 == 1
+    ]
+    assert downloads == [target, 0x607F]
+    c.disable_voltage()
+
+
+def test_a_pp_move_without_a_caller_cap_needs_6081h_within_607fh(rig):
+    drive, c = _enabled_without_a_cap(rig, cia402.PROFILE_POSITION)
+    drive.od[(0x607F, 0)] = 1000
+    drive.od[(0x6081, 0)] = 1001
+    with pytest.raises(SafetyError, match="6081h:00h = 1001 exceeds the drive's 607Fh = 1000"):
+        c.move_to(10, confirm=True)
+    c.disable_voltage()
+
+
+@pytest.mark.parametrize("mode", [cia402.PROFILE_TORQUE, cia402.CST, cia402.BASIC_JOINT])
+def test_torque_is_capped_at_the_drives_own_6072h(cia, mode):
     controller, motor, drive, c = cia
-    limit = c.torque_limit()
-    assert limit == int(motor.model.peak_current_a / 15.0 * 1000)  # 6075h = 15 A beats the datasheet 5.2 A
+    drive.od[(0x6072, 0)] = 800
+    c.set_mode(mode, confirm=True)
+    c.enable_operation(confirm=True)
+    assert c.torque_limit() == 800
+    with pytest.raises(SafetyError, match="6072h"):
+        c.set_torque(801, confirm=True)
+    c.set_torque(-800, confirm=True)
+    drive.od[(0x6072, 0)] = 300
+    with pytest.raises(SafetyError, match="6072h"):
+        c.set_torque(301, confirm=True)
+    assert c.read_object(0x6071) == -800
+    c.disable_voltage()
+
+
+def test_torque_is_refused_when_6072h_is_0_or_unreadable(cia):
+    controller, motor, drive, c = cia
     c.set_mode(cia402.PROFILE_TORQUE, confirm=True)
     c.enable_operation(confirm=True)
-    with pytest.raises(SafetyError, match="peak current cap"):
-        c.set_torque(limit + 1, confirm=True)
-    c.set_torque(-limit, confirm=True)
+    drive.od[(0x6072, 0)] = 0
+    assert c.torque_limit() is None
+    with pytest.raises(SafetyError, match="no torque cap"):
+        c.set_torque(1, confirm=True)
+    del drive.od[(0x6072, 0)]
+    assert c.torque_limit() is None
+    with pytest.raises(SafetyError, match="no torque cap"):
+        c.set_torque(1, confirm=True)
+    assert drive.od[(0x6071, 0)] == 0
+    c.disable_voltage()
 
 
 def test_shutdown_and_disable_operation_are_ungated_stops(cia):
@@ -717,19 +823,10 @@ def test_shutdown_and_disable_operation_leave_quick_stop_active(cia):
         assert drive.controlwords[-1] == cia402.DISABLE_VOLTAGE and c.state() == "switch_on_disabled"
 
 
-def test_torque_cap_uses_the_datasheet_rated_current_when_6075h_is_lower(cia):
-    controller, motor, drive, c = cia
-    drive.od[(0x6075, 0)] = 1000  # 1 A: a smaller base would loosen the cap
-    assert c.torque_limit() == int(motor.model.peak_current_a / motor.model.rated_current_a * 1000)
-
-
 def test_basic_joint_control_sends_torque_only_with_zero_gains(cia):
     """Bench 2026-11-12 (PJI106): 6071h produces torque only with 6060h = -1; Ks = 300 oscillated."""
     controller, motor, drive, c = cia
-    assert c.torque_limit(cia402.BASIC_JOINT) is None  # the test model has no rated torque: no cap, no torque
-    motor.model = dataclasses.replace(motor.model, rated_torque_nm=4.0)
-    limit = c.torque_limit(cia402.BASIC_JOINT)
-    assert limit == 2500  # peak 10 Nm over rated 4 Nm, in 0.1 %
+    limit = c.torque_limit()
     c.set_mode(cia402.BASIC_JOINT, confirm=True)
     drive.ram[(7, 22)] = 30
     sent = len(drive.controlwords)
@@ -742,7 +839,7 @@ def test_basic_joint_control_sends_torque_only_with_zero_gains(cia):
     drive.od[(0x6064, 0)] = 1234
     c.enable_operation(confirm=True)
     assert [drive.od[(i, 0)] for i in (0x6071, 0x60B2, 0x60FF, 0x607A)] == [0, 0, 0, 1234]
-    with pytest.raises(SafetyError, match="peak torque cap"):
+    with pytest.raises(SafetyError, match="6072h"):
         c.set_torque(limit + 1, confirm=True)
     c.set_torque(-150, confirm=True)
     assert c.read_object(0x6071) == -150
@@ -753,7 +850,6 @@ def test_basic_joint_gains_are_refused_while_enabled_and_zero_torque_passes_a_st
     """Reviewer 2026-11-12: the Kp = Ks = 0 check ran only at enable; a stop left 6071h where it was."""
     controller, motor, drive, c = cia
     controller.access_level = 3  # 07-21 / 07-22 are engineer-level
-    motor.model = dataclasses.replace(motor.model, rated_torque_nm=4.0)
     for key in ((7, 21), (7, 22)):
         drive.max[key] = 1000
     c.set_mode(cia402.BASIC_JOINT, confirm=True)
@@ -785,7 +881,6 @@ def test_basic_joint_gain_write_and_enable_do_not_interleave(cia):
     import time
 
     controller, motor, drive, c = cia
-    motor.model = dataclasses.replace(motor.model, rated_torque_nm=4.0)
     drive.max[(7, 22)] = 1000
     c.set_mode(cia402.BASIC_JOINT, confirm=True)
     errors = []

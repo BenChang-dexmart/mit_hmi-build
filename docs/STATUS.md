@@ -1,4 +1,4 @@
-# 進度（2026-12-02 更新）
+# 進度（2026-12-03 更新）
 
 ## 版本
 
@@ -6,6 +6,7 @@
 - 1.9.0（預先發行版，2026-12-02；2026-12-02）：gs_usb 通道號碼依 USB 位置（bus、孔位、位址）排序，連線、搜尋與 SDK 都用同一個排序，並以那一筆的 USB bus／address 開啟（Chaim 的雙通道轉接器在 Windows 上 CH0／CH1 對調）。Linux 實機（2026-12-02，只讀，沒有存 capture）：外殼 CH0 是 USB 位置較小的那半；Windows 上的 port path 與 HMI 顯示的通道號碼還沒看過，見 `docs/ACCEPTANCE.md` 步驟 64。
 - 1.9.0（預先發行版，2026-12-02；2026-11-26）：HMI 的 CANopen OD（物件字典）分頁（檢視選單開啟；依公司的 EDS 檔列出物件、展開時讀值；只有 EEP／RAM 參數物件可以改，走參數分頁的小算盤，其他一律唯讀）；13 個 EDS 檔內建並放進發行資料夾的 `eds/`。只在模擬下測過，實機見 `docs/ACCEPTANCE.md` 步驟 48。
 - 1.9.0（預先發行版，2026-12-02；2026-11-25）：HMI 的 CiA 402 視窗只留 PP、PV、PT、Homing，拿掉 CSP、CSV、CST（會議決定：PC 做不到毫秒級同步控制；SDK 不變）。只在模擬下測過，PT 的行為沒有改。
+- 未發布（2026-12-03，分支 `feat/drive-only-control`）：控制只看驅動器的參數檔，不再有馬達型號；MIT 力矩範圍用 07-25，CiA 402 力矩上限用 6072h；移除 `--model`。只在模擬下測過，實機見 `docs/ACCEPTANCE.md` 步驟 66～68。
 - 預先發行版：1.7.1（tag `v1.7.1`，2026-11-19）= 1.7.0 加上當天實機發現的修正（01-11 寫入 EEP 後要 Configure 或重新上電才能 Enable，實機步驟 42 (r)；沒有 MIT 回授時的訊息）。1.7.0（tag `v1.7.0`）只有 tag，沒有安裝檔（建置時 Actions 儲存額度已滿）。內容：自動搜尋、參數頁搜尋、MIT 多軸控制視窗等，見 `CHANGELOG.md`。自動搜尋與參數搜尋已在 Linux 實機驗收（步驟 43 (o)(p)）；MIT 多軸控制同日在 Linux 實機跑過（兩顆 PJI106 空載，步驟 42 (p)(q)：Enable、送出目標、Disable、Esc、拉桿、占用拒絕、20 Hz、500 Hz、切斷一顆電源的跳脫；(k)(l) 與 ERROR-PASSIVE 的原因還開著）；Windows 項目還沒有實機驗收，所以不是正式版，待辦見 `docs/GO_LIVE_1.7.0.md`。
 - 正式版（Latest）：1.6.1（tag `v1.6.1`，2026-11-16，master）：1.6.0 加上 2026-11-16 的實機逐項補測與修正（緊急停止會清 Net IO、Homing 檢查、不開總覽也追蹤離線、PT／CST Enable 要求 05-23、小算盤沿用寫入對象；都在 PJI106 實機測過，步驟 22、31～34、36 與「兩軸實機」）。
 - 1.6.0（tag `v1.6.0`，2026-11-16）：1.5.1 加上 UART（USB 轉 RS-485，Linux 實機測過，步驟 35；Windows 上的 UART 還沒跑過）、2026-11-13 全專案審查的修正、幫助 → 檢視日誌、背景偵測與 CAN 介面狀態提示（後三項只在模擬下測過）。
@@ -34,6 +35,7 @@
 - 2026-12-03：Net IO 視窗「立即傳送」（Chaim 12-03；程式啟動時預設勾選，選擇保留到關閉程式，照 A_HMI；點 X 就走「送出訊號」的同一條路，讀取與停止（全部取消、急停）不會觸發立即傳送，停止只送 X = 0）；Mini-Master 控制中的拒絕訊息改指向 ■ 緊急停止 (Esc)（「停止執行」只停清單、不停馬達）。實機（操作員 2026-12-03，PJI106 node 6）：點 X0／X1 各送一筆寫入，正常；快速連點與停止競態未在實機測過，見 `docs/ACCEPTANCE.md` 步驟 69。
 - 2026-12-03：Chaim 意見（照 A_HMI）：寫過生效方式為 C 的參數後工具列 C 閃爍到 Configure 為止（SDK `Motor.config_pending`，每個寫入路徑都算，監視頁 Dynamic 選頁除外）；存取等級 3 的驅動器資料加「頁碼」與 Configure 按鈕（`Motor.select_hw_page` 寫 RAM 09-17 再讀該頁，換頁後問要不要 Configure；超出 .mdi2 09-17 範圍的頁被拒絕）。實機：操作員 2026-12-03 在 PJI106 用當天的版本（頁碼清單改為只列 0～09-17 Max 之前）做完 `docs/ACCEPTANCE.md` 步驟 70，頁碼 0～3、換頁、Configure 提問正常。只在 mock 測過：換頁途中停止、換軸、中斷連線、存取等級下降或任一軸開始 MIT 時不寫、不讀、不問 Configure；排隊中的 Dynamic 讀取不把舊頁寫回（`Motor.dynamic_page`）；.ddi2 沒有命名的頁。
 - 2026-12-03：Mini-Master 指令清單開啟只顯示、「開始執行」才送、「停止執行」暫停（不送幀給驅動器）、再按「開始執行」從下一行繼續（Chaim 12-03）；繼續前重新檢查整份清單並再確認；暫停時已排隊的那一行不送出（以前停止後仍會送出）。實機步驟 72 待操作員；暫停後驅動器狀態已改變時繼續的行為 UNKNOWN（步驟 72）。
+- 2026-12-03（Chaim，分支 `feat/od-refresh-controlword`）：OD 分頁畫面上看得到的列每 0.5 秒自動重讀（分頁在前景、上一次讀完才讀、失敗時拉長間隔）；CiA 402 沒有呼叫端速度上限時以驅動器的 607Fh 為上限（每次讀取，0 或讀不到就拒絕），PP 從 OD 寫 6040h = 0x1F 不必先在 CiA 402 視窗 Enable。實機步驟 71 待操作員；607Fh 實際值與驅動器自己是否限制速度 UNKNOWN。
 - 2026-11-30：OD 分頁存取等級 3 寫入任何可寫物件（`Motor.write_object`、`object_route`，`ObjectDialog`）；控制中只准寫該控制自己的物件，CiA 402 命令物件讓停止送 Disable Voltage、3014h 讓停止清 X；第二軸 CiA 402 命令與 SDO 的 Multi-Drive 命令拒絕。實機步驟 56 待操作員；驅動器收到 OD 寫入的 6040h、6060h、PDO 設定等之後怎麼動作 UNKNOWN。
 - 2026-12-02：監視頁間隔下限 20 ms、預設 50 ms、顯示實際更新週期；馬達運轉中、Net IO 輸入開著或停止命令還在送時下限 100 ms。Linux 實機（PJI106，1 Mbps）通過 `docs/ACCEPTANCE.md` 步驟 65 (a)(c)(d)：設 50／100 ms 量到 51／101 ms，設 20 ms 約 38 ms，MIT 送出與 Net IO 開著時 100～109 ms。(b)、Windows、其他 bitrate 未量；「背景有工作排隊時不接著讀」只在 mock 測過。
 - 2026-12-02：Windows 只交付 Setup.exe（`Dexmart_hmi_setup.exe`，精靈可選繁體中文或 English），程式裝成資料夾（PyInstaller onedir）；捷徑圖示指向安裝的 `DexmartHMI.ico`；OD 分頁寬度改為最少 12 字寬；標題列改白底、logo 用原色。Wine 上編譯、安裝、執行、解除安裝過（開啟到啟動紀錄：單一 exe 4.5～5.2 秒，資料夾版 1.9～2.6 秒）；Windows 實機的秒數與捷徑圖示待使用者確認，CI 的 Windows 建置尚未跑。

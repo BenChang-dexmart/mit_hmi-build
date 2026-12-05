@@ -17,9 +17,9 @@ from .errors import (
     TransportError,
 )
 from .frame import Frame
-from .models import ModelSpec, get_model, load_params
 from .motor import WATCHDOG_DEFAULT, Motor, MotorState
 from .nmt import NMT_ID, NmtCommand
+from .params import load_params
 from .pdo import SYNC_ID
 from .sdo import RX_BASE, TX_BASE, SdoClient
 from .session import Session
@@ -147,16 +147,13 @@ class Controller:
         for motor in list(self._motors.values()):
             motor.access_level = level
 
-    def add_motor(
-        self, node: int, model: str | ModelSpec, *, watchdog: float | None = WATCHDOG_DEFAULT
-    ) -> Motor:
+    def add_motor(self, node: int, *, watchdog: float | None = WATCHDOG_DEFAULT) -> Motor:
         """watchdog: seconds without send_mit after enable before the SDK sends FD; None turns it off."""
         if self._closed:
             raise SessionClosedError("controller is closed")
         if node in self._motors:
             raise ConfigError(f"node {node} already added")
-        spec = model if isinstance(model, ModelSpec) else get_model(model)
-        motor = Motor(self._session, node, spec, self._params, watchdog=watchdog)
+        motor = Motor(self._session, node, self._params, watchdog=watchdog)
         motor.access_level = self._access_level
         self._motors[node] = motor
         return motor

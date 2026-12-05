@@ -25,7 +25,6 @@ from dexmart.errors import (
     SdoTimeoutError,
     StopNotSentError,
 )
-from dexmart.models import get_model
 from dexmart.motor import write_refusal
 
 from . import detect, log, search, theme
@@ -48,17 +47,8 @@ from .worker import (
 
 APP_VERSION = f"Dexmart HMI {__version__}"
 PASSWORD = "225"  # as A_HMI (MD.h): it keeps a user out of engineer settings by mistake, it is not a secret
-AUTO = "Auto"  # 驅動器型號: the DRIVERLIST file the firmware names; settings["model"]: the motor model
-# comes from the 1008h device name only (--model on the command line names it for an unlisted drive)
+AUTO = "Auto"
 _UNSET = object()
-
-
-def unknown_model():
-    """The model of a drive whose device name no model lists while 驅動器型號 is Auto: no peak torque, so
-    Motor._require_control() refuses every control path (--model on the command line names a model)."""
-    from dexmart.models import ModelSpec
-
-    return ModelSpec(name=T("未辨識"), peak_torque_nm=0.0)
 
 
 MANUAL_NAME = "DexmartHMI-Manual.pdf"
@@ -1296,7 +1286,6 @@ class App(tk.Tk):
         self.minsize(820, 570)
         self.motor = None
         self.online: set[int] = set()
-        self.model_source: dict[int, str] = {}  # node -> "device_name" (1008h matched) or "dialog"
         self.overview = None
         self.axis_windows: dict = {}
         self.stop_gen = (
@@ -1358,9 +1347,7 @@ class App(tk.Tk):
             self.btn_config.configure(bg=bg, activebackground=bg)
 
     def save(self):
-        # the motor model is not saved: it comes from the device name, or from --model for this run
-        connection = {k: v for k, v in self.settings.items() if k != "model"}
-        theme.save_settings({"lang": lang(), "connection": connection})
+        theme.save_settings({"lang": lang(), "connection": dict(self.settings)})
 
     # ------------------------------------------------------------------ access level (A_HMI 存取等級)
     @property
@@ -1437,7 +1424,7 @@ class App(tk.Tk):
                     refused[m.node] = "emergency stop"
                     continue
                 try:
-                    if m.driver is None and not m.verified:
+                    if m.driver is None:
                         refused[m.node] = "no parameter file"
                         continue
                     m.write_access_level(level, stop=lambda: self.stop_gen != gen)
@@ -1918,48 +1905,14 @@ class App(tk.Tk):
         CopyDialog(self)
 
     def confirm(self, title: str, text: str, motor=None, *, name: bool = True) -> bool:
-        """Yes/no warning. It starts with the node and model it acts on (the current axis unless a motor is
-        given; name=False for a box that lists its own nodes). With a motor (control paths), a model taken
-        from the connection settings instead of 1008h is named with its peak torque, and the answer is logged."""
-        note = self.model_note(motor) if motor is not None else ""
+        """Yes/no warning. It starts with the node it acts on (the current axis unless a motor is given;
+        name=False for a box that lists its own nodes). With a motor (control paths) the answer is logged."""
         target = motor or self.motor
-        head = f"Node {target.node}　{target.model.name}\n\n" if name and target is not None else ""
-        answer = messagebox.askyesno(
-            title, head + note + text, icon="warning"
-        )  # the model warning comes first
+        head = f"Node {target.node}\n\n" if name and target is not None else ""
+        answer = messagebox.askyesno(title, head + text, icon="warning")
         if motor is not None:
-            log.info(
-                "confirm",
-                what=title,
-                node=motor.node,
-                model=motor.model.name,
-                source=self.model_source.get(motor.node, "dialog"),
-                answer=answer,
-            )
+            log.info("confirm", what=title, node=motor.node, answer=answer)
         return answer
-
-    def model_mark(self, m) -> str:
-        """ "" when 1008h named the model; else where the model came from, for status lines."""
-        source = self.model_source.get(m.node)
-        if source == "device_name":
-            return ""
-        return T("（型號未辨識）") if source == "none" else T("（型號由 --model 指定）")
-
-    def model_note(self, m) -> str:
-        """ "" when 1008h named the model; else a warning that the tau cap follows the connection settings."""
-        if (
-            self.model_source.get(m.node) != "dialog"
-        ):  # "none": no model, control is refused before any confirm
-            return ""
-        return (
-            T(
-                "注意：型號未自動辨識（device name：{d}）。力矩上限依啟動時指定的 {m}（峰值力矩 {t} Nm）；型號不對請按「否」。",
-                d=m.identity.device_name,
-                m=m.model.name,
-                t=m.model.peak_torque_nm,
-            )
-            + "\n\n"
-        )
 
     # ------------------------------------------------------------------ connection
     def edit_settings(self, failed: BaseException | None = None):
@@ -1984,20 +1937,16 @@ class App(tk.Tk):
         def open_bus():
             from dexmart.errors import SdoTimeoutError
 
-            from .pages import pick_model
-
             nodes = parse_nodes(s["nodes"])
-            # before the adapter opens: a bad name must not leave it claimed
-            fallback = unknown_model() if s.get("model", AUTO) == AUTO else get_model(s["model"])
             controller = _open_controller(s, nodes, s["sdo_timeout"])
             try:
                 if not controller.can_frames:  # one drive per UART link: its node is its 09-19
                     nodes = [controller.transport.read_node()]
                     if not 1 <= nodes[0] <= 127:
                         raise ValueError(f"09-19 (node id) is {nodes[0]}, not 1..127")
-                online, sources = [], {}
+                online = []
                 for n in nodes:
-                    motor = controller.add_motor(n, fallback)  # offline nodes are kept, the overview retries
+                    motor = controller.add_motor(n)
                     try:
                         # with upload retries; an abort or protocol error gives UNKNOWN
                         ident = motor.identity
@@ -2005,12 +1954,9 @@ class App(tk.Tk):
                         log.info(f"node={n} offline")
                         continue
                     online.append(n)
-                    sources[n] = pick_model(motor, ident)
                     motor.driver  # load here, off the Tk thread; a bad file sets driver_error
                     log.info(
                         f"node={n} online",
-                        model=motor.model.name,
-                        source=sources[n],
                         device=ident.device_name,
                         hw=ident.hardware_version,
                         fw=ident.firmware_version,
@@ -2025,7 +1971,7 @@ class App(tk.Tk):
                 controller.close()
                 raise
             current = s.get("current") if s.get("current") in online else online[0]
-            return controller, online, current, sources
+            return controller, online, current
 
         def done(result):
             self._connecting = False
@@ -2043,7 +1989,7 @@ class App(tk.Tk):
             # truncated to ms like the log's timestamps, so the connect record is included
             log.session_start = int(time.time() * 1000) / 1000.0
             log.info("connect", backend=s["backend"], channel=s["channel"], online=list(result[1]))
-            controller, online, current, self.model_source = result
+            controller, online, current = result
             controller.access_level = self.access_level
             self.minimaster.subids = LinkSubIds()
             self.controller = controller
@@ -2069,14 +2015,12 @@ class App(tk.Tk):
         elif m.forced_file is not None:
             model, fw, version = m.forced_file
             mark = "   " + T("（指定參數檔 {f}）", f=f"{model}{fw} V{version:04d}")
-        elif self.model_source.get(m.node) == "none":
-            mark = "   " + T("（馬達型號未辨識：不可控制）")
         elif not m.control_allowed:
             mark = "   " + T("（可讀寫參數，不可控制）")
         else:
-            mark = "   " + self.model_mark(m) if self.model_mark(m) else ""
+            mark = ""
         self.conn_text.configure(
-            text=f"{backend_label(s['backend'])}:{s['channel']}   Node {m.node}   {m.model.name}   {ident.device_name}"
+            text=f"{backend_label(s['backend'])}:{s['channel']}   Node {m.node}   {ident.device_name}"
             f"   {ident.firmware_version}{mark}"
         )
 
@@ -2085,8 +2029,7 @@ class App(tk.Tk):
         self._axis_nodes = sorted(motors)
         self.axis_box.configure(
             values=[
-                f"Node {n}  {motors[n].model.name}" + ("" if n in self.online else "  " + T("（離線）"))
-                for n in self._axis_nodes
+                f"Node {n}" + ("" if n in self.online else "  " + T("（離線）")) for n in self._axis_nodes
             ]
         )
         if self.motor is not None:
@@ -2304,8 +2247,6 @@ class App(tk.Tk):
         current axis does not change the link status: the axis list and the overview name it."""
         from dexmart.errors import SdoAbortError, SdoTimeoutError
 
-        from .pages import pick_model
-
         if self._probing:
             return False
         controller = self.controller
@@ -2332,9 +2273,9 @@ class App(tk.Tk):
                 pass  # the node answered (a UART link refuses 1001h after a real read of its 8000h)
             if was_online:
                 return None
-            source = pick_model(motor, motor.identity)  # as at connect: model from 1008h, file loaded
+            motor.identity
             motor.driver
-            return source
+            return None
 
         def done(result):
             self._probing = False
@@ -2349,7 +2290,6 @@ class App(tk.Tk):
                 return  # the status bar shows the error (current axis)
             if node not in self.online:
                 if not was_online:
-                    self.model_source[node] = result
                     self.mark_online(node)
                 return
             if then is not None:
@@ -2454,7 +2394,7 @@ class App(tk.Tk):
                 continue
             ident = m.identity  # cached once read; no bus traffic here
             lines.append(
-                f"node={n} model={m.model.name} source={self.model_source.get(n)} device={ident.device_name!r} "
+                f"node={n} device={ident.device_name!r} "
                 f"hw={ident.hardware_version!r} fw={ident.firmware_version!r} "
                 f"driver={m.driver.source if m.driver else None} driver_error={m.driver_error!r} "
                 f"control={m.control_allowed} identity_errors={m.identity_errors}"

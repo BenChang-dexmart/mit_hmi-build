@@ -1,10 +1,8 @@
-from dataclasses import replace
-
 import pytest
 
 from dexmart.errors import ConfigError, SafetyError, SdoAbortError, SdoTimeoutError
-from dexmart.models import get_model, load_params
 from dexmart.motor import Motor
+from dexmart.params import load_params
 
 
 def test_alarm_reset_and_history_clears(bench):
@@ -28,10 +26,9 @@ def test_configure_clears_prepare(bench):
 
 
 def test_maintenance_without_driver_file_is_refused(bench):
-    # 2026-10-16: maintenance and Net IO writes are gated by the DRIVERLIST file, not verified_firmware
     _, drive, _, session = bench
     drive.strings[0x100A] = "ZZZ9MD1V999"  # no file for this firmware
-    motor = Motor(session, 6, replace(get_model("PJI106"), verified_firmware=()), load_params())
+    motor = Motor(session, 6, load_params())
     with pytest.raises(ConfigError, match="no DRIVERLIST file"):
         motor.alarm_reset(confirm=True)
     with pytest.raises(ConfigError, match="no DRIVERLIST file"):

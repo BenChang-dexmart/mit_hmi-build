@@ -3,8 +3,8 @@
 比較 reads the source and every ticked target (EEP, read only) and fills the difference table. 開始複製 then
 goes target by target: back up its EEP to JSON, write the ticked rows that differ with Motor.write_many (every
 check runs before the first frame, stops at the first failure), read EEP again and report what still differs.
-09-19 (node id) is never copied; a row a target would refuse is shown as such and not sent to it. A target of
-another model or firmware is selectable but marked and named again in the confirm. Parameter writes only:
+09-19 (node id) is never copied; a row a target would refuse is shown as such and not sent to it. A target with
+another 1008h device name or firmware is selectable but marked and named again in the confirm. Parameter writes only:
 nothing here makes a motor move. The rules without Tk are in copy_plan.py."""
 
 import tkinter as tk
@@ -40,14 +40,11 @@ def backup_dir():
     return hlog.log_dir().parent / "backups"
 
 
-def mismatch(source, target, confirmed=lambda m: True) -> str:
-    """Empty when the target is the same model and firmware as the source, else why not. confirmed(motor) is
-    False when the model came from the connection settings, not 1008h: two such drives may differ."""
+def mismatch(source, target) -> str:
+    """Empty when the target has the same 1008h device name and firmware as the source, else why not."""
     why = []
-    if not (confirmed(source) and confirmed(target)):
-        why.append(T("型號未確認"))
-    if target.model.name != source.model.name:
-        why.append(T("型號不同"))
+    if target.identity.device_name != source.identity.device_name:
+        why.append(T("裝置名稱不同"))
     if target.identity.firmware_version != source.identity.firmware_version:
         why.append(T("韌體不同"))
     return "、".join(why)
@@ -421,10 +418,9 @@ class CopyDialog(tk.Toplevel):
     def __init__(self, app):
         super().__init__(app)
         self.app = app
-        self._confirmed = lambda m: app.model_source.get(m.node) == "device_name"
         self.source = src = app.motor
         self._driver = src.driver  # the menus and names come from this file: a change closes the window
-        self.title(T("參數複製到多顆馬達") + f"   Node {src.node}   {src.model.name}")
+        self.title(T("參數複製到多顆馬達") + f"   Node {src.node}")
         self.configure(background=theme.BG)
         self.busy = False
         self.comparison: Comparison | None = None
@@ -436,13 +432,11 @@ class CopyDialog(tk.Toplevel):
         ttk.Label(
             outer,
             text=T(
-                "來源：Node {n}  {m}  {d}  {f}（讀取 EEP）",
+                "來源：Node {n}  {d}  {f}（讀取 EEP）",
                 n=src.node,
-                m=src.model.name,
                 d=src.identity.device_name,
                 f=src.identity.firmware_version,
-            )
-            + ("  " + app.model_mark(src) if app.model_mark(src) else ""),
+            ),
             font=("TkHeadingFont",),
         ).pack(anchor="w")
         self._build_targets(outer)
@@ -524,7 +518,6 @@ class CopyDialog(tk.Toplevel):
         columns = [
             ("tick", OFF, 36),
             ("node", "Node", 76),
-            ("model", T("型號"), 96),
             ("name", T("裝置名稱"), 160),
             ("fw", T("韌體"), 250),
             ("note", "", 180),
@@ -543,8 +536,8 @@ class CopyDialog(tk.Toplevel):
         tree.tag_configure("mismatch", foreground=theme.DANGER)
         for n in others:
             m = app.controller.motors[n]
-            why = self.mismatch[n] = mismatch(src, m, self._confirmed)
-            values = (OFF, f"Node {n}", m.model.name, m.identity.device_name, m.identity.firmware_version)
+            why = self.mismatch[n] = mismatch(src, m)
+            values = (OFF, f"Node {n}", m.identity.device_name, m.identity.firmware_version)
             note, tags = (f"⚠ {why}", ("mismatch",)) if why else ("", ())
             tree.insert("", "end", iid=str(n), values=(*values, note), tags=tags)
         scroll = ttk.Scrollbar(box, orient="vertical", command=tree.yview)

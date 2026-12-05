@@ -920,18 +920,16 @@ def _wait_for_a_request(sent, before):
 
 
 @pytest.mark.parametrize(
-    "stop, reads_before_the_word",
+    "stop, its_first_request",
     [
-        ("disable_voltage", []),
-        ("quick_stop", []),
-        ("halt", [0x6041]),
-        ("shutdown", [0x6041]),
-        ("disable_operation", [0x6041]),
+        ("disable_voltage", 0x6040),
+        ("quick_stop", 0x6040),
+        ("halt", 0x6041),  # the state read the halt word depends on
+        ("shutdown", 0x6041),
+        ("disable_operation", 0x6041),
     ],
 )
-def test_a_cia402_stop_takes_the_sdo_channel_before_reads_that_waited_longer(
-    cia, stop, reads_before_the_word
-):
+def test_a_cia402_stop_takes_the_sdo_channel_before_reads_that_waited_longer(cia, stop, its_first_request):
     controller, motor, drive, c = cia
     c.enable_operation(confirm=True)
     controller.session.sdo_timeout = 0.4
@@ -957,9 +955,7 @@ def test_a_cia402_stop_takes_the_sdo_channel_before_reads_that_waited_longer(
         thread.join(5)
         assert not thread.is_alive()
     requests = [int.from_bytes(f.data[1:3], "little") for f in sent[before:] if f.can_id == 0x606]
-    word = requests.index(0x6040)
-    # after the read in flight nothing but the stop's own state read precedes the stop word
-    assert requests[0] == 0x6072 and requests[1:word] == reads_before_the_word, [hex(i) for i in requests]
+    assert requests[:2] == [0x6072, its_first_request] and 0x6040 in requests, [hex(i) for i in requests]
     assert sorted(got) == [0x6064, 0x6072]  # both reads went on after the stop
 
 

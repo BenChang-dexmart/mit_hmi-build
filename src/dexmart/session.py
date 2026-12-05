@@ -1,10 +1,11 @@
 """Owns the transport and the only RX thread; routes SDO replies and MIT feedback by CAN id."""
 
+import contextlib
 import logging
 import math
 import queue
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 
 from .errors import (
     ClosedBeforeSendError,
@@ -23,9 +24,59 @@ _RX_FAILED = object()
 _CLOSED = object()
 
 
+class _StopMark(threading.local):
+    depth = 0  # how many Session.stops_first() blocks the calling thread is inside
+
+
+class StopsFirstLock:
+    """Reentrant lock of the SDO channel. A thread inside Session.stops_first() gets it as soon as it is free;
+    any other thread only when it is free and no such thread waits. With a plain lock a stop waited behind
+    reads sent back to back: Python gives a released lock back to the thread that asks again at once (before
+    3.14), or to the thread that waited longest (3.14)."""
+
+    def __init__(self, mark: _StopMark):
+        self._mark = mark
+        self._turn = threading.Condition(threading.Lock())  # guards the three fields below
+        self._owner: int | None = None
+        self._depth = 0
+        self._stops_waiting = 0
+
+    def acquire(self) -> None:
+        me, stop = threading.get_ident(), self._mark.depth > 0
+        with self._turn:
+            if self._owner == me:
+                self._depth += 1
+                return
+            self._stops_waiting += stop
+            try:
+                while self._owner is not None or (self._stops_waiting and not stop):
+                    self._turn.wait()
+                self._owner, self._depth = me, 1
+            finally:
+                if stop:
+                    self._stops_waiting -= 1
+                    self._turn.notify_all()  # an interrupted wait too: nobody may wait for a stop that left
+
+    def release(self) -> None:
+        with self._turn:
+            if self._owner != threading.get_ident():
+                raise RuntimeError("cannot release a lock this thread does not hold")
+            self._depth -= 1
+            if not self._depth:
+                self._owner = None
+                self._turn.notify_all()
+
+    def __enter__(self) -> None:
+        self.acquire()
+
+    def __exit__(self, *exc_info) -> None:
+        self.release()
+
+
 class Session:
     """One CAN link. At most one SDO request/reply exchange runs at a time; a multi-frame transfer releases
-    the bus between segments and is kept atomic per node by node_lock()."""
+    the bus between segments and is kept atomic per node by node_lock(). A stop (stops_first()) gets both
+    ahead of every other waiter."""
 
     def __init__(self, transport, *, sdo_timeout: float = 1.0, poll: float = 0.05):
         if not (isinstance(sdo_timeout, (int, float)) and math.isfinite(sdo_timeout) and sdo_timeout > 0):
@@ -38,11 +89,12 @@ class Session:
         # thread, after the send). For a bus monitor; it must be quick and it cannot change the routing.
         self.tap: Callable[[str, Frame], None] | None = None
         self._poll = poll
-        self._sdo_lock = threading.Lock()
+        self._stop_mark = _StopMark()
+        self._sdo_lock = StopsFirstLock(self._stop_mark)
         self._sdo_replies: queue.Queue = queue.Queue()
         self._sdo_expect: int | None = None
         self._handlers: dict[int, Callable[[Frame], None]] = {}
-        self._node_locks: dict[int, threading.RLock] = {}
+        self._node_locks: dict[int, StopsFirstLock] = {}
         self._node_locks_guard = threading.Lock()
         self._close_lock = threading.Lock()
         self._closed = threading.Event()
@@ -51,10 +103,22 @@ class Session:
         self._thread = threading.Thread(target=self._rx_loop, name="dexmart-rx", daemon=True)
         self._thread.start()
 
-    def node_lock(self, node: int) -> threading.RLock:
+    def node_lock(self, node: int) -> StopsFirstLock:
         """Lock that keeps one multi-frame SDO transfer per node atomic (shared by all clients of the node)."""
         with self._node_locks_guard:
-            return self._node_locks.setdefault(node, threading.RLock())
+            return self._node_locks.setdefault(node, StopsFirstLock(self._stop_mark))
+
+    @contextlib.contextmanager
+    def stops_first(self) -> Iterator[None]:
+        """For a stop: inside the block the calling thread gets node_lock() and the SDO exchange ahead of every
+        thread that waits for them outside such a block: it waits for the node's transfer in flight, then for
+        at most one exchange of another node. Only for the requests of one stop (its word, and a read the word
+        depends on): reads wait as long as the calling thread keeps sending in here."""
+        self._stop_mark.depth += 1
+        try:
+            yield
+        finally:
+            self._stop_mark.depth -= 1
 
     def subscribe(self, can_id: int, handler: Callable[[Frame], None]) -> None:
         """Call `handler(frame)` on the RX thread for every frame with `can_id`."""

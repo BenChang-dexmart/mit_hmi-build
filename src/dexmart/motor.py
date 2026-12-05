@@ -1190,7 +1190,8 @@ class Motor:
             return
         with self._op_lock:
             if not self._net_io_off():
-                self._clear_net_io_locked()
+                with self._session.stops_first():
+                    self._clear_net_io_locked()
 
     def _clear_net_io_locked(self) -> None:
         self._check_writable()
@@ -1291,7 +1292,8 @@ class Motor:
             self._net_io_writer = None
             if not self._net_io_written:
                 return False
-            self._net_io_off_locked()
+            with self._session.stops_first():
+                self._net_io_off_locked()
             return True
 
     def _check_net_io_owner(self) -> None:

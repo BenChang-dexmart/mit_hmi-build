@@ -283,7 +283,8 @@ class Cia402:
             if word & ENABLE_OPERATION == ENABLE_OPERATION:
                 self._enable_word = True  # halt keeps operation enabled
             try:
-                m._sdo.write_u16(0x6040, 0, word)
+                with m._session.stops_first():
+                    m._sdo.write_u16(0x6040, 0, word)
                 self._sent_word(word)  # acknowledged; unacknowledged keeps the flag
                 if word == DISABLE_VOLTAGE:
                     self.enabled = False  # acknowledged; unacknowledged keeps enabled so close() retries
@@ -334,7 +335,8 @@ class Cia402:
         """Ungated stop word, but never from a lower state where it would advance the state machine
         (0x06 from switch_on_disabled, 0x07 from ready_to_switch_on). Unreadable state: disable voltage."""
         try:
-            state = self.state()
+            with self._motor._session.stops_first():
+                state = self.state()
         except Exception:
             self._stop_word(DISABLE_VOLTAGE)  # 0x06/0x07 could be transition 2 or 3 from a lower state
             return
@@ -411,7 +413,8 @@ class Cia402:
         quick stop goes out again."""
         self.enabled = True
         try:
-            operating = self.state() == "operation_enabled"
+            with self._motor._session.stops_first():
+                operating = self.state() == "operation_enabled"
         except Exception:
             operating = False
         if operating:

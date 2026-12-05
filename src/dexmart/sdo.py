@@ -131,7 +131,7 @@ class SdoClient:
     def upload(self, index: int, sub: int) -> bytes:
         """Every read goes through here. An SdoTimeoutError restarts the upload from its initiate, up to
         upload_retries times; any other error is raised at once. The node lock is held per attempt, not across
-        the retries, so a download (a stop) can go out between two attempts."""
+        the retries, so a stop (Session.stops_first) goes out between two attempts."""
         # ponytail: fixed count, no backoff; a loss burst longer than ~3 sdo_timeouts still fails
         for _ in range(self.upload_retries):
             with self._lock:

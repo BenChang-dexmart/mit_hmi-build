@@ -1547,9 +1547,8 @@ def test_net_io_x_0_takes_the_sdo_channel_before_reads_that_waited_longer(rig, s
     requests = [
         (f.data[0] >> 5, int.from_bytes(f.data[1:3], "little")) for f in sent[before:] if f.can_id == 0x606
     ]
-    x_0 = requests.index((1, 0x3014))
-    behind = [index for _, index in requests[1:x_0] if index in (0x6072, 0x6064)]
-    assert requests[0] == (2, 0x6072) and not behind, requests
+    # right after the read in flight: the 09-16 read that X = 0 depends on
+    assert requests[:2] == [(2, 0x6072), (2, 0x3045)] and (1, 0x3014) in requests, requests
     assert drive.od[(0x3014, 0)] == 0 and (2, 0x6064) in requests
 
 

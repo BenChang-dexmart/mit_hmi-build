@@ -9833,7 +9833,7 @@ def _minimaster_holds_node_6(multi, monkeypatch):
 @pytest.mark.parametrize("action", ["net_io_window", "configure", "language"])
 def test_refusal_beside_a_minimaster_run_points_to_the_emergency_stop(multi, monkeypatch, action):
     rec = _minimaster_holds_node_6(multi, monkeypatch)
-    multi.minimaster.stop_script()
+    multi.minimaster.stop_list()
     if action == "net_io_window":
         multi.netio.show()
         _pump(multi, 0.2)

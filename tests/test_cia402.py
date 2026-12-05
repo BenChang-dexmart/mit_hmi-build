@@ -1,5 +1,4 @@
 import contextlib
-import sys
 import threading
 import time
 
@@ -929,13 +928,6 @@ def test_homing_methods_reads_the_drive_list(rig):
     assert m.cia402().homing_methods() == [*range(1, 15), *range(17, 31), 33, 34, 37]
 
 
-@pytest.mark.xfail(
-    sys.version_info < (3, 14),
-    reason="known limit, ACCEPTANCE step 74 (d): before Python 3.14 a released lock goes back to the thread that "
-    "takes it again at once, so the stop word waits for every attempt of the read (1.50 s here on 3.13, the "
-    "release build)",
-    strict=False,
-)
 def test_a_stop_word_goes_out_between_two_attempts_of_a_read_that_retries(cia):
     controller, motor, drive, c = cia
     c.enable_operation(confirm=True)

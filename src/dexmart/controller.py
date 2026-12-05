@@ -162,7 +162,14 @@ class Controller:
         """One SDO read of 1001h, no retry: True if the node answered (an abort or a malformed reply counts),
         False on timeout. No Motor is created and nothing is subscribed."""
         s = self._session
-        client = SdoClient(s.sdo_exchange, node, s.node_lock(node), send=s.sdo_send, upload_retries=0)
+        client = SdoClient(
+            s.sdo_exchange,
+            node,
+            s.node_lock(node),
+            send=s.sdo_send,
+            upload_retries=0,
+            let_stops_go=s.let_stops_go,
+        )
         try:
             client.read_u8(0x1001, 0)
         except (SdoAbortError, SdoProtocolError):

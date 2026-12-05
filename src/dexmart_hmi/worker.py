@@ -147,7 +147,7 @@ class Worker:
                 else:
                     self._stops += (stop,)
         if not now:
-            self._jobs.put((fn, done, error, keep, stops))
+            self._jobs.put((fn, done, error, keep, stops, self._clears))
         if self._idle_timer is not None and threading.current_thread() is threading.main_thread():
             self._root.after_cancel(self._idle_timer)  # Tk calls only from its own thread
             self._idle_timer = None
@@ -164,7 +164,7 @@ class Worker:
         try:
             while True:
                 job = self._jobs.get_nowait()
-                fn, _done, error, keep, _stops = job
+                fn, _done, error, keep, _stops, _clears = job
                 if keep:
                     kept.append(job)
                 else:
@@ -179,8 +179,7 @@ class Worker:
 
     def _run(self) -> None:
         while True:
-            fn, done, error, keep, stops = self._jobs.get()
-            clears = self._clears
+            fn, done, error, keep, stops, clears = self._jobs.get()
             for stop in stops:
                 stop.join()
             if keep or self._clears == clears:

@@ -1486,7 +1486,7 @@ def test_a_stop_word_typed_in_the_od_tab_that_the_drive_did_not_confirm_is_an_er
     assert drive.controlwords == [0x02], "the stop word was not sent again"
 
 
-def test_a_disconnect_that_overtakes_the_read_back_of_a_typed_stop_word_shows_no_error_box(
+def test_a_disconnect_during_the_read_back_of_a_typed_stop_word_closes_after_it_and_shows_no_error_box(
     app, boxes, monkeypatch
 ):
     od = _show(app)
@@ -1506,10 +1506,69 @@ def test_a_disconnect_that_overtakes_the_read_back_of_a_typed_stop_word_shows_no
         dialog._ok()
         _until(app, lambda: drive.controlwords == [0x00] and not motor.cia402().enabled, timeout=2.0)
         app.disconnect()
-        _until(app, lambda: session._closed.is_set())
-    _until(app, lambda: app.param_writes == 0)
+        _pump(app, 0.5)
+        closed_before_the_read_back = session._closed.is_set()
+    _until(app, lambda: session._closed.is_set() and app.param_writes == 0)
     _pump(app, 0.3)
+    assert not closed_before_the_read_back
     assert not boxes and drive.controlwords == [0x00]
+
+
+def test_a_disconnect_right_after_a_stop_word_typed_in_the_od_tab_closes_only_after_the_word_went_out(
+    app, boxes, monkeypatch
+):
+    od = _show(app)
+    _connect(app)
+    app.set_access_level(3)
+    drive = _drive(app)
+    _settle(app)
+    motor, session = app.motor, app.controller.session
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda *a, **k: True)
+    _double_click(app, od, "6040")
+    _until(app, lambda: _object_dialogs(app))
+    [dialog] = _object_dialogs(app)
+    _until(app, lambda: not app.worker.busy())
+    stop_thread_paused, resume = threading.Event(), threading.Event()
+    write_object = motor.write_object
+
+    def paused_before_its_first_step(*args, **kwargs):
+        stop_thread_paused.set()
+        resume.wait(5)
+        return write_object(*args, **kwargs)
+
+    monkeypatch.setattr(motor, "write_object", paused_before_its_first_step)
+    dialog.value.set("2")
+    dialog._ok()
+    _until(app, stop_thread_paused.is_set)
+    app.disconnect()
+    try:
+        _pump(app, 0.5)
+        closed_before_the_word = session._closed.is_set()
+    finally:
+        resume.set()
+    _until(app, lambda: session._closed.is_set() and app.param_writes == 0)
+    _pump(app, 0.3)
+    assert not closed_before_the_word
+    assert drive.controlwords[:1] == [0x02] and not boxes
+
+
+def test_a_job_submitted_after_a_stop_job_runs_only_after_that_stop_ended(app):
+    ran: list[str] = []
+    stop_may_end = threading.Event()
+
+    def stop():
+        stop_may_end.wait(5)
+        ran.append("stop")
+
+    app.worker.submit(stop, now=True)
+    app.worker.submit(lambda: ran.append("later"))
+    try:
+        _pump(app, 0.3)
+        ran_before_the_stop_ended = list(ran)
+    finally:
+        stop_may_end.set()
+    _until(app, lambda: len(ran) == 2)
+    assert ran_before_the_stop_ended == [] and ran == ["stop", "later"]
 
 
 def test_net_io_all_off_drops_an_x_queued_from_the_od_tab(app, boxes, monkeypatch):

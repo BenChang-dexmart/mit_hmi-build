@@ -124,6 +124,19 @@ def test_an_enable_operation_refused_by_its_callers_stop_sends_nothing_and_keeps
     assert drive.controlwords == [0x02] and c.stopped
 
 
+def test_a_callers_stop_that_turns_true_once_enable_operation_began_keeps_its_first_word_off_the_bus(cia):
+    controller, motor, drive, c = cia
+    asked: list[int] = []
+
+    def stop() -> bool:
+        asked.append(1)
+        return len(asked) > 1
+
+    with pytest.raises(SafetyError, match="stop"):
+        c.enable_operation(confirm=True, stop=stop)
+    assert drive.controlwords == [] and c.state() == "switch_on_disabled"
+
+
 def test_enable_refuses_in_fault_and_fault_reset_recovers(cia):
     controller, motor, drive, c = cia
     drive.od[(0x6041, 0)] = 0x0008

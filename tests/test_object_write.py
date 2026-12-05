@@ -1355,7 +1355,7 @@ def _in_thread(fn, *args, **kwargs) -> tuple[threading.Thread, list]:
         except Exception as exc:
             out.append(exc)
 
-    thread = threading.Thread(target=run)
+    thread = threading.Thread(target=run, daemon=True)
     thread.start()
     return thread, out
 
@@ -1539,3 +1539,61 @@ def test_a_stop_value_for_an_entry_that_is_not_the_controlword_is_written_to_tha
         motor.write_object(other, word, confirm=True)
     assert _downloads(controller, start) == [(0x6040, other.sub, word.to_bytes(size, "little"))]
     assert drive.controlwords == [] and not motor.cia402().stopped
+
+
+def test_a_quick_stop_goes_out_while_an_enable_whose_stop_callable_reads_the_drive_meets_a_6040h_write(od):
+    controller, motor, drive = od
+    drive.ram[(1, 11)] = 5
+    c = motor.cia402()
+    c.prepare()
+    the_write_holds_the_motion_lock = threading.Event()
+    writes: list[threading.Thread] = []
+
+    def the_writes_stop() -> bool:
+        the_write_holds_the_motion_lock.set()
+        return False
+
+    def the_enables_stop() -> bool:
+        if not writes:
+            write, _ = _in_thread(
+                motor.write_object, _entry(0x6040), 0x06, confirm=True, stop=the_writes_stop
+            )
+            writes.append(write)
+            the_write_holds_the_motion_lock.wait(2)
+            motor.read_pdo("rpdo", 1)
+        return False
+
+    start = len(controller.transport.sent)
+    enable, _ = _in_thread(c.enable_operation, confirm=True, stop=the_enables_stop)
+    assert the_write_holds_the_motion_lock.wait(2)
+    stop, _ = _in_thread(motor.write_object, _entry(0x6040), 0x02, confirm=True)
+    assert _until(lambda: 0x02 in drive.controlwords, 2.0), "the quick stop waited behind the Enable"
+    for thread in (enable, *writes, stop):
+        thread.join(5)
+        assert not thread.is_alive()
+    assert _stop_left_the_drive_stopped(controller, motor, drive, "cia402", start)
+
+
+_ENABLES_WITH_A_STOP_CALLABLE = {
+    "enable_operation": lambda motor, stop: motor.cia402().enable_operation(confirm=True, stop=stop),
+    "0x0F written as an object": lambda motor, stop: motor.write_object(
+        _entry(0x6040), 0x0F, confirm=True, stop=stop
+    ),
+}
+
+
+@pytest.mark.parametrize("enable", sorted(_ENABLES_WITH_A_STOP_CALLABLE))
+def test_an_enable_never_asks_its_callers_stop_while_it_holds_the_lock_the_stop_words_wait_for(od, enable):
+    controller, motor, drive = od
+    drive.ram[(1, 11)] = 5
+    c = motor.cia402()
+    c.prepare()
+    a_stop_word_would_wait: list[bool] = []
+
+    def stop() -> bool:
+        a_stop_word_would_wait.append(c._stop_lock.locked())
+        return False
+
+    _ENABLES_WITH_A_STOP_CALLABLE[enable](motor, stop)
+    assert 0x0F in drive.controlwords
+    assert a_stop_word_would_wait and not any(a_stop_word_would_wait)

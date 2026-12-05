@@ -1340,6 +1340,11 @@ def test_a_write_that_can_start_or_advance_the_drive_is_still_refused_for_an_ove
     assert fired and (index, 0, value.to_bytes(2, "little")) not in _downloads(controller, start)
 
 
+def _another_call_holding_the_motion_lock(motor):
+    """What a move_to, an MIT enable() or a parameter write holds across its SDO exchanges."""
+    return motor._op_lock
+
+
 def _in_thread(fn, *args, **kwargs) -> tuple[threading.Thread, list]:
     out: list = []
 
@@ -1367,7 +1372,7 @@ def _until(condition, timeout: float) -> bool:
 def test_a_stop_word_written_as_an_object_does_not_wait_for_the_motion_lock(od, word):
     controller, motor, drive = od
     drive.ram[(1, 11)] = 5
-    with motor._op_lock:  # a motion call between two of its SDO exchanges
+    with _another_call_holding_the_motion_lock(motor):
         writer, written = _in_thread(motor.write_object, _entry(0x6040), word, confirm=True)
         assert _until(lambda: drive.controlwords == [word], 2.0), "the stop waited for the motion lock"
         writer.join(0.2)
@@ -1478,7 +1483,7 @@ def test_a_confirmed_stop_word_written_as_an_object_is_not_read_back_into_a_runn
     controller, motor, drive = od
     drive.ram[(1, 11)] = 5
     sent = len(controller.transport.sent)
-    with motor._op_lock:  # an MIT enable() on its way
+    with _another_call_holding_the_motion_lock(motor):
         writer, written = _in_thread(motor.write_object, _entry(0x6040), 0x02, confirm=True)
         assert _until(lambda: drive.controlwords == [0x02], 2.0)
         with motor._cond:
@@ -1488,11 +1493,22 @@ def test_a_confirmed_stop_word_written_as_an_object_is_not_read_back_into_a_runn
     assert not _uploads(controller, sent)
 
 
+def test_a_stop_word_written_as_an_object_reads_back_the_word_a_later_stop_left(od):
+    controller, motor, drive = od
+    drive.ram[(1, 11)] = 5
+    with _another_call_holding_the_motion_lock(motor):
+        writer, written = _in_thread(motor.write_object, _entry(0x6040), 0x02, confirm=True)
+        assert _until(lambda: drive.controlwords == [0x02], 2.0)
+        motor.cia402().disable_voltage()
+    writer.join(5)
+    assert isinstance(written[0], ReadbackMismatchError) and drive.controlwords == [0x02, 0x00]
+
+
 def test_a_confirmed_stop_word_written_as_an_object_is_written_though_close_overtook_its_read_back(od):
     controller, motor, drive = od
     drive.ram[(1, 11)] = 5
     cia = motor.cia402()
-    with motor._op_lock:  # the read-back waits here while the controller closes
+    with _another_call_holding_the_motion_lock(motor):
         writer, written = _in_thread(motor.write_object, _entry(0x6040), 0x00, confirm=True)
         assert _until(lambda: drive.controlwords == [0x00] and not cia.enabled, 2.0)
         controller.close()

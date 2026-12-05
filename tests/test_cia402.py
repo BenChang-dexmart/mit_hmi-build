@@ -1,7 +1,12 @@
+import contextlib
+import sys
+import threading
+import time
+
 import pytest
 
 from dexmart import cia402
-from dexmart.errors import ConfigError, SafetyError, SessionClosedError, StaleStateError
+from dexmart.errors import ConfigError, SafetyError, SdoTimeoutError, SessionClosedError, StaleStateError
 
 
 @pytest.mark.parametrize(
@@ -874,3 +879,39 @@ def test_homing_methods_reads_the_drive_list(rig):
     """60E3h, bench 2026-11-16 (PJI106) and 2026-10-19 (PJI78): the same 31 methods."""
     _controller, m, _drive = rig
     assert m.cia402().homing_methods() == [*range(1, 15), *range(17, 31), 33, 34, 37]
+
+
+@pytest.mark.skipif(
+    sys.version_info < (3, 13),
+    reason="a lock goes to its longest waiter from Python 3.13 on (the release build); not measured before",
+)
+def test_a_stop_word_waits_one_sdo_timeout_at_most_behind_a_read_that_retries(cia):
+    controller, motor, drive, c = cia
+    c.enable_operation(confirm=True)
+    controller.session.sdo_timeout = 0.5
+    drive.nmt_state = 0x04  # stopped: the mock answers no SDO
+    sent = controller.transport.sent
+    before = len(sent)
+
+    def read():
+        with contextlib.suppress(SdoTimeoutError):
+            c.read_object(0x6072)
+
+    def stop_words():
+        return [f for f in sent[before:] if f.data[:4] == bytes([0x2B, 0x40, 0x60, 0x00])]
+
+    reader = threading.Thread(target=read)
+    reader.start()
+    end = time.monotonic() + 2.0
+    while len(sent) == before:
+        assert time.monotonic() < end, "the read never went out"
+        time.sleep(0.005)
+    pressed = time.monotonic()
+    stopper = threading.Thread(target=c.quick_stop)
+    stopper.start()
+    while not stop_words() and time.monotonic() - pressed < 3.0:
+        time.sleep(0.005)
+    waited = time.monotonic() - pressed
+    stopper.join(5)
+    reader.join(5)
+    assert stop_words() and waited < 0.9, f"the stop word left {waited:.2f} s after the press"

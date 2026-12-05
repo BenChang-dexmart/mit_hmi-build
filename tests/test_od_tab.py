@@ -1434,7 +1434,8 @@ def test_a_disconnect_that_overtakes_the_read_back_of_a_typed_stop_word_shows_no
     _until(app, lambda: _object_dialogs(app))
     [dialog] = _object_dialogs(app)
     _until(app, lambda: not app.worker.busy())
-    with motor._op_lock:  # the read-back waits here while the disconnect closes the session
+    read_back_waits_for_another_call = motor._op_lock
+    with read_back_waits_for_another_call:
         dialog.value.set("0")
         dialog._ok()
         _until(app, lambda: drive.controlwords == [0x00] and not motor.cia402().enabled, timeout=2.0)

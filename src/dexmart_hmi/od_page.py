@@ -720,6 +720,9 @@ class ObjectDialog(tk.Toplevel):
             release()
             self.on_written(result)
 
+        overtakes_the_queue = object_is_cia402_stop(entry.index, entry.encode(value))
+        if overtakes_the_queue:
+            app.count_stop(m)  # an Enable or Move confirmed earlier and still queued must not run after it
         app.run(
             write,
             written,
@@ -727,7 +730,7 @@ class ObjectDialog(tk.Toplevel):
             keep=is_stop,
             on_error=release,
             writes_params=True,
-            now=object_is_cia402_stop(entry.index, entry.encode(value)),
+            now=overtakes_the_queue,
         )
 
     def _stopped(self) -> bool:

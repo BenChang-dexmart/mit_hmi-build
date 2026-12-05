@@ -100,7 +100,7 @@ class SdoClient:
             raise ConfigError(f"upload_retries must be an int >= 0, not {upload_retries!r}")
         self._exchange = exchange
         self._send = send  # one request without waiting for a reply (client abort); None = never sent
-        self._let_stops_go = let_stops_go  # called before each transfer takes the node lock
+        self._let_stops_go = let_stops_go
         self.node = node
         # Extra upload attempts after an SdoTimeoutError (a lost frame). Downloads are never retried.
         self.upload_retries = upload_retries
@@ -133,8 +133,7 @@ class SdoClient:
     def upload(self, index: int, sub: int) -> bytes:
         """Every read goes through here. An SdoTimeoutError restarts the upload from its initiate, up to
         upload_retries times; any other error is raised at once. The node lock is held per attempt, not across
-        the retries, and each attempt lets a stop that is under way go first, so a stop goes out between two
-        attempts."""
+        the retries."""
         # ponytail: fixed count, no backoff; a loss burst longer than ~3 sdo_timeouts still fails
         for _ in range(self.upload_retries):
             self._let_stops_go()

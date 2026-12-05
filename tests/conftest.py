@@ -1,5 +1,6 @@
 import threading
 import time
+from typing import NamedTuple
 
 import pytest
 
@@ -34,23 +35,26 @@ def rig():
     controller.close()
 
 
+class SdoRequest(NamedTuple):
+    node: int
+    kind: str
+    index: int
+
+
 @pytest.fixture
 def press_beside(rig):
-    """press_beside(busy, stop) -> the SDO requests from the one in flight at the press on, as
-    (node, "read" | "write", index). `busy()` runs again and again on one thread. Every SDO request to node 6
-    stays 50 ms on its way out, so `stop()`, started on another thread once the first request left, begins
-    while that exchange is in flight, and its own exchanges last long enough for the busy thread to get in
-    between two of them."""
     controller, _, _ = rig
     transport = controller.transport
-    bus_send, requests, busy_on = transport.send, [], threading.Event()
+    bus_send, requests_from_the_one_in_flight_on, busy_on = transport.send, [], threading.Event()
+    long_enough_for_the_other_thread_to_get_in = 0.05
 
-    def send_slowly(frame):
+    def send_node_6_requests_slowly(frame):
         kind = {2: "read", 1: "write"}.get(frame.data[0] >> 5) if 0x600 < frame.can_id < 0x680 else None
         if kind:
-            requests.append((frame.can_id - 0x600, kind, int.from_bytes(frame.data[1:3], "little")))
+            index = int.from_bytes(frame.data[1:3], "little")
+            requests_from_the_one_in_flight_on.append(SdoRequest(frame.can_id - 0x600, kind, index))
             if frame.can_id == 0x606:
-                time.sleep(0.05)
+                time.sleep(long_enough_for_the_other_thread_to_get_in)
         bus_send(frame)
 
     def press(busy, stop):
@@ -59,12 +63,12 @@ def press_beside(rig):
                 busy()
 
         threads = [threading.Thread(target=keep_busy), threading.Thread(target=stop)]
-        transport.send = send_slowly
+        transport.send = send_node_6_requests_slowly
         busy_on.set()
         threads[0].start()
         try:
             deadline = time.monotonic() + 2.0
-            while not requests:
+            while not requests_from_the_one_in_flight_on:
                 assert time.monotonic() < deadline, "the busy thread sent nothing"
                 time.sleep(0.002)
             threads[1].start()
@@ -76,7 +80,7 @@ def press_beside(rig):
                     thread.join(5)
             transport.send = bus_send
         assert not any(thread.is_alive() for thread in threads)
-        return requests
+        return requests_from_the_one_in_flight_on
 
     return press
 

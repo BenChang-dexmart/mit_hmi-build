@@ -23,7 +23,10 @@ from .transport import WriteTimeoutError
 log = logging.getLogger(__name__)
 _RX_FAILED = object()
 _CLOSED = object()
-_STOP_POLL = 0.001  # seconds between two looks at the stops under way
+_STOP_POLL_SECONDS = 0.001
+_SDO_TIMEOUTS_OTHERS_WAIT_FOR_A_STOP = 2
+_StopClaim = object
+_ThreadIdent = int
 
 
 class Session:
@@ -42,7 +45,7 @@ class Session:
         self.tap: Callable[[str, Frame], None] | None = None
         self._poll = poll
         self._sdo_lock = threading.Lock()
-        self._stops_under_way: dict[object, int] = {}  # claim of each stops_first() block -> its thread
+        self._stops_under_way: dict[_StopClaim, _ThreadIdent] = {}
         self._sdo_replies: queue.Queue = queue.Queue()
         self._sdo_expect: int | None = None
         self._handlers: dict[int, Callable[[Frame], None]] = {}
@@ -62,13 +65,7 @@ class Session:
 
     @contextlib.contextmanager
     def stops_first(self):
-        """For the thread that sends a stop. Until the block ends, the SDO transfers other threads have not
-        started stay off the channel (let_stops_go), so the node lock and the SDO lock come to this thread
-        when the exchange in flight ends. Advice only: those two locks still decide who sends.
-        It takes no lock and waits for nothing, so a KeyboardInterrupt here cannot hold a later stop back.
-        Enter it after _op_lock or the Net IO lock when the stop needs one: a transfer that holds that lock
-        would wait for the very stop that waits for it. Never around something that energizes."""
-        claim = object()
+        claim = _StopClaim()
         try:
             self._stops_under_way[claim] = threading.get_ident()
             yield
@@ -76,17 +73,17 @@ class Session:
             self._stops_under_way.pop(claim, None)
 
     def let_stops_go(self) -> None:
-        """Before an SDO transfer that is not a stop takes its node lock: wait while a stop of another thread
-        is under way. At most 2 * sdo_timeout (the exchange in flight, then the stop's own), then go on
-        whatever is under way. Call it holding no node lock: a stop of that node would wait for the caller."""
         if not self._stops_under_way:
             return
         me = threading.get_ident()
-        deadline = time.monotonic() + 2 * self.sdo_timeout
+        waited_for = self._stops_under_way.copy()
+        deadline = time.monotonic() + _SDO_TIMEOUTS_OTHERS_WAIT_FOR_A_STOP * self.sdo_timeout
         while (stops := self._stops_under_way.copy()) and me not in stops.values():
             if time.monotonic() >= deadline:
+                for outlasted in waited_for:
+                    self._stops_under_way.pop(outlasted, None)
                 return
-            time.sleep(_STOP_POLL)
+            time.sleep(_STOP_POLL_SECONDS)
 
     def subscribe(self, can_id: int, handler: Callable[[Frame], None]) -> None:
         """Call `handler(frame)` on the RX thread for every frame with `can_id`."""

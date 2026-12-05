@@ -1451,7 +1451,6 @@ def test_close_sends_disable_voltage_again_after_one_written_as_an_object_got_no
     "fault, error", [("sdo_timeout", SdoTimeoutError), ("sdo_abort", SdoAbortError)], ids=["lost", "refused"]
 )
 def test_a_stop_word_written_as_an_object_that_the_drive_did_not_confirm_is_an_error(od, word, fault, error):
-    """The word still goes out a second time, unawaited; nothing is read back and called written."""
     controller, motor, drive = od
     drive.ram[(1, 11)] = 5
     motor.write_object(_entry(0x6040), 0x06, confirm=True)
@@ -1465,8 +1464,6 @@ def test_a_stop_word_written_as_an_object_that_the_drive_did_not_confirm_is_an_e
 
 
 def test_a_confirmed_stop_word_written_as_an_object_is_not_read_back_into_a_running_mit_stream(od):
-    """MIT started on another thread after the checks: an SDO read under the operation lock would hold its
-    frames back and trip the watchdog."""
     controller, motor, drive = od
     drive.ram[(1, 11)] = 5
     cia = motor.cia402()

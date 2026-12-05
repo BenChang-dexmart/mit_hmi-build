@@ -1366,8 +1366,6 @@ def test_a_stop_word_typed_in_the_od_tab_does_not_wait_for_the_job_the_worker_ru
 def test_an_enable_confirmed_before_a_stop_word_typed_in_the_od_tab_does_not_energize_the_motor(
     app, boxes, monkeypatch
 ):
-    """The typed stop overtakes the worker queue, so it counts as a stop button does: an Enable that was
-    confirmed earlier and still waits there must not run after it."""
     od = _show(app)
     _connect(app)
     app.set_access_level(3)

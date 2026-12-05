@@ -549,7 +549,9 @@ class Motor:
         disable voltage, quick stop), which goes out whatever stop overlaps it. Disable voltage and quick stop
         to 6040h are the CiA 402 stops themselves (Cia402.stop_from_object): sent before _op_lock and past
         the write gates, so a motion call in progress does not hold them back; one the drive does not confirm
-        goes out a second time and raises what kept it unconfirmed (a timeout, an abort). Landing while the frame
+        goes out a second time and raises what kept it unconfirmed (a timeout, an abort); a confirmed one is
+        not read back (None) when MIT started meanwhile (the read would hold its frames back under _op_lock
+        until the watchdog trips) or the controller closed first. Landing while the frame
         goes out, it is followed by a stop of its own only after a write that can start the motor: a
         controlword that can enable operation (the stop's own word again, else disable voltage) and 3014h
         (X = 0), also when the download itself failed.
@@ -584,7 +586,7 @@ class Motor:
         if object_is_cia402_stop(entry.index, raw):
             self.enable_attempted = True
             self.cia402().stop_from_object(raw)
-            return self._read_stop_word_back(entry, value, where)
+            return self._read_back_unless_mit_is_on_or_closed(entry, value, where)
         with self._op_lock:
             self._check_object_write(entry, raw)
             if stopped():
@@ -610,14 +612,10 @@ class Motor:
             raise ReadbackMismatchError(f"node {self.node} {where}: wrote {value}, read back {back!r}")
         return value
 
-    def _read_stop_word_back(self, entry: OdEntry, value: int, where: str) -> int | None:
-        """The drive confirmed the stop word. None, as for a write-only object, where the read would do harm or
-        cannot be done: MIT started meanwhile (enable() takes _op_lock too, and an SDO read under it holds the
-        MIT frames back until the watchdog trips), or the controller closed first."""
+    def _read_back_unless_mit_is_on_or_closed(self, entry: OdEntry, value: int, where: str) -> int | None:
         with self._op_lock:
-            with self._cond:
-                if self._mit_active:
-                    return None
+            if self.mit_on:
+                return None
             try:
                 return self._read_object_back(entry, value, where)
             except SessionClosedError:

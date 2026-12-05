@@ -467,8 +467,6 @@ def test_the_reply_to_a_stop_word_sent_again_unconfirmed_is_not_given_to_the_nex
 
 
 def test_a_stop_whose_turn_comes_at_once_is_one_frame(held):
-    """Real exchanges end within a millisecond or two (bench captures): the stop waits that long, as it always
-    did, and no second request reaches a drive that is still answering the first."""
     session, transport, drive = held
     reader, _read = _in_thread(session.sdo_exchange, 6, READ_PMAX)
     transport.wait_for(READ_PMAX)
@@ -511,7 +509,7 @@ def test_a_stop_word_is_not_confirmed_by_the_answer_still_owed_to_another_stop_w
     assert isinstance(disabled[0], SdoTimeoutError)
 
 
-def test_a_stop_word_behind_an_answer_still_owed_to_another_goes_out_before_it_waits(held):
+def test_a_stop_word_goes_out_without_waiting_for_the_answer_still_owed_to_another(held):
     session, transport, drive = held
     _quick_stop_confirmed_by_the_first_of_two_answers(
         session, transport, lambda: session.sdo_stop(6, QUICK_STOP)

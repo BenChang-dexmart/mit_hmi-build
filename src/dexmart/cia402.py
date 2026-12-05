@@ -262,11 +262,10 @@ class Cia402:
             return False
         return True
 
-    def _stop_word(self, word: int) -> Exception | None:
+    def _stop_word(self, word: int, *, unconfirmed_raises: bool = False) -> None:
         """Ungated controlword write for stops: works when writes are blocked or close() is running.
 
         If the SDO exchange fails (RX dead, no reply) the same expedited download goes out unacknowledged.
-        Returns why the drive did not confirm the word, None when it did.
         """
         m = self._motor
         with self._stop_lock:
@@ -289,11 +288,12 @@ class Cia402:
                     "node %d: stop word %#06x not confirmed (%s); sending it again", m.node, word, exc
                 )
                 m._session.sdo_stop_unawaited(m.node, download_u16_request(0x6040, 0, word))
-                return exc
-            self._sent_word(word)  # acknowledged; unacknowledged keeps the flag
+                if unconfirmed_raises:
+                    raise
+                return
+            self._sent_word(word)
             if word == DISABLE_VOLTAGE:
-                self.enabled = False  # acknowledged; unacknowledged keeps enabled so close() retries
-            return None
+                self.enabled = False
 
     # state
     def prepare(self) -> str:
@@ -404,9 +404,7 @@ class Cia402:
         if raw not in (DISABLE_VOLTAGE, QUICK_STOP):
             raise ValueError(f"{raw:#06x} is not a stop word")
         self._mark_enabled()
-        unconfirmed = self._stop_word(raw)
-        if unconfirmed is not None:
-            raise unconfirmed
+        self._stop_word(raw, unconfirmed_raises=True)
 
     def halt(self) -> None:
         """Halt bit only while operating: 0x0F is "switch on + enable operation" (§17.1.4.1) and can

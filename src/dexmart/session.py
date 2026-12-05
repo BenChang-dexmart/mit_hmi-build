@@ -27,10 +27,10 @@ _RX_FAILED = object()
 _CLOSED = object()
 
 # How long a stop waits for its turn on the SDO channel before it is sent ahead of the exchange in flight.
-# The drives answer an SDO in 0.5 ms (median of 2.0 million exchanges in bench_evidence/*candump*.log, p99
-# under 1.4 ms; an EEP write takes 21 ms, one answer took 74 ms): an exchange still open after this long is
-# overdue, and a request sent ahead of it cannot cost a healthy exchange its answer (step 73: UNKNOWN).
-STOP_WAITS_ITS_TURN = 0.05
+# Longer than every one of the 1.8 million SDO exchanges in bench_evidence/*candump*.log took (median 0.5 ms,
+# EEP writes 21 ms, a 300Ah command 45 ms, the slowest read 74 ms): an exchange still open after this long is
+# overdue, so a request sent ahead of it cannot cost a healthy exchange its answer (step 73: UNKNOWN).
+STOP_WAITS_ITS_TURN = 0.1
 
 
 class _Request(NamedTuple):
@@ -52,7 +52,7 @@ class _Unawaited:
 
 class _Flight(NamedTuple):
     request: _Request
-    older: tuple[_Unawaited, ...]  # unanswered stops for the same object, sent before this exchange
+    stops_sent_before: tuple[_Unawaited, ...]
 
 
 class Session:
@@ -75,7 +75,7 @@ class Session:
         self._sdo_replies: queue.Queue = queue.Queue()
         self._sdo_flight: _Flight | None = None
         self._unawaited: list[_Unawaited] = []
-        self._pairing = threading.Lock()  # _unawaited, and putting an exchange in flight
+        self._outstanding_lock = threading.Lock()
         self._handlers: dict[int, Callable[[Frame], None]] = {}
         self._node_locks: dict[int, threading.RLock] = {}
         self._node_locks_guard = threading.Lock()
@@ -113,7 +113,7 @@ class Session:
             self._tap("rx", frame)
             flight = self._sdo_flight
             if flight is not None and flight.request.answered_by(frame):
-                if not (flight.older and self._answers_an_older_stop(flight, frame)):
+                if not (flight.stops_sent_before and self._answers_a_stop_sent_before(flight, frame)):
                     self._sdo_replies.put(frame.data)
             elif self._unawaited and self._answers_an_unawaited_stop(frame):
                 pass
@@ -222,7 +222,7 @@ class Session:
         exchange was sent first, so it would take this request's answer as its own, and a download response
         does not say which value it confirms (§4.2)."""
         unawaited = _Unawaited(_Request(RX_BASE + node, request), time.monotonic() + self.sdo_timeout)
-        with self._pairing:
+        with self._outstanding_lock:
             flight = self._sdo_flight
             if ahead and flight is not None and flight.request.same_object(unawaited.request):
                 return False
@@ -230,14 +230,14 @@ class Session:
         try:
             self.send_best_effort(Frame(TX_BASE + node, request))
         except BaseException:
-            with self._pairing:
+            with self._outstanding_lock:
                 self._unawaited = [other for other in self._unawaited if other is not unawaited]
             raise
         return True
 
     def _answers_an_unawaited_stop(self, frame: Frame) -> bool:
         now = time.monotonic()
-        with self._pairing:
+        with self._outstanding_lock:
             self._unawaited = [unawaited for unawaited in self._unawaited if unawaited.forget_at > now]
             for unawaited in self._unawaited:
                 if unawaited.request.answered_by(frame):
@@ -245,26 +245,28 @@ class Session:
                     return True
         return False
 
-    def _answers_an_older_stop(self, flight: _Flight, frame: Frame) -> bool:
-        """The drive answers in the order it serves, so a reply the exchange in flight could take belongs first
-        to the stops sent before it for the same object that are still unanswered: the oldest one takes it, and
-        the exchange is confirmed only by the reply after theirs. A stop the drive never served then takes the
-        exchange's own reply and the exchange times out: unknown, never confirmed by another value's answer.
+    def _answers_a_stop_sent_before(self, flight: _Flight, frame: Frame) -> bool:
+        """A reply the exchange in flight could take counts first for the still unanswered stops that were sent
+        before it for the same object, oldest first. The exchange gets the reply after theirs: a count the
+        drive reaches only by serving each of those requests and this one, so the exchange is never confirmed
+        by the answer to another value. A stop the drive never served takes the exchange's own reply and the
+        exchange times out: unknown. Which of the replies is whose (an abort among them) is the send order, as
+        one SDO server answering in turn gives it; docs/ACCEPTANCE.md step 73 (a) records the drive's order.
         When every one of them is the exchange's own request (the frame sent ahead of this stop), the
         exchange takes the reply: whichever of the two the drive served, it was that value. The other answer
         may still come, until the SDO timeout from now."""
         now = time.monotonic()
-        with self._pairing:
-            older = [
+        with self._outstanding_lock:
+            unanswered = [
                 stop
-                for stop in flight.older
+                for stop in flight.stops_sent_before
                 if stop in self._unawaited and stop.forget_at > now and stop.request.answered_by(frame)
             ]
-            if all(stop.request == flight.request for stop in older):
-                for stop in older:
+            if all(stop.request == flight.request for stop in unanswered):
+                for stop in unanswered:
                     stop.forget_at = now + self.sdo_timeout
                 return False
-            self._unawaited.remove(older[0])
+            self._unawaited.remove(unanswered[0])
             return True
 
     def _exchange_locked(self, node: int, request: bytes, gated: bool) -> bytes:
@@ -273,7 +275,7 @@ class Session:
             self._sdo_replies.get_nowait()
         self._check_open()  # the drain may have discarded an RX-failure or close sentinel
         asked = _Request(RX_BASE + node, request)
-        with self._pairing:
+        with self._outstanding_lock:
             now = time.monotonic()
             self._sdo_flight = _Flight(
                 asked,

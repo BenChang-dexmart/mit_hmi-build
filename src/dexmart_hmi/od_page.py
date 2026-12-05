@@ -722,7 +722,7 @@ class ObjectDialog(tk.Toplevel):
 
         overtakes_the_queue = object_is_cia402_stop(entry.index, entry.encode(value))
         if overtakes_the_queue:
-            app.count_stop(m)  # an Enable or Move confirmed earlier and still queued must not run after it
+            app.count_stop(m)
         app.run(
             write,
             written,

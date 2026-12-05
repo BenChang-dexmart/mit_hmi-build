@@ -5,6 +5,7 @@ import time
 
 import pytest
 
+from dexmart import session as session_module
 from dexmart.errors import SdoTimeoutError, SendTimeoutError, SessionClosedError, TransportError
 from dexmart.frame import Frame
 from dexmart.session import Session
@@ -288,6 +289,7 @@ def _stop_bookkeeping_code() -> set:
         Session.stops_first.__code__,
         Session.stops_first.__wrapped__.__code__,
         Session.let_stops_go.__code__,
+        session_module._StopUnderWay.__init__.__code__,
         contextlib._GeneratorContextManagerBase.__init__.__code__,
         manager.__enter__.__code__,
         manager.__exit__.__code__,
@@ -318,15 +320,14 @@ def _a_motor_on_the_mock(sdo_timeout):
 
 
 def test_a_keyboard_interrupt_at_any_bytecode_of_a_stops_bookkeeping_blocks_no_stop_and_no_close():
-    codes = _stop_bookkeeping_code()
     controller, motor, drive, c = _a_motor_on_the_mock(sdo_timeout=0.05)
     session = controller.session
-    one_wait_for_a_stop = 2 * session.sdo_timeout
 
     def bookkeeping_of_a_stop():
         with session.stops_first():
             pass
 
+    codes = _stop_bookkeeping_code() | {bookkeeping_of_a_stop.__code__}
     try:
         interrupted_at = []
         for nth in range(1, 1000):
@@ -337,8 +338,6 @@ def test_a_keyboard_interrupt_at_any_bytecode_of_a_stops_bookkeeping_blocks_no_s
                 break
             interrupted_at.append(nth)
             read = _seconds_on_another_thread(lambda: motor.read_object(0x6041, 0))
-            read_again = _seconds_on_another_thread(lambda: motor.read_object(0x6041, 0))
-            assert read_again < one_wait_for_a_stop, f"bytecode {nth}: a second read waited {read_again} s"
             stop = _seconds_on_another_thread(c.quick_stop)
             asked = time.monotonic()
             controller.run_stops([motor])

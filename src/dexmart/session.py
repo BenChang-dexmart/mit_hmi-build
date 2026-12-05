@@ -24,9 +24,16 @@ log = logging.getLogger(__name__)
 _RX_FAILED = object()
 _CLOSED = object()
 _STOP_POLL_SECONDS = 0.001
-_SDO_TIMEOUTS_OTHERS_WAIT_FOR_A_STOP = 2
-_StopClaim = object
-_ThreadIdent = int
+SECONDS_A_TRANSFER_WAITS_FOR_STOPS = 0.1
+SDO_TIMEOUTS_A_STOP_KEEPS_OTHERS_WAITING = 2
+
+
+class _StopUnderWay:
+    __slots__ = ("since", "thread")
+
+    def __init__(self) -> None:
+        self.thread = threading.get_ident()
+        self.since = time.monotonic()
 
 
 class Session:
@@ -45,7 +52,7 @@ class Session:
         self.tap: Callable[[str, Frame], None] | None = None
         self._poll = poll
         self._sdo_lock = threading.Lock()
-        self._stops_under_way: dict[_StopClaim, _ThreadIdent] = {}
+        self._stops_under_way: set[_StopUnderWay] = set()
         self._sdo_replies: queue.Queue = queue.Queue()
         self._sdo_expect: int | None = None
         self._handlers: dict[int, Callable[[Frame], None]] = {}
@@ -65,23 +72,24 @@ class Session:
 
     @contextlib.contextmanager
     def stops_first(self):
-        claim = _StopClaim()
+        stop = _StopUnderWay()
         try:
-            self._stops_under_way[claim] = threading.get_ident()
+            self._stops_under_way.add(stop)
             yield
         finally:
-            self._stops_under_way.pop(claim, None)
+            self._stops_under_way.discard(stop)
 
     def let_stops_go(self) -> None:
         if not self._stops_under_way:
             return
         me = threading.get_ident()
-        waited_for = self._stops_under_way.copy()
-        deadline = time.monotonic() + _SDO_TIMEOUTS_OTHERS_WAIT_FOR_A_STOP * self.sdo_timeout
-        while (stops := self._stops_under_way.copy()) and me not in stops.values():
-            if time.monotonic() >= deadline:
-                for outlasted in waited_for:
-                    self._stops_under_way.pop(outlasted, None)
+        waits_until = time.monotonic() + SECONDS_A_TRANSFER_WAITS_FOR_STOPS
+        while (now := time.monotonic()) < waits_until:
+            stops = self._stops_under_way.copy()
+            still_counts_since = now - SDO_TIMEOUTS_A_STOP_KEEPS_OTHERS_WAITING * self.sdo_timeout
+            if any(stop.thread == me for stop in stops):
+                return
+            if not any(stop.since > still_counts_since for stop in stops):
                 return
             time.sleep(_STOP_POLL_SECONDS)
 

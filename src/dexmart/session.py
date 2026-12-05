@@ -5,6 +5,7 @@ import logging
 import math
 import queue
 import threading
+from collections import deque
 from collections.abc import Callable, Iterator
 
 from .errors import (
@@ -29,17 +30,19 @@ class _StopMark(threading.local):
 
 
 class StopsFirstLock:
-    """Reentrant lock of the SDO channel. A thread inside Session.stops_first() gets it as soon as it is free;
-    any other thread only when it is free and no such thread waits. With a plain lock a stop waited behind
-    reads sent back to back: Python gives a released lock back to the thread that asks again at once (before
-    3.14), or to the thread that waited longest (3.14)."""
+    """Reentrant lock of the SDO channel. Waiting threads get it in the order they asked, those inside
+    Session.stops_first() ahead of all others; a thread that releases it and asks again waits behind those
+    already waiting. Python's own locks do not give that order: before 3.14 the thread that released one
+    usually took it again at once, and 3.14 serves the thread that waited longest, so either way a stop waited
+    behind reads sent back to back."""
 
     def __init__(self, mark: _StopMark):
         self._mark = mark
         self._state = threading.Condition(threading.Lock())
         self._owner: int | None = None
         self._entries = 0
-        self._stops_waiting = 0
+        self._stop_turns: deque[object] = deque()
+        self._other_turns: deque[object] = deque()
 
     def acquire(self) -> None:
         me = threading.get_ident()
@@ -47,16 +50,20 @@ class StopsFirstLock:
             if self._owner == me:
                 self._entries += 1
                 return
-            if self._mark.stops_first_blocks_entered:
-                self._stops_waiting += 1
-                try:
-                    self._state.wait_for(lambda: self._owner is None)
-                finally:
-                    self._stops_waiting -= 1
-                    self._state.notify_all()
-            else:
-                self._state.wait_for(lambda: self._owner is None and not self._stops_waiting)
+            turn = object()
+            turns = self._stop_turns if self._mark.stops_first_blocks_entered else self._other_turns
+            turns.append(turn)
+            try:
+                self._state.wait_for(lambda: self._owner is None and self._next_turn() is turn)
+            except BaseException:
+                turns.remove(turn)
+                self._state.notify_all()
+                raise
+            turns.popleft()
             self._owner, self._entries = me, 1
+
+    def _next_turn(self) -> object:
+        return (self._stop_turns or self._other_turns)[0]
 
     def release(self) -> None:
         with self._state:
@@ -112,9 +119,10 @@ class Session:
     @contextlib.contextmanager
     def stops_first(self) -> Iterator[None]:
         """For a stop: inside the block the calling thread gets node_lock() and the SDO exchange ahead of every
-        thread that waits for them outside such a block: it waits for the node's transfer in flight, then for
-        at most one exchange of another node. Only for the requests of one stop (its word, and a read the word
-        depends on): reads wait as long as the calling thread keeps sending in here."""
+        thread that waits for them outside such a block: it waits for the node's transfer in flight (a
+        segmented one takes the exchange once per segment, in its turn among the other nodes' exchanges), then
+        for at most one exchange of another node. Only for the requests of one stop (its word, and a read the
+        word depends on): reads wait as long as the calling thread keeps sending in here."""
         self._stop_mark.stops_first_blocks_entered += 1
         try:
             yield

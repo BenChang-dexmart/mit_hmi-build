@@ -26,12 +26,17 @@ _RX_FAILED = object()
 _CLOSED = object()
 
 
-class _Owed(NamedTuple):
-    """A stop sent ahead of its turn (Session.sdo_stop): nobody waits for the reply to it."""
+class _Request(NamedTuple):
+    reply_id: int
+    data: bytes
 
-    can_id: int
-    request: bytes
-    until: float
+    def answered_by(self, frame: Frame) -> bool:
+        return frame.can_id == self.reply_id and answers(self.data, frame.data)
+
+
+class _SentAhead(NamedTuple):
+    request: _Request
+    forget_at: float
 
 
 class Session:
@@ -52,9 +57,9 @@ class Session:
         self._poll = poll
         self._sdo_lock = threading.Lock()
         self._sdo_replies: queue.Queue = queue.Queue()
-        self._sdo_flight: tuple[int, bytes] | None = None  # the exchange in flight: reply CAN id, request
-        self._owed: list[_Owed] = []
-        self._owed_lock = threading.Lock()
+        self._sdo_flight: _Request | None = None
+        self._sent_ahead: list[_SentAhead] = []
+        self._sent_ahead_lock = threading.Lock()
         self._handlers: dict[int, Callable[[Frame], None]] = {}
         self._node_locks: dict[int, threading.RLock] = {}
         self._node_locks_guard = threading.Lock()
@@ -91,12 +96,12 @@ class Session:
                 continue
             self._tap("rx", frame)
             flight = self._sdo_flight
-            if flight is not None and frame.can_id == flight[0] and answers(flight[1], frame.data):
+            if flight is not None and flight.answered_by(frame):
                 self._sdo_replies.put(frame.data)
-            elif self._owed and self._take_owed(frame):
+            elif self._sent_ahead and self._answers_a_stop_sent_ahead(frame):
                 pass
-            elif flight is not None and frame.can_id == flight[0]:
-                self._sdo_replies.put(frame.data)  # not the answer to the request: the SDO client reports it
+            elif flight is not None and frame.can_id == flight.reply_id:
+                self._sdo_replies.put(frame.data)
             elif (handler := self._handlers.get(frame.can_id)) is not None:
                 try:
                     handler(frame)
@@ -161,7 +166,7 @@ class Session:
         """gated: the stop_control() check and the request send are one step (under the control lock), so a
         gated download never goes out after close() has started sending disables. The reply wait is not."""
         with self._sdo_lock:
-            return self._exchange(node, request, gated)
+            return self._exchange_locked(node, request, gated)
 
     def sdo_stop(self, node: int, request: bytes) -> bytes:
         """sdo_exchange for a stop (an expedited download). While another exchange is in flight or a transfer
@@ -179,39 +184,39 @@ class Session:
                         self._send_ahead(node, request)
                     lock.acquire()
                 held.callback(lock.release)
-            return self._exchange(node, request, gated=False)
+            return self._exchange_locked(node, request, gated=False)
 
     def _send_ahead(self, node: int, request: bytes) -> None:
-        now = time.monotonic()
-        owed = _Owed(RX_BASE + node, request, now + self.sdo_timeout)
-        with self._owed_lock:  # before the send: the reply may be routed before send() returns
-            self._owed = [*(entry for entry in self._owed if entry.until > now), owed]
+        sent = _SentAhead(_Request(RX_BASE + node, request), time.monotonic() + self.sdo_timeout)
+        with self._sent_ahead_lock:
+            self._sent_ahead.append(sent)
         try:
             self.send_best_effort(Frame(TX_BASE + node, request))
-        except Exception as exc:  # the exchange in its turn still sends the stop and reports its own failure
-            with self._owed_lock:
-                if owed in self._owed:
-                    self._owed.remove(owed)
-            log.warning("node %d: stop not sent ahead of the SDO exchange in flight: %s", node, exc)
+        except Exception as exc:
+            with self._sent_ahead_lock:
+                self._sent_ahead = [other for other in self._sent_ahead if other is not sent]
+            log.warning(
+                "node %d: stop not sent ahead of the SDO exchange in flight (%s); it goes out in its turn",
+                node,
+                exc,
+            )
 
-    def _take_owed(self, frame: Frame) -> bool:
-        """RX thread: the frame answers a stop sent ahead; nobody waits for it."""
+    def _answers_a_stop_sent_ahead(self, frame: Frame) -> bool:
         now = time.monotonic()
-        with self._owed_lock:
-            self._owed = [entry for entry in self._owed if entry.until > now]
-            for entry in self._owed:
-                if entry.can_id == frame.can_id and answers(entry.request, frame.data):
-                    self._owed.remove(entry)
+        with self._sent_ahead_lock:
+            self._sent_ahead = [sent for sent in self._sent_ahead if sent.forget_at > now]
+            for sent in self._sent_ahead:
+                if sent.request.answered_by(frame):
+                    self._sent_ahead.remove(sent)
                     return True
         return False
 
-    def _exchange(self, node: int, request: bytes, gated: bool) -> bytes:
-        """One request and its reply. The caller holds _sdo_lock."""
+    def _exchange_locked(self, node: int, request: bytes, gated: bool) -> bytes:
         self._check_open()
         while not self._sdo_replies.empty():  # drop replies that arrived after an earlier timeout
             self._sdo_replies.get_nowait()
         self._check_open()  # the drain may have discarded an RX-failure or close sentinel
-        self._sdo_flight = (RX_BASE + node, request)
+        self._sdo_flight = _Request(RX_BASE + node, request)
         try:
             if gated:
                 with self._control_lock:

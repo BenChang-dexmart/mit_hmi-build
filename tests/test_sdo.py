@@ -333,20 +333,30 @@ def test_download_takes_the_node_lock_between_upload_attempts():
 @pytest.mark.parametrize(
     "request_, reply, answered",
     [  # CANopen v8 §4.2 (download), §4.3.1 (upload initiate), §4.3.2 (segment), §4.4 (abort)
-        ("2B 40 60 00 02 00 00 00", "60 40 60 00 00 00 00 00", True),
-        ("2B 40 60 00 02 00 00 00", "80 40 60 00 22 00 00 08", True),  # the drive refused this download
-        ("2B 40 60 00 02 00 00 00", "60 41 60 00 00 00 00 00", False),  # another object
-        ("2B 40 60 00 02 00 00 00", "60 40 60 01 00 00 00 00", False),  # another sub-index
-        ("2B 40 60 00 02 00 00 00", "4B 40 60 00 02 00 00 00", False),  # an upload response
-        ("40 40 60 00 00 00 00 00", "4B 40 60 00 02 00 00 00", True),
-        ("40 40 60 00 00 00 00 00", "60 40 60 00 00 00 00 00", False),  # a download response
-        ("40 08 10 00 00 00 00 00", "41 08 10 00 0F 00 00 00", True),  # segmented upload opens
-        ("60 00 00 00 00 00 00 00", "00 30 31 2D 4F 4D 53 32", True),  # a segment carries no index
-        ("70 00 00 00 00 00 00 00", "1D 45 00 00 00 00 00 00", True),
-        ("60 00 00 00 00 00 00 00", "60 40 60 00 00 00 00 00", False),
-        ("60 00 00 00 00 00 00 00", "80 08 10 00 00 00 04 05", False),  # names the object: not decided here
-        ("80 08 10 00 00 00 04 05", "80 08 10 00 00 00 04 05", False),  # a client abort gets no reply
-        ("2B 40 60 00 02 00 00 00", "60 40 60 00", False),
+        pytest.param("2B 40 60 00 02 00 00 00", "60 40 60 00 00 00 00 00", True, id="download acknowledged"),
+        pytest.param("2B 40 60 00 02 00 00 00", "80 40 60 00 22 00 00 08", True, id="download aborted"),
+        pytest.param("2B 40 60 00 02 00 00 00", "60 41 60 00 00 00 00 00", False, id="another object"),
+        pytest.param("2B 40 60 00 02 00 00 00", "60 40 60 01 00 00 00 00", False, id="another sub-index"),
+        pytest.param(
+            "2B 40 60 00 02 00 00 00", "4B 40 60 00 02 00 00 00", False, id="upload reply to a download"
+        ),
+        pytest.param("40 40 60 00 00 00 00 00", "4B 40 60 00 02 00 00 00", True, id="upload answered"),
+        pytest.param(
+            "40 40 60 00 00 00 00 00", "60 40 60 00 00 00 00 00", False, id="download reply to an upload"
+        ),
+        pytest.param("40 08 10 00 00 00 00 00", "41 08 10 00 0F 00 00 00", True, id="segmented upload opens"),
+        pytest.param("60 00 00 00 00 00 00 00", "00 30 31 2D 4F 4D 53 32", True, id="segment"),
+        pytest.param("70 00 00 00 00 00 00 00", "1D 45 00 00 00 00 00 00", True, id="last segment"),
+        pytest.param(
+            "60 00 00 00 00 00 00 00", "60 40 60 00 00 00 00 00", False, id="download reply to a segment"
+        ),
+        pytest.param(
+            "60 00 00 00 00 00 00 00", "80 08 10 00 00 00 04 05", False, id="abort of a segmented upload"
+        ),
+        pytest.param(
+            "80 08 10 00 00 00 04 05", "80 08 10 00 00 00 04 05", False, id="client abort has no reply"
+        ),
+        pytest.param("2B 40 60 00 02 00 00 00", "60 40 60 00", False, id="short frame"),
     ],
 )
 def test_a_reply_answers_the_request_it_names(request_, reply, answered):

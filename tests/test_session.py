@@ -196,22 +196,27 @@ PMAX_REPLY = bytes.fromhex("4B 43 30 17")
 
 
 class _HeldReplies(MockTransport):
-    """The drive gets every request at once; its replies wait in `held` until the test delivers them, so an
-    exchange stays in flight for as long as the test needs and replies can arrive in any order."""
-
     def __init__(self, drive):
         super().__init__([drive])
-        self.held: list[Frame] = []
+        self.unanswered: list[tuple[bytes, Frame]] = []
 
     def send(self, frame):
         if self.fail_send:
             raise OSError("mock transport cannot send")
         self.sent.append(frame)
         for drive in self.drives.values():
-            self.held.extend(drive.handle(frame))
+            self.unanswered.extend((bytes(frame.data), reply) for reply in drive.handle(frame))
 
-    def deliver(self, position: int = 0) -> None:
-        self.inject_rx(self.held.pop(position))
+    def wait_for(self, *requests: bytes) -> None:
+        wait_until(lambda: [request for request, _reply in self.unanswered] == list(requests))
+
+    def lose(self, request: bytes) -> Frame:
+        held = next(pair for pair in self.unanswered if pair[0] == request)
+        self.unanswered.remove(held)
+        return held[1]
+
+    def answer(self, request: bytes) -> None:
+        self.inject_rx(self.lose(request))
 
 
 @pytest.fixture
@@ -224,7 +229,6 @@ def held():
 
 
 def _in_thread(fn, *args):
-    """fn on a thread: (thread, [its result or its exception])."""
     out = []
 
     def run():
@@ -252,11 +256,11 @@ def test_a_stop_reaches_the_drive_while_another_exchange_waits_for_a_lost_reply(
     wait_until(lambda: len(transport.sent) == 1)
     stopper, stopped = _in_thread(session.sdo_stop, 6, QUICK_STOP)
     wait_until(lambda: drive.controlwords == [0x02], timeout=0.5)
-    assert reader.is_alive()  # the read still waits: the stop did not take its turn
+    assert reader.is_alive()
     reader.join(5)
     stopper.join(5)
-    assert isinstance(read[0], SdoTimeoutError)  # its own timeout, not the answer to the stop
-    assert stopped == [STOP_ACK] and drive.controlwords == [0x02, 0x02]  # ahead, then confirmed in its turn
+    assert isinstance(read[0], SdoTimeoutError)
+    assert stopped == [STOP_ACK] and drive.controlwords == [0x02, 0x02]
     assert session.sdo_exchange(6, READ_PMAX)[:4] == PMAX_REPLY and session.dropped == 0
 
 
@@ -265,7 +269,7 @@ def test_a_stop_reaches_the_drive_while_a_transfer_to_its_node_is_open(setup):
     opened, finish = threading.Event(), threading.Event()
 
     def transfer():
-        with session.node_lock(6):  # a segmented upload holds it from its initiate to its last segment
+        with session.node_lock(6):
             opened.set()
             finish.wait(5)
 
@@ -285,34 +289,35 @@ def test_a_stop_reaches_the_drive_while_a_transfer_to_its_node_is_open(setup):
 def test_the_reply_to_a_stop_sent_ahead_is_not_given_to_the_exchange_in_flight(held):
     session, transport, drive = held
     reader, read = _in_thread(session.sdo_exchange, 6, READ_PMAX)
-    wait_until(lambda: len(transport.held) == 1)
+    transport.wait_for(READ_PMAX)
     stopper, stopped = _in_thread(session.sdo_stop, 6, QUICK_STOP)
-    wait_until(lambda: len(transport.held) == 2)
-    transport.deliver(1)  # the answer to the stop overtakes the answer to the read
+    transport.wait_for(READ_PMAX, QUICK_STOP)
+    transport.answer(QUICK_STOP)
     time.sleep(0.1)
     assert reader.is_alive()
-    transport.deliver()
+    transport.answer(READ_PMAX)
     reader.join(5)
     assert read[0][:4] == PMAX_REPLY
-    wait_until(lambda: len(transport.held) == 1)  # the stop again, in its turn
-    transport.deliver()
+    transport.wait_for(QUICK_STOP)
+    transport.answer(QUICK_STOP)
     stopper.join(5)
     assert stopped == [STOP_ACK] and session.dropped == 0
 
 
 def test_a_stop_is_confirmed_when_the_drive_never_answered_the_one_sent_ahead(held):
-    """What a drive does with a request that arrives before it answered another is UNKNOWN: where it ignores
-    it, the stop in its turn is the one the drive runs, and its answer is the confirmation."""
+    """What a drive does with a request that arrives before it answered another is UNKNOWN (docs/ACCEPTANCE.md
+    step 73): where it ignores it, the stop in its turn is the one the drive runs, and its answer is the
+    confirmation."""
     session, transport, drive = held
     reader, _read = _in_thread(session.sdo_exchange, 6, READ_PMAX)
-    wait_until(lambda: len(transport.held) == 1)
+    transport.wait_for(READ_PMAX)
     stopper, stopped = _in_thread(session.sdo_stop, 6, QUICK_STOP)
-    wait_until(lambda: len(transport.held) == 2)
-    transport.held.pop(1)  # no answer to the stop sent ahead
-    transport.deliver()
+    transport.wait_for(READ_PMAX, QUICK_STOP)
+    transport.lose(QUICK_STOP)
+    transport.answer(READ_PMAX)
     reader.join(5)
-    wait_until(lambda: len(transport.held) == 1)
-    transport.deliver()
+    transport.wait_for(QUICK_STOP)
+    transport.answer(QUICK_STOP)
     stopper.join(5)
     assert stopped == [STOP_ACK]
 
@@ -320,21 +325,21 @@ def test_a_stop_is_confirmed_when_the_drive_never_answered_the_one_sent_ahead(he
 def test_a_late_answer_to_a_stop_sent_ahead_is_not_given_to_the_next_exchange(held):
     session, transport, drive = held
     reader, _read = _in_thread(session.sdo_exchange, 6, READ_PMAX)
-    wait_until(lambda: len(transport.held) == 1)
+    transport.wait_for(READ_PMAX)
     stopper, stopped = _in_thread(session.sdo_stop, 6, QUICK_STOP)
-    wait_until(lambda: len(transport.held) == 2)
-    transport.deliver()
+    transport.wait_for(READ_PMAX, QUICK_STOP)
+    transport.answer(READ_PMAX)
     reader.join(5)
-    wait_until(lambda: len(transport.held) == 2)  # the stop in its turn is out; neither stop is answered yet
-    transport.deliver()
+    transport.wait_for(QUICK_STOP, QUICK_STOP)
+    transport.answer(QUICK_STOP)
     stopper.join(5)
     assert stopped == [STOP_ACK]
     reader, read = _in_thread(session.sdo_exchange, 6, READ_PMAX)
-    wait_until(lambda: len(transport.held) == 2)
-    transport.deliver()  # the second answer to the stop word arrives during the next read
+    transport.wait_for(QUICK_STOP, READ_PMAX)
+    transport.answer(QUICK_STOP)
     time.sleep(0.1)
     assert reader.is_alive()
-    transport.deliver()
+    transport.answer(READ_PMAX)
     reader.join(5)
     assert read[0][:4] == PMAX_REPLY and session.dropped == 0
 
@@ -342,19 +347,29 @@ def test_a_late_answer_to_a_stop_sent_ahead_is_not_given_to_the_next_exchange(he
 def test_a_stop_that_cannot_be_sent_ahead_still_goes_out_in_its_turn(held):
     session, transport, drive = held
     reader, _read = _in_thread(session.sdo_exchange, 6, READ_PMAX)
-    wait_until(lambda: len(transport.held) == 1)
+    transport.wait_for(READ_PMAX)
     transport.fail_send = True
     stopper, stopped = _in_thread(session.sdo_stop, 6, QUICK_STOP)
     time.sleep(0.1)
     transport.fail_send = False
-    transport.deliver()
+    transport.answer(READ_PMAX)
     reader.join(5)
-    wait_until(lambda: len(transport.held) == 1)
-    transport.deliver()
+    transport.wait_for(QUICK_STOP)
+    transport.answer(QUICK_STOP)
     stopper.join(5)
     assert stopped == [STOP_ACK] and drive.controlwords == [0x02]
-    transport.inject_rx(Frame(0x586, STOP_ACK))  # nothing is owed for the send that failed
+    nothing_asked = Frame(0x586, STOP_ACK)
+    transport.inject_rx(nothing_asked)
     wait_until(lambda: session.dropped == 1)
+
+
+def test_a_reply_that_answers_no_request_is_left_to_the_exchange_in_flight_to_report(held):
+    session, transport, drive = held
+    reader, read = _in_thread(session.sdo_exchange, 6, READ_PMAX)
+    transport.wait_for(READ_PMAX)
+    transport.inject_rx(Frame(0x586, STOP_ACK))
+    reader.join(5)
+    assert read == [STOP_ACK]
 
 
 def test_an_answer_owed_to_a_stop_sent_ahead_is_forgotten_after_the_sdo_timeout(setup):
@@ -369,7 +384,7 @@ def test_an_answer_owed_to_a_stop_sent_ahead_is_forgotten_after_the_sdo_timeout(
     owner = threading.Thread(target=transfer)
     owner.start()
     assert busy.wait(2)
-    drive.inject = "sdo_timeout"  # the stop sent ahead gets no answer
+    drive.inject = "sdo_timeout"
     stopper, stopped = _in_thread(session.sdo_stop, 6, QUICK_STOP)
     wait_until(lambda: len(transport.sent) == 1)
     finish.set()

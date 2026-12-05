@@ -1229,7 +1229,6 @@ _ALL_SDK_STOPS = {
 
 
 def _stop_once_after(motor, name: str, stop, owner=None) -> list[bool]:
-    """Runs stop(motor) once, right after the first call of `name` on the motor (or on `owner`)."""
     fired: list[bool] = []
     owner = motor if owner is None else owner
     real = getattr(owner, name)
@@ -1251,8 +1250,8 @@ def _multidrive_axis(controller, motor, drive) -> None:
     motor.multidrive().prepare()
 
 
-_AFTER_THE_STOP_WORD = "stop_from_object"  # on the Cia402 object: the word is out, the read-back is not
-_STOP_WRITE_HOOKS = [  # X = 0 takes the gated Net IO path; a CiA 402 stop word is the stop itself, past the gates
+_AFTER_THE_STOP_WORD = "stop_from_object"
+_STOP_WRITE_HOOKS = [
     *(
         ("X = 0", hook)
         for hook in ("_check_object_write", "net_io_stop_refusal", "_require_control", "_download")
@@ -1334,7 +1333,6 @@ def test_a_write_that_can_start_or_advance_the_drive_is_still_refused_for_an_ove
 
 
 def _in_thread(fn, *args, **kwargs) -> tuple[threading.Thread, list]:
-    """fn on a thread: (thread, [its result or its exception])."""
     out: list = []
 
     def run():
@@ -1359,8 +1357,6 @@ def _until(condition, timeout: float) -> bool:
 
 @pytest.mark.parametrize("word", [0x00, 0x02], ids=["disable voltage", "quick stop"])
 def test_a_stop_word_written_as_an_object_does_not_wait_for_a_move_in_progress(od, word):
-    """Codex a98c889: move_to holds the motor's operation lock across its reads and three downloads, and a
-    6040h stop typed in the OD tab took the same lock: it went out after the move had started."""
     controller, motor, drive = od
     drive.ram[(1, 11)] = 5
     c = motor.cia402()
@@ -1369,7 +1365,7 @@ def test_a_stop_word_written_as_an_object_does_not_wait_for_a_move_in_progress(o
     c.set_mode(PROFILE_POSITION, confirm=True)
     c.enable_operation(confirm=True)
     controller.session.sdo_timeout = 1.0
-    drive.inject = "sdo_timeout"  # the move's first read gets no reply: the move waits inside its section
+    drive.inject = "sdo_timeout"
     sent = len(controller.transport.sent)
     mover, moved = _in_thread(c.move_to, 5000, confirm=True)
     assert _until(lambda: len(controller.transport.sent) > sent, 2.0)
@@ -1380,7 +1376,7 @@ def test_a_stop_word_written_as_an_object_does_not_wait_for_a_move_in_progress(o
     mover.join(5)
     writer.join(5)
     assert written == [word]
-    assert isinstance(moved[0], SafetyError)  # the move saw the stop: no target, no new set-point
+    assert isinstance(moved[0], SafetyError)
     assert set(drive.controlwords[words:]) == {word} and drive.od[(0x607A, 0)] != 5000
     assert c.stopped
 
@@ -1393,7 +1389,7 @@ def test_a_stop_word_written_as_an_object_is_a_stop_for_the_cia402_set_points(od
     c.set_velocity_limit(1000)
     c.set_mode(PROFILE_VELOCITY, confirm=True)
     c.enable_operation(confirm=True)
-    drive.cia_frozen = True  # the drive stays in operation enabled: only the SDK's own stop state refuses
+    drive.cia_frozen = True
     epoch = motor._torque_epoch
     assert motor.write_object(_entry(0x6040), 0x02, confirm=True) == 0x02
     assert c.stopped and motor._torque_epoch != epoch
@@ -1409,7 +1405,7 @@ def test_a_stop_word_written_as_an_object_is_a_stop_for_the_cia402_set_points(od
 def test_disable_voltage_written_as_an_object_ends_the_cia402_hold_like_the_stop_it_is(od):
     controller, motor, drive = od
     drive.ram[(1, 11)] = 5
-    motor.write_object(_entry(0x6040), 0x06, confirm=True)  # a CiA 402 command: its control is on from here
+    motor.write_object(_entry(0x6040), 0x06, confirm=True)
     with pytest.raises(SafetyError, match="CiA 402 control is on"):
         motor.write_object(_entry(0x6081), 500, confirm=True)
     assert motor.write_object(_entry(0x6040), 0x00, confirm=True) == 0x00
@@ -1419,7 +1415,6 @@ def test_disable_voltage_written_as_an_object_ends_the_cia402_hold_like_the_stop
 
 
 def test_a_stop_word_written_as_an_object_goes_out_while_writes_are_blocked(od):
-    """A stop is not a write to refuse: Cia402.disable_voltage() goes out in the same state."""
     controller, motor, drive = od
     drive.ram[(1, 11)] = 5
     motor.write_object(_entry(0x6040), 0x06, confirm=True)

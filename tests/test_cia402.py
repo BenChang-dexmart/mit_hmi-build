@@ -877,7 +877,6 @@ def test_homing_methods_reads_the_drive_list(rig):
 
 
 def _reads_6072_with_its_first_reply_lost(controller, motor, drive):
-    """A thread whose 6072h read is in flight with no reply coming: (thread, [value or exception])."""
     import threading
     import time
 
@@ -906,8 +905,6 @@ def _reads_6072_with_its_first_reply_lost(controller, motor, drive):
     ids=["quick stop", "disable voltage"],
 )
 def test_a_stop_word_reaches_the_drive_while_an_sdo_read_waits_for_a_lost_reply(cia, stop, word):
-    """Codex c14e824: the session runs one SDO exchange at a time, so the stop word waited out the timeout of
-    a read whose reply was lost (set_torque's 6072h read, an OD refresh)."""
     import threading
 
     controller, motor, drive, c = cia
@@ -916,10 +913,10 @@ def test_a_stop_word_reaches_the_drive_while_an_sdo_read_waits_for_a_lost_reply(
     stopper = threading.Thread(target=stop, args=(c,))
     stopper.start()
     assert _wait_controlword(drive, word, timeout=0.5), "the stop word waited for the read's timeout"
-    assert reader.is_alive()  # the read still waits for its reply: the stop did not take its turn
+    assert reader.is_alive()
     stopper.join(5)
     reader.join(5)
-    assert read == [3000]  # the read's retry got its own reply, not the answer to the stop word
+    assert read == [3000]
     assert not motor._write_blocked and c.stopped
     assert c.state() in ("quick_stop_active", "switch_on_disabled")
 

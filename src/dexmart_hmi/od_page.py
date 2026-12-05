@@ -16,7 +16,14 @@ from dexmart import eds
 from dexmart.catalog import build_catalog
 from dexmart.driverlist import _load
 from dexmart.errors import ReadbackMismatchError, SdoAbortError, SdoProtocolError
-from dexmart.motor import ENGINEER_LEVEL, ObjectPath, ObjectRefusal, object_is_stop, object_route
+from dexmart.motor import (
+    ENGINEER_LEVEL,
+    ObjectPath,
+    ObjectRefusal,
+    object_is_cia402_stop,
+    object_is_stop,
+    object_route,
+)
 from dexmart.params import ParamId, load_params, parameter_at
 
 from . import log, theme
@@ -632,8 +639,7 @@ class OdPage(Page):
 class ObjectDialog(tk.Toplevel):
     """The value of one object, decimal or 0x hex, for Motor.write_object. Between OK and the download the
     access level, the controls, the axis and a stop can change: the axis and the stop are checked here before
-    and after the confirm, everything is checked again by Motor under its lock at the download. A CiA 402
-    stop word (6040h = Disable voltage or Quick stop) does not wait in the worker's queue."""
+    and after the confirm, everything is checked again by Motor under its lock at the download."""
 
     def __init__(
         self, app, m, row: Row, entry: eds.OdEntry, bounds: tuple[int, int], current: int | None, on_written
@@ -721,7 +727,7 @@ class ObjectDialog(tk.Toplevel):
             keep=is_stop,
             on_error=release,
             writes_params=True,
-            now=is_stop and route is ObjectPath.CIA402,  # Motor.write_object sends it as the CiA 402 stop
+            now=object_is_cia402_stop(entry.index, entry.encode(value)),
         )
 
     def _stopped(self) -> bool:

@@ -264,8 +264,7 @@ class Cia402:
         return True
 
     def _stop_word(self, word: int) -> None:
-        """Ungated controlword write for stops: works when writes are blocked or close() is running, and goes
-        out ahead of an SDO exchange in flight (Session.sdo_stop).
+        """Ungated controlword write for stops: works when writes are blocked or close() is running.
 
         If the SDO exchange fails (RX dead, no reply) the same expedited download goes out unacknowledged.
         """

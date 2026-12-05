@@ -275,7 +275,6 @@ def test_every_stop_frame_the_sdk_sends_counts_for_its_motor():
         for path in sorted((SRC / "dexmart").glob("*.py"))
         for function in uncounted_stop_senders(path.read_text(encoding="utf-8"))
     }
-    # Session._send_ahead is the first frame of Session.sdo_stop: its caller counts (Cia402._stop_word)
     assert senders == {
         ("controller.py", "probe_nodes"),
         ("session.py", "sdo_send"),

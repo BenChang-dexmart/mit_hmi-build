@@ -1349,7 +1349,6 @@ def test_an_emergency_stop_keeps_a_queued_object_write_that_is_itself_a_stop(app
 
 
 def test_a_stop_word_typed_in_the_od_tab_does_not_wait_for_the_job_the_worker_runs(app, boxes, monkeypatch):
-    """Stops never go through the worker: a move or a refresh that runs there would hold a typed Quick stop."""
     od = _show(app)
     _connect(app)
     app.set_access_level(3)
@@ -1357,7 +1356,7 @@ def test_a_stop_word_typed_in_the_od_tab_does_not_wait_for_the_job_the_worker_ru
     _settle(app)
     gate = _queue_object_write(app, od, "6040", "2", monkeypatch)
     try:
-        _until(app, lambda: drive.controlwords[-1:] == [0x02], timeout=2.0)  # the job in front waits 5 s
+        _until(app, lambda: drive.controlwords[-1:] == [0x02], timeout=2.0)
     finally:
         gate.set()
     _until(app, lambda: app.param_writes == 0)

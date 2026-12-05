@@ -209,6 +209,11 @@ def object_is_stop(index: int, raw: int) -> bool:
     return (index, raw) in _STOP_WRITES
 
 
+def object_is_cia402_stop(index: int, raw: int) -> bool:
+    """The write is a CiA 402 stop word: write_object sends it as that stop, behind no lock and no queue."""
+    return index == 0x6040 and object_is_stop(index, raw)
+
+
 def _send_rpdo_allowed(mapping, values) -> bool:
     """True when the mapping carries no Multi-Drive object, or carries only its CMD set to NULL (no action,
     asks for the echo, §15.1). Anything else must go through MultiDrive and its limits and stops."""
@@ -255,8 +260,7 @@ class Motor:
             session.node_lock(node),
             send=session.sdo_send,
         )
-        # CiA 402 stop words only: Session.sdo_stop sends ahead of the exchange in flight and takes the locks itself
-        self._sdo_stop = SdoClient(session.sdo_stop, node, contextlib.nullcontext())
+        self._sdo_stop = SdoClient(session.sdo_stop, node)
         self._identity: Identity | None = None
         self.driver_error = ""  # why the DRIVERLIST lookup failed (duplicate or broken file), else ""
         self.identity_errors: dict[str, str] = {}  # "1008h" etc. -> reason, for each string read as UNKNOWN
@@ -576,10 +580,9 @@ class Motor:
         if route is ObjectPath.PARAMETER:
             self._write_parameter_object(entry, raw, stopped)
             return value
-        if cia is not None and is_stop and entry.sub == 0:
-            # before _op_lock: a motion section in progress (move_to) does not hold a stop word back
-            cia.stop_from_object(raw)
-            with self._op_lock:  # that section ends with its own stop resend: read what the drive holds then
+        if object_is_cia402_stop(entry.index, raw):
+            self.cia402().stop_from_object(raw)
+            with self._op_lock:
                 return self._read_object_back(entry, value, where)
         with self._op_lock:
             self._check_object_write(entry, raw)

@@ -1823,8 +1823,7 @@ class App(tk.Tk):
 
     def submit_write(self, fn, done, error, *, keep: bool = False, now: bool = False) -> None:
         """Queue a job that writes a batch of parameters. set_access_level refuses from here until the job's
-        done or error callback has run (a job the emergency stop drops gets its error callback too).
-        keep, now: as Worker.submit."""
+        done or error callback has run (a job the emergency stop drops gets its error callback too)."""
         self.param_writes += 1
 
         def ended(callback):
@@ -2209,10 +2208,7 @@ class App(tk.Tk):
             self._watch_next += 1
 
     def _controlled(self) -> bool:
-        """A window drives an axis: no read of a node that may be dead then. The session runs one SDO exchange
-        at a time (Session._sdo_lock), so the Net IO clear, a 6041h read before Halt and the confirmation of a
-        CiA 402 stop word would wait behind that read for its timeout (the stop word itself goes out ahead of
-        it: Session.sdo_stop; review 2026-11-16: the stops themselves do not use the worker)."""
+        """A window drives an axis: no read of a node that may be dead then."""
         motors = self.controller.motors.values()
         return (
             any(self.control_holder(m) for m in motors)

@@ -431,8 +431,19 @@ class Cia402:
         """Walk shutdown -> switch on -> enable operation, checking the statusword after each step.
         allow_gains: Basic Joint Control with Kp or Ks set (bench measurements only). allow_torque=False:
         refused in a torque mode (6060h or 6061h in TORQUE_MODES), for callers that run no torque or speed
-        guard; checked again right before the enable word. stop: called right before each write after
-        Shutdown; True (or a raise) refuses that write and the rest of the walk."""
+        guard; checked again right before the enable word.
+        A stop ends the walk (SafetyError, nothing more written): any stop this SDK issues for the motor from
+        the start of this call on (Motor.stop_count, so also one that found nothing to stop), and `stop`, an
+        optional callable that is True (or raises) once a stop ran that the SDK did not send itself. Both are
+        asked before the stops of before are forgotten and right before each write. `stop` must only read
+        state. A walk ended half way leaves the drive where its last word put it, marked enabled: the stops
+        and close() send disable voltage."""
+        m = self._motor
+        count = m.stop_count  # first: the reads below take time, and a stop during them counts
+
+        def stopped() -> bool:
+            return (stop is not None and stop()) or m.stop_count != count
+
         if not confirm:
             raise SafetyError("enable_operation energizes the motor: pass confirm=True")
         self._require_prepared()
@@ -441,41 +452,46 @@ class Cia402:
             self._require_no_torque_mode(modes)
         if not allow_gains and BASIC_JOINT in modes:
             self._require_no_gains()
-        self._enable_starts()
+        if not self._enable_starts(stopped):
+            raise SafetyError(f"node {m.node}: stopped before enable operation began; nothing written")
         state = self.state()
         if state in ("fault", "fault_reaction_active"):
             raise SafetyError(f"drive is in {state}; call fault_reset() first")
         self.enabled = True  # set before the first frame: the outcome may be unknown
         if state == "quick_stop_active":  # Shutdown is not legal here; Disable voltage is (transition 12)
-            self._control(DISABLE_VOLTAGE, "controlword disable voltage", motion=True)
+            self._control(DISABLE_VOLTAGE, "controlword disable voltage", motion=True, stop=stopped)
             self._wait_state("switch_on_disabled", timeout)
             state = "switch_on_disabled"
         if state in ("switch_on_disabled", "not_ready_to_switch_on"):
-            self._control(SHUTDOWN, "controlword shutdown", motion=True)
+            self._control(SHUTDOWN, "controlword shutdown", motion=True, stop=stopped)
             self._wait_state("ready_to_switch_on", timeout)
         if self.state() == "ready_to_switch_on":
-            self._control(SWITCH_ON, "controlword switch on", motion=True, stop=stop)
+            self._control(SWITCH_ON, "controlword switch on", motion=True, stop=stopped)
             self._wait_state("switched_on", timeout)
         # _op_lock from the gain check to the enable word: a 07-21/07-22 write (Motor._write checks `enabled`
         # under the same lock) lands before the check or is refused, never in between
-        with self._motor._op_lock:
+        with m._op_lock:
             mode = self.mode_display()
             if not allow_torque:
                 self._require_no_torque_mode({self.read_object(0x6060), mode})
+
+            def set_point(index: int, value: int, what: str) -> None:
+                self._write(index, 0, value, f"{what} before enable operation", motion=True, stop=stopped)
+
             target = _ZERO_TARGET.get(mode)
             if target is not None:  # an old set-point must not act the moment operation is enabled
-                self._write(target, 0, 0, f"{target:04X}h = 0 before enable operation", motion=True)
+                set_point(target, 0, f"{target:04X}h = 0")
             elif mode == 8:  # CSP: an old 607Ah would be a step to it; hold the present position instead
                 pos = self.position()
-                self._write(0x607A, 0, pos, "607Ah = 6064h before enable operation", motion=True)
+                set_point(0x607A, pos, "607Ah = 6064h")
                 self.csp_target, self._csp_time = pos, time.monotonic()
             elif mode == BASIC_JOINT:  # every term of the torque sum starts at 0
                 if not allow_gains:
                     self._require_no_gains()
                 for index in (0x6071, 0x60B2, 0x60FF):
-                    self._write(index, 0, 0, f"{index:04X}h = 0 before enable operation", motion=True)
-                self._write(0x607A, 0, self.position(), "607Ah = 6064h before enable operation", motion=True)
-            self._control(ENABLE_OPERATION, "controlword enable operation", motion=True, stop=stop)
+                    set_point(index, 0, f"{index:04X}h = 0")
+                set_point(0x607A, self.position(), "607Ah = 6064h")
+            self._control(ENABLE_OPERATION, "controlword enable operation", motion=True, stop=stopped)
         self._wait_state("operation_enabled", timeout)
 
     def _enable_starts(self, stopped=None) -> bool:

@@ -1455,6 +1455,9 @@ def test_a_stop_word_typed_in_the_od_tab_goes_through_the_queue_when_no_thread_c
     monkeypatch.setattr(threading.Thread, "start", no_thread_for_the_stop)
     gate = _queue_object_write(app, od, "6040", "2", monkeypatch)
     app.emergency_stop()
+    _until(
+        app, lambda: not app.stopping()
+    )  # its stops ran: they find CiA 402 off until the typed word marks it
     gate.set()
     _until(app, lambda: app.param_writes == 0)
     assert drive.controlwords == [0x02] and not app.cia402.page._od_writes

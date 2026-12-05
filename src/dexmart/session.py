@@ -34,7 +34,7 @@ class _Request(NamedTuple):
         return frame.can_id == self.reply_id and answers(self.data, frame.data)
 
 
-class _SentAhead(NamedTuple):
+class _Unawaited(NamedTuple):
     request: _Request
     forget_at: float
 
@@ -58,8 +58,8 @@ class Session:
         self._sdo_lock = threading.Lock()
         self._sdo_replies: queue.Queue = queue.Queue()
         self._sdo_flight: _Request | None = None
-        self._sent_ahead: list[_SentAhead] = []
-        self._sent_ahead_lock = threading.Lock()
+        self._unawaited: list[_Unawaited] = []
+        self._unawaited_lock = threading.Lock()
         self._handlers: dict[int, Callable[[Frame], None]] = {}
         self._node_locks: dict[int, threading.RLock] = {}
         self._node_locks_guard = threading.Lock()
@@ -98,7 +98,7 @@ class Session:
             flight = self._sdo_flight
             if flight is not None and flight.answered_by(frame):
                 self._sdo_replies.put(frame.data)
-            elif self._sent_ahead and self._answers_a_stop_sent_ahead(frame):
+            elif self._unawaited and self._answers_an_unawaited_stop(frame):
                 pass
             elif flight is not None and frame.can_id == flight.reply_id:
                 self._sdo_replies.put(frame.data)
@@ -187,27 +187,36 @@ class Session:
             return self._exchange_locked(node, request, gated=False)
 
     def _send_ahead(self, node: int, request: bytes) -> None:
-        sent = _SentAhead(_Request(RX_BASE + node, request), time.monotonic() + self.sdo_timeout)
-        with self._sent_ahead_lock:
-            self._sent_ahead.append(sent)
         try:
-            self.send_best_effort(Frame(TX_BASE + node, request))
+            self.sdo_stop_unawaited(node, request)
         except Exception as exc:
-            with self._sent_ahead_lock:
-                self._sent_ahead = [other for other in self._sent_ahead if other is not sent]
             log.warning(
                 "node %d: stop not sent ahead of the SDO exchange in flight (%s); it goes out in its turn",
                 node,
                 exc,
             )
 
-    def _answers_a_stop_sent_ahead(self, frame: Frame) -> bool:
+    def sdo_stop_unawaited(self, node: int, request: bytes) -> None:
+        """A stop sent with nobody waiting for its reply (ahead of its turn, or again after sdo_stop() got no
+        confirmation). Best effort, like disable. The reply is dropped when it comes: no other exchange gets
+        it."""
+        unawaited = _Unawaited(_Request(RX_BASE + node, request), time.monotonic() + self.sdo_timeout)
+        with self._unawaited_lock:
+            self._unawaited.append(unawaited)
+        try:
+            self.send_best_effort(Frame(TX_BASE + node, request))
+        except BaseException:
+            with self._unawaited_lock:
+                self._unawaited = [other for other in self._unawaited if other is not unawaited]
+            raise
+
+    def _answers_an_unawaited_stop(self, frame: Frame) -> bool:
         now = time.monotonic()
-        with self._sent_ahead_lock:
-            self._sent_ahead = [sent for sent in self._sent_ahead if sent.forget_at > now]
-            for sent in self._sent_ahead:
-                if sent.request.answered_by(frame):
-                    self._sent_ahead.remove(sent)
+        with self._unawaited_lock:
+            self._unawaited = [unawaited for unawaited in self._unawaited if unawaited.forget_at > now]
+            for unawaited in self._unawaited:
+                if unawaited.request.answered_by(frame):
+                    self._unawaited.remove(unawaited)
                     return True
         return False
 

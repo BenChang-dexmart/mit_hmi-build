@@ -17,8 +17,7 @@ from .errors import (
     StaleStateError,
     TorqueModeError,
 )
-from .frame import Frame
-from .sdo import TX_BASE, download_u16_request
+from .sdo import download_u16_request
 
 log = logging.getLogger(__name__)
 
@@ -287,8 +286,9 @@ class Cia402:
                 self._sent_word(word)  # acknowledged; unacknowledged keeps the flag
                 if word == DISABLE_VOLTAGE:
                     self.enabled = False  # acknowledged; unacknowledged keeps enabled so close() retries
-            except Exception:
-                m._session.send_best_effort(Frame(TX_BASE + m.node, download_u16_request(0x6040, 0, word)))
+            except Exception as exc:
+                log.warning("node %d: stop word %#06x not confirmed (%s); sent again", m.node, word, exc)
+                m._session.sdo_stop_unawaited(m.node, download_u16_request(0x6040, 0, word))
 
     # state
     def prepare(self) -> str:
@@ -394,7 +394,10 @@ class Cia402:
         self._stop_word(QUICK_STOP)
 
     def stop_from_object(self, raw: int) -> None:
-        """Motor.write_object's 6040h = disable voltage or quick stop (object_is_stop): that stop itself."""
+        """Motor.write_object's 6040h = disable voltage or quick stop (object_is_stop): that stop itself. Marked
+        enabled first, as by any CiA 402 command written as an object: the drive may be energized by something
+        else, so a disable voltage that nobody confirmed is sent again by close()."""
+        self._mark_enabled()
         {DISABLE_VOLTAGE: self.disable_voltage, QUICK_STOP: self.quick_stop}[raw]()
 
     def halt(self) -> None:

@@ -247,7 +247,7 @@ def test_a_direct_bump_of_the_stop_count_is_found():
 
 def _sends_a_stop(call: ast.Call) -> bool:
     name = call.func.attr if isinstance(call.func, ast.Attribute) else ""
-    if name in ("send_best_effort", "sdo_stop"):
+    if name in ("send_best_effort", "sdo_stop", "sdo_stop_unawaited"):
         return True
     if name not in ("write_u16", "_download", "download") or len(call.args) < 3:
         return False
@@ -279,6 +279,7 @@ def test_every_stop_frame_the_sdk_sends_counts_for_its_motor():
         ("controller.py", "probe_nodes"),
         ("session.py", "sdo_send"),
         ("session.py", "_send_ahead"),
+        ("session.py", "sdo_stop_unawaited"),
     }
 
 

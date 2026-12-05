@@ -581,6 +581,7 @@ class Motor:
             self._write_parameter_object(entry, raw, stopped)
             return value
         if object_is_cia402_stop(entry.index, raw):
+            self.enable_attempted = True
             self.cia402().stop_from_object(raw)
             with self._op_lock:
                 return self._read_object_back(entry, value, where)

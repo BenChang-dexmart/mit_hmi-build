@@ -480,7 +480,7 @@ def test_a_stop_whose_turn_comes_at_once_is_one_frame(held):
     assert stopped == [STOP_ACK] and drive.controlwords == [0x02]
 
 
-def _quick_stop_confirmed_by_the_first_of_two_answers(session, transport, quick_stop) -> None:
+def _quick_stop_confirmed_by_the_first_of_two_answers(session, transport, quick_stop, *, answers=1) -> None:
     reader, _read = _in_thread(session.sdo_exchange, 6, READ_PMAX)
     transport.wait_for(READ_PMAX)
     stopper, _stopped = _in_thread(quick_stop)
@@ -488,7 +488,8 @@ def _quick_stop_confirmed_by_the_first_of_two_answers(session, transport, quick_
     transport.answer(READ_PMAX)
     reader.join(5)
     transport.wait_for(QUICK_STOP, QUICK_STOP)
-    transport.answer(QUICK_STOP)
+    for _ in range(answers):
+        transport.answer(QUICK_STOP)
     stopper.join(5)
     assert not stopper.is_alive()
 
@@ -517,6 +518,17 @@ def test_a_stop_word_goes_out_without_waiting_for_the_answer_still_owed_to_anoth
     disabler, disabled = _in_thread(session.sdo_stop, 6, DISABLE_VOLTAGE)
     wait_until(lambda: drive.controlwords[-1:] == [0x00], timeout=0.5)
     transport.answer(QUICK_STOP)
+    transport.until_ended(disabler, answer=DISABLE_VOLTAGE)
+    assert disabled == [STOP_ACK]
+
+
+def test_a_stop_word_is_confirmed_by_its_own_answer_after_both_answers_to_the_one_before_came_together(held):
+    session, transport, drive = held
+    session.sdo_timeout = 0.4
+    _quick_stop_confirmed_by_the_first_of_two_answers(
+        session, transport, lambda: session.sdo_stop(6, QUICK_STOP), answers=2
+    )
+    disabler, disabled = _in_thread(session.sdo_stop, 6, DISABLE_VOLTAGE)
     transport.until_ended(disabler, answer=DISABLE_VOLTAGE)
     assert disabled == [STOP_ACK]
 

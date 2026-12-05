@@ -198,9 +198,12 @@ PMAX_REPLY = bytes.fromhex("4B 43 30 17")
 class _HeldReplies(MockTransport):
     def __init__(self, drive):
         super().__init__([drive])
+        self.holding = True
         self.unanswered: list[tuple[bytes, Frame]] = []
 
     def send(self, frame):
+        if not self.holding:
+            return super().send(frame)
         if self.fail_send:
             raise OSError("mock transport cannot send")
         self.sent.append(frame)
@@ -417,3 +420,31 @@ def test_a_stop_nobody_waits_for_reports_that_it_could_not_be_sent(held):
     transport.fail_send = False
     transport.inject_rx(Frame(0x586, STOP_ACK))
     wait_until(lambda: session.dropped == 1)
+
+
+def test_the_reply_to_a_stop_word_sent_again_unconfirmed_is_not_given_to_the_next_read():
+    from dexmart import Controller
+
+    read_statusword = bytes.fromhex("40 41 60 00 00 00 00 00")
+    transport = _HeldReplies(MockDrive(6))
+    transport.holding = False
+    controller = Controller(transport, sdo_timeout=0.3)
+    try:
+        cia = controller.add_motor(6).cia402()
+        transport.holding = True
+        stopper, _stopped = _in_thread(cia.quick_stop)
+        transport.wait_for(QUICK_STOP)
+        transport.lose(QUICK_STOP)
+        stopper.join(5)
+        transport.wait_for(QUICK_STOP)
+        reader, read = _in_thread(cia.statusword)
+        transport.wait_for(QUICK_STOP, read_statusword)
+        transport.answer(QUICK_STOP)
+        time.sleep(0.1)
+        assert reader.is_alive()
+        transport.answer(read_statusword)
+        reader.join(5)
+        assert isinstance(read[0], int)
+    finally:
+        transport.holding = False
+        controller.close()

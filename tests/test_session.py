@@ -394,3 +394,26 @@ def test_an_answer_owed_to_a_stop_sent_ahead_is_forgotten_after_the_sdo_timeout(
     time.sleep(session.sdo_timeout + 0.05)
     transport.inject_rx(Frame(0x586, STOP_ACK))
     wait_until(lambda: session.dropped == 1)
+
+
+def test_the_reply_to_a_stop_nobody_waits_for_is_not_given_to_the_next_exchange(held):
+    session, transport, drive = held
+    session.sdo_stop_unawaited(6, QUICK_STOP)
+    reader, read = _in_thread(session.sdo_exchange, 6, READ_PMAX)
+    transport.wait_for(QUICK_STOP, READ_PMAX)
+    transport.answer(QUICK_STOP)
+    time.sleep(0.1)
+    assert reader.is_alive()
+    transport.answer(READ_PMAX)
+    reader.join(5)
+    assert read[0][:4] == PMAX_REPLY and drive.controlwords == [0x02] and session.dropped == 0
+
+
+def test_a_stop_nobody_waits_for_reports_that_it_could_not_be_sent(held):
+    session, transport, drive = held
+    transport.fail_send = True
+    with pytest.raises(TransportError):
+        session.sdo_stop_unawaited(6, QUICK_STOP)
+    transport.fail_send = False
+    transport.inject_rx(Frame(0x586, STOP_ACK))
+    wait_until(lambda: session.dropped == 1)

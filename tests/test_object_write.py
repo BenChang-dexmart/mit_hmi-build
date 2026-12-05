@@ -1425,3 +1425,14 @@ def test_a_stop_word_written_as_an_object_goes_out_while_writes_are_blocked(od):
         motor.write_object(_entry(0x6040), 0x06, confirm=True)
     assert motor.write_object(_entry(0x6040), 0x00, confirm=True) == 0x00
     assert drive.controlwords[-1] == 0x00
+
+
+def test_close_sends_disable_voltage_again_after_one_written_as_an_object_got_no_answer(od):
+    """The drive may be energized by something else than this SDK: the word nobody confirmed is not the last."""
+    controller, motor, drive = od
+    drive.ram[(1, 11)] = 5
+    drive.inject = "sdo_timeout"
+    assert motor.write_object(_entry(0x6040), 0x00, confirm=True) == 0x00
+    assert drive.controlwords == [0x00] and motor.enable_attempted
+    controller.close()
+    assert drive.controlwords == [0x00, 0x00]

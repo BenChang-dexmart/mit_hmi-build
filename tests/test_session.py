@@ -1,3 +1,5 @@
+import contextlib
+import sys
 import threading
 import time
 
@@ -188,3 +190,190 @@ def test_session_refuses_a_timeout_that_would_block_or_crash(bad):
     with pytest.raises(ConfigError):
         Controller(transport, sdo_timeout=bad)
     assert transport.closed  # no RX thread left running on the adapter
+
+
+def test_the_sdo_channel_is_guarded_by_the_interpreters_own_locks(setup):
+    session, _, _ = setup
+    assert type(session._sdo_lock) is type(threading.Lock())
+    assert type(session.node_lock(6)) is type(threading.RLock())
+
+
+def test_one_sdo_request_is_out_at_a_time_while_stops_and_reads_compete():
+    from dexmart import Controller
+
+    drives = [MockDrive(6), MockDrive(7)]
+    controller = Controller.mock(*drives, sdo_timeout=1.0)
+    try:
+        motors = [controller.add_motor(d.node, watchdog=None) for d in drives]
+        log, bus_send = [], controller.transport.send
+
+        def send_slowly(frame):
+            if 0x600 < frame.can_id < 0x680:
+                log.append("request")
+                time.sleep(0.001)
+            bus_send(frame)
+
+        def replies_seen(direction, frame):
+            if direction == "rx" and 0x580 < frame.can_id < 0x600:
+                log.append("reply")
+
+        controller.transport.send = send_slowly
+        controller.session.tap = replies_seen
+
+        def reads(motor):
+            for _ in range(100):
+                motor.read_object(0x6041, 0)
+
+        def stops(motor):
+            for _ in range(20):
+                motor.cia402().quick_stop()
+                motor.cia402().halt()
+
+        threads = [threading.Thread(target=fn, args=(m,)) for m in motors for fn in (reads, reads, stops)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(30)
+            assert not thread.is_alive()
+        requests = replies = 0
+        for event in log:
+            if event == "request":
+                assert replies == requests, (
+                    f"request {requests + 1} left before request {requests} was answered"
+                )
+                requests += 1
+            else:
+                replies += 1
+        assert requests == replies == 2 * (2 * 100) + 2 * 20 * 3
+    finally:
+        controller.session.tap = None
+        controller.close()
+
+
+class _InterruptAt:
+    """sys.settrace function: KeyboardInterrupt at the nth bytecode run in frames of `codes`. A signal is
+    handled between two bytecodes, so counting n up covers every place a Ctrl-C can land there, and more."""
+
+    def __init__(self, nth, codes):
+        self.nth, self.codes, self.seen, self.raised = nth, codes, 0, False
+
+    def __call__(self, frame, event, arg):
+        if frame.f_code not in self.codes:
+            return None
+        frame.f_trace_opcodes = True
+        if event == "opcode":
+            self.seen += 1
+            if self.seen == self.nth:
+                self.raised = True
+                raise KeyboardInterrupt
+        return self
+
+    def during(self, call) -> BaseException | None:
+        """Runs call() on this thread; returns the KeyboardInterrupt raised in it, its traceback alive."""
+        tracing = sys.gettrace()
+        sys.settrace(self)
+        try:
+            call()
+        except KeyboardInterrupt as interrupt:
+            return interrupt
+        finally:
+            sys.settrace(tracing)
+        return None
+
+
+def _stop_bookkeeping_code() -> set:
+    manager = contextlib._GeneratorContextManager
+    return {
+        Session.stops_first.__code__,
+        Session.stops_first.__wrapped__.__code__,
+        Session.let_stops_go.__code__,
+        contextlib._GeneratorContextManagerBase.__init__.__code__,
+        manager.__enter__.__code__,
+        manager.__exit__.__code__,
+    }
+
+
+def _seconds_on_another_thread(call) -> float:
+    took = []
+
+    def timed():
+        start = time.monotonic()
+        call()
+        took.append(time.monotonic() - start)
+
+    thread = threading.Thread(target=timed, daemon=True)
+    thread.start()
+    thread.join(5)
+    return took[0] if took else float("inf")
+
+
+def _cia402_enabled_on_the_mock(sdo_timeout):
+    from dexmart import Controller
+
+    drive = MockDrive(6)
+    drive.ram[(1, 11)] = 5  # CIA402_CAN
+    controller = Controller.mock(drive, sdo_timeout=sdo_timeout)
+    motor = controller.add_motor(6)
+    c = motor.cia402()
+    c.prepare()
+    c.enable_operation(confirm=True)
+    return controller, motor, drive, c
+
+
+def test_a_keyboard_interrupt_at_any_bytecode_of_a_stops_bookkeeping_blocks_no_stop_and_no_close():
+    codes = _stop_bookkeeping_code()
+
+    def bookkeeping_of_a_stop(session):
+        with session.stops_first():
+            pass
+
+    interrupted_at = []
+    for nth in range(1, 1000):
+        controller, motor, drive, c = _cia402_enabled_on_the_mock(sdo_timeout=0.05)
+        try:
+            # kept, as a script's `finally: controller.close()` keeps it: the worst case for a claim left behind
+            interrupt = _InterruptAt(nth, codes).during(lambda: bookkeeping_of_a_stop(controller.session))
+            if interrupt is None:
+                break
+            interrupted_at.append(nth)
+            read = _seconds_on_another_thread(lambda: motor.read_object(0x6064, 0))
+            stop = _seconds_on_another_thread(c.quick_stop)
+            asked = time.monotonic()
+            controller.close()
+            close = time.monotonic() - asked
+            assert drive.controlwords[-2:] == [0x02, 0x00], f"bytecode {nth}: {drive.controlwords[-2:]}"
+            assert max(read, stop, close) < 1.0, f"bytecode {nth}: read {read}, stop {stop}, close {close}"
+        finally:
+            controller.close()
+    assert len(interrupted_at) > 20 and interrupted_at[-1] < 999
+
+
+def test_a_keyboard_interrupt_at_any_bytecode_of_a_waiting_read_blocks_no_stop():
+    codes = _stop_bookkeeping_code()
+    controller, motor, drive, c = _cia402_enabled_on_the_mock(sdo_timeout=0.2)
+    session = controller.session
+    try:
+        interrupted_at = []
+        for nth in range(1, 5000):
+            inside = threading.Event()
+
+            def a_short_stop(inside=inside):
+                with session.stops_first():
+                    inside.set()
+                    time.sleep(0.003)
+
+            other = threading.Thread(target=a_short_stop)
+            other.start()
+            assert inside.wait(2)
+            interrupt = _InterruptAt(nth, codes).during(session.let_stops_go)
+            other.join(5)
+            asked = time.monotonic()
+            c.quick_stop()
+            stop = time.monotonic() - asked
+            assert drive.controlwords[-1] == 0x02 and stop < 1.0, f"bytecode {nth}: stop {stop}"
+            if interrupt is None:
+                break
+            interrupted_at.append(nth)
+        assert len(interrupted_at) > 20 and interrupted_at[-1] < 4999
+    finally:
+        controller.close()

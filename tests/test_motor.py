@@ -21,7 +21,7 @@ from dexmart.errors import (
 )
 from dexmart.frame import Frame
 from dexmart.motor import Motor
-from dexmart.params import load_params
+from dexmart.params import RAM_BASE, load_params
 
 
 def test_identity(bench):
@@ -2460,3 +2460,78 @@ def test_the_dynamic_page_select_is_written_where_the_file_marks_09_17_reserved(
     drive.max[(9, 17)] = page
     motor.read_dynamic(page)
     assert drive.ram[(9, 17)] == page
+
+
+_NET_IO_STOPS = {
+    "run_stops": (True, lambda controller, motor: controller.run_stops([motor])),
+    "stop_net_io": (True, lambda controller, motor: motor.stop_net_io(confirm=True)),
+    "stop_net_io of an X from before the connection": (
+        False,
+        lambda controller, motor: motor.stop_net_io(confirm=True),
+    ),
+    "clear_net_io": (False, lambda controller, motor: motor.clear_net_io(confirm=True)),
+    "write_net_io(0)": (True, lambda controller, motor: motor.write_net_io(0, confirm=True)),
+}
+
+
+@pytest.mark.parametrize("x_written_by_this_session, stop", _NET_IO_STOPS.values(), ids=_NET_IO_STOPS)
+def test_net_io_x_0_goes_out_whole_right_after_the_exchange_in_flight_while_another_thread_reads_on(
+    rig, press_beside, x_written_by_this_session, stop
+):
+    controller, motor, drive = rig
+    motor.prepare()
+    if x_written_by_this_session:
+        motor.write_net_io(1, confirm=True)
+    else:
+        drive.od[(0x3014, 0)] = 1
+    requests = press_beside(lambda: motor.read_object(0x6064, 0), lambda: stop(controller, motor))
+    ram_09_16 = (6, "read", RAM_BASE + 9)
+    assert requests[:3] == [(6, "read", 0x6064), ram_09_16, (6, "write", 0x3014)], requests[:8]
+    assert drive.od[(0x3014, 0)] == 0
+
+
+def test_the_net_io_stop_does_not_hold_up_the_x_write_it_waits_for(rig):
+    controller, motor, drive = rig
+    motor.prepare()
+    motor.write_net_io(1, confirm=True)
+    stopper = threading.Thread(target=motor.stop_net_io, kwargs={"confirm": True})
+
+    def the_stop_starts_to_wait_for_this_write():
+        stopper.start()
+        time.sleep(0.05)
+        return False
+
+    asked = time.monotonic()
+    motor.write_net_io(2, confirm=True, stop=the_stop_starts_to_wait_for_this_write)
+    waited = time.monotonic() - asked
+    stopper.join(5)
+    assert not stopper.is_alive() and drive.od[(0x3014, 0)] == 0
+    assert waited < 0.3, f"the X write took {waited:.2f} s"
+
+
+@pytest.mark.parametrize(
+    "stop",
+    [
+        lambda motor: motor.stop_net_io(confirm=True),
+        lambda motor: motor.clear_net_io(confirm=True),
+        lambda motor: motor.write_net_io(0, confirm=True),
+    ],
+    ids=["stop_net_io", "clear_net_io", "write_net_io(0)"],
+)
+def test_a_gated_net_io_stop_does_not_hold_up_the_write_it_waits_for(rig, stop):
+    controller, motor, drive = rig
+    motor.prepare()
+    drive.od[(0x3014, 0)] = 1
+    stopper = threading.Thread(target=stop, args=(motor,))
+
+    def the_stop_starts_to_wait_for_this_write():
+        stopper.start()
+        time.sleep(0.05)
+        return False
+
+    asked = time.monotonic()
+    motor.write_access_level(3, stop=the_stop_starts_to_wait_for_this_write)
+    waited = time.monotonic() - asked
+    stopper.join(5)
+    assert not stopper.is_alive() and drive.od[(0x3014, 0)] == 0
+    assert waited < 0.3, f"the write took {waited:.2f} s"

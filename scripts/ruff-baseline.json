@@ -1,0 +1,208 @@
+{
+ "src/dexmart/cia402.py": [
+  "Cia402.enable_operation: C901: `enable_operation` is too complex",
+  "Cia402.move_to: SIM105: Use `contextlib.suppress(Exception)` instead of `try`-`except`-`pass`",
+  "Cia402.set_homing_speeds: B007: Loop control variable `sub` not used within loop body"
+ ],
+ "src/dexmart/controller.py": [
+  "Controller.nmt: C901: `nmt` is too complex",
+  "Controller.probe_nodes: C901: `probe_nodes` is too complex"
+ ],
+ "src/dexmart/driverlist.py": [
+  "_ahmi_fields: C901: `_ahmi_fields` is too complex",
+  "_localize_optables: B905: `zip()` without an explicit `strict=` parameter",
+  "_scan_dir: C901: `_scan_dir` is too complex",
+  "_watch_page: B905: `zip()` without an explicit `strict=` parameter",
+  "parse_ddi2: B905: `zip()` without an explicit `strict=` parameter",
+  "parse_ddi2: B905: `zip()` without an explicit `strict=` parameter"
+ ],
+ "src/dexmart/eds.py": [
+  "parse: C901: `parse` is too complex"
+ ],
+ "src/dexmart/motor.py": [
+  "Motor._send_rpdo: B905: `zip()` without an explicit `strict=` parameter",
+  "Motor._send_rpdo: C901: `_send_rpdo` is too complex",
+  "Motor._watchdog_loop: C901: `_watchdog_loop` is too complex",
+  "Motor._write_locked: C901: `_write_locked` is too complex",
+  "Motor.catalog: B018: Found useless expression. Either assign it to a variable or remove it.",
+  "Motor.read_pdo: B018: Found useless expression. Either assign it to a variable or remove it.",
+  "Motor.set_pdo_mapping: B018: Found useless expression. Either assign it to a variable or remove it.",
+  "Motor.write_object: C901: `write_object` is too complex"
+ ],
+ "src/dexmart/multidrive.py": [
+  "MultiDrive.jog: SIM108: Use ternary operator `rpm_eff = 60 if self.lite and self.mode == 0 and 0 < abs(rpm) < 60 else abs(rpm)` instead of `if`-`else`-block"
+ ],
+ "src/dexmart/optable.py": [
+  "_digit_row: B905: `zip()` without an explicit `strict=` parameter",
+  "_digit_row: C901: `_digit_row` is too complex"
+ ],
+ "src/dexmart/pdo.py": [
+  "PdoMapping.pack: B905: `zip()` without an explicit `strict=` parameter"
+ ],
+ "src/dexmart/sdo.py": [
+  "SdoClient._abort: SIM105: Use `contextlib.suppress(Exception)` instead of `try`-`except`-`pass`"
+ ],
+ "src/dexmart/snapshot.py": [
+  "load_pelb: B905: `zip()` without an explicit `strict=` parameter"
+ ],
+ "src/dexmart/transport/mock.py": [
+  "MockDrive._cia402_write: C901: `_cia402_write` is too complex",
+  "MockDrive._download: C901: `_download` is too complex",
+  "MockDrive._init_pdo: B007: Loop control variable `kind` not used within loop body",
+  "MockDrive.on_rpdo: C901: `on_rpdo` is too complex",
+  "MockSerialPort._answer: C901: `_answer` is too complex"
+ ],
+ "src/dexmart/transport/pycan.py": [
+  "_dispose: SIM105: Use `contextlib.suppress(Exception)` instead of `try`-`except`-`pass`"
+ ],
+ "src/dexmart_hmi/__main__.py": [
+  "merge_settings: C901: `merge_settings` is too complex",
+  "merge_settings: SIM105: Use `contextlib.suppress(ValueError)` instead of `try`-`except`-`pass`"
+ ],
+ "src/dexmart_hmi/app.py": [
+  "App._emergency_stop: SIM105: Use `contextlib.suppress(Exception)` instead of `try`-`except`-`pass`",
+  "App._emergency_stop: SIM105: Use `contextlib.suppress(Exception)` instead of `try`-`except`-`pass`",
+  "App._quit: SIM105: Use `contextlib.suppress(Exception)` instead of `try`-`except`-`pass`",
+  "App.connect.open_bus: B018: Found useless expression. Either assign it to a variable or remove it.",
+  "App.connect: C901: `connect` is too complex",
+  "App.probe.alive: B018: Found useless expression. Either assign it to a variable or remove it.",
+  "App.probe.alive: SIM105: Use `contextlib.suppress(SdoAbortError)` instead of `try`-`except`-`pass`",
+  "App.probe: C901: `probe` is too complex",
+  "App.send_access_level: C901: `send_access_level` is too complex",
+  "App.show_info: C901: `show_info` is too complex",
+  "ConnectDialog._ok: SIM105: Use `contextlib.suppress(ValueError)` instead of `try`-`except`-`pass`",
+  "ConnectDialog._saved_link: SIM105: Use `contextlib.suppress(KeyError, ValueError)` instead of `try`-`except`-`pass`",
+  "ConnectDialog._search_done: C901: `_search_done` is too complex",
+  "ConnectDialog._search_done: SIM105: Use `contextlib.suppress(tk.TclError)` instead of `try`-`except`-`pass`"
+ ],
+ "src/dexmart_hmi/copy_params.py": [
+  "CopyDialog.compare: C901: `compare` is too complex",
+  "CopyDialog.start: C901: `start` is too complex"
+ ],
+ "src/dexmart_hmi/daterange.py": [
+  "logged_days: SIM105: Use `contextlib.suppress(ValueError)` instead of `try`-`except`-`pass`"
+ ],
+ "src/dexmart_hmi/detect.py": [
+  "channels: C901: `channels` is too complex"
+ ],
+ "src/dexmart_hmi/minimaster.py": [
+  "MiniMasterWindow._done.done: RET502: Do not implicitly `return None` in function able to return non-`None` value",
+  "MiniMasterWindow._done.done: RET503: Missing explicit `return` at the end of function able to return non-`None` value",
+  "MiniMasterWindow._send_motion: C901: `_send_motion` is too complex",
+  "MiniMasterWindow._send_motion: RET502: Do not implicitly `return None` in function able to return non-`None` value",
+  "MiniMasterWindow._send_motion: RET503: Missing explicit `return` at the end of function able to return non-`None` value",
+  "MiniMasterWindow.run_script: C901: `run_script` is too complex",
+  "MiniMasterWindow.send_frame: RET502: Do not implicitly `return None` in function able to return non-`None` value",
+  "MiniMasterWindow.send_frame: RET503: Missing explicit `return` at the end of function able to return non-`None` value",
+  "_rpdo_motion.<lambda>: B023: Function definition does not bind loop variable `call`",
+  "_rpdo_motion.<lambda>: B023: Function definition does not bind loop variable `echo`",
+  "_rpdo_motion.<lambda>: B023: Function definition does not bind loop variable `obj`",
+  "_rpdo_motion.<lambda>: B023: Function definition does not bind loop variable `value`",
+  "plan: C901: `plan` is too complex"
+ ],
+ "src/dexmart_hmi/mit_group_window.py": [
+  "MitGroupPage.enable: C901: `enable` is too complex"
+ ],
+ "src/dexmart_hmi/multidrive_window.py": [
+  "MultiDrivePage._send_uart: C901: `_send_uart` is too complex",
+  "MultiDrivePage.send_commands.job: C901: `job` is too complex",
+  "MultiDrivePage.send_commands: C901: `send_commands` is too complex"
+ ],
+ "src/dexmart_hmi/od_page.py": [
+  "OdPage._start: C901: `_start` is too complex",
+  "build_rows: SIM102: Use a single `if` statement instead of nested `if` statements"
+ ],
+ "src/dexmart_hmi/pages.py": [
+  "CalcDialog._ok: C901: `_ok` is too complex",
+  "Cia402Page._poll.read: SIM105: Use `contextlib.suppress(SdoAbortError, SdoProtocolError)` instead of `try`-`except`-`pass`",
+  "Cia402Page.do_enable.job: C901: `job` is too complex",
+  "Cia402Page.do_enable: C901: `do_enable` is too complex",
+  "Cia402Page.do_enable: RET502: Do not implicitly `return None` in function able to return non-`None` value",
+  "Cia402Page.do_enable: RET502: Do not implicitly `return None` in function able to return non-`None` value",
+  "Cia402Page.do_enable: RET502: Do not implicitly `return None` in function able to return non-`None` value",
+  "Cia402Page.do_enable: RET502: Do not implicitly `return None` in function able to return non-`None` value",
+  "Cia402Page.do_enable: RET503: Missing explicit `return` at the end of function able to return non-`None` value",
+  "Cia402Page.do_fault_reset: RET502: Do not implicitly `return None` in function able to return non-`None` value",
+  "Cia402Page.do_fault_reset: RET503: Missing explicit `return` at the end of function able to return non-`None` value",
+  "Cia402Page.do_homing: C901: `do_homing` is too complex",
+  "Cia402Page.do_homing: RET502: Do not implicitly `return None` in function able to return non-`None` value",
+  "Cia402Page.do_homing: RET502: Do not implicitly `return None` in function able to return non-`None` value",
+  "Cia402Page.do_homing: RET503: Missing explicit `return` at the end of function able to return non-`None` value",
+  "Cia402Page.do_move: C901: `do_move` is too complex",
+  "Cia402Page.do_move: RET502: Do not implicitly `return None` in function able to return non-`None` value",
+  "Cia402Page.do_move: RET502: Do not implicitly `return None` in function able to return non-`None` value",
+  "Cia402Page.do_move: RET503: Missing explicit `return` at the end of function able to return non-`None` value",
+  "Cia402Page.do_setpoint: C901: `do_setpoint` is too complex",
+  "Cia402Page.do_setpoint: RET502: Do not implicitly `return None` in function able to return non-`None` value",
+  "Cia402Page.do_setpoint: RET502: Do not implicitly `return None` in function able to return non-`None` value",
+  "Cia402Page.do_setpoint: RET503: Missing explicit `return` at the end of function able to return non-`None` value",
+  "Cia402Page.pick_mode: RET503: Missing explicit `return` at the end of function able to return non-`None` value",
+  "FileWindow.write_all: C901: `write_all` is too complex",
+  "MitPage.enable: C901: `enable` is too complex",
+  "MonitorPage.toggle_logger: SIM115: Use a context manager for opening files",
+  "NetIoPage._send: C901: `_send` is too complex",
+  "NetIoPage.refresh: C901: `refresh` is too complex",
+  "OverviewWindow._tick.fill: B905: `zip()` without an explicit `strict=` parameter",
+  "ParamsPage.on_connected: C901: `on_connected` is too complex"
+ ],
+ "src/dexmart_hmi/search.py": [
+  "run: C901: `run` is too complex"
+ ],
+ "src/dexmart_hmi/theme.py": [
+  "_fit_text_columns: C901: `_fit_text_columns` is too complex",
+  "instance_lock: SIM115: Use a context manager for opening files"
+ ],
+ "tests/test_architecture.py": [
+  "layer_findings.refuse: B023: Function definition does not bind loop variable `parts`",
+  "thread_uses: SIM114: Combine `if` branches using logical `or` operator"
+ ],
+ "tests/test_controller.py": [
+  "test_probe_nodes_raises_a_failed_send_only_when_nobody_answered: SIM117: Use a single `with` statement with multiple contexts instead of nested `with` statements",
+  "test_probe_nodes_stops_sending_after_three_write_timeouts_in_a_row: SIM117: Use a single `with` statement with multiple contexts instead of nested `with` statements",
+  "test_user_exception_is_not_masked: SIM117: Use a single `with` statement with multiple contexts instead of nested `with` statements"
+ ],
+ "tests/test_detect.py": [
+  "test_a_closed_gs_usb_bus_releases_its_handle: SIM105: Use `contextlib.suppress(RuntimeError)` instead of `try`-`except`-`pass`"
+ ],
+ "tests/test_dialogs.py": [
+  "direct_boxes: SIM114: Combine `if` branches using logical `or` operator"
+ ],
+ "tests/test_hmi.py": [
+  "_md_two_axes: B905: `zip()` without an explicit `strict=` parameter",
+  "test_minimaster_mit_frame_that_reencodes_differently_is_refused.<lambda>: B023: Function definition does not bind loop variable `sent`",
+  "test_mit_page_slider_dragged_to_an_end_stays_inside_the_field_range: B905: `zip()` without an explicit `strict=` parameter"
+ ],
+ "tests/test_mit.py": [
+  "test_command_roundtrip_within_one_quantization_step: B905: `zip()` without an explicit `strict=` parameter"
+ ],
+ "tests/test_monitor_features.py": [
+  "test_alarm_reset_needs_confirm: B018: Found useless expression. Either assign it to a variable or remove it.",
+  "test_drive_range_read_timeout_does_not_block: B018: Found useless expression. Either assign it to a variable or remove it.",
+  "test_maintenance_abort_does_not_block: B018: Found useless expression. Either assign it to a variable or remove it.",
+  "test_maintenance_and_net_io_follow_the_unknown_result_block: B018: Found useless expression. Either assign it to a variable or remove it.",
+  "test_parameter_timeout_blocks_configure: B018: Found useless expression. Either assign it to a variable or remove it."
+ ],
+ "tests/test_motor.py": [
+  "test_identity_timeout_still_raises: B018: Found useless expression. Either assign it to a variable or remove it.",
+  "test_readback_mismatch: B018: Found useless expression. Either assign it to a variable or remove it.",
+  "test_write_abort_does_not_block: B018: Found useless expression. Either assign it to a variable or remove it.",
+  "test_write_timeout_blocks_further_writes: B018: Found useless expression. Either assign it to a variable or remove it."
+ ],
+ "tests/test_pdo_motor.py": [
+  "test_failed_mapping_change_forgets_mapping: B017: Do not assert blind exception: `Exception`",
+  "test_read_pdo_failure_drops_the_cached_mapping: B017: Do not assert blind exception: `Exception`",
+  "test_unreadable_cob_id_does_not_cache_the_mapping: B018: Found useless expression. Either assign it to a variable or remove it."
+ ],
+ "tests/test_search.py": [
+  "test_a_channel_that_opened_says_so_and_one_that_never_opened_does_not.probe: RET501: Do not explicitly `return None` in function if it is the only possible return value",
+  "test_a_port_that_never_opens_is_left_out_of_the_later_stages.probe: RET501: Do not explicitly `return None` in function if it is the only possible return value"
+ ],
+ "tests/test_snapshot.py": [
+  "test_write_many_stops_at_first_failure: B018: Found useless expression. Either assign it to a variable or remove it.",
+  "test_write_many_timeout_on_second_item: B018: Found useless expression. Either assign it to a variable or remove it.",
+  "test_write_many_validates_everything_before_sending: B018: Found useless expression. Either assign it to a variable or remove it."
+ ],
+ "tests/test_uart.py": [
+  "test_hw_info_over_uart_drops_a_page_that_changed_during_the_read: SIM117: Use a single `with` statement with multiple contexts instead of nested `with` statements"
+ ]
+}

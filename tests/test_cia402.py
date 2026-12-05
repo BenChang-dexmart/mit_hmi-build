@@ -76,6 +76,54 @@ def test_enable_operation_sends_no_word_above_shutdown_once_stop_says_so(cia):
     assert drive.controlwords == [0x06, 0x07]
 
 
+_STOPS_FROM_ANOTHER_THREAD = {
+    "disable voltage": lambda motor, c: c.disable_voltage(),
+    "quick stop": lambda motor, c: c.quick_stop(),
+    "the stop actions, CiA 402 off": lambda motor, c: motor.run_stop_actions(),
+    "FD": lambda motor, c: motor.disable(),
+}
+
+
+@pytest.mark.parametrize("stop", sorted(_STOPS_FROM_ANOTHER_THREAD))
+def test_a_stop_while_enable_operation_reads_the_mode_ends_the_walk_before_its_first_word(cia, stop):
+    controller, motor, drive, c = cia
+    real = c.mode_display
+
+    def mode_display():
+        mode = real()
+        c.mode_display = real
+        _STOPS_FROM_ANOTHER_THREAD[stop](motor, c)
+        return mode
+
+    c.mode_display = mode_display
+    with pytest.raises(SafetyError, match="stop"):
+        c.enable_operation(confirm=True)
+    assert not {0x06, 0x07, 0x0F} & set(drive.controlwords) and c.state() == "switch_on_disabled"
+
+
+def test_a_stop_that_sends_no_cia402_word_between_two_steps_ends_the_walk(cia):
+    controller, motor, drive, c = cia
+    real = c._wait_state
+
+    def wait_state(wanted, timeout):
+        real(wanted, timeout)
+        if wanted == "ready_to_switch_on":
+            motor.disable()
+
+    c._wait_state = wait_state
+    with pytest.raises(SafetyError, match="stop"):
+        c.enable_operation(confirm=True)
+    assert drive.controlwords == [0x06]
+
+
+def test_an_enable_operation_refused_by_its_callers_stop_sends_nothing_and_keeps_the_stop_before_it(cia):
+    controller, motor, drive, c = cia
+    c.quick_stop()
+    with pytest.raises(SafetyError, match="stop"):
+        c.enable_operation(confirm=True, stop=lambda: True)
+    assert drive.controlwords == [0x02] and c.stopped
+
+
 def test_enable_refuses_in_fault_and_fault_reset_recovers(cia):
     controller, motor, drive, c = cia
     drive.od[(0x6041, 0)] = 0x0008

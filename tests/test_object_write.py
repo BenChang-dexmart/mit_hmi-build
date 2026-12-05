@@ -1,6 +1,7 @@
 """Motor.write_object: the OD tab's write of any object at access level 3 (user 2026-11-30). Each object takes
 the path that already owns its rules and stops (dexmart.motor.object_route). Mock only."""
 
+import dataclasses
 import threading
 import time
 
@@ -1515,3 +1516,26 @@ def test_a_confirmed_stop_word_written_as_an_object_is_written_though_close_over
     writer.join(5)
     assert written == [None]
     assert drive.controlwords == [0x00]
+
+
+_NOT_THE_CONTROLWORD = {
+    "sub-index 1": ({"sub": 1}, 2),
+    "write-only sub-index 1": ({"sub": 1, "access": "wo"}, 2),
+    "UNSIGNED32 in the file": ({"data_type": 0x0007}, 4),
+}
+
+
+@pytest.mark.parametrize("word", [0x00, 0x02], ids=["disable voltage", "quick stop"])
+@pytest.mark.parametrize("entry", sorted(_NOT_THE_CONTROLWORD))
+def test_a_stop_value_for_an_entry_that_is_not_the_controlword_is_written_to_that_entry_or_not_at_all(
+    od, word, entry
+):
+    controller, motor, drive = od
+    drive.ram[(1, 11)] = 5
+    changes, size = _NOT_THE_CONTROLWORD[entry]
+    other = dataclasses.replace(_entry(0x6040), **changes)
+    start = len(controller.transport.sent)
+    with pytest.raises(SdoAbortError):
+        motor.write_object(other, word, confirm=True)
+    assert _downloads(controller, start) == [(0x6040, other.sub, word.to_bytes(size, "little"))]
+    assert drive.controlwords == [] and not motor.cia402().stopped

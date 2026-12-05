@@ -274,7 +274,9 @@ class Cia402:
                 # stops only escalate: 0x10F after quick stop would re-enable (transition 16)
                 word = QUICK_STOP
             halt_word = bool(word & HALT)
-            self._stopped = True  # with the word, under the lock: _enable_starts() cannot clear it in between
+            self._stopped = (
+                True  # with the word, under the lock: a beginning enable cannot clear it in between
+            )
             m._new_torque_epoch()
             self._last_stop = word
             self._stops += 1
@@ -452,7 +454,7 @@ class Cia402:
             self._require_no_torque_mode(modes)
         if not allow_gains and BASIC_JOINT in modes:
             self._require_no_gains()
-        if stopped() or not self._enable_starts(count):
+        if stopped() or not self._begin_enable_unless_stopped_since(count):
             raise SafetyError(f"node {m.node}: stopped before enable operation began; nothing written")
         state = self.state()
         if state in ("fault", "fault_reaction_active"):
@@ -494,10 +496,7 @@ class Cia402:
             self._control(ENABLE_OPERATION, "controlword enable operation", motion=True, stop=stopped)
         self._wait_state("operation_enabled", timeout)
 
-    def _enable_starts(self, count: int) -> bool:
-        """Forgets the stops before this enable. False, with them kept, when a stop was issued for the motor
-        since the caller read `count` (Motor.stop_count). A caller's own stop check is asked before this, never
-        in here: every CiA 402 stop word of the axis waits for _stop_lock."""
+    def _begin_enable_unless_stopped_since(self, count: int) -> bool:
         with self._stop_lock:
             if self._motor.stop_count != count:
                 return False

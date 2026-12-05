@@ -122,7 +122,7 @@ class Worker:
         self._results: queue.Queue = queue.Queue()
         self._undelivered = 0  # jobs submitted whose result the pump has not handed back yet
         self._count = threading.Lock()
-        self._stops: tuple[threading.Thread, ...] = ()  # now=True jobs that may still run; under _count
+        self._stops: tuple[threading.Thread, ...] = ()
         self._clears = 0
         self._thread = threading.Thread(target=self._run, name="hmi-worker", daemon=True)
         self._thread.start()
@@ -131,9 +131,9 @@ class Worker:
     def submit(self, fn, done=None, error=None, *, keep: bool = False, now: bool = False) -> None:
         """keep=True: the job survives clear() (used for Controller.close). now=True: fn is a stop and runs
         at once on a thread of its own, never behind the job that runs or the queue; clear() cannot drop it.
-        A job submitted after it starts only once it has ended, as when both were queued: the disconnect's
-        close cannot end the session before the stop went out. Its result comes back through the pump like
-        any job's. When no thread can start for it, it waits in the queue as a kept job."""
+        A job submitted after it starts only once it has ended, as when both were queued. Its result comes
+        back through the pump like any job's. When no thread can start for it, it waits in the queue as a
+        kept job."""
         with self._count:
             self._undelivered += 1
             self._stops = stops = tuple(t for t in self._stops if t.is_alive())
@@ -157,11 +157,9 @@ class Worker:
         return not self._jobs.empty()
 
     def clear(self) -> None:
-        """Drop queued jobs (emergency stop): a confirmed Enable still waiting must not run afterwards, in the
-        queue or behind a now=True job. Each dropped job's error callback receives JobCancelled, so pending
-        flags and buttons reset."""
-        with self._count:
-            self._clears += 1
+        """Drop the jobs not kept, in the queue or behind a now=True job. Each dropped job's error callback
+        receives JobCancelled."""
+        self._clears += 1
         kept = []
         try:
             while True:

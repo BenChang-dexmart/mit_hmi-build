@@ -1030,12 +1030,11 @@ def test_a_stop_word_goes_out_when_the_segmented_upload_of_its_node_ends(cia):
     c.quick_stop()
     waited = time.monotonic() - pressed
     upload.join(5)
-    # the segments left take under 0.1 s; a wait of 2 * sdo_timeout before each of them would take 0.4 s each
-    assert name and waited < 0.3, f"the stop word left {waited:.2f} s after the press"
+    one_wait_for_a_stop = 2 * controller.session.sdo_timeout
+    assert name and waited < one_wait_for_a_stop, f"the stop word left {waited:.2f} s after the press"
 
 
 def _a_stop_that_does_not_end(session):
-    """Starts a thread that stays inside session.stops_first(); returns what ends it."""
     inside, over = threading.Event(), threading.Event()
 
     def hang():
@@ -1067,16 +1066,19 @@ def test_a_stop_does_not_wait_for_another_stop_that_is_under_way(cia):
     assert drive.controlwords[-1] == 0x10F and waited < 0.2, f"halt took {waited:.2f} s"
 
 
-def test_a_read_waits_for_a_stop_under_way_and_no_longer_than_two_sdo_timeouts(cia):
+def test_a_stop_under_way_holds_reads_back_for_two_sdo_timeouts_and_after_that_not_at_all(cia):
     controller, motor, drive, c = cia
     end = _a_stop_that_does_not_end(controller.session)
     try:
         asked = time.monotonic()
         motor.read_object(0x6064, 0)
-        waited = time.monotonic() - asked
+        first = time.monotonic() - asked
+        motor.read_object(0x6064, 0)
+        second = time.monotonic() - asked - first
     finally:
         end()
-    assert 0.3 < waited < 1.0, f"the read took {waited:.2f} s at an SDO timeout of 0.2 s"
+    assert 0.3 < first < 1.0, f"the first read took {first:.2f} s at an SDO timeout of 0.2 s"
+    assert second < 0.2, f"the second read took {second:.2f} s"
 
 
 def test_zero_torque_does_not_hold_up_the_write_it_waits_for(cia):

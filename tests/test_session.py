@@ -269,7 +269,6 @@ class _InterruptAt:
         return self
 
     def during(self, call) -> BaseException | None:
-        """Runs call() on this thread; returns the KeyboardInterrupt raised in it, its traceback alive."""
         tracing = sys.gettrace()
         # Python 3.12 delivers opcode events only from the settrace() after a frame first asked for them
         sys._getframe().f_trace_opcodes = True
@@ -320,8 +319,9 @@ def _a_motor_on_the_mock(sdo_timeout):
 
 def test_a_keyboard_interrupt_at_any_bytecode_of_a_stops_bookkeeping_blocks_no_stop_and_no_close():
     codes = _stop_bookkeeping_code()
-    controller, motor, drive, c = _a_motor_on_the_mock(sdo_timeout=0.02)
+    controller, motor, drive, c = _a_motor_on_the_mock(sdo_timeout=0.05)
     session = controller.session
+    one_wait_for_a_stop = 2 * session.sdo_timeout
 
     def bookkeeping_of_a_stop():
         with session.stops_first():
@@ -330,13 +330,15 @@ def test_a_keyboard_interrupt_at_any_bytecode_of_a_stops_bookkeeping_blocks_no_s
     try:
         interrupted_at = []
         for nth in range(1, 1000):
-            # kept while the checks run, as a script's `finally: controller.close()` keeps it: what the
-            # interrupted block left behind is then still there
-            interrupt = _InterruptAt(nth, codes).during(bookkeeping_of_a_stop)
-            if interrupt is None:
+            traceback_still_held_as_in_a_scripts_finally = _InterruptAt(nth, codes).during(
+                bookkeeping_of_a_stop
+            )
+            if traceback_still_held_as_in_a_scripts_finally is None:
                 break
             interrupted_at.append(nth)
             read = _seconds_on_another_thread(lambda: motor.read_object(0x6041, 0))
+            read_again = _seconds_on_another_thread(lambda: motor.read_object(0x6041, 0))
+            assert read_again < one_wait_for_a_stop, f"bytecode {nth}: a second read waited {read_again} s"
             stop = _seconds_on_another_thread(c.quick_stop)
             asked = time.monotonic()
             controller.run_stops([motor])

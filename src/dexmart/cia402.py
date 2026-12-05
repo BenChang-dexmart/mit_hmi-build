@@ -269,7 +269,7 @@ class Cia402:
         If the SDO exchange fails (RX dead, no reply) the same expedited download goes out unacknowledged.
         """
         m = self._motor
-        with self._stop_lock:
+        with m._session.stops_first(), self._stop_lock:
             if word & HALT and self._strong_stop:
                 # stops only escalate: 0x10F after quick stop would re-enable (transition 16)
                 word = QUICK_STOP
@@ -335,31 +335,32 @@ class Cia402:
     def _stop_down(self, word: int) -> None:
         """Ungated stop word, but never from a lower state where it would advance the state machine
         (0x06 from switch_on_disabled, 0x07 from ready_to_switch_on). Unreadable state: disable voltage."""
-        try:
-            state = self.state()
-        except Exception:
-            self._stop_word(DISABLE_VOLTAGE)  # 0x06/0x07 could be transition 2 or 3 from a lower state
-            return
-        lower = {
-            SHUTDOWN: (
-                "switch_on_disabled",
-                "not_ready_to_switch_on",
-                "ready_to_switch_on",
-                "quick_stop_active",
-            ),
-            SWITCH_ON: (
-                "switch_on_disabled",
-                "not_ready_to_switch_on",
-                "ready_to_switch_on",
-                "switched_on",
-                "quick_stop_active",  # 0x06/0x07 have no transition there; disable voltage is transition 12
-            ),
-        }
-        if state in lower[word]:
-            # 6041h may lag a write that just re-enabled the drive: disable voltage never advances
-            self._stop_word(DISABLE_VOLTAGE)
-        else:
-            self._stop_word(word)
+        with self._motor._session.stops_first():
+            try:
+                state = self.state()
+            except Exception:
+                self._stop_word(DISABLE_VOLTAGE)  # 0x06/0x07 could be transition 2 or 3 from a lower state
+                return
+            lower = {
+                SHUTDOWN: (
+                    "switch_on_disabled",
+                    "not_ready_to_switch_on",
+                    "ready_to_switch_on",
+                    "quick_stop_active",
+                ),
+                SWITCH_ON: (
+                    "switch_on_disabled",
+                    "not_ready_to_switch_on",
+                    "ready_to_switch_on",
+                    "switched_on",
+                    "quick_stop_active",  # 0x06/0x07 have no transition there; disable voltage is transition 12
+                ),
+            }
+            if state in lower[word]:
+                # 6041h may lag a write that just re-enabled the drive: disable voltage never advances
+                self._stop_word(DISABLE_VOLTAGE)
+            else:
+                self._stop_word(word)
 
     def shutdown(self) -> None:
         """Stop-like (operation enabled -> ready to switch on): ungated, like disable_voltage()."""
@@ -412,14 +413,15 @@ class Cia402:
         this sends quick stop instead. A halt word is never sent after a quick stop or disable voltage:
         quick stop goes out again."""
         self.enabled = True
-        try:
-            operating = self.state() == "operation_enabled"
-        except Exception:
-            operating = False
-        if operating:
-            self._stop_word(ENABLE_OPERATION | HALT)
-        else:
-            self._stop_word(QUICK_STOP)
+        with self._motor._session.stops_first():
+            try:
+                operating = self.state() == "operation_enabled"
+            except Exception:
+                operating = False
+            if operating:
+                self._stop_word(ENABLE_OPERATION | HALT)
+            else:
+                self._stop_word(QUICK_STOP)
 
     def enable_operation(
         self,
@@ -614,8 +616,10 @@ class Cia402:
     def zero_torque(self) -> None:
         """6071h = 0. Not a motion write: it goes out after a stop too (it cannot energize anything), because
         what Halt and Quick stop do to the 6071h term in Basic Joint Control is UNKNOWN."""
-        self._motor._new_torque_epoch()
-        self._write(0x6071, 0, 0, "target torque 0")
+        m = self._motor
+        m._new_torque_epoch()
+        with m._op_lock, m._session.stops_first():
+            self._write(0x6071, 0, 0, "target torque 0")
 
     def _stop_on_close(self) -> None:
         if self.enabled:

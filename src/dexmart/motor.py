@@ -253,13 +253,20 @@ class Motor:
         self.enable_attempted = False
         self._session = session
         self._params = params
-        self._sdo = SdoClient(session.sdo_exchange, node, session.node_lock(node), send=session.sdo_send)
+        self._sdo = SdoClient(
+            session.sdo_exchange,
+            node,
+            session.node_lock(node),
+            send=session.sdo_send,
+            let_stops_go=session.let_stops_go,
+        )
         # Every gated download (_download) goes through this client: refused atomically once close() starts.
         self._sdo_gated = SdoClient(
             functools.partial(session.sdo_exchange, gated=True),
             node,
             session.node_lock(node),
             send=session.sdo_send,
+            let_stops_go=session.let_stops_go,
         )
         self._identity: Identity | None = None
         self.driver_error = ""  # why the DRIVERLIST lookup failed (duplicate or broken file), else ""
@@ -1133,7 +1140,8 @@ class Motor:
     def _write_net_io(
         self, x: int, stop, logic_read_under_lock: int | None = None, writer: object | None = None
     ) -> None:
-        with self._op_lock:
+        x_0_goes_first = self._session.stops_first() if not x else contextlib.nullcontext()
+        with self._op_lock, x_0_goes_first:
             self._check_writable()
             with self._net_io_x(x, stop, logic_read_under_lock, writer) as logic:
                 try:
@@ -1180,13 +1188,14 @@ class Motor:
                 self._clear_net_io_locked()
 
     def _clear_net_io_locked(self) -> None:
-        self._check_writable()
-        self._require_control()
-        logic_read_under_lock = self._net_io_logic() if self.net_io_logic_row else None
-        refusal = self.net_io_stop_refusal(logic_read_under_lock)
-        if refusal:
-            raise SafetyError(f"{refusal}; X = 0 not written")
-        self._write_net_io(0, None, logic_read_under_lock)
+        with self._session.stops_first():
+            self._check_writable()
+            self._require_control()
+            logic_read_under_lock = self._net_io_logic() if self.net_io_logic_row else None
+            refusal = self.net_io_stop_refusal(logic_read_under_lock)
+            if refusal:
+                raise SafetyError(f"{refusal}; X = 0 not written")
+            self._write_net_io(0, None, logic_read_under_lock)
 
     @contextlib.contextmanager
     def _net_io_x(
@@ -1278,7 +1287,8 @@ class Motor:
             self._net_io_writer = None
             if not self._net_io_written:
                 return False
-            self._net_io_off_locked()
+            with self._session.stops_first():
+                self._net_io_off_locked()
             return True
 
     def _check_net_io_owner(self) -> None:

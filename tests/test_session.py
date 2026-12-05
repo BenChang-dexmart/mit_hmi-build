@@ -271,6 +271,8 @@ class _InterruptAt:
     def during(self, call) -> BaseException | None:
         """Runs call() on this thread; returns the KeyboardInterrupt raised in it, its traceback alive."""
         tracing = sys.gettrace()
+        # Python 3.12 delivers opcode events only from the settrace() after a frame first asked for them
+        sys._getframe().f_trace_opcodes = True
         sys.settrace(self)
         try:
             call()
@@ -307,50 +309,52 @@ def _seconds_on_another_thread(call) -> float:
     return took[0] if took else float("inf")
 
 
-def _cia402_enabled_on_the_mock(sdo_timeout):
+def _a_motor_on_the_mock(sdo_timeout):
     from dexmart import Controller
 
     drive = MockDrive(6)
-    drive.ram[(1, 11)] = 5  # CIA402_CAN
     controller = Controller.mock(drive, sdo_timeout=sdo_timeout)
     motor = controller.add_motor(6)
-    c = motor.cia402()
-    c.prepare()
-    c.enable_operation(confirm=True)
-    return controller, motor, drive, c
+    return controller, motor, drive, motor.cia402()
 
 
 def test_a_keyboard_interrupt_at_any_bytecode_of_a_stops_bookkeeping_blocks_no_stop_and_no_close():
     codes = _stop_bookkeeping_code()
+    controller, motor, drive, c = _a_motor_on_the_mock(sdo_timeout=0.02)
+    session = controller.session
 
-    def bookkeeping_of_a_stop(session):
+    def bookkeeping_of_a_stop():
         with session.stops_first():
             pass
 
-    interrupted_at = []
-    for nth in range(1, 1000):
-        controller, motor, drive, c = _cia402_enabled_on_the_mock(sdo_timeout=0.05)
-        try:
-            # kept, as a script's `finally: controller.close()` keeps it: the worst case for a claim left behind
-            interrupt = _InterruptAt(nth, codes).during(lambda: bookkeeping_of_a_stop(controller.session))
+    try:
+        interrupted_at = []
+        for nth in range(1, 1000):
+            # kept while the checks run, as a script's `finally: controller.close()` keeps it: what the
+            # interrupted block left behind is then still there
+            interrupt = _InterruptAt(nth, codes).during(bookkeeping_of_a_stop)
             if interrupt is None:
                 break
             interrupted_at.append(nth)
-            read = _seconds_on_another_thread(lambda: motor.read_object(0x6064, 0))
+            read = _seconds_on_another_thread(lambda: motor.read_object(0x6041, 0))
             stop = _seconds_on_another_thread(c.quick_stop)
             asked = time.monotonic()
-            controller.close()
-            close = time.monotonic() - asked
+            controller.run_stops([motor])
+            here = time.monotonic() - asked
             assert drive.controlwords[-2:] == [0x02, 0x00], f"bytecode {nth}: {drive.controlwords[-2:]}"
-            assert max(read, stop, close) < 1.0, f"bytecode {nth}: read {read}, stop {stop}, close {close}"
-        finally:
-            controller.close()
-    assert len(interrupted_at) > 20 and interrupted_at[-1] < 999
+            assert max(read, stop, here) < 1.0, f"bytecode {nth}: read {read}, stop {stop}, stops here {here}"
+        assert len(interrupted_at) > 20 and interrupted_at[-1] < 999
+        c.quick_stop()
+        asked = time.monotonic()
+        controller.close()
+        assert drive.controlwords[-1] == 0x00 and time.monotonic() - asked < 1.0
+    finally:
+        controller.close()
 
 
 def test_a_keyboard_interrupt_at_any_bytecode_of_a_waiting_read_blocks_no_stop():
     codes = _stop_bookkeeping_code()
-    controller, motor, drive, c = _cia402_enabled_on_the_mock(sdo_timeout=0.2)
+    controller, motor, drive, c = _a_motor_on_the_mock(sdo_timeout=0.2)
     session = controller.session
     try:
         interrupted_at = []

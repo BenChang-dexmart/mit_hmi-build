@@ -1748,7 +1748,7 @@ def test_cia402_enable_sends_the_documented_sequence_and_records_the_center(cia)
     ]
     assert calls[0][1] == (1000,) and calls[1][1] == (1,) and calls[1][2] == {"confirm": True}
     assert calls[2][2] == {"velocity": 1000, "acceleration": 200000, "deceleration": 200000, "confirm": True}
-    assert calls[3][2] == {"confirm": True}
+    assert calls[3][2]["confirm"] is True and calls[3][2].keys() == {"confirm", "stop"}
     assert drive.od[(0x6061, 0)] == 1 and drive.od[(0x6081, 0)] == 1000
     assert drive.od[(0x6083, 0)] == 200000 and drive.od[(0x6084, 0)] == 200000
     assert drive.controlwords == [0x06, 0x07, 0x0F]  # shutdown, switch on, enable operation

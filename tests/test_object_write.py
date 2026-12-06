@@ -1,6 +1,7 @@
 """Motor.write_object: the OD tab's write of any object at access level 3 (user 2026-11-30). Each object takes
 the path that already owns its rules and stops (dexmart.motor.object_route). Mock only."""
 
+import dataclasses
 import threading
 import time
 
@@ -35,6 +36,14 @@ def _downloads(controller, since: int = 0) -> list[tuple[int, int, bytes]]:
             size = 4 - (f.data[0] >> 2 & 3)
             out.append((f.data[1] | f.data[2] << 8, f.data[3], bytes(f.data[4 : 4 + size])))
     return out
+
+
+def _uploads(controller, since: int = 0) -> list[int]:
+    return [
+        f.data[1] | f.data[2] << 8
+        for f in controller.transport.sent[since:]
+        if f.can_id == 0x606 and f.data[0] >> 5 == 2
+    ]
 
 
 @pytest.fixture
@@ -1228,9 +1237,10 @@ _ALL_SDK_STOPS = {
 }
 
 
-def _stop_once_after(motor, name: str, stop) -> list[bool]:
+def _stop_once_after(motor, name: str, stop, owner=None) -> list[bool]:
     fired: list[bool] = []
-    real = getattr(motor, name)
+    owner = motor if owner is None else owner
+    real = getattr(owner, name)
 
     def hooked(*args, **kwargs):
         result = real(*args, **kwargs)
@@ -1239,7 +1249,7 @@ def _stop_once_after(motor, name: str, stop) -> list[bool]:
             stop(motor)
         return result
 
-    setattr(motor, name, hooked)
+    setattr(owner, name, hooked)
     return fired
 
 
@@ -1249,11 +1259,17 @@ def _multidrive_axis(controller, motor, drive) -> None:
     motor.multidrive().prepare()
 
 
+_BEFORE_THE_STOP_WORD = "_mark_enabled"
 _STOP_WRITE_HOOKS = [
-    (write, hook)
-    for write in sorted(_STOP_WRITES)
-    for hook in ("_check_object_write", "net_io_stop_refusal", "_require_control", "_download")
-    if hook != "net_io_stop_refusal" or write == "X = 0"
+    *(
+        ("X = 0", hook)
+        for hook in ("_check_object_write", "net_io_stop_refusal", "_require_control", "_download")
+    ),
+    *(
+        (word, hook)
+        for word in ("disable voltage", "quick stop")
+        for hook in ("_check_object_write", _BEFORE_THE_STOP_WORD)
+    ),
 ]
 
 
@@ -1267,7 +1283,8 @@ def test_a_write_that_is_itself_a_stop_goes_out_whatever_stop_overlaps_it(od, wr
     _multidrive_axis(controller, motor, drive)
     if index == 0x3014:
         motor.write_net_io(1, confirm=True)
-    fired = _stop_once_after(motor, hook, _ALL_SDK_STOPS[stop])
+    owner = motor.cia402() if hook == _BEFORE_THE_STOP_WORD else None
+    fired = _stop_once_after(motor, hook, _ALL_SDK_STOPS[stop], owner)
     start = len(controller.transport.sent)
     seen = motor.stop_count
     try:
@@ -1322,3 +1339,198 @@ def test_a_write_that_can_start_or_advance_the_drive_is_still_refused_for_an_ove
     with pytest.raises(SafetyError):
         motor.write_object(_entry(index), value, confirm=True)
     assert fired and (index, 0, value.to_bytes(2, "little")) not in _downloads(controller, start)
+
+
+def _another_call_holding_the_motion_lock(motor):
+    """What a move_to, an MIT enable() or a parameter write holds across its SDO exchanges."""
+    return motor._op_lock
+
+
+def _in_thread(fn, *args, **kwargs) -> tuple[threading.Thread, list]:
+    out: list = []
+
+    def run():
+        try:
+            out.append(fn(*args, **kwargs))
+        except Exception as exc:
+            out.append(exc)
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    return thread, out
+
+
+def _until(condition, timeout: float) -> bool:
+    end = time.monotonic() + timeout
+    while not condition():
+        if time.monotonic() > end:
+            return False
+        time.sleep(0.005)
+    return True
+
+
+@pytest.mark.parametrize("word", [0x00, 0x02], ids=["disable voltage", "quick stop"])
+def test_a_stop_word_written_as_an_object_waits_for_a_motion_call_in_progress_then_goes_out(od, word):
+    """Known limit (manual 8.1, ACCEPTANCE 74): the typed stop is an OD write, in order with the others."""
+    controller, motor, drive = od
+    drive.ram[(1, 11)] = 5
+    with _another_call_holding_the_motion_lock(motor):
+        writer, written = _in_thread(motor.write_object, _entry(0x6040), word, confirm=True)
+        assert not _until(lambda: drive.controlwords, 0.3), "the typed stop overtook a motion call"
+    writer.join(5)
+    assert written == [word] and drive.controlwords == [word]
+
+
+def test_a_stop_word_written_as_an_object_is_a_stop_for_the_cia402_set_points(od):
+    controller, motor, drive = od
+    drive.ram[(1, 11)] = 5
+    c = motor.cia402()
+    c.prepare()
+    c.set_velocity_limit(1000)
+    c.set_mode(PROFILE_VELOCITY, confirm=True)
+    c.enable_operation(confirm=True)
+    drive.cia_frozen = True
+    epoch = motor._torque_epoch
+    assert motor.write_object(_entry(0x6040), 0x02, confirm=True) == 0x02
+    assert c.stopped and motor._torque_epoch != epoch
+    with pytest.raises(SafetyError, match="a stop was sent"):
+        c.set_velocity(10, confirm=True)
+    controller.access_level = 0
+    sent = len(controller.transport.sent)
+    with pytest.raises(SafetyError, match="access level 3"):
+        motor.write_object(_entry(0x6040), 0x00, confirm=True)
+    assert len(controller.transport.sent) == sent
+
+
+def test_disable_voltage_written_as_an_object_ends_the_cia402_hold_like_the_stop_it_is(od):
+    controller, motor, drive = od
+    drive.ram[(1, 11)] = 5
+    motor.write_object(_entry(0x6040), 0x06, confirm=True)
+    with pytest.raises(SafetyError, match="CiA 402 control is on"):
+        motor.write_object(_entry(0x6081), 500, confirm=True)
+    assert motor.write_object(_entry(0x6040), 0x00, confirm=True) == 0x00
+    assert not motor.cia402().enabled
+    motor.write_object(_entry(0x6081), 500, confirm=True)
+    assert drive.od[(0x6081, 0)] == 500
+
+
+def test_a_stop_word_written_as_an_object_goes_out_while_writes_are_blocked(od):
+    controller, motor, drive = od
+    drive.ram[(1, 11)] = 5
+    motor.write_object(_entry(0x6040), 0x06, confirm=True)
+    drive.inject = "sdo_timeout"
+    with pytest.raises(SdoTimeoutError):
+        motor.write_object(_entry(0x6040), 0x07, confirm=True)
+    with pytest.raises(SafetyError, match="result unknown"):
+        motor.write_object(_entry(0x6040), 0x06, confirm=True)
+    assert motor.write_object(_entry(0x6040), 0x00, confirm=True) == 0x00
+    assert drive.controlwords[-1] == 0x00
+
+
+def test_close_sends_disable_voltage_again_after_one_written_as_an_object_got_no_answer(od):
+    controller, motor, drive = od
+    drive.ram[(1, 11)] = 5
+    drive.inject = "sdo_timeout"
+    with pytest.raises(SdoTimeoutError):
+        motor.write_object(_entry(0x6040), 0x00, confirm=True)
+    assert drive.controlwords == [0x00] and motor.enable_attempted
+    controller.close()
+    assert drive.controlwords == [0x00, 0x00]
+
+
+@pytest.mark.parametrize("word", [0x00, 0x02], ids=["disable voltage", "quick stop"])
+@pytest.mark.parametrize(
+    "fault, error", [("sdo_timeout", SdoTimeoutError), ("sdo_abort", SdoAbortError)], ids=["lost", "refused"]
+)
+def test_a_stop_word_written_as_an_object_that_the_drive_did_not_confirm_is_an_error(od, word, fault, error):
+    controller, motor, drive = od
+    drive.ram[(1, 11)] = 5
+    motor.write_object(_entry(0x6040), 0x06, confirm=True)
+    drive.inject = fault
+    sent = len(controller.transport.sent)
+    with pytest.raises(error):
+        motor.write_object(_entry(0x6040), word, confirm=True)
+    assert _downloads(controller, sent) == [(0x6040, 0, word.to_bytes(2, "little"))] * 2
+    assert not _uploads(controller, sent)
+    assert motor.cia402().enabled and motor.cia402().stopped
+
+
+_NOT_THE_CONTROLWORD = {
+    "sub-index 1": ({"sub": 1}, 2),
+    "write-only sub-index 1": ({"sub": 1, "access": "wo"}, 2),
+    "UNSIGNED32 in the file": ({"data_type": 0x0007}, 4),
+}
+
+
+@pytest.mark.parametrize("word", [0x00, 0x02], ids=["disable voltage", "quick stop"])
+@pytest.mark.parametrize("entry", sorted(_NOT_THE_CONTROLWORD))
+def test_a_stop_value_for_an_entry_that_is_not_the_controlword_is_written_to_that_entry_or_not_at_all(
+    od, word, entry
+):
+    controller, motor, drive = od
+    drive.ram[(1, 11)] = 5
+    changes, size = _NOT_THE_CONTROLWORD[entry]
+    other = dataclasses.replace(_entry(0x6040), **changes)
+    start = len(controller.transport.sent)
+    with pytest.raises(SdoAbortError):
+        motor.write_object(other, word, confirm=True)
+    assert _downloads(controller, start) == [(0x6040, other.sub, word.to_bytes(size, "little"))]
+    assert drive.controlwords == [] and not motor.cia402().stopped
+
+
+def test_a_quick_stop_goes_out_while_an_enable_whose_stop_callable_reads_the_drive_meets_a_6040h_write(od):
+    controller, motor, drive = od
+    drive.ram[(1, 11)] = 5
+    c = motor.cia402()
+    c.prepare()
+    the_write_holds_the_motion_lock = threading.Event()
+    writes: list[threading.Thread] = []
+
+    def the_writes_stop() -> bool:
+        the_write_holds_the_motion_lock.set()
+        return False
+
+    def the_enables_stop() -> bool:
+        if not writes:
+            write, _ = _in_thread(
+                motor.write_object, _entry(0x6040), 0x06, confirm=True, stop=the_writes_stop
+            )
+            writes.append(write)
+            the_write_holds_the_motion_lock.wait(2)
+            motor.read_pdo("rpdo", 1)
+        return False
+
+    start = len(controller.transport.sent)
+    enable, _ = _in_thread(c.enable_operation, confirm=True, stop=the_enables_stop)
+    assert the_write_holds_the_motion_lock.wait(2)
+    stop, _ = _in_thread(c.quick_stop)
+    assert _until(lambda: 0x02 in drive.controlwords, 2.0), "the quick stop waited behind the Enable"
+    for thread in (enable, *writes, stop):
+        thread.join(5)
+        assert not thread.is_alive()
+    assert _stop_left_the_drive_stopped(controller, motor, drive, "cia402", start)
+
+
+_ENABLES_WITH_A_STOP_CALLABLE = {
+    "enable_operation": lambda motor, stop: motor.cia402().enable_operation(confirm=True, stop=stop),
+    "0x0F written as an object": lambda motor, stop: motor.write_object(
+        _entry(0x6040), 0x0F, confirm=True, stop=stop
+    ),
+}
+
+
+@pytest.mark.parametrize("enable", sorted(_ENABLES_WITH_A_STOP_CALLABLE))
+def test_an_enable_never_asks_its_callers_stop_while_it_holds_the_lock_the_stop_words_wait_for(od, enable):
+    controller, motor, drive = od
+    drive.ram[(1, 11)] = 5
+    c = motor.cia402()
+    c.prepare()
+    a_stop_word_would_wait: list[bool] = []
+
+    def stop() -> bool:
+        a_stop_word_would_wait.append(c._stop_lock.locked())
+        return False
+
+    _ENABLES_WITH_A_STOP_CALLABLE[enable](motor, stop)
+    assert 0x0F in drive.controlwords
+    assert a_stop_word_would_wait and not any(a_stop_word_would_wait)

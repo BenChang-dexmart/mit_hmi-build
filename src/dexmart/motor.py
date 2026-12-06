@@ -209,6 +209,12 @@ def object_is_stop(index: int, raw: int) -> bool:
     return (index, raw) in _STOP_WRITES
 
 
+def entry_is_cia402_stop(entry: OdEntry, raw: int) -> bool:
+    """Disable voltage or quick stop for the controlword itself, the two bytes at 6040h:00h that
+    Cia402.stop_from_object sends."""
+    return (entry.index, entry.sub, entry.size) == (0x6040, 0, 2) and object_is_stop(entry.index, raw)
+
+
 def _send_rpdo_allowed(mapping, values) -> bool:
     """True when the mapping carries no Multi-Drive object, or carries only its CMD set to NULL (no action,
     asks for the echo, §15.1). Anything else must go through MultiDrive and its limits and stops."""
@@ -540,8 +546,12 @@ class Motor:
         drive does is the caller's to confirm.
         A stop for this motor during the call (any stop this SDK issues for it: stop_count; or `stop`)
         refuses the write before its frame, unless the write is itself a stop (object_is_stop: X = 0,
-        disable voltage, quick stop), which goes out whatever stop overlaps it. Landing while the frame
-        goes out, it is followed by a stop of its own only after a write that can start the motor: a
+        disable voltage, quick stop), which goes out whatever stop overlaps it. Disable voltage and quick stop
+        at 6040h:00h (entry_is_cia402_stop) are the CiA 402 stops themselves (Cia402.stop_from_object): past
+        the write gates but under _op_lock, so they wait for a motion call in progress. One the drive does not
+        confirm goes out a second time and raises what kept it unconfirmed (a timeout, an abort).
+        A stop landing while the frame of any other write goes out is followed by a stop of its own only
+        after a write that can start the motor: a
         controlword that can enable operation (the stop's own word again, else disable voltage) and 3014h
         (X = 0), also when the download itself failed.
         StopNotSentError when that stop could not be sent.
@@ -580,8 +590,11 @@ class Motor:
                 self._MAINTENANCE_COMMANDS[raw](self, confirm=True)
             elif route is ObjectPath.NET_IO:
                 self._write_net_io_object(raw, where, stopped)
+            elif cia is not None and entry_is_cia402_stop(entry, raw):
+                self.enable_attempted = True
+                cia.stop_from_object(raw)
             elif cia is not None:
-                self._write_cia402_object(cia, entry, raw, where, stopped)
+                self._write_cia402_object(cia, entry, raw, where, stopped, gen)
             else:
                 self._check_writable()
                 if route is ObjectPath.PDO:
@@ -664,15 +677,14 @@ class Motor:
         if failure is not None:
             raise failure
 
-    def _write_cia402_object(self, cia, entry: OdEntry, raw: int, where: str, stopped) -> None:
+    def _write_cia402_object(self, cia, entry: OdEntry, raw: int, where: str, stopped, count: int) -> None:
         self._check_writable()
         self._require_control()
         cia.check_object_write(entry.index, raw)
         self.enable_attempted = True
         was_on = cia._mark_enabled()
         enables = cia.enables(entry.index, raw)
-        go = cia._enable_starts(stopped) if enables else not stopped()
-        if not go:
+        if stopped() or (enables and not cia._begin_enable_unless_stopped_since(count)):
             if not was_on:
                 # the stop found CiA 402 off and sent nothing: disable voltage never energizes, and its answer
                 # takes this call's mark off again. An axis that was on keeps the torque its stop left it.

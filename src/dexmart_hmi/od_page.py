@@ -16,7 +16,14 @@ from dexmart import eds
 from dexmart.catalog import build_catalog
 from dexmart.driverlist import _load
 from dexmart.errors import ReadbackMismatchError, SdoAbortError, SdoProtocolError
-from dexmart.motor import ENGINEER_LEVEL, ObjectPath, ObjectRefusal, object_is_stop, object_route
+from dexmart.motor import (
+    ENGINEER_LEVEL,
+    ObjectPath,
+    ObjectRefusal,
+    entry_is_cia402_stop,
+    object_is_stop,
+    object_route,
+)
 from dexmart.params import ParamId, load_params, parameter_at
 
 from . import log, theme
@@ -713,6 +720,8 @@ class ObjectDialog(tk.Toplevel):
             release()
             self.on_written(result)
 
+        if entry_is_cia402_stop(entry, entry.encode(value)):
+            app.count_stop(m)  # an Enable or Move queued or running before it must see the stop now
         app.run(
             write, written, T("寫入 {o}", o=row.label), keep=is_stop, on_error=release, writes_params=True
         )

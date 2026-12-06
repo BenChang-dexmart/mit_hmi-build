@@ -721,7 +721,7 @@ class ObjectDialog(tk.Toplevel):
             self.on_written(result)
 
         if entry_is_cia402_stop(entry, entry.encode(value)):
-            app.count_stop(m)  # an Enable or Move queued or running before it must see the stop now
+            app.count_stop(m)
         app.run(
             write, written, T("寫入 {o}", o=row.label), keep=is_stop, on_error=release, writes_params=True
         )

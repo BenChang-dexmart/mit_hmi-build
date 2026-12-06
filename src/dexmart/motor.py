@@ -210,8 +210,6 @@ def object_is_stop(index: int, raw: int) -> bool:
 
 
 def entry_is_cia402_stop(entry: OdEntry, raw: int) -> bool:
-    """Disable voltage or quick stop for the controlword itself, the two bytes at 6040h:00h that
-    Cia402.stop_from_object sends."""
     return (entry.index, entry.sub, entry.size) == (0x6040, 0, 2) and object_is_stop(entry.index, raw)
 
 
@@ -554,12 +552,12 @@ class Motor:
         A stop for this motor during the call (any stop this SDK issues for it: stop_count; or `stop`)
         refuses the write before its frame, unless the write is itself a stop (object_is_stop: X = 0,
         disable voltage, quick stop), which goes out whatever stop overlaps it. Disable voltage and quick stop
-        at 6040h:00h (entry_is_cia402_stop) are the CiA 402 stops themselves (Cia402.stop_from_object): past
-        the write gates but under _op_lock, so they wait for a motion call in progress. One the drive does not
-        confirm goes out a second time and raises what kept it unconfirmed (a timeout, an abort).
+        at 6040h:00h (entry_is_cia402_stop) are the CiA 402 stops themselves (Cia402.stop_from_object): they skip
+        _check_writable and _require_control (object_write_refusal still applies) but run under _op_lock, so
+        they wait for a motion call in progress. One the drive does not confirm goes out a second time and
+        raises what kept it unconfirmed (a timeout, an abort).
         A stop landing while the frame of any other write goes out is followed by a stop of its own only
-        after a write that can start the motor: a
-        controlword that can enable operation (the stop's own word again, else disable voltage) and 3014h
+        after a write that can start the motor: a controlword that can enable operation (the stop's own word again, else disable voltage) and 3014h
         (X = 0), also when the download itself failed.
         StopNotSentError when that stop could not be sent.
         A controlword that can enable operation is an enable like enable_operation(): the CiA 402 stops

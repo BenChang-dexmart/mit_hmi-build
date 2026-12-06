@@ -188,7 +188,8 @@ class Cia402:
         self._last_stop: int | None = None
         self._stops = 0
         self._strong_stop = False  # quick stop / disable voltage sent: a halt word must not follow it
-        self._stop_lock = threading.Lock()  # one stop frame at a time; stops never take _op_lock
+        # one stop frame at a time; only an OD-typed stop word (Motor.write_object) holds _op_lock here
+        self._stop_lock = threading.Lock()
         motor._register_stop(self._stop_on_close)  # also covers a stop or switch_on() without prepare()
 
     # objects
@@ -230,7 +231,7 @@ class Cia402:
                     self.resend_stop_after_racing_write()
 
     def resend_stop_after_racing_write(self) -> None:
-        """A stop that landed during a write (stops never take _op_lock) may precede it on the bus, and
+        """A stop that landed during a write (stop buttons never take _op_lock) may precede it on the bus, and
         controlword 0x0F re-enables from quick stop and clears halt: send that stop again."""
         if self._stopped:
             self._resend_last_stop("write")
@@ -274,9 +275,7 @@ class Cia402:
                 # stops only escalate: 0x10F after quick stop would re-enable (transition 16)
                 word = QUICK_STOP
             halt_word = bool(word & HALT)
-            self._stopped = (
-                True  # with the word, under the lock: a beginning enable cannot clear it in between
-            )
+            self._stopped = True
             m._new_torque_epoch()
             self._last_stop = word
             self._stops += 1
@@ -399,9 +398,7 @@ class Cia402:
         self._stop_word(QUICK_STOP)
 
     def stop_from_object(self, raw: int) -> None:
-        """Motor.write_object's 6040h = disable voltage or quick stop: that stop itself, marked on first like
-        any command written as an object. Raises what kept the drive from confirming the word, after the word
-        went out a second time."""
+        """Raises what kept the drive from confirming the word, after the word went out a second time."""
         if raw not in (DISABLE_VOLTAGE, QUICK_STOP):
             raise SafetyError(f"node {self._motor.node}: {raw:#06x} is not a stop word; not written")
         self._mark_enabled()

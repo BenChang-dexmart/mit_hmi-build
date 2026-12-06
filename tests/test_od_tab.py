@@ -1429,8 +1429,7 @@ def test_a_stop_word_typed_in_the_od_tab_that_the_drive_did_not_confirm_is_an_er
     _pump(app, 0.3)
     assert [(kind, title) for kind, title, *_ in boxes] == [("showerror", T("寫入 {o}", o="6040h"))]
     assert T("已寫入") not in app.status_label.cget("text")
-    # lost: the second frame reaches the drive; refused: the drive answered, no second frame
-    assert drive.controlwords == ([0x02] if fault == "sdo_timeout" else [])
+    assert drive.controlwords == []  # no resend of a typed stop; ■, disconnect and close send Disable Voltage
 
 
 def test_net_io_all_off_drops_an_x_queued_from_the_od_tab(app, boxes, monkeypatch):

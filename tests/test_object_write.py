@@ -1433,22 +1433,24 @@ def test_close_sends_disable_voltage_again_after_one_written_as_an_object_got_no
     drive.inject = "sdo_timeout"
     with pytest.raises(SdoTimeoutError):
         motor.write_object(_entry(0x6040), 0x00, confirm=True)
-    assert drive.controlwords == [0x00] and motor.enable_attempted
+    assert (
+        drive.controlwords == [] and motor.enable_attempted
+    )  # no resend: its late ack could confirm a later stop
     controller.close()
-    assert drive.controlwords == [0x00, 0x00]
+    assert drive.controlwords == [0x00]
 
 
 @pytest.mark.parametrize("word", [0x00, 0x02], ids=["disable voltage", "quick stop"])
 @pytest.mark.parametrize(
     "fault, error, frames",
-    [("sdo_timeout", SdoTimeoutError, 2), ("sdo_abort", SdoAbortError, 1)],
+    [("sdo_timeout", SdoTimeoutError, 1), ("sdo_abort", SdoAbortError, 1)],
     ids=["lost", "refused"],
 )
 def test_a_stop_word_written_as_an_object_that_the_drive_did_not_confirm_is_an_error(
     od, word, fault, error, frames
 ):
-    """Refused: the drive answered, so no second frame goes out whose late reply a later 6040h exchange
-    could take as its own (Codex e575502, finding 1)."""
+    """No second frame, lost or refused: its late reply could be taken by a later 6040h exchange as its own
+    (Codex e575502 finding 1, ba2f782). enabled stays True, so the stops and close() send it again."""
     controller, motor, drive = od
     drive.ram[(1, 11)] = 5
     motor.write_object(_entry(0x6040), 0x06, confirm=True)

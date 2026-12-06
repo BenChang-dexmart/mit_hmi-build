@@ -295,9 +295,9 @@ class Cia402:
                     raise
                 m._session.send_best_effort(Frame(TX_BASE + m.node, download_u16_request(0x6040, 0, word)))
             except Exception:
-                m._session.send_best_effort(Frame(TX_BASE + m.node, download_u16_request(0x6040, 0, word)))
-                if unconfirmed_raises:
+                if unconfirmed_raises:  # a resend's late ack could confirm the next stop word: report instead
                     raise
+                m._session.send_best_effort(Frame(TX_BASE + m.node, download_u16_request(0x6040, 0, word)))
 
     # state
     def prepare(self) -> str:

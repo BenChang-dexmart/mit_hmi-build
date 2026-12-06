@@ -148,10 +148,12 @@ def test_record_verdict_refuses_a_line_that_is_not_a_verdict_on_that_sha(repo):
     assert not (repo.path / ".audit" / "verdicts.tsv").exists()
 
 
-def test_only_a_reviewer_pass_covers_a_commit(repo):
+def test_a_codex_pass_covers_a_commit(repo):
+    """User 2026-12-06: one judge per change, the reviewer or Codex."""
     sha = repo.commit("src/a.py", "feat: x")
-    repo.verdict(sha, "codex", "PASS")
     assert repo.check().returncode == 1
+    repo.verdict(sha, "codex", "PASS")
+    assert repo.check().returncode == 0
 
 
 def test_a_fail_on_a_merge_at_head_blocks(repo):

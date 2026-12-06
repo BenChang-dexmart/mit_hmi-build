@@ -3,7 +3,7 @@ import pytest
 from dexmart.catalog import build_catalog
 from dexmart.driverlist import load_driver_file
 from dexmart.errors import ConfigError
-from dexmart.models import load_params
+from dexmart.params import load_params
 
 OVERLAY = load_params()
 

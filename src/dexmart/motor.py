@@ -35,7 +35,6 @@ from .errors import (
     StopNotSentError,
 )
 from .frame import Frame
-from .models import ModelSpec, model_for_device
 from .params import (
     EEP_BASE,
     LIMIT_TABLES,
@@ -210,6 +209,10 @@ def object_is_stop(index: int, raw: int) -> bool:
     return (index, raw) in _STOP_WRITES
 
 
+def entry_is_cia402_stop(entry: OdEntry, raw: int) -> bool:
+    return (entry.index, entry.sub, entry.size) == (0x6040, 0, 2) and object_is_stop(entry.index, raw)
+
+
 def _send_rpdo_allowed(mapping, values) -> bool:
     """True when the mapping carries no Multi-Drive object, or carries only its CMD set to NULL (no action,
     asks for the echo, §15.1). Anything else must go through MultiDrive and its limits and stops."""
@@ -238,7 +241,6 @@ class Motor:
         self,
         session,
         node: int,
-        model: ModelSpec,
         params: dict[str, ParamSpec],
         *,
         watchdog: float | None = WATCHDOG_DEFAULT,
@@ -246,18 +248,23 @@ class Motor:
         if isinstance(node, bool) or not isinstance(node, int) or not 1 <= node <= 127:
             raise ConfigError(f"node {node!r} is outside the CANopen range 1-127")
         self.node = node
-        self.model = model
         self.enable_attempted = False
-        self._name_warned = False  # the unlisted device name warning is logged once
         self._session = session
         self._params = params
-        self._sdo = SdoClient(session.sdo_exchange, node, session.node_lock(node), send=session.sdo_send)
+        self._sdo = SdoClient(
+            session.sdo_exchange,
+            node,
+            session.node_lock(node),
+            send=session.sdo_send,
+            let_stops_go=session.let_stops_go,
+        )
         # Every gated download (_download) goes through this client: refused atomically once close() starts.
         self._sdo_gated = SdoClient(
             functools.partial(session.sdo_exchange, gated=True),
             node,
             session.node_lock(node),
             send=session.sdo_send,
+            let_stops_go=session.let_stops_go,
         )
         self._identity: Identity | None = None
         self.driver_error = ""  # why the DRIVERLIST lookup failed (duplicate or broken file), else ""
@@ -282,14 +289,19 @@ class Motor:
         self.malformed_frames = 0  # EMCY/heartbeat/MIT feedback frames dropped as malformed
         self._mode_gen = 0  # bumped whenever RAM 01-11 may have changed (see _invalidate_modes)
         self._mode_pending = False  # RAM 01-11 written, not yet applied by Configure, reset or boot-up
+        self._config_pending = False
         self._comm_reset = False  # the next boot-up follows a reset communication: RAM 01-11 may be unapplied
         self.set_watchdog(watchdog)
         # Serializes prepare/write_param/enable/set_zero/send_mit so a control frame is never encoded
         # with ranges that a concurrent write has made stale. disable() stays lock-free.
         self._op_lock = threading.RLock()
+        self._torque_epoch = 0
+        self._torque_epoch_lock = threading.Lock()
         self._dynamic_lock = (
             threading.RLock()
         )  # page select + page read as one step; also held by 09-17 writes
+        # The page read_dynamic() selects when called without one, read when it runs (not when it was queued).
+        self.dynamic_page: int | None = None
         self._emcy: collections.deque = collections.deque(maxlen=64)
         self._emcy_seq = 0
         self._heartbeat: _nmt.Heartbeat | None = None
@@ -338,49 +350,17 @@ class Motor:
 
     def _require_control(self) -> None:
         """Gate for every path that can make the motor produce force: MIT prepare(), Multi-Drive and CiA 402
-        prepare(), Net IO X. Allowed when the firmware is verified, or (user decision 2026-10-19) when the
-        DRIVERLIST file has its .ddi2. The 1008h device name does not gate (user decision 2026-11-09: test
-        drives carry names like "test"); the tau cap is then the model the caller gave, so a wrong model gives
-        a wrong cap. A name that no model lists is logged once per motor. A name that another model lists is
-        still refused when this model lists names of its own (PJI78 given for a PJI106 drive): that drive is
-        known to be the other model. A model without names (PJI57 so far, test models) is not compared."""
-        if not (
-            isinstance(self.model.peak_torque_nm, (int, float))
-            and 0 < self.model.peak_torque_nm < float("inf")
-        ):
-            raise SafetyError(  # no tau cap: never control
-                f"node {self.node}: model {self.model.name} has no peak torque; control is refused"
-            )
-        ident = self.identity
-        named = model_for_device(ident.device_name)
-        if named is not None and self.model.device_names and ident.device_name not in self.model.device_names:
+        prepare(), Net IO X."""
+        driver = self.driver
+        firmware = self.identity.firmware_version
+        if driver is None or not driver.has_ddi2:
             raise SafetyError(
-                f"node {self.node}: device {ident.device_name!r} is listed for {named.name}, not {self.model.name}; "
-                f"use the {named.name} model (its peak torque sets the tau cap)"
+                f"node {self.node}: firmware {firmware!r} has no DRIVERLIST file with a .ddi2; control is refused"
             )
-        if ident.firmware_version not in self.model.verified_firmware:
-            driver = self.driver
-            if driver is None or not driver.has_ddi2:
-                raise SafetyError(
-                    f"node {self.node}: firmware {ident.firmware_version!r} is not in {self.model.name} "
-                    "verified_firmware and has no DRIVERLIST file with a .ddi2; control is refused"
-                )
-            if not driver.published:
-                raise SafetyError(
-                    f"node {self.node}: firmware {ident.firmware_version!r} is not in {self.model.name} "
-                    f"verified_firmware and its DRIVERLIST file {driver.source} is not a published file; "
-                    "control is refused"
-                )
-        if ident.device_name not in self.model.device_names and not self._name_warned:
-            self._name_warned = True
-            log.warning(
-                "node %d: device name %r is not listed for %s %s; control uses %s limits (peak torque %s Nm)",
-                self.node,
-                ident.device_name,
-                self.model.name,
-                list(self.model.device_names),
-                self.model.name,
-                self.model.peak_torque_nm,
+        if not driver.published:
+            raise SafetyError(
+                f"node {self.node}: the DRIVERLIST file {driver.source} of firmware {firmware!r} is not a "
+                "published file; control is refused"
             )
 
     def _require_can(self, what: str) -> None:
@@ -388,15 +368,6 @@ class Motor:
         (Controller.uart), not later at the first frame."""
         if not getattr(self._session.transport, "can_frames", True):
             raise SafetyError(f"node {self.node}: {what} needs a CAN link; this link carries no CAN frame")
-
-    @property
-    def verified(self) -> bool:
-        """Device name (when the model lists any) and firmware string are both on the model's lists. This only
-        answers: _require_control() raises for the control paths. An identity SDO timeout still propagates."""
-        ident = self.identity
-        if self.model.device_names and ident.device_name not in self.model.device_names:
-            return False
-        return ident.firmware_version in self.model.verified_firmware
 
     @property
     def control_allowed(self) -> bool:
@@ -458,8 +429,8 @@ class Motor:
         driver model box does; None goes back to the firmware match. Names, ranges, monitor and diagnosis
         addresses then come from that file, and it counts as this drive's file everywhere, as in A_HMI (user
         decision 2026-11-12): parameter writes are checked against its ranges, and a file with a .ddi2 opens
-        the control gate (_require_control) also for a firmware that has no file of its own. The tau cap stays
-        the model's. prepare() is cleared. A missing or broken file raises ConfigError and changes nothing."""
+        the control gate (_require_control) also for a firmware that has no file of its own. prepare() is
+        cleared. A missing or broken file raises ConfigError and changes nothing."""
         with self._op_lock:
             driver = None
             if key is not None:
@@ -578,13 +549,18 @@ class Motor:
         MIT is on, and while CiA 402, Net IO or a Multi-Drive run is on unless the object is that control's
         own. Values are not capped, except that a CiA 402 command meets the caps of the CiA 402 method that
         writes it (Cia402.check_object_write): a nonzero 60FFh or any 607Ah in CSP operation (0 is a position)
-        needs set_velocity_limit(), a nonzero 6071h the model's currents or torques. Otherwise what the
+        needs a velocity cap (set_velocity_limit(), else the drive's 607Fh), a nonzero 6071h the drive's
+        6072h. Otherwise what the
         drive does is the caller's to confirm.
         A stop for this motor during the call (any stop this SDK issues for it: stop_count; or `stop`)
         refuses the write before its frame, unless the write is itself a stop (object_is_stop: X = 0,
-        disable voltage, quick stop), which goes out whatever stop overlaps it. Landing while the frame
-        goes out, it is followed by a stop of its own only after a write that can start the motor: a
-        controlword that can enable operation (the stop's own word again, else disable voltage) and 3014h
+        disable voltage, quick stop), which goes out whatever stop overlaps it. Disable voltage and quick stop
+        at 6040h:00h (entry_is_cia402_stop) are the CiA 402 stops themselves (Cia402.stop_from_object): they skip
+        _check_writable and _require_control (object_write_refusal still applies) but run under _op_lock, so
+        they wait for a motion call in progress. One the drive does not confirm goes out a second time and
+        raises what kept it unconfirmed (a timeout, an abort).
+        A stop landing while the frame of any other write goes out is followed by a stop of its own only
+        after a write that can start the motor: a controlword that can enable operation (the stop's own word again, else disable voltage) and 3014h
         (X = 0), also when the download itself failed.
         StopNotSentError when that stop could not be sent.
         A controlword that can enable operation is an enable like enable_operation(): the CiA 402 stops
@@ -622,8 +598,12 @@ class Motor:
                 self._MAINTENANCE_COMMANDS[raw](self, confirm=True)
             elif route is ObjectPath.NET_IO:
                 self._write_net_io_object(raw, where, stopped)
+            elif cia is not None and entry_is_cia402_stop(entry, raw):
+                self.enable_attempted = True
+                with self._unknown_result_blocks_writes():
+                    cia.stop_from_object(raw)
             elif cia is not None:
-                self._write_cia402_object(cia, entry, raw, where, stopped)
+                self._write_cia402_object(cia, entry, raw, where, stopped, gen)
             else:
                 self._check_writable()
                 if route is ObjectPath.PDO:
@@ -685,7 +665,8 @@ class Motor:
         """3014h through write_net_io. Refused where its stop (_net_io_off) could not clear what it sets. A stop
         that does not clear X itself (FD, a Multi-Drive stop) landing while X != 0 went out is followed by the
         Net IO stop, also when the download failed."""
-        refusal = self.net_io_stop_refusal()
+        with self._session.stops_first() if not raw else contextlib.nullcontext():
+            refusal = self.net_io_stop_refusal()
         if refusal:
             raise SafetyError(f"{refusal}; {where} not written")
         failure: BaseException | None = None
@@ -706,15 +687,14 @@ class Motor:
         if failure is not None:
             raise failure
 
-    def _write_cia402_object(self, cia, entry: OdEntry, raw: int, where: str, stopped) -> None:
+    def _write_cia402_object(self, cia, entry: OdEntry, raw: int, where: str, stopped, count: int) -> None:
         self._check_writable()
         self._require_control()
         cia.check_object_write(entry.index, raw)
         self.enable_attempted = True
         was_on = cia._mark_enabled()
         enables = cia.enables(entry.index, raw)
-        go = cia._enable_starts(stopped) if enables else not stopped()
-        if not go:
+        if stopped() or (enables and not cia._begin_enable_unless_stopped_since(count)):
             if not was_on:
                 # the stop found CiA 402 off and sent nothing: disable voltage never energizes, and its answer
                 # takes this call's mark off again. An axis that was on keeps the torque its stop left it.
@@ -786,7 +766,10 @@ class Motor:
         page_select: bool = False,
         stop=None,
         expected: int | None = None,
+        marks_pending: bool = True,
     ) -> int:
+        """marks_pending=False: an Apply-C write that leaves config_pending as it was (read_dynamic's page
+        select, which would otherwise mark it at every Monitor page change)."""
         if target not in WRITE_TARGETS + LIMIT_TABLES:
             raise ConfigError(f"writes go to {', '.join(WRITE_TARGETS + LIMIT_TABLES)}, not {target!r}")
         if target == "eep" and not confirm:
@@ -817,7 +800,7 @@ class Motor:
                 raise SafetyError(f"{pid} (Basic Joint Control gain) is not written while CiA 402 is enabled")
             self._check_net_io_row(param, target)
             return self._write_locked(
-                pid, entry, index, sub, raw, target, invalidate, stop, page_select, expected
+                pid, entry, index, sub, raw, target, invalidate, stop, page_select, expected, marks_pending
             )
 
     def _check_pinned_locked(self, driver: DriverFile | None, what: str) -> None:
@@ -828,8 +811,8 @@ class Motor:
 
     def _check_writable(self, *, need_published: bool = True) -> None:
         """Gates shared by every gated SDO download: session not closing, no earlier unknown result, and a
-        DRIVERLIST file or verified firmware (2026-10-16: the file enables SDO writes; motion paths go through
-        _require_control()). Stop paths (CiA 402 stop words) do not come through here."""
+        DRIVERLIST file.
+        Stop paths (CiA 402 stop words) do not come through here."""
         if self._session.control_stopped:
             raise ClosedBeforeSendError("session is closing; SDO writes are refused")
         if self._write_blocked:
@@ -838,21 +821,15 @@ class Motor:
                 "create a new Controller and re-read before writing"
             )
         driver = self.driver
-        if driver is None and not self.verified:
+        if driver is None:
             raise ConfigError(
-                f"node {self.node}: no DRIVERLIST file for firmware {self.identity.firmware_version!r} and "
-                "firmware not verified; SDO writes are refused"
+                f"node {self.node}: no DRIVERLIST file for firmware {self.identity.firmware_version!r}; "
+                "SDO writes are refused"
             )
-        if (
-            need_published
-            and driver is not None
-            and not driver.published
-            and self.access_level < ENGINEER_LEVEL
-            and not self.verified
-        ):
+        if need_published and not driver.published and self.access_level < ENGINEER_LEVEL:
             raise ConfigError(
-                f"node {self.node}: firmware not verified and its DRIVERLIST file {driver.source} is not a "
-                f"published file; SDO writes need access level {ENGINEER_LEVEL}"
+                f"node {self.node}: its DRIVERLIST file {driver.source} is not a published file; "
+                f"SDO writes need access level {ENGINEER_LEVEL}"
             )
 
     def _download(self, index: int, sub: int, value: int, what: str, size: int = 2) -> None:
@@ -867,6 +844,13 @@ class Motor:
             raise SdoTimeoutError(
                 f"node {self.node}: {what} timed out, result unknown; do not retry. Reconnect and re-read."
             ) from exc
+        finally:
+            if index == 0x6072:
+                self._new_torque_epoch()
+
+    def _new_torque_epoch(self) -> None:
+        with self._torque_epoch_lock:
+            self._torque_epoch += 1
 
     @contextlib.contextmanager
     def _unknown_result_blocks_writes(self):
@@ -963,6 +947,7 @@ class Motor:
         stop,
         page_select: bool,
         expected: int | None,
+        marks_pending: bool,
     ) -> int:
         """The last checks before the download, after the round-trip reads: a stop or a lower access level
         may have landed during them. The driver file cannot change: use_driver_file() waits for _op_lock."""
@@ -981,6 +966,7 @@ class Motor:
         # RAM or EEP: an EEP write also changed RAM 01-11 at once while the drive kept its power-on mode
         # (bench 2026-11-19, OMS2MD1 V100b and V101b)
         mode_write = pid == "01-11" and not limit_table
+        needs_configure = marks_pending and not limit_table and entry.apply.strip().upper() == "C"
         if mode_write:
             self._invalidate_modes()
         if invalidate:
@@ -1000,9 +986,13 @@ class Motor:
         except BaseException:
             if mode_write:  # result unknown: keep it pending, also over a boot-up seen meanwhile
                 self._set_mode_pending()
+            if needs_configure:
+                self._mark_config_pending()
             raise
         if mode_write:  # again: a boot-up seen during the download must not clear it
             self._set_mode_pending()
+        if needs_configure:
+            self._mark_config_pending()
         try:
             back = self._sdo.read_u16(index, sub)
         except DexmartError as exc:  # the download was acknowledged: written, as for a mismatch no block
@@ -1058,6 +1048,19 @@ class Motor:
             self._download(MAINTENANCE_INDEX, 0, CONFIGURE, f"maintenance command {CONFIGURE:04X}h")
             with self._cond:
                 self._mode_pending = False
+                self._config_pending = False
+
+    @property
+    def config_pending(self) -> bool:
+        """An Apply-C row (RAM or EEP) was written in this session, or its write ended with an unknown result,
+        and no acknowledged configure(), NMT reset or boot-up has followed. Not seen: writes by another tool
+        or an earlier session."""
+        with self._cond:
+            return self._config_pending
+
+    def _mark_config_pending(self) -> None:
+        with self._cond:
+            self._config_pending = True
 
     def clear_alarm_history(self, *, confirm: bool = False) -> None:
         if not confirm:
@@ -1162,7 +1165,8 @@ class Motor:
     def _write_net_io(
         self, x: int, stop, logic_read_under_lock: int | None = None, writer: object | None = None
     ) -> None:
-        with self._op_lock:
+        x_0_goes_first = self._session.stops_first() if not x else contextlib.nullcontext()
+        with self._op_lock, x_0_goes_first:
             self._check_writable()
             with self._net_io_x(x, stop, logic_read_under_lock, writer) as logic:
                 try:
@@ -1209,13 +1213,14 @@ class Motor:
                 self._clear_net_io_locked()
 
     def _clear_net_io_locked(self) -> None:
-        self._check_writable()
-        self._require_control()
-        logic_read_under_lock = self._net_io_logic() if self.net_io_logic_row else None
-        refusal = self.net_io_stop_refusal(logic_read_under_lock)
-        if refusal:
-            raise SafetyError(f"{refusal}; X = 0 not written")
-        self._write_net_io(0, None, logic_read_under_lock)
+        with self._session.stops_first():
+            self._check_writable()
+            self._require_control()
+            logic_read_under_lock = self._net_io_logic() if self.net_io_logic_row else None
+            refusal = self.net_io_stop_refusal(logic_read_under_lock)
+            if refusal:
+                raise SafetyError(f"{refusal}; X = 0 not written")
+            self._write_net_io(0, None, logic_read_under_lock)
 
     @contextlib.contextmanager
     def _net_io_x(
@@ -1258,19 +1263,12 @@ class Motor:
 
     def _require_net_io(self, x: int, logic_read_under_lock: int | None = None) -> int | None:
         self._require_control()
-        driver = self.driver
-        gated = driver is not None and not driver.published and self.access_level < ENGINEER_LEVEL
         logic = logic_read_under_lock
         if logic is None and self.net_io_logic_row:
             logic = self._net_io_logic()
         refusal = self.net_io_stop_refusal(logic)
         if x and refusal:
             raise SafetyError(refusal)
-        if driver is not None and gated and (x or refusal):
-            raise SafetyError(
-                f"node {self.node}: the DRIVERLIST file {driver.source} is not a published file; "
-                f"Net IO X needs access level {ENGINEER_LEVEL}"
-            )
         if logic:
             raise SafetyError(
                 f"node {self.node}: 09-16 = {logic:04X}h inverts Net IO inputs; X = 0 would switch them on, not written"
@@ -1314,7 +1312,8 @@ class Motor:
             self._net_io_writer = None
             if not self._net_io_written:
                 return False
-            self._net_io_off_locked()
+            with self._session.stops_first():
+                self._net_io_off_locked()
             return True
 
     def _check_net_io_owner(self) -> None:
@@ -1377,14 +1376,19 @@ class Motor:
         data = self._require_data_file()
         return _monitor.read_diagnosis(self._sdo, data.diagnosis, data.optables)
 
-    def read_dynamic(self, page: int, stop=None) -> dict[str, "_monitor.Reading"]:
+    def read_dynamic(self, page: int | None = None, stop=None) -> dict[str, "_monitor.Reading"]:
         """Select a dynamic page with RAM 09-17, then read 3000h. Does not clear prepare().
+        page: None reads dynamic_page as it is when this runs.
         stop: optional callable checked right before the page write; True refuses it (SafetyError)."""
         driver = self._require_data_file()
-        if page not in driver.dynamic:
-            raise ConfigError(f"page {page} not in {sorted(driver.dynamic)}")
-        self._catalog["09-17"].check_raw(page)  # the file limits 09-17 to 0..3
         with self._dynamic_lock:  # another thread must not switch pages between select and read
+            if page is None:
+                page = self.dynamic_page
+            if page is None:
+                raise ConfigError("no dynamic page selected")
+            if page not in driver.dynamic:
+                raise ConfigError(f"page {page} not in {sorted(driver.dynamic)}")
+            self._catalog["09-17"].check_raw(page)  # the file limits 09-17 to 0..3
             if self.read_raw("09-17", "ram") != page:
                 self._write(
                     "09-17",
@@ -1395,6 +1399,7 @@ class Motor:
                     driver=driver,
                     page_select=True,
                     stop=stop,
+                    marks_pending=False,
                 )
             return _monitor.read_items(self._sdo, driver.dynamic[page])
 
@@ -1418,6 +1423,43 @@ class Motor:
         if after != page:
             raise PageChangedError(f"watch page changed from {page} to {after} during the HWEEP read")
         return _monitor.HwInfo(page, readings)
+
+    def select_hw_page(self, page: int, stop=None) -> "_monitor.HwInfo":
+        """A_HMI's 進階設定 page select: write the page to RAM 09-17 (Apply C, so config_pending is set), then
+        read_hw_info(), as one step against read_dynamic(). Refused unless the file's WatchPage register is
+        RAM 09-17; a page outside the file's 09-17 range is refused, never clipped. The page becomes
+        dynamic_page unless the write was refused (unsent, or aborted by the drive), also when its result is
+        unknown or its read-back failed.
+        stop: optional callable checked right before the page write and again before the HWEEP read; True
+        refuses the step (SafetyError)."""
+        driver = self._require_data_file()
+        register = driver.watch_page
+        if register is None or modbus_to_sdo(register) != ParamId.parse("09-17").address("ram"):
+            where = "no page register" if register is None else f"page register {register:04X}h"
+            raise ConfigError(
+                f"{driver.model}{driver.fw} V{driver.version}: {where}, not RAM 09-17; page {page} not written"
+            )
+        with self._dynamic_lock:
+            previous, self.dynamic_page = self.dynamic_page, page
+            try:
+                self._write(
+                    "09-17",
+                    page,
+                    "ram",
+                    confirm=False,
+                    invalidate=False,
+                    driver=driver,
+                    page_select=True,
+                    stop=stop,
+                )
+            except _NOT_SENT:
+                self.dynamic_page = previous
+                raise
+            if stop is not None and stop():
+                raise _Stopped(
+                    f"node {self.node}: page {page} written to RAM 09-17; stopped before the HWEEP read"
+                )
+            return self.read_hw_info()
 
     # EMCY, heartbeat, error history (CANopen v8 §6, §7, §14.1)
     def _malformed(self, what: str, exc: ValueError) -> None:  # RX thread
@@ -1452,6 +1494,7 @@ class Motor:
             self._state = None
             if reset and applied:
                 self._mode_pending = False
+                self._config_pending = False
         if reset:
             self._invalidate_modes()
 
@@ -1794,6 +1837,8 @@ class Motor:
                     with self._unknown_result_blocks_writes():
                         self._session.send(Frame(_pdo.default_cob_id("rpdo", n, self.node), data))
                 finally:
+                    if any(e.index == 0x6072 for e in known[0].entries):
+                        self._new_torque_epoch()
                     if cia is not None:
                         cia.resend_stop_after_racing_write()
 
@@ -2148,10 +2193,11 @@ class Motor:
     ) -> None:
         """Send one MIT frame. No repeat: the caller's loop sets the rate.
 
-        tau is capped at the model's peak torque, but that caps only the feed-forward term: the drive adds
-        kp*(pos - p) + kd*(vel - v), which this SDK does not limit. send_mit waits for _op_lock, which
-        parameter writes, prepare(), read_pdo() and the other SDO calls of this motor hold for their whole
-        exchange: an SDO timeout there (sdo_timeout, 1 s default) can outlast the watchdog, which then sends FD.
+        tau is refused above the drive's own T_MAX (RAM 07-25, read by prepare()), but that caps only the
+        feed-forward term: the drive adds kp*(pos - p) + kd*(vel - v), which this SDK does not limit.
+        send_mit waits for _op_lock, which parameter writes, prepare(), read_pdo() and the other SDO calls of
+        this motor hold for their whole exchange: an SDO timeout there (sdo_timeout, 1 s default) can outlast
+        the watchdog, which then sends FD.
         Do not mix those calls into a MIT loop on the same motor. blocking=False raises BusyError instead of
         waiting for _op_lock (used by Controller.send_mit_many)."""
         self._require_mit_id()
@@ -2160,10 +2206,6 @@ class Motor:
         try:
             limits = self._require_prepared()
             data = mit.encode_command(pos, vel, kp, kd, tau, limits)  # rejects NaN, Inf, out of range
-            if abs(tau) > self.model.peak_torque_nm:
-                raise SafetyError(
-                    f"tau={tau} exceeds {self.model.name} peak torque {self.model.peak_torque_nm} Nm"
-                )
             if data[:7] == mit.COMMAND_PREFIX:
                 # FF×7 FC/FD/FE are enter/exit/set-zero; other endings are undocumented. Never send them.
                 raise SafetyError(f"MIT values encode to a command frame {data.hex(' ')}; refused")

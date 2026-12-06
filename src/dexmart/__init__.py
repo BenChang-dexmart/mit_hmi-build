@@ -3,14 +3,13 @@
 from . import cia402, errors, mit, multidrive
 from .controller import Controller
 from .mit import MitLimits
-from .models import ModelSpec
 from .monitor import DiagReading, Reading
 from .motor import Identity, Motor, MotorState, WriteResult
 from .pdo import MapEntry
 from .snapshot import Snapshot, load_pelb, save_pelb
 from .transport.mock import MockDrive
 
-__version__ = "1.9.0"
+__version__ = "1.10.0"
 __all__ = [
     "Controller",
     "cia402",
@@ -20,7 +19,6 @@ __all__ = [
     "MapEntry",
     "MitLimits",
     "MockDrive",
-    "ModelSpec",
     "Motor",
     "MotorState",
     "Reading",

@@ -1,7 +1,9 @@
-"""Drive parameter addressing (CANopen v8 §8.2, §14.3) and the MIT overlay record."""
+"""Drive parameter addressing (CANopen v8 §8.2, §14.3) and the MIT overlay record (data/params.json)."""
 
+import json
 import re
 from dataclasses import dataclass
+from importlib.resources import files
 
 from .errors import ConfigError
 
@@ -71,3 +73,25 @@ class ParamSpec:
     raw_min: int = 0
     raw_max: int | None = None  # used only for rows the DRIVERLIST file marks reserved
     source: str = ""
+
+
+def _read() -> dict:
+    return json.loads(files("dexmart").joinpath("data", "params.json").read_text(encoding="utf-8"))
+
+
+def _param(entry: dict) -> ParamSpec:
+    ParamId.parse(entry["id"])  # reject ids without a CAN mapping
+    if "enum" in entry:
+        entry["enum"] = {int(k): v for k, v in entry["enum"].items()}
+    return ParamSpec(**entry)
+
+
+def load_params() -> dict[str, ParamSpec]:
+    """A malformed data/params.json raises ConfigError, not KeyError/TypeError."""
+    try:
+        specs = [_param(entry) for entry in _read()["params"]]
+    except ConfigError:
+        raise
+    except (ValueError, TypeError, KeyError, AttributeError) as exc:
+        raise ConfigError(f"data/params.json: malformed entry: {type(exc).__name__}: {exc}") from None
+    return {p.id: p for p in specs}

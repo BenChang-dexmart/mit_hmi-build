@@ -25,11 +25,10 @@ SDK 的用法從下面「快速開始」開始；HMI 操作見「視窗程式」
 ## 快速開始（模擬，不需硬體）
 
 ```python
-from dexmart import Controller, ModelSpec
+from dexmart import Controller
 
-model = ModelSpec(name="SIM", peak_torque_nm=10.0, verified_firmware=("OMS2MD1V100b 2026070210T11",))
-with Controller.mock() as bus:
-    m = bus.add_motor(6, model)
+with Controller.mock() as bus:                                # MockDrive 預設韌體 OMS2MD1V100b 2026070210T11
+    m = bus.add_motor(6)
     print(m.identity)
     m.prepare()
     m.enable()
@@ -49,7 +48,7 @@ sudo ip link set can0 up
 
 ```python
 with Controller.socketcan("can0") as bus:
-    m = bus.add_motor(6, "PJI106")
+    m = bus.add_motor(6)
     print(m.identity, m.read_param("07-23", "ram"))
 ```
 
@@ -59,7 +58,7 @@ with Controller.socketcan("can0") as bus:
 import time
 
 with Controller.socketcan("can0") as bus:
-    m = bus.add_motor(6, "PJI106")        # 01-11 = 6（出廠 EEP）
+    m = bus.add_motor(6)        # 01-11 = 6（出廠 EEP）
     m.prepare()                            # 範圍固定 12.5 rad / 65 rad/s / 18 Nm
     m.enable()
     state = m.wait_state(0.3)
@@ -85,15 +84,15 @@ with Controller.socketcan("can0") as bus:
 
 ### 看門狗（預設開啟）
 
-`enable()` 之後，超過 0.1 秒沒有呼叫 `send_mit`，SDK 會自動送 FD（Exit Motor Mode）；送失敗會重試到送出為止。之後 `send_mit` 會被拒絕，直到再呼叫 `enable()`，或 `disable()` 成功送出 FD（`disable()` 送失敗時看門狗保持 arm）。`send_mit` 送失敗不算餵狗。寫參數、`prepare()`、`read_pdo()` 期間 `send_mit` 會等待，SDO 逾時可能觸發看門狗：控制迴圈執行時不要在其他執行緒做這些事。控制迴圈較慢時用 `add_motor(node, model, watchdog=0.5)` 調整，或 `watchdog=None` 關閉；之後用 `set_watchdog(0.1)` 再打開時，若馬達已 enable 或送過 MIT，會立即開始計時。驅動器自己的通訊逾時預設關閉，而且會被 SDO 流量重置（見下文），所以不要只靠它。
+`enable()` 之後，超過 0.1 秒沒有呼叫 `send_mit`，SDK 會自動送 FD（Exit Motor Mode）；送失敗會重試到送出為止。之後 `send_mit` 會被拒絕，直到再呼叫 `enable()`，或 `disable()` 成功送出 FD（`disable()` 送失敗時看門狗保持 arm）。`send_mit` 送失敗不算餵狗。寫參數、`prepare()`、`read_pdo()` 期間 `send_mit` 會等待，SDO 逾時可能觸發看門狗：控制迴圈執行時不要在其他執行緒做這些事。控制迴圈較慢時用 `add_motor(node, watchdog=0.5)` 調整，或 `watchdog=None` 關閉；之後用 `set_watchdog(0.1)` 再打開時，若馬達已 enable 或送過 MIT，會立即開始計時。驅動器自己的通訊逾時預設關閉，而且會被 SDO 流量重置（見下文），所以不要只靠它。
 
-控制（MIT、Multi-Drive、CiA 402、Net IO X）的條件：同一型號的 `.mdi2` 與 `.ddi2`（檔頭 Model／FW／Version 相同）都在，或韌體在 `verified_firmware`。只有 `.mdi2`、或 `.ddi2` 不是同一型號時，只能讀寫參數；沒有 `.mdi2` 時只能原始讀取（2026-10-19 使用者決定）。1008h device name 不再限制控制（2026-11-09 使用者決定：測試用馬達常燒「test」等名稱）：名稱列在某型號的 `device_names` 時用該型號，否則用連線設定選的型號；力矩上限跟著這個型號，選錯時上限會錯（例如 PJI57 當成 PJI106，上限 60 Nm 而不是 14 Nm）。HMI 狀態列這時標「型號取自連線設定」，MIT Enable、CiA 402 Enable、Net IO 送出的確認框會寫出型號與峰值力矩，回答記入日誌；SDK 對每顆馬達記一次警告。例外：名稱列在別的型號、而指定的型號也有自己的名稱清單時仍拒絕（例如 PJI106 的馬達被指定成 PJI78）。實機步驟見 [docs/ACCEPTANCE.md](ACCEPTANCE.md)。
+控制（MIT、Multi-Drive、CiA 402、Net IO X）的條件只看驅動器（2026-12-03 使用者決定）：韌體對到的參數檔是已發行的檔案，且同一型號的 `.mdi2` 與 `.ddi2`（檔頭 Model／FW／Version 相同）都在。只有 `.mdi2`、或 `.ddi2` 不是同一型號時，只能讀寫參數；沒有 `.mdi2` 時只能原始讀取（2026-10-19 使用者決定）。馬達型號與 1008h device name 都不影響控制（2026-11-09：測試用馬達常燒「test」等名稱）。力矩上限是驅動器自己的值：MIT 的 tau 不能超過 T_MAX（RAM 07-25，`prepare()` 讀取；07-25 = 0 時用 MIT 文件的預設 18 Nm），CiA 402 力矩不能超過驅動器的 6072h（每次檢查都重讀）。實機步驟見 [docs/ACCEPTANCE.md](ACCEPTANCE.md)。
 
 ### 多馬達（同一條匯流排，mock 驗證）
 
 ```python
 with Controller.socketcan("can0") as bus:
-    motors = {n: bus.add_motor(n, "PJI106") for n in (6, 7)}
+    motors = {n: bus.add_motor(n) for n in (6, 7)}
     for m in motors.values():
         m.prepare(); m.enable()
     seqs = {n: m.wait_state(0.3).seq for n, m in motors.items()}
@@ -149,7 +148,7 @@ m.alarm_reset(confirm=True); m.configure(confirm=True)
 
 - 參數檔內的參數都可寫，範圍依檔案 Max／Min，與 A_HMI 相同；工程級（Lv 1）參數與參數檔標「保留」且沒有名稱的列要 `controller.access_level = 3`（預設 0；低於 3 時 `SafetyError`，2026-11-27 起）。保留列的意義未知，寫入後驅動器的反應 UNKNOWN，只寫同型號、同韌體驅動器讀出的值（`motor.write_refusal(entry, level)` 說明哪些列在該等級不寫）。MIT 相關參數（07-23～25 等）的範圍取自 MIT v7，但寫入前會再讀驅動器自己的 Max／Min，超出就不送出。PJI106 韌體 `OMS2MD1V100b 2026070210T11` 的 07-23～25 是 0..0，所以 MIT 範圍固定為 12.5 / 65 / 18（2026-10-05 實機）。
 - HMI 未連線時，參數分頁上方可選一個參數檔（內建或外部資料夾），離線查看全部參數的名稱與說明；數值、預設、最大、最小值與 Ram 欄都顯示「？」，不能寫入。也可在未連線時開啟 PELB 檔比對。連線後這一列隱藏。
-- HMI 工具 → 參數複製到多顆馬達…：把目前軸的 EEP 寫入其他在線馬達（金樣本複製）。09-19 一律不複製，09-xx 預設不複製；型號或韌體不同時紅字並再確認；每顆先備份 EEP 到設定資料夾的 `backups/`，寫入後讀回並列出差異。寫完要重新上電才生效。
+- HMI 工具 → 參數複製到多顆馬達…：把目前軸的 EEP 寫入其他在線馬達（金樣本複製）。09-19 一律不複製，09-xx 預設不複製；device name（1008h）或韌體不同時紅字並再確認；每顆先備份 EEP 到設定資料夾的 `backups/`，寫入後讀回並列出差異。寫完要重新上電才生效。
 - `configure(confirm=True)` 讓 Apply 為 C 的 RAM 值生效，不會把 RAM 存進 EEP（2026-10-05 實機，05-23）。
 - `read_monitor_engineer()`：上述韌體沒有 3049h，會丟 `ConfigError`。
 - 韌體沒有相符的參數檔時，只能用 `read_raw()` 讀取，但 MIT 控制照常可用。
@@ -203,7 +202,7 @@ md.set_speed_limit(60)                     # 必填，沒有預設值（rpm）
 md.svon(confirm=True); md.jog(60, confirm=True); md.wait_echo(0.5); md.istop(); md.free()
 
 c = m.cia402(); c.prepare()                 # 需要 01-11 = 5（CIA402_CAN）
-c.set_velocity_limit(2000)                  # 必填，沒有預設值；單位 inc/s（PJI106：20000 inc/rev）
+c.set_velocity_limit(2000)                  # 不設時用驅動器的 607Fh（0 或讀不到就拒絕）；單位 inc/s（PJI106：20000 inc/rev）
 c.set_mode(cia402.PROFILE_VELOCITY, confirm=True)
 c.enable_operation(confirm=True); c.set_velocity(2000, confirm=True); c.disable_voltage()
 ```
@@ -214,9 +213,9 @@ c.enable_operation(confirm=True); c.set_velocity(2000, confirm=True); c.disable_
 - echo 反映的是處理指令**之前**的狀態，要看下一筆 echo 才看得到指令效果。
 - CiA 402 PV 的速度單位是 inc/s：2000 = 6 rpm。
 - 01-11 只改 RAM 再 `configure()` 就會生效，但 **PDO 對應不會跟著換**：對應在上電時依 EEP 01-11 建立（0／1／2 是 MultiCMD，5 是 CiA 402 CAN）。EEP 01-11 = 5 的驅動器要用 Multi-Drive，得寫 EEP 01-11 = 2 再 `reset_node` 或重新上電（2026-11-12 實機）；EEP 是 6（MIT）時上電的對應就是 MultiCMD，只改 RAM 即可（2026-10-06 實機）。`reset_node` 會回到 EEP 的值。寫 RAM 01-11 後，在 `configure()`、NMT reset node 或重開機之前，所有 `prepare()` 都會拒絕（reset communication 不算，其他主站在匯流排上送的也一樣）。其他工具或先前的 Controller 寫的 RAM 01-11 偵測不到。寫 01-11、`configure()`、重開機後，Multi-Drive 與 CiA 402 物件都要重新 `prepare()`，PDO mapping 也要重新 `read_pdo()`（停止指令不受影響）。
-- CiA 402：`move_to` 與歸原會先讀驅動器的 6081h／6099h，超過 `set_velocity_limit` 就拒絕；PV／PT／CSV／CST 模式 `enable_operation` 前先把 60FFh／6071h 寫 0，CSP 把 607Ah 設成目前位置；operation enabled 時不能 `set_mode`；`switch_on` 要 `confirm=True`。
+- CiA 402：`move_to` 與歸原會先讀驅動器的 6081h／6099h，超過 `set_velocity_limit`（沒有設時為驅動器的 607Fh）就拒絕；PV／PT／CSV／CST 模式 `enable_operation` 前先把 60FFh／6071h 寫 0，CSP 把 607Ah 設成目前位置；operation enabled 時不能 `set_mode`；`switch_on` 要 `confirm=True`。
 - Multi-Drive：ALM_RST 要 `confirm=True`；NMT pre-op／stop／reset 前，SDK 會先對送過運轉指令的 Multi-Drive 送 FREE、對已啟用的 CiA 402 送 Disable voltage。
-- `set_torque` 的上限是峰值電流／max(型錄額定電流, 驅動器 6075h)（‰）；PJI106 的 6075h 是 15 A，上限 3000‰。驅動器實際用哪個基準：UNKNOWN，所以取較大者，上限不會超過峰值電流。
+- `set_torque` 與 6071h 寫入的上限是驅動器的 6072h（Max torque），每次檢查都重讀（PT、CST、Basic Joint Control 都一樣）；6072h 是 0 或讀不到時拒絕。PJI106 讀到 3000（2026-11-27 實機）。驅動器自己是否也限制在 6072h：UNKNOWN，見 [docs/ACCEPTANCE.md](ACCEPTANCE.md)。
 
 - 停止類指令一律不經任何閘門，寫入被封鎖或 `close()` 期間也送得出去：Multi-Drive 的 FREE、ISTOP、SVOFF、BRAKE，以及 CiA 402 的 Disable voltage、Quick stop、Halt、Shutdown、Disable operation（後兩者在較低狀態時改送 Disable voltage，避免把狀態機往上推）。
 - `close()` 先對所有馬達送 FD，再送 Multi-Drive FREE，最後送需要 SDO 的 CiA 402 Disable voltage。
@@ -231,9 +230,9 @@ c.enable_operation(confirm=True); c.set_velocity(2000, confirm=True); c.disable_
 | 寫 EEP、set_zero | 必須傳 `confirm=True` |
 | Alarm Reset、Configure、清除履歷、寫 Net IO、NMT 命令、1017h／1003h 寫入、PDO 設定、RPDO、SYNC | 必須傳 `confirm=True` |
 | SDO 寫入逾時 | 結果未知，之後封鎖寫入；需建立新的 Controller 並重新讀取 |
-| tau | 前饋 tau 超過型號峰值轉矩直接拒絕（Kp、Kd 產生的力矩不受限） |
+| tau | 前饋 tau 超過驅動器的 T_MAX（RAM 07-25）直接拒絕（Kp、Kd 產生的力矩不受限） |
 | MIT 控制迴圈中斷 | 看門狗預設 0.1 秒後送 FD |
-| CiA 402 速度／力矩 | 速度要先 `set_velocity_limit()`；力矩上限為峰值／max(額定, 6075h) |
+| CiA 402 速度／力矩 | 速度上限為 `set_velocity_limit()`，沒有設時為驅動器的 607Fh（0 或讀不到時拒絕）；力矩上限為驅動器的 6072h（0 或讀不到時拒絕） |
 | Multi-Drive JG | 要先 `set_speed_limit()` |
 | 寫 RAM 01-11 | `configure()` 或重開機前，`prepare()` 一律拒絕 |
 
@@ -257,6 +256,6 @@ c.enable_operation(confirm=True); c.set_velocity(2000, confirm=True); c.disable_
 
 ## 開發
 
-架構、測試、mock、實機 bench 與發布流程見 [docs/DEVELOPMENT.md](DEVELOPMENT.md)。擴充方式：新型號加進 `src/dexmart/data/models.json`；新參數加進 `params.json`（只限 01～09 組）；新傳輸實作 `dexmart.transport.Transport` 的 `send`、`recv`、`close`。
+架構、測試、mock、實機 bench 與發布流程見 [docs/DEVELOPMENT.md](DEVELOPMENT.md)。擴充方式：新驅動器把已發行的 `.mdi2` 與 `.ddi2` 放進 `driverlist/`；新參數加進 `params.json`（只限 01～09 組）；新傳輸實作 `dexmart.transport.Transport` 的 `send`、`recv`、`close`。
 
 mock 與 vcan 測試通過，不代表實機已驗證。

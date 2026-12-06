@@ -43,7 +43,6 @@ app = App(
         "bitrate": 1_000_000,
         "nodes": str(args.node),
         "current": None,
-        "model": "PJI106",
         "sdo_timeout": 1.0,
     }
 )

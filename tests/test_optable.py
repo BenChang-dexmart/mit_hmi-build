@@ -46,7 +46,6 @@ def oms1():
     "key, mode, method, number, expected",
     [
         # Table03[0][1] = Table06 (SpeedMode1): row 2 holds '-' in every column but Digit, which lists Speed;
-        # DigitalSpeed[2] = '參數 03-03'
         ("Diag10", 0, 1, 2, "參數 03-03"),
         # Table03[1][1] = Table06; Duty is in Digit; mode 1 is Duty so it stays; DigitalDuty[5] = '參數 03-22'
         ("Diag11", 1, 1, 5, "參數 03-22"),

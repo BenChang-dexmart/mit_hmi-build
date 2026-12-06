@@ -29,6 +29,12 @@ from dexmart_hmi.i18n import T
 
 FW = "OMS2MD1V100b 2026070210T11"
 OD_LABEL = "CANopen OD（物件字典）"
+REFRESH_MS = od_page.REFRESH_MS
+
+
+@pytest.fixture(autouse=True)
+def no_refresh(monkeypatch):
+    monkeypatch.setattr(od_page, "REFRESH_MS", 10_000_000)
 
 
 def _dictionary():
@@ -37,7 +43,7 @@ def _dictionary():
 
 def _rows(**kw):
     from dexmart.catalog import build_catalog
-    from dexmart.models import load_params
+    from dexmart.params import load_params
 
     driver = driver_file_for(FW)
     args = {"driver": driver, "catalog": build_catalog(driver, load_params()), "locked": frozenset()}
@@ -706,6 +712,23 @@ def test_hiding_the_tab_ends_the_read_that_is_running(app, boxes, monkeypatch):
     assert _uploads_of_3045_after(app, monkeypatch, od, lambda: view.invoke(index)) == [("up", 0x3045, 3)]
 
 
+def test_another_tab_ends_the_read_that_is_running_and_queues_nothing(app, boxes, monkeypatch):
+    """Codex 2026-12-04: the job read the rest of its rows after a tab switch and queued the unread ones."""
+    od = _show(app)
+    _connect(app)
+    _settle(app)
+    start = len(app.controller.transport.sent)
+
+    def show_a_tab_that_reads_no_3045h():
+        app.notebook.select(app.pages["monitor"])
+        app.update()
+
+    assert _uploads_of_3045_after(app, monkeypatch, od, show_a_tab_that_reads_no_3045h) == [("up", 0x3045, 3)]
+    app.notebook.select(od)
+    _pump(app, 1.0)
+    assert [r for r in _sdo(app, start) if r[:2] == ("up", 0x3045)] == [("up", 0x3045, s) for s in range(4)]
+
+
 def test_a_stop_on_the_stop_thread_goes_out_before_the_rows_still_to_read(multi, monkeypatch):
     app = multi
     _quiet(monkeypatch, app)
@@ -1029,6 +1052,123 @@ def _write_object(app, od, iid, text, monkeypatch, answer=True):
     return asked
 
 
+def _refreshing(app, monkeypatch):
+    monkeypatch.setattr(od_page, "REFRESH_MS", REFRESH_MS)
+    od = _show(app)
+    _connect(app)
+    return od
+
+
+def _reads_of(app, start, index):
+    return [r for r in _sdo(app, start) if r[:2] == ("up", index)]
+
+
+def test_the_rows_in_view_refresh_by_themselves_with_the_monitor_page_polling(app, monkeypatch):
+    od = _refreshing(app, monkeypatch)
+    assert not app.pages["monitor"].hold.get()
+    drive = _drive(app)
+    drive.od[(0x6041, 0)] = 0x0640
+    od.tree.see("6041")
+    _until(app, lambda: od.tree.set("6041", "value") == "1600 (0x0640)")
+    assert od.tree.selection() == ()
+    drive.od[(0x6041, 0)] = 0x0250
+    _until(app, lambda: od.tree.set("6041", "value") == "592 (0x0250)")
+    assert od.tree.set("3001:0B", "value") == ""
+    assert not [r for r in _sdo(app) if r[0] == "down"]
+
+
+def test_a_hidden_tab_or_a_disconnect_stops_the_refresh(app, monkeypatch):
+    od = _refreshing(app, monkeypatch)
+    od.tree.see("6041")
+    _until(app, lambda: od.tree.set("6041", "value") != "")
+    app.notebook.select(app.pages["params"])
+    _pump(app, 0.3)
+    start = len(app.controller.transport.sent)
+    _pump(app, 1.5)
+    assert _reads_of(app, start, 0x6041) == []
+    app.notebook.select(od)
+    _until(app, lambda: _reads_of(app, start, 0x6041))
+    app.disconnect()
+    _until(app, lambda: app.controller is None)
+    assert od._tick_job is None
+
+
+@pytest.mark.parametrize("every_row_fails", [True, False], ids=["every row fails", "the last row fails"])
+def test_a_refresh_where_every_row_fails_backs_off_one_step_per_round(app, monkeypatch, every_row_fails):
+    """Codex 2026-12-04: an abort on every row in view counted as a good read, so polling stayed at 500 ms.
+    With other jobs queued a round runs as one job per row, so the round, not the job, decides."""
+    od = _refreshing(app, monkeypatch)
+    monkeypatch.setattr(app.worker, "busy", lambda: True)
+    od.tree.see("6041")
+    app.update()
+    in_view = [od._rows[i].entry for i in od._listed() if od.tree.bbox(i) and od._rows[i].entry.readable]
+    last = (in_view[-1].index, in_view[-1].sub)
+    read, reads = app.motor.read_object, []
+
+    def aborting(index, sub):
+        if index == 0x6041:
+            reads.append(time.monotonic())
+        if every_row_fails or (index, sub) == last:
+            raise SdoAbortError(6, index, sub, 0x06020000, "object does not exist")
+        return read(index, sub)
+
+    monkeypatch.setattr(app.motor, "read_object", aborting)
+    _until(app, lambda: reads)
+    _pump(app, 3.0)
+    if every_row_fails:
+        assert len(reads) == 3, reads  # 0.5 s, then 2 s: one step per round, not one per row
+    else:
+        assert len(reads) >= 5, reads
+
+
+def test_a_refresh_leaves_the_value_typed_in_an_open_dialog(app, boxes, monkeypatch):
+    od = _refreshing(app, monkeypatch)
+    app.set_access_level(3)
+    od.tree.see("1017")
+    _double_click(app, od, "1017")
+    _until(app, lambda: _object_dialogs(app))
+    [dialog] = _object_dialogs(app)
+    dialog.value.set("77")
+    _drive(app).od[(0x1017, 0)] = 55
+    _until(app, lambda: od.tree.set("1017", "value") == "55 (0x0037)")
+    assert dialog.value.get() == "77"
+    dialog.destroy()
+
+
+def test_a_rebuilt_tab_leaves_no_pending_refresh_of_the_old_page(app, monkeypatch):
+    od = _refreshing(app, monkeypatch)
+    job = od._tick_job
+    assert job is not None
+    app.set_language("en")
+    app.update_idletasks()
+    try:
+        assert not od.winfo_exists() and job not in app.tk.splitlist(app.tk.call("after", "info"))
+    finally:
+        app.set_language("zh_TW")
+        app.update()
+
+
+def test_a_pp_start_from_the_controlword_is_capped_at_the_drives_607fh(app, boxes, monkeypatch):
+    """Chaim 2026-12-03: 6040h 0x1F in PP from the OD tab, the CiA 402 window never enabled."""
+    od = _show(app)
+    _connect(app)
+    app.set_access_level(3)
+    drive = _drive(app)
+    drive.ram[(1, 11)] = 5
+    drive.od[(0x6060, 0)] = drive.od[(0x6061, 0)] = 1
+    drive.od[(0x6081, 0)] = 1000
+    _settle(app)
+    for word in ("0x06", "0x07", "0x0F", "0x1F"):
+        _write_object(app, od, "6040", word, monkeypatch)
+        _until(app, lambda: not app.worker.busy())
+    _pump(app, 0.3)
+    assert drive.controlwords[-1] == 0x0F
+    assert any(T("沒有速度上限：驅動器的 607Fh（最大輪廓速度）是 0 或讀不到") in str(b) for b in boxes)
+    drive.od[(0x607F, 0)] = 1000
+    _write_object(app, od, "6040", "0x1F", monkeypatch)
+    _until(app, lambda: drive.controlwords[-1] == 0x1F)
+
+
 def test_the_access_column_says_what_the_access_type_means(app):
     od = _show(app)
     _connect(app)
@@ -1206,6 +1346,90 @@ def test_an_emergency_stop_keeps_a_queued_object_write_that_is_itself_a_stop(app
     gate.set()
     _until(app, lambda: app.param_writes == 0)
     assert ("down", int(iid, 16), 0) in _sdo(app, start)
+
+
+def _cia402_ready_with_a_typed_6040h_dialog(app, monkeypatch):
+    od = _show(app)
+    _connect(app)
+    app.set_access_level(3)
+    drive = _drive(app)
+    drive.ram[(1, 11)] = 5
+    drive.ram[(5, 23)] = 500
+    _settle(app)
+    app.open_cia402()
+    page = app.cia402.page
+    page.do_prepare()
+    _until(app, lambda: app.motor.cia402().prepared)
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda *a, **k: True)
+    _double_click(app, od, "6040")
+    _until(app, lambda: _object_dialogs(app))
+    [dialog] = _object_dialogs(app)
+    return drive, page, dialog
+
+
+def test_an_enable_confirmed_before_a_stop_word_typed_in_the_od_tab_does_not_energize_the_motor(
+    app, boxes, monkeypatch
+):
+    drive, page, dialog = _cia402_ready_with_a_typed_6040h_dialog(app, monkeypatch)
+    gate = threading.Event()
+    app.worker.submit(lambda: gate.wait(5))
+    page.do_enable()
+    assert page._busy
+    dialog.value.set("0")
+    dialog._ok()
+    gate.set()
+    _until(app, lambda: not page._busy and app.param_writes == 0)
+    _pump(app, 0.3)
+    assert 0x0F not in drive.controlwords and drive.controlwords[-1:] == [0x00]
+    assert app.motor.cia402().state() == "switch_on_disabled"
+
+
+def test_a_stop_word_typed_in_the_od_tab_after_the_last_check_of_a_running_enable_does_not_energize_the_motor(
+    app, boxes, monkeypatch
+):
+    drive, page, dialog = _cia402_ready_with_a_typed_6040h_dialog(app, monkeypatch)
+    c = app.motor.cia402()
+    past_the_last_check, stop_confirmed = threading.Event(), threading.Event()
+    walk = c.enable_operation
+
+    def enable_operation(**kwargs):
+        past_the_last_check.set()
+        stop_confirmed.wait(5)
+        return walk(**kwargs)
+
+    monkeypatch.setattr(c, "enable_operation", enable_operation)
+    page.do_enable()
+    _until(app, past_the_last_check.is_set)
+    dialog.value.set("0")
+    dialog._ok()
+    stop_confirmed.set()
+    _until(app, lambda: not page._busy and app.param_writes == 0)
+    _pump(app, 0.3)
+    assert set(drive.controlwords) == {0x00} and c.state() == "switch_on_disabled"
+
+
+@pytest.mark.parametrize("fault", ["sdo_abort", "sdo_timeout"], ids=["refused", "lost"])
+def test_a_stop_word_typed_in_the_od_tab_that_the_drive_did_not_confirm_is_an_error_box(
+    app, boxes, monkeypatch, fault
+):
+    od = _show(app)
+    _connect(app)
+    app.set_access_level(3)
+    drive = _drive(app)
+    _settle(app)
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda *a, **k: True)
+    _double_click(app, od, "6040")
+    _until(app, lambda: _object_dialogs(app))
+    [dialog] = _object_dialogs(app)
+    _until(app, lambda: not app.worker.busy())
+    drive.inject = fault
+    dialog.value.set("2")
+    dialog._ok()
+    _until(app, lambda: app.param_writes == 0)
+    _pump(app, 0.3)
+    assert [(kind, title) for kind, title, *_ in boxes] == [("showerror", T("寫入 {o}", o="6040h"))]
+    assert T("已寫入") not in app.status_label.cget("text")
+    assert drive.controlwords == []  # no resend of a typed stop; ■, disconnect and close send Disable Voltage
 
 
 def test_net_io_all_off_drops_an_x_queued_from_the_od_tab(app, boxes, monkeypatch):

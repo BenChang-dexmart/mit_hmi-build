@@ -1,11 +1,14 @@
-# 進度（2026-12-02 更新）
+# 進度（2026-12-05 更新）
 
 ## 版本
 
-- 1.9.0（預先發行版，2026-12-02；2026-11-30）：Windows 插兩支 gs_usb 轉接器時，通道清單標出序號或 USB 位置；gs_usb 連線送不出去或沒有 Node 回應時自動搜尋所有 gs_usb 通道，找到的由使用者按 OK 才連線，找不到時錯誤框加註可能選錯通道。只在模擬下測過，實機見 `docs/ACCEPTANCE.md` 步驟 55。
-- 1.9.0（預先發行版，2026-12-02；2026-12-02）：gs_usb 通道號碼依 USB 位置（bus、孔位、位址）排序，連線、搜尋與 SDK 都用同一個排序，並以那一筆的 USB bus／address 開啟（Chaim 的雙通道轉接器在 Windows 上 CH0／CH1 對調）。雙通道轉接器 USB 位置較小的那半是不是外殼 CH0：UNKNOWN。只在模擬下測過，實機見 `docs/ACCEPTANCE.md` 步驟 64。
-- 1.9.0（預先發行版，2026-12-02；2026-11-26）：HMI 的 CANopen OD（物件字典）分頁（檢視選單開啟；依公司的 EDS 檔列出物件、展開時讀值；只有 EEP／RAM 參數物件可以改，走參數分頁的小算盤，其他一律唯讀）；13 個 EDS 檔內建並放進發行資料夾的 `eds/`。只在模擬下測過，實機見 `docs/ACCEPTANCE.md` 步驟 48。
-- 1.9.0（預先發行版，2026-12-02；2026-11-25）：HMI 的 CiA 402 視窗只留 PP、PV、PT、Homing，拿掉 CSP、CSV、CST（會議決定：PC 做不到毫秒級同步控制；SDK 不變）。只在模擬下測過，PT 的行為沒有改。
+- 1.10.0（準備中，分支 `docs/release-1.10.0`）：要交給客戶的版本，內容是下面 1.9.0 那幾項加上 PR #22～#28（見 `CHANGELOG.md` 1.10.0 段）。版號由使用者 2026-12-05 決定：Chaim 手上已有一份 CI 建置、內容不同的 1.9.0，不再沿用 1.9.0。還沒有 tag，也沒有 Release；使用者 2026-12-07 上機測試後再決定發布。客戶只拿 Windows 的 Setup.exe 與 PDF 說明書，.deb 只留在 repo（使用者決定）。
+- Release 頁的現況（2026-12-05，`git ls-remote --tags build origin`、`gh release list`）：兩個 remote 都沒有 v1.9.0 tag。公司 repo（origin）的 tag 到 v1.7.1，Release 頁標 Latest 的是 1.6.1；個人的 build repo 只有 v1.8.0（預先發行版）。
+- 1.9.0（CI 建置交給 Chaim 測試，沒有 tag 與 Release；2026-11-30）：Windows 插兩支 gs_usb 轉接器時，通道清單標出序號或 USB 位置；gs_usb 連線送不出去或沒有 Node 回應時自動搜尋所有 gs_usb 通道，找到的由使用者按 OK 才連線，找不到時錯誤框加註可能選錯通道。只在模擬下測過，實機見 `docs/ACCEPTANCE.md` 步驟 55。
+- 1.9.0（CI 建置交給 Chaim 測試，沒有 tag 與 Release；2026-12-02）：gs_usb 通道號碼依 USB 位置（bus、孔位、位址）排序，連線、搜尋與 SDK 都用同一個排序，並以那一筆的 USB bus／address 開啟（Chaim 的雙通道轉接器在 Windows 上 CH0／CH1 對調）。Linux 實機（2026-12-02，只讀，沒有存 capture）：外殼 CH0 是 USB 位置較小的那半；Windows 上的 port path 與 HMI 顯示的通道號碼還沒看過，見 `docs/ACCEPTANCE.md` 步驟 64。
+- 1.9.0（CI 建置交給 Chaim 測試，沒有 tag 與 Release；2026-11-26）：HMI 的 CANopen OD（物件字典）分頁（檢視選單開啟；依公司的 EDS 檔列出物件、展開時讀值；只有 EEP／RAM 參數物件可以改，走參數分頁的小算盤，其他一律唯讀）；13 個 EDS 檔內建並放進發行資料夾的 `eds/`。只在模擬下測過，實機見 `docs/ACCEPTANCE.md` 步驟 48。
+- 1.9.0（CI 建置交給 Chaim 測試，沒有 tag 與 Release；2026-11-25）：HMI 的 CiA 402 視窗只留 PP、PV、PT、Homing，拿掉 CSP、CSV、CST（會議決定：PC 做不到毫秒級同步控制；SDK 不變）。只在模擬下測過，PT 的行為沒有改。
+- 1.10.0（2026-12-03，PR #26）：控制只看驅動器的參數檔，不再有馬達型號；MIT 力矩範圍用 07-25，CiA 402 力矩上限用 6072h；移除 `--model`。只在模擬下測過，實機見 `docs/ACCEPTANCE.md` 步驟 66～68。
 - 預先發行版：1.7.1（tag `v1.7.1`，2026-11-19）= 1.7.0 加上當天實機發現的修正（01-11 寫入 EEP 後要 Configure 或重新上電才能 Enable，實機步驟 42 (r)；沒有 MIT 回授時的訊息）。1.7.0（tag `v1.7.0`）只有 tag，沒有安裝檔（建置時 Actions 儲存額度已滿）。內容：自動搜尋、參數頁搜尋、MIT 多軸控制視窗等，見 `CHANGELOG.md`。自動搜尋與參數搜尋已在 Linux 實機驗收（步驟 43 (o)(p)）；MIT 多軸控制同日在 Linux 實機跑過（兩顆 PJI106 空載，步驟 42 (p)(q)：Enable、送出目標、Disable、Esc、拉桿、占用拒絕、20 Hz、500 Hz、切斷一顆電源的跳脫；(k)(l) 與 ERROR-PASSIVE 的原因還開著）；Windows 項目還沒有實機驗收，所以不是正式版，待辦見 `docs/GO_LIVE_1.7.0.md`。
 - 正式版（Latest）：1.6.1（tag `v1.6.1`，2026-11-16，master）：1.6.0 加上 2026-11-16 的實機逐項補測與修正（緊急停止會清 Net IO、Homing 檢查、不開總覽也追蹤離線、PT／CST Enable 要求 05-23、小算盤沿用寫入對象；都在 PJI106 實機測過，步驟 22、31～34、36 與「兩軸實機」）。
 - 1.6.0（tag `v1.6.0`，2026-11-16）：1.5.1 加上 UART（USB 轉 RS-485，Linux 實機測過，步驟 35；Windows 上的 UART 還沒跑過）、2026-11-13 全專案審查的修正、幫助 → 檢視日誌、背景偵測與 CAN 介面狀態提示（後三項只在模擬下測過）。
@@ -31,9 +34,15 @@
 
 ## 只在 mock
 
+- 2026-12-03：Net IO 視窗「立即傳送」（Chaim 12-03；程式啟動時預設勾選，選擇保留到關閉程式，照 A_HMI；點 X 就走「送出訊號」的同一條路，讀取與停止（全部取消、急停）不會觸發立即傳送，停止只送 X = 0）；Mini-Master 控制中的拒絕訊息改指向 ■ 緊急停止 (Esc)（「停止執行」只停清單、不停馬達）。實機（操作員 2026-12-03，PJI106 node 6）：點 X0／X1 各送一筆寫入，正常；快速連點與停止競態未在實機測過，見 `docs/ACCEPTANCE.md` 步驟 69。
+- 2026-12-03：Chaim 意見（照 A_HMI）：寫過生效方式為 C 的參數後工具列 C 閃爍到 Configure 為止（SDK `Motor.config_pending`，每個寫入路徑都算，監視頁 Dynamic 選頁除外）；存取等級 3 的驅動器資料加「頁碼」與 Configure 按鈕（`Motor.select_hw_page` 寫 RAM 09-17 再讀該頁，換頁後問要不要 Configure；超出 .mdi2 09-17 範圍的頁被拒絕）。實機：操作員 2026-12-03 在 PJI106 用當天的版本（頁碼清單改為只列 0～09-17 Max 之前）做完 `docs/ACCEPTANCE.md` 步驟 70，頁碼 0～3、換頁、Configure 提問正常。只在 mock 測過：換頁途中停止、換軸、中斷連線、存取等級下降或任一軸開始 MIT 時不寫、不讀、不問 Configure；排隊中的 Dynamic 讀取不把舊頁寫回（`Motor.dynamic_page`）；.ddi2 沒有命名的頁。
+- 2026-12-03：Mini-Master 指令清單開啟只顯示、「開始執行」才送、「停止執行」暫停（不送幀給驅動器）、再按「開始執行」從下一行繼續（Chaim 12-03）；繼續前重新檢查整份清單並再確認；暫停時已排隊的那一行不送出（以前停止後仍會送出）。實機步驟 72 待操作員；暫停後驅動器狀態已改變時繼續的行為 UNKNOWN（步驟 72）。
+- 2026-12-06（分支 `fix/od-stop-in-order`，由 `fix/stop-priority-advisory` 移來，取代 `fix/stops-never-queue` 與 `fix/stop-priority`，那兩個分支不合併）：停止送出時其他 SDO 讀寫先讓開。送停止的執行緒在 `Session.stops_first()` 裡登記（一個 dict，不拿鎖、不等待）；其他傳輸在拿 node 鎖之前呼叫 `Session.let_stops_go()`（`SdoClient` 的每一次讀取嘗試、每一筆寫入、`probe_node`），有別的執行緒的停止在送就等，每一筆最多 0.1 秒（`SECONDS_A_TRANSFER_WAITS_FOR_STOPS`），然後照常去排隊；一個停止的登記從開始算起只算 2 × `sdo_timeout`，過了沒有人再等它。node 鎖（`threading.RLock`）、`Session._sdo_lock`（`threading.Lock`）、`sdo_exchange` 與回覆的配對都沒有改。登記的範圍：CiA 402 停止字、Halt／Shutdown／Disable operation 前的 6041h 讀取、Net IO X = 0 與它之前的 09-16 讀取（每一條路）、`zero_torque()`。mock 量測（Python 3.13.18，Linux 本機，改之前 → 改之後 `f83bcbd`，交錯各 10 次）：一筆不回應的讀取後停止字 0.60～0.90（中位數 0.90）→ 0.30 秒（逾時 0.3 秒），連續 4 次不回應的讀取 1.20～2.41（中位數 2.41）→ 0.20 秒（逾時 0.2 秒），連續 3000 次有回應的讀取中按下後先送出 2～2797（中位數 566）→ 1～4 筆；3.12.14 與 3.14.4 的數字在 CHANGELOG。Ctrl-C 落在登記裡（真的訊號，3.12.14 873 次、3.13.18 831 次、3.14.4 370 次）：之後的停止照常送出，別的執行緒的讀取最多多等 0.10 秒。停止送給不回應的 node 時另一軸的讀取一次最長停住：3.13／3.14 0.40 秒（逾時 0.4 秒），和改之前相同；3.11／3.12 1.20 秒（改之前 1.20～1.60 秒，既有）。仍然要等：正在進行的那一筆；按下那一刻已在等鎖的其他執行緒各一筆；分段讀取剩下的幾段。X = 0（等 X 寫入）與走寫入那條路的 X = 0／力矩歸零，在另一個停止同時在送時，握著鎖的那一筆寫入每次傳輸最多多等 0.1 秒。`build` 的 CI 2026-12-06 沒有執行（Actions 帳務），3.11 與 3.13 改在本機跑（conda-forge）；Windows 沒有測。實機步驟 75 待操作員。
+- 2026-12-06（分支 `fix/od-stop-in-order`，取代 `fix/od-stop-off-op-lock`，那個分支不合併）：OD 分頁寫 6040h:00h = 0／2 是 CiA 402 停止字（`Cia402.stop_from_object`，過寫入閘門、仍在 `_op_lock` 下、仍是背景工作佇列裡的一筆）；按下確認時 `App.count_stop(m)`；`enable_operation` 在開始前與每一筆寫入前看 `Motor.stop_count` 與呼叫端的 `stop`（不在 `_stop_lock` 裡問），CiA 402 視窗傳 `stop=check`；沒有確認的停止字再送一次後拋出。實機步驟 74 待操作員。
+- 2026-12-03（Chaim，分支 `feat/od-refresh-controlword`）：OD 分頁畫面上看得到的列每 0.5 秒自動重讀（分頁在前景、上一次讀完才讀、失敗時拉長間隔）；CiA 402 沒有呼叫端速度上限時以驅動器的 607Fh 為上限（每次讀取，0 或讀不到就拒絕），PP 從 OD 寫 6040h = 0x1F 不必先在 CiA 402 視窗 Enable。實機步驟 71 待操作員；607Fh 實際值與驅動器自己是否限制速度 UNKNOWN。
 - 2026-11-30：OD 分頁存取等級 3 寫入任何可寫物件（`Motor.write_object`、`object_route`，`ObjectDialog`）；控制中只准寫該控制自己的物件，CiA 402 命令物件讓停止送 Disable Voltage、3014h 讓停止清 X；第二軸 CiA 402 命令與 SDO 的 Multi-Drive 命令拒絕。實機步驟 56 待操作員；驅動器收到 OD 寫入的 6040h、6060h、PDO 設定等之後怎麼動作 UNKNOWN。
-- 2026-12-02：監視頁間隔下限 20 ms、預設 50 ms、顯示實際更新週期；馬達運轉中、Net IO 輸入開著或停止命令還在送時下限 100 ms；一輪讀不完時接著讀（背景有其他工作排隊時不接著讀）；背景工作結果在忙時每 5 ms 取一次。只在 mock 測過，實機量測是 `docs/ACCEPTANCE.md` 步驟 65。
-- 2026-12-02：Windows 只交付 Setup.exe，程式裝成資料夾（PyInstaller onedir）；捷徑圖示指向安裝的 `DexmartHMI.ico`；OD 分頁寬度改為最少 12 字寬。Wine 上編譯、安裝、執行、解除安裝過（開啟到啟動紀錄：單一 exe 4.5～5.2 秒，資料夾版 1.9～2.6 秒）；Windows 實機的秒數與捷徑圖示待使用者確認，CI 的 Windows 建置尚未跑。
+- 2026-12-02：監視頁間隔下限 20 ms、預設 50 ms、顯示實際更新週期；馬達運轉中、Net IO 輸入開著或停止命令還在送時下限 100 ms。Linux 實機（PJI106，1 Mbps）通過 `docs/ACCEPTANCE.md` 步驟 65 (a)(c)(d)：設 50／100 ms 量到 51／101 ms，設 20 ms 約 38 ms，MIT 送出與 Net IO 開著時 100～109 ms。(b)、Windows、其他 bitrate 未量；「背景有工作排隊時不接著讀」只在 mock 測過。
+- 2026-12-02：Windows 只交付 Setup.exe（`Dexmart_hmi_setup.exe`，精靈可選繁體中文或 English），程式裝成資料夾（PyInstaller onedir）；捷徑圖示指向安裝的 `DexmartHMI.ico`；OD 分頁寬度改為最少 12 字寬；標題列改白底、logo 用原色。Wine 上編譯、安裝、執行、解除安裝過（開啟到啟動紀錄：單一 exe 4.5～5.2 秒，資料夾版 1.9～2.6 秒）；Windows 實機的秒數與捷徑圖示待使用者確認，CI 的 Windows 建置尚未跑。
 - 2026-11-30：Chaim 回饋中不需決定的項目：OD 分頁與檢視選單改名「CANopen OD（物件字典）」；小算盤點數值直接帶入顯示欄；監視更新間隔預設 100 ms 且記住所選值；數據紀錄器檔案第一列為欄位名稱；診斷頁不列 Hide 狀態列，IOFunction 列顯示 ON／OFF 與功能名稱。只在 mock 測過。
 - 2026-11-30：MIT 多軸控制的速度欄與速度拉桿（Chaim 意見 14；範圍 ±1.75 rad/s、每格 0.1，與單軸相同；Enable 時速度從 0 開始；拖拉桿、Enter、送出目標都送該列速度）。測試與 verify（`run.sh mit_group`，解碼 MIT 幀的速度）只在 mock；實機步驟 42(s) 待操作員。
 - 2026-12-01：Mini-Master 在存取等級 3 送會讓馬達運轉的幀（Chaim 11-30 第 16 條，取代 11-11 的決定）：每一幀解讀成 SDK 裡送同一幀的呼叫（`minimaster.plan_motion`：`Controller.nmt`／`send_sync`、`Motor.prepare`+`enable`、`send_mit`、`set_zero`、`write_raw`、`write_net_io`、`Cia402` 與 `MultiDrive` 的方法），停止走既有的 `Controller.run_stops` 與 FD；每幀或每份清單確認一次；MIT 連續送出中、其他視窗控制該 Node、Node 未連線時拒送；UART 等級 3 另可送運轉的 Multi-Drive／Lite 廣播（急停送 FREE），FC6 仍不送。手打的 MIT FC 0.1 秒後由 watchdog 送 FD。Mini-Master 的 Net IO 控制由 `Motor.net_io_writer` 判斷（最後一次 X ≠ 0 的寫入者；別人寫 X、確認過的 X = 0、任何停止都會清掉），確認框之後再檢查停止與其他視窗。實機步驟 61 待操作員。
@@ -62,7 +71,7 @@
 
 - 標準 PT（4）／CST（10）不出力的原因、Basic Joint Control 的 Kp／Ks 可用範圍（Ks = 300 振盪）；HMI 力矩模式大於 100‰、帶負載未測（負方向 2026-11-16 通過）；PP／PV 加減速 2000 不起步的原因（要問公司的問題整理在 `docs/COMPANY_QUESTIONS.md`）。
 - PJI57；帶負載；同一條匯流排多顆同時運轉。
-- Windows：Setup.exe 的 WinUSB 在實際電腦上自動綁定、程式碼簽章、100%／125%／150% 縮放版面、寫入與控制、UART（RS-485）。
+- Windows：程式碼簽章、100%／125%／150% 縮放版面、1.9.0 起的新安裝精靈（資料夾版、繁中／English）在實機安裝與換版疊裝，以及下面列出以外的寫入與控制。已在實機做過的：1.8.0 的 Setup.exe 在 Windows 11 實機裝好 WinUSB 後 gs_usb 連上 node 6，MIT Enable／Disable 與 Esc 正常（`docs/ACCEPTANCE.md` 1.8.0 發布版實機段）；UART 在 Windows 11 實機連線與寫 EEP 正常（同段）。
 - UART：Reset Drive（DTR）在只有 A／B 兩線的轉接器上沒有作用；RS232（站號 17）、其他型號、一條 RS-485 線多台驅動器沒有測（使用者 2026-11-16：只需要再做 Windows 的 RS-485，其他型號跟 CAN 一致，先不接多台）；拔掉 USB 轉接器後要手動 ✖ 再 ✔（使用者 2026-11-16 決定維持）。
 - 其他 UNKNOWN：`docs/ACCEPTANCE.md`「待查」與「已知限制」。
 

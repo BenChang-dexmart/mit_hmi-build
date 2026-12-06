@@ -773,7 +773,7 @@ def _load(found: FileSet) -> DriverFile:
 def driver_file_for(firmware: str, external: Path | None = None) -> DriverFile | None:
     """The file set whose header matches this exact 100Ah string, or None. No fallback to a nearby version
     (spec A §4). The revision letter and build stamp after the version ('b 2026070210T11') are ignored here:
-    the files carry none. The verified_firmware list in models.json compares the full string."""
+    the files carry none."""
     for key, found in scan_files(external).files.items():
         if firmware_matches(firmware, *key):
             return _load(found)

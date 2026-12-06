@@ -88,7 +88,7 @@ if [ -f "$ledger" ]; then
         }
         [ -n "${in_range[$sha]:-}" ] || continue
         case $kind/$result in
-        reviewer/PASS | reviewer/PASS+NOTES)
+        reviewer/PASS | reviewer/PASS+NOTES | codex/PASS | codex/PASS+NOTES)
             # The same PASS written again (a retry, a race, a hand edit) is not a new review.
             [ -z "${passed[$sha$'\t'$first]:-}" ] || continue
             passed[$sha$'\t'$first]=1

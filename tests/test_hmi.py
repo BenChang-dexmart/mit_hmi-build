@@ -22,7 +22,7 @@ from dexmart.frame import Frame
 from dexmart.motor import NET_IO_X
 from dexmart.pdo import default_cob_id
 from dexmart_hmi import worker
-from dexmart_hmi.minimaster import Holder, RunKind
+from dexmart_hmi.minimaster import Holder, ListState, RunKind
 
 FWD = 1
 
@@ -33,6 +33,28 @@ def test_status_mapping_follows_a_hmi():
     assert worker.classify(SdoAbortError(6, 0x3001, 1, 0x06090030, "value")) == worker.CMD_DENY
     assert worker.classify(TransportError("x")) == worker.LINK_ERROR
     assert worker.classify(ConfigError("x")) == worker.REFUSED
+
+
+def test_velocity_cap_refusals_are_explained_in_chinese(rig):
+    """Codex 2026-12-04: a caller-cap overrun and a CSP step refusal fell back to the generic refusal text."""
+    from dexmart import cia402
+
+    _controller, motor, drive = rig
+    drive.ram[(1, 11)] = 5
+    c = motor.cia402()
+    c.prepare()
+    c.set_velocity_limit(100)
+    c.set_mode(cia402.CSP, confirm=True)
+    c.enable_operation(confirm=True)
+    cases = [
+        (lambda: c.set_profile(velocity=101, confirm=True), "速度超過設定的速度上限"),
+        (lambda: c.set_position(c.csp_target + 10**6, confirm=True), "CSP 目標位置與上一個目標相差太多"),
+    ]
+    for call, text in cases:
+        with pytest.raises(SafetyError) as refused:
+            call()
+        assert worker.describe(refused.value).startswith(text)
+    c.disable_voltage()
 
 
 class FakeBus:
@@ -154,7 +176,6 @@ def app(tmp_path, monkeypatch):
         "bitrate": 1000000,
         "nodes": "6",
         "current": None,
-        "model": "PJI106",
         "sdo_timeout": 0.5,
     }
     try:
@@ -426,6 +447,16 @@ def test_about_box_points_to_the_third_party_notices_in_both_languages(app, monk
     _pump(app, 1.0)
     assert len(infos) == 2 and all("THIRD-PARTY-NOTICES.txt" in text for text in infos)
     assert "第三方開放原始碼元件" in infos[0] and "third-party open-source components" in infos[1]
+
+
+def test_language_switch_keeps_the_net_io_immediate_send_choice(app):
+    app.netio.page.instant.set(False)
+    app.set_language("en")
+    _pump(app, 1.0)
+    assert not app.netio.page.instant.get()
+    app.set_language("zh_TW")
+    _pump(app, 1.0)
+    assert not app.netio.page.instant.get()
 
 
 def test_language_switch_rebuilds_and_keeps_the_connection(app):
@@ -841,6 +872,60 @@ def test_net_io_send_goes_out_without_a_confirm_box(multi, monkeypatch):
     assert page.motion_on() and page.pending_bits() == set()
 
 
+def test_net_io_click_sends_at_once_with_immediate_send_ticked_by_default(multi, monkeypatch):
+    def no_box(*a, **k):
+        raise AssertionError("an immediate send opened a confirm box")
+
+    monkeypatch.setattr(multi, "confirm", no_box)
+    page, drive = _net_io(multi, {(9, 1): FWD, (9, 4): ALM_RST})
+    written = _net_io_writes(monkeypatch, page.motor)
+    assert page.instant.get()
+    page._rows[0][1].invoke()
+    _until(multi, lambda: drive.od[(0x3014, 0)] == 1 and not page._sending and page._drive_x == 1)
+    page._rows[3][3].event_generate("<Button-1>")
+    _until(multi, lambda: drive.od[(0x3014, 0)] == 0b1001 and not page._sending and page._drive_x == 0b1001)
+    page._rows[0][2].event_generate("<Button-1>")
+    _until(multi, lambda: drive.od[(0x3014, 0)] == 0b1000 and not page._sending and page._drive_x == 0b1000)
+    assert written == [1, 0b1001, 0b1000] and page.pending_bits() == set()
+
+
+def test_net_io_reads_and_cleared_ticks_never_send(multi, monkeypatch):
+    _quiet(monkeypatch, multi)
+    page, drive = _net_io(multi, {(9, 1): FWD, (9, 4): ALM_RST}, x=1)
+    written = _net_io_writes(monkeypatch, page.motor)
+    page.refresh()
+    _pump(multi, 0.5)
+    page.clear_ticks()
+    _pump(multi, 0.3)
+    assert written == [] and drive.od[(0x3014, 0)] == 1 and page.pending_bits() == {0}
+
+
+def test_net_io_click_without_immediate_send_waits_for_the_send_button(multi, monkeypatch):
+    _quiet(monkeypatch, multi)
+    page, drive = _net_io(multi, {(9, 1): FWD, (9, 4): ALM_RST})
+    written = _net_io_writes(monkeypatch, page.motor)
+    page.instant.set(False)
+    page._rows[3][1].invoke()
+    _pump(multi, 0.3)
+    assert written == [] and page.pending_bits() == {3}
+    page.instant.set(True)
+    _pump(multi, 0.3)
+    assert written == [] and page.pending_bits() == {3}
+    page.write()
+    _until(multi, lambda: drive.od[(0x3014, 0)] == 0b1000 and not page._sending)
+    assert written == [0b1000]
+
+
+def test_net_io_immediate_click_refusal_goes_to_the_status_bar_while_mit_streams(multi, monkeypatch):
+    boxes = []
+    monkeypatch.setattr("tkinter.messagebox.showwarning", lambda *a, **k: boxes.append(a))
+    page, drive = _net_io(multi, {(9, 1): FWD, (9, 16): 1})
+    monkeypatch.setattr(multi, "mit_active", lambda: True)
+    page._rows[0][1].invoke()
+    _pump(multi, 0.3)
+    assert not boxes and "09-16" in multi.status_label.cget("text") and drive.od[(0x3014, 0)] == 0
+
+
 def test_net_io_refusal_goes_to_the_status_bar_while_mit_streams(multi, monkeypatch):
     boxes = []
     monkeypatch.setattr("tkinter.messagebox.showwarning", lambda *a, **k: boxes.append(a))
@@ -986,7 +1071,6 @@ def test_settings_file_of_the_wrong_shape_is_ignored(tmp_path, monkeypatch):
         "bitrate": 1_000_000,
         "nodes": "6",
         "current": None,
-        "model": "PJI106",
         "sdo_timeout": 1.0,
     }
     assert merge_settings(defaults, {"connection": 5}, {}) == defaults
@@ -998,14 +1082,14 @@ def test_settings_file_of_the_wrong_shape_is_ignored(tmp_path, monkeypatch):
                 "sdo_timeout": 1e9,
                 "bitrate": "fast",
                 "channel": ["x"],
-                "model": "PJI78",  # saved by the old connection dialog or 進階設定: ignored
+                "model": "PJI78",
                 "drive_model": "PJI57",
             }
         },
         {},
     )
     assert merged["nodes"] == "7" and merged["sdo_timeout"] == 1.0 and merged["bitrate"] == 1_000_000
-    assert merged["channel"] == "can0" and merged["model"] == defaults["model"]
+    assert merged["channel"] == "can0" and "model" not in merged and "drive_model" not in merged
     set_lang(["en"])
     assert lang() == "zh_TW"
     set_lang("en")
@@ -1362,7 +1446,6 @@ def test_saved_backend_that_no_longer_exists_falls_back_to_defaults(monkeypatch)
         "bitrate": 1_000_000,
         "nodes": "6",
         "current": None,
-        "model": "PJI106",
         "sdo_timeout": 1.0,
     }
     old = {"connection": {"backend": "retired_backend", "channel": "/dev/ttyACM0", "nodes": "1-4"}}
@@ -1550,11 +1633,11 @@ def test_cia402_pt_enable_need_the_drive_can_timeout(cia):
     assert "05-23" in cia.errors.pop() and drive.controlwords == [] and drive.od[(0x6061, 0)] == 0
 
 
-def test_cia402_pt_enable_is_refused_without_model_currents(cia, monkeypatch):
+def test_cia402_pt_enable_is_refused_while_6072h_is_0(cia):
     app = cia.app
     drive = _ready(cia)
     page = _page(app)
-    monkeypatch.setattr(app.motor.cia402(), "torque_limit", lambda mode=None: None)
+    drive.od[(0x6072, 0)] = 0
     page.pick_mode("pt")
     page.do_enable()
     _until(app, lambda: cia.errors and not page._busy)
@@ -1729,7 +1812,7 @@ def test_cia402_enable_sends_the_documented_sequence_and_records_the_center(cia)
     ]
     assert calls[0][1] == (1000,) and calls[1][1] == (1,) and calls[1][2] == {"confirm": True}
     assert calls[2][2] == {"velocity": 1000, "acceleration": 200000, "deceleration": 200000, "confirm": True}
-    assert calls[3][2] == {"confirm": True}
+    assert calls[3][2]["confirm"] is True and calls[3][2].keys() == {"confirm", "stop"}
     assert drive.od[(0x6061, 0)] == 1 and drive.od[(0x6081, 0)] == 1000
     assert drive.od[(0x6083, 0)] == 200000 and drive.od[(0x6084, 0)] == 200000
     assert drive.controlwords == [0x06, 0x07, 0x0F]  # shutdown, switch on, enable operation
@@ -2088,14 +2171,16 @@ def test_cia402_angle_and_target_show_the_offset_from_the_center(cia):
     assert offset in cia.asked[-1] and drive.od[(0x607A, 0)] == before
 
 
-def test_connect_picks_model_from_device_name(app, monkeypatch):
+def test_an_om11_drive_with_its_published_file_connects_with_control(app, monkeypatch):
     from dexmart import MockDrive
     from dexmart_hmi import app as app_mod
 
-    monkeypatch.setattr(app_mod, "_mock_drives", lambda nodes: [MockDrive(6)])
-    app.settings["model"] = "PJI78"  # the dialog says PJI78; the drive answers 01-OMS2C-N015RE
+    drive = MockDrive(6, device_name="01-OM11C-N010RE", firmware_version="OM11MD1V102b 2026092110")
+    monkeypatch.setattr(app_mod, "_mock_drives", lambda nodes: [drive])
     _connect(app)
-    assert app.motor.model.name == "PJI106" and app.model_source[6] == "device_name"
+    text = app.conn_text.cget("text")
+    assert app.motor.control_allowed and "不可控制" not in text and "型號" not in text
+    assert "01-OM11C-N010RE" in text and "OM11MD1V102b 2026092110" in text
 
 
 def test_connect_with_firmware_abort_is_online_raw_only(app, monkeypatch):
@@ -2115,7 +2200,7 @@ def test_connect_with_firmware_abort_is_online_raw_only(app, monkeypatch):
     _until(app, lambda: app.pages["monitor"].tree.exists("no-ddi2"), 5.0)
 
 
-def test_unverified_firmware_with_ddi2_and_known_device_has_full_control(app, monkeypatch):
+def test_firmware_of_another_build_date_with_the_same_file_has_full_control(app, monkeypatch):
     from dexmart import MockDrive
     from dexmart_hmi import app as app_mod
 
@@ -2126,26 +2211,20 @@ def test_unverified_firmware_with_ddi2_and_known_device_has_full_control(app, mo
     assert "不可控制" not in app.conn_text.cget("text") and app.motor.control_allowed
 
 
-def test_unknown_device_name_controls_with_the_settings_model_and_warns(app, monkeypatch):
-    # user decision 2026-11-09: the device name no longer gates control; the model (tau cap) comes from the
-    # connection settings, the status bar says so and every control confirm names the model and its peak torque
+def test_any_device_name_controls_and_confirms_name_the_node(app, monkeypatch):
     from dexmart import MockDrive
     from dexmart_hmi import app as app_mod
 
     drive = MockDrive(6)
-    drive.strings[0x1008] = "test"  # no model lists it
+    drive.strings[0x1008] = "test"
     monkeypatch.setattr(app_mod, "_mock_drives", lambda nodes: [drive])
     _connect(app)
     m = app.motor
-    assert m.control_allowed and m.model.name == "PJI106" and app.model_source[6] == "dialog"
-    assert "型號由 --model 指定" in app.conn_text.cget("text")
+    assert m.control_allowed and "test" in app.conn_text.cget("text")
     asked = []
     monkeypatch.setattr(app_mod.messagebox, "askyesno", lambda title, text, **k: asked.append(text) or False)
     assert app.confirm("Enable", "go?", m) is False
-    assert "test" in asked[0] and "PJI106" in asked[0] and "60" in asked[0]
-    app.model_source[6] = "device_name"
-    app.confirm("Enable", "go?", m)
-    assert asked[1] == "Node 6　PJI106\n\ngo?"  # every confirm names the node and model it acts on
+    assert asked == ["Node 6\n\ngo?"]
 
 
 def test_connect_with_duplicate_external_file_still_connects(app, monkeypatch, tmp_path):
@@ -2199,7 +2278,8 @@ def test_connect_writes_log_with_identity(app, tmp_path):
     _connect(app)
     text = _log_text(tmp_path)
     assert "start" in text and "Dexmart HMI" in text
-    assert "node=6 online" in text and "model='PJI106'" in text and "OMS2MD1V100b" in text
+    assert "node=6 online" in text and "device='01-OMS2C-N015RE'" in text and "OMS2MD1V100b" in text
+    assert "model=" not in text.split("node=6 online")[1].split("\n")[0]
 
 
 def test_run_logs_action_outcome(app, tmp_path, monkeypatch):
@@ -2882,6 +2962,83 @@ def test_diagnosis_hides_status_rows_and_shows_io_state_with_the_function(app):
     diag.tree.delete(*diag.tree.get_children())
     diag.show_unknown()
     assert diag.tree.exists("Diag16") and not diag.tree.exists("Diag15")
+
+
+def test_diagnosis_io_rows_are_green_when_on_and_red_when_off_in_bold(app):
+    from dexmart_hmi import theme
+
+    _connect(app)
+    _drive(app).od[(0x3046, 6)] = 0b10  # Diag17 (STO2) on, Diag16 (STO1) off
+    diag = _diag_refresh(app, lambda rows: "Diag17" in rows and rows["Diag17"].state)
+    assert "io_on" in diag.tree.item("Diag17", "tags") and "io_off" not in diag.tree.item("Diag17", "tags")
+    assert "io_off" in diag.tree.item("Diag16", "tags") and "io_on" not in diag.tree.item("Diag16", "tags")
+    assert "link" in diag.tree.item("Diag17", "tags")  # a parameter row keeps its link tag
+    assert str(diag.tree.tag_configure("io_on", "foreground")) == theme.OK
+    assert str(diag.tree.tag_configure("io_off", "foreground")) == theme.DANGER
+    for tag in ("io_on", "io_off"):
+        assert diag.tree.tag_configure(tag, "font")
+    assert not {"io_on", "io_off"} & set(diag.tree.item("Diag03", "tags"))  # a measured value has no state
+    _drive(app).od[(0x3046, 6)] = 0
+    _until(app, lambda: (diag.refresh(), "io_off" in diag.tree.item("Diag17", "tags"))[1])
+    assert "io_on" not in diag.tree.item("Diag17", "tags")
+
+
+def _io_state_tags(diag):
+    return {k: {"io_on", "io_off"} & set(diag.tree.item(k, "tags")) for k in ("Diag16", "Diag17")}
+
+
+def test_diagnosis_unknown_io_rows_carry_no_state_colour_after_disconnect(app):
+    _connect(app)
+    _drive(app).od[(0x3046, 6)] = 0b10
+    diag = _diag_refresh(app, lambda rows: "Diag17" in rows and rows["Diag17"].state)
+    assert _io_state_tags(diag) == {"Diag16": {"io_off"}, "Diag17": {"io_on"}}
+    app.disconnect()
+    assert diag.tree.set("Diag17", "value") == "？"
+    assert _io_state_tags(diag) == {"Diag16": set(), "Diag17": set()}
+
+
+def test_diagnosis_unknown_io_rows_carry_no_state_colour_after_a_failed_read(app, monkeypatch):
+    _connect(app)
+    _drive(app).od[(0x3046, 6)] = 0b10
+    diag = _diag_refresh(app, lambda rows: "Diag17" in rows and rows["Diag17"].state)
+    assert _io_state_tags(diag)["Diag17"] == {"io_on"}
+    _fail_reads(app, monkeypatch, "read_diagnosis")
+    _until(app, lambda: (diag.refresh(), diag.tree.set("Diag17", "value") == "？")[1])
+    assert _io_state_tags(diag) == {"Diag16": set(), "Diag17": set()}
+
+
+def test_io_state_tags_are_configured_before_link():
+    """Tk gives a tag configured earlier the win (theme.py note); the state colours must beat the link colour."""
+    import inspect
+
+    from dexmart_hmi import theme
+
+    src = inspect.getsource(theme)
+    link = src.index('tag_configure("link"')
+    assert src.index('tag_configure("io_on"') < link and src.index('tag_configure("io_off"') < link
+
+
+def test_diagnosis_io_detail_lists_the_function_codes(app):
+    _connect(app)
+    diag = _diag_refresh(app, lambda rows: "Diag19" in rows)
+    diag.tree.selection_set("Diag19")
+    diag.update()
+    text = diag.desc.cget("text")
+    assert diag.rows["Diag19"].functions in text and "23=STO-OUT2" in text
+    diag.tree.selection_set("Diag03")
+    diag.update()
+    assert "STO-OUT2" not in diag.desc.cget("text")
+
+
+def test_diagnosis_shows_the_io_state_output_header_spelled_right(app):
+    _connect(app)
+    diag = _diag_refresh(app, lambda rows: "Diag19" in rows)
+    heads = [diag.tree.set(i, "name") for i in diag.tree.get_children() if i.startswith("g:")]
+    assert "IO State Output" in heads and "IO State Ouput" not in heads
+    diag.tree.delete(*diag.tree.get_children())
+    diag.show_unknown()
+    heads = [diag.tree.set(i, "name") for i in diag.tree.get_children() if i.startswith("g:")]
+    assert "IO State Output" in heads and "IO State Ouput" not in heads
 
 
 def test_diagnosis_rows_without_a_parameter_explain_why_instead_of_opening_the_keypad(app, monkeypatch):
@@ -4260,13 +4417,13 @@ def test_copy_to_two_targets_marks_the_other_firmware_and_asks_again(app, copy_b
     dialog.destroy()
 
 
-def test_copy_marks_another_model(multi):
+def test_copy_marks_another_device_name(multi):
     from dataclasses import replace
 
     m7 = multi.controller.motors[7]
-    m7.model = replace(m7.model, name="PJI78")
+    m7._identity = replace(m7.identity, device_name="01-OMS1C-N010RE")
     dialog = _copy_dialog(multi)
-    assert dialog.mismatch == {7: "型號不同"}  # node 8 is offline, node 6 is the source
+    assert dialog.mismatch == {7: "裝置名稱不同"}
     dialog.destroy()
 
 
@@ -4603,15 +4760,6 @@ def _drive_of(app, node):
     return app.controller.transport.drives[node]
 
 
-def test_copy_params_marks_a_model_from_the_connection_settings(multi):
-    from dexmart_hmi import copy_params
-
-    multi.model_source[7] = "dialog"  # 1008h named no model: PJI106 only because the settings say so
-    dialog = copy_params.CopyDialog(multi)
-    assert "型號未確認" in dialog.mismatch[7]
-    dialog.destroy()
-
-
 def test_offline_file_window_names_its_file_and_disables_drive_buttons_until_connected(app):
     from pathlib import Path
 
@@ -4853,6 +5001,11 @@ def test_minimaster_parses_cansend_and_sends_only_safe_frames(app):
         plan(c, parse_cansend("206#0600000000"))  # SVON
 
 
+def _run_list(win, path) -> None:
+    win.load_list(path)
+    win.start_list()
+
+
 def test_minimaster_runs_a_command_list_and_refuses_one_with_an_unsafe_frame(app, monkeypatch, tmp_path):
     """A_HMI's .CL file (CMD / DELAY). A_HMI sends any frame; here the whole file passes the send rules first."""
     from dexmart_hmi.minimaster import parse_command_list
@@ -4877,45 +5030,47 @@ def test_minimaster_runs_a_command_list_and_refuses_one_with_an_unsafe_frame(app
         "send_frame",
         lambda text=None, then=None, *since: (reads.append(text), real(text, then, *since)),
     )
-    window.run_script(bad)
-    assert "3" in rec.errors.pop() and not reads and window._script is None  # not even the read of line 1
+    _run_list(window, bad)
+    assert "3" in rec.errors.pop() and not reads and window.list_state is ListState.LOADED  # not even line 1
     good = tmp_path / "good.CL"
     good.write_text("CMD 606#4001100000000000\nDELAY 5\nCMD 606#4041600000000000\n")
-    window.run_script(good)
-    assert window.run_button.instate(["disabled"]) and window.stop_button.instate(["!disabled"])
-    _until(app, lambda: window._script is None)
+    _run_list(window, good)
+    assert window.start_button.instate(["disabled"]) and window.stop_button.instate(["!disabled"])
+    _until(app, lambda: window.list_state is ListState.LOADED)
     assert reads == ["606#4001100000000000", "606#4041600000000000"] and not rec.errors
     window.cycle.set(True)  # again from the top until stopped
-    window.run_script(good)
+    window.start_list()
     _until(app, lambda: len(reads) >= 6)
-    window.stop_script()
+    window.stop_list()
     count = len(reads)
     for _ in range(20):
         app.update()
         time.sleep(0.005)
-    assert len(reads) <= count + 1 and window._script is None and window.run_button.instate(["!disabled"])
+    assert len(reads) <= count and window.list_state is ListState.PAUSED
+    assert window.start_button.instate(["!disabled"])
     window.cycle.set(False)
     timeout = tmp_path / "timeout.CL"
     timeout.write_text("CMD 607#4001100000000000\nCMD 606#4001100000000000\n")  # node 7 is not on the bus
-    window.run_script(timeout)
-    _until(app, lambda: window._script is None, 15.0)
+    _run_list(window, timeout)
+    _until(app, lambda: window.list_state is ListState.PAUSED, 15.0)
+    _pump(app, 0.05)
     assert "第 1 行" in rec.errors.pop() and reads[-1].startswith("607#") and len(drive.controlwords) == words
     stops = tmp_path / "stops.CL"
     stops.write_text("CMD 006#FFFFFFFFFFFFFFFD\nDELAY 1\nCMD 606#4001100000000000\n")  # FD, then a read
-    window.run_script(stops)
-    _until(app, lambda: window._script is None)
+    _run_list(window, stops)
+    _until(app, lambda: window.list_state is ListState.LOADED)
     assert reads[-2:] == ["006#FFFFFFFFFFFFFFFD", "606#4001100000000000"] and not rec.errors
 
     def dead():
         raise OSError("No buffer space available")
 
-    monkeypatch.setattr(app.motor, "disable", dead)  # a stop that cannot go out ends the list, with one box
-    window.run_script(stops)
-    _until(app, lambda: window._script is None)
+    monkeypatch.setattr(app.motor, "disable", dead)  # a stop that cannot go out pauses the list, with one box
+    window.start_list()
+    _until(app, lambda: window.list_state is ListState.PAUSED and rec.errors)
     assert (
         "第 1 行" in rec.errors[-1]
         and reads[-1].startswith("006#")
-        and window.run_button.instate(["!disabled"])
+        and window.start_button.instate(["!disabled"])
     )
 
 
@@ -5067,7 +5222,7 @@ def test_minimaster_level3_writes_go_through_the_sdk_rules_and_esc_stops_them(ap
     _until(app, lambda: drive.od[(0x3014, 0)] == 1)
     assert m.net_io_on and "Node 6" in rec.asked[-1]
     app.emergency_stop()
-    _until(app, lambda: drive.od[(0x3014, 0)] == 0)  # the Net IO stop (X = 0) of Controller.run_stops
+    _until(app, lambda: drive.od[(0x3014, 0)] == 0 and not app.stopping())  # run_stops' X = 0, then it ends
     drive.ram[(1, 11)] = 5
     drive.ram[(5, 23)] = 500
     words = len(drive.controlwords)
@@ -5398,16 +5553,16 @@ def test_minimaster_motion_command_list_confirms_once_and_ends_on_esc(app, monke
     app.motor.set_watchdog(1.0)
     path = tmp_path / "mit.CL"
     path.write_text("CMD 006#FFFFFFFFFFFFFFFC\nDELAY 30\nCMD 006#7FFF7FF000000800\nDELAY 30\n")
-    win.run_script(path)
-    assert "存取等級 3" in rec.errors.pop() and win._script is None
+    _run_list(win, path)
+    assert "存取等級 3" in rec.errors.pop() and win.list_state is ListState.LOADED
     app.access_level = 3
     win.cycle.set(True)
-    win.run_script(path)
+    win.start_list()
     assert len(rec.asked) == 1 and "MIT FC" in rec.asked[0] and "控制幀" in rec.asked[0]
     _until(app, lambda: drive.mit_frames.count(mit.ENTER_MOTOR_MODE) >= 2)
     assert len(rec.asked) == 1
     app.emergency_stop()
-    assert win._script is None
+    assert win.list_state is ListState.LOADED and win.at == 0
     sent = len(drive.mit_frames)
     _pump(app, 0.3)
     assert len(drive.mit_frames) == sent and drive.mit_frames[-1] == mit.EXIT_MOTOR_MODE
@@ -5670,8 +5825,7 @@ def test_minimaster_holds_a_node_it_set_running_and_refuses_its_own_mode_change(
     monkeypatch.undo()
     rec = _recorder(app, monkeypatch)
     win.send_frame("607#2B14300000000000")  # X = 0: the run ends
-    _until(app, lambda: drive7.od[(0x3014, 0)] == 0 and not win.held)
-    assert not app.control_holder(m7)
+    _until(app, lambda: drive7.od[(0x3014, 0)] == 0 and not win.in_flight and not app.control_holder(m7))
 
 
 def test_minimaster_holds_a_node_while_its_motion_job_waits_in_the_queue(app, monkeypatch):
@@ -6402,6 +6556,31 @@ def test_cia402_torque_guard_ends_quietly_when_a_stop_beats_its_next_write(cia, 
     _until(app, lambda: not c.enabled)
 
 
+def test_cia402_zero_during_the_ramp_cap_read_ends_the_ramp_quietly(cia, monkeypatch):
+    app = cia.app
+    drive = _ready(cia)
+    page = _page(app)
+    _enable_mode(cia, "pt")
+    c = app.motor.cia402()
+    read = c.read_object
+    landed = []
+
+    def read_object(index, sub=0):
+        if index == 0x6072 and not landed:
+            landed.append(True)
+            page._tq_target = 0
+            c.zero_torque()  # the zero lands while the cap read is under way
+        return read(index, sub)
+
+    monkeypatch.setattr(c, "read_object", read_object)
+    page._tq_target, page._tq_running = 100, True
+    page._torque_guard(app.motor, c, 100000, FAST_SLOPE, app.stop_gen)
+    assert drive.od[(0x6071, 0)] == 0 and page._stop_error is None and not page._tq_running
+    assert not c.stopped and drive.od[(0x6040, 0)] != 0x02
+    page.do_disable_voltage()
+    _until(app, lambda: not c.enabled)
+
+
 def test_cia402_a_torque_failure_is_shown_as_a_box(cia, monkeypatch):
     app = cia.app
     _ready(cia)
@@ -6641,9 +6820,9 @@ def test_tool_windows_and_confirms_name_the_axis(multi, monkeypatch):
     assert "Node 6" in multi.mit.title() and "Node 6" in multi.cia402.title()
     multi.select_axis(7)
     _pump(multi, 0.5)
-    assert "Node 7" in multi.mit.title() and "PJI106" in multi.cia402.title()
+    assert multi.mit.title().endswith("Node 7") and multi.cia402.title().endswith("Node 7")
     multi.confirm("Dynamic", "go?")
-    assert asked[0].startswith("Node 7　PJI106")
+    assert asked[0] == "Node 7\n\ngo?"
 
 
 def test_net_io_window_warns_before_hiding_an_input_that_runs_the_motor(multi, monkeypatch):
@@ -6934,27 +7113,26 @@ def test_clearing_history_needs_no_access_level_as_in_a_hmi(app, monkeypatch):
     assert cleared[-1] == "clear_com_error_history"
 
 
-def test_drive_model_auto_names_registered_drives_and_refuses_control_of_the_rest(app, monkeypatch):
+def test_a_drive_without_a_ddi2_is_named_as_not_controllable(app, monkeypatch):
     import json
+    from dataclasses import replace
 
     from dexmart import MockDrive
     from dexmart_hmi import app as app_mod
     from dexmart_hmi import theme
 
-    odd = MockDrive(7)
-    odd.strings[0x1008] = "test"  # no model lists it
-    monkeypatch.setattr(app_mod, "_mock_drives", lambda nodes: [MockDrive(6), odd])
-    app.settings.update(model="Auto", nodes="6,7")
+    monkeypatch.setattr(app_mod, "_mock_drives", lambda nodes: [MockDrive(6), MockDrive(7)])
+    app.settings.update(nodes="6,7")
     _connect(app)
-    known, unknown = app.controller.motors[6], app.controller.motors[7]
-    assert known.model.name == "PJI106" and app.model_source[6] == "device_name" and known.control_allowed
-    assert app.model_source[7] == "none" and not unknown.control_allowed and unknown.model.peak_torque_nm == 0
+    known, no_ddi2 = app.controller.motors[6], app.controller.motors[7]
+    no_ddi2._driver = replace(no_ddi2.driver, has_ddi2=False)
+    assert known.control_allowed and not no_ddi2.control_allowed
     app.select_axis(7)
     _pump(app, 0.5)
-    assert "馬達型號未辨識：不可控制" in app.conn_text.cget("text")
+    assert "不可控制" in app.conn_text.cget("text")
     app.save()
     saved = json.loads(theme._settings_path().read_text(encoding="utf-8"))["connection"]
-    assert "drive_model" not in saved and "model" not in saved  # the motor model is never saved
+    assert "drive_model" not in saved and "model" not in saved
 
 
 def test_connection_dialog_has_no_model_field(app):
@@ -8155,7 +8333,7 @@ def test_uart_multidrive_frees_every_driven_subid_and_keeps_failures(app, monkey
 
 def test_uart_multidrive_motion_needs_the_control_gate(app, monkeypatch):
     """Review 2026-11-13: the broadcast went out for a drive the SDK refuses to control."""
-    from dexmart_hmi.app import unknown_model
+    from dataclasses import replace
 
     errors = []
     monkeypatch.setattr("tkinter.messagebox.showerror", lambda *a, **k: errors.append(a))
@@ -8163,7 +8341,7 @@ def test_uart_multidrive_motion_needs_the_control_gate(app, monkeypatch):
     _connect(app)
     serial = app.controller.transport._port
     monkeypatch.setattr(app, "confirm", lambda *a, **k: True)
-    monkeypatch.setattr(app.motor, "model", unknown_model())
+    monkeypatch.setattr(app.motor, "_driver", replace(app.motor.driver, has_ddi2=False))
     page = app.md_window.page
     names = [n for n, _l in page.commands]
     page.rows[0]["cmd"].set(page.commands[names.index("SVON")][1])
@@ -9316,7 +9494,7 @@ def test_net_io_all_off_keeps_a_looping_minimaster_command_list_from_setting_x_a
     path = tmp_path / "netio.CL"
     path.write_text(f"CMD {_net_io_x_download(6, 1)}\nDELAY 50\nCMD {_net_io_x_download(6, 0)}\nDELAY 50\n")
     win.cycle.set(True)
-    win.run_script(path)
+    _run_list(win, path)
     _until(multi, lambda: drive.od[(0x3014, 0)] == 1)
     page.all_off()
     _until(multi, lambda: not multi.stopping() and drive.od[(0x3014, 0)] == 0)
@@ -9324,7 +9502,7 @@ def test_net_io_all_off_keeps_a_looping_minimaster_command_list_from_setting_x_a
     while time.monotonic() < end:
         _pump(multi, 0.01)
         assert drive.od[(0x3014, 0)] == 0
-    assert win._script is None and "已按停止" in rec.errors.pop()
+    assert win.list_state is ListState.PAUSED and "已按停止" in rec.errors.pop()
 
 
 @pytest.mark.parametrize("stop", ["all_off", "mit_disable"])
@@ -9430,7 +9608,7 @@ def test_minimaster_x_after_a_queued_net_io_window_send_is_refused(multi, monkey
     if script:
         path = tmp_path / "netio.CL"
         path.write_text(f"CMD {_net_io_x_download(6, 1)}\nDELAY 500\nCMD {_net_io_x_download(6, 2)}\n")
-        win.run_script(path)
+        _run_list(win, path)
     else:
         win.send_frame(_net_io_x_download(6, 1))
     _until(multi, lambda: drive.od[(0x3014, 0)] == 1 and not win.in_flight)
@@ -9442,7 +9620,10 @@ def test_minimaster_x_after_a_queued_net_io_window_send_is_refused(multi, monkey
     else:
         win.send_frame(_net_io_x_download(6, 2))
     gate.set()
-    _until(multi, lambda: not win.in_flight and not multi.worker.busy() and not win._script)
+    _until(
+        multi,
+        lambda: not win.in_flight and not multi.worker.busy() and win.list_state is not ListState.RUNNING,
+    )
     _pump(multi, 0.3)
     assert drive.od[(0x3014, 0)] == 1
     assert any("Net IO 控制中" in e for e in rec.errors)
@@ -9680,6 +9861,24 @@ def _minimaster_holds_node_6(multi, monkeypatch):
     return rec
 
 
+@pytest.mark.parametrize("action", ["net_io_window", "configure", "language"])
+def test_refusal_beside_a_minimaster_run_points_to_the_emergency_stop(multi, monkeypatch, action):
+    rec = _minimaster_holds_node_6(multi, monkeypatch)
+    multi.minimaster.stop_list()
+    if action == "net_io_window":
+        multi.netio.show()
+        _pump(multi, 0.2)
+        assert multi.netio.state() == "withdrawn"
+    elif action == "configure":
+        assert multi.refuse_while_controlled("Configure", multi.controller.motors[6])
+    else:
+        multi.set_language("en")
+        _pump(multi, 0.2)
+    text = rec.warnings[-1]
+    assert "Esc" in text and "■" in text
+    assert "在 Mini-Master 停止" not in text and "關閉該視窗" not in text
+
+
 @pytest.mark.parametrize("action", ["net_io_window", "cia402_enable", "mit_enable", "mit_group_window"])
 def test_no_other_control_path_starts_on_node_7_while_minimaster_holds_node_6(multi, monkeypatch, action):
     from dexmart import mit
@@ -9791,8 +9990,8 @@ def test_minimaster_command_list_runs_on_after_its_own_stop_line(app, monkeypatc
     path.write_text(
         f"CMD 206#0A00003200\nDELAY 50\nCMD {free}\nDELAY 50\nCMD 206#0A00003200\nDELAY 50\nCMD {free}\n"
     )
-    win.run_script(path)
-    _until(app, lambda: win._script is None)
+    _run_list(win, path)
+    _until(app, lambda: win.list_state is ListState.LOADED)
     _pump(app, 0.2)
     assert not rec.errors and len(_jg_sent(drive)) == 2
     assert drive.rpdo_log[-1][1].get((0x3051, 1)) == multidrive.code("FREE")
@@ -9865,6 +10064,43 @@ def test_cia402_motion_sends_are_refused_beside_minimaster(cia, monkeypatch, act
     monkeypatch.setattr(mm, "drives", lambda: False)
     page.do_disable_voltage()
     _until(app, lambda: not app.motor.cia402().enabled)
+
+
+def test_mit_page_refuses_tau_above_the_drives_t_max_before_any_fc(app, monkeypatch):
+    rec = _recorder(app, monkeypatch)
+    _connect(app)
+    page, drive = app.mit.page, _drive(app)
+    drive.ram[(7, 25)] = 20  # MIT_TMax 2.0 Nm
+    page.vars["tau"].set(3.0)
+    page.enable()
+    _until(app, lambda: not page._enabling)
+    _pump(app, 0.3)
+    from dexmart import mit
+
+    shown = " ".join(map(str, rec.errors + rec.warnings)) + app.status_label.cget("text")
+    assert [f for f in drive.mit_frames if f != mit.EXIT_MOTOR_MODE] == [] and "T_MAX" in shown
+
+
+def test_mit_page_refuses_when_t_max_drops_while_the_enable_confirm_is_open(app, monkeypatch):
+    rec = _recorder(app, monkeypatch)
+    _connect(app)
+    page, drive, m = app.mit.page, _drive(app), app.motor
+    m.prepare()
+    page.vars["tau"].set(3.0)
+
+    def confirm_then_lower_t_max(title, text, motor=None, **k):
+        drive.ram[(7, 25)] = 20  # MIT_TMax 2.0 Nm
+        m.prepare()
+        return True
+
+    monkeypatch.setattr(app, "confirm", confirm_then_lower_t_max)
+    page.enable()
+    _pump(app, 0.3)
+    from dexmart import mit
+
+    shown = " ".join(map(str, rec.errors + rec.warnings)) + app.status_label.cget("text")
+    assert [f for f in drive.mit_frames if f != mit.EXIT_MOTOR_MODE] == [] and "T_MAX" in shown
+    assert not page.active()
 
 
 def test_mit_page_stream_is_refused_while_minimaster_drives_the_node(app, monkeypatch):
@@ -9959,10 +10195,10 @@ def test_minimaster_list_sync_after_a_net_io_stop_on_its_rpdo_x_node_is_refused(
     monkeypatch.setattr(app.controller, "send_sync", lambda **k: syncs.append(1))
     path = tmp_path / "sync.CL"
     path.write_text(f"CMD {_multidrive_frame(6, 'NET_IO', data2=1)}\nDELAY 800\nCMD 080#\n")
-    win.run_script(path)
+    _run_list(win, path)
     _until(app, lambda: m.net_io_on and not win.in_flight)
     app.stop_net_io([m])
-    _until(app, lambda: win._script is None)
+    _until(app, lambda: win.list_state is ListState.PAUSED and rec.errors)
     assert not syncs
     assert any("已按停止" in e for e in rec.errors)
 
@@ -10056,13 +10292,13 @@ def test_minimaster_command_list_is_refused_without_a_confirm_while_a_stop_runs(
     stop.start()
     multi.stop_threads = (*multi.stop_threads, stop)
     try:
-        multi.minimaster.run_script(path)
+        _run_list(multi.minimaster, path)
     finally:
         gate.set()
         stop.join(5.0)
     _pump(multi, 0.5)
     assert not rec.asked and "已按停止" in rec.errors.pop()
-    assert multi.minimaster._script is None and drive.od[(0x3014, 0)] == 0
+    assert multi.minimaster.list_state is ListState.LOADED and drive.od[(0x3014, 0)] == 0
 
 
 def _stop_while_confirming(multi, rec, stop):
@@ -10095,7 +10331,7 @@ def test_minimaster_motion_is_not_sent_when_a_stop_or_another_window_came_during
         if script:
             path = tmp_path / "netio.CL"
             path.write_text(f"CMD {_net_io_x_download(6, 1)}\n")
-            win.run_script(path)
+            _run_list(win, path)
         else:
             win.send_frame(_net_io_x_download(6, 1))
         _until(multi, lambda: rec.errors and not win.in_flight)
@@ -10500,18 +10736,27 @@ def test_mit_group_is_stopped_by_the_emergency_stop(multi, monkeypatch):
     assert not drives[6].enabled and not drives[7].enabled and not page.active() and not _hmi_mit_threads()
 
 
-def test_mit_group_refuses_tau_above_peak_torque(multi, monkeypatch):
-    page, asked = _group(multi, monkeypatch)
-    import dataclasses
+def test_mit_group_refuses_tau_above_the_drives_t_max_before_any_fc(multi, monkeypatch):
+    from dexmart import mit
 
-    m7 = multi.controller.motors[7]
-    monkeypatch.setattr(m7, "model", dataclasses.replace(m7.model, peak_torque_nm=2.0))
-    page.rows[7]["tau"].set("3")  # inside the field range of +-5, above this peak
+    page, asked = _group(multi, monkeypatch)
+    drives = multi.controller.transport.drives
+
+    def sent_beyond_fd():
+        return [f for d in drives.values() for f in d.mit_frames if f != mit.EXIT_MOTOR_MODE]
+
+    drives[7].ram[(7, 25)] = 20  # MIT_TMax 2.0 Nm
+    page.rows[7]["tau"].set("3")
+    page.enable()
+    _until(multi, lambda: not page._enabling)
+    _pump(multi, 0.3)
+    assert not page.active() and sent_beyond_fd() == []
+    assert any("T_MAX" in str(a) for a in asked[1:])
+    asked.clear()
     page.enable()
     _pump(multi, 0.3)
-    drives = multi.controller.transport.drives
-    assert not page.active() and not any(d.enabled for d in drives.values())
-    assert asked and not isinstance(asked[0], str)  # a refusal box, no confirm
+    assert asked and not isinstance(asked[0], str) and "T_MAX" in str(asked[0])
+    assert sent_beyond_fd() == []
 
 
 def test_mit_group_emergency_stop_during_enable_disables_both(multi, monkeypatch):
@@ -10620,28 +10865,23 @@ def test_mit_group_disable_sends_fd_even_when_a_stream_stop_fails(multi, monkeyp
         real_stop()  # end the thread the broken stop() left running
 
 
-def test_mit_group_confirm_names_the_model_note_and_decline_starts_nothing(multi, monkeypatch, tmp_path):
-    multi.model_source[7] = "dialog"  # node 7's model was not identified from 1008h: the note is due
+def test_mit_group_confirm_lists_each_node_and_decline_starts_nothing(multi, monkeypatch, tmp_path):
     page, asked = _group(multi, monkeypatch)
     drives = multi.controller.transport.drives
-    m6, m7 = multi.controller.motors[6], multi.controller.motors[7]
-    assert multi.model_note(m6) == "" and multi.model_note(m7)
     monkeypatch.setattr(multi, "confirm", lambda title, text, *a, **k: asked.append(text) or False)
     page.enable()
     _pump(multi, 0.2)
-    assert asked[0].startswith(multi.model_note(m7))  # the model warning comes first
+    assert "Node 6　Kp" in asked[0] and "Node 7　Kp" in asked[0]
     assert not page.active() and not page.group and not any(d.enabled for d in drives.values())
     log_text = _log_text(tmp_path)
-    assert f"confirm what='Enable' node=7 model={m7.model.name!r} source='dialog' answer=False" in log_text
-    assert (
-        f"confirm what='Enable' node=6 model={m6.model.name!r} source='device_name' answer=False" in log_text
-    )
+    assert "confirm what='Enable' node=7 answer=False" in log_text
+    assert "confirm what='Enable' node=6 answer=False" in log_text
     monkeypatch.setattr(multi, "confirm", lambda title, text, *a, **k: asked.append(text) or True)
     page.enable()
     _until(multi, lambda: not page._enabling)
     assert drives[6].enabled and drives[7].enabled
     log_text = _log_text(tmp_path)
-    assert f"confirm what='Enable' node=7 model={m7.model.name!r} source='dialog' answer=True" in log_text
+    assert "confirm what='Enable' node=7 answer=True" in log_text
     page.disable()
     _pump(multi, 0.3)
     assert not drives[6].enabled and not drives[7].enabled and not _hmi_mit_threads()
@@ -10800,11 +11040,10 @@ def _radio(page, n):
 
 
 def _entry(page, n, key):
-    """The table entry of a node's field (rows start at 1, fields at column 4)."""
     from dexmart_hmi.mit_group_window import KEYS
 
     row = sorted(page.rows).index(n) + 1
-    return page.table.grid_slaves(row=row, column=4 + KEYS.index(key))[0]
+    return page.table.grid_slaves(row=row, column=3 + KEYS.index(key))[0]
 
 
 def _target(page, n):
@@ -10819,11 +11058,7 @@ def _press_enter(window, entry):
 
 
 def test_mit_group_radio_button_moves_the_sliders_to_that_axis(multi, monkeypatch):
-    import dataclasses
-
     page, _asked = _group(multi, monkeypatch)
-    m7 = multi.controller.motors[7]
-    monkeypatch.setattr(m7, "model", dataclasses.replace(m7.model, peak_torque_nm=2.0))
     assert page.selected.get() == 6 and "Node 6" in page.panel.cget("text")
     page.rows[6]["pos"].set("0.5")
     page.rows[7]["pos"].set("1.5")
@@ -10832,7 +11067,7 @@ def test_mit_group_radio_button_moves_the_sliders_to_that_axis(multi, monkeypatc
     assert page.scales["pos"].get() == pytest.approx(0.5)
     _radio(page, 7).invoke()
     assert page.selected.get() == 7
-    assert "Node 7" in page.panel.cget("text") and m7.model.name in page.panel.cget("text")
+    assert "Node 7" in page.panel.cget("text")
     assert page.scales["pos"].get() == pytest.approx(1.5)
     assert page.scales["kp"].get() == pytest.approx(30)
     assert page.scales["tau"].get() == pytest.approx(-1)
@@ -10840,13 +11075,12 @@ def test_mit_group_radio_button_moves_the_sliders_to_that_axis(multi, monkeypatc
     assert page.selected.get() == 7 and "Node 7" in page.panel.cget("text")
 
 
-def test_mit_group_tau_slider_range_is_the_smaller_of_5_and_the_peak_torque(multi, monkeypatch):
-    import dataclasses
-
+def test_mit_group_tau_slider_range_is_the_smaller_of_5_and_the_drives_t_max(multi, monkeypatch):
     page, _asked = _group(multi, monkeypatch)
-    for n, peak, limit in ((6, 8.0, 5.0), (7, 2.0, 2.0)):
-        m = multi.controller.motors[n]
-        monkeypatch.setattr(m, "model", dataclasses.replace(m.model, peak_torque_nm=peak))
+    drives = multi.controller.transport.drives
+    for n, t_max_raw, limit in ((6, 80, 5.0), (7, 20, 2.0)):  # 07-25 in 0.1 Nm
+        drives[n].ram[(7, 25)] = t_max_raw
+        multi.controller.motors[n].prepare()
         _radio(page, n).invoke()
         scale = page.scales["tau"]
         assert float(scale.cget("from")) == -limit and float(scale.cget("to")) == limit
@@ -10856,11 +11090,9 @@ def test_mit_group_tau_slider_range_is_the_smaller_of_5_and_the_peak_torque(mult
 
 
 def test_mit_group_slider_dragged_to_an_end_stays_inside_the_slider_range(multi, monkeypatch):
-    import dataclasses
-
     page, _asked = _group(multi, monkeypatch)
-    m = multi.controller.motors[7]
-    monkeypatch.setattr(m, "model", dataclasses.replace(m.model, peak_torque_nm=2.005))
+    multi.controller.transport.drives[7].ram[(7, 25)] = 21  # T_MAX 2.1 Nm
+    multi.controller.motors[7].prepare()
     _radio(page, 7).invoke()
     for k, scale in page.scales.items():
         lo, hi = float(scale.cget("from")), float(scale.cget("to"))
@@ -11765,7 +11997,7 @@ def test_monitor_dynamic_reader_passes_the_emergency_stop_check(app):
     monitor._dynamic_ok = True
     monitor.kind.set("dynamic")
     seen = []
-    app.motor.read_dynamic = lambda page, stop=None: seen.append(stop) or {}
+    app.motor.read_dynamic = lambda page=None, stop=None: seen.append(stop) or {}
     reader = monitor._reader()
     app.stop_gen += 1
     reader()
@@ -11789,7 +12021,7 @@ def test_dynamic_is_not_read_while_its_confirm_box_is_open(app, monkeypatch):
     monitor = app.pages["monitor"]
     _until(app, lambda: not monitor._pending)
     read = []
-    monkeypatch.setattr(app.motor, "read_dynamic", lambda page, stop=None: read.append(page) or {})
+    monkeypatch.setattr(app.motor, "read_dynamic", lambda page=None, stop=None: read.append(page) or {})
 
     def poll_while_the_box_is_open(*_a, **_k):
         monitor.refresh()
@@ -12066,7 +12298,7 @@ def test_hardware_version_shows_its_letter():
 def _drive_info_notes(app, monkeypatch):
     shown = []
     monkeypatch.setattr(
-        "dexmart_hmi.pages.NoteWindow", lambda master, title, sections: shown.append(sections)
+        "dexmart_hmi.pages.DriveInfoWindow", lambda app, motor, sections, page: shown.append(sections)
     )
     app.show_info()
     _until(app, lambda: shown, 30.0)
@@ -12116,7 +12348,7 @@ def test_drive_info_drops_the_hweep_rows_when_the_level_falls_during_the_read(ap
     monkeypatch.setattr(app.motor, "read_hw_info", read_after_the_level_drops)
     infos, shown = [], []
     monkeypatch.setattr("tkinter.messagebox.showinfo", lambda title, text, **k: infos.append(text))
-    monkeypatch.setattr("dexmart_hmi.pages.NoteWindow", lambda *a: shown.append(a))
+    monkeypatch.setattr("dexmart_hmi.pages.DriveInfoWindow", lambda *a: shown.append(a))
     app.show_info()
     app.access_level = 0
     lowered.set()
@@ -12130,7 +12362,7 @@ def test_an_open_drive_info_with_hweep_closes_when_the_level_drops(app):
     app.show_info()
 
     def windows():
-        return [w for w in app.winfo_children() if type(w).__name__ == "NoteWindow"]
+        return [w for w in app.winfo_children() if type(w).__name__ == "DriveInfoWindow"]
 
     _until(app, windows, 30.0)
     first = windows()[0]
@@ -12146,7 +12378,7 @@ def test_drive_info_opens_no_window_while_mit_streams(app, monkeypatch):
     _connect(app)
     app.access_level = 3
     shown, notes = [], []
-    monkeypatch.setattr("dexmart_hmi.pages.NoteWindow", lambda *a: shown.append(a))
+    monkeypatch.setattr("dexmart_hmi.pages.DriveInfoWindow", lambda *a: shown.append(a))
     monkeypatch.setattr(app, "mit_active", lambda: True)
     monkeypatch.setattr(app, "note", lambda text, *a: notes.append(text))
     app.show_info()
@@ -12164,3 +12396,617 @@ def test_drive_info_shows_the_serial_number_or_a_dash(app, monkeypatch):
     assert "SN (3082h): —" in _drive_info(app, monkeypatch)
     _drive(app).strings[0x3082] = "2036I04A0020"
     assert "SN (3082h): 2036I04A0020" in _drive_info(app, monkeypatch)
+
+
+def _blinks(app) -> list[str]:
+    """The C button's background over four blink ticks."""
+    colours = []
+    for _ in range(4):
+        app._config_tick()
+        colours.append(app.btn_config.cget("bg"))
+    return colours
+
+
+def _write_on_worker(app, m, pid, raw):
+    done = []
+    app.run(lambda: m.write_raw(pid, raw, "ram"), done.append, "test write")
+    _until(app, lambda: done, 30.0)
+
+
+def test_c_button_blinks_after_an_apply_c_write_until_configure(app, monkeypatch):
+    from dexmart_hmi import theme
+
+    asked = []
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda _t, text, **_k: asked.append(text) or True)
+    _connect(app)
+    assert _blinks(app) == [theme.ACCENT] * 4
+    _write_on_worker(app, app.motor, "03-05", 200)
+    assert _blinks(app) == [theme.ACCENT] * 4
+    _write_on_worker(app, app.motor, "01-04", 4000)
+    colours = _blinks(app)  # the 500 ms loop may have left either colour up: the phase is not fixed
+    assert set(colours) == {theme.WARN, theme.ACCENT} and colours[0::2] == [colours[0]] * 2
+    assert colours[1::2] == [colours[1]] * 2
+    app.configure_drive()
+    _until(app, lambda: not app.motor.config_pending, 30.0)
+    assert asked and _drive(app).maintenance == [0x0027]
+    assert _blinks(app) == [theme.ACCENT] * 4
+
+
+def test_c_button_blinks_for_the_current_axis_only(multi):
+    from dexmart_hmi import theme
+
+    six = multi.motor
+    assert six.node == 6
+    _write_on_worker(multi, six, "01-04", 4000)
+    multi.select_axis(7)
+    assert _blinks(multi) == [theme.ACCENT] * 4
+    multi.select_axis(6)
+    assert theme.WARN in _blinks(multi)
+    multi.disconnect()
+    assert _blinks(multi) == [theme.ACCENT] * 4
+
+
+def test_the_monitor_dynamic_page_select_does_not_blink_c(app):
+    from dexmart_hmi import theme
+
+    _connect(app)
+    done = []
+    app.run(lambda: app.motor.read_dynamic(2), done.append)
+    _until(app, lambda: done, 30.0)
+    assert _drive(app).ram[(9, 17)] == 2 and _blinks(app) == [theme.ACCENT] * 4
+
+
+def _drive_info_window(app):
+    assert app.set_access_level(3)
+    app.show_info()
+
+    def window():
+        return next((w for w in app.winfo_children() if type(w).__name__ == "DriveInfoWindow"), None)
+
+    _until(app, window, 30.0)
+    return window()
+
+
+def _text(window) -> str:
+    return window.text.get("1.0", "end")
+
+
+def test_drive_info_page_select_writes_09_17_asks_for_configure_and_reads_the_page(app, monkeypatch):
+    asked = []
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda _t, text, **_k: asked.append(text) or True)
+    _connect(app)
+    drive = _drive(app)
+    drive.hw_pages[2] = list(range(1000, 1032))
+    window = _drive_info_window(app)
+    assert tuple(window.page_box.cget("values")) == ("Page0", "Page1", "Page2", "Page3")  # .mdi2 09-17 Max
+    assert window.page.get() == "Page0" and "HWEEP（第 0 頁）" in _text(window)
+    window.page.set("Page2")
+    window._page_picked()
+    _until(app, lambda: drive.maintenance == [0x0027], 30.0)
+    _until(app, lambda: "HWEEP（第 2 頁）" in _text(window), 30.0)
+    assert drive.ram[(9, 17)] == 2 and "：1002" in _text(window)
+    assert asked[0].startswith("Node 6") and "09-17" in asked[0]
+    assert "Configure" in asked[1]
+    assert not app.motor.config_pending
+    assert app.pages["monitor"].page.get() == "Page2"  # A_HMI: one page index for Dynamic and HWInfor
+
+
+def test_drive_info_page_select_without_configure_leaves_c_blinking(app, monkeypatch):
+    from dexmart_hmi import theme
+
+    answers = iter([True, False])
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda *_a, **_k: next(answers))
+    _connect(app)
+    window = _drive_info_window(app)
+    window.page.set("Page1")
+    window._page_picked()
+    _until(app, lambda: "HWEEP（第 1 頁）" in _text(window), 30.0)
+    _pump(app, 0.3)
+    assert _drive(app).maintenance == [] and theme.WARN in _blinks(app)
+
+
+def test_drive_info_page_above_the_file_max_is_refused(app, monkeypatch):
+    errors = []
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda *_a, **_k: True)
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda _t, text, **_k: errors.append(text))
+    _connect(app)
+    window = _drive_info_window(app)
+    window.page.set("Page4")
+    window._page_picked()
+    _until(app, lambda: errors, 30.0)
+    assert "09-17" in errors[0] and "0..3" in errors[0]
+    assert _drive(app).ram[(9, 17)] == 0 and window.page.get() == "Page0"
+    assert _drive(app).maintenance == [] and not app.motor.config_pending
+
+
+def test_drive_info_offers_no_page_change_when_the_drive_has_no_hweep(app):
+    _connect(app)
+    _drive(app).hw_pages = None
+    window = _drive_info_window(app)
+    assert "不提供" in _text(window) and str(window.page_box.cget("state")) == "disabled"
+
+
+def test_drive_info_page_select_is_refused_while_mit_streams(app, monkeypatch):
+    notes = []
+    _connect(app)
+    window = _drive_info_window(app)
+    monkeypatch.setattr(app, "mit_active", lambda: True)
+    monkeypatch.setattr(app, "note", lambda text, *a: notes.append(text))
+    window.page.set("Page1")
+    window._page_picked()
+    _pump(app, 0.3)
+    assert notes and _drive(app).ram[(9, 17)] == 0 and window.page.get() == "Page0"
+
+
+def test_drive_info_writes_nothing_when_mit_started_during_the_page_confirm(app, monkeypatch):
+    asked = []
+
+    def answer(_t, text, **_k):
+        asked.append(text)
+        monkeypatch.setattr(app, "mit_active", lambda: True)  # an MIT group starts on another axis
+        return True
+
+    monkeypatch.setattr("tkinter.messagebox.askyesno", answer)
+    _connect(app)
+    window = _drive_info_window(app)
+    window.page.set("Page1")
+    window._page_picked()
+    done = []
+    app.run(lambda: None, done.append)
+    _until(app, lambda: done, 30.0)
+    _pump(app, 0.3)
+    assert len(asked) == 1 and window.page.get() == "Page0"
+    assert _drive(app).ram[(9, 17)] == 0 and _drive(app).maintenance == [] and not app.motor.config_pending
+
+
+def test_drive_info_reads_no_hweep_again_while_mit_streams(app, monkeypatch):
+    _connect(app)
+    drive = _drive(app)
+    window = _drive_info_window(app)
+    drive.hw_pages[0] = list(range(2000, 2032))
+    monkeypatch.setattr(app, "mit_active", lambda: True)
+    window.reread(window.flow(app.stop_gen))
+    done = []
+    app.run(lambda: None, done.append)
+    _until(app, lambda: done, 30.0)
+    assert "：2002" not in _text(window)
+
+
+def test_drive_info_page_change_writes_nothing_when_the_level_dropped_in_the_queue(app, monkeypatch):
+    def answer(*_a, **_k):
+        app.set_access_level(0)
+        return True
+
+    _connect(app)
+    window = _drive_info_window(app)
+    monkeypatch.setattr("tkinter.messagebox.askyesno", answer)
+    window.page.set("Page1")
+    window._page_picked()
+    done = []
+    app.run(lambda: None, done.append)
+    _until(app, lambda: done, 30.0)
+    assert _drive(app).ram[(9, 17)] == 0 and not app.motor.config_pending
+
+
+def test_drive_info_configure_button_sends_configure_and_reads_the_rows_again(app, monkeypatch):
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda *_a, **_k: True)
+    _connect(app)
+    drive = _drive(app)
+    window = _drive_info_window(app)
+    drive.hw_pages[0] = list(range(2000, 2032))
+    window.configure_button.invoke()
+    _until(app, lambda: "HW03　BusV校正值1：2002" in _text(window), 30.0)
+    assert drive.maintenance == [0x0027]
+
+
+def test_drive_info_closes_on_axis_switch_and_disconnect(multi, monkeypatch):
+    def windows():
+        return [w for w in multi.winfo_children() if type(w).__name__ == "DriveInfoWindow"]
+
+    _drive_info_window(multi)
+    multi.select_axis(7)
+    multi.update()
+    assert windows() == []
+    _drive_info_window(multi)
+    multi.disconnect()
+    multi.update()
+    assert windows() == []
+
+
+class _Ram(dict):
+    """A mock drive's RAM that records every value written to 09-17."""
+
+    def __init__(self, ram):
+        super().__init__(ram)
+        self.pages = []
+
+    def __setitem__(self, key, value):
+        if key == (9, 17):
+            self.pages.append(value)
+        super().__setitem__(key, value)
+
+
+def _queue_page_change(app, window, page: str, between) -> None:
+    """Pick `page` while the worker is busy, run `between` once the page job is queued, then let the worker go."""
+    gate = threading.Event()
+    app.worker.submit(gate.wait)
+    window.page.set(page)
+    window._page_picked()
+    between()
+    gate.set()
+    done = []
+    app.run(lambda: None, done.append)
+    _until(app, lambda: done, 30.0)
+
+
+def test_drive_info_page_change_writes_nothing_when_mit_starts_on_another_axis_in_the_queue(app, monkeypatch):
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda *_a, **_k: True)
+    _connect(app)
+    window = _drive_info_window(app)
+    _queue_page_change(app, window, "Page1", lambda: setattr(app.mit_group.page, "_enabling", True))
+    app.mit_group.page._enabling = False
+    assert _drive(app).ram[(9, 17)] == 0 and not app.motor.config_pending
+
+
+def test_drive_info_page_change_writes_nothing_when_the_axis_changed_in_the_queue(multi, monkeypatch):
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda *_a, **_k: True)
+    six = multi.motor
+    window = _drive_info_window(multi)
+    _queue_page_change(multi, window, "Page1", lambda: multi.select_axis(7))
+    assert multi.motor.node == 7
+    assert multi.controller.transport.drives[6].ram[(9, 17)] == 0 and not six.config_pending
+
+
+def test_drive_info_page_change_writes_nothing_after_an_axis_switch_and_back_in_the_queue(multi, monkeypatch):
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda *_a, **_k: True)
+    six = multi.motor
+    window = _drive_info_window(multi)
+
+    def away_and_back():
+        multi.select_axis(7)
+        multi.select_axis(6)
+
+    _queue_page_change(multi, window, "Page1", away_and_back)
+    assert multi.motor is six
+    assert multi.controller.transport.drives[6].ram[(9, 17)] == 0 and not six.config_pending
+
+
+def test_drive_info_asks_no_configure_after_a_stop_during_the_page_read(app, monkeypatch):
+    asked = []
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda _t, text, **_k: asked.append(text) or True)
+    _connect(app)
+    window = _drive_info_window(app)
+    m = app.motor
+    read = m.read_hw_info
+
+    def read_then_stop():
+        info = read()
+        app.count_stop()
+        return info
+
+    monkeypatch.setattr(m, "read_hw_info", read_then_stop)
+    window.page.set("Page1")
+    window._page_picked()
+    _until(app, lambda: "HWEEP（第 1 頁）" in _text(window), 30.0)
+    _pump(app, 0.3)
+    assert len(asked) == 1 and _drive(app).maintenance == []
+
+
+def test_a_dynamic_poll_queued_behind_a_page_change_reads_the_new_page(app, monkeypatch):
+    answers = iter([True, False])
+    monkeypatch.setattr("tkinter.messagebox.askyesno", lambda *_a, **_k: next(answers))
+    _connect(app)
+    monitor = app.pages["monitor"]
+    monitor._dynamic_ok = True
+    monitor.kind.set("dynamic")
+    monitor._source_changed()
+    window = _drive_info_window(app)
+    monitor.hold.set(True)
+    _until(app, lambda: not monitor._pending, 30.0)
+    drive = _drive(app)
+    drive.ram = _Ram(drive.ram)
+    _queue_page_change(app, window, "Page2", monitor.refresh)
+    _until(app, lambda: not monitor._pending, 30.0)
+    assert drive.ram.pages == [2] and monitor.page.get() == "Page2"
+
+
+def test_drive_info_lists_every_page_up_to_the_09_17_max_named_or_not(app):
+    from dataclasses import replace
+
+    _connect(app)
+    m = app.motor
+    m._driver = replace(m.driver, hw_info={0: m.driver.hw_info[0]})
+    window = _drive_info_window(app)
+    assert tuple(window.page_box.cget("values")) == ("Page0", "Page1", "Page2", "Page3")
+
+
+_READ_1001, _READ_6041 = "606#4001100000000000", "606#4041600000000000"
+
+
+def _sent_like(app, text: str) -> int:
+    from dexmart_hmi.minimaster import parse_cansend
+
+    frame = parse_cansend(text)
+    return sum(1 for f in app.controller.transport.sent if f == frame)
+
+
+def _x_frames(app) -> list[Frame]:
+    """Every SDO download of Net IO X (3014h) that went out to node 6."""
+    return [
+        f for f in app.controller.transport.sent if f.can_id == 0x606 and f.data[:4] == b"\x2b\x14\x30\x00"
+    ]
+
+
+def test_minimaster_opening_a_command_list_shows_its_lines_and_sends_nothing(app, monkeypatch, tmp_path):
+    """No connection is needed to open one."""
+    from dexmart_hmi import theme
+
+    rec = _recorder(app, monkeypatch)
+    win = app.minimaster
+    assert win.list_state is ListState.EMPTY and win.start_button.instate(["disabled"])
+    path = tmp_path / "list.CL"
+    path.write_text(f"CMD {_READ_1001}\n\nDELAY 5\nCMD {_READ_6041}\n")
+    win.load_list(path)
+    shown = [win.listbox.get(i) for i in range(win.listbox.size())]
+    assert len(shown) == 3 and f"CMD {_READ_1001}" in shown[0] and "DELAY 5" in shown[1] and "4" in shown[2]
+    assert win.list_state is ListState.LOADED and win.at == 0
+    assert win.listbox.itemcget(0, "background") == theme.MATCH_BG
+    assert win.start_button.instate(["!disabled"]) and win.stop_button.instate(["disabled"])
+    win.start_list()  # not connected: refused, nothing changes
+    assert rec.warnings and win.list_state is ListState.LOADED
+    _connect(app)
+    before = _sent_like(app, _READ_1001)
+    _pump(app, 0.2)
+    assert _sent_like(app, _READ_1001) == before and win.list_state is ListState.LOADED
+    bad = tmp_path / "bad.CL"
+    bad.write_text("CMD 606#40\nWAIT 5\n")
+    win.load_list(bad)
+    assert (
+        "2" in rec.errors.pop() and win.listbox.size() == 3
+    )  # a file that does not parse keeps the old list
+
+
+def test_minimaster_stop_keeps_the_position_and_start_resumes_after_the_last_sent_line(
+    app, monkeypatch, tmp_path
+):
+    rec = _recorder(app, monkeypatch)
+    _connect(app)
+    win = app.minimaster
+    path = tmp_path / "list.CL"
+    path.write_text(f"CMD {_READ_1001}\nDELAY 400\nCMD {_READ_6041}\nDELAY 5\nCMD {_READ_1001}\n")
+    win.load_list(path)
+    reads = _sent_like(app, _READ_1001), _sent_like(app, _READ_6041)
+    win.start_list()
+    assert win.list_state is ListState.RUNNING and win.stop_button.instate(["!disabled"])
+    assert win.start_button.instate(["disabled"]) and win.open_button.instate(["disabled"]) and win.busy()
+    _until(app, lambda: win.at == 1)  # in the DELAY
+    win.stop_list()
+    assert win.list_state is ListState.PAUSED and win.at == 1 and not win.busy()
+    assert win.start_button.instate(["!disabled"]) and win.stop_button.instate(["disabled"])
+    assert win.listbox.itemcget(1, "background") != win.listbox.itemcget(0, "background")
+    _pump(app, 0.6)  # the DELAY was cancelled: line 3 does not go out
+    assert _sent_like(app, _READ_6041) == reads[1] and win.list_state is ListState.PAUSED
+    win.start_list()
+    _pump(app, 0.2)  # an interrupted DELAY waits its whole time again
+    assert _sent_like(app, _READ_6041) == reads[1]
+    _until(app, lambda: win.list_state is ListState.LOADED)  # the end resets to line 1
+    assert _sent_like(app, _READ_6041) == reads[1] + 1 and _sent_like(app, _READ_1001) == reads[0] + 2
+    assert win.at == 0 and not rec.errors and not rec.asked
+
+
+def test_minimaster_stop_with_a_line_in_the_worker_does_not_send_it_and_resume_sends_it(
+    multi, monkeypatch, tmp_path
+):
+    rec = _recorder(multi, monkeypatch)
+    _page, drive = _net_io(multi, {(9, 1): FWD}, x=0, shown=False)
+    multi.access_level = 3
+    win, m = multi.minimaster, multi.controller.motors[6]
+    path = tmp_path / "netio.CL"
+    path.write_text(f"CMD {_net_io_x_download(6, 1)}\nDELAY 300\nCMD {_net_io_x_download(6, 0)}\n")
+    win.load_list(path)
+    gate = _hold_worker(multi)
+    try:
+        win.start_list()
+        assert len(rec.asked) == 1 and win.in_flight
+        win.stop_list()
+        assert win.list_state is ListState.STOPPING and win.busy()
+        assert win.start_button.instate(["disabled"]) and win.stop_button.instate(["disabled"])
+    finally:
+        gate.set()
+    _until(multi, lambda: win.list_state is ListState.PAUSED)
+    _pump(multi, 0.2)
+    assert win.at == 0 and not rec.errors and not _x_frames(multi)  # no X and no stop frame either
+    assert drive.od[(0x3014, 0)] == 0 and not m.net_io_on
+    multi.count_net_io_stops([m])  # a Net IO stop while paused: resume takes fresh counts
+    win.start_list()
+    assert len(rec.asked) == 2  # asked again
+    _until(multi, lambda: drive.od[(0x3014, 0)] == 1 and win.at == 1)
+    multi.emergency_stop()
+    _until(multi, lambda: not multi.stopping() and drive.od[(0x3014, 0)] == 0)
+    assert win.list_state is ListState.LOADED and win.at == 0
+
+
+def _block_once_after_the_call(monkeypatch, obj, name, when=lambda *a: True):
+    hit, release = threading.Event(), threading.Event()
+    real = getattr(obj, name)
+
+    def blocking(*args, **kwargs):
+        result = real(*args, **kwargs)
+        if not hit.is_set() and when(*args):
+            hit.set()
+            release.wait(5.0)
+        return result
+
+    monkeypatch.setattr(obj, name, blocking)
+    return hit, release
+
+
+def _downloads_before_pausing_the_blocked_line(app, win, hit, release) -> int:
+    _until(app, hit.is_set)
+    before = _download_count(app, 6)
+    win.stop_list()
+    assert win.list_state is ListState.STOPPING
+    release.set()
+    _until(app, lambda: win.list_state is not ListState.STOPPING)
+    _pump(app, 0.2)
+    return before
+
+
+def _minimaster_cia402(app, monkeypatch, frames):
+    rec = _recorder(app, monkeypatch)
+    drive = _ready(rec)
+    app.cia402._close()
+    app.access_level = 3
+    win = app.minimaster
+    for frame in frames:
+        win.send_frame(frame)
+        _until(app, lambda: not win.in_flight)
+    assert not rec.errors
+    return rec, drive, win, app.motor.cia402()
+
+
+def test_minimaster_pause_during_the_mode_read_of_a_60ffh_line_sends_no_60ffh(app, monkeypatch, tmp_path):
+    rec, drive, win, c = _minimaster_cia402(
+        app, monkeypatch, ["606#2F60600003000000", "606#2B4060000F000000"]
+    )
+    assert c.state() == "operation_enabled"
+    c.set_velocity_limit(1000)
+    hit, release = _block_once_after_the_call(monkeypatch, c, "mode_display")
+    path = tmp_path / "pv.CL"
+    path.write_text("CMD 606#23FF600064000000\n")
+    _run_list(win, path)
+    before = _downloads_before_pausing_the_blocked_line(app, win, hit, release)
+    assert _download_count(app, 6) == before and drive.od[(0x60FF, 0)] == 0
+    assert win.list_state is ListState.PAUSED and win.at == 0 and not rec.errors
+    app.emergency_stop()
+    _until(app, lambda: not app.stopping())
+
+
+@pytest.mark.parametrize("after", ["ready_to_switch_on", "switched_on"])
+def test_minimaster_pause_during_the_enable_walk_sends_nothing_after_it(app, monkeypatch, tmp_path, after):
+    from dexmart import cia402
+
+    rec, drive, win, c = _minimaster_cia402(app, monkeypatch, ["606#2F60600003000000"])
+    hit, release = _block_once_after_the_call(
+        monkeypatch, c, "_wait_state", lambda wanted, _timeout: wanted == after
+    )
+    path = tmp_path / "enable.CL"
+    path.write_text("CMD 606#2B4060000F000000\n")
+    _run_list(win, path)
+    before = _downloads_before_pausing_the_blocked_line(app, win, hit, release)
+    assert _download_count(app, 6) == before and c.state() == after
+    assert cia402.ENABLE_OPERATION not in drive.controlwords and not rec.errors
+    assert win.list_state is ListState.PAUSED and win.at == 0
+    app.emergency_stop()
+    _until(app, lambda: not app.stopping())
+
+
+@pytest.mark.parametrize("name, data2", [("JG", 50), ("CMA", 100)])
+def test_minimaster_pause_inside_the_sdk_send_of_a_multidrive_line_sends_no_rpdo(
+    app, monkeypatch, tmp_path, name, data2
+):
+    rec, win, drive = _md_jog_ready(app, monkeypatch)
+    hit, release = _block_once_after_the_call(monkeypatch, app.motor.multidrive(), "_require_prepared")
+    path = tmp_path / "md.CL"
+    path.write_text(f"CMD {_multidrive_frame(6, name, data2)}\n")
+    _run_list(win, path)
+    _until(app, hit.is_set)
+    win.stop_list()
+    assert win.list_state is ListState.STOPPING
+    release.set()
+    _until(app, lambda: win.list_state is not ListState.STOPPING)
+    _pump(app, 0.2)
+    assert drive.rpdo_log == [] and not rec.errors
+    assert win.list_state is ListState.PAUSED and win.at == 0
+
+
+def test_minimaster_pause_during_the_log_write_of_an_fc_line_sends_no_fc(app, monkeypatch, tmp_path):
+    from dexmart import mit
+    from dexmart_hmi import log
+
+    rec = _recorder(app, monkeypatch)
+    _connect(app)
+    app.access_level = 3
+    win, drive = app.minimaster, _drive(app)
+    hit, release = _block_once_after_the_call(
+        monkeypatch, log, "info", lambda msg: msg == "Mini-Master motion"
+    )
+    path = tmp_path / "fc.CL"
+    path.write_text("CMD 006#FFFFFFFFFFFFFFFC\n")
+    _run_list(win, path)
+    _until(app, hit.is_set)
+    win.stop_list()
+    release.set()
+    _until(app, lambda: win.list_state is not ListState.STOPPING)
+    _pump(app, 0.2)
+    assert mit.ENTER_MOTOR_MODE not in drive.mit_frames and not app.motor.enable_attempted and not rec.errors
+    assert win.list_state is ListState.PAUSED and win.at == 0
+
+
+@pytest.mark.parametrize("how", ["esc", "disconnect", "reload", "close"])
+def test_minimaster_esc_disconnect_reload_or_close_puts_the_list_back_to_line_one(
+    app, monkeypatch, tmp_path, how
+):
+    _recorder(app, monkeypatch)
+    _connect(app)
+    win = app.minimaster
+    path = tmp_path / "list.CL"
+    path.write_text(f"CMD {_READ_1001}\nDELAY 300\nCMD {_READ_6041}\n")
+    win.load_list(path)
+    win.start_list()
+    _until(app, lambda: win.at == 1)
+    win.stop_list()
+    before = _sent_like(app, _READ_6041)
+    total = len(app.controller.transport.sent)
+    if how == "esc":
+        app.emergency_stop()
+    elif how == "disconnect":
+        app.disconnect()
+    elif how == "reload":
+        win.load_list(path)
+    else:
+        win._close()
+    _pump(app, 0.5)
+    if how == "close":
+        sent = app.controller.transport.sent[total:]
+        # the pages' own polls may read meanwhile; closing sends no stop and no write
+        assert all(0x600 <= f.can_id < 0x680 and f.data[0] == 0x40 for f in sent), sent
+    assert win.list_state is ListState.LOADED and win.at == 0 and win.listbox.size() == 3
+    if how != "disconnect":
+        assert _sent_like(app, _READ_6041) == before
+
+
+@pytest.mark.parametrize("change", ["watchdog", "level", "window"])
+def test_minimaster_resume_checks_the_list_again_and_asks_again(app, monkeypatch, tmp_path, change):
+    """Resume after a pause: what changed meanwhile is checked again, and nothing goes out when it fails."""
+    from dexmart import mit
+
+    rec = _recorder(app, monkeypatch)
+    _connect(app)
+    app.access_level = 3
+    win, drive = app.minimaster, _drive(app)
+    command = "006#7FFF7FF000000800"
+    path = tmp_path / "mit.CL"
+    path.write_text(f"CMD 006#FFFFFFFFFFFFFFFC\nDELAY 30\nCMD {command}\nDELAY 300\nCMD {command}\n")
+    win.load_list(path)
+    win.start_list()
+    assert len(rec.asked) == 1
+    _until(app, lambda: win.at == 3)
+    win.stop_list()
+    _until(app, lambda: drive.mit_frames[-1] == mit.EXIT_MOTOR_MODE)  # the SDK watchdog
+    sent = len(drive.mit_frames)
+    if change == "watchdog":
+        win.start_list()
+        assert len(rec.asked) == 2 and "第 4 行" in rec.asked[-1]
+        _until(app, lambda: win.list_state is ListState.PAUSED, 3.0)
+        assert win.at == 4 and "第 5 行" in rec.errors.pop()
+    elif change == "level":
+        app.access_level = 0
+        win.start_list()
+        assert len(rec.asked) == 1 and "存取等級 3" in rec.errors.pop()
+    else:
+        monkeypatch.setattr(app.md_window, "shown", True)
+        win.start_list()
+        assert len(rec.asked) == 1 and "Multi-Drive" in rec.errors.pop()
+    _pump(app, 0.4)
+    assert len(drive.mit_frames) == sent and win.list_state is ListState.PAUSED

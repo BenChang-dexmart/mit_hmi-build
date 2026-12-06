@@ -20,15 +20,11 @@ from typing import AbstractSet, Any, Literal, NamedTuple
 
 from dexmart import Controller, __version__
 from dexmart.errors import (
-    ConfigError,
-    DexmartError,
-    PageChangedError,
     SdoAbortError,
     SdoProtocolError,
     SdoTimeoutError,
     StopNotSentError,
 )
-from dexmart.models import get_model
 from dexmart.motor import write_refusal
 
 from . import detect, log, search, theme
@@ -46,23 +42,13 @@ from .worker import (
     TIME_OUT,
     JobCancelled,
     Worker,
-    brief,
     describe,
 )
 
 APP_VERSION = f"Dexmart HMI {__version__}"
 PASSWORD = "225"  # as A_HMI (MD.h): it keeps a user out of engineer settings by mistake, it is not a secret
-AUTO = "Auto"  # 驅動器型號: the DRIVERLIST file the firmware names; settings["model"]: the motor model
-# comes from the 1008h device name only (--model on the command line names it for an unlisted drive)
+AUTO = "Auto"
 _UNSET = object()
-
-
-def unknown_model():
-    """The model of a drive whose device name no model lists while 驅動器型號 is Auto: no peak torque, so
-    Motor._require_control() refuses every control path (--model on the command line names a model)."""
-    from dexmart.models import ModelSpec
-
-    return ModelSpec(name=T("未辨識"), peak_torque_nm=0.0)
 
 
 MANUAL_NAME = "DexmartHMI-Manual.pdf"
@@ -1300,7 +1286,6 @@ class App(tk.Tk):
         self.minsize(820, 570)
         self.motor = None
         self.online: set[int] = set()
-        self.model_source: dict[int, str] = {}  # node -> "device_name" (1008h matched) or "dialog"
         self.overview = None
         self.axis_windows: dict = {}
         self.stop_gen = (
@@ -1342,11 +1327,27 @@ class App(tk.Tk):
         self.bind_all("<Escape>", lambda _e: self.emergency_stop(), add="+")
         self.protocol("WM_DELETE_WINDOW", self._quit)
         self.after(self.WATCH_MS, self._watch)
+        self._config_lit = False
+        self._config_job = self.after(self.CONFIG_BLINK_MS, self._config_blink)
+
+    CONFIG_BLINK_MS = 500
+
+    def _config_blink(self):
+        self._config_tick()
+        self._config_job = self.after(self.CONFIG_BLINK_MS, self._config_blink)
+
+    def _config_tick(self):
+        """C blinks, as A_HMI's Config. button does, while the current axis has an Apply-C write that no
+        Configure has applied (Motor.config_pending)."""
+        m = self.motor
+        lit = m is not None and m.config_pending and not self._config_lit
+        if lit != self._config_lit:
+            self._config_lit = lit
+            bg = theme.WARN if lit else theme.ACCENT
+            self.btn_config.configure(bg=bg, activebackground=bg)
 
     def save(self):
-        # the motor model is not saved: it comes from the device name, or from --model for this run
-        connection = {k: v for k, v in self.settings.items() if k != "model"}
-        theme.save_settings({"lang": lang(), "connection": connection})
+        theme.save_settings({"lang": lang(), "connection": dict(self.settings)})
 
     # ------------------------------------------------------------------ access level (A_HMI 存取等級)
     @property
@@ -1383,10 +1384,8 @@ class App(tk.Tk):
             return False
         self.access_level = level
         log.info("access level", level=level)
-        if level < 3 and self._hweep_window is not None:  # its HWEEP rows are level 3 only
-            if self._hweep_window.winfo_exists():
-                self._hweep_window.destroy()
-            self._hweep_window = None
+        if level < 3:  # its HWEEP rows are level 3 only
+            self._close_hweep()
         self._retitle()
         self.pages["params"]._fill()  # engineer-level names appear or go
         self.pages["od"].rename()
@@ -1395,6 +1394,14 @@ class App(tk.Tk):
                 window._fill()
         self.note(T("存取等級 {n}", n=level), theme.OK if level else theme.MUTED)
         return True
+
+    def _close_hweep(self, m=None) -> None:
+        """Close 驅動器資料 (level 3), or only when it shows motor m."""
+        window = self._hweep_window
+        if window is not None and (m is None or window.motor is m):
+            if window.winfo_exists():
+                window.destroy()
+            self._hweep_window = None
 
     def send_access_level(self):
         """Write the level to the connected drives, as A_HMI does on Ok (Motor.write_access_level). Left out:
@@ -1417,7 +1424,7 @@ class App(tk.Tk):
                     refused[m.node] = "emergency stop"
                     continue
                 try:
-                    if m.driver is None and not m.verified:
+                    if m.driver is None:
                         refused[m.node] = "no parameter file"
                         continue
                     m.write_access_level(level, stop=lambda: self.stop_gen != gen)
@@ -1529,9 +1536,10 @@ class App(tk.Tk):
         ]
         for b in top:
             b.pack(side="top", pady=(6, 0), padx=6, ipadx=4, ipady=4)
+        self.btn_config = tool("C", "Configure", self.configure_drive, theme.ON_ACCENT, theme.ACCENT)
         bottom = [
             tool("■", T("緊急停止 (Esc)"), self.emergency_stop, theme.ON_ACCENT, theme.STOP_BG),
-            tool("C", "Configure", self.configure_drive, theme.ON_ACCENT, theme.ACCENT),
+            self.btn_config,
             tool("R", "Alarm Reset", self.alarm_reset, theme.ON_ACCENT, theme.DANGER),
         ]
         for b in bottom:
@@ -1723,7 +1731,12 @@ class App(tk.Tk):
             self.lang_var.set(lang())
             return
         if self.minimaster.busy():
-            self.warn(T("語言"), T("Mini-Master 有指令執行中或讓馬達運轉中，請先停止再切換語言。"))
+            self.warn(
+                T("語言"),
+                T(
+                    "Mini-Master 的指令清單執行中，或它送出的指令讓馬達運轉中：清單按「停止執行」，馬達按 ■ 緊急停止 (Esc)，再切換語言。"
+                ),
+            )
             self.lang_var.set(lang())
             return
         if self.netio.page.motion_on():  # the new window would not know the input is on (as select_axis)
@@ -1742,6 +1755,7 @@ class App(tk.Tk):
     def _rebuild(self):
         self._close_axis_windows()  # reopened in the new language on demand
         old = self.minimaster
+        instant = self.netio.page.instant.get()
         for page in self._listeners:
             page.on_disconnected()
         for win in (
@@ -1758,6 +1772,7 @@ class App(tk.Tk):
         self._label_menu()
         self._build()
         self._retitle()
+        self.netio.page.instant.set(instant)
         self.minimaster.capture, self.minimaster.held, self.minimaster.pending, self.minimaster.subids = (
             old.capture,
             old.held,
@@ -1890,48 +1905,14 @@ class App(tk.Tk):
         CopyDialog(self)
 
     def confirm(self, title: str, text: str, motor=None, *, name: bool = True) -> bool:
-        """Yes/no warning. It starts with the node and model it acts on (the current axis unless a motor is
-        given; name=False for a box that lists its own nodes). With a motor (control paths), a model taken
-        from the connection settings instead of 1008h is named with its peak torque, and the answer is logged."""
-        note = self.model_note(motor) if motor is not None else ""
+        """Yes/no warning. It starts with the node it acts on (the current axis unless a motor is given;
+        name=False for a box that lists its own nodes). With a motor (control paths) the answer is logged."""
         target = motor or self.motor
-        head = f"Node {target.node}　{target.model.name}\n\n" if name and target is not None else ""
-        answer = messagebox.askyesno(
-            title, head + note + text, icon="warning"
-        )  # the model warning comes first
+        head = f"Node {target.node}\n\n" if name and target is not None else ""
+        answer = messagebox.askyesno(title, head + text, icon="warning")
         if motor is not None:
-            log.info(
-                "confirm",
-                what=title,
-                node=motor.node,
-                model=motor.model.name,
-                source=self.model_source.get(motor.node, "dialog"),
-                answer=answer,
-            )
+            log.info("confirm", what=title, node=motor.node, answer=answer)
         return answer
-
-    def model_mark(self, m) -> str:
-        """ "" when 1008h named the model; else where the model came from, for status lines."""
-        source = self.model_source.get(m.node)
-        if source == "device_name":
-            return ""
-        return T("（型號未辨識）") if source == "none" else T("（型號由 --model 指定）")
-
-    def model_note(self, m) -> str:
-        """ "" when 1008h named the model; else a warning that the tau cap follows the connection settings."""
-        if (
-            self.model_source.get(m.node) != "dialog"
-        ):  # "none": no model, control is refused before any confirm
-            return ""
-        return (
-            T(
-                "注意：型號未自動辨識（device name：{d}）。力矩上限依啟動時指定的 {m}（峰值力矩 {t} Nm）；型號不對請按「否」。",
-                d=m.identity.device_name,
-                m=m.model.name,
-                t=m.model.peak_torque_nm,
-            )
-            + "\n\n"
-        )
 
     # ------------------------------------------------------------------ connection
     def edit_settings(self, failed: BaseException | None = None):
@@ -1956,20 +1937,16 @@ class App(tk.Tk):
         def open_bus():
             from dexmart.errors import SdoTimeoutError
 
-            from .pages import pick_model
-
             nodes = parse_nodes(s["nodes"])
-            # before the adapter opens: a bad name must not leave it claimed
-            fallback = unknown_model() if s.get("model", AUTO) == AUTO else get_model(s["model"])
             controller = _open_controller(s, nodes, s["sdo_timeout"])
             try:
                 if not controller.can_frames:  # one drive per UART link: its node is its 09-19
                     nodes = [controller.transport.read_node()]
                     if not 1 <= nodes[0] <= 127:
                         raise ValueError(f"09-19 (node id) is {nodes[0]}, not 1..127")
-                online, sources = [], {}
+                online = []
                 for n in nodes:
-                    motor = controller.add_motor(n, fallback)  # offline nodes are kept, the overview retries
+                    motor = controller.add_motor(n)
                     try:
                         # with upload retries; an abort or protocol error gives UNKNOWN
                         ident = motor.identity
@@ -1977,12 +1954,9 @@ class App(tk.Tk):
                         log.info(f"node={n} offline")
                         continue
                     online.append(n)
-                    sources[n] = pick_model(motor, ident)
                     motor.driver  # load here, off the Tk thread; a bad file sets driver_error
                     log.info(
                         f"node={n} online",
-                        model=motor.model.name,
-                        source=sources[n],
                         device=ident.device_name,
                         hw=ident.hardware_version,
                         fw=ident.firmware_version,
@@ -1997,7 +1971,7 @@ class App(tk.Tk):
                 controller.close()
                 raise
             current = s.get("current") if s.get("current") in online else online[0]
-            return controller, online, current, sources
+            return controller, online, current
 
         def done(result):
             self._connecting = False
@@ -2015,7 +1989,7 @@ class App(tk.Tk):
             # truncated to ms like the log's timestamps, so the connect record is included
             log.session_start = int(time.time() * 1000) / 1000.0
             log.info("connect", backend=s["backend"], channel=s["channel"], online=list(result[1]))
-            controller, online, current, self.model_source = result
+            controller, online, current = result
             controller.access_level = self.access_level
             self.minimaster.subids = LinkSubIds()
             self.controller = controller
@@ -2041,14 +2015,12 @@ class App(tk.Tk):
         elif m.forced_file is not None:
             model, fw, version = m.forced_file
             mark = "   " + T("（指定參數檔 {f}）", f=f"{model}{fw} V{version:04d}")
-        elif self.model_source.get(m.node) == "none":
-            mark = "   " + T("（馬達型號未辨識：不可控制）")
         elif not m.control_allowed:
             mark = "   " + T("（可讀寫參數，不可控制）")
         else:
-            mark = "   " + self.model_mark(m) if self.model_mark(m) else ""
+            mark = ""
         self.conn_text.configure(
-            text=f"{backend_label(s['backend'])}:{s['channel']}   Node {m.node}   {m.model.name}   {ident.device_name}"
+            text=f"{backend_label(s['backend'])}:{s['channel']}   Node {m.node}   {ident.device_name}"
             f"   {ident.firmware_version}{mark}"
         )
 
@@ -2057,8 +2029,7 @@ class App(tk.Tk):
         self._axis_nodes = sorted(motors)
         self.axis_box.configure(
             values=[
-                f"Node {n}  {motors[n].model.name}" + ("" if n in self.online else "  " + T("（離線）"))
-                for n in self._axis_nodes
+                f"Node {n}" + ("" if n in self.online else "  " + T("（離線）")) for n in self._axis_nodes
             ]
         )
         if self.motor is not None:
@@ -2090,6 +2061,7 @@ class App(tk.Tk):
                 T("目前軸"), T("Net IO 仍開著會讓馬達運轉的輸入：請先在 Net IO 視窗按「全部取消」再切換軸。")
             )
             return
+        self._close_hweep()
         for page in self._listeners:
             page.on_disconnected()
         self.motor = self.controller.motors[node]
@@ -2109,6 +2081,7 @@ class App(tk.Tk):
         for window in self.winfo_children():
             if isinstance(window, CalcDialog) and window.motor is m:  # names and range of the old file
                 window.destroy()
+        self._close_hweep(m)  # its page names and range come from the old file
         if m is not self.motor:
             return
         for page in self._listeners:
@@ -2126,6 +2099,7 @@ class App(tk.Tk):
         log.info("disconnect")  # after the FD
         log.session_start = None
         self._close_axis_windows()
+        self._close_hweep()
         for page in self._listeners:
             page.on_disconnected()
         controller, self.controller, self.motor = self.controller, None, None
@@ -2273,8 +2247,6 @@ class App(tk.Tk):
         current axis does not change the link status: the axis list and the overview name it."""
         from dexmart.errors import SdoAbortError, SdoTimeoutError
 
-        from .pages import pick_model
-
         if self._probing:
             return False
         controller = self.controller
@@ -2301,9 +2273,9 @@ class App(tk.Tk):
                 pass  # the node answered (a UART link refuses 1001h after a real read of its 8000h)
             if was_online:
                 return None
-            source = pick_model(motor, motor.identity)  # as at connect: model from 1008h, file loaded
+            motor.identity
             motor.driver
-            return source
+            return None
 
         def done(result):
             self._probing = False
@@ -2318,7 +2290,6 @@ class App(tk.Tk):
                 return  # the status bar shows the error (current axis)
             if node not in self.online:
                 if not was_online:
-                    self.model_source[node] = result
                     self.mark_online(node)
                 return
             if then is not None:
@@ -2423,7 +2394,7 @@ class App(tk.Tk):
                 continue
             ident = m.identity  # cached once read; no bus traffic here
             lines.append(
-                f"node={n} model={m.model.name} source={self.model_source.get(n)} device={ident.device_name!r} "
+                f"node={n} device={ident.device_name!r} "
                 f"hw={ident.hardware_version!r} fw={ident.firmware_version!r} "
                 f"driver={m.driver.source if m.driver else None} driver_error={m.driver_error!r} "
                 f"control={m.control_allowed} identity_errors={m.identity_errors}"
@@ -2464,36 +2435,22 @@ class App(tk.Tk):
         # A_HMI shows HWEEP in 進階設定 only; level 0 and an MIT stream send no 3081h read
         hw = self.access_level >= 3 and not self.mit_active()
 
-        def hweep() -> tuple[str, list[str]] | None:
+        from . import pages
+
+        def hweep():
             if self.access_level < 3:  # it may have dropped while the job waited in the queue
                 return None
-            try:
-                info = m.read_hw_info()
-            except SdoAbortError as exc:
-                return "HWEEP", [T("不提供") + f" ({exc.index:04X}h:{exc.sub:02X}h 0x{exc.code:08X})"]
-            except ConfigError:
-                return "HWEEP", [T("不提供")]
-            except PageChangedError:
-                return "HWEEP", [T("讀取中頁碼改變，請再開一次。")]
-            except DexmartError as exc:
-                return "HWEEP", [T("讀取失敗：{e}", e=brief(exc))]
-            rows = []
-            for r in info.readings:
-                row = f"{r.key}　{r.name}：{r.value}" if r.name else f"{r.key}：{r.value}"
-                rows.append(f"{row}　{r.description}" if r.description else row)
-            return T("HWEEP（第 {page} 頁）", page=info.page), rows
+            return pages.read_hweep(m)
 
         def show(result):
-            text, hw_section = result
-            if hw_section is None or self.access_level < 3 or self.mit_active():
+            text, found = result
+            if found is None or self.access_level < 3 or self.mit_active() or self.motor is not m:
                 self.info(T("驅動器資料"), text)
                 return
-            from . import pages
-
-            if self._hweep_window is not None and self._hweep_window.winfo_exists():
-                self._hweep_window.destroy()  # one at a time, so a drop of the level closes every copy
-            self._hweep_window = pages.NoteWindow(
-                self, T("驅動器資料"), [(T("驅動器"), text.splitlines()), hw_section]
+            self._close_hweep()  # one at a time, so a drop of the level closes every copy
+            section, page = found
+            self._hweep_window = pages.DriveInfoWindow(
+                self, m, [(T("驅動器"), text.splitlines()), section], page
             )
 
         def read():
@@ -2555,22 +2512,41 @@ class App(tk.Tk):
         ):
             self.run(lambda: m.alarm_reset(confirm=True), None, "Alarm Reset")
 
-    def configure_drive(self):
-        m = self.require_motor()
-        gen = self.stop_gen
+    def configure_drive(self, m=None, *, question: str = "", then=None, valid=None):
+        """m: 驅動器資料's motor, which is the current axis (the window closes on an axis switch). question:
+        the confirm text in place of the default (A_HMI's notice after a page change). then: runs after an
+        acknowledged Configure. valid: the caller's flow condition (DriveInfoWindow.flow), checked after the
+        confirm and again on the worker right before the Configure; False sends nothing."""
+        if m is None:
+            m = self.require_motor()
+        if m is None:
+            return
+        motor, gen = m, self.stop_gen
+
+        def send() -> bool:
+            if valid is not None and not valid():
+                return False
+            motor.configure(confirm=True)
+            return True
+
+        def done(sent):
+            if not sent:
+                return
+            self.note(T("Configure 已送出"), theme.OK)
+            if then is not None:
+                then()
+
         if (
-            m
+            not self.refuse_modal_while_mit("Configure")
             and not self.refuse_while_controlled("Configure", m)
             and self.confirm(
-                "Configure", T("送出 Configure？\nRAM 中生效方式為 C 的參數會生效（不會寫入 EEP）。")
+                "Configure",
+                question or T("送出 Configure？\nRAM 中生效方式為 C 的參數會生效（不會寫入 EEP）。"),
             )
             and self.still_free_after_confirm("Configure", m, gen)
+            and (valid is None or valid())
         ):
-            self.run(
-                lambda: m.configure(confirm=True),
-                lambda _r: self.note(T("Configure 已送出"), theme.OK),
-                "Configure",
-            )
+            self.run(send, done, "Configure")
 
     def reset_node(self):
         """CAN: NMT Reset Node. UART: A_HMI's 重置驅動器, a DTR pulse (what it resets depends on the adapter's
@@ -2778,7 +2754,7 @@ class App(tk.Tk):
         """Any node: Mini-Master refuses motion beside another control path, so none opens beside it."""
         if not self.minimaster.drives():
             return False
-        text = T("Mini-Master 讓馬達運轉中或有指令未完成，請先在 Mini-Master 停止。")
+        text = T("Mini-Master 送出的指令讓馬達運轉中或還在送出：請按 ■ 緊急停止 (Esc)。")
         if box:
             self.warn(title, text)
         else:
@@ -2793,6 +2769,8 @@ class App(tk.Tk):
             return False
         w = holder.value
         log.info("refused while controlled", what=title, holder=w)  # bench 2026-11-16: left no trace
+        if holder is Holder.MINI_MASTER and self.refuse_beside_minimaster(title):
+            return True
         self.warn(title, T("{w} 控制中：請先停止（Disable、Disable Voltage 或關閉該視窗）再執行。", w=w))
         return True
 
@@ -2800,6 +2778,7 @@ class App(tk.Tk):
         return self.stop_gen == gen and not self.refuse_while_controlled(title, m, mit_only=mit_only)
 
     def _quit(self):
+        self.after_cancel(self._config_job)
         self.save()
         if self.controller is not None:
             free_failed = self._emergency_stop()

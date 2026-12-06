@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dexmart"
-version = "1.9.0"
+version = "1.10.0"
 description = "Dexmart motor SDK: OMX MIT control and CANopen SDO parameters over SocketCAN"
 requires-python = ">=3.11"
 dependencies = []
@@ -29,4 +29,4 @@ faulthandler_exit_on_timeout = true
 line-length = 110
 
 [tool.ruff.lint]
-select = ["E4", "E7", "E9", "F", "I"]
+select = ["E4", "E7", "E9", "F", "I", "ERA001", "PIE"]

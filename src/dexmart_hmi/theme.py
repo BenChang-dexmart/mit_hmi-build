@@ -309,6 +309,8 @@ def _table(parent, columns: list[tuple[str, str, int, bool]], height: int) -> tu
     tree.tag_configure("section", background=SECTION_BG, foreground=SECTION_FG, font=("TkHeadingFont",))
     tree.tag_configure("odd", background=STRIPE)
     tree.tag_configure("diff", background=DIFF_BG)
+    tree.tag_configure("io_on", foreground=OK, font=("TkHeadingFont",))
+    tree.tag_configure("io_off", foreground=DANGER, font=("TkHeadingFont",))
     tree.tag_configure("link", foreground=ACCENT)
     text = [c[0] for c in columns if c[3]]
     if text:

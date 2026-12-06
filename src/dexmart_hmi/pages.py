@@ -27,6 +27,8 @@ from dexmart.cia402 import (
 from dexmart.driverlist import FileSet
 from dexmart.errors import (
     ConfigError,
+    DexmartError,
+    PageChangedError,
     ReadbackError,
     SafetyError,
     SdoAbortError,
@@ -446,16 +448,6 @@ class CalcDialog(tk.Toplevel):
 
 
 # --------------------------------------------------------------------------- 參數 (A_HMI §3)
-def pick_model(motor, ident) -> str:
-    """Switch the motor to the model whose device_names lists 1008h; returns "device_name", "dialog" (the model
-    given with --model stays) or "none"."""
-    from dexmart.models import model_for_device
-
-    spec = model_for_device(ident.device_name)
-    if spec is None:  # "none": no --model, the motor keeps app.unknown_model() and cannot be controlled
-        return "dialog" if motor.model.peak_torque_nm else "none"
-    motor.model = spec
-    return "device_name"
 
 
 _UNKNOWN = "？"
@@ -558,7 +550,7 @@ class ParamsPage(Page):
     def _offline_picked(self):
         from dexmart.catalog import build_catalog
         from dexmart.driverlist import _load
-        from dexmart.models import load_params
+        from dexmart.params import load_params
 
         label = self.offline_box.get()
         try:
@@ -1156,9 +1148,8 @@ class FileWindow(tk.Toplevel):
                 return
             lines = [
                 T(
-                    "Node {n}（{m}）：將把 {k} 個與驅動器不同的參數寫入 EEP。\n寫入前的參數已備份到：\n{p}",
+                    "Node {n}：將把 {k} 個與驅動器不同的參數寫入 EEP。\n寫入前的參數已備份到：\n{p}",
                     n=m.node,
-                    m=m.model.name,
                     k=len(changed),
                     p=path,
                 )
@@ -1345,6 +1336,21 @@ class MonitorPage(Page):
         if self.tree.exists("no-ddi2"):
             self.show_offline()
 
+    def follow_page(self, m) -> None:
+        """驅動器資料 changed m's page: the page box shows m.dynamic_page (A_HMI keeps one page index for
+        Dynamic and HWInfor). A page Dynamic does not list ends Dynamic, which could not read it."""
+        page = m.dynamic_page
+        if m is not self.motor or page is None or self.page.get() == f"Page{page}":
+            return
+        if f"Page{page}" not in self.page_box.cget("values"):
+            if self.kind.get() == "dynamic":
+                self.kind.set("monitor")
+                self._source_changed()
+            return
+        self.page.set(f"Page{page}")
+        if self.kind.get() == "dynamic":
+            self._source_changed()
+
     def _source_changed(self):
         self._stop_logger()  # columns would shift
         self._backoff = 0
@@ -1356,6 +1362,8 @@ class MonitorPage(Page):
                 self._dynamic_ok = True
             else:
                 self.kind.set("monitor")
+        if self.kind.get() == "dynamic" and self.motor is not None:
+            self.motor.dynamic_page = int(self.page.get()[4:] or 0)
         self._read_gen += 1
         self.tree.delete(*self.tree.get_children())
         driver = _shown_driver(self)
@@ -1380,9 +1388,9 @@ class MonitorPage(Page):
         if kind == "monitor":
             group = self.user_box.get()
             return lambda: m.read_monitor(group=group)
-        if kind == "dynamic":
-            page, app, gen = int(self.page.get()[4:] or 0), self.app, self.app.stop_gen
-            return lambda: m.read_dynamic(page, stop=lambda: app.stop_gen != gen)
+        if kind == "dynamic":  # the page is m.dynamic_page when the job runs: a page change may run first
+            app, gen = self.app, self.app.stop_gen
+            return lambda: m.read_dynamic(stop=lambda: app.stop_gen != gen)
         hist = self.history.get()
         if hist == "Alarm":
             return m.read_alarm_history
@@ -1665,6 +1673,11 @@ class ChartWindow(tk.Toplevel):
 
 
 # --------------------------------------------------------------------------- 診斷 (A_HMI §5)
+_GROUP_SPELLING = {
+    "IO State Ouput": "IO State Output"
+}  # the DRIVERLIST files spell it so; they stay as published
+
+
 class DiagnosisPage(Page):
     def __init__(self, master, app):
         super().__init__(master, app)
@@ -1723,6 +1736,9 @@ class DiagnosisPage(Page):
         for iid in self.tree.get_children():
             if iid != "no-ddi2" and not iid.startswith("g:"):
                 self.tree.set(iid, "value", _UNKNOWN)
+                tags = self.tree.item(iid, "tags")
+                if "io_on" in tags or "io_off" in tags:
+                    self.tree.item(iid, tags=[t for t in tags if t not in ("io_on", "io_off")])
 
     def _show_placeholders(self, items):
         for d in items:
@@ -1732,7 +1748,8 @@ class DiagnosisPage(Page):
 
     def _put(self, key, group, row) -> bool:
         if not self.tree.exists(f"g:{group}"):
-            self.tree.insert("", "end", iid=f"g:{group}", values=(group, "", "", ""), tags=("section",))
+            shown = _GROUP_SPELLING.get(group, group)
+            self.tree.insert("", "end", iid=f"g:{group}", values=(shown, "", "", ""), tags=("section",))
         if self.tree.exists(key):
             self.tree.item(key, values=row)
             return False
@@ -1804,9 +1821,12 @@ class DiagnosisPage(Page):
         self._show_desc()
 
     def _mark_links(self) -> None:
-        """Blue link style for the rows that name a parameter, by what each shows now (a resolved row changes)."""
+        """Link style for the rows that name a parameter, by what each shows now (a resolved row changes).
+        An IO row also takes green (ON) or red (OFF) bold; theme.table configures those tags before link."""
         for key, r in self.rows.items():
-            tags = [t for t in self.tree.item(key, "tags") if t != "link"]
+            tags = [t for t in self.tree.item(key, "tags") if t not in ("link", "io_on", "io_off")]
+            if r.state is not None and r.value is not None and self.tree.set(key, "value") != _UNKNOWN:
+                tags.append("io_on" if r.state else "io_off")
             if self._param_id(r) is not None:
                 tags.append("link")
             if tags != list(self.tree.item(key, "tags")):
@@ -1830,7 +1850,8 @@ class DiagnosisPage(Page):
             self.desc.configure(text="")
             return
         hint = "　" + (T("（雙擊可修改此參數）") if self._param_id(r) else self._why_not(r))
-        self.desc.configure(text=f"{r.name}\n{r.description}{hint}")
+        functions = f"\n{r.functions}" if r.functions else ""
+        self.desc.configure(text=f"{r.name}\n{r.description}{functions}{hint}")
 
     @staticmethod
     def _why_not(r) -> str:
@@ -1867,7 +1888,7 @@ VMAX_DEFAULT, VMAX_MAX = 1000, 10000  # inc/s
 # PJI78 (2026-10-19) and the PJI106 default is 500000. Why 2000 does not ramp: UNKNOWN.
 ACC_DEFAULT, ACC_MAX = 200000, 1000000
 POS_MIN, POS_MAX = -(1 << 31), (1 << 31) - 1  # 6064h and 607Ah are signed 32-bit
-# 6071h in Basic Joint Control: 0.1 % of the rated torque (PJI106: 100 = 1 Nm); the SDK cap (peak torque) too
+# 6071h in Basic Joint Control: 0.1 % of the rated torque (PJI106: 100 = 1 Nm); the SDK also caps it at 6072h
 TORQUE_DEFAULT, TORQUE_MAX = 100, 1000
 # PT panel (Basic Joint Control, Kp = Ks = 0: no damping in the drive, a free PJI106 gains about
 # 1.1e6 inc/s^2 at 150; bench 2026-11-12). The window limits the speed itself: the torque fades to 0 over the
@@ -2039,6 +2060,7 @@ class NoteWindow(tk.Toplevel):
         outer = ttk.Frame(self, padding=(18, 14))
         outer.pack(fill="both", expand=True)
         ttk.Button(outer, text=T("關閉"), command=self.destroy).pack(side="bottom", anchor="e", pady=(12, 0))
+        self._header(outer)
         self.bar = bar = ttk.Scrollbar(outer, orient="vertical")
         self.text = text = tk.Text(
             outer,
@@ -2064,12 +2086,8 @@ class NoteWindow(tk.Toplevel):
         text.tag_configure(
             "item", lmargin1=theme.em(0.5), lmargin2=indent, tabs=(indent,), spacing2=3, spacing3=6
         )
-        text.insert("end", title + "\n", "title")
-        for head, lines in sections:
-            text.insert("end", head + "\n", "head")
-            for line in lines:
-                text.insert("end", "•\t" + line + "\n", "item")
-        text.configure(state="disabled")
+        self._heading = title
+        self._fill(sections)
         self.update_idletasks()  # the text has its width now, so the wrapped height can be measured
         pixels = int(self.tk.call(text, "count", "-update", "-ypixels", "1.0", "end"))
         lines = -(-pixels // tkfont.nametofont("TkDefaultFont").metrics("linespace"))
@@ -2085,6 +2103,175 @@ class NoteWindow(tk.Toplevel):
             self.bar.pack_forget()
         elif not self.bar.winfo_ismapped():
             self.bar.pack(side="right", fill="y", before=self.text)
+
+    def _header(self, outer) -> None:
+        """Widgets above the text; none here."""
+
+    def _fill(self, sections) -> None:
+        text = self.text
+        text.configure(state="normal")
+        text.delete("1.0", "end")
+        text.insert("end", self._heading + "\n", "title")
+        for head, lines in sections:
+            text.insert("end", head + "\n", "head")
+            for line in lines:
+                text.insert("end", "•\t" + line + "\n", "item")
+        text.configure(state="disabled")
+
+
+def read_hweep(m) -> tuple[tuple[str, list[str]], int | None]:
+    """The HWEEP section of 驅動器資料 and the page the drive showed (None when no row was read)."""
+    try:
+        info = m.read_hw_info()
+    except SdoAbortError as exc:
+        return ("HWEEP", [T("不提供") + f" ({exc.index:04X}h:{exc.sub:02X}h 0x{exc.code:08X})"]), None
+    except ConfigError:
+        return ("HWEEP", [T("不提供")]), None
+    except PageChangedError:
+        return ("HWEEP", [T("讀取中頁碼改變，請再開一次。")]), None
+    except DexmartError as exc:
+        return ("HWEEP", [T("讀取失敗：{e}", e=brief(exc))]), None
+    return hweep_section(info), info.page
+
+
+def hweep_section(info) -> tuple[str, list[str]]:
+    rows = []
+    for r in info.readings:
+        row = f"{r.key}　{r.name}：{r.value}" if r.name else f"{r.key}：{r.value}"
+        rows.append(f"{row}　{r.description}" if r.description else row)
+    return T("HWEEP（第 {page} 頁）", page=info.page), rows
+
+
+class DriveInfoWindow(NoteWindow):
+    """驅動器資料 at access level 3, for one motor: the drive's identity, the HWEEP rows of the page the drive
+    shows, and A_HMI's 進階設定 page box and Config. button. A page change writes RAM 09-17
+    (Motor.select_hw_page), then asks for Configure as A_HMI does. HWEEP values stay read-only.
+    App closes it on an axis switch, a driver-file change, a disconnect and a drop of the access level.
+    A page change or Configure runs over several worker and Tk steps; each step checks the one condition
+    flow() captured at its confirm, so none of them acts after a stop, an axis switch, a disconnect, a level
+    drop or an MIT start on any axis."""
+
+    def __init__(self, app, motor, sections, page: int | None):
+        self.app, self.motor, self.shown_page = app, motor, page
+        self._identity = sections[0]
+        self._closed = False
+        super().__init__(app, T("驅動器資料"), sections)
+        self.bind("<Destroy>", self._destroyed, add="+")
+
+    def _destroyed(self, event) -> None:
+        if event.widget is self:
+            self._closed = True
+
+    def _header(self, outer) -> None:
+        bar = ttk.Frame(outer)
+        bar.pack(side="top", fill="x", pady=(0, 8))
+        ttk.Label(bar, text=T("頁碼")).pack(side="left")
+        try:
+            file_max = self.motor.param_info("09-17").raw_max
+        except ConfigError:
+            file_max = -1
+        # A_HMI 0..Total_Pages: the .mdi2 09-17 Max; a page the .ddi2 does not name reads as unnamed rows
+        pages = range(file_max + 1)
+        self.page = tk.StringVar(self, value=self._page_name())
+        # no page read (no HWEEP on this drive): a page write would leave rows the window cannot show
+        self.page_box = ttk.Combobox(
+            bar,
+            textvariable=self.page,
+            values=[f"Page{p}" for p in pages],
+            state="disabled" if self.shown_page is None else "readonly",
+            width=8,
+        )
+        self.page_box.pack(side="left", padx=(6, 0))
+        self.page_box.bind("<<ComboboxSelected>>", lambda _e: self._page_picked())
+        self.configure_button = ttk.Button(bar, text="Configure", command=self._configure_clicked)
+        self.configure_button.pack(side="left", padx=(12, 0))
+
+    def flow(self, gen: int):
+        """The condition every step of a page change or Configure checks, from its confirm to its last step.
+        Attribute reads only, so the worker may call it. False for good once the window is destroyed."""
+        app, m = self.app, self.motor
+        return lambda: (
+            not self._closed
+            and app.stop_gen == gen
+            and app.controller is not None
+            and app.motor is m
+            and app.access_level >= 3
+            and not app.mit_active()
+        )
+
+    def _configure_clicked(self) -> None:
+        ok = self.flow(self.app.stop_gen)
+        self.app.configure_drive(self.motor, then=lambda: self.reread(ok), valid=ok)
+
+    def _page_name(self) -> str:
+        return "" if self.shown_page is None else f"Page{self.shown_page}"
+
+    def _show_page(self) -> None:
+        if self.winfo_exists():
+            self.page.set(self._page_name())
+
+    def _page_picked(self) -> None:
+        page = int(self.page.get()[4:])
+        if page == self.shown_page:
+            return
+        app, m, title = self.app, self.motor, T("驅動器資料")
+        gen = app.stop_gen
+        ok = self.flow(gen)
+        if (
+            app.refuse_modal_while_mit(title)
+            or app.refuse_while_controlled(title, m, mit_only=True)
+            or not app.confirm(title, T("切換到第 {p} 頁：寫入 RAM 09-17 = {p}。繼續？", p=page))
+            or not app.still_free_after_confirm(title, m, gen, mit_only=True)
+            or not ok()
+        ):
+            self._show_page()
+            return
+        app.run(
+            lambda: m.select_hw_page(page, stop=lambda: not ok()) if ok() else None,
+            lambda info: self._page_selected(info, ok),
+            title,
+            on_error=lambda exc: self._page_failed(page, exc),
+        )
+
+    def _page_selected(self, info, ok) -> None:
+        self.app.pages["monitor"].follow_page(self.motor)
+        if info is None:
+            self._show_page()
+            return
+        if not self.winfo_exists():
+            return
+        self._show(hweep_section(info), info.page)
+        # a box opened inside the worker's done callback would hold its queue
+        self.app.after(0, lambda: self._offer_configure(ok))
+
+    def _page_failed(self, page: int, exc) -> None:
+        self.app.pages["monitor"].follow_page(self.motor)
+        if not self.winfo_exists():
+            return
+        if self.motor.dynamic_page == page:  # written, rows not read
+            self._show(("HWEEP", [T("讀取失敗：{e}", e=brief(exc))]), page)
+        else:
+            self._show_page()
+
+    def _offer_configure(self, ok) -> None:
+        if self.winfo_exists() and ok():
+            question = T("需要傳送 Configure 指令，資料才會對應正確。現在送出 Configure？")
+            self.app.configure_drive(self.motor, question=question, then=lambda: self.reread(ok), valid=ok)
+
+    def reread(self, ok) -> None:
+        m = self.motor
+        if self.winfo_exists() and ok():
+            self.app.run(lambda: read_hweep(m) if ok() else None, self._reread_done, T("驅動器資料"))
+
+    def _reread_done(self, result) -> None:
+        if result is not None and self.winfo_exists():
+            self._show(*result)
+
+    def _show(self, section, page: int | None) -> None:
+        self._fill([self._identity, section])
+        if page is not None:
+            self.shown_page = page
+        self._show_page()
 
 
 def _sentences(text: str) -> list[str]:
@@ -2614,9 +2801,11 @@ class Cia402Page(ToolPage):
                 check()
                 cap = None
                 if key == "pt":  # read before anything is written: no cap, no Enable
-                    limit = c.torque_limit(BASIC_JOINT)
+                    limit = c.torque_limit()
                     if limit is None:
-                        raise SafetyError(T("型號沒有額定／峰值力矩：沒有力矩上限，不能 Enable PT。"))
+                        raise SafetyError(
+                            T("驅動器的 6072h（最大扭矩）是 0 或讀不到：沒有力矩上限，不能 Enable PT。")
+                        )
                     cap = min(torque, limit)
                     # the speed limit of these modes lives in this program: without the drive's own CAN
                     # timeout a crash or a pulled cable leaves the last torque on (bench 2026-11-16: with
@@ -2644,7 +2833,7 @@ class Cia402Page(ToolPage):
                     except SdoAbortError:  # a firmware without 60E3h: the drive decides
                         self._hm_methods = None
                 check()
-                c.enable_operation(confirm=True)
+                c.enable_operation(confirm=True, stop=check)
                 pos = c.position()
                 check()
                 self.torque_cap = cap
@@ -2890,7 +3079,8 @@ class Cia402Page(ToolPage):
                 try:
                     c.set_torque(want, confirm=True)
                 except SafetyError:
-                    if c.stopped:  # a stop landed after the loop check (bench 2026-11-12: Halt): a normal end
+                    # a stop or a zero landed after the loop check (bench 2026-11-12: Halt): a normal end
+                    if c.stopped or not self._tq_target:
                         break
                     raise
                 sent = want
@@ -3123,7 +3313,6 @@ class OverviewWindow(tk.Toplevel):
         self.configure(background=theme.BG)
         columns = [
             ("node", "Node", 60, False),
-            ("model", T("型號"), 80, False),
             ("fw", T("韌體"), 230, False),
             ("online", T("連線"), 60, False),
             ("d01", T("馬達狀態"), 80, False),
@@ -3154,7 +3343,6 @@ class OverviewWindow(tk.Toplevel):
         hb, emcy = motor.heartbeat, motor.last_emcy
         values = {
             "node": node,
-            "model": motor.model.name,
             "fw": ident.firmware_version if ident else "",
             "online": T("在線") if node in self.app.online else T("離線"),
             "emcy": f"{emcy.error_code:04X}h" if emcy else "",
@@ -3261,7 +3449,7 @@ class ToolWindow(theme.ShownToplevel):
     can_only = False  # needs CAN frames: hidden on a UART link
 
     def on_connected(self, motor):
-        self.title(f"{self._title}　Node {motor.node}　{motor.model.name}")  # which axis this window drives
+        self.title(f"{self._title}　Node {motor.node}")
         if self.can_only and not self.master.controller.can_frames:
             self._close()  # not only hidden: a page left visible keeps polling objects a UART link lacks
         self.page.on_connected(motor)
@@ -3356,6 +3544,14 @@ def snap_value(value: float, step: float, digits: int, lo: float, hi: float) -> 
     elif round(steps * step, digits) < lo:
         steps += 1
     return round(steps * step, digits) + 0.0  # + 0.0 turns -0.0 into 0.0
+
+
+def tau_refusal(tau: float, limits) -> str:
+    """Why a feed-forward tau above the drive's own T_MAX (RAM 07-25, read by prepare()) is not sent; "" when
+    it fits or the range is not read yet (prepare() reads it before the first FC)."""
+    if limits is None or abs(tau) <= limits.t_max:
+        return ""
+    return T("前饋力矩 {v} Nm 超過驅動器的 T_MAX（07-25）{t} Nm，未送出", v=f"{tau:g}", t=f"{limits.t_max:g}")
 
 
 class MitPage(ToolPage):
@@ -3487,6 +3683,9 @@ class MitPage(ToolPage):
                     )
                 )
             out.append(value)
+        m = self.app.motor
+        if m is not None and (refusal := tau_refusal(out[-1], m.limits)):
+            raise ValueError(refusal)
         return tuple(out)
 
     def _checked_target(self):
@@ -3626,8 +3825,12 @@ class MitPage(ToolPage):
             return
         if self.app.refuse_beside_minimaster("Enable"):
             return
+        target = self._checked_target()  # the range may have been read again while the box was open
+        if target is None:
+            self.app.warn("Enable", self.range_note.cget("text"))
+            return
         self.stop_stream()
-        _pos, _vel, kp, kd, tau = self._target()
+        _pos, _vel, kp, kd, tau = target
         streamer = self.streamer = MitStreamer(m, self._rate())
         self._enabling = True
 
@@ -3644,7 +3847,8 @@ class MitPage(ToolPage):
             if cancelled():
                 pend()
                 return None
-            m.prepare()
+            if refusal := tau_refusal(tau, m.prepare()):
+                raise SafetyError(refusal)
             seq = m.state.seq if m.state else 0
             if cancelled():
                 pend()
@@ -3872,7 +4076,7 @@ class NetIoPage(ToolPage):
         self.header.pack(anchor="w")
         ttk.Label(
             self,
-            text=T("勾選要開啟的功能，按「送出訊號」。紅字功能會讓馬達運轉；黃色＝尚未送出。"),
+            text=T("紅字功能會讓馬達運轉；黃色＝尚未送出。"),
             style="Muted.TLabel",
             wraplength=theme.em(37),
         ).pack(anchor="w", pady=(2, 8))
@@ -3885,6 +4089,8 @@ class NetIoPage(ToolPage):
         ttk.Button(bar, text=T("送出訊號"), style="Accent.TButton", command=self.write).pack(side="left")
         ttk.Button(bar, text=T("全部取消"), command=self.all_off).pack(side="left", padx=6)
         ttk.Button(bar, text=T("重新讀取"), command=self.refresh).pack(side="left")
+        self.instant = tk.BooleanVar(value=True)
+        ttk.Checkbutton(bar, text=T("立即傳送"), variable=self.instant).pack(side="left", padx=6)
         self.x_vars = [tk.BooleanVar() for _ in range(15)]  # X0..X14: 09-01..09-15 (X15 has no function)
         self.functions = [tk.StringVar(value="") for _ in range(15)]
         self.visible_bits: list[int] = []
@@ -3934,7 +4140,12 @@ class NetIoPage(ToolPage):
 
     def _toggle(self, bit: int):
         self.x_vars[bit].set(not self.x_vars[bit].get())
+        self._clicked()
+
+    def _clicked(self):
         self._mark()
+        if self.instant.get():
+            self.write()
 
     def _show_rows(self, bits: list[int], unassigned: int, note: str = ""):
         """One check box per assigned input; NC inputs are only counted in the note."""
@@ -3946,7 +4157,7 @@ class NetIoPage(ToolPage):
             row = tk.Frame(self.box, bg=theme.BG)
             row.pack(fill="x", pady=1)
             box = tk.Checkbutton(
-                row, variable=self.x_vars[bit], command=self._mark, bg=theme.BG, highlightthickness=0
+                row, variable=self.x_vars[bit], command=self._clicked, bg=theme.BG, highlightthickness=0
             )
             box.pack(side="left")
             num = tk.Label(row, text=f"X{bit}", width=4, anchor="w", bg=theme.BG)

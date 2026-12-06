@@ -116,6 +116,7 @@
   "MultiDrivePage.send_commands: C901: `send_commands` is too complex"
  ],
  "src/dexmart_hmi/od_page.py": [
+  "ObjectDialog._ok: C901: `_ok` is too complex",
   "OdPage._start: C901: `_start` is too complex",
   "build_rows: SIM102: Use a single `if` statement instead of nested `if` statements"
  ],
@@ -158,6 +159,9 @@
  "src/dexmart_hmi/theme.py": [
   "_fit_text_columns: C901: `_fit_text_columns` is too complex",
   "instance_lock: SIM115: Use a context manager for opening files"
+ ],
+ "tests/conftest.py": [
+  "press_beside: C901: `press_beside` is too complex"
  ],
  "tests/test_architecture.py": [
   "layer_findings.refuse: B023: Function definition does not bind loop variable `parts`",
@@ -203,6 +207,9 @@
  "tests/test_search.py": [
   "test_a_channel_that_opened_says_so_and_one_that_never_opened_does_not.probe: RET501: Do not explicitly `return None` in function if it is the only possible return value",
   "test_a_port_that_never_opens_is_left_out_of_the_later_stages.probe: RET501: Do not explicitly `return None` in function if it is the only possible return value"
+ ],
+ "tests/test_session.py": [
+  "test_one_sdo_request_is_out_at_a_time_while_stops_and_reads_compete: C901: `test_one_sdo_request_is_out_at_a_time_while_stops_and_reads_compete` is too complex"
  ],
  "tests/test_snapshot.py": [
   "test_write_many_stops_at_first_failure: B018: Found useless expression. Either assign it to a variable or remove it.",

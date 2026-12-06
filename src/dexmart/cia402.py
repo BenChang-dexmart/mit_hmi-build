@@ -13,6 +13,7 @@ from .errors import (
     ConfigError,
     SafetyError,
     SdoAbortError,
+    SdoTimeoutError,
     SessionClosedError,
     StaleStateError,
     TorqueModeError,
@@ -294,10 +295,15 @@ class Cia402:
                 ):  # the drive answered: a second frame's reply would go to a later exchange
                     raise
                 m._session.send_best_effort(Frame(TX_BASE + m.node, download_u16_request(0x6040, 0, word)))
-            except Exception:
-                if unconfirmed_raises:  # a resend's late ack could confirm the next stop word: report instead
+            except Exception as exc:
+                # a timeout means the word went out unanswered: a resend's late ack could confirm the next stop
+                # word, so a typed stop reports instead; any other failure may have come before the send
+                if not (unconfirmed_raises and isinstance(exc, SdoTimeoutError)):
+                    m._session.send_best_effort(
+                        Frame(TX_BASE + m.node, download_u16_request(0x6040, 0, word))
+                    )
+                if unconfirmed_raises:
                     raise
-                m._session.send_best_effort(Frame(TX_BASE + m.node, download_u16_request(0x6040, 0, word)))
 
     # state
     def prepare(self) -> str:

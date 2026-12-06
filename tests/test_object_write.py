@@ -17,6 +17,7 @@ from dexmart.errors import (
     SdoAbortError,
     SdoTimeoutError,
     StopNotSentError,
+    TransportError,
 )
 from dexmart.motor import ObjectRefusal, object_route
 
@@ -1425,6 +1426,23 @@ def test_a_stop_word_written_as_an_object_goes_out_while_writes_are_blocked(od):
         motor.write_object(_entry(0x6040), 0x06, confirm=True)
     assert motor.write_object(_entry(0x6040), 0x00, confirm=True) == 0x00
     assert drive.controlwords[-1] == 0x00
+
+
+def test_a_typed_stop_word_that_fails_before_it_is_sent_still_goes_out_once(od):
+    """RX broken, TX working: the exchange refuses before its send, so the word goes out unanswered once
+    (Codex b73a8fa)."""
+    controller, motor, drive = od
+    drive.ram[(1, 11)] = 5
+    motor.write_object(_entry(0x6040), 0x06, confirm=True)
+    controller.transport.rx_broken = True
+    deadline = time.monotonic() + 1.0
+    while controller.session.failure is None and time.monotonic() < deadline:
+        time.sleep(0.01)
+    sent = len(controller.transport.sent)
+    with pytest.raises(TransportError):
+        motor.write_object(_entry(0x6040), 0x02, confirm=True)
+    assert _downloads(controller, sent) == [(0x6040, 0, (0x02).to_bytes(2, "little"))]
+    assert motor.cia402().enabled
 
 
 def test_close_sends_disable_voltage_again_after_one_written_as_an_object_got_no_answer(od):

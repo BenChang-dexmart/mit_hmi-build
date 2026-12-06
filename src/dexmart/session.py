@@ -1,9 +1,11 @@
 """Owns the transport and the only RX thread; routes SDO replies and MIT feedback by CAN id."""
 
+import contextlib
 import logging
 import math
 import queue
 import threading
+import time
 from collections.abc import Callable
 
 from .errors import (
@@ -21,6 +23,17 @@ from .transport import WriteTimeoutError
 log = logging.getLogger(__name__)
 _RX_FAILED = object()
 _CLOSED = object()
+_STOP_POLL_SECONDS = 0.001
+SECONDS_A_TRANSFER_WAITS_FOR_STOPS = 0.1
+SDO_TIMEOUTS_A_STOP_KEEPS_OTHERS_WAITING = 2
+
+
+class _StopUnderWay:
+    __slots__ = ("since", "thread")
+
+    def __init__(self) -> None:
+        self.thread = threading.get_ident()
+        self.since = time.monotonic()
 
 
 class Session:
@@ -39,6 +52,7 @@ class Session:
         self.tap: Callable[[str, Frame], None] | None = None
         self._poll = poll
         self._sdo_lock = threading.Lock()
+        self._stops_under_way: set[_StopUnderWay] = set()
         self._sdo_replies: queue.Queue = queue.Queue()
         self._sdo_expect: int | None = None
         self._handlers: dict[int, Callable[[Frame], None]] = {}
@@ -55,6 +69,29 @@ class Session:
         """Lock that keeps one multi-frame SDO transfer per node atomic (shared by all clients of the node)."""
         with self._node_locks_guard:
             return self._node_locks.setdefault(node, threading.RLock())
+
+    @contextlib.contextmanager
+    def stops_first(self):
+        stop = _StopUnderWay()
+        try:
+            self._stops_under_way.add(stop)
+            yield
+        finally:
+            self._stops_under_way.discard(stop)
+
+    def let_stops_go(self) -> None:
+        if not self._stops_under_way:
+            return
+        me = threading.get_ident()
+        waits_until = time.monotonic() + SECONDS_A_TRANSFER_WAITS_FOR_STOPS
+        while (now := time.monotonic()) < waits_until:
+            stops = self._stops_under_way.copy()
+            still_counts_since = now - SDO_TIMEOUTS_A_STOP_KEEPS_OTHERS_WAITING * self.sdo_timeout
+            if any(stop.thread == me for stop in stops):
+                return
+            if not any(stop.since > still_counts_since for stop in stops):
+                return
+            time.sleep(_STOP_POLL_SECONDS)
 
     def subscribe(self, can_id: int, handler: Callable[[Frame], None]) -> None:
         """Call `handler(frame)` on the RX thread for every frame with `can_id`."""

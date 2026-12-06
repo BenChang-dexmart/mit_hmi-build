@@ -2833,7 +2833,7 @@ class Cia402Page(ToolPage):
                     except SdoAbortError:  # a firmware without 60E3h: the drive decides
                         self._hm_methods = None
                 check()
-                c.enable_operation(confirm=True)
+                c.enable_operation(confirm=True, stop=check)
                 pos = c.position()
                 check()
                 self.torque_cap = cap

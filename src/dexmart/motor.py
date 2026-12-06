@@ -209,6 +209,10 @@ def object_is_stop(index: int, raw: int) -> bool:
     return (index, raw) in _STOP_WRITES
 
 
+def entry_is_cia402_stop(entry: OdEntry, raw: int) -> bool:
+    return (entry.index, entry.sub, entry.size) == (0x6040, 0, 2) and object_is_stop(entry.index, raw)
+
+
 def _send_rpdo_allowed(mapping, values) -> bool:
     """True when the mapping carries no Multi-Drive object, or carries only its CMD set to NULL (no action,
     asks for the echo, §15.1). Anything else must go through MultiDrive and its limits and stops."""
@@ -247,13 +251,20 @@ class Motor:
         self.enable_attempted = False
         self._session = session
         self._params = params
-        self._sdo = SdoClient(session.sdo_exchange, node, session.node_lock(node), send=session.sdo_send)
+        self._sdo = SdoClient(
+            session.sdo_exchange,
+            node,
+            session.node_lock(node),
+            send=session.sdo_send,
+            let_stops_go=session.let_stops_go,
+        )
         # Every gated download (_download) goes through this client: refused atomically once close() starts.
         self._sdo_gated = SdoClient(
             functools.partial(session.sdo_exchange, gated=True),
             node,
             session.node_lock(node),
             send=session.sdo_send,
+            let_stops_go=session.let_stops_go,
         )
         self._identity: Identity | None = None
         self.driver_error = ""  # why the DRIVERLIST lookup failed (duplicate or broken file), else ""
@@ -543,9 +554,13 @@ class Motor:
         drive does is the caller's to confirm.
         A stop for this motor during the call (any stop this SDK issues for it: stop_count; or `stop`)
         refuses the write before its frame, unless the write is itself a stop (object_is_stop: X = 0,
-        disable voltage, quick stop), which goes out whatever stop overlaps it. Landing while the frame
-        goes out, it is followed by a stop of its own only after a write that can start the motor: a
-        controlword that can enable operation (the stop's own word again, else disable voltage) and 3014h
+        disable voltage, quick stop), which goes out whatever stop overlaps it. Disable voltage and quick stop
+        at 6040h:00h (entry_is_cia402_stop) are the CiA 402 stops themselves (Cia402.stop_from_object): they skip
+        _check_writable and _require_control (object_write_refusal still applies) but run under _op_lock, so
+        they wait for a motion call in progress. One the drive does not confirm goes out a second time and
+        raises what kept it unconfirmed (a timeout, an abort).
+        A stop landing while the frame of any other write goes out is followed by a stop of its own only
+        after a write that can start the motor: a controlword that can enable operation (the stop's own word again, else disable voltage) and 3014h
         (X = 0), also when the download itself failed.
         StopNotSentError when that stop could not be sent.
         A controlword that can enable operation is an enable like enable_operation(): the CiA 402 stops
@@ -583,8 +598,12 @@ class Motor:
                 self._MAINTENANCE_COMMANDS[raw](self, confirm=True)
             elif route is ObjectPath.NET_IO:
                 self._write_net_io_object(raw, where, stopped)
+            elif cia is not None and entry_is_cia402_stop(entry, raw):
+                self.enable_attempted = True
+                with self._unknown_result_blocks_writes():
+                    cia.stop_from_object(raw)
             elif cia is not None:
-                self._write_cia402_object(cia, entry, raw, where, stopped)
+                self._write_cia402_object(cia, entry, raw, where, stopped, gen)
             else:
                 self._check_writable()
                 if route is ObjectPath.PDO:
@@ -646,7 +665,8 @@ class Motor:
         """3014h through write_net_io. Refused where its stop (_net_io_off) could not clear what it sets. A stop
         that does not clear X itself (FD, a Multi-Drive stop) landing while X != 0 went out is followed by the
         Net IO stop, also when the download failed."""
-        refusal = self.net_io_stop_refusal()
+        with self._session.stops_first() if not raw else contextlib.nullcontext():
+            refusal = self.net_io_stop_refusal()
         if refusal:
             raise SafetyError(f"{refusal}; {where} not written")
         failure: BaseException | None = None
@@ -667,15 +687,14 @@ class Motor:
         if failure is not None:
             raise failure
 
-    def _write_cia402_object(self, cia, entry: OdEntry, raw: int, where: str, stopped) -> None:
+    def _write_cia402_object(self, cia, entry: OdEntry, raw: int, where: str, stopped, count: int) -> None:
         self._check_writable()
         self._require_control()
         cia.check_object_write(entry.index, raw)
         self.enable_attempted = True
         was_on = cia._mark_enabled()
         enables = cia.enables(entry.index, raw)
-        go = cia._enable_starts(stopped) if enables else not stopped()
-        if not go:
+        if stopped() or (enables and not cia._begin_enable_unless_stopped_since(count)):
             if not was_on:
                 # the stop found CiA 402 off and sent nothing: disable voltage never energizes, and its answer
                 # takes this call's mark off again. An axis that was on keeps the torque its stop left it.
@@ -1146,7 +1165,8 @@ class Motor:
     def _write_net_io(
         self, x: int, stop, logic_read_under_lock: int | None = None, writer: object | None = None
     ) -> None:
-        with self._op_lock:
+        x_0_goes_first = self._session.stops_first() if not x else contextlib.nullcontext()
+        with self._op_lock, x_0_goes_first:
             self._check_writable()
             with self._net_io_x(x, stop, logic_read_under_lock, writer) as logic:
                 try:
@@ -1193,13 +1213,14 @@ class Motor:
                 self._clear_net_io_locked()
 
     def _clear_net_io_locked(self) -> None:
-        self._check_writable()
-        self._require_control()
-        logic_read_under_lock = self._net_io_logic() if self.net_io_logic_row else None
-        refusal = self.net_io_stop_refusal(logic_read_under_lock)
-        if refusal:
-            raise SafetyError(f"{refusal}; X = 0 not written")
-        self._write_net_io(0, None, logic_read_under_lock)
+        with self._session.stops_first():
+            self._check_writable()
+            self._require_control()
+            logic_read_under_lock = self._net_io_logic() if self.net_io_logic_row else None
+            refusal = self.net_io_stop_refusal(logic_read_under_lock)
+            if refusal:
+                raise SafetyError(f"{refusal}; X = 0 not written")
+            self._write_net_io(0, None, logic_read_under_lock)
 
     @contextlib.contextmanager
     def _net_io_x(
@@ -1291,7 +1312,8 @@ class Motor:
             self._net_io_writer = None
             if not self._net_io_written:
                 return False
-            self._net_io_off_locked()
+            with self._session.stops_first():
+                self._net_io_off_locked()
             return True
 
     def _check_net_io_owner(self) -> None:

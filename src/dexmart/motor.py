@@ -597,7 +597,8 @@ class Motor:
                 self._write_net_io_object(raw, where, stopped)
             elif cia is not None and entry_is_cia402_stop(entry, raw):
                 self.enable_attempted = True
-                cia.stop_from_object(raw)
+                with self._unknown_result_blocks_writes():
+                    cia.stop_from_object(raw)
             elif cia is not None:
                 self._write_cia402_object(cia, entry, raw, where, stopped, gen)
             else:
@@ -661,7 +662,8 @@ class Motor:
         """3014h through write_net_io. Refused where its stop (_net_io_off) could not clear what it sets. A stop
         that does not clear X itself (FD, a Multi-Drive stop) landing while X != 0 went out is followed by the
         Net IO stop, also when the download failed."""
-        refusal = self.net_io_stop_refusal()
+        with self._session.stops_first() if not raw else contextlib.nullcontext():
+            refusal = self.net_io_stop_refusal()
         if refusal:
             raise SafetyError(f"{refusal}; {where} not written")
         failure: BaseException | None = None

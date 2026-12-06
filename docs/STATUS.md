@@ -32,6 +32,7 @@
 
 ## 只在 mock
 
+- 2026-12-06（分支 `fix/od-stop-in-order`，取代 `fix/od-stop-off-op-lock`，那個分支不合併）：OD 分頁寫 6040h:00h = 0／2 是 CiA 402 停止字（`Cia402.stop_from_object`，過寫入閘門、仍在 `_op_lock` 下、仍是背景工作佇列裡的一筆）；按下確認時 `App.count_stop(m)`；`enable_operation` 在開始前與每一筆寫入前看 `Motor.stop_count` 與呼叫端的 `stop`（不在 `_stop_lock` 裡問），CiA 402 視窗傳 `stop=check`；沒有確認的停止字再送一次後拋出。實機步驟 74 待操作員。
 - 2026-12-03（Chaim，分支 `feat/od-refresh-controlword`）：OD 分頁畫面上看得到的列每 0.5 秒自動重讀（分頁在前景、上一次讀完才讀、失敗時拉長間隔）；CiA 402 沒有呼叫端速度上限時以驅動器的 607Fh 為上限（每次讀取，0 或讀不到就拒絕），PP 從 OD 寫 6040h = 0x1F 不必先在 CiA 402 視窗 Enable。實機步驟 71 待操作員；607Fh 實際值與驅動器自己是否限制速度 UNKNOWN。
 - 2026-11-30：OD 分頁存取等級 3 寫入任何可寫物件（`Motor.write_object`、`object_route`，`ObjectDialog`）；控制中只准寫該控制自己的物件，CiA 402 命令物件讓停止送 Disable Voltage、3014h 讓停止清 X；第二軸 CiA 402 命令與 SDO 的 Multi-Drive 命令拒絕。實機步驟 56 待操作員；驅動器收到 OD 寫入的 6040h、6060h、PDO 設定等之後怎麼動作 UNKNOWN。
 - 2026-12-02：監視頁間隔下限 20 ms、預設 50 ms、顯示實際更新週期；馬達運轉中、Net IO 輸入開著或停止命令還在送時下限 100 ms；一輪讀不完時接著讀（背景有其他工作排隊時不接著讀）；背景工作結果在忙時每 5 ms 取一次。只在 mock 測過，實機量測是 `docs/ACCEPTANCE.md` 步驟 65。

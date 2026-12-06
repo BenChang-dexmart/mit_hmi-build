@@ -15,6 +15,7 @@ from dexmart.errors import (
     ReadbackMismatchError,
     SafetyError,
     SdoAbortError,
+    SdoProtocolError,
     SdoTimeoutError,
     StopNotSentError,
     TransportError,
@@ -1442,6 +1443,23 @@ def test_a_typed_stop_word_that_fails_before_it_is_sent_still_goes_out_once(od):
     with pytest.raises(TransportError):
         motor.write_object(_entry(0x6040), 0x02, confirm=True)
     assert _downloads(controller, sent) == [(0x6040, 0, (0x02).to_bytes(2, "little"))]
+    assert motor.cia402().enabled
+
+
+def test_a_typed_stop_word_answered_with_a_bad_reply_is_not_resent(od, monkeypatch):
+    """RX alive: a resend's late ack could confirm the next stop word (Codex ea3707c)."""
+    controller, motor, drive = od
+    drive.ram[(1, 11)] = 5
+    motor.write_object(_entry(0x6040), 0x06, confirm=True)
+
+    def bad_reply(*_):
+        raise SdoProtocolError("unexpected SDO reply")
+
+    monkeypatch.setattr(motor._sdo, "write_u16", bad_reply)
+    sent = len(controller.transport.sent)
+    with pytest.raises(SdoProtocolError):
+        motor.write_object(_entry(0x6040), 0x02, confirm=True)
+    assert _downloads(controller, sent) == []
     assert motor.cia402().enabled
 
 

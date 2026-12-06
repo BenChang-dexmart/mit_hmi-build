@@ -13,10 +13,10 @@ from .errors import (
     ConfigError,
     SafetyError,
     SdoAbortError,
-    SdoTimeoutError,
     SessionClosedError,
     StaleStateError,
     TorqueModeError,
+    TransportError,
 )
 from .frame import Frame
 from .sdo import TX_BASE, download_u16_request
@@ -296,9 +296,9 @@ class Cia402:
                     raise
                 m._session.send_best_effort(Frame(TX_BASE + m.node, download_u16_request(0x6040, 0, word)))
             except Exception as exc:
-                # a timeout means the word went out unanswered: a resend's late ack could confirm the next stop
-                # word, so a typed stop reports instead; any other failure may have come before the send
-                if not (unconfirmed_raises and isinstance(exc, SdoTimeoutError)):
+                # with RX alive a resend's late ack could confirm the next stop word, so a typed stop resends
+                # only on a transport failure (RX broken, or the word never went out)
+                if not unconfirmed_raises or isinstance(exc, TransportError):
                     m._session.send_best_effort(
                         Frame(TX_BASE + m.node, download_u16_request(0x6040, 0, word))
                     )

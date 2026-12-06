@@ -1440,9 +1440,15 @@ def test_close_sends_disable_voltage_again_after_one_written_as_an_object_got_no
 
 @pytest.mark.parametrize("word", [0x00, 0x02], ids=["disable voltage", "quick stop"])
 @pytest.mark.parametrize(
-    "fault, error", [("sdo_timeout", SdoTimeoutError), ("sdo_abort", SdoAbortError)], ids=["lost", "refused"]
+    "fault, error, frames",
+    [("sdo_timeout", SdoTimeoutError, 2), ("sdo_abort", SdoAbortError, 1)],
+    ids=["lost", "refused"],
 )
-def test_a_stop_word_written_as_an_object_that_the_drive_did_not_confirm_is_an_error(od, word, fault, error):
+def test_a_stop_word_written_as_an_object_that_the_drive_did_not_confirm_is_an_error(
+    od, word, fault, error, frames
+):
+    """Refused: the drive answered, so no second frame goes out whose late reply a later 6040h exchange
+    could take as its own (Codex e575502, finding 1)."""
     controller, motor, drive = od
     drive.ram[(1, 11)] = 5
     motor.write_object(_entry(0x6040), 0x06, confirm=True)
@@ -1450,9 +1456,48 @@ def test_a_stop_word_written_as_an_object_that_the_drive_did_not_confirm_is_an_e
     sent = len(controller.transport.sent)
     with pytest.raises(error):
         motor.write_object(_entry(0x6040), word, confirm=True)
-    assert _downloads(controller, sent) == [(0x6040, 0, word.to_bytes(2, "little"))] * 2
+    assert _downloads(controller, sent) == [(0x6040, 0, word.to_bytes(2, "little"))] * frames
     assert not _uploads(controller, sent)
     assert motor.cia402().enabled and motor.cia402().stopped
+
+
+def test_a_typed_stop_word_whose_result_is_unknown_blocks_later_writes_but_not_stops(od):
+    """As any OD write whose result is unknown (Codex e575502, finding 2)."""
+    controller, motor, drive = od
+    drive.ram[(1, 11)] = 5
+    motor.write_object(_entry(0x6040), 0x06, confirm=True)
+    drive.inject = "sdo_timeout"
+    with pytest.raises(SdoTimeoutError):
+        motor.write_object(_entry(0x6040), 0x00, confirm=True)
+    with pytest.raises(SafetyError, match="result unknown"):
+        motor.write_object(_entry(0x6040), 0x06, confirm=True)
+    assert motor.write_object(_entry(0x6040), 0x02, confirm=True) == 0x02
+
+
+def test_a_typed_x_0_does_not_make_way_for_another_stop_under_way(od):
+    """The 09-16 read before a typed X = 0 is part of that stop (ACCEPTANCE 75), like the X = 0 itself."""
+    controller, motor, drive = od
+    motor.write_net_io(1, confirm=True)
+    under_way, done = threading.Event(), threading.Event()
+
+    def another_stop_waiting_for_its_node():
+        with controller.session.stops_first():
+            under_way.set()
+            done.wait(2)
+
+    other = threading.Thread(target=another_stop_waiting_for_its_node)
+    other.start()
+    assert under_way.wait(2)
+    try:
+        started = time.monotonic()
+        writer, _ = _in_thread(motor.write_object, _entry(0x3014), 0, confirm=True)
+        assert _until(lambda: drive.od[(0x3014, 0)] == 0, 1.0)
+        took = time.monotonic() - started
+    finally:
+        done.set()
+        other.join(2)
+    writer.join(2)
+    assert took < 0.05, f"the typed X = 0 made way for another stop for {took:.3f} s before its frame"
 
 
 _NOT_THE_CONTROLWORD = {

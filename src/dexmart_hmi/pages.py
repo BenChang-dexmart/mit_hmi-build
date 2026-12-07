@@ -895,9 +895,6 @@ class FileWindow(tk.Toplevel):
         body.pack(fill="both", expand=True)
         side = ttk.Frame(body, padding=(10, 0, 0, 0))
         side.pack(side="right", fill="y")
-        ttk.Label(side, text=T("雙擊一列：只寫入該參數"), style="Muted.TLabel", wraplength=theme.em(12)).pack(
-            anchor="w"
-        )
         self.drive_buttons = [
             ttk.Button(side, text=T("寫入驅動器"), command=self.write_all),
             ttk.Button(side, text=T("跟驅動器參數比較"), command=self.compare),
@@ -1264,7 +1261,6 @@ class MonitorPage(Page):
         self.period_label = ttk.Label(box, text="", style="Muted.TLabel")
         self.period_label.grid(row=4, column=1, sticky="w", padx=(8, 0), pady=(10, 0))
         self.hold.trace_add("write", lambda *_: self._reset_period())
-        ttk.Label(side, text=T("雙擊項目可開圖表"), style="Muted.TLabel").pack(anchor="w", pady=(10, 0))
         self.interval = tk.IntVar(value=app.settings.get("monitor_ms", theme.MONITOR_MS))
         logger = ttk.LabelFrame(side, text=T("數據紀錄器"), padding=10)
         logger.pack(side="bottom", fill="x", pady=(0, 4))
@@ -1849,7 +1845,7 @@ class DiagnosisPage(Page):
         if r is None:
             self.desc.configure(text="")
             return
-        hint = "　" + (T("（雙擊可修改此參數）") if self._param_id(r) else self._why_not(r))
+        hint = "" if self._param_id(r) else "　" + self._why_not(r)
         functions = f"\n{r.functions}" if r.functions else ""
         self.desc.configure(text=f"{r.name}\n{r.description}{functions}{hint}")
 
@@ -1903,41 +1899,37 @@ TQ_FADE, TQ_TRIP = 0.5, 1.5
 TQ_PERIOD = 0.005  # s between speed samples (6064h differences; 606Ch lags about 0.1 s)
 PT_SLOPE = 1000  # per mille per s: the PT panel ramps 6071h itself (the drive's 6087h reads 1000)
 
-# CiA 402 window mode list: (key, 6060h value, title, passed on hardware in this window (None: not run yet;
-# PT passed 2026-11-12 at 50 per mille, no load),
-# record, hint). The window shows the one-line hint; the record is in the 說明 box (user 2026-11-12: too much text). PT goes out as Basic Joint Control: mode 4 gives no torque on the PJI106. Every mode is
+# CiA 402 window mode list: (key, 6060h value, title, notes, hint). The window shows the one-line hint; the notes
+# are in the 說明 box (user 2026-11-12: too much text; user 2026-12-07: no bench records in the window). PT goes
+# out as Basic Joint Control: mode 4 gives no torque on the PJI106. Every mode is
 # open (user decision 2026-11-11, #5). Bench: PJI106 node 3, 2026-11-11 (docs/ACCEPTANCE.md, step 23).
 CIA402_MODES = (
     (
         "pp",
         PROFILE_POSITION,
         "PP 位置（Profile Position）",
-        True,
-        "PJI106 實機：+20000 inc 走完並亮目標到達。加減速太小（2000 inc/s²）時馬達不動。",
+        "馬達走到絕對位置後亮「目標到達」。加減速設得太小時馬達可能不動。",
         "輸入絕對位置，按 Move。目標必須在安全窗口內。",
     ),
     (
         "pv",
         PROFILE_VELOCITY,
         "PV 速度（Profile Velocity）",
-        True,
-        "PJI106 實機：2000 inc/s 會轉，歸零後停下。加減速太小（2000 inc/s²）時速度命令一直是 0。",
+        "馬達以設定速度持續轉動。加減速設得太小時馬達可能不轉。",
         "輸入速度，按「送出」。按「歸零」或任一紅色停止鍵才會停。",
     ),
     (
         "pt",
         BASIC_JOINT,
         "PT 力矩（斜坡）",
-        True,
-        "力矩以 Basic Joint Control（6060h = −1）送出，單位 ‰ 是額定力矩的千分之一。力矩以 1000‰/s 加上去；速度接近「力矩模式速度上限」時自動減小。空載時馬達會加速，最高到速度上限；歸零後滑行停下。參考：PJI106、空載、50‰ 約 25000～90000 inc/s（依個體）。",
+        "力矩以 Basic Joint Control（6060h = −1）送出，單位 ‰ 是額定力矩的千分之一，以斜坡加上去；速度接近「力矩模式速度上限」時自動減小。空載時馬達會加速，最高到速度上限；歸零後滑行停下。",
         "按「送出」後力矩以斜坡加上並維持；「歸零」只放掉力矩，不煞車。100‰ = 額定力矩的 10%。",
     ),
     (
         "hm",
         HOMING,
         "Homing 原點復歸",
-        True,
-        "PJI106 實機：method 37 把目前位置設為 0，馬達不轉。method 33／34 只找編碼器 Z 相：33 往負方向、34 往正方向，最多約一圈馬達（20000 inc），找到後回到 Z 相並把位置歸零（Homing 速度 10000 inc/s）。method 1／2／3 以 Net IO 輸入當限位與原點開關測過（09-xx = 26／25／27，01-11 = 5）；4～30 未測。",
+        "method 37 把目前位置設為 0，馬達不轉。method 33／34 只找編碼器 Z 相（33 往負方向、34 往正方向，最多約一圈馬達），找到後把位置歸零。method 1／2／3 以 Net IO 輸入當限位與原點開關（09-xx = 26／25／27）。",
         "輸入 method，按「開始 Homing」。37 不轉；33／34 轉動找 Z 相。",
     ),
 )
@@ -2280,8 +2272,8 @@ def _sentences(text: str) -> list[str]:
 
 
 class Cia402Page(ToolPage):
-    """CiA 402 tool window for the current axis, over SDO. Modes are listed on the left (CIA402_MODES); the badge
-    says which ones passed on hardware. While the window is shown and connected, the drive state is read about every
+    """CiA 402 tool window for the current axis, over SDO. Modes are listed on the left (CIA402_MODES).
+    While the window is shown and connected, the drive state is read about every
     0.2 s. Halt, Quick stop and Disable Voltage run on a side thread, not the Worker queue (as the app's emergency
     stop does). Enable and Move check app.stop_gen, so a stop that lands first makes them refuse to run.
     Enable records the actual position as the safety window center; Move stays within center +/- N inc.
@@ -2355,7 +2347,7 @@ class Cia402Page(ToolPage):
             b.pack(fill="x", pady=(0, 4))
             self.mode_buttons[key] = b
 
-        status = ttk.LabelFrame(body, text=T("驅動器狀態（約 0.2 秒讀取一次）"), padding=10)
+        status = ttk.LabelFrame(body, text=T("驅動器狀態"), padding=10)
         status.pack(side="right", fill="y")
         rows = (
             ("state", T("狀態")),
@@ -2380,8 +2372,6 @@ class Cia402Page(ToolPage):
         head.pack(fill="x")
         self.mode_title = ttk.Label(head, text="", font=("TkHeadingFont", 13))
         self.mode_title.pack(side="left")
-        self.mode_badge = ttk.Label(head, text="", style="Muted.TLabel")
-        self.mode_badge.pack(side="left", padx=(12, 0))
         ttk.Button(head, text=T("模式說明"), command=self.do_info).pack(side="right")
         area = ttk.Frame(center)
         area.pack(fill="x")
@@ -2463,9 +2453,9 @@ class Cia402Page(ToolPage):
         self.center_text.grid(row=7, column=0, columnspan=3, sticky="w", pady=(6, 0))
 
     def do_info(self) -> None:
-        """The bench record of the shown mode and what to know before using it, kept out of the window itself."""
+        """Notes on the shown mode and what to know before using it, kept out of the window itself."""
         key = self.mode_key
-        _key, number, title, _passed, record, _hint = next(m for m in CIA402_MODES if m[0] == key)
+        _key, number, title, record, _hint = next(m for m in CIA402_MODES if m[0] == key)
         notes = []
         if key == "pp":
             notes += [
@@ -2497,7 +2487,7 @@ class Cia402Page(ToolPage):
         self._info = NoteWindow(
             self,
             f"{T(title)}　6060h = {number}",
-            ((T("測試結果"), _sentences(T(record))), (T("注意事項"), notes)),
+            ((T("說明"), _sentences(T(record))), (T("注意事項"), notes)),
         )
 
     def pick_mode(self, key: str) -> None:
@@ -2508,16 +2498,12 @@ class Cia402Page(ToolPage):
         for k, panel in self.panels.items():
             panel.pack_forget()
             self.mode_buttons[k].configure(style="Accent.TButton" if k == key else "TButton")
-        _key, number, title, passed, *_ = next(m for m in CIA402_MODES if m[0] == key)
+        _key, number, title, *_ = next(m for m in CIA402_MODES if m[0] == key)
         self.panels[key].pack(fill="both", expand=True)
         for widgets, modes in self._limit_rows:
             for w in widgets:
                 w.grid() if key in modes else w.grid_remove()
         self.mode_title.configure(text=f"{T(title)}　6060h = {number}")
-        self.mode_badge.configure(
-            text=T("已在 PJI106 測試") if passed else T("尚未實機測試"),
-            foreground=theme.OK if passed else theme.WARN,
-        )
         if self.visible:  # another panel may need more room
             theme.keep_content_size(self.winfo_toplevel())
 
@@ -3118,14 +3104,14 @@ class Cia402Page(ToolPage):
             what = T("method 37 把目前位置設為 0，馬達不轉。")
         elif method in (33, 34):
             what = T(
-                "method {n} 只找編碼器 Z 相：馬達以 Homing 速度轉動，最多約一圈馬達，找到後位置歸零。PJI106：33 往負方向，34 往正方向。",
+                "method {n} 只找編碼器 Z 相：馬達以 Homing 速度轉動，最多約一圈馬達，找到後位置歸零。33 往負方向，34 往正方向。",
                 n=method,
             )
             if (
                 self._hm_zero
             ):  # bench 2026-11-16: 34 crept at 6099h sub 2 (250 inc/s at vmax 1000), 80 s a turn
                 what += "\n" + T(
-                    "找 Z 相的速度是 vmax ÷ 4 = {z} inc/s：PJI106 一圈馬達 20000 inc，最多約 {s} 秒。",
+                    "找 Z 相的速度是 vmax ÷ 4 = {z} inc/s：以一圈馬達 20000 inc 估算，最多約 {s} 秒。",
                     z=self._hm_zero,
                     s=-(-20000 // self._hm_zero),
                 )
@@ -3147,7 +3133,7 @@ class Cia402Page(ToolPage):
             }[method]
         else:
             what = T(
-                "method {n} 要接限位或原點開關，尚未在實機測過。沒有接開關時，馬達會一直轉，直到按停止。",
+                "method {n} 要接限位或原點開關。沒有接開關時，馬達會一直轉，直到按停止。",
                 n=method,
             )
         if method != 37:
@@ -3325,7 +3311,6 @@ class OverviewWindow(tk.Toplevel):
         self.tree = theme.table(self, columns, height=10)
         self.tree.frame.pack(fill="both", expand=True, padx=8, pady=8)
         self.tree.bind("<Double-1>", self._open_axis)
-        ttk.Label(self, text=T("唯讀；雙擊開單軸監視"), style="Muted.TLabel").pack(anchor="w", padx=8)
         self.tick_ms = 500
         self._next = 0
         self.protocol("WM_DELETE_WINDOW", self.close)

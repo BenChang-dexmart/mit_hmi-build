@@ -197,17 +197,6 @@ class MultiDrivePage(ttk.Frame):
             pady=4,
         ).pack(side="right")
         ttk.Button(top, text=T("全部 ISTOP"), command=self.stop_all).pack(side="right", padx=6)
-        note = (
-            T("Data 是 JG 的轉速（Duty 模式為 0.1 %）或 NET-IO 的位元；其他指令 Data 要是 0。")
-            if lite
-            else T(
-                "JG：Data1 = 0、Data2 = 轉速；IMR／CMR／CMA／CS／SO：Data1 = 位置 High、Data2 = 位置 Low；"
-                "NET-IO：Data2 = 位元；其他指令 Data 要是 0。不勾 Echo = 指令碼加 100，驅動器不回傳。"
-            )
-        )
-        ttk.Label(top, text=note, style="Muted.TLabel", wraplength=theme.em(44), justify="left").pack(
-            side="left", fill="x", expand=True
-        )
         steps = ttk.Frame(self)
         steps.pack(fill="x", pady=(10, 0))
         step1 = ttk.LabelFrame(steps, text=T("Step 1：驅動器數量"), padding=8)
@@ -221,7 +210,7 @@ class MultiDrivePage(ttk.Frame):
         ttk.Entry(step1, textvariable=self.limit, width=8).pack(anchor="w")
         ttk.Label(
             step1,
-            text=T("r/min（Lite Duty：0.1 %）\n沒填不能送 JG"),
+            text=T("r/min（Lite Duty：0.1 %）"),
             style="Muted.TLabel",
             justify="left",
         ).pack(anchor="w")

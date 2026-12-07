@@ -430,7 +430,7 @@ def test_every_interface_string_has_simplified_and_english():
     from dexmart_hmi.pages import CIA402_MODES, MitPage
 
     for mode in CIA402_MODES:  # texts that reach T() through a variable
-        missing += [text for text in (mode[2], mode[4], mode[5]) if text not in TABLE]
+        missing += [text for text in (mode[2], mode[3], mode[4]) if text not in TABLE]
     missing += [label for _key, label, *_ in MitPage.FIELDS if label not in TABLE and not label.isascii()]
     assert missing == []
     assert all(isinstance(row, str) and row for row in TABLE.values())
@@ -1559,12 +1559,11 @@ def test_cia402_every_mode_is_open_and_modes_lock_while_active(cia):
     assert list(page.mode_buttons) == list(page.panels) == ["pp", "pv", "pt", "hm"]
     assert [b.cget("text") for b in page.mode_buttons.values()] == [T(m[2]) for m in CIA402_MODES]
     assert [m[0] for m in CIA402_MODES if m[1] == -1] == ["pt"]
-    assert all(m[3] for m in CIA402_MODES)  # PT passed on the PJI106 through 6060h = -1 (2026-11-12)
     page.pick_mode("pt")
-    assert "已在 PJI106 測試" in page.mode_badge.cget("text") and "disabled" not in page.enable_btn.state()
+    assert "disabled" not in page.enable_btn.state()
     assert "6060h = -1" in page.mode_title.cget("text")
     page.pick_mode("pv")
-    assert page.mode_key == "pv" and "已在 PJI106 測試" in page.mode_badge.cget("text")
+    assert page.mode_key == "pv" and "PJI106" not in page.mode_title.cget("text")
     page.pick_mode("pp")
     _enable(cia)
     page.pick_mode("hm")  # refused while enabled
@@ -1677,7 +1676,6 @@ def test_cia402_homing_checks_the_method_against_the_drive_and_says_what_it_does
     _set(page.inputs["hm"], "17")
     page.do_homing()
     assert "開關" in cia.asked[-1] and "一直轉" in cia.asked[-1] and len(drive.controlwords) == words
-    assert "尚未在實機測過" in cia.asked[-1]
     for method, switch in (
         ("1", "負限位"),
         ("2", "正限位"),
@@ -1685,7 +1683,7 @@ def test_cia402_homing_checks_the_method_against_the_drive_and_says_what_it_does
     ):  # bench 2026-11-17, Net IO as switch
         _set(page.inputs["hm"], method)
         page.do_homing()
-        assert switch in cia.asked[-1] and "尚未在實機測過" not in cia.asked[-1]
+        assert switch in cia.asked[-1]
     assert "已經 ON" in cia.asked[-1] and "往負方向" in cia.asked[-1]  # method 3, v8 17.6.5.3 case 2
     assert len(drive.controlwords) == words
     cia.answer = True
@@ -3077,7 +3075,7 @@ def test_diagnosis_op_data_rows_show_their_parameter_and_open_the_one_shown(app,
     _diag_refresh(app, lambda rows: rows["Diag10"].resolved == "參數 03-04")
     diag._edit(None)
     assert opened == ["03-04"]  # the id shown now, not the one of the first refresh
-    assert "雙擊可修改" in diag.desc.cget("text")
+    assert "無法修改" not in diag.desc.cget("text") and "03／04" not in diag.desc.cget("text")
     drive.ram[(1, 12)] = 0  # Table05: Speed is the Analog X column
     _diag_refresh(app, lambda rows: rows["Diag10"].resolved == "Analog X")
     assert "link" not in diag.tree.item("Diag10", "tags")
@@ -6624,7 +6622,8 @@ def test_cia402_window_shows_only_the_limits_of_the_mode_and_keeps_the_notes_in_
     assert shown() == [page.vmax_inc, page.hm_timeout_s, page.hm_travel_inc]
     page.pick_mode("pp")
     assert shown() == [page.window_inc, page.vmax_inc, page.acc_inc]
-    assert all(len(m[5]) < 50 for m in CIA402_MODES)  # the line under the set-point stays one line
+    assert all(len(m[4]) < 50 for m in CIA402_MODES)  # the line under the set-point stays one line
+    assert not any("PJI" in m[3] or "實機" in m[3] for m in CIA402_MODES)  # user 2026-12-07: no bench records
     page.pick_mode("pt")
     page.do_info()  # its own window (user 2026-11-12: the message box was cramped and could not be resized)
     first = page._info

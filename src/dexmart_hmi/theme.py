@@ -239,8 +239,8 @@ def apply(root, lang: str) -> dict:
     style.map(
         "TButton",
         background=[("active", HOVER)],
-        lightcolor=[("active", HOVER)],
-        darkcolor=[("active", HOVER)],
+        lightcolor=[("pressed", ACCENT), ("active", HOVER)],  # a teal bevel shows the press
+        darkcolor=[("pressed", ACCENT), ("active", HOVER)],
     )
     style.configure(
         "Accent.TButton",
@@ -253,8 +253,8 @@ def apply(root, lang: str) -> dict:
     style.map(
         "Accent.TButton",
         background=[("active", ACCENT_ACTIVE)],
-        lightcolor=[("active", ACCENT_ACTIVE)],
-        darkcolor=[("active", ACCENT_ACTIVE)],
+        lightcolor=[("pressed", SECTION_BG), ("active", ACCENT_ACTIVE)],  # a light bevel shows the press
+        darkcolor=[("pressed", SECTION_BG), ("active", ACCENT_ACTIVE)],
     )
     style.configure("Status.TFrame", background=PANEL)
     style.configure("Status.TLabel", background=PANEL, foreground=MUTED)

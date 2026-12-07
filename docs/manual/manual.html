@@ -548,11 +548,11 @@ pre { padding: 4px 8px; }
 <table>
 <tr><th style="width:24%">欄位／按鈕</th><th>功能</th></tr>
 <tr><td>驅動器數量</td><td>1～8</td></tr>
-<tr><td>JG 速度上限</td><td>JG 的 Data 不能超過這個值。沒填不能送 JG。</td></tr>
+<tr><td>JG 速度上限</td><td>JG 的 Data 不能超過這個值（r/min；Lite 的 Duty 模式為 0.1 %）。沒填不能送 JG。</td></tr>
 <tr><td>SubID</td><td>要下指令的 Node（只能選已連線的、不能重複）。</td></tr>
-<tr><td>Echo</td><td>勾選時驅動器回傳狀態；不勾時指令碼加 100，驅動器不回傳。Lite 固定回傳。</td></tr>
+<tr><td>Echo</td><td>勾選時驅動器回傳狀態；不勾時指令碼加 100，驅動器不回傳。Lite 的 Echo 勾選表示回傳全部項目（UART 只能全選或不選）。</td></tr>
 <tr><td>CMD</td><td>Multi-Drive：ISTOP、FREE、SVON、SVOFF、ALM-RST、BRAKE、JG、IMR、CS、CMR、CMA、NET-IO、SO、NULL。Lite：ISTOP、FREE、SVON、SVOFF、ALM-RST、BRAKE、JG、NET-IO、NULL。</td></tr>
-<tr><td>Data1／Data2</td><td>JG：Data1 = 0、Data2 = 轉速。位置指令：Data1 = 位置 High、Data2 = 位置 Low。NET-IO：Data2 = 位元。其他指令填 0。</td></tr>
+<tr><td>Data1／Data2</td><td>JG：Data1 = 0、Data2 = 轉速。IMR／CMR／CMA／CS／SO：Data1 = 位置 High、Data2 = 位置 Low。NET-IO：Data2 = 位元。其他指令填 0。Lite 只有一個 Data：JG 的轉速（Duty 模式為 0.1 %）或 NET-IO 的位元。</td></tr>
 <tr><td>傳送指令</td><td>依序送出各列。有一顆檢查不通過就整批不送。會讓馬達運轉的指令先確認。</td></tr>
 <tr><td>全部 ISTOP</td><td>立即對各列送 ISTOP，不需確認。</td></tr>
 </table>
@@ -564,7 +564,7 @@ pre { padding: 4px 8px; }
 <table>
 <tr><th style="width:24%">欄位／按鈕</th><th>功能</th></tr>
 <tr><td>輸入列、Send</td><td>cansend 格式 <code>ID#資料</code>，例如 <code>603#4000100000000000</code>（讀 Node 3 的 1000h）。</td></tr>
-<tr><td>監聽</td><td>勾選時記錄並顯示收發的幀。</td></tr>
+<tr><td>監聽</td><td>勾選時記錄並顯示收發的幀。關閉視窗就停止記錄。</td></tr>
 <tr><td>存檔…</td><td>存成 candump -l 格式的 .log。只保留最後 200000 幀，長時間記錄請分段存檔。</td></tr>
 <tr><td>清除</td><td>清空紀錄。</td></tr>
 <tr><td>開啟指令清單…</td><td>開啟 A_HMI 的指令清單檔（.CL），只顯示不送出。</td></tr>

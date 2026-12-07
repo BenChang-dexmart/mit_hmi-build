@@ -1471,25 +1471,10 @@ class App(tk.Tk):
         self.fonts = theme.apply(self, lang())
         self.body = ttk.Frame(self)
         self.body.pack(fill="both", expand=True)
-        header = tk.Frame(self.body, bg=theme.BANNER_BG)  # height follows the font, so scaling never clips it
-        header.pack(side="top", fill="x")
-        brand = ("TkHeadingFont", 15, "bold")
         self._icons = theme.window_icons(self)
         if self._icons:
             self.iconphoto(True, *self._icons)
-        self._logo = theme.logo(self, brand)
-        if self._logo is not None:
-            self._logo_label = tk.Label(header, image=self._logo, bg=theme.BANNER_BG)
-        else:
-            self._logo_label = tk.Label(header, text="DEXMART", bg=theme.BANNER_BG, fg=theme.TEXT, font=brand)
-        self._logo_label.pack(side="left", padx=(14, 0), pady=6)
-        tk.Label(header, text="HMI", bg=theme.BANNER_BG, fg=theme.ACCENT, font=brand).pack(
-            side="left", padx=(8, 0), pady=6
-        )
-        tk.Label(header, text=f"v{__version__}", bg=theme.BANNER_BG, fg=theme.MUTED).pack(
-            side="right", padx=14
-        )
-        tk.Frame(self.body, bg=theme.BRAND_TEAL, height=3).pack(side="top", fill="x")
+        self._logo_label, self._logo = theme.banner(self, self.body, f"v{__version__}")
         status = ttk.Frame(self.body, style="Status.TFrame", padding=(8, 3))
         status.pack(side="bottom", fill="x")
         self.status_dot = tk.Label(status, text="●", bg=theme.PANEL, font=("TkDefaultFont", 11))

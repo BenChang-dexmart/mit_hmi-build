@@ -58,6 +58,25 @@ def test_brand_teal_is_too_light_for_text_so_no_window_writes_in_it():
     assert offenders == []
 
 
+def test_entry_fields_stay_readable_in_every_state_ttk_resolves():
+    tk = pytest.importorskip("tkinter")
+    from tkinter import ttk
+
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("no display")
+    try:
+        t.apply(root, "zh_TW")
+        style = ttk.Style(root)
+        for name in ("TCombobox", "TEntry", "TSpinbox"):
+            for state in ([], ["focus"], ["readonly"], ["readonly", "focus"]):
+                fg, bg = style.lookup(name, "foreground", state), style.lookup(name, "fieldbackground", state)
+                assert contrast(fg, bg) >= 4.5, f"{name} {state}: {fg} on {bg}"
+    finally:
+        root.destroy()
+
+
 def _hue(colour: str) -> float:
     return colorsys.rgb_to_hsv(*(int(colour[i : i + 2], 16) / 255 for i in (1, 3, 5)))[0] * 360
 

@@ -173,6 +173,9 @@ def apply(root, lang: str) -> dict:
             lightcolor=[("focus", BG)],  # clam: a blue inner line
             background=[("active", HOVER)],
         )
+    style.map(  # clam writes a focused read-only box in white: keep its filled look, in brand teal
+        "TCombobox", fieldbackground=[("readonly", "focus", ACCENT), ("disabled", PANEL), ("readonly", BG)]
+    )
     style.configure("TCombobox", background=BG)
     style.configure("TSpinbox", background=BG)
     for name in ("TCheckbutton", "TRadiobutton"):

@@ -550,7 +550,7 @@ pre { padding: 4px 8px; }
 <tr><td>驅動器數量</td><td>1～8</td></tr>
 <tr><td>JG 速度上限</td><td>JG 的 Data 不能超過這個值。沒填不能送 JG。</td></tr>
 <tr><td>SubID</td><td>要下指令的 Node（只能選已連線的、不能重複）。</td></tr>
-<tr><td>Echo</td><td>勾選時驅動器回傳狀態。Lite 固定回傳。</td></tr>
+<tr><td>Echo</td><td>勾選時驅動器回傳狀態；不勾時指令碼加 100，驅動器不回傳。Lite 固定回傳。</td></tr>
 <tr><td>CMD</td><td>Multi-Drive：ISTOP、FREE、SVON、SVOFF、ALM-RST、BRAKE、JG、IMR、CS、CMR、CMA、NET-IO、SO、NULL。Lite：ISTOP、FREE、SVON、SVOFF、ALM-RST、BRAKE、JG、NET-IO、NULL。</td></tr>
 <tr><td>Data1／Data2</td><td>JG：Data1 = 0、Data2 = 轉速。位置指令：Data1 = 位置 High、Data2 = 位置 Low。NET-IO：Data2 = 位元。其他指令填 0。</td></tr>
 <tr><td>傳送指令</td><td>依序送出各列。有一顆檢查不通過就整批不送。會讓馬達運轉的指令先確認。</td></tr>

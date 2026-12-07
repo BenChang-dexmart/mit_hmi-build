@@ -895,9 +895,6 @@ class FileWindow(tk.Toplevel):
         body.pack(fill="both", expand=True)
         side = ttk.Frame(body, padding=(10, 0, 0, 0))
         side.pack(side="right", fill="y")
-        ttk.Label(side, text=T("雙擊一列：只寫入該參數"), style="Muted.TLabel", wraplength=theme.em(12)).pack(
-            anchor="w"
-        )
         self.drive_buttons = [
             ttk.Button(side, text=T("寫入驅動器"), command=self.write_all),
             ttk.Button(side, text=T("跟驅動器參數比較"), command=self.compare),
@@ -1264,7 +1261,6 @@ class MonitorPage(Page):
         self.period_label = ttk.Label(box, text="", style="Muted.TLabel")
         self.period_label.grid(row=4, column=1, sticky="w", padx=(8, 0), pady=(10, 0))
         self.hold.trace_add("write", lambda *_: self._reset_period())
-        ttk.Label(side, text=T("雙擊項目可開圖表"), style="Muted.TLabel").pack(anchor="w", pady=(10, 0))
         self.interval = tk.IntVar(value=app.settings.get("monitor_ms", theme.MONITOR_MS))
         logger = ttk.LabelFrame(side, text=T("數據紀錄器"), padding=10)
         logger.pack(side="bottom", fill="x", pady=(0, 4))
@@ -1849,7 +1845,7 @@ class DiagnosisPage(Page):
         if r is None:
             self.desc.configure(text="")
             return
-        hint = "　" + (T("（雙擊可修改此參數）") if self._param_id(r) else self._why_not(r))
+        hint = "" if self._param_id(r) else "　" + self._why_not(r)
         functions = f"\n{r.functions}" if r.functions else ""
         self.desc.configure(text=f"{r.name}\n{r.description}{functions}{hint}")
 
@@ -2351,7 +2347,7 @@ class Cia402Page(ToolPage):
             b.pack(fill="x", pady=(0, 4))
             self.mode_buttons[key] = b
 
-        status = ttk.LabelFrame(body, text=T("驅動器狀態（約 0.2 秒讀取一次）"), padding=10)
+        status = ttk.LabelFrame(body, text=T("驅動器狀態"), padding=10)
         status.pack(side="right", fill="y")
         rows = (
             ("state", T("狀態")),
@@ -3315,7 +3311,6 @@ class OverviewWindow(tk.Toplevel):
         self.tree = theme.table(self, columns, height=10)
         self.tree.frame.pack(fill="both", expand=True, padx=8, pady=8)
         self.tree.bind("<Double-1>", self._open_axis)
-        ttk.Label(self, text=T("唯讀；雙擊開單軸監視"), style="Muted.TLabel").pack(anchor="w", padx=8)
         self.tick_ms = 500
         self._next = 0
         self.protocol("WM_DELETE_WINDOW", self.close)

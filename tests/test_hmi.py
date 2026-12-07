@@ -3075,7 +3075,7 @@ def test_diagnosis_op_data_rows_show_their_parameter_and_open_the_one_shown(app,
     _diag_refresh(app, lambda rows: rows["Diag10"].resolved == "參數 03-04")
     diag._edit(None)
     assert opened == ["03-04"]  # the id shown now, not the one of the first refresh
-    assert "雙擊可修改" in diag.desc.cget("text")
+    assert "無法修改" not in diag.desc.cget("text") and "03／04" not in diag.desc.cget("text")
     drive.ram[(1, 12)] = 0  # Table05: Speed is the Analog X column
     _diag_refresh(app, lambda rows: rows["Diag10"].resolved == "Analog X")
     assert "link" not in diag.tree.item("Diag10", "tags")

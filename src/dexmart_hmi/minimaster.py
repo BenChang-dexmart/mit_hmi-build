@@ -663,11 +663,7 @@ class MiniMasterWindow(tk.Toplevel):
             self.uart_bar.pack(fill="x", pady=(4, 0), before=self.script_bar)
             self.listen_box.state(["disabled"])
         else:
-            self.hint.configure(
-                text=T("cansend 格式，例如 603#4000100000000000。")
-                + "\n"
-                + T("視窗開著並勾選「監聽」時才記錄；關閉視窗就停止記錄。")
-            )
+            self.hint.configure(text=T("cansend 格式，例如 603#4000100000000000。"))
             self.uart_bar.pack_forget()
             self.listen_box.state(["!disabled"])
 

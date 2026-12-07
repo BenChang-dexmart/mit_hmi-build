@@ -77,8 +77,8 @@ HOVER = "#e3ecea"
 GRID = "#e6ebea"
 BORDER = "#d3d8d7"
 STRIPE = "#f5f7f7"
-THUMB = "#b3c1be"  # scrollbar handles
-THUMB_ACTIVE = "#8ea7a3"
+THUMB = "#718884"  # scrollbar handles: 3:1 on GRID, and the TEXT arrows 3:1 on both
+THUMB_ACTIVE = "#647b77"
 SECTION_BG = "#e0f4f1"
 SECTION_FG = "#00594f"
 HEADER_BG = "#2b2b2b"  # table headings
@@ -160,7 +160,7 @@ def apply(root, lang: str) -> dict:
     )
     style.map(".", bordercolor=[("focus", ACCENT)])
     style.configure(
-        "TScrollbar", background=THUMB, bordercolor=THUMB, troughcolor=GRID, arrowcolor=MUTED, gripcount=0
+        "TScrollbar", background=THUMB, bordercolor=THUMB, troughcolor=GRID, arrowcolor=TEXT, gripcount=0
     )
     style.map("TScrollbar", background=[("pressed", THUMB_ACTIVE), ("active", THUMB_ACTIVE)])
     style.configure("TScale", background=ACCENT, bordercolor=BORDER, troughcolor=GRID, gripcount=0)
@@ -169,12 +169,17 @@ def apply(root, lang: str) -> dict:
         style.map(  # clam maps these per style, so the "." focus border does not reach them
             name,
             fieldbackground=[("disabled", PANEL), ("readonly", BG)],
+            foreground=[("disabled", MUTED)],  # clam: #999999, 2.7:1 on PANEL
+            selectbackground=[("!focus", ACCENT)],  # clam: white on grey once the field loses focus
+            selectforeground=[("!focus", ON_ACCENT)],
             bordercolor=[("focus", ACCENT)],
             lightcolor=[("focus", BG)],  # clam: a blue inner line
             background=[("active", HOVER)],
         )
     style.map(  # clam writes a focused read-only box in white: keep its filled look, in brand teal
-        "TCombobox", fieldbackground=[("readonly", "focus", ACCENT), ("disabled", PANEL), ("readonly", BG)]
+        "TCombobox",
+        fieldbackground=[("readonly", "focus", ACCENT), ("disabled", PANEL), ("readonly", BG)],
+        foreground=[("readonly", "focus", ON_ACCENT), ("disabled", MUTED)],
     )
     style.configure("TCombobox", background=BG)
     style.configure("TSpinbox", background=BG)
@@ -278,7 +283,7 @@ def banner(root, parent, version: str) -> tuple[tk.Label, tk.PhotoImage | None]:
     the sides, x = wordmark width / 52), the guideline slides' white-to-teal fade at the left edge, the product
     name, the version, and a thin teal rule under the bar. Returns the logo label and its image (None: the name
     is shown as text)."""
-    brand = ("TkHeadingFont", 15, "bold")
+    brand = (tkfont.nametofont("TkHeadingFont").actual("family"), 15, "bold")  # a family, not the named font
     header = tk.Frame(parent, bg=BANNER_BG)  # height follows the font, so scaling never clips it
     header.pack(side="top", fill="x")
     image = logo(root, brand)

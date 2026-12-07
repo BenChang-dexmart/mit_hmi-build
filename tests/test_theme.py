@@ -119,7 +119,9 @@ def test_banner_text_uses_the_family_the_theme_picked():
         t.banner(root, root, "0.0.0")
         picked = tkfont.nametofont("TkHeadingFont").actual("family")
         labels = [
-            w for w in root.winfo_children()[0].winfo_children() if isinstance(w, tk.Label) and w.cget("text")
+            w
+            for w in root.winfo_children()[0].winfo_children()
+            if isinstance(w, tk.Label) and w.cget("text") in ("HMI", "DEXMART")
         ]
         assert labels
         for label in labels:

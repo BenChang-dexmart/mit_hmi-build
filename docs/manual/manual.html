@@ -79,7 +79,7 @@ pre { padding: 4px 8px; }
   <ol><li><a href="#s4-1">4.1 介面<span class="dots"></span><span class="pn">14</span></a></li><li><a href="#s4-2">4.2 監視項目<span class="dots"></span><span class="pn">14</span></a></li><li><a href="#s4-3">4.3 圖表<span class="dots"></span><span class="pn">14</span></a></li><li><a href="#s4-4">4.4 數據紀錄器<span class="dots"></span><span class="pn">15</span></a></li><li><a href="#s4-5">4.5 另開視窗<span class="dots"></span><span class="pn">15</span></a></li></ol></li>
 <li><a href="#s5">5. 診斷<span class="dots"></span><span class="pn">16</span></a></li>
 <li><a href="#s6">6. 控制功能<span class="dots"></span><span class="pn">17</span></a>
-  <ol><li><a href="#s6-0">6.0 安全須知<span class="dots"></span><span class="pn">17</span></a></li><li><a href="#s6-1">6.1 MIT 控制<span class="dots"></span><span class="pn">17</span></a></li><li><a href="#s6-2">6.2 CiA 402 控制<span class="dots"></span><span class="pn">18</span></a></li><li><a href="#s6-3">6.3 Net IO<span class="dots"></span><span class="pn">21</span></a></li><li><a href="#s6-4">6.4 多軸總覽<span class="dots"></span><span class="pn">22</span></a></li><li><a href="#s6-5">6.5 Multi-Drive 與 Multi-Drive Lite<span class="dots"></span><span class="pn">22</span></a></li><li><a href="#s6-6">6.6 Mini-Master<span class="dots"></span><span class="pn">23</span></a></li><li><a href="#s6-7">6.7 MIT 多軸控制<span class="dots"></span><span class="pn">25</span></a></li></ol></li>
+  <ol><li><a href="#s6-0">6.0 安全須知<span class="dots"></span><span class="pn">17</span></a></li><li><a href="#s6-1">6.1 MIT 控制<span class="dots"></span><span class="pn">17</span></a></li><li><a href="#s6-2">6.2 CiA 402 控制<span class="dots"></span><span class="pn">18</span></a></li><li><a href="#s6-3">6.3 Net IO<span class="dots"></span><span class="pn">21</span></a></li><li><a href="#s6-4">6.4 多軸總覽<span class="dots"></span><span class="pn">22</span></a></li><li><a href="#s6-5">6.5 Multi-Drive 與 Multi-Drive Lite<span class="dots"></span><span class="pn">23</span></a></li><li><a href="#s6-6">6.6 Mini-Master<span class="dots"></span><span class="pn">24</span></a></li><li><a href="#s6-7">6.7 MIT 多軸控制<span class="dots"></span><span class="pn">25</span></a></li></ol></li>
 <li><a href="#s7">7. 其他功能<span class="dots"></span><span class="pn">27</span></a>
   <ol><li><a href="#s7-1">7.1 驅動器資料<span class="dots"></span><span class="pn">27</span></a></li><li><a href="#s7-2">7.2 進階設定<span class="dots"></span><span class="pn">27</span></a></li><li><a href="#s7-3">7.3 語言<span class="dots"></span><span class="pn">28</span></a></li><li><a href="#s7-4">7.4 日誌與回報問題<span class="dots"></span><span class="pn">28</span></a></li><li><a href="#s7-5">7.5 CANopen OD（物件字典）<span class="dots"></span><span class="pn">29</span></a></li></ol></li>
 <li><a href="#s8">8. 已知限制<span class="dots"></span><span class="pn">31</span></a></li>
@@ -441,7 +441,7 @@ pre { padding: 4px 8px; }
 <ul>
 <li>不保持位置，「歸零」不煞車，有負載會落下。空載時馬達會加速，最高到「力矩模式速度上限」。</li>
 <li>限速由本程式執行：程式關閉或 CAN 斷線時，驅動器保持最後的力矩，必須能隨時切斷電源。</li>
-<li>因此 Enable 要求參數 05-23（CAN 通訊逾時，ms）不是 0：先設成非 0（例如 500）並按 Configure。建議寫入 Ram，寫進 EEP 的話其他模式沒有 CAN 通訊時也可能進警報 21。</li>
+<li>因此 Enable 要求參數 05-23（CAN 通訊逾時，ms）不是 0：先設成非 0（例如 500）並按 Configure。程式只能讀到 05-23 已寫入，讀不到 Configure 是否做過，所以 Enable 成功不代表逾時已生效。建議寫入 Ram，寫進 EEP 的話其他模式沒有 CAN 通訊時也可能進警報 21。</li>
 <li>超過 05-23 沒有 CAN 通訊時，驅動器進入警報 21 並停止出力。解除：按 Prepare 再按 Fault reset（工具列的 R 解除不了），或 Reset Drive、斷電。</li>
 <li>Enable 時參數 07-21、07-22（Kp、Ks）必須是 0。</li>
 </ul></div>
@@ -472,7 +472,7 @@ pre { padding: 4px 8px; }
 <tr><td>Homing 逾時 (秒)</td><td>1～3600（120）</td><td>超過時送 Quick stop</td></tr>
 <tr><td>Homing 行程上限 (inc)</td><td>1～10000000（200000）</td><td>離開始位置超過時送 Quick stop</td></tr>
 </table>
-<p>數值超出範圍會拒絕，不會自動截斷。目標或歸零送出失敗時，程式立即送 Quick stop。</p>
+<p>數值超出範圍會拒絕，不會自動截斷。目標或歸零送出失敗時，程式立即送 Quick stop（力矩歸零失敗時送 Disable Voltage）。</p>
 
 <h3>驅動器狀態（右欄）</h3>
 <table>
@@ -530,9 +530,9 @@ pre { padding: 4px 8px; }
 <p class="small">各功能的詳細動作以驅動器手冊為準；本程式只送出 ON／OFF。</p>
 <div class="note"><b>Net IO 的停止：</b>
 <ul>
-<li>FD（停止幀）停不住 Net IO 啟動的運轉，要把輸入設為 OFF。緊急停止、中斷連線、關閉程式與 MIT 的 Disable 會在 FD 之後把本程式這次連線送過的輸入設為 OFF。</li>
+<li>FD（停止幀）停不住 Net IO 啟動的運轉，要把輸入設為 OFF。緊急停止、中斷連線、關閉程式與 MIT 的 Disable 會在 FD 之後把本程式這次連線送過的輸入設為 OFF。單軸 MIT 的看門狗自動送出的 FD 不會清除輸入。</li>
 <li>下列情況不會清除，請按「全部取消」，不行就切斷電源：09-16 設成反向邏輯；輸入不是本程式這次連線開啟的。</li>
-<li>09-16 不是 0，或參數檔的 09-16 不是 Net IO 作動邏輯時，不能送出，連「全部取消」也不能送：請切斷電源。不要用把 09-16 改回 0 的方式取消，已是 1 的輸入可能在那一刻變成 ON。</li>
+<li>沒有參數檔、09-16 不是 0，或參數檔的 09-16 不是 Net IO 作動邏輯時，不能送出，連「全部取消」也不能送：請切斷電源。不要用把 09-16 改回 0 的方式取消，已是 1 的輸入可能在那一刻變成 ON。</li>
 <li>本程式送出開啟輸入的值之後，到輸入設回 0 為止，09-01～09-16 不能寫入。</li>
 <li>有運轉輸入開著時，切換目前軸會被拒絕；關閉 Net IO 視窗不會停止馬達。</li>
 </ul></div>
@@ -569,7 +569,7 @@ pre { padding: 4px 8px; }
 <tr><td>清除</td><td>清空紀錄。</td></tr>
 <tr><td>開啟指令清單…</td><td>開啟 A_HMI 的指令清單檔（.CL），只顯示不送出。</td></tr>
 <tr><td>開始執行</td><td>從標示的行開始依序送出。</td></tr>
-<tr><td>停止執行</td><td>暫停清單。<b>不會停止馬達</b>：要停馬達請按 ■／Esc 或送停止幀。</td></tr>
+<tr><td>停止執行</td><td>暫停清單。<b>不會停止馬達</b>：要停馬達請按 ■／Esc 或送停止幀。暫停時正在等匯流排的那一幀仍可能送出。</td></tr>
 <tr><td>循環</td><td>清單跑完後從頭重來，直到按「停止執行」。</td></tr>
 </table>
 <table>
@@ -589,7 +589,7 @@ pre { padding: 4px 8px; }
 <tr><td><code>CMD 幀</code></td><td>送出一幀，寫法和輸入列相同，例如 <code>CMD 606#4041600000000000</code>。等到回覆才執行下一行。</td></tr>
 <tr><td><code>DELAY 毫秒</code></td><td>等待後再執行下一行，1～600000。</td></tr>
 </table>
-<p>每次按「開始執行」都先檢查整個檔案，有一幀不能送就整個不送並指出行號。執行中失敗時暫停在那一行。按 ■／Esc 或中斷連線時清單停止並回到第 1 行。</p>
+<p>每次按「開始執行」都先檢查整個檔案，有一幀不能送就整個不送並指出行號。執行中失敗時暫停在那一行。按 ■／Esc 或中斷連線時清單停止並回到第 1 行。關閉視窗或切換軸只讓清單回到第 1 行，不會停止已經在轉的馬達。</p>
 <div class="note"><b>注意：</b>清單停在 CiA 402 啟用流程中間時，驅動器停在最後送出的那一步，請用 ■ 停止。要確定馬達不動，請按 ■ 或 Esc。</div>
 <p>範例（每 0.5 秒讀一次 Node 6 的 6041h，勾選「循環」）：</p>
 <pre>CMD 606#4041600000000000
@@ -681,7 +681,7 @@ DELAY 500</pre>
 <li>PDO 的 COB-ID 不能設成其他 Node 的預設 PDO COB-ID。</li>
 <li>沒有對應停止方式的物件（例如第二軸的 CiA 402 命令物件、SDO 寫的 Multi-Drive 命令）任何等級都不能寫。</li>
 </ul>
-<div class="note"><b>注意：</b>從 OD 分頁寫過 CiA 402 物件或不是 0 的 3014h 後，■、Esc、中斷連線會送 Disable Voltage 或把 X 清為 0。在 OD 分頁寫 6040h = 0／2 也是停止，但它要排在其他工作之後才送出；<b>要立刻停止請用 ■ 或 Esc</b>。停止沒有得到確認時會跳出錯誤框，馬達仍在運轉就切斷電源。</div>
+<div class="note"><b>注意：</b>從 OD 分頁寫過 CiA 402 物件或不是 0 的 3014h 後，■、Esc、中斷連線會送 Disable Voltage 或把 X 清為 0。在 OD 分頁寫 6040h = 0／2 也是停止，但它要排在其他工作之後才送出；<b>要立刻停止請用 ■ 或 Esc</b>。6040h 的 6、7 與 0x10F 不算停止：依驅動器狀態，它們可能讓驅動器前進到下一個狀態或啟用。停止沒有得到確認時會跳出錯誤框，馬達仍在運轉就切斷電源。</div>
 <h3>EDS 檔</h3>
 <ul>
 <li>程式依驅動器韌體自動選用 EDS 檔；沒有同版本時用最接近的版本，上方顯示檔名。</li>
@@ -696,7 +696,7 @@ DELAY 500</pre>
 <li>第一次使用請空載，並把速度、力矩上限設低。</li>
 <li>CiA 402 力矩模式（PT）的限速、Homing 的逾時與行程上限由本程式執行：程式關閉或 CAN 斷線時不起作用（PT 驅動器保持最後的力矩，見 6.2）。</li>
 <li>FD 停不住 Net IO 與 Multi-Drive 啟動的運轉（見 6.3、6.5）。</li>
-<li>CiA 402 的停止與參數、監視的讀寫共用同一條 SDO 通道；驅動器不回應時，停止最多延後一次 SDO 逾時（預設 1 秒）。需要立刻斷電時請用硬體急停或切斷電源。</li>
+<li>CiA 402 的停止與參數、監視的讀寫共用同一條 SDO 通道；停止字要等正在進行的那一筆交換結束（含分段讀取剩下的段落），那一筆沒有回覆時再多等一次 SDO 逾時（預設 1 秒）。需要立刻斷電時請用硬體急停或切斷電源。</li>
 <li>MIT 的 Enable 還沒送完時按停止，馬達可能出力最多約 0.3 秒，之後程式再送一次停止。</li>
 <li>UART：一個序列埠只連一台驅動器；不能用 MIT、CiA 402 與 OD 分頁；Mini-Master 不送寫入（FC6）；不能開啟 .PEL2、.PEL 參數檔。</li>
 <li>存取等級只有 0 與 3，用來避免誤改，不是資安防護。</li>

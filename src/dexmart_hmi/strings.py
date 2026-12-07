@@ -545,7 +545,6 @@ TABLE: dict[str, str] = {
     "輸入 method，按「開始 Homing」。37 不轉；33／34 轉動找 Z 相。": "Enter a method and press Start Homing. 37: no motion; 33/34: turns to find the Z pulse.",
     "限制（Enable 時套用）": "Limits (applied by Enable)",
     "已送過停止：請先按 Disable Voltage 再 Enable，才能送出力矩。": "A stop was sent: press Disable Voltage, then Enable, before sending a torque.",
-    "測試結果": "Test results",
     "注意事項": "Notes",
     "只支援絕對位置移動，不支援相對移動。": "Absolute moves only; relative moves are not supported.",
     "Enable 時把目前位置記為安全窗口中心，之後只能移到中心 ± N inc 之內。": "Enable records the current position as the safety window center; moves stay within center ± N inc.",

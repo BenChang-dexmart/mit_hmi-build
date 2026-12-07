@@ -2491,7 +2491,7 @@ class Cia402Page(ToolPage):
         self._info = NoteWindow(
             self,
             f"{T(title)}　6060h = {number}",
-            ((T("測試結果"), _sentences(T(record))), (T("注意事項"), notes)),
+            ((T("說明"), _sentences(T(record))), (T("注意事項"), notes)),
         )
 
     def pick_mode(self, key: str) -> None:

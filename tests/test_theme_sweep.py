@@ -27,6 +27,7 @@ STYLES = [
     "TNotebook.Tab",
     "Treeview",
     "Treeview.Heading",
+    "TMenubutton",
 ]
 FIELD = {"TEntry", "TCombobox", "TSpinbox"}
 
@@ -52,7 +53,7 @@ def _pairs(root, style) -> dict[str, float | None]:
         if not a or not b:
             return None
         hi, lo = sorted((_lum(a), _lum(b)), reverse=True)
-        return round((hi + 0.05) / (lo + 0.05), 2)
+        return (hi + 0.05) / (lo + 0.05)
 
     def look(s, opt, st):
         return style.lookup(s, opt, st) or style.lookup(".", opt, st)
@@ -71,16 +72,28 @@ def _pairs(root, style) -> dict[str, float | None]:
             if s.endswith("TButton") and "pressed" in st:
                 normal = [x for x in st if x != "pressed"]
                 bgp = look(s, "background", st)
-                out[f"press {key}"] = max(
-                    ratio(look(s, "lightcolor", st), bgp) or 1,
-                    ratio(look(s, "darkcolor", st), bgp) or 1,
-                    ratio(bgp, look(s, "background", normal)) or 1,
+                changed = any(
+                    look(s, o, st) != look(s, o, normal) for o in ("lightcolor", "darkcolor", "background")
+                )
+                out[f"press {key}"] = (
+                    max(
+                        ratio(look(s, "lightcolor", st), bgp) or 1,
+                        ratio(look(s, "darkcolor", st), bgp) or 1,
+                        ratio(bgp, look(s, "background", normal)) or 1,
+                    )
+                    if changed
+                    else 1.0  # nothing differs from the unpressed button: no feedback
                 )
     for st in ([], ["active"], ["pressed"]):
         thumb = look("TScrollbar", "background", st)
         name = "+".join(st) or "normal"
         out[f"thumb TScrollbar {name}"] = ratio(thumb, look("TScrollbar", "troughcolor", st))
         out[f"arrow TScrollbar {name}"] = ratio(look("TScrollbar", "arrowcolor", st), thumb)
+    for scale in ("Horizontal.TScale", "Vertical.TScale"):  # the MIT sliders are horizontal ttk.Scale
+        for st in ([], ["active"], ["pressed"]):
+            out[f"thumb {scale} {'+'.join(st) or 'normal'}"] = ratio(
+                look(scale, "background", st), look(scale, "troughcolor", st)
+            )
     out["edge TNotebook.Tab selected"] = ratio(
         look("TNotebook.Tab", "lightcolor", ["selected"]), look("TNotebook.Tab", "background", ["selected"])
     )

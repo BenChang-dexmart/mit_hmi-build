@@ -41,49 +41,61 @@ def _lum(c: str) -> float:
     return 0.2126 * r + 0.7152 * g + 0.0722 * b
 
 
-def _pairs(root, style) -> dict[str, float | None]:
-    def hexc(c):
+class _Colours:
+    def __init__(self, root, style):
+        self.root = root
+        self.style = style
+
+    def look(self, s, opt, st):
+        return self.style.lookup(s, opt, st) or self.style.lookup(".", opt, st)
+
+    def _hex(self, c):
         if not c:
             return None
-        r, g, b = root.winfo_rgb(c)
+        r, g, b = self.root.winfo_rgb(c)
         return f"#{r >> 8:02x}{g >> 8:02x}{b >> 8:02x}"
 
-    def ratio(a, b):
-        a, b = hexc(a), hexc(b)
+    def ratio(self, a, b):
+        a, b = self._hex(a), self._hex(b)
         if not a or not b:
             return None
         hi, lo = sorted((_lum(a), _lum(b)), reverse=True)
         return (hi + 0.05) / (lo + 0.05)
 
-    def look(s, opt, st):
-        return style.lookup(s, opt, st) or style.lookup(".", opt, st)
+    def press(self, s, st) -> float:
+        normal = [x for x in st if x != "pressed"]
+        if all(
+            self.look(s, o, st) == self.look(s, o, normal) for o in ("lightcolor", "darkcolor", "background")
+        ):
+            return 1.0  # nothing differs from the unpressed button: no feedback
+        bg = self.look(s, "background", st)
+        return max(
+            self.ratio(self.look(s, "lightcolor", st), bg) or 1,
+            self.ratio(self.look(s, "darkcolor", st), bg) or 1,
+            self.ratio(bg, self.look(s, "background", normal)) or 1,
+        )
 
-    combos = [[]] + [list(c) for n in (1, 2) for c in itertools.combinations(STATES, n)]
+
+def _style_state_pairs(c: _Colours, s: str, st: list[str]) -> dict[str, float | None]:
+    key = f"{s} {'+'.join(st) or 'normal'}"
+    bg = c.look(s, "fieldbackground" if s in FIELD else "background", st)
+    out = {f"text {key}": c.ratio(c.look(s, "foreground", st), bg)}
+    if s in FIELD:
+        out[f"select {key}"] = c.ratio(c.look(s, "selectforeground", st), c.look(s, "selectbackground", st))
+    if s.endswith("TButton") and "pressed" in st:
+        out[f"press {key}"] = c.press(s, st)
+    return out
+
+
+def _pairs(root, style) -> dict[str, float | None]:
+    c = _Colours(root, style)
+    look, ratio = c.look, c.ratio
+    combos = [[]] + [list(x) for n in (1, 2) for x in itertools.combinations(STATES, n)]
     out: dict[str, float | None] = {}
     for s in STYLES:
         for st in combos:
-            if "!focus" in st and "focus" in st:
-                continue
-            key = f"{s} {'+'.join(st) or 'normal'}"
-            bg = look(s, "fieldbackground" if s in FIELD else "background", st)
-            out[f"text {key}"] = ratio(look(s, "foreground", st), bg)
-            if s in FIELD:
-                out[f"select {key}"] = ratio(look(s, "selectforeground", st), look(s, "selectbackground", st))
-            if s.endswith("TButton") and "pressed" in st:
-                normal = [x for x in st if x != "pressed"]
-                bgp = look(s, "background", st)
-                changed = any(
-                    look(s, o, st) != look(s, o, normal) for o in ("lightcolor", "darkcolor", "background")
-                )
-                out[f"press {key}"] = (
-                    max(
-                        ratio(look(s, "lightcolor", st), bgp) or 1,
-                        ratio(look(s, "darkcolor", st), bgp) or 1,
-                        ratio(bgp, look(s, "background", normal)) or 1,
-                    )
-                    if changed
-                    else 1.0  # nothing differs from the unpressed button: no feedback
-                )
+            if not ("!focus" in st and "focus" in st):
+                out.update(_style_state_pairs(c, s, st))
     for st in ([], ["active"], ["pressed"]):
         thumb = look("TScrollbar", "background", st)
         name = "+".join(st) or "normal"

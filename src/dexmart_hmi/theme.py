@@ -58,8 +58,10 @@ def bitrate(value) -> int:
     return rate
 
 
-# company website palette (dexmart.com.tw, 2026-11-26): charcoal header, teal brand line, black on white
-BRAND_TEAL = "#00b4a0"  # lines and marks only: too light for text or under white text
+# company visual guideline (2026-12): teal #00B4A0 and black on white, thin teal rules. Every teal below keeps
+# the brand hue (173°); tests/test_theme.py checks the contrast of each pair the windows draw.
+BRAND_TEAL = "#00b4a0"  # rules, marks and the banner gradient only: 2.6:1 on white is too light for text
+BRAND_TINT = "#9fe1d9"  # the banner gradient's teal end (guideline slide 4)
 ACCENT = "#00796b"  # teal dark enough to carry white text
 ACCENT_ACTIVE = "#005f54"
 ON_ACCENT = "#ffffff"
@@ -75,6 +77,8 @@ HOVER = "#e3ecea"
 GRID = "#e6ebea"
 BORDER = "#d3d8d7"
 STRIPE = "#f5f7f7"
+THUMB = "#b3c1be"  # scrollbar handles
+THUMB_ACTIVE = "#8ea7a3"
 SECTION_BG = "#e0f4f1"
 SECTION_FG = "#00594f"
 HEADER_BG = "#2b2b2b"  # table headings
@@ -84,11 +88,15 @@ DIFF_BG = "#fff8c5"
 MATCH_BG = "#ffd8b1"
 PENDING_BG = "#fff3b0"
 
-_FONTS = {  # first installed family wins
+_FONTS = {  # first installed family wins; the guideline's 思源黑體 first. Tk knows normal and bold only, so the
+    # guideline's Medium sub-headings fall back to bold, and no Light family is listed (numbers stay legible).
     "zh_TW": [
+        "Source Han Sans TC",
+        "思源黑體 TC",
+        "思源黑體",
+        "Noto Sans CJK TC",
         "Microsoft JhengHei UI",
         "Microsoft JhengHei",
-        "Noto Sans CJK TC",
         "PingFang TC",
         "WenQuanYi Micro Hei",
         "Droid Sans Fallback",
@@ -135,7 +143,55 @@ def apply(root, lang: str) -> dict:
     if "clam" in style.theme_names():
         style.theme_use("clam")
     root.configure(background=BG)
-    style.configure(".", background=BG, foreground=TEXT)
+    # clam's beige bevels, grey troughs and blue selection replaced by the brand's neutrals and teal
+    style.configure(
+        ".",
+        background=BG,
+        foreground=TEXT,
+        bordercolor=BORDER,
+        lightcolor=BG,
+        darkcolor=BG,
+        troughcolor=GRID,
+        arrowcolor=TEXT,
+        fieldbackground=BG,
+        selectbackground=ACCENT,
+        selectforeground=ON_ACCENT,
+        insertcolor=TEXT,
+    )
+    style.map(".", bordercolor=[("focus", ACCENT)])
+    style.configure(
+        "TScrollbar", background=THUMB, bordercolor=THUMB, troughcolor=GRID, arrowcolor=MUTED, gripcount=0
+    )
+    style.map("TScrollbar", background=[("pressed", THUMB_ACTIVE), ("active", THUMB_ACTIVE)])
+    style.configure("TScale", background=ACCENT, bordercolor=BORDER, troughcolor=GRID, gripcount=0)
+    style.map("TScale", background=[("pressed", ACCENT_ACTIVE), ("active", ACCENT_ACTIVE)])
+    for name in ("TEntry", "TCombobox", "TSpinbox"):
+        style.map(  # clam maps these per style, so the "." focus border does not reach them
+            name,
+            fieldbackground=[("disabled", PANEL), ("readonly", BG)],
+            bordercolor=[("focus", ACCENT)],
+            lightcolor=[("focus", BG)],  # clam: a blue inner line
+            background=[("active", HOVER)],
+        )
+    style.configure("TCombobox", background=BG)
+    style.configure("TSpinbox", background=BG)
+    for name in ("TCheckbutton", "TRadiobutton"):
+        style.configure(name, background=BG, indicatorbackground=BG, indicatorforeground=ACCENT)
+        style.map(
+            name,
+            background=[("active", BG)],
+            indicatorbackground=[("disabled", PANEL), ("pressed", HOVER)],
+            upperbordercolor=[("focus", ACCENT)],
+        )
+    for option, value in (
+        ("*Listbox.selectBackground", ACCENT),
+        ("*Listbox.selectForeground", ON_ACCENT),
+        ("*Text.selectBackground", ACCENT),
+        ("*Text.selectForeground", ON_ACCENT),
+        ("*Menu.activeBackground", ACCENT),
+        ("*Menu.activeForeground", ON_ACCENT),
+    ):
+        root.option_add(option, value)
     style.configure("TFrame", background=BG)
     style.configure("Panel.TFrame", background=PANEL)
     style.configure("TLabel", background=BG)
@@ -152,8 +208,9 @@ def apply(root, lang: str) -> dict:
     )
     style.map(
         "TNotebook.Tab",
-        background=[("selected", BG)],
+        background=[("selected", BG), ("active", HOVER)],
         foreground=[("selected", ACCENT)],
+        lightcolor=[("selected", BRAND_TEAL)],  # the selected tab's teal top edge
         padding=[("selected", (16, 6))],
         expand=[("selected", (0, 0, 0, 0))],
     )
@@ -168,12 +225,29 @@ def apply(root, lang: str) -> dict:
         bordercolor=BORDER,
     )
     style.map("Treeview.Heading", background=[("active", HEADER_ACTIVE)])
-    style.configure("TButton", padding=(10, 4), background=PANEL, bordercolor=BORDER)
-    style.map("TButton", background=[("active", HOVER)])
-    style.configure("Accent.TButton", background=ACCENT, foreground=ON_ACCENT, bordercolor=ACCENT)
-    style.map("Accent.TButton", background=[("active", ACCENT_ACTIVE)])
-    style.configure("TRadiobutton", background=BG)
-    style.configure("TCheckbutton", background=BG)
+    style.configure(
+        "TButton", padding=(10, 4), background=PANEL, bordercolor=BORDER, lightcolor=PANEL, darkcolor=PANEL
+    )
+    style.map(
+        "TButton",
+        background=[("active", HOVER)],
+        lightcolor=[("active", HOVER)],
+        darkcolor=[("active", HOVER)],
+    )
+    style.configure(
+        "Accent.TButton",
+        background=ACCENT,
+        foreground=ON_ACCENT,
+        bordercolor=ACCENT_ACTIVE,
+        lightcolor=ACCENT,
+        darkcolor=ACCENT,
+    )
+    style.map(
+        "Accent.TButton",
+        background=[("active", ACCENT_ACTIVE)],
+        lightcolor=[("active", ACCENT_ACTIVE)],
+        darkcolor=[("active", ACCENT_ACTIVE)],
+    )
     style.configure("Status.TFrame", background=PANEL)
     style.configure("Status.TLabel", background=PANEL, foreground=MUTED)
     return {"mono": mono, "family": family}
@@ -188,6 +262,39 @@ def logo(root, font) -> tk.PhotoImage | None:
         return tk.PhotoImage(master=root, file=str(path))
     except (tk.TclError, OSError):
         return None
+
+
+def _blend(a: str, b: str, t: float) -> str:
+    """The colour t of the way from a to b, both '#rrggbb'."""
+    pa, pb = (tuple(int(c[i : i + 2], 16) for i in (1, 3, 5)) for c in (a, b))
+    return "#" + "".join(f"{round(x + (y - x) * t):02x}" for x, y in zip(pa, pb, strict=True))
+
+
+def banner(root, parent, version: str) -> tuple[tk.Label, tk.PhotoImage | None]:
+    """The top bar: the logo on white with the guideline's clear space (slide 3: 5.5x above and below, 7.5x at
+    the sides, x = wordmark width / 52), the guideline slides' white-to-teal fade at the left edge, the product
+    name, the version, and a thin teal rule under the bar. Returns the logo label and its image (None: the name
+    is shown as text)."""
+    brand = ("TkHeadingFont", 15, "bold")
+    header = tk.Frame(parent, bg=BANNER_BG)  # height follows the font, so scaling never clips it
+    header.pack(side="top", fill="x")
+    image = logo(root, brand)
+    x = (image.width() if image is not None else tkfont.Font(root, font=brand).measure("DEXMART")) / 52
+    side, above = round(7.5 * x), round(5.5 * x)
+    width = round(28 * x)
+    fade = tk.Canvas(header, width=width, height=1, bg=BANNER_BG, highlightthickness=0, bd=0)
+    fade.pack(side="left", fill="y")
+    for i in range(width):
+        fade.create_line(i, 0, i, 4000, fill=_blend(BRAND_TINT, BANNER_BG, i / width))
+    if image is not None:
+        label = tk.Label(header, image=image, bg=BANNER_BG)
+    else:
+        label = tk.Label(header, text="DEXMART", bg=BANNER_BG, fg=TEXT, font=brand)
+    label.pack(side="left", padx=(side, 0), pady=above)
+    tk.Label(header, text="HMI", bg=BANNER_BG, fg=ACCENT, font=brand).pack(side="left", padx=(side, 0))
+    tk.Label(header, text=version, bg=BANNER_BG, fg=MUTED).pack(side="right", padx=side)
+    tk.Frame(parent, bg=BRAND_TEAL, height=2).pack(side="top", fill="x")
+    return label, image
 
 
 def window_icons(root) -> list[tk.PhotoImage]:

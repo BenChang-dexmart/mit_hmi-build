@@ -193,9 +193,7 @@ def apply(root, lang: str) -> dict:
         )
     for option, value in (
         ("*Listbox.selectBackground", ACCENT),
-        ("*Listbox.selectForeground", ON_ACCENT),
-        ("*Text.selectBackground", ACCENT),
-        ("*Text.selectForeground", ON_ACCENT),
+        ("*Listbox.selectForeground", ON_ACCENT),  # no Text: its tag colours outrank sel and vanish on teal
         ("*Menu.activeBackground", ACCENT),
         ("*Menu.activeForeground", ON_ACCENT),
     ):

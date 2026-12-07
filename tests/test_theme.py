@@ -70,9 +70,60 @@ def test_entry_fields_stay_readable_in_every_state_ttk_resolves():
         t.apply(root, "zh_TW")
         style = ttk.Style(root)
         for name in ("TCombobox", "TEntry", "TSpinbox"):
-            for state in ([], ["focus"], ["readonly"], ["readonly", "focus"]):
+            for state in ([], ["focus"], ["readonly"], ["readonly", "focus"], ["disabled"]):
                 fg, bg = style.lookup(name, "foreground", state), style.lookup(name, "fieldbackground", state)
                 assert contrast(fg, bg) >= 4.5, f"{name} {state}: {fg} on {bg}"
+            for state in (["focus"], ["!focus"]):
+                fg, bg = (
+                    style.lookup(name, "selectforeground", state),
+                    style.lookup(name, "selectbackground", state),
+                )
+                assert contrast(fg, bg) >= 4.5, f"{name} selection {state}: {fg} on {bg}"
+    finally:
+        root.destroy()
+
+
+def test_scrollbar_thumb_and_arrows_stay_visible_when_idle_and_hovered():
+    tk = pytest.importorskip("tkinter")
+    from tkinter import ttk
+
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("no display")
+    try:
+        t.apply(root, "zh_TW")
+        style = ttk.Style(root)
+        trough, arrow = style.lookup("TScrollbar", "troughcolor"), style.lookup("TScrollbar", "arrowcolor")
+        for state in ([], ["active"], ["pressed"]):
+            thumb = style.lookup("TScrollbar", "background", state)
+            assert contrast(thumb, trough) >= 3, f"thumb {state}: {thumb} on {trough}"
+            assert contrast(arrow, thumb) >= 3, f"arrow {state}: {arrow} on {thumb}"
+    finally:
+        root.destroy()
+
+
+def test_banner_text_uses_the_family_the_theme_picked():
+    tk = pytest.importorskip("tkinter")
+    from tkinter import font as tkfont
+
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("no display")
+    try:
+        t.apply(root, "zh_TW")
+        if "DejaVu Serif" not in tkfont.families(root):
+            pytest.skip("needs a family that is not the fallback")
+        tkfont.nametofont("TkHeadingFont").configure(family="DejaVu Serif")
+        t.banner(root, root, "0.0.0")
+        picked = tkfont.nametofont("TkHeadingFont").actual("family")
+        labels = [
+            w for w in root.winfo_children()[0].winfo_children() if isinstance(w, tk.Label) and w.cget("text")
+        ]
+        assert labels
+        for label in labels:
+            assert tkfont.Font(root, font=label.cget("font")).actual("family") == picked, label.cget("text")
     finally:
         root.destroy()
 

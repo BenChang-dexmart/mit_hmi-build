@@ -218,7 +218,7 @@ def apply(root, lang: str) -> dict:
         "TNotebook.Tab",
         background=[("selected", BG), ("active", HOVER)],
         foreground=[("selected", ACCENT)],
-        lightcolor=[("selected", BRAND_TEAL)],  # the selected tab's teal top edge
+        lightcolor=[("selected", ACCENT)],  # the selected tab's teal top edge; BRAND_TEAL is 2.6:1 on BG
         padding=[("selected", (16, 6))],
         expand=[("selected", (0, 0, 0, 0))],
     )

@@ -113,3 +113,32 @@ def test_every_style_state_is_readable():
         if value is not None and value < need:
             low.append(f"{key}: {value}")
     assert not low, "\n".join(low)
+
+
+def test_text_selection_keeps_tagged_text_as_readable_as_the_tk_default():
+    """A Text tag's foreground outranks the selection's (sel is the lowest tag), so tagged text keeps its colour
+    on the selection background: the theme must not pick a selection colour that hides it."""
+    tk = pytest.importorskip("tkinter")
+
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("no display")
+    try:
+
+        def rgb(c):
+            r, g, b = root.winfo_rgb(c)
+            return f"#{r >> 8:02x}{g >> 8:02x}{b >> 8:02x}"
+
+        default = rgb(tk.Text(root).cget("selectbackground"))
+        t.apply(root, "zh_TW")
+        themed = rgb(tk.Text(root).cget("selectbackground"))
+    finally:
+        root.destroy()
+
+    def ratio(a, b):
+        hi, lo = sorted((_lum(a), _lum(b)), reverse=True)
+        return (hi + 0.05) / (lo + 0.05)
+
+    for tag_fg in (t.SECTION_FG, t.DANGER):  # pages.py drive-information headings, copy_params.py failed rows
+        assert ratio(tag_fg, themed) >= ratio(tag_fg, default) - 0.01, f"{tag_fg} on {themed} (Tk: {default})"

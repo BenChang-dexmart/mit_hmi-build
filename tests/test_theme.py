@@ -83,6 +83,24 @@ def test_entry_fields_stay_readable_in_every_state_ttk_resolves():
         root.destroy()
 
 
+def test_selected_tab_edge_stands_out_from_the_tab():
+    tk = pytest.importorskip("tkinter")
+    from tkinter import ttk
+
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("no display")
+    try:
+        t.apply(root, "zh_TW")
+        style = ttk.Style(root)
+        edge = style.lookup("TNotebook.Tab", "lightcolor", ["selected"])
+        fill = style.lookup("TNotebook.Tab", "background", ["selected"])
+        assert contrast(edge, fill) >= 3, f"{edge} on {fill}"
+    finally:
+        root.destroy()
+
+
 def test_scrollbar_thumb_and_arrows_stay_visible_when_idle_and_hovered():
     tk = pytest.importorskip("tkinter")
     from tkinter import ttk

@@ -132,6 +132,8 @@ def main():
                         stderr=subprocess.STDOUT,
                     )
                 )
+            if os.environ.get("CHECK_SERIAL") == "1":  # the 7 GB bench PC holds one pytest process at a time
+                running[-1].wait()
         rc = 0
         ran = 0
         for i, proc in enumerate(running):

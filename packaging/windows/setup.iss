@@ -53,7 +53,9 @@ zh_TW.WinUsbInstall=WinUSB 驅動：安裝驅動
 en.WinUsbInstall=WinUSB driver: install
 
 [Tasks]
-Name: "winusb"; Description: "{cm:WinUsbTask}"
+; unchecked: the InnoMaker USB2CAN V3.4.3 gets Microsoft's WinUSB from Windows by itself (2026-12-08);
+; the task stays for gs_usb adapters whose firmware does not ask for WinUSB
+Name: "winusb"; Description: "{cm:WinUsbTask}"; Flags: unchecked
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"
 
 [InstallDelete]

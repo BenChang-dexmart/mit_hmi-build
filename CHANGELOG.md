@@ -5,6 +5,7 @@
 ### 變更
 
 - **安裝程式的 WinUSB 驅動改為預設不勾**（使用者 2026-12-08 在 Windows 實測：移除 Dexmart 驅動與自簽憑證後，InnoMaker USB2CAN V3.4.3 由 Windows 自動載入 Microsoft WinUSB，HMI 不用 Zadig 也能使用）：Setup.exe 預設不再安裝自簽憑證與驅動。工作項目保留，給 Windows 沒有自動辨識的 gs_usb 轉接器用；說明書、README、GUIDE 同步改寫。只在一台裝過再移除 Dexmart 驅動的電腦上測過，見 `docs/ACCEPTANCE.md`。
+- **安裝不再需要系統管理員權限**（使用者 2026-12-08：「公司電腦都有鎖管理員權限」）：Setup.exe 開始時選「僅為我安裝」或「為所有使用者安裝」。僅為我安裝不跳 UAC，程式裝在 `%LOCALAPPDATA%\Programs\Dexmart HMI`，捷徑只在自己的帳號；為所有使用者安裝照舊裝在 Program Files、需要管理員權限，WinUSB 驅動選項只在這個模式出現。命令列可用 `/CURRENTUSER` 或 `/ALLUSERS`。release.yml 的 Windows 工作兩種模式各安裝、執行、解除安裝一次；Windows 實機尚未測。
 
 ## 1.10.1 — 2026-12-08（預先發行版）
 

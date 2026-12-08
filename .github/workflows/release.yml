@@ -129,7 +129,7 @@ jobs:
           # the runner's own store must not make the check pass: drop the signing certificate first
           Get-ChildItem Cert:/CurrentUser/My | Where-Object Subject -like "*Dexmart HMI WinUSB*" | Remove-Item
           $setup = Get-ChildItem release/Dexmart_hmi_setup.exe | Select-Object -First 1
-          $p = Start-Process $setup.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/TASKS=winusb','/LOG=setup.log' -Wait -PassThru
+          $p = Start-Process $setup.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/ALLUSERS','/TASKS=winusb','/LOG=setup.log' -Wait -PassThru
           Get-Content setup.log -Tail 40
           if ($p.ExitCode -ne 0) { throw "setup exit $($p.ExitCode)" }
           $drivers = pnputil /enum-drivers | Out-String
@@ -144,6 +144,22 @@ jobs:
           }
           foreach ($f in 'LICENSE', 'THIRD-PARTY-NOTICES.txt') { if (-not (Test-Path (Join-Path $dir $f))) { throw "$f not installed" } }
           if ((Get-FileHash (Join-Path $dir 'LICENSE')).Hash -ne (Get-FileHash 'packaging\LICENSE-customer.txt').Hash) { throw "the installed LICENSE is not packaging\LICENSE-customer.txt" }
+          $q = Start-Process (Join-Path $dir "DexmartHMI.exe") -ArgumentList '--backend','mock' -PassThru
+          Start-Sleep -Seconds 10
+          if ($q.HasExited) { throw "installed exe exited early: $($q.ExitCode)" }
+          Stop-Process -Id $q.Id
+          $u = Start-Process (Join-Path $dir "unins000.exe") -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
+          if ($u.ExitCode -ne 0) { throw "uninstall exit $($u.ExitCode)" }
+      - name: test install for the current user only (no admin mode, no driver task)
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem release/Dexmart_hmi_setup.exe | Select-Object -First 1
+          $p = Start-Process $setup.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/CURRENTUSER','/LOG=setup-user.log' -Wait -PassThru
+          Get-Content setup-user.log -Tail 20
+          if ($p.ExitCode -ne 0) { throw "setup exit $($p.ExitCode)" }
+          $dir = Join-Path (Join-Path $env:LOCALAPPDATA "Programs") "Dexmart HMI"
+          if (-not (Test-Path (Join-Path $dir 'DexmartHMI.exe'))) { throw "not installed under $dir" }
+          if (Test-Path (Join-Path $env:ProgramFiles "Dexmart HMI")) { throw "current-user install wrote to Program Files" }
           $q = Start-Process (Join-Path $dir "DexmartHMI.exe") -ArgumentList '--backend','mock' -PassThru
           Start-Sleep -Seconds 10
           if ($q.HasExited) { throw "installed exe exited early: $($q.ExitCode)" }

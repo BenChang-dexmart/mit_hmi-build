@@ -1,6 +1,7 @@
 import collections
 import time
 from collections.abc import Callable
+from pathlib import Path
 
 from dexmart.frame import Frame
 
@@ -17,6 +18,7 @@ class CaptureLog:
         self._text, self._channel = text, channel
         self.capture: collections.deque = collections.deque(maxlen=CAPTURE_MAX)
         self._new: collections.deque = collections.deque()  # frames not shown yet (filled on other threads)
+        self.recording: Path | None = None  # the listen-only capture file the last lines shown came from
 
     def on_frame(self, direction: str, frame: Frame) -> None:  # RX thread or a sending thread
         item = (time.time(), direction, frame)
@@ -32,7 +34,8 @@ class CaptureLog:
         if lines:
             self.show(lines)
 
-    def show(self, lines: list[str]) -> None:
+    def show(self, lines: list[str], recording: Path | None = None) -> None:
+        self.recording = recording
         self._text.configure(state="normal")
         self._text.insert("end", "\n".join(lines) + "\n")
         extra = int(self._text.index("end-1c").split(".")[0]) - SHOWN_MAX
@@ -44,6 +47,7 @@ class CaptureLog:
     def clear(self) -> None:
         self.capture.clear()
         self._new.clear()
+        self.recording = None
         self._text.configure(state="normal")
         self._text.delete("1.0", "end")
         self._text.configure(state="disabled")

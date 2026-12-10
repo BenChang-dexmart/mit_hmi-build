@@ -1,6 +1,7 @@
 # ruff: noqa: F811  (the `app` fixture is imported from test_hmi and named again as each test's argument)
 
 import json
+import os
 import threading
 import time
 import zipfile
@@ -597,25 +598,80 @@ def test_an_unplugged_adapter_ends_the_mode_and_frees_the_adapter(app, bus, monk
     assert capture.file.read_text(encoding="ascii").endswith("706#05\n")
 
 
-def test_save_while_listening_copies_the_file_as_written_so_far(app, bus, tmp_path, monkeypatch):
-    win = _listen(app)
-    capture = app.listen.state.capture
-    bus.inject(0x706, b"\x05")
-    _until(app, lambda: "706#05" in win.text.get("1.0", "end"))
-    dest = tmp_path / "copy.log"
-    monkeypatch.setattr("tkinter.filedialog.asksaveasfilename", lambda **k: str(dest))
-    win.save_dialog()
-    _until(app, dest.exists)
-    _until(app, lambda: not app.worker.busy())
-    assert dest.read_text(encoding="ascii").endswith("706#05\n") and capture.total == 1
-
-
 def _save_as(app, monkeypatch, dest):
     monkeypatch.setattr("tkinter.filedialog.asksaveasfilename", lambda **k: str(dest))
     app.minimaster.save_dialog()
     _until(app, dest.exists)
     _until(app, app.worker.idle)
     return dest.read_text(encoding="ascii")
+
+
+def test_save_while_listening_copies_the_file_as_written_so_far(app, bus, tmp_path, monkeypatch):
+    win = _listen(app)
+    capture = app.listen.state.capture
+    bus.inject(0x706, b"\x05")
+    _until(app, lambda: "706#05" in win.text.get("1.0", "end"))
+    assert _save_as(app, monkeypatch, tmp_path / "copy.log").endswith("706#05\n") and capture.total == 1
+
+
+def _listened_after_a_connection(app, bus):
+    win = app.minimaster
+    win.show()
+    _connect(app)
+    _until(app, lambda: len(win.log.capture) > 0)
+    app.disconnect()
+    _until(app, app.worker.idle)
+    _listen(app)
+    capture = app.listen.state.capture
+    bus.inject(0x706, b"\x05", t=1765360215.5)
+    _until(app, lambda: "706#05" in win.text.get("1.0", "end"))
+    return capture
+
+
+def test_save_copies_the_listened_capture_on_a_volume_with_coarse_file_times(app, bus, tmp_path, monkeypatch):
+    capture = _listened_after_a_connection(app, bus)
+    _stop_listening(app)
+    written = capture.file.stat().st_mtime
+    os.utime(capture.file, (written - 2, written - 2))  # FAT keeps modification times to 2 s
+    assert _save_as(app, monkeypatch, tmp_path / "listened.log") == "(1765360215.500000) can0 706#05\n"
+
+
+def test_save_after_clear_saves_what_the_window_shows_not_the_capture_it_showed(
+    app, bus, tmp_path, monkeypatch
+):
+    win = app.minimaster
+    capture = _listened_after_a_connection(app, bus)
+    win.log.clear()
+    assert win.text.get("1.0", "end").strip() == ""
+    assert _save_as(app, monkeypatch, tmp_path / "cleared.log") == ""
+    bus.inject(0x707, b"\x7f", t=1765360216.5)
+    _until(app, lambda: "707#7F" in win.text.get("1.0", "end"))
+    assert _save_as(app, monkeypatch, tmp_path / "listening.log").splitlines() == [
+        "(1765360215.500000) can0 706#05",
+        "(1765360216.500000) can0 707#7F",
+    ]
+    _stop_listening(app)
+    win.log.clear()
+    assert _save_as(app, monkeypatch, tmp_path / "stopped.log") == ""
+    assert len(capture.file.read_text(encoding="ascii").splitlines()) == 2
+
+
+def test_save_after_a_language_change_does_not_copy_a_capture_the_new_window_does_not_show(
+    app, bus, tmp_path, monkeypatch
+):
+    _listened_after_a_connection(app, bus)
+    _stop_listening(app)
+    monitored = app.minimaster.log.candump_text()
+    app.set_language("en")
+    _pump(app, 2.0)
+    try:
+        app.minimaster.show()
+        assert app.minimaster.text.get("1.0", "end").strip() == ""
+        saved = _save_as(app, monkeypatch, tmp_path / "other-language.log")
+        assert "706#05" not in saved and saved == monitored
+    finally:
+        app.set_language("zh_TW")
+        _pump(app, 2.0)
 
 
 def test_save_after_the_untick_saves_the_listened_frames_the_window_shows(app, bus, tmp_path, monkeypatch):
@@ -636,9 +692,10 @@ def test_save_after_the_untick_saves_the_listened_frames_the_window_shows(app, b
     assert _save_as(app, monkeypatch, tmp_path / "listened.log") == "(1765360215.500000) can0 706#05\n"
     assert capture.file.read_text(encoding="ascii") == "(1765360215.500000) can0 706#05\n"
 
+    shown = win.text.get("1.0", "end")
     _connect(app)
     seen = len(win.log.capture)
-    _until(app, lambda: len(win.log.capture) > seen)
+    _until(app, lambda: len(win.log.capture) > seen and win.text.get("1.0", "end") != shown)
     after = _save_as(app, monkeypatch, tmp_path / "after.log")
     assert "706#05" not in after and len(after.splitlines()) > seen
 

@@ -202,7 +202,7 @@ class ListenMode:
         if drained.skipped:
             lines.insert(0, "… " + T("{n} 幀未顯示", n=drained.skipped))
         if lines:
-            window.log.show(lines)
+            window.log.show(lines, capture.file)
         text = T(
             "純監聽 {c}　{b} bit/s　{n} 幀　{f}",
             c=capture.log_channel,
@@ -280,22 +280,10 @@ class ListenMode:
                 z.write(file, f"listen/{file.name}")
         return lines
 
-    def _shown(self) -> Capture | None:
-        """The capture whose frames are the newest in the Mini-Master frame pane: the running one, or the last
-        one until the connected monitor records a frame after it."""
-        if not isinstance(self.state, Off):
-            return self.state.capture
-        last, monitor = self._last, self.app.minimaster.log.capture
-        if last is None or not last.file.is_file():
-            return None
-        newer = monitor and monitor[-1][0] > last.file.stat().st_mtime
-        return None if newer else last
-
     def save_copy(self, dest: str) -> bool:
         """Copy the capture file the frame pane shows; False when the pane shows the connected monitor."""
-        capture = self._shown()
-        if capture is None:
+        source = self.app.minimaster.log.recording
+        if source is None:
             return False
-        source = capture.file
         self.app.run(lambda: shutil.copyfile(source, dest), what=T("存檔…"))
         return True

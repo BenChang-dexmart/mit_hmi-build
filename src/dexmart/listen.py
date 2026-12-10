@@ -206,10 +206,14 @@ class Capture:
         except BaseException as exc:
             self.failure = exc
         finally:
+            # The file and the stop record before the adapter: its close can outlast the wait of a quit
             try:
-                _release(source, file)
+                try:
+                    _save(file)
+                finally:
+                    self._write_meta(source, started, stopped=time.time())
             finally:
-                self._write_meta(source, started, stopped=time.time())
+                source.close()
 
     def _create(self):
         directory = self.file.parent
@@ -267,15 +271,19 @@ class Capture:
         self.file.with_suffix(".meta.json").write_text(json.dumps(meta, indent=1) + "\n", encoding="utf-8")
 
 
+def _save(file) -> None:
+    try:
+        file.flush()
+        os.fsync(file.fileno())
+    except OSError:
+        pass
+    file.close()
+
+
 def _release(source: ListenSource | None, file) -> None:
+    """After an open that failed: nothing was written to the file, and the caller deletes it."""
     try:
         if source is not None:
             source.close()
     finally:
-        if file is not None and not file.closed:
-            try:
-                file.flush()
-                os.fsync(file.fileno())
-            except OSError:
-                pass
-            file.close()
+        file.close()

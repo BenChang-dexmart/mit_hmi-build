@@ -232,6 +232,41 @@ def test_an_adapter_that_does_not_answer_in_time_fails_the_open_and_is_released_
     assert (bus.opened, bus.closed) == (1, 1) and _files(tmp_path) == [] and capture.close()
 
 
+def test_the_file_and_the_stop_record_are_complete_before_a_slow_adapter_close(bus, tmp_path, monkeypatch):
+    closing, release = threading.Event(), threading.Event()
+    open_source = listen._open_source
+
+    def slow_to_close(spec):
+        source = open_source(spec)
+        close = source.close
+
+        def slow_close():
+            closing.set()
+            release.wait(5)
+            close()
+
+        source.close = slow_close
+        return source
+
+    monkeypatch.setattr(listen, "_open_source", slow_to_close)
+    monkeypatch.setattr(listen, "FLUSH_EVERY", 60.0)  # the frames are still in the file buffer at the stop
+    capture = _capture(tmp_path)
+    capture.open()
+    try:
+        for n in range(3):
+            bus.inject(0x186, bytes([n]))
+        _wait(lambda: capture.total == 3)
+        assert not capture.close(timeout=0.05)
+        _wait(closing.is_set)
+        assert not capture.drain().ended and bus.closed == 0
+        assert len(capture.file.read_text(encoding="ascii").splitlines()) == 3
+        meta = json.loads(capture.file.with_suffix(".meta.json").read_text(encoding="utf-8"))
+        assert (meta["frames"], meta["stop_reason"]) == (3, "closed") and meta["stopped"]
+    finally:
+        release.set()
+    assert capture.close() and (bus.opened, bus.closed) == (1, 1)
+
+
 def test_frames_lost_before_the_host_read_them_are_counted(bus, tmp_path):
     capture = _capture(tmp_path)
     capture.open()

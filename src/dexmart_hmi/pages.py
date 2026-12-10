@@ -3373,8 +3373,7 @@ class OverviewWindow(tk.Toplevel):
 
 
 class AxisMonitorWindow(tk.Toplevel):
-    """單軸監視 or 單軸診斷: the Monitor (kind "monitor") or Diagnosis page bound to one motor, independent of
-    the current axis."""
+    """單軸監視 or 單軸診斷: the Monitor or Diagnosis page bound to one motor, not the current axis."""
 
     def __init__(self, app, motor, kind: str = "monitor"):
         super().__init__(app)

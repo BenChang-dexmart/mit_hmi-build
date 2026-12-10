@@ -72,6 +72,8 @@ class SocketCanListener:
         if not self._closed:
             self._closed = True
             self._sock.close()
+            if self._down is not None:
+                raise self._down
 
 
 def open_listener(channel: str, bitrate: int, *, run=subprocess.run, sock=None) -> SocketCanListener:

@@ -210,6 +210,17 @@ def test_frames_read_before_the_link_went_down_are_kept_and_the_next_read_gives_
             listener.read(0.05)
 
 
+def test_close_raises_a_link_down_that_no_read_gave_yet_once_the_socket_is_closed():
+    listener, sock, events = _open()
+    sock.rx = [(_frame(0x186, b"\x01"), 0), OSError(errno.ENETDOWN, "Network is down")]
+    assert [r.can_id for r in listener.read(0.05)] == [0x186]
+    with pytest.raises(OSError, match="Network is down"):
+        listener.close()
+    assert events.count("close") == 1
+    listener.close()
+    assert events.count("close") == 1
+
+
 def test_close_closes_the_socket_once():
     listener, _sock, events = _open()
     listener.close()

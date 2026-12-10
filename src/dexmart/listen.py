@@ -78,7 +78,10 @@ class ListenSource(Protocol):
         link went down; ListenViolation when the adapter shows it transmitted."""
         ...
 
-    def close(self) -> None: ...
+    def close(self) -> None:
+        """Release the adapter. Raises an error the source still holds (one that came after the frames of the
+        last read): no read will give it any more."""
+        ...
 
 
 def _open_source(spec: ListenSpec) -> ListenSource:

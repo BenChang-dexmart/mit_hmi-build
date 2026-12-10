@@ -2,6 +2,7 @@
 
 ## 版本
 
+- 未發布（2026-12-11，分支 `feat/level3-unlocked`，尚未合併，等使用者核可）：存取等級 3 不再被視窗之間的連鎖、數值範圍與控制權限檢查擋住（Chaim 2026-12-10 項目 2～4）；停止、確認框與「MIT 送出中不開對話框」保留，存取等級 0 不變。SDK 新增 `Controller.unrestricted`。只在模擬下測過，實機見 `docs/ACCEPTANCE.md` 步驟 76；逐項清單見 `CHANGELOG.md` 未發布段。
 - 1.10.0（準備中，分支 `docs/release-1.10.0`）：要交給客戶的版本，內容是下面 1.9.0 那幾項加上 PR #22～#28（見 `CHANGELOG.md` 1.10.0 段）。版號由使用者 2026-12-05 決定：Chaim 手上已有一份 CI 建置、內容不同的 1.9.0，不再沿用 1.9.0。還沒有 tag，也沒有 Release；使用者 2026-12-07 上機測試後再決定發布。客戶只拿 Windows 的 Setup.exe 與 PDF 說明書，.deb 只留在 repo（使用者決定）。
 - Release 頁的現況（2026-12-05，`git ls-remote --tags build origin`、`gh release list`）：兩個 remote 都沒有 v1.9.0 tag。公司 repo（origin）的 tag 到 v1.7.1，Release 頁標 Latest 的是 1.6.1；個人的 build repo 只有 v1.8.0（預先發行版）。
 - 1.9.0（CI 建置交給 Chaim 測試，沒有 tag 與 Release；2026-11-30）：Windows 插兩支 gs_usb 轉接器時，通道清單標出序號或 USB 位置；gs_usb 連線送不出去或沒有 Node 回應時自動搜尋所有 gs_usb 通道，找到的由使用者按 OK 才連線，找不到時錯誤框加註可能選錯通道。只在模擬下測過，實機見 `docs/ACCEPTANCE.md` 步驟 55。

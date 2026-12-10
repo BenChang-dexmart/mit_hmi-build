@@ -10,8 +10,8 @@ sends the same frame (MIT enable / send_mit / set_zero, write_raw, write_net_io,
 methods, Controller.nmt / send_sync), never sent as raw bytes: the SDK's ranges, caps, watchdog, unknown-result write
 block and stop registration apply, so 急停, Esc, disconnect and close stop what Mini-Master started through
 Controller.run_stops (FD for MIT). A frame with no such call, or for a node that is not connected, is refused.
-One confirm per frame or per command list; refused while MIT streams on any axis or another window controls
-the node.
+One confirm per frame or per command list; refused while MIT streams on any axis. Another window's run does
+not refuse it (user 2026-12-10: level 3 has no interlocks).
 
 On a UART link (user 2026-11-13: A_HMI's UART moved in) it is A_HMI's Mini-Master: hex bytes typed with spaces,
 the CRC (RTU) or ':' LRC CR LF (ASCII) added when 加檢查碼 is on, sent and received bytes shown in decimal
@@ -183,8 +183,7 @@ class Send(NamedTuple):
     refusal check, confirm, worker; call(stop) with the job's stop predicate, passed as stop= to every SDK
     call that waits on a reply before it writes). nodes: those it may set running or stops. tx: the UART
     bytes shown with the reply (None on CAN, whose tap shows both directions). hold / release: the run it starts or ends on its
-    nodes. mode: it changes the control mode (01-11, 6060h), refused on a node in motion. lite: a UART
-    Multi-Drive Lite broadcast. net_io_stops: refused once a Net IO stop reached one of its nodes since the
+    nodes. lite: a UART Multi-Drive Lite broadcast. net_io_stops: refused once a Net IO stop reached one of its nodes since the
     click or the list's confirm (SYNC applies an RPDO X that 全部取消 cleared)."""
 
     kind: str
@@ -194,7 +193,6 @@ class Send(NamedTuple):
     tx: bytes | None = None
     hold: RunKind | None = None
     release: RunKind | None = None
-    mode: bool = False
     lite: bool = False
     prepare: Callable[[], object] | None = None
     net_io_stops: bool = False
@@ -421,7 +419,6 @@ def _sdo_motion(m, data: bytes) -> Send:
             f"{target.upper()} {pid} = {raw}（Node {m.node}）",
             lambda stop: m.write_raw(pid, raw, target, confirm=True, stop=stop),
             nodes,
-            mode=pid == "01-11",
         )
     if (index, sub) == (NET_IO_X, 0) and size == 2:
         what = f"Net IO X = {raw:04X}h（Node {m.node}）"
@@ -460,7 +457,6 @@ def _sdo_motion(m, data: bytes) -> Send:
             lambda stop: target(m.cia402(), value, stop),
             nodes,
             hold=RunKind.CIA402,
-            mode=index == 0x6060,
             prepare=lambda: _prepared_cia402(m),
         )
     raise ValueError(T("{w}：Mini-Master 不寫這個物件（參數請用 2B 寫 16 位元），不送出。", w=where))
@@ -836,12 +832,10 @@ class MiniMasterWindow(tk.Toplevel):
             self._script_gen = self.app.stop_gen
 
     def _send_motion(self, send: Send, done, then, gen, net_io_stop_counts, alive=None) -> None:
-        """Level 3: refused while MIT streams or another window controls a node; one confirm unless a command
-        list was confirmed (gen); the job checks the stop count and the level again right before the SDK call.
-        Every enable path of the other windows is queued on the same worker, after this job. A mode change is
-        checked against this window's own runs again in the job: one queued before it may have started a run.
-        A stop that lands while the frame goes out is sent again after it."""
-        refusal = self._refusal(send.nodes, send.mode)
+        """Level 3: refused while MIT streams; one confirm unless a command list was confirmed (gen); the job
+        checks the stop count, the level and MIT again right before the SDK call. A stop that lands while the
+        frame goes out is sent again after it."""
+        refusal = self._refusal()
         if send.hold is not RunKind.NET_IO and not send.net_io_stops:
             net_io_stop_counts = {}
         elif net_io_stop_counts is None:
@@ -862,7 +856,7 @@ class MiniMasterWindow(tk.Toplevel):
             gen = self.app.stop_gen
             if not self._confirm([send.what], send.nodes):
                 return
-            refusal = _stopped_unsent() if stopped() else self._refusal(send.nodes, send.mode)
+            refusal = _stopped_unsent() if stopped() else self._refusal()
         elif refusal is None and stopped():
             refusal = _stopped_unsent()
         if refusal is not None:
@@ -874,21 +868,13 @@ class MiniMasterWindow(tk.Toplevel):
                 raise SafetyError(T("存取等級不是 3，未送出"))
 
         def require_free():
-            try:
-                refusal = self._refusal(send.nodes, motors=controller.motors)
-            except Exception as exc:
-                log.error("Mini-Master window check failed", error=repr(exc))
-                refusal = T("其他視窗的狀態正在改變，未送出；請再送一次。")
-            if refusal is not None:
+            if (refusal := self._refusal()) is not None:
                 raise SafetyError(refusal)
 
         def job():
             if stopped():
                 raise JobCancelled(_stopped_unsent())
             require_level()
-            for n in send.nodes if send.mode else ():
-                if self.holds(controller.motors[n], queued=False):
-                    raise SafetyError(self._mode_refusal(n))
             require_free()
             if send.prepare is not None:
                 send.prepare()
@@ -1005,10 +991,6 @@ class MiniMasterWindow(tk.Toplevel):
         """The CiA 402 window's Enable takes over a CiA 402 run this window started on node."""
         self.held.discard((node, RunKind.CIA402))
 
-    @staticmethod
-    def _mode_refusal(n: int) -> str:
-        return T("Node {n}：Mini-Master 送出的指令讓它運轉中，請先停止再改控制模式，不送出。", n=n)
-
     def _done(self, send: Send, then):
         def done(result):
             if not self.winfo_exists():
@@ -1040,35 +1022,10 @@ class MiniMasterWindow(tk.Toplevel):
 
         return done
 
-    def _refusal(self, nodes, mode: bool = False, motors=None) -> str | None:
-        """Why a motion frame is not sent now. Windows and holders count on every node, not only these: one
-        control path in the program. No Tk calls: the job checks again on the worker, after the jobs the
-        other windows queued before it."""
-        app = self.app
-        if app.mit_active():
-            return T("MIT 控制執行中，請先停止。")
-        for window, name in (
-            (app.md_window, "Multi-Drive"),
-            (app.md_lite_window, "Multi-Drive Lite"),
-            (app.mit_group, T("MIT 多軸控制")),
-            (app.netio, "Net IO"),
-        ):
-            if window.shown:
-                return T("{w} 視窗開著，不送出；請先關閉該視窗。", w=name)
-        motors = app.controller.motors if motors is None else motors
-        netio = app.netio.page
-        for m in motors.values():
-            holder = app.control_holder(m, own=False)
-            if holder is None and m.net_io_on and m.net_io_writer is not Holder.MINI_MASTER:
-                holder = Holder.NET_IO
-            if holder is None and netio.motor is m and netio.motion_on() and not in_force(m, RunKind.NET_IO):
-                holder = Holder.NET_IO
-            if holder is not None:
-                return T("Node {n}：{w} 控制中，不送出。", n=m.node, w=holder.value)
-        for n in nodes if mode else ():
-            if self.holds(motors[n]):
-                return self._mode_refusal(n)
-        return None
+    def _refusal(self) -> str | None:
+        """Why a motion frame is not sent now: MIT streams (the confirm box would cover its stop button). No Tk
+        calls: the job asks again on the worker."""
+        return T("MIT 控制執行中，請先停止。") if self.app.mit_active() else None
 
     def _confirm(self, lines: list[str], nodes, note: str = "") -> bool:
         motor = self.app.controller.motors[nodes[0]] if len(nodes) == 1 else None
@@ -1163,7 +1120,7 @@ class MiniMasterWindow(tk.Toplevel):
         counts = {n: self.app.net_io_stop_count(n) for s in motion for n in s.nodes}
         if motion:
             nodes = tuple(sorted(counts))
-            refusal = self._refusal(nodes)
+            refusal = self._refusal()
             if refusal is None and self.app.stopping():
                 refusal = _stopped_unsent()
             if refusal is not None:
@@ -1185,7 +1142,7 @@ class MiniMasterWindow(tk.Toplevel):
             ):
                 refusal = _stopped_unsent()
             else:
-                refusal = self._refusal(nodes)
+                refusal = self._refusal()
             if refusal is not None:
                 self._fail(refusal, None)
                 return

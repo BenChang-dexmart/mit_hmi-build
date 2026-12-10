@@ -40,6 +40,7 @@ from dexmart.params import LIMIT_TABLES
 from dexmart.snapshot import Snapshot, load_pelb, save_pelb
 
 from . import log, theme
+from .fields import int_in, mit_range, snap_value, tau_refusal
 from .i18n import T
 from .param_search import param_matches
 from .worker import JobCancelled, MitStreamer, brief, describe
@@ -337,7 +338,7 @@ class CalcDialog(tk.Toplevel):
         target = self.target.get()
         table = target in LIMIT_TABLES
         try:
-            raw = self.entry.check_raw(int(self.display.get()), table=table)
+            raw = self.entry.check_raw(int(self.display.get()), table=table, ranged=not self.app.unrestricted)
         except Exception as exc:
             self.app.error(self.title(), str(exc), parent=self)
             return
@@ -1943,25 +1944,6 @@ def estimated_output_deg(inc: int) -> float:
     return inc * 360 / (INC_PER_MOTOR_REV * GEAR_RATIO)
 
 
-def _int_in(text: str, lo: int, hi: int, name: str) -> int:
-    """An integer from lo to hi. Anything else raises ValueError with the reason; never clamped."""
-    try:
-        value = int(text)
-    except ValueError:
-        value = None
-    if value is None or not lo <= value <= hi:
-        raise ValueError(
-            T(
-                "{name} 要是 {lo} ~ {hi} 之間的整數（目前：「{v}」），未送出。",
-                name=name,
-                lo=lo,
-                hi=hi,
-                v=text,
-            )
-        )
-    return value
-
-
 CIA402_LOG_FIELDS = (
     "time",
     "node",
@@ -2492,7 +2474,7 @@ class Cia402Page(ToolPage):
 
     def pick_mode(self, key: str) -> None:
         """Shows one mode's panel. Refused while the drive may be energized: the mode is set by Enable."""
-        if key != self.mode_key and self.active():
+        if key != self.mode_key and (self._busy or (self.active() and not self.app.unrestricted)):
             return self._warn(T("CiA 402 仍啟用或有指令未完成，請先按 Disable Voltage 再切換模式。"))
         self.mode_key = key
         for k, panel in self.panels.items():
@@ -2734,7 +2716,8 @@ class Cia402Page(ToolPage):
         c = m.cia402()
         if self._busy:
             return self._warn(T("上一個 CiA 402 指令還沒完成，請稍候。"))
-        if c.enabled:
+        free = self.app.unrestricted
+        if c.enabled and not free:
             return self._warn(T("CiA 402 仍啟用：請先按 Disable Voltage。"))
         if not c.prepared:
             return self._warn(T("請先 Prepare"))
@@ -2745,14 +2728,20 @@ class Cia402Page(ToolPage):
         try:
             # only the fields this mode applies are checked: a blank unused field never blocks an Enable
             vmax = (
-                _int_in(self.tq_vmax_inc.get(), 1, TQ_VMAX_MAX, T("力矩模式速度上限 (inc/s)"))
+                int_in(self.tq_vmax_inc.get(), 1, TQ_VMAX_MAX, T("力矩模式速度上限 (inc/s)"), free=free)
                 if key == "pt"
-                else _int_in(self.vmax_inc.get(), 1, VMAX_MAX, T("速度上限 vmax (inc/s)"))
+                else int_in(self.vmax_inc.get(), 1, VMAX_MAX, T("速度上限 vmax (inc/s)"), free=free)
             )
             acc = (
-                _int_in(self.acc_inc.get(), 1, ACC_MAX, T("加減速 (inc/s²)")) if key in ("pp", "pv") else None
+                int_in(self.acc_inc.get(), 1, ACC_MAX, T("加減速 (inc/s²)"), free=free)
+                if key in ("pp", "pv")
+                else None
             )
-            torque = _int_in(self.torque_pm.get(), 1, TORQUE_MAX, T("力矩上限 (‰)")) if key == "pt" else None
+            torque = (
+                int_in(self.torque_pm.get(), 1, TORQUE_MAX, T("力矩上限 (‰)"), free=free)
+                if key == "pt"
+                else None
+            )
         except ValueError as exc:
             return self._warn(str(exc))
         gen = self.app.stop_gen
@@ -2787,17 +2776,17 @@ class Cia402Page(ToolPage):
                 check()
                 cap = None
                 if key == "pt":  # read before anything is written: no cap, no Enable
-                    limit = c.torque_limit()
-                    if limit is None:
+                    limit, limited = c.torque_limit(), not self.app.unrestricted
+                    if limit is None and limited:
                         raise SafetyError(
                             T("驅動器的 6072h（最大扭矩）是 0 或讀不到：沒有力矩上限，不能 Enable PT。")
                         )
-                    cap = min(torque, limit)
+                    cap = torque if limit is None else min(torque, limit)
                     # the speed limit of these modes lives in this program: without the drive's own CAN
                     # timeout a crash or a pulled cable leaves the last torque on (bench 2026-11-16: with
                     # 05-23 = 500 the drive faults 0.5 s after the last frame). RAM only says it was written:
                     # whether Configure applied it cannot be read
-                    if m.read_raw("05-23", "ram") == 0:
+                    if limited and m.read_raw("05-23", "ram") == 0:
                         raise SafetyError(
                             T(
                                 "05-23（CAN 通訊逾時）是 0：程式關閉或 CAN 斷線時驅動器會保持最後的力矩。請把 05-23 設成非 0（例如 500）並按 Configure，再 Enable PT。"
@@ -2930,7 +2919,7 @@ class Cia402Page(ToolPage):
         if cap is None:
             return self._warn(T("請先 Enable"))
         try:
-            value = 0 if zero else _int_in(self.inputs[key].get(), -cap, cap, name)
+            value = 0 if zero else int_in(self.inputs[key].get(), -cap, cap, name)
         except ValueError as exc:
             return self._warn(str(exc))
         unit = "‰" if torque else " inc/s"
@@ -3084,10 +3073,11 @@ class Cia402Page(ToolPage):
         if m is None:
             return
         try:
-            method = _int_in(self.inputs["hm"].get(), -128, 127, T("Homing method（6098h）"))
+            method = int_in(self.inputs["hm"].get(), -128, 127, T("Homing method（6098h）"))
         except ValueError as exc:
             return self._warn(str(exc))
-        if self._hm_methods is not None and method not in self._hm_methods:
+        free = self.app.unrestricted
+        if self._hm_methods is not None and method not in self._hm_methods and not free:
             return self._warn(
                 T(
                     "驅動器不支援 Homing method {n}。支援的 method：{list}",
@@ -3096,8 +3086,8 @@ class Cia402Page(ToolPage):
                 )
             )
         try:
-            timeout = _int_in(self.hm_timeout_s.get(), 1, HM_TIMEOUT_MAX, T("Homing 逾時 (秒)"))
-            travel = _int_in(self.hm_travel_inc.get(), 1, HM_TRAVEL_MAX, T("Homing 行程上限 (inc)"))
+            timeout = int_in(self.hm_timeout_s.get(), 1, HM_TIMEOUT_MAX, T("Homing 逾時 (秒)"), free=free)
+            travel = int_in(self.hm_travel_inc.get(), 1, HM_TRAVEL_MAX, T("Homing 行程上限 (inc)"), free=free)
         except ValueError as exc:
             return self._warn(str(exc))
         if method == 37:
@@ -3188,8 +3178,9 @@ class Cia402Page(ToolPage):
         if self._busy:
             return self._warn(T("上一個 CiA 402 指令還沒完成，請稍候。"))
         try:
-            window = _int_in(self.window_inc.get(), 1, WINDOW_MAX, T("安全窗口 ±N (inc)"))
-            target = _int_in(self.target.get(), POS_MIN, POS_MAX, T("目標位置 (inc)"))
+            free = self.app.unrestricted
+            window = int_in(self.window_inc.get(), 1, WINDOW_MAX, T("安全窗口 ±N (inc)"), free=free)
+            target = int_in(self.target.get(), POS_MIN, POS_MAX, T("目標位置 (inc)"))
         except ValueError as exc:
             return self._warn(str(exc))
         center = self.center
@@ -3520,25 +3511,6 @@ class NetIoWindow(ToolWindow):
 
 
 # --------------------------------------------------------------------------- MIT control
-def snap_value(value: float, step: float, digits: int, lo: float, hi: float) -> float:
-    """Nearest multiple of step inside [lo, hi], rounded to digits so it prints without float noise.
-    A multiple that overshoots an end steps back toward zero: a slider never writes a refused value."""
-    steps = round(value / step)
-    if round(steps * step, digits) > hi:
-        steps -= 1
-    elif round(steps * step, digits) < lo:
-        steps += 1
-    return round(steps * step, digits) + 0.0  # + 0.0 turns -0.0 into 0.0
-
-
-def tau_refusal(tau: float, limits) -> str:
-    """Why a feed-forward tau above the drive's own T_MAX (RAM 07-25, read by prepare()) is not sent; "" when
-    it fits or the range is not read yet (prepare() reads it before the first FC)."""
-    if limits is None or abs(tau) <= limits.t_max:
-        return ""
-    return T("前饋力矩 {v} Nm 超過驅動器的 T_MAX（07-25）{t} Nm，未送出", v=f"{tau:g}", t=f"{limits.t_max:g}")
-
-
 class MitPage(ToolPage):
     # key, label, lo, hi, init, decimals, step. Decimals follow the MIT v7 packet resolution
     # (range / (2^bits - 1) at the default ranges: pos 3.8e-4, vel 0.032, kp 0.12, kd 1.2e-3, tau 8.8e-3);
@@ -3650,13 +3622,15 @@ class MitPage(ToolPage):
     def _target(self):
         """The five targets. A typed value outside the range shown beside its slider is refused (ValueError),
         never clipped: the spinbox does not limit typed text, and the protocol range is far wider (velocity
-        65 rad/s, Kp 500). The measured position is accepted as it is, outside the slider range too."""
-        out = []
+        65 rad/s, Kp 500; mit_range gives that one at access level 3). The measured position is accepted as it
+        is, outside the slider range too."""
+        out, m = [], self.app.motor
         for key, label, lo, hi, *_ in self.FIELDS:
             try:
                 value = float(self.vars[key].get())
             except (tk.TclError, ValueError, OverflowError):
                 raise ValueError(T("{name} 不是數字，未送出", name=T(label))) from None
+            lo, hi = mit_range(key, lo, hi, getattr(m, "limits", None), self.app.unrestricted)
             if not lo <= value <= hi and (key, value) != ("pos", self._held_pos):
                 raise ValueError(
                     T(
@@ -3668,7 +3642,6 @@ class MitPage(ToolPage):
                     )
                 )
             out.append(value)
-        m = self.app.motor
         if m is not None and (refusal := tau_refusal(out[-1], m.limits)):
             raise ValueError(refusal)
         return tuple(out)

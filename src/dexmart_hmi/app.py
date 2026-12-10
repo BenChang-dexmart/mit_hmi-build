@@ -1125,12 +1125,10 @@ class AdvancedDialog(tk.Toplevel):
         if self.app.mit_group.active():  # driver_file_changed rebinds every page: the group would get FD
             self.app.warn(title, T("MIT 多軸控制執行中，請先停止。"), parent=self)
             return True
-        if self.app.netio.page.motion_on():
-            messagebox.showwarning(
-                title,
-                T("Net IO 仍開著會讓馬達運轉的輸入：請先在 Net IO 視窗按「全部取消」再執行。"),
-                parent=self,
-            )
+        netio = app.netio.page
+        if netio._sending or (netio.motion_on() and not app.unrestricted):
+            text = T("Net IO 仍開著會讓馬達運轉的輸入：請先在 Net IO 視窗按「全部取消」再執行。")
+            messagebox.showwarning(title, text, parent=self)
             return True
         return False
 
@@ -1359,6 +1357,12 @@ class App(tk.Tk):
         self._access_level = level
         if self.controller is not None:
             self.controller.access_level = level
+            self.controller.unrestricted = self.unrestricted
+
+    @property
+    def unrestricted(self) -> bool:
+        """Access level 3: no interlock here or in the SDK (Controller.unrestricted). Stops and confirms stay."""
+        return self._access_level >= 3
 
     def locked(self, entry) -> bool:
         """A row Motor refuses at this access level: not named and not written."""
@@ -1697,39 +1701,32 @@ class App(tk.Tk):
         """Rebuild every window in the new language; the connection and the drive state are kept."""
         if code == lang():
             return
-        if self.mit_active():
-            self.warn(T("語言"), T("MIT 控制執行中，請先停止再切換語言。"))
-            self.lang_var.set(lang())
-            return
-        if self.cia402.active():  # the rebuild would drop the window while the drive stays enabled
-            messagebox.showwarning(
-                T("語言"), T("CiA 402 仍啟用或有指令未完成，請先按 Disable Voltage 再切換語言。")
-            )
-            self.lang_var.set(lang())
-            return
-        if any(w.page._busy or w.page.driven for w in (self.md_window, self.md_lite_window)):
-            # the rebuild would forget which window drives a node, and a running send would lose its widgets
-            messagebox.showwarning(
-                T("語言"),
+        cia, netio, held = self.cia402.page, self.netio.page, not self.unrestricted
+        for refused, text in (
+            (self.mit_active(), T("MIT 控制執行中，請先停止再切換語言。")),
+            (
+                cia.active() and bool(held or cia._busy or cia._od_writes or cia._hm_run),
+                T("CiA 402 仍啟用或有指令未完成，請先按 Disable Voltage 再切換語言。"),
+            ),
+            (
+                any(w.page._busy or (held and w.page.driven) for w in (self.md_window, self.md_lite_window)),
                 T("Multi-Drive 視窗送過運轉指令或有指令未完成，請先關閉該視窗（會送 FREE）再切換語言。"),
-            )
-            self.lang_var.set(lang())
-            return
-        if self.minimaster.busy():
-            self.warn(
-                T("語言"),
+            ),
+            (
+                self.minimaster.in_flight or (held and self.minimaster.busy()),
                 T(
                     "Mini-Master 的指令清單執行中，或它送出的指令讓馬達運轉中：清單按「停止執行」，馬達按 ■ 緊急停止 (Esc)，再切換語言。"
                 ),
-            )
-            self.lang_var.set(lang())
-            return
-        if self.netio.page.motion_on():  # the new window would not know the input is on (as select_axis)
-            messagebox.showwarning(
-                T("語言"), T("Net IO 仍開著會讓馬達運轉的輸入：請先在 Net IO 視窗按「全部取消」再切換語言。")
-            )
-            self.lang_var.set(lang())
-            return
+            ),
+            (
+                netio._sending or (held and netio.motion_on()),
+                T("Net IO 仍開著會讓馬達運轉的輸入：請先在 Net IO 視窗按「全部取消」再切換語言。"),
+            ),
+        ):
+            if refused:
+                self.warn(T("語言"), text)
+                self.lang_var.set(lang())
+                return
         set_lang(code)
         for motor in (self.controller.motors if self.controller else {}).values():
             motor.reload_driver_texts()
@@ -1739,7 +1736,7 @@ class App(tk.Tk):
 
     def _rebuild(self):
         self._close_axis_windows()  # reopened in the new language on demand
-        old = self.minimaster
+        old, driven = self.minimaster, (self.md_window.page.driven, self.md_lite_window.page.driven)
         instant = self.netio.page.instant.get()
         for page in self._listeners:
             page.on_disconnected()
@@ -1758,6 +1755,7 @@ class App(tk.Tk):
         self._build()
         self._retitle()
         self.netio.page.instant.set(instant)
+        self.md_window.page.driven, self.md_lite_window.page.driven = driven
         self.minimaster.capture, self.minimaster.held, self.minimaster.pending, self.minimaster.subids = (
             old.capture,
             old.held,
@@ -1976,6 +1974,7 @@ class App(tk.Tk):
             log.info("connect", backend=s["backend"], channel=s["channel"], online=list(result[1]))
             controller, online, current = result
             controller.access_level = self.access_level
+            controller.unrestricted = self.unrestricted
             self.minimaster.subids = LinkSubIds()
             self.controller = controller
             self.online = set(online)
@@ -2030,22 +2029,22 @@ class App(tk.Tk):
         """Point every page and tool window at another connected motor."""
         if self.controller is None or self.motor is None or node == self.motor.node:
             return
-        if node not in self.online:
-            self.warn(T("目前軸"), T("Node {n} 離線，不能切換。", n=node))
-            return
-        if self.mit_active():
-            self.warn(T("目前軸"), T("MIT 控制執行中，請先停止再切換軸。"))
-            return
-        if self.cia402.active():  # same as MIT: the drive stays enabled and its window would be gone
-            messagebox.showwarning(
-                T("目前軸"), T("CiA 402 仍啟用或有指令未完成，請先按 Disable Voltage 再切換軸。")
-            )
-            return
-        if self.netio.page.motion_on():  # the only window that shows it would point at another axis
-            messagebox.showwarning(
-                T("目前軸"), T("Net IO 仍開著會讓馬達運轉的輸入：請先在 Net IO 視窗按「全部取消」再切換軸。")
-            )
-            return
+        cia, netio, held = self.cia402.page, self.netio.page, not self.unrestricted
+        for refused, text in (
+            (node not in self.online, T("Node {n} 離線，不能切換。", n=node)),
+            (self.mit_active(), T("MIT 控制執行中，請先停止再切換軸。")),
+            (
+                cia.active() and bool(held or cia._busy or cia._od_writes or cia._hm_run),
+                T("CiA 402 仍啟用或有指令未完成，請先按 Disable Voltage 再切換軸。"),
+            ),
+            (
+                netio._sending or (held and netio.motion_on()),
+                T("Net IO 仍開著會讓馬達運轉的輸入：請先在 Net IO 視窗按「全部取消」再切換軸。"),
+            ),
+        ):
+            if refused:
+                self.warn(T("目前軸"), text)
+                return
         self._close_hweep()
         for page in self._listeners:
             page.on_disconnected()
@@ -2710,13 +2709,13 @@ class App(tk.Tk):
             show = messagebox.showerror if failed.keys() & cia402 else self.error
             show(T("緊急停止"), T("停止命令沒有確認，請立即切斷馬達電源！\n（{e}）", e=detail))
 
-    def control_holder(self, m=None, *, own: bool = True) -> Holder | None:
+    def control_holder(self, m=None) -> Holder | None:
         """The window that controls motor m (default: the current axis) right now. Mini-Master last: a run it
-        started on m that the SDK still has on (any axis); own=False leaves Mini-Master out (it asks)."""
+        started on m that the SDK still has on (any axis)."""
         m = m or self.motor
         if m is None:
             return None
-        mine = self.minimaster.holds(m) if own else None
+        mine = self.minimaster.holds(m)
         if (m is self.motor and self.mit.active()) or self.mit_group.page.holds(m) or mine is Holder.MIT:
             return Holder.MIT
         if self.netio.page.sending_to(m):
@@ -2736,8 +2735,8 @@ class App(tk.Tk):
         return mine
 
     def refuse_beside_minimaster(self, title: str, *, box: bool = True) -> bool:
-        """Any node: Mini-Master refuses motion beside another control path, so none opens beside it."""
-        if not self.minimaster.drives():
+        """Any node, below access level 3: no other control path opens beside a run Mini-Master started."""
+        if self.unrestricted or not self.minimaster.drives():
             return False
         text = T("Mini-Master 送出的指令讓馬達運轉中或還在送出：請按 ■ 緊急停止 (Esc)。")
         if box:
@@ -2747,10 +2746,10 @@ class App(tk.Tk):
         return True
 
     def refuse_while_controlled(self, title: str, m=None, *, mit_only: bool = False) -> bool:
-        """True, with a box, when motor m is under control: a parameter write makes MIT stop sending (the
-        watchdog then sends FD and a held load drops), and Configure or a 01-11 write changes the mode."""
+        """True, with a box, when motor m is under control (at access level 3 or with mit_only: under MIT). A
+        write makes MIT stop sending (watchdog FD, a held load drops); Configure and 01-11 change the mode."""
         holder = self.control_holder(m)
-        if not holder or (mit_only and holder is not Holder.MIT):
+        if not holder or ((mit_only or self.unrestricted) and holder is not Holder.MIT):
             return False
         w = holder.value
         log.info("refused while controlled", what=title, holder=w)  # bench 2026-11-16: left no trace

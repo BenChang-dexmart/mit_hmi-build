@@ -1,0 +1,273 @@
+"""Access level 3 in the HMI (Chaim 2026-12-10: no limits after the password): the interlocks between the
+windows and the windows' own ranges are lifted, each still in force below level 3, and the stops run as
+before. Mock only."""
+# ruff: noqa: F811  (the fixtures are imported from test_hmi and named again as each test's argument)
+
+import pytest
+from test_hmi import (  # noqa: F401  (app, multi and cia are fixtures)
+    FWD,
+    _connect,
+    _drive,
+    _enable,
+    _minimaster_holds_node_6,
+    _net_io,
+    _net_io_x_download,
+    _page,
+    _pump,
+    _ready,
+    _recorder,
+    _set,
+    _until,
+    app,
+    cia,
+    multi,
+)
+from test_od_tab import _dictionary, _show, _write_object
+
+from dexmart import mit, multidrive, sdo
+from dexmart.driverlist import driver_file_for
+from dexmart.params import ParamId
+from dexmart_hmi import od_page, pages
+from dexmart_hmi.minimaster import Holder
+
+FW = "OMS2MD1V100b 2026070210T11"
+
+
+def test_level_3_sets_the_sdk_flag_at_connect_and_a_lower_level_takes_it_back(app):
+    app.set_access_level(3)
+    _connect(app)
+    assert app.unrestricted and app.controller.unrestricted and app.motor.unrestricted
+    app.set_access_level(0)
+    assert not app.unrestricted and not app.controller.unrestricted and not app.motor.unrestricted
+    app.set_access_level(3)
+    assert app.motor.unrestricted
+
+
+def test_net_io_opens_beside_a_minimaster_run_at_level_3_and_esc_still_clears_x(multi, monkeypatch):
+    """Chaim 2026-12-10 item 2: after Mini-Master ran, the Net IO window stayed refused."""
+    rec = _minimaster_holds_node_6(multi, monkeypatch)
+    drive6 = multi.controller.transport.drives[6]
+    assert multi.access_level == 0
+    multi.netio.show()
+    _pump(multi, 0.2)
+    assert multi.netio.state() == "withdrawn" and "Esc" in rec.warnings[-1]
+    multi.access_level = 3
+    multi.netio.show()
+    _pump(multi, 0.5)
+    assert multi.netio.state() == "normal"
+    multi.emergency_stop()
+    _until(multi, lambda: drive6.od[(0x3014, 0)] == 0 and not multi.stopping())
+
+
+def test_ram_01_11_is_written_while_cia402_holds_at_level_3_and_esc_still_disables(cia):
+    """Chaim 2026-12-10 item 3: the RAM 01-11 write was refused while CiA 402 held the drive."""
+    app = cia.app
+    drive = _ready(cia)
+    _enable(cia)
+    app.pages["params"].edit("01-11")
+    _pump(app, 0.5)
+    [keypad] = [w for w in app.winfo_children() if isinstance(w, pages.CalcDialog)]
+    keypad.target.set("ram")
+    keypad._key("2")
+    keypad._ok()
+    _pump(app, 0.5)
+    assert drive.ram[(1, 11)] == 5 and "CiA 402" in cia.warnings[-1]
+    app.access_level = 3
+    keypad._ok()
+    _until(app, lambda: drive.ram[(1, 11)] == 2, 30.0)
+    assert not cia.errors
+    app.emergency_stop()
+    _until(app, lambda: drive.controlwords[-1] == 0x00 and not app.stopping())
+
+
+def test_a_controlword_typed_in_the_od_tab_is_written_beside_a_minimaster_run(multi, monkeypatch):
+    """Chaim 2026-12-10 item 3: controlword = 6 was refused. Mini-Master holds node 6 through Net IO X here,
+    which refused the write twice: the window interlock and the SDK's "Net IO control is on"."""
+    app = multi
+    od = _show(app)
+    _minimaster_holds_node_6(app, monkeypatch)
+    app.set_access_level(3)
+    drive6 = app.controller.transport.drives[6]
+    drive6.ram[(1, 11)] = 5
+    _write_object(app, od, "6040", "6", monkeypatch)
+    _until(app, lambda: drive6.controlwords and drive6.controlwords[-1] == 0x06)
+    app.emergency_stop()
+    _until(
+        app, lambda: drive6.od[(0x3014, 0)] == 0 and drive6.controlwords[-1] == 0x00 and not app.stopping()
+    )
+
+
+def test_minimaster_sends_beside_another_window_and_changes_the_mode_of_a_node_it_runs(multi, monkeypatch):
+    rec = _recorder(multi, monkeypatch)
+    page, drive6 = _net_io(multi, {(9, 1): FWD})
+    assert multi.netio.state() == "normal"
+    multi.access_level = 3
+    mm = multi.minimaster
+    mm.send_frame(_net_io_x_download(6, 1))
+    _until(multi, lambda: drive6.od[(0x3014, 0)] == 1 and not mm.in_flight)
+    assert mm.holds(multi.controller.motors[6]) and not rec.errors
+    ram_01_11_to_2 = sdo.download_u16_request(*ParamId.parse("01-11").address("ram"), 2)
+    mm.send_frame(f"606#{ram_01_11_to_2.hex().upper()}")
+    _until(multi, lambda: drive6.ram[(1, 11)] == 2 and not mm.in_flight)
+    assert not rec.errors
+    multi.emergency_stop()
+    _until(multi, lambda: drive6.od[(0x3014, 0)] == 0 and not multi.stopping())
+
+
+def test_axis_and_language_switch_while_cia402_is_enabled_at_level_3_and_esc_still_disables(
+    multi, monkeypatch
+):
+    from dexmart_hmi.i18n import lang
+
+    rec = _recorder(multi, monkeypatch)
+    drive6 = _ready(rec)
+    _enable(rec)
+    multi.select_axis(7)
+    _pump(multi, 0.2)
+    assert multi.motor.node == 6 and "CiA 402" in rec.warnings[-1]
+    multi.set_language("en")
+    _pump(multi, 0.2)
+    assert lang() == "zh_TW" and "CiA 402" in rec.warnings[-1]
+    multi.access_level = 3
+    multi.select_axis(7)
+    _until(multi, lambda: multi.motor.node == 7)
+    multi.set_language("en")
+    _until(multi, lambda: lang() == "en")
+    _pump(multi, 0.5)
+    assert multi.controller.motors[6].cia402().enabled and multi.motor.node == 7
+    multi.emergency_stop()
+    _until(multi, lambda: drive6.controlwords[-1] == 0x00 and not multi.stopping())
+
+
+def test_the_advanced_tools_run_while_a_net_io_input_is_on_at_level_3(multi, monkeypatch):
+    from dexmart_hmi.app import AdvancedDialog
+
+    rec = _recorder(multi, monkeypatch)
+    page, _ = _net_io(multi, {(9, 1): FWD}, x=1)
+    assert page.motion_on()
+    dialog = AdvancedDialog(multi, multi)
+    try:
+        assert dialog._busy("IO", multi.motor) and "Net IO" in rec.warnings[-1]
+        multi.access_level = 3
+        assert not dialog._busy("IO", multi.motor)
+    finally:
+        dialog.destroy()
+
+
+def test_cia402_enable_takes_a_limit_above_the_windows_own_and_a_new_mode_while_enabled_at_level_3(cia):
+    app = cia.app
+    drive = _ready(cia)
+    page = _page(app)
+    _set(page.vmax_inc, pages.VMAX_MAX + 1)
+    page.do_enable()
+    _pump(app, 0.3)
+    assert f"1 ~ {pages.VMAX_MAX}" in cia.warnings[-1] and not app.motor.cia402().enabled
+    app.access_level = 3
+    _enable(cia)
+    assert app.motor.cia402().max_velocity == pages.VMAX_MAX + 1
+    app.access_level = 0
+    page.pick_mode("pv")
+    assert page.mode_key == "pp" and "Disable Voltage" in cia.warnings[-1]
+    page.do_enable()
+    assert "Disable Voltage" in cia.warnings[-1]
+    app.access_level = 3
+    page.pick_mode("pv")
+    assert page.mode_key == "pv"
+    page.do_enable()
+    _until(app, lambda: drive.od[(0x6060, 0)] == 3 and not page._busy)
+    assert not cia.errors and app.motor.cia402().state() == "operation_enabled"
+    app.emergency_stop()
+    _until(app, lambda: drive.controlwords[-1] == 0x00 and not app.stopping())
+
+
+def test_pt_is_enabled_without_a_torque_cap_or_a_can_timeout_at_level_3(cia):
+    app = cia.app
+    drive = _ready(cia)
+    page = _page(app)
+    drive.ram[(5, 23)] = 0
+    drive.od[(0x6072, 0)] = 0
+    page.pick_mode("pt")
+    page.do_enable()
+    _until(app, lambda: cia.errors and not page._busy)
+    assert "6072h" in cia.errors[-1] and page.torque_cap is None
+    app.access_level = 3
+    _enable(cia)
+    assert page.torque_cap == int(page.torque_pm.get())
+    app.emergency_stop()
+    _until(app, lambda: drive.controlwords[-1] == 0x00 and not app.stopping())
+
+
+def test_mit_fields_take_the_frame_range_and_the_bus_load_is_not_counted_at_level_3(app):
+    _connect(app)
+    app.open_mit()
+    page = app.mit.page
+    _until(app, lambda: app.motor.limits is not None)
+    limits = app.motor.limits
+    page.vars["vel"].set(10.0)
+    with pytest.raises(ValueError, match="1.75"):
+        page._target()
+    assert app.mit_group.page.bus_refusal(1e6)
+    app.access_level = 3
+    assert page._target()[1] == 10.0 and app.mit_group.page.bus_refusal(1e6) == ""
+    page.vars["kp"].set(limits.kp_max + 1)
+    with pytest.raises(ValueError, match=f"{limits.kp_max:g}"):
+        page._target()
+
+
+def test_mit_stream_and_multi_drive_still_stop_on_esc_at_level_3(app, monkeypatch):
+    monkeypatch.setattr(app, "confirm", lambda *a, **k: True)
+    app.set_access_level(3)
+    _connect(app)
+    drive, page = _drive(app), app.mit.page
+    page.enable()
+    _until(app, lambda: page.streamer is not None and page.streamer.running and drive.enabled)
+    app.emergency_stop()
+    _until(app, lambda: not drive.enabled and not page.active() and not app.stopping())
+    assert mit.EXIT_MOTOR_MODE in drive.mit_frames
+    drive.ram[(1, 11)] = 2
+    app.controller.nmt_start(6, confirm=True)
+    md = app.motor.multidrive()
+    md.prepare()
+    md.svon(confirm=True)
+    _until(app, lambda: drive.rpdo_log)
+    app.emergency_stop()
+    free = multidrive.code("FREE")
+    _until(app, lambda: drive.rpdo_log[-1][1][(0x3051, 1)] == free and not app.stopping())
+
+
+def test_only_mit_holds_an_axis_against_the_other_windows_at_level_3(multi, monkeypatch):
+    motors = {6: multi.controller.motors[6]}
+    group, md = multi.mit_group.page, multi.md_window.page
+    multi.md_lite_window.page.driven = {6}
+    monkeypatch.setattr(multi, "control_holder", lambda m=None: Holder.CIA402)
+    assert "CiA 402" in group._held_refusal(motors) and md._other_driven() == {6}
+    multi.access_level = 3
+    assert group._held_refusal(motors) == "" and md._other_driven() == set()
+    monkeypatch.setattr(multi, "control_holder", lambda m=None: Holder.MIT)
+    assert "MIT" in group._held_refusal(motors)
+    monkeypatch.setattr("tkinter.messagebox.showwarning", lambda *a, **k: None)
+    assert multi.refuse_while_controlled("Configure", motors[6])
+    multi.md_lite_window.page.driven = set()
+
+
+def test_an_object_no_stop_covers_is_offered_for_writing_at_level_3_only():
+    from dexmart.catalog import build_catalog
+    from dexmart.params import load_params
+
+    driver = driver_file_for(FW)
+    catalog = build_catalog(driver, load_params())
+    for free in (False, True):
+        rows = {r.iid: r for r in od_page.build_rows(_dictionary(), driver, catalog, frozenset(), free)}
+        assert (rows["3051:01"].write_range is not None) is free
+        assert rows["1017"].write_range is not None
+
+
+def test_a_limit_field_takes_what_its_object_holds_at_level_3():
+    from dexmart_hmi import fields
+
+    with pytest.raises(ValueError, match="1 ~ 10000"):
+        fields.int_in("10001", 1, 10000, "vmax")
+    assert fields.int_in("10001", 1, 10000, "vmax", free=True) == 10001
+    for text in ("0", str(fields.FREE_MAX + 1), "1.5", ""):
+        with pytest.raises(ValueError):
+            fields.int_in(text, 1, 10000, "vmax", free=True)

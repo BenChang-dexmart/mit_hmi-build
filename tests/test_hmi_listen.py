@@ -295,37 +295,125 @@ def test_a_uart_link_cannot_listen(app, bus, monkeypatch):
     assert isinstance(app.listen.state, Off) and len(rec.warnings) == 1 and bus.opened == 0
 
 
-def test_a_tick_right_after_disconnect_opens_only_after_the_controller_has_closed(app, bus, monkeypatch):
-    from dexmart_hmi.listen_mode import On
-
+def _disconnect_with_a_recorded_close(app, monkeypatch, wait=None):
     events = []
-    _connect(app)
     close = app.controller.close
 
-    def slow_close():
+    def recorded_close():
         events.append("close begins")
-        time.sleep(0.3)
+        if wait is not None:
+            wait.wait(10)
         close()
         events.append("close ended")
 
-    monkeypatch.setattr(app.controller, "close", slow_close)
+    monkeypatch.setattr(app.controller, "close", recorded_close)
     open_listener = listen_mock.open_listener
     monkeypatch.setattr(
         listen_mock, "open_listener", lambda bitrate: events.append("listen opens") or open_listener(bitrate)
     )
     app.disconnect()
-    app.minimaster.show()
-    app.minimaster.listen_only_box.invoke()
+    return events
+
+
+def test_a_tick_while_the_disconnect_still_closes_the_adapter_is_refused(app, bus, monkeypatch):
+    from dexmart_hmi.listen_mode import Off, On
+
+    rec = _recorder(app, monkeypatch)
+    _connect(app)
+    win = app.minimaster
+    win.show()
+    closed = threading.Event()
+    events = _disconnect_with_a_recorded_close(app, monkeypatch, wait=closed)
+    _until(app, lambda: events == ["close begins"])
+    win.listen_only_box.invoke()
+    assert isinstance(app.listen.state, Off) and not win.listen_only.get() and not app.adapter_taken
+    assert len(rec.warnings) == 1 and "中斷連線" in rec.warnings[0]
+    assert app.status_label.cget("text") == "連接埠未開啟" and win.listen_only_box.instate(["!disabled"])
+    closed.set()
+    _until(app, app.worker.idle)
+    win.listen_only_box.invoke()
     _until(app, lambda: isinstance(app.listen.state, On))
-    assert events == ["close begins", "close ended", "listen opens"]
+    assert events == ["close begins", "close ended", "listen opens"] and len(rec.warnings) == 1
 
 
-def test_esc_before_the_open_job_ran_leaves_the_adapter_untouched(app, bus):
+def test_esc_cannot_put_a_disconnects_close_behind_the_listen_only_open(app, bus, monkeypatch):
+    from dexmart_hmi.listen_mode import Off
+
+    rec = _recorder(app, monkeypatch)
+    _connect(app)
+    win = app.minimaster
+    win.show()
+    release = _held_worker(app)
+    events = _disconnect_with_a_recorded_close(app, monkeypatch)
+    win.listen_only_box.invoke()
+    jobs = app.worker._jobs
+    take = jobs.get_nowait
+
+    def take_while_the_worker_runs_on():
+        job = take()
+        release.set()
+        end = time.monotonic() + 1.0
+        while not jobs.empty() and time.monotonic() < end:
+            time.sleep(0.005)
+        return job
+
+    # Worker.clear() takes the kept close out of the queue and puts it back; the worker thread runs on meanwhile
+    monkeypatch.setattr(jobs, "get_nowait", take_while_the_worker_runs_on)
+    app.emergency_stop()
+    monkeypatch.setattr(jobs, "get_nowait", take)
+    _until(app, lambda: "close ended" in events)
+    _until(app, app.worker.idle)
+    assert events == ["close begins", "close ended"] and bus.opened == 0
+    assert isinstance(app.listen.state, Off) and len(rec.warnings) == 1
+
+
+def _slow_open(monkeypatch):
+    release = threading.Event()
+    open_listener = listen_mock.open_listener
+
+    def slow(bitrate):
+        release.wait(10)
+        return open_listener(bitrate)
+
+    monkeypatch.setattr(listen_mock, "open_listener", slow)
+    return release
+
+
+def test_the_status_says_listening_only_once_the_adapter_is_open_and_esc_does_not_end_the_open(
+    app, bus, monkeypatch
+):
+    from dexmart_hmi.listen_mode import On, Opening
+
+    win = app.minimaster
+    win.show()
+    release = _slow_open(monkeypatch)
+    win.listen_only_box.invoke()
+    assert isinstance(app.listen.state, Opening) and app.adapter_taken
+    assert win.listen_only_box.instate(["disabled"])
+    assert app.status_label.cget("text") == "純監聽開啟中"
+    _until(app, lambda: not app.worker.busy())
+    app.emergency_stop()
+    _pump(app, 0.2)
+    assert isinstance(app.listen.state, Opening) and bus.opened == 0
+    assert app.status_label.cget("text") == "純監聽開啟中"
+    release.set()
+    _until(app, lambda: isinstance(app.listen.state, On))
+    assert app.status_label.cget("text") == "純監聽中" and bus.opened == 1
+    release = _held_worker(app)
+    win.listen_only_box.invoke()
+    assert app.status_label.cget("text") == "純監聽關閉中"
+    release.set()
+    _until(app, lambda: not app.adapter_taken)
+    assert app.status_label.cget("text") == "連接埠未開啟"
+
+
+def test_esc_before_the_open_job_ran_leaves_the_adapter_untouched(app, bus, monkeypatch):
     from dexmart_hmi.listen_mode import Off, Opening
 
     win = app.minimaster
     win.show()
     release = _held_worker(app)
+    monkeypatch.setattr(app.worker, "idle", lambda: True)  # Esc before the worker thread took the open job
     win.listen_only_box.invoke()
     assert isinstance(app.listen.state, Opening) and app.adapter_taken
     assert win.listen_only_box.instate(["disabled"])
@@ -410,16 +498,19 @@ def test_closing_the_window_keeps_the_recording(app, bus):
 
 
 @pytest.mark.parametrize("state", ["off", "opening", "on", "closing"])
-def test_quit_closes_the_capture_in_every_state(app, bus, state):
-    from dexmart_hmi.listen_mode import Off
+def test_quit_closes_the_capture_in_every_state(app, bus, state, monkeypatch):
+    from dexmart_hmi import listen_mode
+    from dexmart_hmi.listen_mode import Off, Opening
 
     win = app.minimaster
     win.show()
     release = threading.Event()
     release.set()
     if state == "opening":
-        release = _held_worker(app)
+        monkeypatch.setattr(listen_mode, "QUIT_WAIT_S", 0.2)
+        release = _slow_open(monkeypatch)
         win.listen_only_box.invoke()
+        assert isinstance(app.listen.state, Opening)
     elif state != "off":
         _listen(app)
         bus.inject(0x706, b"\x05")

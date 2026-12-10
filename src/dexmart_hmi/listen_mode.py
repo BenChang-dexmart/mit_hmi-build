@@ -91,7 +91,12 @@ class ListenMode:
         return not isinstance(self.state, Off)
 
     def link_status(self) -> tuple[str, str] | None:
-        return (T("純監聽中"), theme.WARN) if self.holds_adapter else None
+        state = self.state
+        if isinstance(state, Off):
+            return None
+        if isinstance(state, On):
+            return T("純監聽中"), theme.WARN
+        return T("純監聽開啟中") if isinstance(state, Opening) else T("純監聽關閉中"), theme.WARN
 
     def _box_parent(self):
         window = self.app.minimaster
@@ -112,6 +117,11 @@ class ListenMode:
             return T("請先關閉「連線設定」視窗。")
         if app.settings["backend"] in search.UART_BACKENDS:
             return T("UART 連線不能純監聽。")
+        # A disconnect's Controller.close restarts the adapter in normal mode on the worker. The listen-only
+        # open is never queued behind it: Esc (Worker.clear) takes a kept job out and puts it back, which can
+        # move it behind a job the worker took meanwhile.
+        if not app.worker.idle():
+            return T("正在中斷連線，請稍候再勾選「純監聽」。")
         return None
 
     def set(self, on: bool) -> None:

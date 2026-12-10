@@ -138,6 +138,11 @@ class Worker:
     def busy(self) -> bool:
         return not self._jobs.empty()
 
+    def idle(self) -> bool:
+        """No job is queued or running, and every result has been handed back on the Tk thread."""
+        with self._count:
+            return self._undelivered == 0
+
     def clear(self) -> None:
         """Drop queued jobs (emergency stop): a confirmed Enable still waiting must not run afterwards.
         Each dropped job's error callback receives JobCancelled, so pending flags and buttons reset."""

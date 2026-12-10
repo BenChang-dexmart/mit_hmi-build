@@ -712,6 +712,56 @@ def test_save_after_the_untick_saves_the_listened_frames_the_window_shows(app, b
     assert "706#05" not in after and len(after.splitlines()) > seen
 
 
+def test_save_once_a_connect_has_started_saves_the_monitored_frames_and_never_the_capture(
+    app, bus, tmp_path, monkeypatch
+):
+    win = app.minimaster
+    _listened_after_a_connection(app, bus)
+    _stop_listening(app)
+    monitored = win.log.candump_text()
+    assert monitored and "706#05" not in monitored
+    win.listen_box.invoke()  # monitor off: no frame of the new connection replaces what the pane shows
+    release = _held_worker(app)
+    app.connect()
+    assert app._connecting
+    monkeypatch.setattr("tkinter.filedialog.asksaveasfilename", lambda **k: str(tmp_path / "connecting.log"))
+    win.save_dialog()
+    assert (tmp_path / "connecting.log").read_text(encoding="ascii") == monitored
+    release.set()
+    _until(app, lambda: app.motor is not None, 10.0)
+    assert _save_as(app, monkeypatch, tmp_path / "connected.log") == monitored
+
+
+def test_a_diagnostics_export_while_connected_leaves_the_capture_out_and_unread(
+    app, bus, tmp_path, monkeypatch
+):
+    _listen(app)
+    capture = app.listen.state.capture
+    bus.inject(0x706, b"\x05")
+    _until(app, lambda: capture.total == 1)
+    _stop_listening(app)
+    _connect(app)
+    zipped = []
+    write = zipfile.ZipFile.write
+
+    def recorded(z, filename, *args, **kwargs):
+        zipped.append(str(filename))
+        return write(z, filename, *args, **kwargs)
+
+    monkeypatch.setattr(zipfile.ZipFile, "write", recorded)
+    with zipfile.ZipFile(app.export_diagnostics(tmp_path / "connected.zip")) as z:
+        assert [name for name in z.namelist() if name.startswith("listen/")] == []
+        assert str(capture.file) not in z.read("info.txt").decode("utf-8")
+        logged = "".join(z.read(name).decode("utf-8") for name in z.namelist() if name.startswith("logs/"))
+    assert f"listen ended reason='closed by user' file={str(capture.file)!r}" in logged
+    assert zipped and str(capture.file) not in zipped
+
+    app.disconnect()
+    _until(app, app.worker.idle)
+    with zipfile.ZipFile(app.export_diagnostics(tmp_path / "disconnected.zip")) as z:
+        assert f"listen/{capture.file.name}" in z.namelist()
+
+
 def test_screen_lines_show_every_kind_of_frame():
     from dexmart.busrecord import BusRecord
     from dexmart_hmi.listen_mode import screen_line

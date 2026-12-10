@@ -284,7 +284,12 @@ class ListenMode:
         app, state = self.app, self.state
         window = app.minimaster
         window.listen_only.set(isinstance(state, (Opening, On)))
-        free = app.controller is None and not app._connecting and isinstance(state, (Off, On))
+        linked = app.controller is not None or app._connecting
+        if linked:
+            # A capture file is only touched while nothing is connected: copying one on the bus worker
+            # would hold a stop word or the disconnect behind it.
+            window.log.shown_listen_file = None
+        free = not linked and isinstance(state, (Off, On))
         window.listen_only_box.state(["!disabled" if free else "disabled"])
         for widget in window.send_widgets:
             widget.state(["disabled" if self.holds_adapter else "!disabled"])
@@ -303,6 +308,9 @@ class ListenMode:
         monitor = self.app.minimaster.log
         if monitor.capture:
             z.writestr("candump.log", monitor.candump_text())
+        if self.app.controller is not None:
+            # Zipping up to ZIP_MAX_BYTES here, on the Tk thread, would hold Esc. The HMI log names the file.
+            return []
         file = self.recording()
         if file is None:
             return []

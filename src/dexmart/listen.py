@@ -92,6 +92,16 @@ class ListenSource(Protocol):
 
 
 def _open_source(spec: ListenSpec) -> ListenSource:
+    if spec.backend == "gs_usb":
+        from .transport import listen_gsusb
+
+        if not spec.channel.isdigit():
+            raise ListenRefused(Refusal.NO_ADAPTER, spec.channel)
+        return listen_gsusb.open_listener(int(spec.channel), spec.bitrate)
+    if spec.backend == "socketcan":
+        from .transport import listen_socketcan
+
+        return listen_socketcan.open_listener(spec.channel, spec.bitrate)
     if spec.backend == "mock":
         from .transport import listen_mock
 
@@ -113,7 +123,7 @@ class Capture:
     """One listening session: one source, one file, one thread. One-shot: a new session is a new Capture.
 
     Shared with other threads, each with one writer: `_ring` (the thread appends, drain() pops), `total`,
-    `size`, `lost`, `failure` and `file` (the thread writes), `_stop` (others set).
+    `size`, `lost`, `bitrate`, `failure` and `file` (the thread writes), `_stop` (others set).
     """
 
     def __init__(self, spec: ListenSpec, directory: Path):
@@ -122,6 +132,7 @@ class Capture:
         safe = re.sub(r"[^A-Za-z0-9_.-]", "_", self.log_channel)
         self.file = directory / f"listen-{time.strftime('%Y%m%d-%H%M%S')}-{safe}.log"
         self.total = self.size = self.lost = 0
+        self.bitrate = spec.bitrate  # what the adapter runs at, once open() has returned
         self.failure: BaseException | None = None  # why it ended on its own, once open() had returned
         self._refused: BaseException | None = None  # why open() failed
         self._ring: collections.deque[tuple[int, Record]] = collections.deque(maxlen=SCREEN_MAX)
@@ -196,6 +207,7 @@ class Capture:
             if self._stop.is_set():  # closed, or open() gave up, while the adapter was opening
                 raise ListenRefused(Refusal.CLOSED)
             started = time.time()
+            self.bitrate = source.bitrate
             self._write_meta(source, started)
         except BaseException:
             try:

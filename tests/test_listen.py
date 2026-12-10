@@ -107,6 +107,22 @@ def test_close_is_safe_twice_from_two_threads_and_before_open(bus, tmp_path):
     assert _files(tmp_path) == [capture.file.name, capture.file.with_suffix(".meta.json").name]
 
 
+def test_each_backend_opens_its_own_listener_and_nothing_else(monkeypatch):
+    from dexmart.transport import listen_gsusb, listen_socketcan
+
+    opened = []
+    monkeypatch.setattr(listen_gsusb, "open_listener", lambda *a: opened.append(("gs_usb", *a)))
+    monkeypatch.setattr(listen_socketcan, "open_listener", lambda *a: opened.append(("socketcan", *a)))
+    listen._open_source(ListenSpec("gs_usb", "1", 500_000))
+    listen._open_source(ListenSpec("socketcan", "can1", 250_000))
+    assert opened == [("gs_usb", 1, 500_000), ("socketcan", "can1", 250_000)]
+    for spec in (ListenSpec("gs_usb", "can0", 500_000), ListenSpec("gs_usb", "", 500_000)):
+        with pytest.raises(ListenRefused) as refused:
+            listen._open_source(spec)
+        assert refused.value.reason is Refusal.NO_ADAPTER
+    assert len(opened) == 2
+
+
 def test_a_refused_open_leaves_no_file_and_no_thread(bus, tmp_path):
     bus.listen_only = False
     capture = _capture(tmp_path)

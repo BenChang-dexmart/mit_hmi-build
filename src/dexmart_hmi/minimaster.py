@@ -27,7 +27,6 @@ line that went out. A failing line pauses the list at that line; Esc, 急停 and
 the list back to line 1; closing the window or switching the axis only puts the list back to line 1 and stops
 nothing (A_HMI checks nothing and never stops)."""
 
-import collections
 import re
 import threading
 import time
@@ -47,11 +46,10 @@ from dexmart.params import WRITE_TARGETS, parameter_at
 from dexmart.pdo import SYNC_ID, default_cob_id
 
 from . import log, theme
+from .capture_log import CaptureLog
 from .i18n import T
 from .worker import JobCancelled, describe
 
-CAPTURE_MAX = 200_000  # frames kept for saving (a 1 Mbit/s bus fills it in a few minutes)
-SHOWN_MAX = 2000  # lines kept in the window
 CL_DELAY_MAX = 600_000  # ms, the longest DELAY of a command list
 _CANSEND = re.compile(r"\s*([0-9A-Fa-f]{1,3})#([0-9A-Fa-f.]*)\s*")
 
@@ -96,10 +94,6 @@ def parse_command_list(text: str) -> list[tuple[int, str, object]]:
     if not any(kind == "CMD" for _n, kind, _v in steps):
         raise ValueError(T("檔案裡沒有 CMD"))
     return steps
-
-
-def candump_line(t: float, frame: Frame, channel: str = "can0") -> str:
-    return f"({t:.6f}) {channel} {frame.can_id:03X}#{frame.data.hex().upper()}"
 
 
 def plan(controller, frame: Frame) -> "Send":
@@ -572,8 +566,6 @@ class MiniMasterWindow(tk.Toplevel):
         self.app = app
         self.title("Mini-Master")
         self.configure(background=theme.BG)
-        self.capture: collections.deque = collections.deque(maxlen=CAPTURE_MAX)
-        self._new: collections.deque = collections.deque()  # frames not shown yet (filled on other threads)
         self._session = None
         self._job = None
         self.steps: list[tuple[int, str, object]] = []
@@ -613,7 +605,7 @@ class MiniMasterWindow(tk.Toplevel):
             bar, text=T("監聽"), variable=self.listening, command=self._tap_changed
         )
         self.listen_box.pack(side="left", padx=(12, 0))
-        ttk.Button(bar, text=T("清除"), command=self.clear).pack(side="right")
+        ttk.Button(bar, text=T("清除"), command=lambda: self.log.clear()).pack(side="right")
         ttk.Button(bar, text=T("存檔…"), command=self.save_dialog).pack(side="right", padx=6)
         self.script_bar = script_bar = ttk.Frame(outer)
         script_bar.pack(fill="x", pady=(6, 0))
@@ -638,6 +630,7 @@ class MiniMasterWindow(tk.Toplevel):
         self.listbox.pack(side="left", fill="x", expand=True)
         self.text = tk.Text(outer, height=24, width=70, state="disabled", font="TkFixedFont")
         self.text.pack(fill="both", expand=True, pady=(8, 0))
+        self.log = CaptureLog(self.text, lambda: str(self.app.settings.get("channel", "can0")))
         self.status = ttk.Label(outer, text="", style="Muted.TLabel")
         self.status.pack(anchor="w", pady=(4, 0))
         self._layout()
@@ -646,11 +639,6 @@ class MiniMasterWindow(tk.Toplevel):
         self.withdraw()
 
     # ---------------------------------------------------------------- capture
-    def _on_frame(self, direction: str, frame: Frame) -> None:  # RX thread or a sending thread
-        item = (time.time(), direction, frame)
-        self.capture.append(item)
-        self._new.append(item)
-
     @property
     def uart(self) -> bool:
         controller = self.app.controller
@@ -672,47 +660,21 @@ class MiniMasterWindow(tk.Toplevel):
         session = controller.session if controller is not None else None
         on = session is not None and self.listening.get() and self.state() != "withdrawn" and not self.uart
         if self._session is not None and (self._session is not session or not on):
-            if self._session.tap == self._on_frame:
+            if self._session.tap == self.log.on_frame:
                 self._session.tap = None
             self._session = None
         if on and session is not None:
-            session.tap = self._on_frame
+            session.tap = self.log.on_frame
             self._session = session
             if self._job is None:
                 self._job = self.after(self.POLL_MS, self._drain)
 
     def _drain(self):
         self._job = None
-        lines = []
-        while self._new:
-            t, direction, frame = self._new.popleft()
-            stamp = time.strftime("%H:%M:%S", time.localtime(t)) + f".{int(t % 1 * 1000):03d}"
-            lines.append(f"{stamp}  {direction.upper()}  {frame.can_id:03X}#{frame.data.hex(' ').upper()}")
-        if lines:
-            self._append(lines)
-        self.status.configure(text=T("已記錄 {n} 幀", n=len(self.capture)))
+        self.log.drain_tap()
+        self.status.configure(text=T("已記錄 {n} 幀", n=len(self.log.capture)))
         if self._session is not None:
             self._job = self.after(self.POLL_MS, self._drain)
-
-    def _append(self, lines):
-        self.text.configure(state="normal")
-        self.text.insert("end", "\n".join(lines) + "\n")
-        extra = int(self.text.index("end-1c").split(".")[0]) - SHOWN_MAX
-        if extra > 0:
-            self.text.delete("1.0", f"{extra + 1}.0")
-        self.text.see("end")
-        self.text.configure(state="disabled")
-
-    def clear(self):
-        self.capture.clear()
-        self._new.clear()
-        self.text.configure(state="normal")
-        self.text.delete("1.0", "end")
-        self.text.configure(state="disabled")
-
-    def candump_text(self) -> str:
-        channel = str(self.app.settings.get("channel", "can0"))
-        return "".join(candump_line(t, f, channel) + "\n" for t, _d, f in list(self.capture))
 
     def save_dialog(self):
         dest = filedialog.asksaveasfilename(
@@ -726,7 +688,7 @@ class MiniMasterWindow(tk.Toplevel):
             return
         try:
             with open(dest, "w", encoding="ascii") as f:
-                f.write(self.candump_text())
+                f.write(self.log.candump_text())
         except OSError as exc:
             messagebox.showerror("Mini-Master", describe(exc), parent=self)
 
@@ -1024,7 +986,7 @@ class MiniMasterWindow(tk.Toplevel):
                     if self.as_chars.get()
                     else " ".join(f"{b:02X}" for b in result)
                 )
-                self._append(
+                self.log.show(
                     [
                         f"{stamp}  TX  " + " ".join(f"{b:02X}" for b in send.tx),
                         f"{stamp}  RX  {shown or T('無回應')}",
@@ -1301,7 +1263,16 @@ class MiniMasterWindow(tk.Toplevel):
     def destroy(self):  # language rebuild: the session must not keep calling into a dead window
         self._cancel_after()
         self._line = None
-        if self._session is not None and self._session.tap == self._on_frame:
+        if self._session is not None and self._session.tap == self.log.on_frame:
             self._session.tap = None
         self._session = None
         super().destroy()
+
+    def adopt(self, old: "MiniMasterWindow") -> None:
+        """Language rebuild: what the window that is going away knew."""
+        self.log.capture, self.held, self.pending, self.subids = (
+            old.log.capture,
+            old.held,
+            old.pending,
+            old.subids,
+        )

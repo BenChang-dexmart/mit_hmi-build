@@ -1758,12 +1758,7 @@ class App(tk.Tk):
         self._build()
         self._retitle()
         self.netio.page.instant.set(instant)
-        self.minimaster.capture, self.minimaster.held, self.minimaster.pending, self.minimaster.subids = (
-            old.capture,
-            old.held,
-            old.pending,
-            old.subids,
-        )
+        self.minimaster.adopt(old)
         if self.motor is not None:
             self._show_connection()
             for page in self._listeners:
@@ -2387,8 +2382,8 @@ class App(tk.Tk):
         self.save()  # settings.json shows the connection as it is now
         with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as z:
             z.writestr("info.txt", "\n".join(lines) + "\n")
-            if self.minimaster.capture:  # Mini-Master bus capture, candump -l form
-                z.writestr("candump.log", self.minimaster.candump_text())
+            if self.minimaster.log.capture:  # Mini-Master bus capture, candump -l form
+                z.writestr("candump.log", self.minimaster.log.candump_text())
             settings = theme._settings_path()
             if settings.is_file():
                 z.write(settings, "settings.json")

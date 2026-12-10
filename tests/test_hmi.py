@@ -4965,7 +4965,8 @@ def test_multidrive_net_io_row_confirmed_after_a_stop_in_the_box_is_not_sent(app
 
 def test_minimaster_parses_cansend_and_sends_only_safe_frames(app):
     from dexmart.frame import Frame
-    from dexmart_hmi.minimaster import RunKind, candump_line, parse_cansend, plan
+    from dexmart_hmi.capture_log import candump_line
+    from dexmart_hmi.minimaster import RunKind, parse_cansend, plan
 
     assert parse_cansend(" 603#40.00.10.00.00.00.00.00 ") == Frame(0x603, bytes.fromhex("4000100000000000"))
     for bad in ("603", "800#00", "603#123", "603#00112233445566778899", "R603#"):
@@ -5079,14 +5080,14 @@ def test_minimaster_window_captures_both_directions_and_stops_listening_when_clo
     win = app.minimaster
     win.show()
     session = app.controller.session
-    assert session.tap == win._on_frame
+    assert session.tap == win.log.on_frame
     win.entry.set("606#4001100000000000")
     win.send_frame()
     _until(app, lambda: "回覆" in win.status.cget("text"))
     _until(
         app, lambda: "606#40 01 10 00" in win.text.get("1.0", "end") and "586#" in win.text.get("1.0", "end")
     )
-    dump = win.candump_text()
+    dump = win.log.candump_text()
     assert "can0 606#4001100000000000" in dump and " can0 586#" in dump
     win.entry.set("606#2B11030406000000")
     errors = []
@@ -5099,6 +5100,20 @@ def test_minimaster_window_captures_both_directions_and_stops_listening_when_clo
     assert "candump.log" in zipfile.ZipFile(path).namelist()
     win._close()
     assert session.tap is None
+
+
+def test_language_change_keeps_the_minimaster_capture(app):
+    _connect(app)
+    win = app.minimaster
+    win.show()
+    win.entry.set("606#4001100000000000")
+    win.send_frame()
+    _until(app, lambda: " can0 586#" in win.log.candump_text())
+    before = win.log.candump_text()
+    app.set_language("en")
+    _pump(app, 2.0)
+    assert app.minimaster is not win and app.minimaster.log.candump_text().startswith(before)
+    app.set_language("zh_TW")
 
 
 def test_session_tap_sees_rx_and_tx_and_a_failing_tap_is_harmless():

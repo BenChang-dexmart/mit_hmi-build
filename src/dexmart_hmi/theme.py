@@ -628,10 +628,15 @@ class CellPaint:
         return label
 
     def _press(self, iid: str, event) -> None:
-        """Select the row as the tree does (Ctrl toggles). No event is forwarded to the tree: a generated
-        press would break Tk's double-click detection."""
+        """Select the row as the tree does (Ctrl toggles, Shift extends from the focus row). No event is
+        forwarded to the tree: a generated press would break Tk's double-click detection."""
         self.tree.focus_set()
-        if event.state & 0x4:
+        anchor = self.tree.focus()
+        if event.state & 0x1 and anchor:
+            rows = list(self.tree.get_children())
+            ends = sorted((rows.index(anchor), rows.index(iid)))
+            self.tree.selection_add(rows[ends[0] : ends[1] + 1])
+        elif event.state & 0x4:
             self.tree.selection_toggle(iid)
         else:
             self.tree.selection_set(iid)

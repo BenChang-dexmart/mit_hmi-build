@@ -3055,6 +3055,16 @@ def test_a_click_on_the_painted_state_cell_selects_its_row(app):
     assert diag.tree.selection() == ("Diag17",)
 
 
+def test_a_shift_click_on_the_painted_state_cell_extends_the_selection_as_on_the_tree(app):
+    _connect(app)
+    diag = _show_diag(app)
+    diag.tree.selection_set("Diag16")
+    diag.tree.focus("Diag16")
+    diag.state_cells.labels["Diag17"].event_generate("<Button-1>", x=5, y=5, state=0x1)
+    app.update()
+    assert set(diag.tree.selection()) == {"Diag16", "Diag17"}
+
+
 def test_a_double_click_on_the_painted_state_cell_does_what_one_on_the_tree_cell_does(app, monkeypatch):
     _connect(app)
     diag = _show_diag(app)

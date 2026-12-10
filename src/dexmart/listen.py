@@ -46,6 +46,7 @@ class Refusal(Enum):
     NO_LISTEN_ONLY = "the adapter does not offer listen-only"
     LINK_NOT_LISTEN_ONLY = "the CAN interface is not in listen-only mode"
     LINK_UNREADABLE = "the mode of the CAN interface cannot be read"
+    LINK_FD = "the CAN interface has CAN FD on; only classical CAN is recorded"
     BITRATE = "the adapter cannot run this bitrate"
     DISK = "the capture file cannot be written"
     CLOSED = "closed before it opened"

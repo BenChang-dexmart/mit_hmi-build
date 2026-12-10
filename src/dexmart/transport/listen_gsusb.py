@@ -6,7 +6,9 @@ mode. GsUsb.start() drops a flag the adapter does not advertise without saying s
 On Linux GsUsb.start() detaches the kernel driver (can0 would vanish), so off Windows this is refused; use
 transport/listen_socketcan.py there.
 
-Known limit: GsUsb.read() reports every USB error as "no frame", so a pulled adapter reads as a silent bus.
+Known limits: GsUsb.read() reports every USB error as "no frame", so a pulled adapter reads as a silent bus.
+Classical CAN only: the start flags carry listen-only and hardware timestamps and nothing else, so an adapter
+that offers CAN FD is not put in FD mode and FD frames are not recorded.
 
 Not known until the bench (docs/ACCEPTANCE.md): whether the InnoMaker / candleLight firmware advertises
 listen-only, honours it (no ACK, no error flag), delivers error frames in it, and whether the next open

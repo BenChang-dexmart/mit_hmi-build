@@ -130,6 +130,21 @@ def test_an_interface_that_is_not_listen_only_is_refused_with_the_commands_that_
     assert events[-1] == "close"
 
 
+@pytest.mark.parametrize("mode", ["<LISTEN-ONLY,FD> ", "<FD> ", "<LOOPBACK,LISTEN-ONLY,FD,FD-NON-ISO> "])
+def test_an_interface_with_can_fd_on_is_refused_with_the_commands_that_turn_it_off(mode):
+    events: list = []
+    sock = FakeSocket(events)
+    with pytest.raises(ListenRefused) as refused:
+        open_listener("can1", 250_000, run=_ip(_link(4, "can1", mode), events), sock=sock)
+    assert refused.value.reason is Refusal.LINK_FD
+    assert refused.value.detail.splitlines() == [
+        "sudo ip link set can1 down",
+        "sudo ip link set can1 type can bitrate 250000 fd off listen-only on",
+        "sudo ip link set can1 up",
+    ]
+    assert events[-1] == "close"
+
+
 def _missing(*_a, **_k):
     raise FileNotFoundError("ip")
 

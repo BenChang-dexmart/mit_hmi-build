@@ -4,6 +4,11 @@ open_listener() binds first, then reads the mode from `ip -details link show`. A
 to change its mode, and a bound raw socket gets ENETDOWN on its next read when the interface goes down (read
 from the kernel source, not run here), so nobody takes the interface out of listen-only without ending the
 capture.
+
+Classical CAN only: the socket reads `struct can_frame` and never asks for CAN FD frames, so an interface with
+FD on is refused instead of recorded with its FD frames missing.
+
+Known limit: frames the socket's receive queue dropped are not counted (no SO_RXQ_OVFL).
 """
 
 import re
@@ -94,12 +99,11 @@ def open_listener(channel: str, bitrate: int, *, run=subprocess.run, sock=None) 
         modes = link_ctrlmodes(text)
         if modes is None:
             raise ListenRefused(Refusal.LINK_UNREADABLE, f"ip -details link show dev {channel}")
+        if "FD" in modes:
+            raise ListenRefused(Refusal.LINK_FD, _ip_link_commands(channel, bitrate, "fd off listen-only on"))
         if "LISTEN-ONLY" not in modes:
             raise ListenRefused(
-                Refusal.LINK_NOT_LISTEN_ONLY,
-                f"sudo ip link set {channel} down\n"
-                f"sudo ip link set {channel} type can bitrate {bitrate} listen-only on\n"
-                f"sudo ip link set {channel} up",
+                Refusal.LINK_NOT_LISTEN_ONLY, _ip_link_commands(channel, bitrate, "listen-only on")
             )
     except BaseException:
         sock.close()
@@ -107,3 +111,11 @@ def open_listener(channel: str, bitrate: int, *, run=subprocess.run, sock=None) 
     found = re.search(r"\bbitrate (\d+)", text)
     proof = f"ip -details link show dev {channel}: can <{','.join(sorted(modes))}>"
     return SocketCanListener(sock, int(found.group(1)) if found else bitrate, proof)
+
+
+def _ip_link_commands(channel: str, bitrate: int, modes: str) -> str:
+    return (
+        f"sudo ip link set {channel} down\n"
+        f"sudo ip link set {channel} type can bitrate {bitrate} {modes}\n"
+        f"sudo ip link set {channel} up"
+    )

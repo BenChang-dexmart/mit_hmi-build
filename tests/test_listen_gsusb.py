@@ -107,6 +107,12 @@ def test_an_adapter_without_hardware_timestamps_is_started_with_listen_only_alon
     assert dev.starts() == [("start", LISTEN_ONLY)]
 
 
+def test_whatever_else_the_adapter_offers_can_fd_included_is_not_switched_on(disposed):
+    dev = FakeGsUsb(0xFFFFFFFF)
+    open_listener(0, 1_000_000, scan=lambda: [dev])
+    assert dev.starts() == [("start", LISTEN_ONLY | HW_TIMESTAMP)]
+
+
 def test_an_adapter_without_the_listen_only_feature_is_refused_and_never_started(disposed):
     dev = FakeGsUsb(HW_TIMESTAMP | 0x02)
     with pytest.raises(ListenRefused) as refused:

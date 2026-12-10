@@ -70,6 +70,7 @@ def refusal_text(refused: ListenRefused) -> str:
         Refusal.NO_LISTEN_ONLY: T("轉接器不支援硬體純監聽（listen-only），沒有開始監聽"),
         Refusal.LINK_NOT_LISTEN_ONLY: T("CAN 介面不是 listen-only 模式，沒有開始監聽。請在終端機執行："),
         Refusal.LINK_UNREADABLE: T("讀不到 CAN 介面的模式，沒有開始監聽"),
+        Refusal.LINK_FD: T("CAN 介面開啟了 CAN FD，純監聽只錄傳統 CAN，沒有開始監聽。請在終端機執行："),
         Refusal.BITRATE: T("轉接器無法設定這個鮑率"),
         Refusal.DISK: T("無法建立記錄檔，或磁碟空間不足"),
         Refusal.CLOSED: T("純監聽已取消"),

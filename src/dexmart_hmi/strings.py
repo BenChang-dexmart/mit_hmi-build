@@ -113,6 +113,7 @@ TABLE: dict[str, str] = {
     "轉接器不支援硬體純監聽（listen-only），沒有開始監聽": "The adapter has no hardware listen-only mode. Listening was not started",
     "CAN 介面不是 listen-only 模式，沒有開始監聽。請在終端機執行：": "The CAN interface is not in listen-only mode. Listening was not started. Run in a terminal:",
     "讀不到 CAN 介面的模式，沒有開始監聽": "The mode of the CAN interface could not be read. Listening was not started",
+    "CAN 介面開啟了 CAN FD，純監聽只錄傳統 CAN，沒有開始監聽。請在終端機執行：": "The CAN interface has CAN FD on and listen only records classical CAN. Listening was not started. Run in a terminal:",
     "轉接器無法設定這個鮑率": "The adapter cannot be set to this bitrate",
     "無法建立記錄檔，或磁碟空間不足": "The record file could not be created, or the disk is nearly full",
     "純監聽已取消": "Listening was cancelled",

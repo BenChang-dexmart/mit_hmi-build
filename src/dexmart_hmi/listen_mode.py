@@ -258,15 +258,13 @@ class ListenMode:
             app.conn_text.configure(text=T("純監聽 {c}　{b} bit/s", c=capture.log_channel, b=capture.bitrate))
 
     def files(self) -> list[Path]:
-        """The log of the capture that runs, or the log and the sidecar of the last one that stopped. A sidecar
-        that appears while a running capture's log is read would describe more than the copy holds."""
         if not isinstance(self.state, Off):
-            files = [self.state.capture.file]
+            named = [self.state.capture.file]
         elif self._last is not None:
-            files = [self._last.file, self._last.file.with_suffix(".meta.json")]
+            named = [self._last.file, self._last.file.with_suffix(".meta.json")]
         else:
-            files = []
-        return [file for file in files if file.is_file()]
+            named = []
+        return [file for file in named if file.is_file()]
 
     def zip_into(self, z) -> list[str]:
         monitor = self.app.minimaster.log
@@ -281,8 +279,8 @@ class ListenMode:
         return lines
 
     def save_copy(self, dest: str) -> bool:
-        """Copy the capture file the frame pane shows; False when the pane shows the connected monitor."""
-        source = self.app.minimaster.log.recording
+        """Copy the listen-only capture file the frame pane shows; False when it shows none."""
+        source = self.app.minimaster.log.shown_listen_file
         if source is None:
             return False
         self.app.run(lambda: shutil.copyfile(source, dest), what=T("存檔…"))

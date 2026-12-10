@@ -75,6 +75,13 @@ def _held_worker(app):
     return release
 
 
+def _wait_without_tk_events(cond, timeout=5.0):
+    end = time.monotonic() + timeout
+    while not cond():
+        assert time.monotonic() < end, "condition not met"
+        time.sleep(0.005)
+
+
 def _captures():
     from dexmart_hmi.listen_mode import capture_dir
 
@@ -218,10 +225,7 @@ def test_a_capture_the_window_still_shows_as_running_goes_into_the_zip_without_a
     bus.inject(0x706, b"\x05")
     _until(app, lambda: capture.total == 1)
     bus.unplug()
-    end = time.monotonic() + 5.0
-    while not sidecar.exists():  # the capture thread stops by itself; no Tk event runs meanwhile
-        assert time.monotonic() < end
-        time.sleep(0.005)
+    _wait_without_tk_events(sidecar.exists)
     assert isinstance(app.listen.state, On)
     assert listed(app.export_diagnostics(tmp_path / "running.zip")) == [f"listen/{capture.file.name}"]
     _until(app, lambda: isinstance(app.listen.state, Off))
@@ -662,13 +666,14 @@ def test_save_after_a_language_change_does_not_copy_a_capture_the_new_window_doe
     _listened_after_a_connection(app, bus)
     _stop_listening(app)
     monitored = app.minimaster.log.candump_text()
+    assert monitored and "706#05" not in monitored
     app.set_language("en")
     _pump(app, 2.0)
     try:
         app.minimaster.show()
         assert app.minimaster.text.get("1.0", "end").strip() == ""
         saved = _save_as(app, monkeypatch, tmp_path / "other-language.log")
-        assert "706#05" not in saved and saved == monitored
+        assert saved == monitored
     finally:
         app.set_language("zh_TW")
         _pump(app, 2.0)

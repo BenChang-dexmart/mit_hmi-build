@@ -211,9 +211,8 @@ class Capture:
         except BaseException as exc:
             self.failure = exc
         stopped = time.time()
-        # The file before the adapter: its close can outlast the wait of a quit. The first failure is the
-        # stop reason, and the steps after it still run.
-        for finish in (lambda: _save(file), source.close):
+        log_then_adapter = (lambda: _save(file), source.close)
+        for finish in log_then_adapter:
             try:
                 finish()
             except BaseException as exc:
@@ -230,8 +229,9 @@ class Capture:
             stem = self.file.stem
             for n in range(1, 100):
                 self.file = directory / (f"{stem}.log" if n == 1 else f"{stem}-{n}.log")
-                if self.file.with_suffix(".meta.json").exists():
-                    continue  # a sidecar without its file: it must not come to stand for this recording
+                older_sidecar = self.file.with_suffix(".meta.json").exists()
+                if older_sidecar:
+                    continue
                 try:
                     return open(self.file, "x", encoding="ascii", newline="\n")
                 except FileExistsError:
@@ -258,7 +258,6 @@ class Capture:
                 flushed, dirty = time.monotonic(), False
 
     def _write_sidecar(self, source: ListenSource, started: float, stopped: float) -> None:
-        """How the recording ended, and the only statement that it did: written last, whole or not at all."""
         failure = self.failure
         meta = {
             "file": self.file.name,

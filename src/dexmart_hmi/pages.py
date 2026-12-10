@@ -1215,7 +1215,7 @@ class FileWindow(tk.Toplevel):
 
 # --------------------------------------------------------------------------- 監視資料 (A_HMI §4)
 class MonitorPage(Page):
-    def __init__(self, master, app, *, dynamic: bool = True):
+    def __init__(self, master, app):
         super().__init__(master, app)
         side = ttk.Frame(self, padding=(10, 0, 4, 0))
         side.pack(side="right", fill="y")
@@ -1242,8 +1242,7 @@ class MonitorPage(Page):
             ("Monitor", "monitor", self.user_box),
             (T("歷史紀錄"), "history", self.hist_box),
         )
-        # without Dynamic (it writes RAM 09-17), page_box stays ungridded; on_connected still configures it
-        for r, (label, value, widget) in enumerate(s for s in sources if dynamic or s[1] != "dynamic"):
+        for r, (label, value, widget) in enumerate(sources):
             button = ttk.Radiobutton(
                 box, text=label, variable=self.kind, value=value, command=self._source_changed
             )
@@ -1360,6 +1359,7 @@ class MonitorPage(Page):
                 self.kind.set("monitor")
         if self.kind.get() == "dynamic" and self.motor is not None:
             self.motor.dynamic_page = int(self.page.get()[4:] or 0)
+            theme.follow_dynamic_page(self.app, self.motor)
         self._read_gen += 1
         self.tree.delete(*self.tree.get_children())
         driver = _shown_driver(self)
@@ -1691,6 +1691,7 @@ class DiagnosisPage(Page):
         self.tree.frame.pack(fill="both", expand=True)
         self.tree.bind("<Double-1>", self._edit)
         self.tree.bind("<<TreeviewSelect>>", self._show_desc)
+        self.state_cells = theme.CellPaint(self.tree, "value")
         self.rows: dict = {}
         self._job = None
         self._pending = False
@@ -1732,9 +1733,7 @@ class DiagnosisPage(Page):
         for iid in self.tree.get_children():
             if iid != "no-ddi2" and not iid.startswith("g:"):
                 self.tree.set(iid, "value", _UNKNOWN)
-                tags = self.tree.item(iid, "tags")
-                if "io_on" in tags or "io_off" in tags:
-                    self.tree.item(iid, tags=[t for t in tags if t not in ("io_on", "io_off")])
+        self.state_cells.clear()
 
     def _show_placeholders(self, items):
         for d in items:
@@ -1818,11 +1817,12 @@ class DiagnosisPage(Page):
 
     def _mark_links(self) -> None:
         """Link style for the rows that name a parameter, by what each shows now (a resolved row changes).
-        An IO row also takes green (ON) or red (OFF) bold; theme.table configures those tags before link."""
+        An IO row's state cell alone is green (ON) or red (OFF) bold: theme.CellPaint."""
+        self.state_cells.clear()
         for key, r in self.rows.items():
-            tags = [t for t in self.tree.item(key, "tags") if t not in ("link", "io_on", "io_off")]
+            tags = [t for t in self.tree.item(key, "tags") if t != "link"]
             if r.state is not None and r.value is not None and self.tree.set(key, "value") != _UNKNOWN:
-                tags.append("io_on" if r.state else "io_off")
+                self.state_cells.paint(key, theme.OK if r.state else theme.DANGER)
             if self._param_id(r) is not None:
                 tags.append("link")
             if tags != list(self.tree.item(key, "tags")):
@@ -2226,7 +2226,7 @@ class DriveInfoWindow(NoteWindow):
         )
 
     def _page_selected(self, info, ok) -> None:
-        self.app.pages["monitor"].follow_page(self.motor)
+        theme.follow_dynamic_page(self.app, self.motor)
         if info is None:
             self._show_page()
             return
@@ -2237,7 +2237,7 @@ class DriveInfoWindow(NoteWindow):
         self.app.after(0, lambda: self._offer_configure(ok))
 
     def _page_failed(self, page: int, exc) -> None:
-        self.app.pages["monitor"].follow_page(self.motor)
+        theme.follow_dynamic_page(self.app, self.motor)
         if not self.winfo_exists():
             return
         if self.motor.dynamic_page == page:  # written, rows not read
@@ -3372,8 +3372,8 @@ class OverviewWindow(tk.Toplevel):
 
 
 class AxisMonitorWindow(tk.Toplevel):
-    """單軸監視 or 單軸診斷: the Monitor (kind "monitor", no Dynamic: it writes RAM 09-17) or Diagnosis page
-    bound to one motor, independent of the current axis."""
+    """單軸監視 or 單軸診斷: the Monitor (kind "monitor") or Diagnosis page bound to one motor, independent of
+    the current axis."""
 
     def __init__(self, app, motor, kind: str = "monitor"):
         super().__init__(app)
@@ -3383,7 +3383,7 @@ class AxisMonitorWindow(tk.Toplevel):
         self.title(self._title())
         self.geometry("900x560")
         self.configure(background=theme.BG)
-        self.page = MonitorPage(self, app, dynamic=False) if kind == "monitor" else DiagnosisPage(self, app)
+        self.page = MonitorPage(self, app) if kind == "monitor" else DiagnosisPage(self, app)
         self.page.pack(fill="both", expand=True)
         self.protocol("WM_DELETE_WINDOW", self.close)
         self.page.on_connected(motor)

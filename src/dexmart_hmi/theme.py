@@ -422,8 +422,6 @@ def _table(parent, columns: list[tuple[str, str, int, bool]], height: int) -> tu
     tree.tag_configure("section", background=SECTION_BG, foreground=SECTION_FG, font=("TkHeadingFont",))
     tree.tag_configure("odd", background=STRIPE)
     tree.tag_configure("diff", background=DIFF_BG)
-    tree.tag_configure("io_on", foreground=OK, font=("TkHeadingFont",))
-    tree.tag_configure("io_off", foreground=DANGER, font=("TkHeadingFont",))
     tree.tag_configure("link", foreground=ACCENT)
     text = [c[0] for c in columns if c[3]]
     if text:
@@ -549,3 +547,84 @@ def save_settings(values: dict) -> None:
         path.write_text(json.dumps(values, ensure_ascii=False, indent=2), encoding="utf-8")
     except OSError:
         pass  # a read-only home must not stop the app
+
+
+def follow_dynamic_page(app, motor) -> None:
+    """Every Monitor page of this motor (the tab, its detached window) shows the page its one RAM 09-17 holds."""
+    views = [app.pages["monitor"]] + [w.page for w in app.axis_windows.values() if w.kind == "monitor"]
+    for view in views:
+        if view.motor is motor:
+            view.follow_page(motor)
+
+
+class CellPaint:
+    """One coloured cell in a ttk Treeview. Tk 8.6 colours whole rows only (tags), so a bold Label sits over
+    the cell of each row in `colours` (iid -> foreground). It shows the cell's own text after the next sync and
+    keeps the row's stripe and selection colours."""
+
+    def __init__(self, tree: ttk.Treeview, column: str):
+        self.tree = tree
+        self.column = column
+        self.colours: dict[str, str] = {}
+        self.labels: dict[str, tk.Label] = {}
+        self._due = False
+        for option in ("yscrollcommand", "xscrollcommand"):
+            self._follow(option)
+        for sequence in ("<Configure>", "<<TreeviewSelect>>", "<B1-Motion>", "<ButtonRelease-1>", "<Map>"):
+            tree.bind(sequence, lambda _e: self.schedule(), add="+")
+
+    def _follow(self, option: str) -> None:
+        scrollbar = str(self.tree.cget(option))
+        self.tree[option] = lambda *a: (self.tree.tk.call(scrollbar, *a), self.schedule())
+
+    def paint(self, iid: str, colour: str) -> None:
+        self.colours[iid] = colour
+        self.schedule()
+
+    def clear(self) -> None:
+        self.colours.clear()
+        self.schedule()
+
+    def schedule(self) -> None:
+        if not self._due:
+            self._due = True
+            self.tree.after_idle(self.sync)
+
+    def sync(self) -> None:
+        self._due = False
+        tree = self.tree
+        if not tree.winfo_exists():
+            return
+        for iid in [k for k in self.labels if k not in self.colours or not tree.exists(k)]:
+            self.labels.pop(iid).destroy()
+        selected = tree.selection()
+        for iid, colour in self.colours.items():
+            if not tree.exists(iid):
+                continue
+            label = self.labels.get(iid) or self._make(iid)
+            box = tree.bbox(iid, self.column)
+            if not box:
+                label.place_forget()
+                continue
+            chosen = iid in selected
+            stripe = "odd" in tree.item(iid, "tags")
+            label.configure(
+                text=tree.set(iid, self.column),
+                fg=ON_ACCENT if chosen else colour,
+                bg=ACCENT if chosen else STRIPE if stripe else BG,
+            )
+            label.place(x=box[0], y=box[1], width=box[2], height=box[3])
+
+    def _make(self, iid: str) -> tk.Label:
+        tree = self.tree
+        label = tk.Label(tree, anchor="w", padx=4, pady=0, borderwidth=0, font=("TkHeadingFont",))
+        for sequence in ("<Button-1>", "<Double-1>", "<ButtonRelease-1>"):
+            label.bind(sequence, lambda e, s=sequence, w=label: self._forward(w, s, e))
+        label.bind("<MouseWheel>", lambda e: tree.yview_scroll(-1 if e.delta > 0 else 1, "units"))
+        label.bind("<Button-4>", lambda _e: tree.yview_scroll(-1, "units"))
+        label.bind("<Button-5>", lambda _e: tree.yview_scroll(1, "units"))
+        self.labels[iid] = label
+        return label
+
+    def _forward(self, label: tk.Label, sequence: str, event) -> None:
+        self.tree.event_generate(sequence, x=label.winfo_x() + event.x, y=label.winfo_y() + event.y)

@@ -599,7 +599,7 @@ class MiniMasterWindow(tk.Toplevel):
         entry.bind("<Return>", lambda _e: self.send_frame())
         send = ttk.Button(bar, text=T("送出"), style="Accent.TButton", command=self.send_frame)
         send.pack(side="left", padx=6)
-        self.send_widgets = (entry, send)  # off while App.listen holds the adapter
+        self.send_widgets = (entry, send)
         self.listening = tk.BooleanVar(value=True)
         self.listen_box = ttk.Checkbutton(
             bar, text=T("監聽"), variable=self.listening, command=self._tap_changed
@@ -1280,7 +1280,6 @@ class MiniMasterWindow(tk.Toplevel):
         super().destroy()
 
     def adopt(self, old: "MiniMasterWindow") -> None:
-        """Language rebuild: what the window that is going away knew."""
         self.log.capture, self.held, self.pending, self.subids = (
             old.log.capture,
             old.held,

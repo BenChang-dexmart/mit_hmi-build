@@ -2386,7 +2386,7 @@ class App(tk.Tk):
             )
         self.save()  # settings.json shows the connection as it is now
         with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as z:
-            lines += self.listen.zip_into(z)  # Mini-Master: the bus capture and the listen-only recording
+            lines += self.listen.zip_into(z)
             z.writestr("info.txt", "\n".join(lines) + "\n")
             settings = theme._settings_path()
             if settings.is_file():

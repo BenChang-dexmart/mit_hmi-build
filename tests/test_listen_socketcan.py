@@ -1,5 +1,3 @@
-"""The SocketCAN listener against a fake socket and a fake `ip`. No CAN interface is opened."""
-
 import errno
 import socket
 import struct
@@ -41,8 +39,6 @@ def test_link_ctrlmodes_reads_the_modes_and_gives_none_for_what_it_cannot_read()
 
 
 class FakeSocket:
-    """Records every call; `rx` holds (frame bytes, msg_flags) or an exception for recvmsg."""
-
     def __init__(self, events):
         self.events = events
         self.rx: list = []

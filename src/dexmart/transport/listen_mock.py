@@ -1,9 +1,3 @@
-"""A bus to listen to without hardware: tests and `--backend mock`.
-
-It is a customer's bus, not our drive: frames come from `inject`, never as an answer to something sent (there
-is nothing to send to). Kept apart from transport/mock.py, whose MockTransport has `send`.
-"""
-
 import queue
 import time
 from dataclasses import dataclass, field
@@ -16,7 +10,7 @@ BATCH = 256
 
 @dataclass
 class MockBus:
-    listen_only: bool = True  # False: the adapter does not offer listen-only
+    offers_listen_only: bool = True
     unplugged: bool = False
     opened: int = 0
     closed: int = 0
@@ -25,7 +19,6 @@ class MockBus:
     def inject(
         self, raw_id: int, data: bytes = b"", *, dlc: int | None = None, t: float | None = None
     ) -> None:
-        """A frame another node sent. raw_id carries the EFF/RTR/ERR bits, as on the wire."""
         dlc = len(data) if dlc is None else dlc
         t = time.time() if t is None else t
         self._rx.put(BusRecord.from_wire(raw_id, dlc, data, t))
@@ -63,7 +56,7 @@ class MockListener:
 
 
 def open_listener(bitrate: int) -> MockListener:
-    if not BUS.listen_only:
+    if not BUS.offers_listen_only:
         raise ListenRefused(Refusal.NO_LISTEN_ONLY, "mock")
     BUS.opened += 1
     return MockListener(BUS, bitrate)

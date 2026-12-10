@@ -1,12 +1,9 @@
 """Linux SocketCAN interface that the operator put in listen-only.
 
-The HMI has no root and does not configure the interface. open_listener() proves the mode before a frame is
-recorded: it binds first, then reads the mode from `ip -details link show`. A CAN interface must be down to
-change its mode, and a bound raw socket gets ENETDOWN on its next read when the interface goes down (read from
-the kernel source, not run here), so nobody takes the interface out of listen-only without ending the capture.
-Not proven means refused.
-
-The socket is only ever read. Timestamps are the host's; frames the socket queue dropped are not reported.
+open_listener() binds first, then reads the mode from `ip -details link show`. A CAN interface must be down
+to change its mode, and a bound raw socket gets ENETDOWN on its next read when the interface goes down (read
+from the kernel source, not run here), so nobody takes the interface out of listen-only without ending the
+capture.
 """
 
 import re
@@ -41,7 +38,6 @@ class SocketCanListener:
         self._closed = False
 
     def read(self, timeout: float) -> list[BusRecord]:
-        """Waits `timeout` for the first frame, then takes what is queued. A link that went down raises."""
         records = []
         self._sock.settimeout(timeout)
         try:
@@ -63,8 +59,6 @@ class SocketCanListener:
 
 
 def open_listener(channel: str, bitrate: int, *, run=subprocess.run, sock=None) -> SocketCanListener:
-    """A listener on `channel`, or ListenRefused / OSError with the socket closed. `bitrate` is only named in
-    the commands of a refusal; the interface keeps its own. `run` and `sock` are for tests."""
     if sock is None:
         if not hasattr(socket, "AF_CAN"):
             raise ListenRefused(Refusal.BACKEND, "socketcan is Linux only")

@@ -219,7 +219,6 @@ LISTEN_ONLY = "GS_CAN_MODE_LISTEN_ONLY"
 
 
 def imports_by_name(tree: ast.Module) -> tuple[set[str], list[int]]:
-    """Modules named in import_module("...") calls, and the lines of such calls whose name is computed."""
     named, computed = set(), []
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
@@ -243,8 +242,6 @@ def names_in(node: ast.AST) -> set[str]:
 
 
 def adapter_findings(tree: ast.Module) -> list[str]:
-    """In a module that holds a listening adapter: a start that could be a normal-mode start, and any use of a
-    name that writes to a link."""
     found = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
@@ -267,8 +264,6 @@ def adapter_findings(tree: ast.Module) -> list[str]:
 
 
 def listener_findings(src: Path) -> list[str]:
-    """What would let listener mode put something on the bus: a listen module that can reach a sender, a
-    normal transport or a python-can bus, or that starts its adapter without listen-only."""
     findings = []
     exports = public_names(src / "dexmart" / "__init__.py")
     for path in sorted(p for pattern in LISTEN_MODULES for p in src.glob(pattern)):

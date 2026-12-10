@@ -1,6 +1,3 @@
-"""The gs_usb listener against a fake GsUsb object (always), and the real gs_usb 0.3.1 and python-can code
-against a fake pyusb device (when those packages are installed). No USB device is opened."""
-
 import platform
 import struct
 import sys
@@ -20,8 +17,6 @@ ECHO_NONE = 0xFFFFFFFF
 
 
 class FakeGsUsb:
-    """Stands in for gs_usb.GsUsb and records every call in order."""
-
     def __init__(self, feature: int, fclk: int = 48_000_000):
         self.calls: list = []
         self.frames: list[dict] = []
@@ -58,8 +53,6 @@ class FakeGsUsb:
 
 @pytest.fixture
 def disposed(monkeypatch):
-    """Stand-ins for the three optional packages the module loads by name, so these tests do not depend on
-    what is installed. Returns the pyusb devices handed to usb.util.dispose_resources."""
     disposed = []
     util = types.ModuleType("usb.util")
     util.dispose_resources = disposed.append
@@ -206,8 +199,6 @@ def test_the_echo_of_a_frame_this_adapter_sent_ends_the_read_with_a_violation(di
 
 
 class FakeUsbDevice:
-    """pyusb-shaped: records every control transfer, reset and bulk write; bulk reads come from `rx`."""
-
     bus, address, port_numbers = 1, 2, (1,)
 
     def __init__(self, feature: int, fclk: int = 48_000_000):

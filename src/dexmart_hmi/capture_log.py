@@ -1,6 +1,3 @@
-"""The frame pane of Mini-Master: the frames the connected monitor captured (Session.tap), the last SHOWN_MAX
-lines on screen, and the candump -l text of the capture."""
-
 import collections
 import time
 from collections.abc import Callable

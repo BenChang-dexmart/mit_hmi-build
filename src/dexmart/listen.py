@@ -110,11 +110,7 @@ class Drained:
 
 
 class Capture:
-    """One listening session: one source, one file, one thread. One-shot: a new session is a new Capture.
-
-    Shared with other threads, each with one writer: `_ring` (the thread appends, drain() pops), `total`,
-    `size`, `lost`, `bitrate`, `failure` and `file` (the thread writes), `_stop` (others set).
-    """
+    """One listening session: one source, one file, one thread. One-shot: a new session is a new Capture."""
 
     def __init__(self, spec: ListenSpec, directory: Path):
         self.spec = spec
@@ -124,9 +120,9 @@ class Capture:
         self.total = self.size = self.lost = 0
         self.bitrate = spec.bitrate  # what the adapter runs at, once open() has returned
         self.failure: BaseException | None = None  # why it ended on its own, once open() had returned
-        self._refused: BaseException | None = None  # why open() failed
+        self._refused: BaseException | None = None
         self._ring: collections.deque[tuple[int, BusRecord]] = collections.deque(maxlen=SCREEN_MAX)
-        self._drained = 0  # records drain() has accounted for
+        self._drained = 0
         self._stop = threading.Event()
         self._ready = threading.Event()
         self._ended = threading.Event()
@@ -147,8 +143,7 @@ class Capture:
 
     def drain(self) -> Drained:
         """For the screen, from one consumer thread."""
-        ended = self._ended.is_set()  # before the pops: an ended capture's ring is complete
-        # the thread only appends, so the ring never gets shorter than it is now
+        ended = self._ended.is_set()
         taken = [self._ring.popleft() for _ in range(len(self._ring))]
         skipped = 0
         if taken:
@@ -165,8 +160,7 @@ class Capture:
 
     def close(self, timeout: float = 2.0) -> bool:
         """Ask the thread to stop and wait for it. True when the adapter and the file are released (also when
-        open() never ran); False when the thread is still in a read or an open: poll drain().ended.
-        It only sets `_stop` and joins; the release itself runs once, in the thread."""
+        open() never ran); False when the thread is still in a read or an open: poll drain().ended."""
         self._stop.set()
         if self._thread.ident is None:
             self._ended.set()
@@ -190,11 +184,11 @@ class Capture:
     def _session(self) -> None:
         if self._stop.is_set():
             raise ListenRefused(Refusal.CLOSED)
-        file = self._create()  # before the adapter: no file, no start
+        file = self._create()
         source = None
         try:
             source = _open_source(self.spec)
-            if self._stop.is_set():  # closed, or open() gave up, while the adapter was opening
+            if self._stop.is_set():
                 raise ListenRefused(Refusal.CLOSED)
             started = time.time()
             self.bitrate = source.bitrate
@@ -274,7 +268,6 @@ class Capture:
 
 
 def _release(source: ListenSource | None, file) -> None:
-    """The adapter first; a failing close of one does not keep the other open."""
     try:
         if source is not None:
             source.close()

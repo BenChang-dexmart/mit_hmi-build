@@ -1,9 +1,7 @@
 """gs_usb adapter in hardware listen-only (Windows, WinUSB + libusb), through the gs_usb package's GsUsb.
 
 python-can's GsUsbBus cannot be used: it starts the adapter in normal mode when it opens and has no other
-mode, and PyCanTransport starts it once more when it closes. Here the only start carries
-GS_CAN_MODE_LISTEN_ONLY, and only after the adapter's feature bits say it offers that mode: GsUsb.start()
-drops a flag the adapter does not advertise without saying so. close() stops and never starts.
+mode. GsUsb.start() drops a flag the adapter does not advertise without saying so.
 
 On Linux GsUsb.start() detaches the kernel driver (can0 would vanish), so off Windows this is refused; use
 transport/listen_socketcan.py there.
@@ -55,15 +53,13 @@ class GsUsbListener:
 
 
 def open_listener(index: int, bitrate: int, *, scan=None) -> GsUsbListener:
-    """The adapter at `index` in USB-position order (the order 連線設定 shows), started in listen-only, or
-    ListenRefused / OSError with the adapter stopped. `scan` is for tests."""
     if scan is None:
         if sys.platform != "win32":
             raise ListenRefused(Refusal.PLATFORM)
         scan = gs_usb_scan
     try:
         found = scan()
-    except Exception as exc:  # no gs_usb / pyusb / libusb
+    except Exception as exc:
         raise ListenRefused(Refusal.NO_ADAPTER, f"{type(exc).__name__}: {exc}") from exc
     if not 0 <= index < len(found):
         raise ListenRefused(Refusal.NO_ADAPTER, f"{len(found)} gs_usb adapter(s) found")
@@ -107,5 +103,5 @@ def _stop_and_release(dev) -> None:
     try:
         dev.stop()
     finally:
-        with contextlib.suppress(Exception):  # best effort, as PyCanTransport
+        with contextlib.suppress(Exception):
             importlib.import_module("usb.util").dispose_resources(dev.gs_usb)

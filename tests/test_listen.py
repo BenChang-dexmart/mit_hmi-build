@@ -124,7 +124,7 @@ def test_each_backend_opens_its_own_listener_and_nothing_else(monkeypatch):
 
 
 def test_a_refused_open_leaves_no_file_and_no_thread(bus, tmp_path):
-    bus.listen_only = False
+    bus.offers_listen_only = False
     capture = _capture(tmp_path)
     with pytest.raises(ListenRefused) as refused:
         capture.open()

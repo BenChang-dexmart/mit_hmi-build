@@ -1,4 +1,3 @@
-"""Mini-Master listener mode in the real window, on the listen mock: the HMI records and sends nothing."""
 # ruff: noqa: F811  (the `app` fixture is imported from test_hmi and named again as each test's argument)
 
 import json
@@ -23,7 +22,6 @@ def bus(monkeypatch):
 
 @pytest.fixture
 def tx_witness(monkeypatch):
-    """Every way the HMI can open a link or put bytes on one, recorded by name."""
     from dexmart import controller, session
     from dexmart.transport import mock, modbus_serial, pycan, socketcan
     from dexmart_hmi import app as hmi_app
@@ -53,7 +51,6 @@ def tx_witness(monkeypatch):
 
 
 def _listen(app):
-    """Tick 純監聽 the way the box does, and wait until it records."""
     from dexmart_hmi.listen_mode import On
 
     win = app.minimaster
@@ -71,7 +68,6 @@ def _stop_listening(app):
 
 
 def _held_worker(app):
-    """A job that keeps the worker busy until the returned event is set (kept: Esc does not drop it)."""
     started, release = threading.Event(), threading.Event()
     app.worker.submit(lambda: (started.set(), release.wait(10)), keep=True)
     _until(app, started.is_set)
@@ -196,7 +192,7 @@ def test_a_capture_over_the_zip_limit_is_named_in_the_zip_and_left_out(app, bus,
     meta = capture.file.with_suffix(".meta.json")
     limit = 4000
     assert meta.stat().st_size < limit < capture.file.stat().st_size
-    monkeypatch.setattr(listen_mode, "ZIP_MAX", limit)
+    monkeypatch.setattr(listen_mode, "ZIP_MAX_BYTES", limit)
     with zipfile.ZipFile(app.export_diagnostics(tmp_path / "diag.zip")) as z:
         assert [name for name in z.namelist() if name.startswith("listen/")] == [f"listen/{meta.name}"]
         assert f"listen {capture.file} " in z.read("info.txt").decode("utf-8")
@@ -450,7 +446,7 @@ def test_an_adapter_that_cannot_listen_only_is_refused_with_one_box(app, bus, mo
     from dexmart_hmi.listen_mode import Off
 
     rec = _recorder(app, monkeypatch)
-    bus.listen_only = False
+    bus.offers_listen_only = False
     win = app.minimaster
     win.show()
     win.listen_only_box.invoke()

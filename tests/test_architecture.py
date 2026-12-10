@@ -8,7 +8,11 @@ CODECS = {"errors", "frame", "mit", "sdo", "pdo", "nmt", "modbus", "params", "bu
 HARDWARE_LIBRARIES = {"serial", "can", "usb", "gs_usb"}
 USES_A_SESSION = {"motor", "cia402", "multidrive", "monitor", "catalog", "snapshot"}
 ABOVE_TRANSPORT = {"motor", "controller", "session", "multidrive"}
-THREAD_OWNERS = {"session": "the only RX thread", "motor": "the MIT watchdog"}
+THREAD_OWNERS = {
+    "session": "the only RX thread",
+    "motor": "the MIT watchdog",
+    "listen": "the capture thread; it owns its own adapter",
+}
 THREAD_NAMES = {"Thread", "Timer"}
 
 
@@ -204,6 +208,220 @@ def test_allowed_imports_and_threads_pass(tmp_path):
     for name, text in files.items():
         (sdk / name).write_text(text, encoding="utf-8")
     assert layer_findings(tmp_path) == []
+
+
+LISTEN_MODULES = ("dexmart/listen.py", "dexmart/transport/listen_*.py", "dexmart_hmi/listen_mode.py")
+SENDERS = {"session", "controller", "motor", "multidrive", "cia402"}
+NORMAL_TRANSPORTS = {"socketcan", "modbus_serial", "mock"}
+PYTHON_CAN_WITHOUT_A_BUS = {"can.bit_timing", "can.bit_timing.BitTiming"}
+TRANSMIT_NAMES = {"send", "sendto", "sendmsg", "sendall", "write", "ctrl_transfer"}
+LISTEN_ONLY = "GS_CAN_MODE_LISTEN_ONLY"
+
+
+def imports_by_name(tree: ast.Module) -> tuple[set[str], list[int]]:
+    """Modules named in import_module("...") calls, and the lines of such calls whose name is computed."""
+    named, computed = set(), []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        name = func.attr if isinstance(func, ast.Attribute) else func.id if isinstance(func, ast.Name) else ""
+        if name != "import_module":
+            continue
+        first = node.args[0] if node.args else None
+        if isinstance(first, ast.Constant) and isinstance(first.value, str):
+            named.add(first.value)
+        else:
+            computed.append(node.lineno)
+    return named, computed
+
+
+def names_in(node: ast.AST) -> set[str]:
+    return {n.id for n in ast.walk(node) if isinstance(n, ast.Name)} | {
+        n.attr for n in ast.walk(node) if isinstance(n, ast.Attribute)
+    }
+
+
+def adapter_findings(tree: ast.Module) -> list[str]:
+    """In a module that holds a listening adapter: a start that could be a normal-mode start, and any use of a
+    name that writes to a link."""
+    found = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            func = node.func
+            name = (
+                func.attr
+                if isinstance(func, ast.Attribute)
+                else func.id
+                if isinstance(func, ast.Name)
+                else ""
+            )
+            arguments = [*node.args, *(keyword.value for keyword in node.keywords)]
+            if name == "start" and not any(LISTEN_ONLY in names_in(argument) for argument in arguments):
+                found.append(
+                    f":{node.lineno} calls start( without {LISTEN_ONLY}: the adapter would join the bus"
+                )
+        if isinstance(node, ast.Attribute) and node.attr in TRANSMIT_NAMES:
+            found.append(f":{node.lineno} uses .{node.attr}: a listener never writes to its link")
+    return found
+
+
+def listener_findings(src: Path) -> list[str]:
+    """What would let listener mode put something on the bus: a listen module that can reach a sender, a
+    normal transport or a python-can bus, or that starts its adapter without listen-only."""
+    findings = []
+    exports = public_names(src / "dexmart" / "__init__.py")
+    for path in sorted(p for pattern in LISTEN_MODULES for p in src.glob(pattern)):
+        parts = path.relative_to(src).with_suffix("").parts
+        where = "/".join(parts) + ".py"
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        named, computed = imports_by_name(tree)
+        used = absolute_imports(tree, ".".join(parts[:-1])) | named
+        own = [m.split(".") for m in used if m.startswith("dexmart.")]
+        senders = {exports.get(m[1], m[1]) for m in own} & SENDERS
+        transports = {m[2] for m in own if m[1] == "transport" and len(m) > 2}
+        from_pycan = {m[3] for m in own if m[1:3] == ["transport", "pycan"] and len(m) > 3}
+        buses = {m for m in used if m.split(".")[0] == "can"} - PYTHON_CAN_WITHOUT_A_BUS - {"can"}
+        if "can" in used and not any(m.startswith("can.") for m in used):
+            buses.add("can")
+        if senders:
+            findings.append(
+                f"{where} imports {', '.join(sorted(senders))}: a listener holds nothing that can send"
+            )
+        if transports & NORMAL_TRANSPORTS:
+            findings.append(
+                f"{where} imports transport.{', transport.'.join(sorted(transports & NORMAL_TRANSPORTS))}: "
+                "a normal transport has send"
+            )
+        if "pycan" in transports and from_pycan != {"gs_usb_scan"}:
+            findings.append(
+                f"{where} imports transport.pycan beyond gs_usb_scan: PyCanTransport starts the adapter in "
+                "normal mode"
+            )
+        if buses:
+            findings.append(
+                f"{where} imports python-can's {', '.join(sorted(buses))}: its buses start the adapter in "
+                "normal mode; only can.bit_timing is allowed"
+            )
+        if parts[0] != "dexmart" and {m.split(".")[0] for m in used} & HARDWARE_LIBRARIES:
+            findings.append(f"{where} imports a hardware library: the adapter is opened by dexmart.listen")
+        findings += [f"{where}:{line} imports a computed module name" for line in computed]
+        if parts[:2] == ("dexmart", "transport"):
+            findings += [where + found for found in adapter_findings(tree)]
+    return findings
+
+
+def test_listener_modules_cannot_transmit():
+    findings = listener_findings(SRC)
+    assert findings == [], "\n".join(findings)
+    checked = {p.name for pattern in LISTEN_MODULES for p in SRC.glob(pattern)}
+    assert checked >= {"listen.py", "listen_mock.py"}
+
+
+def test_the_listener_rule_fails_on_the_normal_gs_usb_transport(tmp_path):
+    """python-can's gs_usb bus and PyCanTransport start the adapter in normal mode: the code a listener must
+    never become."""
+    transport = tmp_path / "dexmart" / "transport"
+    transport.mkdir(parents=True)
+    source = (SRC / "dexmart" / "transport" / "pycan.py").read_text(encoding="utf-8")
+    (transport / "listen_gsusb.py").write_text(source, encoding="utf-8")
+    findings = "\n".join(listener_findings(tmp_path))
+    assert "imports python-can's can" in findings
+    assert f"calls start( without {LISTEN_ONLY}" in findings
+    assert "uses .send" in findings
+
+
+@pytest.mark.parametrize(
+    ("module", "text", "finding"),
+    [
+        ("dexmart/listen.py", "from .session import Session\n", "listen.py imports session"),
+        ("dexmart/listen.py", "from . import Controller\n", "listen.py imports controller"),
+        ("dexmart/listen.py", "from .transport.mock import MockTransport\n", "imports transport.mock"),
+        ("dexmart/transport/listen_gsusb.py", "from .. import Motor\n", "listen_gsusb.py imports motor"),
+        ("dexmart/transport/listen_gsusb.py", "from .pycan import PyCanTransport\n", "beyond gs_usb_scan"),
+        ("dexmart/transport/listen_gsusb.py", "from . import pycan\n", "beyond gs_usb_scan"),
+        ("dexmart/transport/listen_gsusb.py", "import dexmart.transport.pycan\n", "beyond gs_usb_scan"),
+        ("dexmart/transport/listen_gsusb.py", "import can\n", "imports python-can's can"),
+        ("dexmart/transport/listen_gsusb.py", "from can import Bus\n", "imports python-can's can.Bus"),
+        (
+            "dexmart/transport/listen_gsusb.py",
+            "import importlib\nb = importlib.import_module('can.interfaces.gs_usb')\n",
+            "imports python-can's can.interfaces.gs_usb",
+        ),
+        (
+            "dexmart/transport/listen_gsusb.py",
+            "import importlib\ndef load(name):\n    return importlib.import_module(name)\n",
+            "listen_gsusb.py:3 imports a computed module name",
+        ),
+        ("dexmart/transport/listen_gsusb.py", "def go(dev):\n    dev.start()\n", ":2 calls start( without"),
+        (
+            "dexmart/transport/listen_gsusb.py",
+            "def go(dev):\n    dev.start(GS_CAN_MODE_HW_TIMESTAMP)\n",
+            ":2 calls start( without",
+        ),
+        (
+            "dexmart/transport/listen_gsusb.py",
+            "def go(dev):\n    dev.start(flags=0)\n",
+            ":2 calls start( without",
+        ),
+        ("dexmart/transport/listen_gsusb.py", "def go(dev):\n    dev.write(0x02, b'')\n", ":2 uses .write"),
+        (
+            "dexmart/transport/listen_gsusb.py",
+            "def go(dev):\n    dev.ctrl_transfer(0x41, 2, 0, 0, b'')\n",
+            ":2 uses .ctrl_transfer",
+        ),
+        ("dexmart/transport/listen_socketcan.py", "def go(sock):\n    sock.send(b'')\n", ":2 uses .send"),
+        (
+            "dexmart/transport/listen_socketcan.py",
+            "from .socketcan import SocketCanTransport\n",
+            "imports transport.socketcan",
+        ),
+        ("dexmart_hmi/listen_mode.py", "from dexmart import Controller\n", "imports controller"),
+        ("dexmart_hmi/listen_mode.py", "import usb.core\n", "imports a hardware library"),
+        (
+            "dexmart_hmi/listen_mode.py",
+            "from dexmart.transport.pycan import gs_usb_scan, PyCanTransport\n",
+            "beyond gs_usb_scan",
+        ),
+    ],
+)
+def test_the_listener_rule_catches_its_violation(tmp_path, module, text, finding):
+    for package in ("dexmart/transport", "dexmart_hmi"):
+        (tmp_path / package).mkdir(parents=True)
+    (tmp_path / "dexmart" / "__init__.py").write_text(INIT, encoding="utf-8")
+    (tmp_path / module).write_text(text, encoding="utf-8")
+    findings = listener_findings(tmp_path)
+    assert len(findings) == 1 and finding in findings[0], findings
+
+
+def test_what_a_listener_needs_passes_the_rule(tmp_path):
+    for package in ("dexmart/transport", "dexmart_hmi"):
+        (tmp_path / package).mkdir(parents=True)
+    files = {
+        "dexmart/__init__.py": INIT,
+        "dexmart/listen.py": (
+            "import threading\nfrom .busrecord import BusRecord\n"
+            "def run(f):\n    threading.Thread(target=print).start()\n    f.write('line')\n"
+            "def source():\n    from .transport import listen_gsusb\n    return listen_gsusb\n"
+        ),
+        "dexmart/transport/listen_gsusb.py": (
+            "import importlib\nfrom ..listen import ListenRefused\nfrom .pycan import gs_usb_scan\n"
+            "GS_CAN_MODE_LISTEN_ONLY = 1\n"
+            "def go(dev, extra):\n"
+            "    timing = importlib.import_module('can.bit_timing').BitTiming\n"
+            "    importlib.import_module('gs_usb.gs_usb_frame')\n"
+            "    dev.start(GS_CAN_MODE_LISTEN_ONLY | extra)\n    dev.stop()\n    return dev.read(1, 1)\n"
+        ),
+        "dexmart/transport/listen_socketcan.py": "import socket\ndef go(sock):\n    return sock.recvmsg(16)\n",
+        "dexmart_hmi/listen_mode.py": (
+            "from dexmart.listen import Capture\n"
+            "class ListenMode:\n    def set(self, on):\n        self.start()\n"
+            "    def start(self):\n        pass\n    def zip_into(self, z):\n        z.write('a', 'b')\n"
+        ),
+    }
+    for name, text in files.items():
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    assert listener_findings(tmp_path) == []
 
 
 def stop_gen_writes(source: str) -> list[tuple[str, int]]:

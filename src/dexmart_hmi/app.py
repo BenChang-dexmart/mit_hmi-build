@@ -27,7 +27,7 @@ from dexmart.errors import (
 )
 from dexmart.motor import write_refusal
 
-from . import detect, log, search, theme
+from . import detect, listen_mode, log, search, theme
 from .daterange import LOG_NAME, MonthCalendar, RangePick, logged_days
 from .i18n import LANGS, T, lang, set_lang
 from .minimaster import Holder, LinkSubIds, RunKind, UnreportedFreeErrors
@@ -395,6 +395,7 @@ class ConnectDialog(tk.Toplevel):
     def __init__(self, master, settings: dict, failed: BaseException | None = None):
         """failed: the gs_usb connect error that opened this dialog; it searches the gs_usb channels at once."""
         super().__init__(master)
+        self.app = master
         self.failed = failed
         self.title(T("連線設定"))
         self.resizable(False, False)
@@ -461,7 +462,7 @@ class ConnectDialog(tk.Toplevel):
         self.note.grid(row=counts[port], column=0, columnspan=2, sticky="w", pady=(4, 0))
         self.search_button = button = ttk.Button(comm, text=T("自動搜尋"), command=self._search_clicked)
         button.grid(row=counts[comm], column=1, sticky="w", pady=(4, 0))
-        if master.controller is not None or master._connecting:  # gs_usb opens once
+        if master.adapter_taken:  # gs_usb opens once
             button.state(["disabled"])
         self.nodes_hint = ttk.Label(
             comm,
@@ -609,8 +610,7 @@ class ConnectDialog(tk.Toplevel):
             self._stop.set()
             self.search_button.state(["disabled"])
             return
-        connected = self.master.controller is not None or self.master._connecting
-        if connected:
+        if self.app.adapter_taken:
             self.search_button.state(["disabled"])
             return
         s = {k: v.get() for k, v in self.vars.items()}
@@ -1310,6 +1310,7 @@ class App(tk.Tk):
         self._link_logged = FINE  # last link state written to the log
         self._link_hint = ""  # what to do about the CAN interface, shown while the link is not fine
         self.worker = Worker(self, self._set_status)
+        self.listen = listen_mode.ListenMode(self)
         log.setup(log.log_dir())
         theme.dialogs_follow_focus(self)
         self._crash_box_open = False
@@ -1764,10 +1765,14 @@ class App(tk.Tk):
             for page in self._listeners:
                 page.on_connected(self.motor)
 
+    @property
+    def adapter_taken(self) -> bool:
+        return self.controller is not None or self._connecting or self.listen.holds_adapter
+
     def _update_buttons(self):
-        connected = self.controller is not None
-        self.btn_connect.configure(state="disabled" if connected or self._connecting else "normal")
-        self.btn_disconnect.configure(state="normal" if connected else "disabled")
+        self.btn_connect.configure(state="disabled" if self.adapter_taken else "normal")
+        self.btn_disconnect.configure(state="normal" if self.controller is not None else "disabled")
+        self.listen.sync()
 
     def _set_status(self, status: str, exc):
         if self.body is None or status == CANCELLED:  # a dropped job is not a link state
@@ -1792,7 +1797,7 @@ class App(tk.Tk):
             )
         text, colour = status_text(status)
         if self.controller is None and status in (FINE, READY):
-            text, colour = status_text(READY)
+            text, colour = self.listen.link_status() or status_text(READY)
         self.status_dot.configure(fg=colour)
         held = time.monotonic() < self._note_until
         if status == FINE and self.controller is not None and exc is None and held:
@@ -1896,7 +1901,7 @@ class App(tk.Tk):
 
     # ------------------------------------------------------------------ connection
     def edit_settings(self, failed: BaseException | None = None):
-        if self.refuse_modal_while_mit(T("連線設定")):
+        if self.refuse_modal_while_mit(T("連線設定")) or self.listen.refuses(T("連線設定")):
             return
         dialog = ConnectDialog(self, self.settings, failed)
         self.wait_window(dialog)
@@ -1907,7 +1912,7 @@ class App(tk.Tk):
                 self.connect(search_on_failure=False)
 
     def connect(self, search_on_failure: bool = True):
-        if self.controller is not None or self._connecting:
+        if self.adapter_taken:
             return
         self._connecting = True
         self._update_buttons()
@@ -2381,9 +2386,8 @@ class App(tk.Tk):
             )
         self.save()  # settings.json shows the connection as it is now
         with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as z:
+            lines += self.listen.zip_into(z)  # Mini-Master: the bus capture and the listen-only recording
             z.writestr("info.txt", "\n".join(lines) + "\n")
-            if self.minimaster.log.capture:  # Mini-Master bus capture, candump -l form
-                z.writestr("candump.log", self.minimaster.log.candump_text())
             settings = theme._settings_path()
             if settings.is_file():
                 z.write(settings, "settings.json")
@@ -2772,4 +2776,5 @@ class App(tk.Tk):
                 pass
             if free_failed:
                 self.minimaster.report_free_failed(free_failed)
+        self.listen.shutdown()
         self.destroy()

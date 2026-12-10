@@ -1,0 +1,514 @@
+"""Mini-Master listener mode in the real window, on the listen mock: the HMI records and sends nothing."""
+# ruff: noqa: F811  (the `app` fixture is imported from test_hmi and named again as each test's argument)
+
+import json
+import threading
+import time
+import zipfile
+
+import pytest
+from test_hmi import _connect, _pump, _recorder, _until, app  # noqa: F401  (app is a fixture)
+
+from dexmart.busrecord import EFF_FLAG, ERR_FLAG, RTR_FLAG
+from dexmart.listen import ListenRefused, Refusal
+from dexmart.transport import listen_mock
+
+
+@pytest.fixture
+def bus(monkeypatch):
+    bus = listen_mock.MockBus()
+    monkeypatch.setattr(listen_mock, "BUS", bus)
+    return bus
+
+
+@pytest.fixture
+def tx_witness(monkeypatch):
+    """Every way the HMI can open a link or put bytes on one, recorded by name."""
+    from dexmart import controller, session
+    from dexmart.transport import mock, modbus_serial, pycan, socketcan
+    from dexmart_hmi import app as hmi_app
+
+    seen = []
+
+    def watch(owner, name):
+        original = getattr(owner, name)
+
+        def recorded(*args, **kwargs):
+            seen.append(f"{owner.__name__}.{name}")
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(owner, name, recorded)
+
+    watch(hmi_app, "_open_controller")
+    watch(controller.Controller, "__init__")
+    watch(session.Session, "__init__")
+    watch(session.Session, "_send")
+    watch(mock.MockTransport, "send")
+    watch(mock.MockSerialPort, "write")
+    watch(socketcan.SocketCanTransport, "send")
+    watch(pycan.PyCanTransport, "send")
+    for name in ("send_raw", "read_node", "pulse_dtr"):
+        watch(modbus_serial.ModbusSerialTransport, name)
+    return seen
+
+
+def _listen(app):
+    """Tick 純監聽 the way the box does, and wait until it records."""
+    from dexmart_hmi.listen_mode import On
+
+    win = app.minimaster
+    win.show()
+    win.listen_only_box.invoke()
+    _until(app, lambda: isinstance(app.listen.state, On))
+    return win
+
+
+def _stop_listening(app):
+    from dexmart_hmi.listen_mode import Off
+
+    app.minimaster.listen_only_box.invoke()
+    _until(app, lambda: isinstance(app.listen.state, Off))
+
+
+def _held_worker(app):
+    """A job that keeps the worker busy until the returned event is set (kept: Esc does not drop it)."""
+    started, release = threading.Event(), threading.Event()
+    app.worker.submit(lambda: (started.set(), release.wait(10)), keep=True)
+    _until(app, started.is_set)
+    return release
+
+
+def _captures():
+    from dexmart_hmi.listen_mode import capture_dir
+
+    return sorted(capture_dir().glob("*"))
+
+
+def test_the_tx_witness_sees_a_normal_connect(app, tx_witness):
+    _connect(app)
+    assert "dexmart_hmi.app._open_controller" in tx_witness
+    assert "Session._send" in tx_witness and "MockTransport.send" in tx_witness
+
+
+def test_listening_sends_nothing_whatever_is_pressed(app, tx_witness, bus, tmp_path, monkeypatch):
+    rec = _recorder(app, monkeypatch)
+    monkeypatch.setattr("tkinter.messagebox.showinfo", lambda *a, **k: None)
+    win = _listen(app)
+    bus.inject(0x706, b"\x05")
+    win.entry.set("606#4001100000000000")
+    win.send_frame()
+    commands = tmp_path / "stops.CL"
+    commands.write_text("CMD 606#4001100000000000\nDELAY 10\nCMD 006#FFFFFFFFFFFFFFFD\n", encoding="utf-8")
+    win.load_list(commands)
+    win.start_list()
+    app.emergency_stop()
+    app.event_generate("<Escape>")
+    for open_tool in (
+        app.open_mit,
+        app.open_mit_group,
+        app.open_cia402,
+        app.open_netio,
+        app.md_window.show,
+        app.md_lite_window.show,
+        app.open_copy,
+        app.show_info,
+        app.reset_node,
+        app.pages["monitor"].clear_history,
+    ):
+        open_tool()
+    for tab in app.notebook.tabs():
+        app.notebook.select(tab)
+        _pump(app, 0.1)
+    app.btn_connect.invoke()
+    app.connect()
+    app.disconnect()
+    _pump(app, 3.0)
+    app.export_diagnostics(tmp_path / "diag.zip")
+    app.set_language("en")
+    _pump(app, 2.0)
+    app.set_language("zh_TW")
+    _pump(app, 2.0)
+    assert app.controller is None and not app._connecting
+    _stop_listening(app)
+    assert tx_witness == [] and rec.warnings
+    assert (bus.opened, bus.closed) == (1, 1)
+
+
+def test_frames_from_other_nodes_show_in_the_window_and_go_to_the_file_the_status_names(app, bus, tmp_path):
+    win = _listen(app)
+    capture = app.listen.state.capture
+    bus.inject(0x706, b"\x05", t=1765360215.5)
+    bus.inject(0x086, bytes.fromhex("1032810000000000"), t=1765360215.6)
+    bus.inject(EFF_FLAG | 0x18FF50E5, bytes.fromhex("0102"), t=1765360215.7)
+    bus.inject(RTR_FLAG | 0x606, dlc=8, t=1765360215.8)
+    bus.inject(ERR_FLAG | 0x040, bytes(8), t=1765360215.9)
+    _until(app, lambda: "bus-off" in win.text.get("1.0", "end"))
+    shown = win.text.get("1.0", "end")
+    for line in (
+        "RX  706#05",
+        "RX  086#10 32 81 00 00 00 00 00",
+        "RX  18FF50E5#01 02",
+        "RX  606#R8",
+        "ERR  bus-off",
+    ):
+        assert line in shown
+    status = win.status.cget("text")
+    assert "純監聽" in status and "5" in status and str(capture.file) in status
+    assert "純監聽" in app.conn_text.cget("text") and "can0" in app.conn_text.cget("text")
+    assert app.status_label.cget("text") == "純監聽中"
+    assert app.access_level == 0
+
+    path = app.export_diagnostics(tmp_path / "diag.zip")
+    with zipfile.ZipFile(path) as z:
+        names = z.namelist()
+        info = z.read("info.txt").decode("utf-8")
+        assert f"listen/{capture.file.name}" in names
+        assert f"listen/{capture.file.with_suffix('.meta.json').name}" in names
+        assert "706#05" in z.read(f"listen/{capture.file.name}").decode("ascii")
+    assert str(capture.file) in info
+
+    _stop_listening(app)
+    assert capture.file.read_text(encoding="ascii").splitlines() == [
+        "(1765360215.500000) can0 706#05",
+        "(1765360215.600000) can0 086#1032810000000000",
+        "(1765360215.700000) can0 18FF50E5#0102",
+        "(1765360215.800000) can0 606#R8",
+        "(1765360215.900000) can0 20000040#0000000000000000",
+    ]
+    assert capture.file.parent == tmp_path / "dexmart_hmi" / "captures"
+    meta = json.loads(capture.file.with_suffix(".meta.json").read_text(encoding="utf-8"))
+    assert meta["frames"] == 5 and meta["stop_reason"] == "closed"
+    assert app.conn_text.cget("text") == "" and app.status_label.cget("text") == "連接埠未開啟"
+    assert str(capture.file) in win.status.cget("text")
+    with zipfile.ZipFile(app.export_diagnostics(tmp_path / "after.zip")) as z:
+        assert f"listen/{capture.file.name}" in z.namelist()
+
+
+def test_a_capture_over_the_zip_limit_is_named_in_the_zip_and_left_out(app, bus, tmp_path, monkeypatch):
+    from dexmart_hmi import listen_mode
+
+    _listen(app)
+    capture = app.listen.state.capture
+    for _ in range(400):
+        bus.inject(0x706, b"\x05")
+    _until(app, lambda: capture.total == 400)
+    _stop_listening(app)
+    meta = capture.file.with_suffix(".meta.json")
+    limit = 4000
+    assert meta.stat().st_size < limit < capture.file.stat().st_size
+    monkeypatch.setattr(listen_mode, "ZIP_MAX", limit)
+    with zipfile.ZipFile(app.export_diagnostics(tmp_path / "diag.zip")) as z:
+        assert [name for name in z.namelist() if name.startswith("listen/")] == [f"listen/{meta.name}"]
+        assert f"listen {capture.file} " in z.read("info.txt").decode("utf-8")
+
+
+def test_the_send_widgets_are_off_while_listening_and_back_afterwards(app, bus, tmp_path):
+    win = app.minimaster
+    commands = tmp_path / "read.CL"
+    commands.write_text("CMD 606#4001100000000000\n", encoding="utf-8")
+    win.load_list(commands)
+    assert win.start_button.instate(["!disabled"])
+    _listen(app)
+    assert all(widget.instate(["disabled"]) for widget in win.send_widgets)
+    assert win.start_button.instate(["disabled"]) and win.open_button.instate(["disabled"])
+    win._close()
+    assert win.start_button.instate(["disabled"])
+    win.show()
+    _stop_listening(app)
+    assert all(widget.instate(["!disabled"]) for widget in win.send_widgets)
+    assert win.start_button.instate(["!disabled"]) and win.open_button.instate(["!disabled"])
+
+
+def test_connect_and_the_settings_dialog_are_refused_while_listening_and_work_again_after(
+    app, bus, monkeypatch
+):
+    from dexmart_hmi import app as hmi_app
+
+    rec = _recorder(app, monkeypatch)
+    _listen(app)
+    assert app.adapter_taken and str(app.btn_connect.cget("state")) == "disabled"
+    app.connect()
+    assert app.controller is None and not app._connecting
+    monkeypatch.setattr(hmi_app, "ConnectDialog", lambda *a, **k: pytest.fail("the dialog opened"))
+    app.edit_settings()
+    assert len(rec.warnings) == 1 and "純監聽" in rec.warnings[0]
+    _stop_listening(app)
+    assert not app.adapter_taken and str(app.btn_connect.cget("state")) == "normal"
+    _connect(app)
+    assert app.motor is not None
+
+
+def test_a_settings_dialog_built_while_listening_cannot_search(app, bus, tx_witness, monkeypatch):
+    from dexmart_hmi import app as hmi_app
+    from dexmart_hmi import search
+
+    ran = []
+    monkeypatch.setattr(search, "run", lambda *a, **k: ran.append(a))
+    _listen(app)
+    dialog = hmi_app.ConnectDialog(app, app.settings)
+    assert dialog.search_button.instate(["disabled"])
+    dialog.search_button.state(["!disabled"])
+    dialog._search_clicked()
+    _pump(app, 0.5)
+    assert not dialog._searching and dialog.search_button.instate(["disabled"])
+    assert ran == [] and tx_witness == [] and bus.opened == 1
+    dialog.destroy()
+    _stop_listening(app)
+    dialog = hmi_app.ConnectDialog(app, app.settings)
+    assert dialog.search_button.instate(["!disabled"])
+    dialog.destroy()
+
+
+def test_the_box_is_refused_while_connected_or_connecting_or_with_the_settings_dialog_open(
+    app, bus, monkeypatch
+):
+    from dexmart_hmi import app as hmi_app
+    from dexmart_hmi.listen_mode import Off
+
+    rec = _recorder(app, monkeypatch)
+    win = app.minimaster
+    win.show()
+    release = _held_worker(app)
+    app.connect()
+    assert app._connecting
+    app.listen.set(True)
+    assert isinstance(app.listen.state, Off) and len(rec.warnings) == 1 and not win.listen_only.get()
+    release.set()
+    _until(app, lambda: app.motor is not None)
+    assert win.listen_only_box.instate(["disabled"])
+    app.listen.set(True)
+    assert isinstance(app.listen.state, Off) and len(rec.warnings) == 2
+    app.disconnect()
+    _until(app, lambda: not app.worker.busy())
+    assert win.listen_only_box.instate(["!disabled"])
+
+    dialog = hmi_app.ConnectDialog(app, app.settings)
+    app.listen.set(True)
+    assert isinstance(app.listen.state, Off) and len(rec.warnings) == 3
+    dialog.destroy()
+    assert bus.opened == 0
+
+
+def test_a_uart_link_cannot_listen(app, bus, monkeypatch):
+    from dexmart_hmi.listen_mode import Off
+
+    rec = _recorder(app, monkeypatch)
+    app.settings.update(backend="uart", channel="/dev/ttyUSB0")
+    app.minimaster.show()
+    app.listen.set(True)
+    assert isinstance(app.listen.state, Off) and len(rec.warnings) == 1 and bus.opened == 0
+
+
+def test_a_tick_right_after_disconnect_opens_only_after_the_controller_has_closed(app, bus, monkeypatch):
+    from dexmart_hmi.listen_mode import On
+
+    events = []
+    _connect(app)
+    close = app.controller.close
+
+    def slow_close():
+        events.append("close begins")
+        time.sleep(0.3)
+        close()
+        events.append("close ended")
+
+    monkeypatch.setattr(app.controller, "close", slow_close)
+    open_listener = listen_mock.open_listener
+    monkeypatch.setattr(
+        listen_mock, "open_listener", lambda bitrate: events.append("listen opens") or open_listener(bitrate)
+    )
+    app.disconnect()
+    app.minimaster.show()
+    app.minimaster.listen_only_box.invoke()
+    _until(app, lambda: isinstance(app.listen.state, On))
+    assert events == ["close begins", "close ended", "listen opens"]
+
+
+def test_esc_before_the_open_job_ran_leaves_the_adapter_untouched(app, bus):
+    from dexmart_hmi.listen_mode import Off, Opening
+
+    win = app.minimaster
+    win.show()
+    release = _held_worker(app)
+    win.listen_only_box.invoke()
+    assert isinstance(app.listen.state, Opening) and app.adapter_taken
+    assert win.listen_only_box.instate(["disabled"])
+    app.emergency_stop()
+    release.set()
+    _until(app, lambda: isinstance(app.listen.state, Off))
+    _pump(app, 0.3)
+    assert bus.opened == 0 and not win.listen_only.get() and not app.adapter_taken
+    assert win.listen_only_box.instate(["!disabled"])
+    assert _captures() == []
+
+
+def test_esc_while_listening_keeps_recording(app, bus):
+    from dexmart_hmi.listen_mode import On
+
+    win = _listen(app)
+    capture = app.listen.state.capture
+    app.emergency_stop()
+    win.event_generate("<Escape>")
+    _pump(app, 0.3)
+    bus.inject(0x706, b"\x05")
+    _until(app, lambda: capture.total == 1)
+    assert isinstance(app.listen.state, On) and win.listen_only.get() and bus.closed == 0
+
+
+def test_connect_right_after_the_untick_waits_for_the_close(app, bus):
+    from dexmart_hmi.listen_mode import Closing
+
+    win = _listen(app)
+    release = _held_worker(app)
+    win.listen_only_box.invoke()
+    assert isinstance(app.listen.state, Closing) and app.adapter_taken
+    assert win.listen_only_box.instate(["disabled"])
+    app.emergency_stop()
+    app.connect()
+    assert not app._connecting and bus.closed == 0
+    release.set()
+    _until(app, lambda: not app.adapter_taken)
+    assert bus.closed == 1
+    _connect(app)
+    assert app.motor is not None
+
+
+def test_a_language_change_keeps_the_recording_and_the_new_window_shows_it(app, bus):
+    from dexmart_hmi.listen_mode import On
+
+    win = _listen(app)
+    capture = app.listen.state.capture
+    bus.inject(0x706, b"\x05")
+    _until(app, lambda: "706#05" in win.text.get("1.0", "end"))
+    app.set_language("en")
+    _pump(app, 2.0)
+    new = app.minimaster
+    assert new is not win and isinstance(app.listen.state, On) and app.listen.state.capture is capture
+    assert new.listen_only.get() and all(widget.instate(["disabled"]) for widget in new.send_widgets)
+    assert "Listen only" in app.conn_text.cget("text") and app.status_label.cget("text") == "Listening only"
+    new.show()
+    bus.inject(0x707, b"\x7f")
+    _until(app, lambda: "707#7F" in new.text.get("1.0", "end"))
+    app.set_language("zh_TW")
+    _pump(app, 2.0)
+    _stop_listening(app)
+    assert [line.split()[-1] for line in capture.file.read_text(encoding="ascii").splitlines()] == [
+        "706#05",
+        "707#7F",
+    ]
+
+
+def test_closing_the_window_keeps_the_recording(app, bus):
+    from dexmart_hmi.listen_mode import On
+
+    win = _listen(app)
+    capture = app.listen.state.capture
+    win._close()
+    bus.inject(0x706, b"\x05")
+    _until(app, lambda: capture.total == 1)
+    assert isinstance(app.listen.state, On) and win.state() == "withdrawn"
+    win.show()
+    bus.inject(0x707, b"\x7f")
+    _until(app, lambda: "707#7F" in win.text.get("1.0", "end"))
+    assert win.listen_only.get()
+
+
+@pytest.mark.parametrize("state", ["off", "opening", "on", "closing"])
+def test_quit_closes_the_capture_in_every_state(app, bus, state):
+    from dexmart_hmi.listen_mode import Off
+
+    win = app.minimaster
+    win.show()
+    release = threading.Event()
+    release.set()
+    if state == "opening":
+        release = _held_worker(app)
+        win.listen_only_box.invoke()
+    elif state != "off":
+        _listen(app)
+        bus.inject(0x706, b"\x05")
+        _until(app, lambda: app.listen.state.capture.total == 1)
+    if state == "closing":
+        release = _held_worker(app)
+        win.listen_only_box.invoke()
+    app.destroy = lambda: None
+    try:
+        app._quit()
+    finally:
+        del app.destroy
+        release.set()
+    assert isinstance(app.listen.state, Off)
+    _until(app, lambda: not app.worker.busy())
+    _pump(app, 0.3)
+    assert bus.opened == bus.closed and not [t for t in threading.enumerate() if t.name == "dexmart-listen"]
+    logs = [file for file in _captures() if file.suffix == ".log"]
+    assert len(logs) == (state in ("on", "closing"))
+    assert all(file.read_text(encoding="ascii").endswith("706#05\n") for file in logs)
+
+
+def test_an_adapter_that_cannot_listen_only_is_refused_with_one_box(app, bus, monkeypatch):
+    from dexmart_hmi.listen_mode import Off
+
+    rec = _recorder(app, monkeypatch)
+    bus.listen_only = False
+    win = app.minimaster
+    win.show()
+    win.listen_only_box.invoke()
+    _until(app, lambda: rec.errors)
+    _pump(app, 0.3)
+    assert isinstance(app.listen.state, Off) and not win.listen_only.get()
+    assert len(rec.errors) == 1 and "listen-only" in rec.errors[0]
+    assert str(app.btn_connect.cget("state")) == "normal" and bus.opened == 0
+    assert _captures() == []
+
+
+def test_an_unplugged_adapter_ends_the_mode_and_frees_the_adapter(app, bus, monkeypatch):
+    from dexmart_hmi.listen_mode import Off
+
+    rec = _recorder(app, monkeypatch)
+    win = _listen(app)
+    capture = app.listen.state.capture
+    bus.inject(0x706, b"\x05")
+    _until(app, lambda: capture.total == 1)
+    bus.unplug()
+    _until(app, lambda: isinstance(app.listen.state, Off))
+    _pump(app, 0.3)
+    assert len(rec.errors) == 1 and str(capture.file) in rec.errors[0]
+    assert not win.listen_only.get() and not app.adapter_taken and bus.closed == 1
+    assert capture.file.read_text(encoding="ascii").endswith("706#05\n")
+
+
+def test_save_while_listening_copies_the_file_as_written_so_far(app, bus, tmp_path, monkeypatch):
+    win = _listen(app)
+    capture = app.listen.state.capture
+    bus.inject(0x706, b"\x05")
+    _until(app, lambda: "706#05" in win.text.get("1.0", "end"))
+    dest = tmp_path / "copy.log"
+    monkeypatch.setattr("tkinter.filedialog.asksaveasfilename", lambda **k: str(dest))
+    win.save_dialog()
+    _until(app, dest.exists)
+    _until(app, lambda: not app.worker.busy())
+    assert dest.read_text(encoding="ascii").endswith("706#05\n") and capture.total == 1
+
+
+def test_screen_lines_show_every_kind_of_frame():
+    from dexmart.busrecord import BusRecord
+    from dexmart_hmi.listen_mode import screen_line
+
+    t = time.mktime((2026, 12, 10, 14, 30, 15, 0, 0, -1)) + 0.123
+    assert screen_line(BusRecord.from_wire(0x186, 2, b"\x01\x02", t)) == "14:30:15.123  RX  186#01 02"
+    assert screen_line(BusRecord.from_wire(EFF_FLAG | 0x123, 0, b"", t)) == "14:30:15.123  RX  00000123#"
+    assert screen_line(BusRecord.from_wire(RTR_FLAG | 0x606, 8, b"", t)) == "14:30:15.123  RX  606#R8"
+    error = BusRecord.from_wire(ERR_FLAG | 0x204, 8, bytes.fromhex("0010000000008000"), t)
+    assert screen_line(error) == "14:30:15.123  ERR  rx-passive tec=128 rec=0"
+
+
+def test_every_refusal_has_a_text_in_both_languages():
+    from dexmart_hmi.i18n import set_lang
+    from dexmart_hmi.listen_mode import refusal_text
+
+    for lang in ("en", "zh_TW"):
+        set_lang(lang)
+        texts = [refusal_text(ListenRefused(reason, "the detail")) for reason in Refusal]
+        assert len(set(texts)) == len(Refusal) and all("the detail" in text for text in texts)
+        assert [text.isascii() for text in texts] == [lang == "en"] * len(Refusal)

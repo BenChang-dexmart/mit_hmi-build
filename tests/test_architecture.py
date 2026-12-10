@@ -315,7 +315,13 @@ def test_listener_modules_cannot_transmit():
     findings = listener_findings(SRC)
     assert findings == [], "\n".join(findings)
     checked = {p.name for pattern in LISTEN_MODULES for p in SRC.glob(pattern)}
-    assert checked >= {"listen.py", "listen_mock.py", "listen_gsusb.py", "listen_socketcan.py"}
+    assert checked >= {
+        "listen.py",
+        "listen_mock.py",
+        "listen_gsusb.py",
+        "listen_socketcan.py",
+        "listen_mode.py",
+    }
 
 
 def test_the_listener_rule_fails_on_the_normal_gs_usb_transport(tmp_path):

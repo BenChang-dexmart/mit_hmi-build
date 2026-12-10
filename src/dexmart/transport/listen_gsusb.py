@@ -15,6 +15,7 @@ listen-only, honours it (no ACK, no error flag), delivers error frames in it, an
 works after a close without the start/stop cycle PyCanTransport does.
 """
 
+import contextlib
 import importlib
 import sys
 import time
@@ -106,7 +107,5 @@ def _stop_and_release(dev) -> None:
     try:
         dev.stop()
     finally:
-        try:
+        with contextlib.suppress(Exception):  # best effort, as PyCanTransport
             importlib.import_module("usb.util").dispose_resources(dev.gs_usb)
-        except Exception:  # best effort, as PyCanTransport
-            pass

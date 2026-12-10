@@ -597,14 +597,22 @@ class MiniMasterWindow(tk.Toplevel):
         entry = ttk.Entry(bar, textvariable=self.entry, width=34, font="TkFixedFont")
         entry.pack(side="left")
         entry.bind("<Return>", lambda _e: self.send_frame())
-        ttk.Button(bar, text=T("送出"), style="Accent.TButton", command=self.send_frame).pack(
-            side="left", padx=6
-        )
+        send = ttk.Button(bar, text=T("送出"), style="Accent.TButton", command=self.send_frame)
+        send.pack(side="left", padx=6)
+        self.send_widgets = (entry, send)  # off while App.listen holds the adapter
         self.listening = tk.BooleanVar(value=True)
         self.listen_box = ttk.Checkbutton(
             bar, text=T("監聽"), variable=self.listening, command=self._tap_changed
         )
         self.listen_box.pack(side="left", padx=(12, 0))
+        self.listen_only = tk.BooleanVar(value=False)
+        self.listen_only_box = ttk.Checkbutton(
+            bar,
+            text=T("純監聽"),
+            variable=self.listen_only,
+            command=lambda: app.listen.set(self.listen_only.get()),
+        )
+        self.listen_only_box.pack(side="left", padx=(12, 0))
         ttk.Button(bar, text=T("清除"), command=lambda: self.log.clear()).pack(side="right")
         ttk.Button(bar, text=T("存檔…"), command=self.save_dialog).pack(side="right", padx=6)
         self.script_bar = script_bar = ttk.Frame(outer)
@@ -685,6 +693,9 @@ class MiniMasterWindow(tk.Toplevel):
             filetypes=[("candump", "*.log")],
         )
         if not dest:
+            return
+        if self.app.listen.holds_adapter:
+            self.app.listen.save_copy(dest)
             return
         try:
             with open(dest, "w", encoding="ascii") as f:
@@ -1182,11 +1193,11 @@ class MiniMasterWindow(tk.Toplevel):
             self.listbox.itemconfigure(at, background=theme.MATCH_BG)
             self.listbox.see(at)
         self.list_state, self.at = state, at
+        listening = self.app.listen.holds_adapter
         moving = state in (ListState.RUNNING, ListState.STOPPING)
-        self.open_button.state(["disabled" if moving else "!disabled"])
-        self.start_button.state(
-            ["!disabled" if state in (ListState.LOADED, ListState.PAUSED) else "disabled"]
-        )
+        self.open_button.state(["disabled" if moving or listening else "!disabled"])
+        ready = state in (ListState.LOADED, ListState.PAUSED) and not listening
+        self.start_button.state(["!disabled" if ready else "disabled"])
         self.stop_button.state(["!disabled" if state is ListState.RUNNING else "disabled"])
 
     def _next(self) -> None:

@@ -199,7 +199,7 @@ def test_a_file_that_cannot_be_written_ends_the_capture_and_releases_the_adapter
             return getattr(self._file, name)
 
     def open_on_a_full_disk(path, mode="r", **kwargs):
-        file = open(path, mode, **kwargs)
+        file = open(path, mode, **kwargs)  # noqa: SIM115  (the capture closes it)
         return FullDisk(file) if str(path).endswith(".log") else file
 
     monkeypatch.setattr(listen, "open", open_on_a_full_disk, raising=False)

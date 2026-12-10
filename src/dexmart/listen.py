@@ -27,6 +27,8 @@ from enum import Enum
 from pathlib import Path
 from typing import Protocol
 
+from .busrecord import BusRecord
+
 SCREEN_MAX = 2000  # records kept for drain(); the file has every one
 READ_TIMEOUT = 0.05  # s; bounds how long close() waits for the thread
 FLUSH_EVERY = 0.05  # s between flushes of the file while frames arrive
@@ -65,25 +67,13 @@ class ListenSpec:
     bitrate: int  # gs_usb: set on the adapter. socketcan: not applied (the interface has its own)
 
 
-class Record(Protocol):
-    @property
-    def t(self) -> float: ...
-
-    @property
-    def lost(self) -> bool:
-        """Frames were lost before this record."""
-        ...
-
-    def log_line(self, channel: str) -> str: ...
-
-
 class ListenSource(Protocol):
     """An adapter opened so that it cannot transmit. Used by the capture thread only."""
 
     bitrate: int  # what the adapter runs at
     proof: str  # how listen-only was established, for the capture's meta file
 
-    def read(self, timeout: float) -> Sequence[Record]:
+    def read(self, timeout: float) -> Sequence[BusRecord]:
         """Records that arrived, oldest first; empty after `timeout`. OSError when the adapter is gone or the
         link went down; ListenViolation when the adapter shows it transmitted."""
         ...
@@ -111,7 +101,7 @@ def _open_source(spec: ListenSpec) -> ListenSource:
 
 @dataclass(frozen=True)
 class Drained:
-    records: Sequence[Record]  # at most SCREEN_MAX, oldest first
+    records: Sequence[BusRecord]  # at most SCREEN_MAX, oldest first
     skipped: int  # recorded since the last drain but not in `records` (they are in the file)
     total: int  # records written to the file so far
     size: int  # bytes written to the file so far
@@ -135,7 +125,7 @@ class Capture:
         self.bitrate = spec.bitrate  # what the adapter runs at, once open() has returned
         self.failure: BaseException | None = None  # why it ended on its own, once open() had returned
         self._refused: BaseException | None = None  # why open() failed
-        self._ring: collections.deque[tuple[int, Record]] = collections.deque(maxlen=SCREEN_MAX)
+        self._ring: collections.deque[tuple[int, BusRecord]] = collections.deque(maxlen=SCREEN_MAX)
         self._drained = 0  # records drain() has accounted for
         self._stop = threading.Event()
         self._ready = threading.Event()

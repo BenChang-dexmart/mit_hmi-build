@@ -157,16 +157,24 @@ class Controller:
         inverted logic. What stays: every stop and the latch after one, confirm=True, what cannot be encoded or
         sent, a value or file that changed since it was shown, X = 0 under inverted logic (it is the stop), the
         caps the caller set. Only at access level 3; a lower level clears it. The HMI sets it with the level;
-        a script that only sets the level keeps every refusal."""
+        a script that only sets the level keeps every refusal. Clearing it also takes back what prepare() let
+        through: Multi-Drive, CiA 402 and MIT need prepare() again before motion, their stops do not. A MIT
+        stream in force keeps its ranges until a parameter write or reset clears them (without them its next
+        frame is refused, the watchdog sends FD and a held load drops)."""
         return self._unrestricted
 
     @unrestricted.setter
     def unrestricted(self, lifted: bool) -> None:
         if lifted and self._access_level < ENGINEER_LEVEL:
             raise ConfigError(f"unrestricted needs access level {ENGINEER_LEVEL}")
+        cleared = self._unrestricted and not lifted
         self._unrestricted = bool(lifted)
         for motor in list(self._motors.values()):
             motor.unrestricted = self._unrestricted
+            if cleared:
+                motor._invalidate_modes()
+                if not motor.mit_on:
+                    motor._forget_drive_state(reset=False)
 
     def add_motor(self, node: int, *, watchdog: float | None = WATCHDOG_DEFAULT) -> Motor:
         """watchdog: seconds without send_mit after enable before the SDK sends FD; None turns it off."""
@@ -175,9 +183,10 @@ class Controller:
         if node in self._motors:
             raise ConfigError(f"node {node} already added")
         motor = Motor(self._session, node, self._params, watchdog=watchdog)
+        self._motors[node] = motor
+        # after the insert: a level or flag change on another thread sets it on every motor in _motors
         motor.access_level = self._access_level
         motor.unrestricted = self._unrestricted
-        self._motors[node] = motor
         return motor
 
     def probe_node(self, node: int) -> bool:

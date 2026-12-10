@@ -6150,7 +6150,6 @@ def test_language_change_is_refused_while_minimaster_has_a_job_or_a_run(app, mon
     assert "Mini-Master" in notes.pop() and app.minimaster is win
     worker_busy.set()
     _until(app, lambda: drive.od[(0x3014, 0)] == 1 and not win.in_flight)
-    app.access_level = 0
     app.set_language("en")
     assert "Mini-Master" in notes.pop() and app.minimaster is win and not rec.errors
     app.emergency_stop()
@@ -9548,6 +9547,8 @@ def test_no_other_control_path_starts_on_node_7_while_minimaster_holds_node_6(mu
         _pump(multi, 0.2)
         assert multi.mit_group.state() == "withdrawn"
     elif action == "cia402_enable":
+        _page(multi).do_prepare()  # the level drop in the helper took the preparation back
+        _until(multi, lambda: multi.motor.cia402().prepared)
         _page(multi).do_enable()
         _pump(multi, 0.3)
         assert not multi.motor.cia402().enabled and drive7.controlwords == words

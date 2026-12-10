@@ -2717,7 +2717,7 @@ class Cia402Page(ToolPage):
         if self._busy:
             return self._warn(T("上一個 CiA 402 指令還沒完成，請稍候。"))
         free = self.app.unrestricted
-        if c.enabled and not free:
+        if c.enabled and (self._hm_run or not free):  # this Enable ends the homing watch: never during a run
             return self._warn(T("CiA 402 仍啟用：請先按 Disable Voltage。"))
         if not c.prepared:
             return self._warn(T("請先 Prepare"))

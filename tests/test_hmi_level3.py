@@ -3,19 +3,26 @@ windows and the windows' own ranges are lifted, each still in force below level 
 before. Mock only."""
 # ruff: noqa: F811  (the fixtures are imported from test_hmi and named again as each test's argument)
 
+import time
+
 import pytest
 from test_hmi import (  # noqa: F401  (app, multi and cia are fixtures)
     FWD,
     _connect,
     _drive,
     _enable,
+    _enable_mode,
+    _jg_sent,
+    _md_jog_ready,
     _minimaster_holds_node_6,
+    _multidrive_frame,
     _net_io,
     _net_io_x_download,
     _page,
     _pump,
     _ready,
     _recorder,
+    _run_list,
     _set,
     _until,
     app,
@@ -28,7 +35,7 @@ from dexmart import mit, multidrive, sdo
 from dexmart.driverlist import driver_file_for
 from dexmart.params import ParamId
 from dexmart_hmi import od_page, pages
-from dexmart_hmi.minimaster import Holder
+from dexmart_hmi.minimaster import Holder, ListState
 
 FW = "OMS2MD1V100b 2026070210T11"
 
@@ -114,9 +121,8 @@ def test_minimaster_sends_beside_another_window_and_changes_the_mode_of_a_node_i
     _until(multi, lambda: drive6.od[(0x3014, 0)] == 0 and not multi.stopping())
 
 
-def test_axis_and_language_switch_while_cia402_is_enabled_at_level_3_and_esc_still_disables(
-    multi, monkeypatch
-):
+def test_the_axis_switches_while_cia402_is_enabled_at_level_3_and_esc_still_disables(multi, monkeypatch):
+    """The language change stays refused: its rebuild would drop the window that holds the enabled drive."""
     from dexmart_hmi.i18n import lang
 
     rec = _recorder(multi, monkeypatch)
@@ -125,18 +131,76 @@ def test_axis_and_language_switch_while_cia402_is_enabled_at_level_3_and_esc_sti
     multi.select_axis(7)
     _pump(multi, 0.2)
     assert multi.motor.node == 6 and "CiA 402" in rec.warnings[-1]
+    multi.access_level = 3
+    warned = len(rec.warnings)
     multi.set_language("en")
     _pump(multi, 0.2)
-    assert lang() == "zh_TW" and "CiA 402" in rec.warnings[-1]
-    multi.access_level = 3
+    assert lang() == "zh_TW" and len(rec.warnings) == warned + 1 and "CiA 402" in rec.warnings[-1]
     multi.select_axis(7)
     _until(multi, lambda: multi.motor.node == 7)
-    multi.set_language("en")
-    _until(multi, lambda: lang() == "en")
     _pump(multi, 0.5)
-    assert multi.controller.motors[6].cia402().enabled and multi.motor.node == 7
+    assert multi.controller.motors[6].cia402().enabled
     multi.emergency_stop()
     _until(multi, lambda: drive6.controlwords[-1] == 0x00 and not multi.stopping())
+
+
+def test_language_change_stays_refused_at_level_3_while_a_minimaster_list_waits_in_its_delay(
+    app, monkeypatch, tmp_path
+):
+    """Codex d80bd09 (1): the rebuild reset the list, so the FREE on its next line never went out."""
+    from dexmart_hmi.i18n import lang
+
+    rec, win, drive = _md_jog_ready(app, monkeypatch)
+    path = tmp_path / "jog.CL"
+    path.write_text(f"CMD 206#0A00003200\nDELAY 600\nCMD {_multidrive_frame(6, 'FREE')}\n")
+    _run_list(win, path)
+    _until(app, lambda: _jg_sent(drive) and not win.in_flight)
+    app.set_language("en")
+    _pump(app, 0.2)
+    assert lang() == "zh_TW" and app.minimaster is win and "Mini-Master" in rec.warnings[-1]
+    _until(app, lambda: win.list_state is ListState.LOADED)
+    assert drive.rpdo_log[-1][1].get((0x3051, 1)) == multidrive.code("FREE")
+
+
+def test_language_change_stays_refused_at_level_3_while_a_window_holds_motion_state(multi, monkeypatch):
+    """Codex d80bd09 (7): the rebuild destroyed the Net IO window with an input on, past its close confirm."""
+    from dexmart_hmi.i18n import lang
+
+    rec = _recorder(multi, monkeypatch)
+    page, drive6 = _net_io(multi, {(9, 1): FWD})
+    multi.access_level = 3
+    lite = multi.md_lite_window.page
+    lite.driven.add(6)
+    multi.set_language("en")
+    _pump(multi, 0.2)
+    assert lang() == "zh_TW" and multi.md_lite_window.page is lite and "Multi-Drive" in rec.warnings[-1]
+    lite.driven.clear()
+    page.x_vars[0].set(True)
+    page.write()
+    _until(multi, lambda: drive6.od[(0x3014, 0)] == 1 and page._drive_x == 1)
+    multi.set_language("en")
+    _pump(multi, 0.2)
+    assert lang() == "zh_TW" and multi.netio.page is page and "Net IO" in rec.warnings[-1]
+    multi.emergency_stop()
+    _until(multi, lambda: drive6.od[(0x3014, 0)] == 0 and not multi.stopping())
+
+
+def test_cia402_enable_stays_refused_at_level_3_while_a_homing_run_is_watched(cia):
+    """Codex d80bd09 (2): the second Enable dropped the watch, and the timeout and travel guard had no run
+    left to stop."""
+    app = cia.app
+    drive = _ready(cia)
+    page, m = _page(app), app.motor
+    _enable_mode(cia, "hm")
+    app.access_level = 3
+    page._hm_run = (m, time.monotonic(), 0, 30, 5000)
+    asked = len(cia.asked)
+    page.do_enable()
+    assert len(cia.asked) == asked and "Disable Voltage" in cia.warnings[-1] and page._hm_run is not None
+    words = len(drive.controlwords)
+    page._homing_guard(m, 0x0337, -5001, time.monotonic() + 1)
+    app.update()
+    _until(app, lambda: drive.controlwords[words:] == [0x02])
 
 
 def test_the_advanced_tools_run_while_a_net_io_input_is_on_at_level_3(multi, monkeypatch):
@@ -173,6 +237,10 @@ def test_cia402_enable_takes_a_limit_above_the_windows_own_and_a_new_mode_while_
     app.access_level = 3
     page.pick_mode("pv")
     assert page.mode_key == "pv"
+    page.do_enable()
+    assert "Prepare" in cia.warnings[-1]  # level 0 in between took the preparation back
+    page.do_prepare()
+    _until(app, lambda: app.motor.cia402().prepared)
     page.do_enable()
     _until(app, lambda: drive.od[(0x6060, 0)] == 3 and not page._busy)
     assert not cia.errors and app.motor.cia402().state() == "operation_enabled"

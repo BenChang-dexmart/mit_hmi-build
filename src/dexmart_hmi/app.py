@@ -1701,25 +1701,25 @@ class App(tk.Tk):
         """Rebuild every window in the new language; the connection and the drive state are kept."""
         if code == lang():
             return
-        cia, netio, held = self.cia402.page, self.netio.page, not self.unrestricted
+        # at every access level: the rebuild drops the windows, and with them what their stops and guards know
         for refused, text in (
             (self.mit_active(), T("MIT 控制執行中，請先停止再切換語言。")),
             (
-                cia.active() and bool(held or cia._busy or cia._od_writes or cia._hm_run),
+                self.cia402.active(),
                 T("CiA 402 仍啟用或有指令未完成，請先按 Disable Voltage 再切換語言。"),
             ),
             (
-                any(w.page._busy or (held and w.page.driven) for w in (self.md_window, self.md_lite_window)),
+                any(w.page._busy or w.page.driven for w in (self.md_window, self.md_lite_window)),
                 T("Multi-Drive 視窗送過運轉指令或有指令未完成，請先關閉該視窗（會送 FREE）再切換語言。"),
             ),
             (
-                self.minimaster.in_flight or (held and self.minimaster.busy()),
+                self.minimaster.busy(),
                 T(
                     "Mini-Master 的指令清單執行中，或它送出的指令讓馬達運轉中：清單按「停止執行」，馬達按 ■ 緊急停止 (Esc)，再切換語言。"
                 ),
             ),
             (
-                netio._sending or (held and netio.motion_on()),
+                self.netio.page.motion_on(),
                 T("Net IO 仍開著會讓馬達運轉的輸入：請先在 Net IO 視窗按「全部取消」再切換語言。"),
             ),
         ):
@@ -1736,7 +1736,7 @@ class App(tk.Tk):
 
     def _rebuild(self):
         self._close_axis_windows()  # reopened in the new language on demand
-        old, driven = self.minimaster, (self.md_window.page.driven, self.md_lite_window.page.driven)
+        old = self.minimaster
         instant = self.netio.page.instant.get()
         for page in self._listeners:
             page.on_disconnected()
@@ -1755,7 +1755,6 @@ class App(tk.Tk):
         self._build()
         self._retitle()
         self.netio.page.instant.set(instant)
-        self.md_window.page.driven, self.md_lite_window.page.driven = driven
         self.minimaster.capture, self.minimaster.held, self.minimaster.pending, self.minimaster.subids = (
             old.capture,
             old.held,

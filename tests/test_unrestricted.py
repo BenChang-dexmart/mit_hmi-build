@@ -378,3 +378,94 @@ def test_the_watchdog_still_sends_fd_and_latches_with_the_flag_on(level3):
     assert motor.watchdog_tripped and drive.mit_frames[-1] == mit.EXIT_MOTOR_MODE
     with pytest.raises(SafetyError, match="watchdog sent Exit Motor Mode"):
         motor.send_mit(0.0, 0.0, 0.0, 0.0, 0.0)
+
+
+def test_net_io_x_0_stays_refused_on_a_drive_without_a_driverlist_file():
+    """Codex d80bd09 (3): no file says how 09-16 reads, so that X = 0 went out and X was marked cleared."""
+    drive = MockDrive(6, firmware_version="NOFILE1V100a 2026010100T00")
+    controller = Controller.mock(drive, sdo_timeout=0.2)
+    try:
+        motor = controller.add_motor(6)
+        controller.access_level = 3
+        controller.unrestricted = True
+        motor.write_net_io(1, confirm=True)
+        start = len(controller.transport.sent)
+        with pytest.raises(REFUSED, match="09-16"):
+            motor.write_net_io(0, confirm=True)
+        assert _downloads(controller, start) == [] and motor.net_io_on and drive.od[(0x3014, 0)] == 1
+        assert controller.run_stops([motor]) == {} and drive.od[(0x3014, 0)] == 0
+    finally:
+        controller.close()
+
+
+def test_a_lower_level_takes_back_what_prepare_let_through(level3):
+    """Codex d80bd09 (4): prepared under the flag with another 01-11, then used at level 0."""
+    controller, motor, drive = level3
+    drive.eep[(1, 11)] = 2
+    drive.power_cycle()
+    drive.ram[(1, 11)] = 5
+    controller.unrestricted = True
+    c, md = motor.cia402(), motor.multidrive()
+    md.set_speed_limit(100)
+    assert c.prepare() and md.prepare() and motor.prepare() is not None
+    controller.access_level = 0
+    start = len(controller.transport.sent)
+    for call in (
+        lambda: c.set_mode(cia402.PROFILE_POSITION, confirm=True),
+        lambda: md.jog(10, confirm=True),
+        motor.enable,
+    ):
+        with pytest.raises(SafetyError, match=r"prepare\(\) first"):
+            call()
+    assert controller.transport.sent[start:] == []
+    assert c.prepare() and c.prepared
+
+
+def test_a_mit_stream_in_force_keeps_its_ranges_when_the_level_drops(level3):
+    """Without its ranges the stream's next frame is refused and the watchdog sends FD: a held load drops."""
+    controller, motor, drive = level3
+    controller.unrestricted = True
+    motor.set_watchdog(None)
+    motor.prepare()
+    motor.enable()
+    controller.access_level = 0
+    frames = len(drive.mit_frames)
+    motor.send_mit(0.0, 0.0, 0.0, 0.0, 0.0)
+    assert len(drive.mit_frames) == frames + 1 and drive.mit_frames[-1] != mit.EXIT_MOTOR_MODE
+    motor.disable()
+
+
+def test_a_downgrade_beside_add_motor_reaches_the_new_motor():
+    """Codex d80bd09 (5): the flag was copied before the motor was in the controller's table, so a downgrade
+    between the two missed it. The table below lowers the level at that point."""
+    controller = Controller.mock(MockDrive(6), MockDrive(7), sdo_timeout=0.2)
+
+    class DowngradeBesideTheInsert(dict):
+        def __setitem__(self, node, motor):
+            controller.access_level = 0
+            super().__setitem__(node, motor)
+
+    try:
+        controller.access_level = 3
+        controller.unrestricted = True
+        controller._motors = DowngradeBesideTheInsert(controller._motors)
+        assert not controller.add_motor(7).unrestricted
+    finally:
+        controller.close()
+
+
+@pytest.mark.parametrize("pid, raw", [("03-05", 1001), ("07-23", 1)])
+def test_a_write_is_refused_when_the_flag_goes_during_its_last_checks(level3, pid, raw):
+    """Codex d80bd09 (6): the range was judged under the flag, the level dropped in the stop callback, and the
+    value went out at level 0. 03-05 is ranged by the file, 07-23 by the drive's own Max/Min."""
+    controller, motor, _ = level3
+    controller.unrestricted = True
+
+    def level_drops() -> bool:
+        controller.access_level = 0
+        return False
+
+    start = len(controller.transport.sent)
+    with pytest.raises(SafetyError, match="access level dropped"):
+        motor.write_raw(pid, raw, "ram", stop=level_drops)
+    assert _downloads(controller, start) == []

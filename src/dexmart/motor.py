@@ -885,13 +885,11 @@ class Motor:
             )
         if entry.raw_min < 0 and not self.unrestricted:
             raise SafetyError(f"node {self.node}: {entry.id} is signed; its Default/Max/Min are not written")
-        with self._cond:
-            mit_on = self._mit_active
         multidrive = (self._multidrive, self._multidrive_lite)
         running = [
             name
             for name, on in (
-                ("MIT", mit_on),
+                ("MIT", self.mit_on),
                 ("CiA 402", self._cia402 is not None and self._cia402.enabled),
                 ("Multi-Drive", any(md is not None and md.motion_sent for md in multidrive)),
                 ("Net IO", self._net_io_written),
@@ -940,18 +938,20 @@ class Motor:
     ) -> int:
         """The last checks before the download, after the round-trip reads: a stop or a lower access level
         may have landed during them. The driver file cannot change: use_driver_file() waits for _op_lock."""
+        limit_table, free = target in LIMIT_TABLES, self.unrestricted
         self._check_writable()
         self._check_mask(pid, entry.writable_mask, index, sub, raw)
-        limit_table = target in LIMIT_TABLES
         if limit_table:
             self._check_limit_order(pid, target, raw, expected)
-        elif entry.check_drive_range and not self.unrestricted:
+        elif entry.check_drive_range and not free:
             self._check_drive_range(pid, raw)
         if stop is not None and stop():
             raise _Stopped(f"node {self.node}: stopped before {pid} was sent; not written")
         self._check_rule(entry, page_select=page_select)
         if limit_table:
             self._check_limit_table(entry)
+        if free and not self.unrestricted:  # the checks above ran under a flag that is gone
+            raise SafetyError(f"node {self.node}: access level dropped before {pid} was sent; not written")
         # RAM or EEP: an EEP write also changed RAM 01-11 at once while the drive kept its power-on mode
         # (bench 2026-11-19, OMS2MD1 V100b and V101b)
         mode_write = pid == "01-11" and not limit_table
@@ -1258,7 +1258,7 @@ class Motor:
         refusal = self.net_io_stop_refusal(logic)
         if x and self.unrestricted:
             return logic
-        if x and refusal:
+        if refusal and (x or self.driver is None):  # no file (an unrestricted motor): 09-16 may mean anything
             raise SafetyError(refusal)
         if logic:
             raise SafetyError(

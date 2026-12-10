@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 SRC = Path(__file__).resolve().parents[1] / "src"
-CODECS = {"errors", "frame", "mit", "sdo", "pdo", "nmt", "modbus", "params"}
+CODECS = {"errors", "frame", "mit", "sdo", "pdo", "nmt", "modbus", "params", "busrecord"}
 HARDWARE_LIBRARIES = {"serial", "can", "usb", "gs_usb"}
 USES_A_SESSION = {"motor", "cia402", "multidrive", "monitor", "catalog", "snapshot"}
 ABOVE_TRANSPORT = {"motor", "controller", "session", "multidrive"}

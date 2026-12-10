@@ -694,8 +694,7 @@ class MiniMasterWindow(tk.Toplevel):
         )
         if not dest:
             return
-        if self.app.listen.holds_adapter:
-            self.app.listen.save_copy(dest)
+        if self.app.listen.save_copy(dest):
             return
         try:
             with open(dest, "w", encoding="ascii") as f:

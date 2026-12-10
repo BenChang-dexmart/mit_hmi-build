@@ -578,6 +578,39 @@ def test_save_while_listening_copies_the_file_as_written_so_far(app, bus, tmp_pa
     assert dest.read_text(encoding="ascii").endswith("706#05\n") and capture.total == 1
 
 
+def _save_as(app, monkeypatch, dest):
+    monkeypatch.setattr("tkinter.filedialog.asksaveasfilename", lambda **k: str(dest))
+    app.minimaster.save_dialog()
+    _until(app, dest.exists)
+    _until(app, app.worker.idle)
+    return dest.read_text(encoding="ascii")
+
+
+def test_save_after_the_untick_saves_the_listened_frames_the_window_shows(app, bus, tmp_path, monkeypatch):
+    win = app.minimaster
+    win.show()
+    _connect(app)
+    _until(app, lambda: len(win.log.capture) > 0)
+    app.disconnect()
+    _until(app, app.worker.idle)
+    before = _save_as(app, monkeypatch, tmp_path / "before.log")
+    assert before == win.log.candump_text() and "706#05" not in before
+
+    _listen(app)
+    capture = app.listen.state.capture
+    bus.inject(0x706, b"\x05", t=1765360215.5)
+    _until(app, lambda: "706#05" in win.text.get("1.0", "end"))
+    _stop_listening(app)
+    assert _save_as(app, monkeypatch, tmp_path / "listened.log") == "(1765360215.500000) can0 706#05\n"
+    assert capture.file.read_text(encoding="ascii") == "(1765360215.500000) can0 706#05\n"
+
+    _connect(app)
+    seen = len(win.log.capture)
+    _until(app, lambda: len(win.log.capture) > seen)
+    after = _save_as(app, monkeypatch, tmp_path / "after.log")
+    assert "706#05" not in after and len(after.splitlines()) > seen
+
+
 def test_screen_lines_show_every_kind_of_frame():
     from dexmart.busrecord import BusRecord
     from dexmart_hmi.listen_mode import screen_line

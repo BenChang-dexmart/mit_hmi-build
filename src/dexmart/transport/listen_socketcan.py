@@ -21,6 +21,15 @@ CAN_RAW_ERR_FILTER = 2  # linux/can/raw.h; the type stubs have no socket.CAN_RAW
 BATCH = 256
 
 
+def link_block(text: str, ifname: str) -> str:
+    """The lines about `ifname` in `ip -details link show` output; "" when it is not listed. Without `dev`,
+    `ip link show up` lists every interface that is up, so a name is never trusted to select the output."""
+    for block in re.split(r"(?m)^(?=\d+: )", text):
+        if re.match(rf"\d+: {re.escape(ifname)}: ", block):
+            return block
+    return ""
+
+
 def link_ctrlmodes(text: str) -> frozenset[str] | None:
     """The controller modes in `ip -details link show` output ("LISTEN-ONLY", "LOOPBACK", ...): the words in
     `can <...> state`. Empty for a CAN interface with no mode set; None when the text has no CAN controller
@@ -67,14 +76,15 @@ def open_listener(channel: str, bitrate: int, *, run=subprocess.run, sock=None) 
         sock.setsockopt(socket.SOL_CAN_RAW, CAN_RAW_ERR_FILTER, socket.CAN_ERR_MASK)
         sock.bind((channel,))
         try:
-            text = run(
-                ["ip", "-details", "link", "show", channel], capture_output=True, text=True, timeout=1
+            shown = run(
+                ["ip", "-details", "link", "show", "dev", channel], capture_output=True, text=True, timeout=1
             ).stdout
         except (OSError, subprocess.SubprocessError) as exc:
             raise ListenRefused(Refusal.LINK_UNREADABLE, f"{type(exc).__name__}: {exc}") from exc
+        text = link_block(shown, channel)
         modes = link_ctrlmodes(text)
         if modes is None:
-            raise ListenRefused(Refusal.LINK_UNREADABLE, f"ip -details link show {channel}")
+            raise ListenRefused(Refusal.LINK_UNREADABLE, f"ip -details link show dev {channel}")
         if "LISTEN-ONLY" not in modes:
             raise ListenRefused(
                 Refusal.LINK_NOT_LISTEN_ONLY,
@@ -86,5 +96,5 @@ def open_listener(channel: str, bitrate: int, *, run=subprocess.run, sock=None) 
         sock.close()
         raise
     found = re.search(r"\bbitrate (\d+)", text)
-    proof = f"ip -details link show {channel}: can <{','.join(sorted(modes))}>"
+    proof = f"ip -details link show dev {channel}: can <{','.join(sorted(modes))}>"
     return SocketCanListener(sock, int(found.group(1)) if found else bitrate, proof)

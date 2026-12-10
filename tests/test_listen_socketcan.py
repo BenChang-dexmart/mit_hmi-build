@@ -88,9 +88,31 @@ def test_open_asks_for_error_frames_binds_and_only_then_reads_the_mode():
     assert events == [
         ("setsockopt", socket.SOL_CAN_RAW, socket.CAN_RAW_ERR_FILTER, socket.CAN_ERR_MASK),
         ("bind", ("can0",)),
-        ("ip", ["ip", "-details", "link", "show", "can0"]),
+        ("ip", ["ip", "-details", "link", "show", "dev", "can0"]),
     ]
     assert listener.bitrate == 500_000 and "LISTEN-ONLY" in listener.proof
+
+
+def _link(index, name, mode, bitrate=500_000):
+    return LINK.format(mode).replace("3: can0:", f"{index}: {name}:").replace("500000", str(bitrate))
+
+
+def test_the_mode_and_the_bitrate_come_from_the_bound_interface_and_no_other():
+    other = _link(3, "can0", "<LISTEN-ONLY> ")
+
+    def open_up(text):
+        events: list = []
+        return open_listener("up", 1_000_000, run=_ip(text, events), sock=FakeSocket(events)), events
+
+    with pytest.raises(ListenRefused) as refused:
+        open_up(other + _link(4, "up", "", 250_000))
+    assert refused.value.reason is Refusal.LINK_NOT_LISTEN_ONLY
+    with pytest.raises(ListenRefused) as refused:
+        open_up(other)
+    assert refused.value.reason is Refusal.LINK_UNREADABLE
+    listener, events = open_up(other + _link(4, "up", "<LISTEN-ONLY> ", 250_000))
+    assert listener.bitrate == 250_000
+    assert events[-1] == ("ip", ["ip", "-details", "link", "show", "dev", "up"])
 
 
 @pytest.mark.parametrize("mode", ["", "<LOOPBACK> "])
@@ -98,7 +120,7 @@ def test_an_interface_that_is_not_listen_only_is_refused_with_the_commands_that_
     events: list = []
     sock = FakeSocket(events)
     with pytest.raises(ListenRefused) as refused:
-        open_listener("can1", 250_000, run=_ip(LINK.format(mode), events), sock=sock)
+        open_listener("can1", 250_000, run=_ip(_link(4, "can1", mode), events), sock=sock)
     assert refused.value.reason is Refusal.LINK_NOT_LISTEN_ONLY
     assert refused.value.detail.splitlines() == [
         "sudo ip link set can1 down",

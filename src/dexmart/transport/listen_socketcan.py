@@ -45,8 +45,11 @@ class SocketCanListener:
         self.bitrate, self.proof = bitrate, proof
         self._sock = sock
         self._closed = False
+        self._down: OSError | None = None  # the socket gave it after frames of the same read()
 
     def read(self, timeout: float) -> list[BusRecord]:
+        if self._down is not None:
+            raise self._down
         records = []
         self._sock.settimeout(timeout)
         try:
@@ -59,6 +62,10 @@ class SocketCanListener:
                 records.append(BusRecord.from_wire(can_id, dlc, data, time.time()))
         except (TimeoutError, BlockingIOError):
             pass
+        except OSError as exc:
+            if not records:
+                raise
+            self._down = exc  # the frames go to the file first; the socket reports ENETDOWN only once
         return records
 
     def close(self) -> None:

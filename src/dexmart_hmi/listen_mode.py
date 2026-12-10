@@ -234,7 +234,6 @@ class ListenMode:
             self._job = None
         released = state.capture.close(QUIT_WAIT_S)
         log.info("listen ended", file=str(state.capture.file), frames=state.capture.total, released=released)
-        self._last = state.capture
         self.state = Off()
 
     def _set(self, state: State) -> None:
@@ -259,10 +258,15 @@ class ListenMode:
             app.conn_text.configure(text=T("純監聽 {c}　{b} bit/s", c=capture.log_channel, b=capture.bitrate))
 
     def files(self) -> list[Path]:
-        capture = self._last if isinstance(self.state, Off) else self.state.capture
-        if capture is None:
-            return []
-        return [file for file in (capture.file, capture.file.with_suffix(".meta.json")) if file.is_file()]
+        """The log of the capture that runs, or the log and the sidecar of the last one that stopped. A sidecar
+        that appears while a running capture's log is read would describe more than the copy holds."""
+        if not isinstance(self.state, Off):
+            files = [self.state.capture.file]
+        elif self._last is not None:
+            files = [self._last.file, self._last.file.with_suffix(".meta.json")]
+        else:
+            files = []
+        return [file for file in files if file.is_file()]
 
     def zip_into(self, z) -> list[str]:
         monitor = self.app.minimaster.log

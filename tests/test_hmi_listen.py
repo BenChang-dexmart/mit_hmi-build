@@ -201,6 +201,35 @@ def test_a_capture_over_the_zip_limit_is_named_in_the_zip_and_left_out(app, bus,
         assert f"listen {capture.file} " in z.read("info.txt").decode("utf-8")
 
 
+def test_a_capture_the_window_still_shows_as_running_goes_into_the_zip_without_a_sidecar(
+    app, bus, tmp_path, monkeypatch
+):
+    from dexmart_hmi.listen_mode import Off, On
+
+    def listed(path):
+        with zipfile.ZipFile(path) as z:
+            return [name for name in z.namelist() if name.startswith("listen/")]
+
+    _recorder(app, monkeypatch)
+    _listen(app)
+    capture = app.listen.state.capture
+    sidecar = capture.file.with_suffix(".meta.json")
+    bus.inject(0x706, b"\x05")
+    _until(app, lambda: capture.total == 1)
+    bus.unplug()
+    end = time.monotonic() + 5.0
+    while not sidecar.exists():  # the capture thread stops by itself; no Tk event runs meanwhile
+        assert time.monotonic() < end
+        time.sleep(0.005)
+    assert isinstance(app.listen.state, On)
+    assert listed(app.export_diagnostics(tmp_path / "running.zip")) == [f"listen/{capture.file.name}"]
+    _until(app, lambda: isinstance(app.listen.state, Off))
+    assert listed(app.export_diagnostics(tmp_path / "stopped.zip")) == [
+        f"listen/{capture.file.name}",
+        f"listen/{sidecar.name}",
+    ]
+
+
 def test_the_send_widgets_are_off_while_listening_and_back_afterwards(app, bus, tmp_path):
     win = app.minimaster
     commands = tmp_path / "read.CL"

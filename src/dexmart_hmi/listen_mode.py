@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from dexmart.busrecord import BusRecord, FrameKind, error_text
-from dexmart.listen import Capture, Drained, ListenRefused, ListenSpec, Refusal
+from dexmart.listen import Capture, Drained, Ended, ListenRefused, ListenSpec, Refusal, ended_by
 
 from . import detect, log, search, theme
 from .i18n import T
@@ -77,13 +77,34 @@ def refusal_text(refused: ListenRefused) -> str:
     return f"{text}\n{refused.detail}" if refused.detail else text
 
 
+def ended_text(ended: Ended) -> str:
+    return {
+        Ended.CLOSED: T("已取消勾選"),
+        Ended.LINK_DOWN: T("CAN 介面已關閉"),
+        Ended.READ_ERROR: T("轉接器讀取失敗"),
+        Ended.WRITE_ERROR: T("記錄檔寫入失敗"),
+    }[ended]
+
+
+def _log_ended(capture: Capture, reason: str, **more) -> None:
+    log.info(
+        "listen ended",
+        reason=reason,
+        file=str(capture.file),
+        frames=capture.total,
+        bytes=capture.size,
+        lost=capture.lost,
+        **more,
+    )
+
+
 class ListenMode:
     POLL_MS = 200
 
     def __init__(self, app):
         self.app = app
         self.state: State = Off()
-        self._last: Capture | None = None
+        self._last: Path | None = None
         self._job: str | None = None
 
     @property
@@ -155,7 +176,13 @@ class ListenMode:
             self._set(Off())
             return
         if not isinstance(result, BaseException):
-            log.info("listen", file=str(capture.file), channel=capture.log_channel, bitrate=capture.bitrate)
+            log.info(
+                "listen",
+                file=str(capture.file),
+                channel=capture.log_channel,
+                bitrate=capture.bitrate,
+                proof=capture.proof,
+            )
             self._set(On(capture))
             self._tick()
             return
@@ -192,38 +219,48 @@ class ListenMode:
         drained = capture.drain()
         if not drained.ended:
             self._job = app.after(self.POLL_MS, self._tick)
-        self._show(capture, drained)
+        file = capture.file
+        if file is None:  # the open failed; Closing lasts until the adapter is released
+            if drained.ended:
+                self._set(Off())
+            return
+        self._show(capture, file, drained)
         if drained.ended:
-            self._end(capture, drained.failure)
+            self._end(capture, file, drained.failure)
 
-    def _show(self, capture: Capture, drained: Drained) -> None:
+    def _show(self, capture: Capture, file: Path, drained: Drained) -> None:
         window = self.app.minimaster
         lines = [screen_line(record) for record in drained.records]
         if drained.skipped:
             lines.insert(0, "… " + T("{n} 幀未顯示", n=drained.skipped))
         if lines:
-            window.log.show(lines, capture.file)
+            window.log.show(lines, file)
         text = T(
             "純監聽 {c}　{b} bit/s　{n} 幀　{f}",
             c=capture.log_channel,
             b=capture.bitrate,
             n=drained.total,
-            f=capture.file,
+            f=file,
         )
         if capture.lost:
             text += "　" + T("溢位 {n} 次", n=capture.lost)
         window.status.configure(text=text)
 
-    def _end(self, capture: Capture, failure: BaseException | None) -> None:
-        self._last = capture
+    def _end(self, capture: Capture, file: Path, failure: BaseException | None) -> None:
+        self._last = file
         self._set(Off())
+        ended = ended_by(failure)
+        why = ended_text(ended)
+        if failure is None:
+            _log_ended(capture, "closed by user", error="")
+        else:
+            _log_ended(capture, ended.value, error=f"{type(failure).__name__}: {failure}")
+            why += f"（{failure}）"
         app = self.app
-        app.minimaster.status.configure(text=T("純監聽已停止　{n} 幀　{f}", n=capture.total, f=capture.file))
-        error = "" if failure is None else f"{type(failure).__name__}: {failure}"
-        log.info("listen ended", file=str(capture.file), frames=capture.total, lost=capture.lost, error=error)
+        text = T("純監聽已停止：{why}　{n} 幀　{f}", why=why, n=capture.total, f=file)
+        app.minimaster.status.configure(text=text)
         if failure is not None:
-            more = T("已記錄的內容在 {f}", f=capture.file)
-            app.error("Mini-Master", describe(failure, more), parent=self._box_parent())
+            app.note(f"Mini-Master：{text}", theme.DANGER)
 
     def shutdown(self) -> None:
         state = self.state
@@ -233,7 +270,7 @@ class ListenMode:
             self.app.after_cancel(self._job)
             self._job = None
         released = state.capture.close(QUIT_WAIT_S)
-        log.info("listen ended", file=str(state.capture.file), frames=state.capture.total, released=released)
+        _log_ended(state.capture, "quit", released=released)
         self.state = Off()
 
     def _set(self, state: State) -> None:
@@ -257,26 +294,25 @@ class ListenMode:
             capture = state.capture
             app.conn_text.configure(text=T("純監聽 {c}　{b} bit/s", c=capture.log_channel, b=capture.bitrate))
 
-    def files(self) -> list[Path]:
-        if not isinstance(self.state, Off):
-            named = [self.state.capture.file]
-        elif self._last is not None:
-            named = [self._last.file, self._last.file.with_suffix(".meta.json")]
-        else:
-            named = []
-        return [file for file in named if file.is_file()]
+    def recording(self) -> Path | None:
+        """The log of the capture that records now, else of the last one that ended, when it is on the disk."""
+        state = self.state
+        recorded_now = state.capture.file if isinstance(state, (On, Closing)) else None
+        file = recorded_now or self._last
+        return file if file is not None and file.is_file() else None
 
     def zip_into(self, z) -> list[str]:
         monitor = self.app.minimaster.log
         if monitor.capture:
             z.writestr("candump.log", monitor.candump_text())
-        lines = []
-        for file in self.files():
-            size = file.stat().st_size
-            lines.append(f"listen {file} {size} bytes{'' if size <= ZIP_MAX_BYTES else ' (not in this zip)'}")
-            if size <= ZIP_MAX_BYTES:
-                z.write(file, f"listen/{file.name}")
-        return lines
+        file = self.recording()
+        if file is None:
+            return []
+        size = file.stat().st_size
+        if size > ZIP_MAX_BYTES:
+            return [f"listen {file} {size} bytes (not in this zip)"]
+        z.write(file, f"listen/{file.name}")
+        return [f"listen {file} {size} bytes"]
 
     def save_copy(self, dest: str) -> bool:
         """Copy the listen-only capture file the frame pane shows; False when it shows none."""

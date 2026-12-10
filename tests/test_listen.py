@@ -1,15 +1,15 @@
 import errno
-import json
 import os
 import threading
 import time
 from collections import namedtuple
+from types import SimpleNamespace
 
 import pytest
 
 from dexmart import listen
 from dexmart.busrecord import EFF_FLAG, ERR_FLAG, RTR_FLAG, BusRecord
-from dexmart.listen import Capture, ListenRefused, ListenSpec, Refusal
+from dexmart.listen import Capture, Ended, ListenRefused, ListenSpec, Refusal, ended_by
 from dexmart.transport import listen_mock
 
 KINDS = [
@@ -48,12 +48,9 @@ def _listen_threads():
     return [t for t in threading.enumerate() if t.name == "dexmart-listen"]
 
 
-def _sidecar(capture):
-    return capture.file.with_suffix(".meta.json")
-
-
-def _meta(capture):
-    return json.loads(_sidecar(capture).read_text(encoding="utf-8"))
+def _same_second(monkeypatch, stamp="20261210-143015"):
+    clock = SimpleNamespace(monotonic=time.monotonic, strftime=lambda _format: stamp)
+    monkeypatch.setattr(listen, "time", clock)
 
 
 def test_every_frame_goes_to_the_file_in_order_and_the_screen_gets_the_last_2000(bus, tmp_path):
@@ -79,38 +76,10 @@ def test_every_frame_goes_to_the_file_in_order_and_the_screen_gets_the_last_2000
     assert lines[:3000] == [r.log_line("can0") for r in expected]
     assert lines[3000] == "(1765360300.000000) can0 701#05" and len(lines) == 3001
     assert capture.size == capture.file.stat().st_size
-    meta = json.loads(capture.file.with_suffix(".meta.json").read_text(encoding="utf-8"))
-    assert (meta["backend"], meta["channel"], meta["bitrate"]) == ("mock", "can0", 1_000_000)
-    assert (meta["frames"], meta["lost"], meta["stop_reason"]) == (3001, 0, "closed")
-    assert meta["listen_only_proof"] and meta["started"] <= meta["stopped"]
-    assert capture.drain().ended and not _listen_threads()
-
-
-def test_a_recording_has_no_sidecar_until_it_has_stopped(bus, tmp_path):
-    capture = _capture(tmp_path)
-    capture.open()
-    try:
-        bus.inject(0x186, b"\x01")
-        _wait(lambda: capture.total == 1)
-        assert _files(tmp_path) == [capture.file.name]
-    finally:
-        capture.close()
-    assert _files(tmp_path) == [capture.file.name, _sidecar(capture).name]
-    assert _meta(capture)["file"] == capture.file.name
-
-
-def test_a_sidecar_an_older_recording_left_is_not_taken_for_the_new_one(bus, tmp_path):
-    capture = _capture(tmp_path)
-    older = _sidecar(capture)
-    older.parent.mkdir(parents=True)
-    older.write_text('{"stop_reason": "closed"}\n', encoding="utf-8")
-    capture.open()
-    try:
-        assert _sidecar(capture) != older and not _sidecar(capture).exists()
-    finally:
-        capture.close()
-    assert older.read_text(encoding="utf-8") == '{"stop_reason": "closed"}\n'
-    assert _meta(capture)["file"] == capture.file.name
+    ended = capture.drain()
+    assert ended.ended and ended_by(ended.failure) is Ended.CLOSED and not _listen_threads()
+    assert (capture.bitrate, capture.proof, capture.lost) == (1_000_000, "mock bus", 0)
+    assert _files(tmp_path) == [capture.file.name]
 
 
 def test_close_is_safe_twice_from_two_threads_and_before_open(bus, tmp_path):
@@ -130,7 +99,7 @@ def test_close_is_safe_twice_from_two_threads_and_before_open(bus, tmp_path):
     with pytest.raises(ListenRefused) as refused:
         never_opened.open()
     assert refused.value.reason is Refusal.CLOSED and bus.opened == 1
-    assert _files(tmp_path) == [capture.file.name, capture.file.with_suffix(".meta.json").name]
+    assert never_opened.file is None and _files(tmp_path) == [capture.file.name]
 
 
 def test_each_backend_opens_its_own_listener_and_nothing_else(monkeypatch):
@@ -166,27 +135,34 @@ def test_a_link_type_that_cannot_listen_is_refused(bus, tmp_path):
     assert refused.value.reason is Refusal.BACKEND and _files(tmp_path) == []
 
 
-def test_the_file_exists_before_the_adapter_is_opened_and_an_older_file_is_never_overwritten(
-    bus, tmp_path, monkeypatch
-):
-    capture = _capture(tmp_path)
-    capture.file.parent.mkdir(parents=True)
-    capture.file.write_text("older\n", encoding="ascii")
-    older = capture.file
+def test_a_capture_names_no_file_until_it_has_created_its_own(bus, tmp_path, monkeypatch):
+    _same_second(monkeypatch)
+    older = tmp_path / "captures" / "listen-20261210-143015-can0.log"
+    older.parent.mkdir(parents=True)
+    older.write_text("older\n", encoding="ascii")
     seen = []
     open_source = listen._open_source
 
     def spy(spec):
-        seen.append(_files(tmp_path))
+        seen.append((capture.file, _files(tmp_path)))
         return open_source(spec)
 
     monkeypatch.setattr(listen, "_open_source", spy)
+    capture = _capture(tmp_path)
+    assert capture.file is None
     bus.inject(0x186, b"\x01")
     capture.open()
     _wait(lambda: capture.total == 1)
     capture.close()
-    assert capture.file != older and older.read_text(encoding="ascii") == "older\n"
-    assert capture.file.name in seen[0] and capture.file.read_text(encoding="ascii").endswith("186#01\n")
+    assert seen == [(None, ["listen-20261210-143015-can0-2.log", older.name])]
+    assert capture.file == older.with_name("listen-20261210-143015-can0-2.log")
+    assert older.read_text(encoding="ascii") == "older\n"
+
+    third = _capture(tmp_path)
+    third.open()
+    third.close()
+    assert third.file == older.with_name("listen-20261210-143015-can0-3.log")
+    assert capture.file.read_text(encoding="ascii").endswith("186#01\n")
 
 
 def test_too_little_disk_space_refuses_before_the_adapter_is_opened(bus, tmp_path, monkeypatch):
@@ -208,8 +184,7 @@ def test_an_unplugged_adapter_ends_the_capture_and_keeps_what_was_recorded(bus, 
     _wait(lambda: capture.drain().ended)
     assert isinstance(capture.failure, OSError) and (bus.opened, bus.closed) == (1, 1)
     assert len(capture.file.read_text(encoding="ascii").splitlines()) == 3
-    meta = json.loads(capture.file.with_suffix(".meta.json").read_text(encoding="utf-8"))
-    assert meta["frames"] == 3 and "OSError" in meta["stop_reason"]
+    assert ended_by(capture.failure) is Ended.READ_ERROR and _files(tmp_path) == [capture.file.name]
     assert capture.close() and not _listen_threads()
 
 
@@ -234,6 +209,7 @@ def test_a_file_that_cannot_be_written_ends_the_capture_and_releases_the_adapter
     bus.inject(0x186, b"\x01")
     _wait(lambda: capture.drain().ended)
     assert isinstance(capture.failure, OSError) and capture.failure.errno == errno.ENOSPC
+    assert ended_by(capture.failure) is Ended.WRITE_ERROR
     assert (bus.opened, bus.closed) == (1, 1) and capture.drain().records == ()
 
 
@@ -256,11 +232,10 @@ def test_an_adapter_that_does_not_answer_in_time_fails_the_open_and_is_released_
     answer.set()
     _wait(lambda: capture.drain().ended)
     assert (bus.opened, bus.closed) == (1, 1) and _files(tmp_path) == [] and capture.close()
+    assert capture.file is None
 
 
-def test_the_file_is_complete_before_a_slow_adapter_close_and_the_sidecar_comes_after_it(
-    bus, tmp_path, monkeypatch
-):
+def test_the_file_is_complete_before_a_slow_adapter_close(bus, tmp_path, monkeypatch):
     closing, release = threading.Event(), threading.Event()
     open_source = listen._open_source
 
@@ -288,15 +263,15 @@ def test_the_file_is_complete_before_a_slow_adapter_close_and_the_sidecar_comes_
         _wait(closing.is_set)
         assert not capture.drain().ended and bus.closed == 0
         assert len(capture.file.read_text(encoding="ascii").splitlines()) == 3
-        assert _files(tmp_path) == [capture.file.name]
     finally:
         release.set()
     assert capture.close() and (bus.opened, bus.closed) == (1, 1)
-    meta = _meta(capture)
-    assert (meta["frames"], meta["stop_reason"]) == (3, "closed") and meta["stopped"]
+    assert ended_by(capture.drain().failure) is Ended.CLOSED
 
 
-def test_an_error_the_adapter_gives_only_at_its_close_is_the_stop_reason(bus, tmp_path, monkeypatch):
+def test_a_link_that_went_down_is_why_the_capture_ended_even_when_only_the_close_says_so(
+    bus, tmp_path, monkeypatch
+):
     open_source = listen._open_source
 
     def link_went_down_after_the_last_read(spec):
@@ -318,29 +293,13 @@ def test_an_error_the_adapter_gives_only_at_its_close_is_the_stop_reason(bus, tm
     assert capture.close() and (bus.opened, bus.closed) == (1, 1)
     failure = capture.drain().failure
     assert isinstance(failure, OSError) and failure.errno == errno.ENETDOWN
-    meta = _meta(capture)
-    assert meta["stop_reason"] == f"OSError: {failure}" and meta["frames"] == 1
-
-
-def test_a_sidecar_that_cannot_be_put_in_place_leaves_none_and_ends_the_capture_as_failed(
-    bus, tmp_path, monkeypatch
-):
-    def fails(*_a):
-        raise OSError(errno.EIO, "Input/output error")
-
-    capture = _capture(tmp_path)
-    capture.open()
-    bus.inject(0x186, b"\x01")
-    _wait(lambda: capture.total == 1)
-    monkeypatch.setattr(listen.os, "replace", fails)
-    assert capture.close() and (bus.opened, bus.closed) == (1, 1)
-    failure = capture.drain().failure
-    assert isinstance(failure, OSError) and failure.errno == errno.EIO
-    assert _files(tmp_path) == [capture.file.name]
+    assert ended_by(failure) is Ended.LINK_DOWN and capture.total == 1
 
 
 @pytest.mark.parametrize("step", ["flush", "fsync"])
-def test_a_tail_that_did_not_reach_the_disk_is_the_stop_reason(bus, tmp_path, monkeypatch, step):
+def test_a_tail_that_did_not_reach_the_disk_ends_the_capture_with_a_write_error(
+    bus, tmp_path, monkeypatch, step
+):
     def fails(*_a):
         raise OSError(errno.EIO, "Input/output error")
 
@@ -376,8 +335,16 @@ def test_a_tail_that_did_not_reach_the_disk_is_the_stop_reason(bus, tmp_path, mo
     assert capture.close() and (bus.opened, bus.closed) == (1, 1)
     failure = capture.drain().failure
     assert isinstance(failure, OSError) and failure.errno == errno.EIO
-    meta = _meta(capture)
-    assert meta["stop_reason"] == f"OSError: {failure}" and meta["frames"] == 1 and meta["stopped"]
+    assert ended_by(failure) is Ended.WRITE_ERROR and capture.total == 1
+
+
+def test_why_a_capture_ended_is_told_from_its_failure():
+    assert ended_by(None) is Ended.CLOSED
+    assert ended_by(OSError(errno.ENETDOWN, "Network is down")) is Ended.LINK_DOWN
+    assert ended_by(OSError(errno.ENODEV, "No such device")) is Ended.READ_ERROR
+    assert ended_by(listen.ListenViolation("the adapter echoed a frame it sent")) is Ended.READ_ERROR
+    on_a_network_drive = listen.CaptureFileError(errno.ENETDOWN, "Network is down")
+    assert ended_by(on_a_network_drive) is Ended.WRITE_ERROR
 
 
 def test_frames_lost_before_the_host_read_them_are_counted(bus, tmp_path):
@@ -387,5 +354,4 @@ def test_frames_lost_before_the_host_read_them_are_counted(bus, tmp_path):
     bus.inject(0x186, b"\x01")
     _wait(lambda: capture.total == 2)
     capture.close()
-    meta = json.loads(capture.file.with_suffix(".meta.json").read_text(encoding="utf-8"))
-    assert (meta["frames"], meta["lost"]) == (2, 1)
+    assert (capture.total, capture.lost) == (2, 1)

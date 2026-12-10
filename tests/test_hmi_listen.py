@@ -1,6 +1,5 @@
 # ruff: noqa: F811  (the `app` fixture is imported from test_hmi and named again as each test's argument)
 
-import json
 import os
 import threading
 import time
@@ -10,7 +9,7 @@ import pytest
 from test_hmi import _connect, _pump, _recorder, _until, app  # noqa: F401  (app is a fixture)
 
 from dexmart.busrecord import EFF_FLAG, ERR_FLAG, RTR_FLAG
-from dexmart.listen import ListenRefused, Refusal
+from dexmart.listen import Ended, ListenRefused, Refusal
 from dexmart.transport import listen_mock
 
 
@@ -75,17 +74,16 @@ def _held_worker(app):
     return release
 
 
-def _wait_without_tk_events(cond, timeout=5.0):
-    end = time.monotonic() + timeout
-    while not cond():
-        assert time.monotonic() < end, "condition not met"
-        time.sleep(0.005)
-
-
 def _captures():
     from dexmart_hmi.listen_mode import capture_dir
 
     return sorted(capture_dir().glob("*"))
+
+
+def _hmi_log():
+    from dexmart_hmi import log
+
+    return log.path.read_text(encoding="utf-8")
 
 
 def test_the_tx_witness_sees_a_normal_connect(app, tx_witness):
@@ -180,15 +178,17 @@ def test_frames_from_other_nodes_show_in_the_window_and_go_to_the_file_the_statu
         "(1765360215.900000) can0 20000040#0000000000000000",
     ]
     assert capture.file.parent == tmp_path / "dexmart_hmi" / "captures"
-    meta = json.loads(capture.file.with_suffix(".meta.json").read_text(encoding="utf-8"))
-    assert meta["frames"] == 5 and meta["stop_reason"] == "closed"
+    assert _captures() == [capture.file]
     assert app.conn_text.cget("text") == "" and app.status_label.cget("text") == "連接埠未開啟"
-    assert str(capture.file) in win.status.cget("text")
+    assert "已取消勾選" in win.status.cget("text") and str(capture.file) in win.status.cget("text")
     with zipfile.ZipFile(app.export_diagnostics(tmp_path / "after.zip")) as z:
         assert [name for name in z.namelist() if name.startswith("listen/")] == [
-            f"listen/{capture.file.name}",
-            f"listen/{capture.file.with_suffix('.meta.json').name}",
+            f"listen/{capture.file.name}"
         ]
+        logged = "".join(z.read(name).decode("utf-8") for name in z.namelist() if name.startswith("logs/"))
+    file, size = str(capture.file), capture.file.stat().st_size
+    assert f"listen file={file!r} channel='can0' bitrate=1000000 proof='mock bus'" in logged
+    assert f"listen ended reason='closed by user' file={file!r} frames=5 bytes={size} " in logged
 
 
 def test_a_capture_over_the_zip_limit_is_named_in_the_zip_and_left_out(app, bus, tmp_path, monkeypatch):
@@ -200,39 +200,11 @@ def test_a_capture_over_the_zip_limit_is_named_in_the_zip_and_left_out(app, bus,
         bus.inject(0x706, b"\x05")
     _until(app, lambda: capture.total == 400)
     _stop_listening(app)
-    meta = capture.file.with_suffix(".meta.json")
-    limit = 4000
-    assert meta.stat().st_size < limit < capture.file.stat().st_size
-    monkeypatch.setattr(listen_mode, "ZIP_MAX_BYTES", limit)
+    size = capture.file.stat().st_size
+    monkeypatch.setattr(listen_mode, "ZIP_MAX_BYTES", size - 1)
     with zipfile.ZipFile(app.export_diagnostics(tmp_path / "diag.zip")) as z:
-        assert [name for name in z.namelist() if name.startswith("listen/")] == [f"listen/{meta.name}"]
-        assert f"listen {capture.file} " in z.read("info.txt").decode("utf-8")
-
-
-def test_a_capture_the_window_still_shows_as_running_goes_into_the_zip_without_a_sidecar(
-    app, bus, tmp_path, monkeypatch
-):
-    from dexmart_hmi.listen_mode import Off, On
-
-    def listed(path):
-        with zipfile.ZipFile(path) as z:
-            return [name for name in z.namelist() if name.startswith("listen/")]
-
-    _recorder(app, monkeypatch)
-    _listen(app)
-    capture = app.listen.state.capture
-    sidecar = capture.file.with_suffix(".meta.json")
-    bus.inject(0x706, b"\x05")
-    _until(app, lambda: capture.total == 1)
-    bus.unplug()
-    _wait_without_tk_events(sidecar.exists)
-    assert isinstance(app.listen.state, On)
-    assert listed(app.export_diagnostics(tmp_path / "running.zip")) == [f"listen/{capture.file.name}"]
-    _until(app, lambda: isinstance(app.listen.state, Off))
-    assert listed(app.export_diagnostics(tmp_path / "stopped.zip")) == [
-        f"listen/{capture.file.name}",
-        f"listen/{sidecar.name}",
-    ]
+        assert [name for name in z.namelist() if name.startswith("listen/")] == []
+        assert f"listen {capture.file} {size} bytes (not in this zip)" in z.read("info.txt").decode("utf-8")
 
 
 def test_the_send_widgets_are_off_while_listening_and_back_afterwards(app, bus, tmp_path):
@@ -565,9 +537,12 @@ def test_quit_closes_the_capture_in_every_state(app, bus, state, monkeypatch):
     _until(app, lambda: not app.worker.busy())
     _pump(app, 0.3)
     assert bus.opened == bus.closed and not [t for t in threading.enumerate() if t.name == "dexmart-listen"]
-    logs = [file for file in _captures() if file.suffix == ".log"]
-    assert len(logs) == (state in ("on", "closing"))
-    assert all(file.read_text(encoding="ascii").endswith("706#05\n") for file in logs)
+    recordings = _captures()
+    assert len(recordings) == (state in ("on", "closing"))
+    for file in recordings:
+        size = file.stat().st_size
+        assert file.read_text(encoding="ascii").endswith("706#05\n")
+        assert f"listen ended reason='quit' file={str(file)!r} frames=1 bytes={size} " in _hmi_log()
 
 
 def test_an_adapter_that_cannot_listen_only_is_refused_with_one_box(app, bus, monkeypatch):
@@ -597,9 +572,16 @@ def test_an_unplugged_adapter_ends_the_mode_and_frees_the_adapter(app, bus, monk
     bus.unplug()
     _until(app, lambda: isinstance(app.listen.state, Off))
     _pump(app, 0.3)
-    assert len(rec.errors) == 1 and str(capture.file) in rec.errors[0]
+    assert rec.errors == [] and rec.warnings == []
+    for shown in (win.status.cget("text"), app.status_label.cget("text")):
+        assert "轉接器讀取失敗" in shown and "mock adapter unplugged" in shown and str(capture.file) in shown
     assert not win.listen_only.get() and not app.adapter_taken and bus.closed == 1
-    assert capture.file.read_text(encoding="ascii").endswith("706#05\n")
+    assert capture.file.read_text(encoding="ascii").endswith("706#05\n") and _captures() == [capture.file]
+    size = capture.file.stat().st_size
+    assert (
+        f"listen ended reason='read error' file={str(capture.file)!r} frames=1 bytes={size} lost=0 "
+        "error='OSError: mock adapter unplugged'"
+    ) in _hmi_log()
 
 
 def _save_as(app, monkeypatch, dest):
@@ -726,3 +708,14 @@ def test_every_refusal_has_a_text_in_both_languages():
         texts = [refusal_text(ListenRefused(reason, "the detail")) for reason in Refusal]
         assert len(set(texts)) == len(Refusal) and all("the detail" in text for text in texts)
         assert [text.isascii() for text in texts] == [lang == "en"] * len(Refusal)
+
+
+def test_every_way_a_capture_ends_has_a_text_in_both_languages():
+    from dexmart_hmi.i18n import set_lang
+    from dexmart_hmi.listen_mode import ended_text
+
+    for lang in ("en", "zh_TW"):
+        set_lang(lang)
+        texts = [ended_text(ended) for ended in Ended]
+        assert len(set(texts)) == len(Ended)
+        assert [text.isascii() for text in texts] == [lang == "en"] * len(Ended)

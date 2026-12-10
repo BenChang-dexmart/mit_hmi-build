@@ -267,6 +267,40 @@ def test_the_file_and_the_stop_record_are_complete_before_a_slow_adapter_close(b
     assert capture.close() and (bus.opened, bus.closed) == (1, 1)
 
 
+@pytest.mark.parametrize("step", ["flush", "fsync"])
+def test_a_tail_that_did_not_reach_the_disk_is_the_stop_reason(bus, tmp_path, monkeypatch, step):
+    def fails(*_a):
+        raise OSError(errno.EIO, "Input/output error")
+
+    class NoFlush:
+        def __init__(self, file):
+            self._file = file
+
+        flush = fails
+
+        def __getattr__(self, name):
+            return getattr(self._file, name)
+
+    def open_a_file_that_cannot_flush(path, mode="r", **kwargs):
+        file = open(path, mode, **kwargs)  # noqa: SIM115  (the capture closes it)
+        return NoFlush(file) if str(path).endswith(".log") else file
+
+    monkeypatch.setattr(listen, "FLUSH_EVERY", 60.0)  # only the stop flushes
+    if step == "flush":
+        monkeypatch.setattr(listen, "open", open_a_file_that_cannot_flush, raising=False)
+    capture = _capture(tmp_path)
+    capture.open()
+    bus.inject(0x186, b"\x01")
+    _wait(lambda: capture.total == 1)
+    if step == "fsync":
+        monkeypatch.setattr(listen.os, "fsync", fails)
+    assert capture.close() and (bus.opened, bus.closed) == (1, 1)
+    failure = capture.drain().failure
+    assert isinstance(failure, OSError) and failure.errno == errno.EIO
+    meta = json.loads(capture.file.with_suffix(".meta.json").read_text(encoding="utf-8"))
+    assert meta["stop_reason"] == f"OSError: {failure}" and meta["frames"] == 1 and meta["stopped"]
+
+
 def test_frames_lost_before_the_host_read_them_are_counted(bus, tmp_path):
     capture = _capture(tmp_path)
     capture.open()

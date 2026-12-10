@@ -210,8 +210,9 @@ class Capture:
             try:
                 try:
                     _save(file)
-                finally:
-                    self._write_meta(source, started, stopped=time.time())
+                except OSError as exc:  # the tail may not be on the disk: not a clean stop
+                    self.failure = self.failure or exc
+                self._write_meta(source, started, stopped=time.time())
             finally:
                 source.close()
 
@@ -275,9 +276,8 @@ def _save(file) -> None:
     try:
         file.flush()
         os.fsync(file.fileno())
-    except OSError:
-        pass
-    file.close()
+    finally:
+        file.close()
 
 
 def _release(source: ListenSource | None, file) -> None:

@@ -26,11 +26,9 @@ class MockBus:
         self, raw_id: int, data: bytes = b"", *, dlc: int | None = None, t: float | None = None
     ) -> None:
         """A frame another node sent. raw_id carries the EFF/RTR/ERR bits, as on the wire."""
-        self._rx.put(
-            BusRecord.from_wire(
-                raw_id, len(data) if dlc is None else dlc, data, time.time() if t is None else t
-            )
-        )
+        dlc = len(data) if dlc is None else dlc
+        t = time.time() if t is None else t
+        self._rx.put(BusRecord.from_wire(raw_id, dlc, data, t))
 
     def unplug(self) -> None:
         self.unplugged = True
@@ -65,8 +63,7 @@ class MockListener:
 
 
 def open_listener(bitrate: int) -> MockListener:
-    bus = BUS
-    if not bus.listen_only:
+    if not BUS.listen_only:
         raise ListenRefused(Refusal.NO_LISTEN_ONLY, "mock")
-    bus.opened += 1
-    return MockListener(bus, bitrate)
+    BUS.opened += 1
+    return MockListener(BUS, bitrate)

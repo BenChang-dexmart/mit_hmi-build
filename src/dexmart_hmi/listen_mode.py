@@ -145,11 +145,13 @@ class ListenMode:
 
     def start(self) -> None:
         app = self.app
-        why = None if self.holds_adapter else self.refusal()
-        if self.holds_adapter or why:
+        if self.holds_adapter:
             self.sync()  # the box goes back to what the state is
-            if why:
-                app.warn("Mini-Master", why, parent=self._box_parent())
+            return
+        why = self.refusal()
+        if why:
+            self.sync()
+            app.warn("Mini-Master", why, parent=self._box_parent())
             return
         backend = str(app.settings["backend"])
         channel = detect.normalize_channel(backend, str(app.settings["channel"]))

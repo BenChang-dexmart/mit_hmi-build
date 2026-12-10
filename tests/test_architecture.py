@@ -514,3 +514,39 @@ def test_a_stop_frame_sent_without_counting_is_found():
 def test_an_sdo_stop_sent_without_counting_is_found(call, found):
     source = f"class Motor:\n    def clear(self):\n        {call}\n"
     assert uncounted_stop_senders(source) == (["clear"] if found else [])
+
+
+PIP_NAMES = {"serial": "pyserial", "can": "python-can", "usb": "pyusb", "gs_usb": "gs-usb"}
+
+
+def skipped_on_ci(tests: Path, workflow: str) -> list[str]:
+    """Tests that pytest.importorskip a hardware library the CI workflow does not install: they skip there and
+    the run stays green."""
+    installed = {word.partition("==")[0] for word in workflow.split() if "==" in word}
+    found = []
+    for path in sorted(tests.glob("test_*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if not (isinstance(node, ast.Call) and names_in(node.func) & {"importorskip"} and node.args):
+                continue
+            module = node.args[0]
+            if not (isinstance(module, ast.Constant) and isinstance(module.value, str)):
+                continue
+            package = PIP_NAMES.get(module.value.split(".")[0])
+            if package is not None and package not in installed:
+                found.append(f"{path.name}:{node.lineno} needs {package}")
+    return found
+
+
+def test_ci_installs_every_hardware_library_a_test_would_skip_without():
+    root = SRC.parent
+    workflow = (root / ".github" / "workflows" / "check.yml").read_text(encoding="utf-8")
+    assert skipped_on_ci(root / "tests", workflow) == []
+
+
+def test_a_test_that_would_skip_on_ci_is_found(tmp_path):
+    (tmp_path / "test_adapter.py").write_text(
+        'import pytest\n\npytest.importorskip("usb.core")\ncan = pytest.importorskip("can")\n',
+        encoding="utf-8",
+    )
+    workflow = '      - run: python -m pip install -q "pytest>=8" ruff==0.16.9 gs-usb==0.3.1 pyusb==1.3.1\n'
+    assert skipped_on_ci(tmp_path, workflow) == ["test_adapter.py:4 needs python-can"]

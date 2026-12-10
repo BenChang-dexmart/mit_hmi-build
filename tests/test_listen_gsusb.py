@@ -98,7 +98,7 @@ def test_the_feature_bit_is_read_before_the_only_start_and_that_start_is_listen_
         ("set_timing", {"prop_seg": 1, "phase_seg1": 12, "phase_seg2": 2, "sjw": 2, "brp": 3}),
         ("start", LISTEN_ONLY | HW_TIMESTAMP),
     ]
-    assert listener.bitrate == 1_000_000 and "0x13" in listener.proof and disposed == []
+    assert listener.bitrate == 1_000_000 and "0x13" in listener.listen_only_proof and disposed == []
 
 
 def test_an_adapter_without_hardware_timestamps_is_started_with_listen_only_alone(disposed):

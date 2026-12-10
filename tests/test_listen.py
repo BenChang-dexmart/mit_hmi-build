@@ -78,7 +78,7 @@ def test_every_frame_goes_to_the_file_in_order_and_the_screen_gets_the_last_2000
     assert capture.size == capture.file.stat().st_size
     ended = capture.drain()
     assert ended.ended and ended_by(ended.failure) is Ended.CLOSED and not _listen_threads()
-    assert (capture.bitrate, capture.proof, capture.lost) == (1_000_000, "mock bus", 0)
+    assert (capture.bitrate, capture.lost) == (1_000_000, 0)
     assert _files(tmp_path) == [capture.file.name]
 
 

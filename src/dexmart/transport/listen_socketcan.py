@@ -7,8 +7,6 @@ capture.
 
 Classical CAN only: the socket reads `struct can_frame` and never asks for CAN FD frames, so an interface with
 FD on is refused instead of recorded with its FD frames missing.
-
-Known limit: frames the socket's receive queue dropped are not counted (no SO_RXQ_OVFL).
 """
 
 import re
@@ -47,7 +45,7 @@ def link_ctrlmodes(text: str) -> frozenset[str] | None:
 
 class SocketCanListener:
     def __init__(self, sock, bitrate: int, proof: str):
-        self.bitrate, self.proof = bitrate, proof
+        self.bitrate, self.listen_only_proof = bitrate, proof
         self._sock = sock
         self._closed = False
         self._down: OSError | None = None  # the socket gave it after frames of the same read()

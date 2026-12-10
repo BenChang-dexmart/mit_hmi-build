@@ -12,13 +12,11 @@ Session on the same adapter.
 
 One thread per Capture, `dexmart-listen`, started by open(). It alone opens, reads and closes the source and
 the file.
-
-A recording is one candump -l log and ends at its last line. Nothing in it or beside it says it is whole: a
-frame the adapter or the socket queue dropped is not in it, and neither is one that came after the last read.
 """
 
 import collections
 import errno
+import logging
 import os
 import re
 import shutil
@@ -31,6 +29,8 @@ from pathlib import Path
 from typing import Protocol
 
 from .busrecord import BusRecord
+
+log = logging.getLogger(__name__)
 
 SCREEN_MAX = 2000  # records kept for drain(); the file has every one
 READ_TIMEOUT = 0.05  # s; bounds how long close() waits for the thread
@@ -65,7 +65,7 @@ class ListenViolation(Exception):
 
 
 class CaptureFileError(OSError):
-    """The capture file could not be written (disk full, drive removed)."""
+    pass
 
 
 class Ended(Enum):
@@ -76,7 +76,6 @@ class Ended(Enum):
 
 
 def ended_by(failure: BaseException | None) -> Ended:
-    """Why a capture ended, from `Drained.failure`."""
     if failure is None:
         return Ended.CLOSED
     if isinstance(failure, CaptureFileError):
@@ -97,7 +96,7 @@ class ListenSource(Protocol):
     """An adapter opened so that it cannot transmit. Used by the capture thread only."""
 
     bitrate: int  # what the adapter runs at
-    proof: str  # how listen-only was established
+    listen_only_proof: str
 
     def read(self, timeout: float) -> Sequence[BusRecord]:
         """Records that arrived, oldest first; empty after `timeout`. OSError when the adapter is gone or the
@@ -144,10 +143,9 @@ class Capture:
     def __init__(self, spec: ListenSpec, directory: Path):
         self.spec = spec
         self.log_channel = f"can{spec.channel}" if spec.channel.isdigit() else spec.channel
-        self.file: Path | None = None  # the log this capture created, once open() has returned
+        self.file: Path | None = None
         self.total = self.size = self.lost = 0
         self.bitrate = spec.bitrate  # what the adapter runs at, once open() has returned
-        self.proof = ""  # how listen-only was established, once open() has returned
         self.failure: BaseException | None = None  # why it ended on its own, once open() had returned
         self._directory = directory
         self._refused: BaseException | None = None
@@ -223,7 +221,8 @@ class Capture:
             finally:
                 path.unlink(missing_ok=True)
             raise
-        self.bitrate, self.proof, self.file = source.bitrate, source.proof, path
+        log.info("listen-only on %s: %s", self.log_channel, source.listen_only_proof)
+        self.bitrate, self.file = source.bitrate, path
         self._ready.set()
         try:
             self._record(source, file)
@@ -237,7 +236,6 @@ class Capture:
                 self.failure = self.failure or exc
 
     def _create(self):
-        """A log no other capture has: the name is taken by creating the file."""
         directory = self._directory
         safe = re.sub(r"[^A-Za-z0-9_.-]", "_", self.log_channel)
         stem = f"listen-{time.strftime('%Y%m%d-%H%M%S')}-{safe}"

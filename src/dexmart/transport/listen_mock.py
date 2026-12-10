@@ -33,7 +33,7 @@ BUS = MockBus()
 class MockListener:
     def __init__(self, bus: MockBus, bitrate: int):
         self.bitrate = bitrate
-        self.proof = "mock bus"
+        self.listen_only_proof = "mock bus"
         self._bus = bus
         self._closed = False
 

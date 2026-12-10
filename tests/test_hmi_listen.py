@@ -187,7 +187,7 @@ def test_frames_from_other_nodes_show_in_the_window_and_go_to_the_file_the_statu
         ]
         logged = "".join(z.read(name).decode("utf-8") for name in z.namelist() if name.startswith("logs/"))
     file, size = str(capture.file), capture.file.stat().st_size
-    assert f"listen file={file!r} channel='can0' bitrate=1000000 proof='mock bus'" in logged
+    assert "dexmart.listen: listen-only on can0: mock bus" in logged
     assert f"listen ended reason='closed by user' file={file!r} frames=5 bytes={size} " in logged
 
 
@@ -559,6 +559,31 @@ def test_an_adapter_that_cannot_listen_only_is_refused_with_one_box(app, bus, mo
     assert len(rec.errors) == 1 and "listen-only" in rec.errors[0]
     assert str(app.btn_connect.cget("state")) == "normal" and bus.opened == 0
     assert _captures() == []
+
+
+def test_an_open_that_timed_out_holds_the_adapter_until_it_is_released_and_leaves_no_recording(
+    app, bus, monkeypatch
+):
+    from dexmart import listen
+    from dexmart_hmi import listen_mode
+    from dexmart_hmi.listen_mode import Off
+
+    rec = _recorder(app, monkeypatch)
+    monkeypatch.setattr(listen, "OPEN_TIMEOUT", 0.1)
+    monkeypatch.setattr(listen_mode, "RELEASE_WAIT_S", 0.05)
+    adapter_answers = _slow_open(monkeypatch)
+    win = app.minimaster
+    win.show()
+    win.listen_only_box.invoke()
+    _until(app, lambda: rec.errors)
+    assert app.adapter_taken and app.status_label.cget("text") == "純監聽關閉中"
+    assert app.conn_text.cget("text") == "" and win.status.cget("text") == ""
+    app.connect()
+    assert not app._connecting
+    adapter_answers.set()
+    _until(app, lambda: isinstance(app.listen.state, Off))
+    assert len(rec.errors) == 1 and not app.adapter_taken and (bus.opened, bus.closed) == (1, 1)
+    assert _captures() == [] and win.status.cget("text") == ""
 
 
 def test_an_unplugged_adapter_ends_the_mode_and_frees_the_adapter(app, bus, monkeypatch):

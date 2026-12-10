@@ -90,7 +90,7 @@ def test_open_asks_for_error_frames_binds_and_only_then_reads_the_mode():
         ("bind", ("can0",)),
         ("ip", ["ip", "-details", "link", "show", "dev", "can0"]),
     ]
-    assert listener.bitrate == 500_000 and "LISTEN-ONLY" in listener.proof
+    assert listener.bitrate == 500_000 and "LISTEN-ONLY" in listener.listen_only_proof
 
 
 def _link(index, name, mode, bitrate=500_000):

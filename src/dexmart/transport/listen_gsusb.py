@@ -33,7 +33,7 @@ SAMPLE_POINT = 87.5  # as python-can's gs_usb bus, so the listener samples like 
 
 class GsUsbListener:
     def __init__(self, dev, bitrate: int, proof: str):
-        self.bitrate, self.proof = bitrate, proof
+        self.bitrate, self.listen_only_proof = bitrate, proof
         self._dev = dev
         self._frame_type = importlib.import_module("gs_usb.gs_usb_frame").GsUsbFrame
         self._closed = False

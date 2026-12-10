@@ -35,7 +35,12 @@ class Closing:
     capture: Capture
 
 
-State = Off | Opening | On | Closing
+@dataclass(frozen=True)
+class ReleasingFailedOpen:
+    capture: Capture
+
+
+State = Off | Opening | On | Closing | ReleasingFailedOpen
 
 
 class _Quiet:
@@ -177,13 +182,7 @@ class ListenMode:
             self._set(Off())
             return
         if not isinstance(result, BaseException):
-            log.info(
-                "listen",
-                file=str(capture.file),
-                channel=capture.log_channel,
-                bitrate=capture.bitrate,
-                proof=capture.proof,
-            )
+            log.info("listen", file=str(capture.file), channel=capture.log_channel, bitrate=capture.bitrate)
             self._set(On(capture))
             self._tick()
             return
@@ -191,7 +190,7 @@ class ListenMode:
         if capture.close(RELEASE_WAIT_S):
             self._set(Off())
         else:
-            self._set(Closing(capture))
+            self._set(ReleasingFailedOpen(capture))
             self._tick()
         text = refusal_text(result) if isinstance(result, ListenRefused) else describe(result)
         app = self.app
@@ -214,41 +213,40 @@ class ListenMode:
             app.after_cancel(self._job)
             self._job = None
         state = self.state
-        if not isinstance(state, (On, Closing)):
+        if not isinstance(state, (On, Closing, ReleasingFailedOpen)):
             return
         capture = state.capture
         drained = capture.drain()
         if not drained.ended:
             self._job = app.after(self.POLL_MS, self._tick)
-        file = capture.file
-        if file is None:  # the open failed; Closing lasts until the adapter is released
+        if isinstance(state, ReleasingFailedOpen):
             if drained.ended:
                 self._set(Off())
             return
-        self._show(capture, file, drained)
+        self._show(capture, drained)
         if drained.ended:
-            self._end(capture, file, drained.failure)
+            self._end(capture, drained.failure)
 
-    def _show(self, capture: Capture, file: Path, drained: Drained) -> None:
+    def _show(self, capture: Capture, drained: Drained) -> None:
         window = self.app.minimaster
         lines = [screen_line(record) for record in drained.records]
         if drained.skipped:
             lines.insert(0, "… " + T("{n} 幀未顯示", n=drained.skipped))
         if lines:
-            window.log.show(lines, file)
+            window.log.show(lines, capture.file)
         text = T(
             "純監聽 {c}　{b} bit/s　{n} 幀　{f}",
             c=capture.log_channel,
             b=capture.bitrate,
             n=drained.total,
-            f=file,
+            f=capture.file,
         )
         if capture.lost:
             text += "　" + T("溢位 {n} 次", n=capture.lost)
         window.status.configure(text=text)
 
-    def _end(self, capture: Capture, file: Path, failure: BaseException | None) -> None:
-        self._last = file
+    def _end(self, capture: Capture, failure: BaseException | None) -> None:
+        self._last = capture.file
         self._set(Off())
         ended = ended_by(failure)
         why = ended_text(ended)
@@ -258,7 +256,7 @@ class ListenMode:
             _log_ended(capture, ended.value, error=f"{type(failure).__name__}: {failure}")
             why += f"（{failure}）"
         app = self.app
-        text = T("純監聽已停止：{why}　{n} 幀　{f}", why=why, n=capture.total, f=file)
+        text = T("純監聽已停止：{why}　{n} 幀　{f}", why=why, n=capture.total, f=capture.file)
         app.minimaster.status.configure(text=text)
         if failure is not None:
             app.note(f"Mini-Master：{text}", theme.DANGER)
@@ -296,7 +294,6 @@ class ListenMode:
             app.conn_text.configure(text=T("純監聽 {c}　{b} bit/s", c=capture.log_channel, b=capture.bitrate))
 
     def recording(self) -> Path | None:
-        """The log of the capture that records now, else of the last one that ended, when it is on the disk."""
         state = self.state
         recorded_now = state.capture.file if isinstance(state, (On, Closing)) else None
         file = recorded_now or self._last

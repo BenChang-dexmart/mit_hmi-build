@@ -1,5 +1,6 @@
 import errno
 import json
+import os
 import threading
 import time
 from collections import namedtuple
@@ -47,6 +48,14 @@ def _listen_threads():
     return [t for t in threading.enumerate() if t.name == "dexmart-listen"]
 
 
+def _sidecar(capture):
+    return capture.file.with_suffix(".meta.json")
+
+
+def _meta(capture):
+    return json.loads(_sidecar(capture).read_text(encoding="utf-8"))
+
+
 def test_every_frame_goes_to_the_file_in_order_and_the_screen_gets_the_last_2000(bus, tmp_path):
     expected = []
     for n in range(3000):
@@ -77,14 +86,31 @@ def test_every_frame_goes_to_the_file_in_order_and_the_screen_gets_the_last_2000
     assert capture.drain().ended and not _listen_threads()
 
 
-def test_the_meta_file_exists_while_the_capture_runs(bus, tmp_path):
+def test_a_recording_has_no_sidecar_until_it_has_stopped(bus, tmp_path):
     capture = _capture(tmp_path)
     capture.open()
     try:
-        meta = json.loads(capture.file.with_suffix(".meta.json").read_text(encoding="utf-8"))
-        assert meta["file"] == capture.file.name and meta["started"] and "stopped" not in meta
+        bus.inject(0x186, b"\x01")
+        _wait(lambda: capture.total == 1)
+        assert _files(tmp_path) == [capture.file.name]
     finally:
         capture.close()
+    assert _files(tmp_path) == [capture.file.name, _sidecar(capture).name]
+    assert _meta(capture)["file"] == capture.file.name
+
+
+def test_a_sidecar_an_older_recording_left_is_not_taken_for_the_new_one(bus, tmp_path):
+    capture = _capture(tmp_path)
+    older = _sidecar(capture)
+    older.parent.mkdir(parents=True)
+    older.write_text('{"stop_reason": "closed"}\n', encoding="utf-8")
+    capture.open()
+    try:
+        assert _sidecar(capture) != older and not _sidecar(capture).exists()
+    finally:
+        capture.close()
+    assert older.read_text(encoding="utf-8") == '{"stop_reason": "closed"}\n'
+    assert _meta(capture)["file"] == capture.file.name
 
 
 def test_close_is_safe_twice_from_two_threads_and_before_open(bus, tmp_path):
@@ -232,7 +258,9 @@ def test_an_adapter_that_does_not_answer_in_time_fails_the_open_and_is_released_
     assert (bus.opened, bus.closed) == (1, 1) and _files(tmp_path) == [] and capture.close()
 
 
-def test_the_file_and_the_stop_record_are_complete_before_a_slow_adapter_close(bus, tmp_path, monkeypatch):
+def test_the_file_is_complete_before_a_slow_adapter_close_and_the_sidecar_comes_after_it(
+    bus, tmp_path, monkeypatch
+):
     closing, release = threading.Event(), threading.Event()
     open_source = listen._open_source
 
@@ -260,17 +288,68 @@ def test_the_file_and_the_stop_record_are_complete_before_a_slow_adapter_close(b
         _wait(closing.is_set)
         assert not capture.drain().ended and bus.closed == 0
         assert len(capture.file.read_text(encoding="ascii").splitlines()) == 3
-        meta = json.loads(capture.file.with_suffix(".meta.json").read_text(encoding="utf-8"))
-        assert (meta["frames"], meta["stop_reason"]) == (3, "closed") and meta["stopped"]
+        assert _files(tmp_path) == [capture.file.name]
     finally:
         release.set()
     assert capture.close() and (bus.opened, bus.closed) == (1, 1)
+    meta = _meta(capture)
+    assert (meta["frames"], meta["stop_reason"]) == (3, "closed") and meta["stopped"]
+
+
+def test_an_error_the_adapter_gives_only_at_its_close_is_the_stop_reason(bus, tmp_path, monkeypatch):
+    open_source = listen._open_source
+
+    def link_went_down_after_the_last_read(spec):
+        source = open_source(spec)
+        close = source.close
+
+        def close_and_raise():
+            close()
+            raise OSError(errno.ENETDOWN, "Network is down")
+
+        source.close = close_and_raise
+        return source
+
+    monkeypatch.setattr(listen, "_open_source", link_went_down_after_the_last_read)
+    capture = _capture(tmp_path)
+    capture.open()
+    bus.inject(0x186, b"\x01")
+    _wait(lambda: capture.total == 1)
+    assert capture.close() and (bus.opened, bus.closed) == (1, 1)
+    failure = capture.drain().failure
+    assert isinstance(failure, OSError) and failure.errno == errno.ENETDOWN
+    meta = _meta(capture)
+    assert meta["stop_reason"] == f"OSError: {failure}" and meta["frames"] == 1
+
+
+def test_a_sidecar_that_cannot_be_put_in_place_leaves_none_and_ends_the_capture_as_failed(
+    bus, tmp_path, monkeypatch
+):
+    def fails(*_a):
+        raise OSError(errno.EIO, "Input/output error")
+
+    capture = _capture(tmp_path)
+    capture.open()
+    bus.inject(0x186, b"\x01")
+    _wait(lambda: capture.total == 1)
+    monkeypatch.setattr(listen.os, "replace", fails)
+    assert capture.close() and (bus.opened, bus.closed) == (1, 1)
+    failure = capture.drain().failure
+    assert isinstance(failure, OSError) and failure.errno == errno.EIO
+    assert _files(tmp_path) == [capture.file.name]
 
 
 @pytest.mark.parametrize("step", ["flush", "fsync"])
 def test_a_tail_that_did_not_reach_the_disk_is_the_stop_reason(bus, tmp_path, monkeypatch, step):
     def fails(*_a):
         raise OSError(errno.EIO, "Input/output error")
+
+    fsync = os.fsync
+
+    def fsync_fails_for_the_log(fd):
+        if os.path.samestat(os.fstat(fd), capture.file.stat()):
+            fails()
+        fsync(fd)
 
     class NoFlush:
         def __init__(self, file):
@@ -293,11 +372,11 @@ def test_a_tail_that_did_not_reach_the_disk_is_the_stop_reason(bus, tmp_path, mo
     bus.inject(0x186, b"\x01")
     _wait(lambda: capture.total == 1)
     if step == "fsync":
-        monkeypatch.setattr(listen.os, "fsync", fails)
+        monkeypatch.setattr(listen.os, "fsync", fsync_fails_for_the_log)
     assert capture.close() and (bus.opened, bus.closed) == (1, 1)
     failure = capture.drain().failure
     assert isinstance(failure, OSError) and failure.errno == errno.EIO
-    meta = json.loads(capture.file.with_suffix(".meta.json").read_text(encoding="utf-8"))
+    meta = _meta(capture)
     assert meta["stop_reason"] == f"OSError: {failure}" and meta["frames"] == 1 and meta["stopped"]
 
 

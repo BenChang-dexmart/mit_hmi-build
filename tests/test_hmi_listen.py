@@ -158,10 +158,10 @@ def test_frames_from_other_nodes_show_in_the_window_and_go_to_the_file_the_statu
     with zipfile.ZipFile(path) as z:
         names = z.namelist()
         info = z.read("info.txt").decode("utf-8")
-        assert f"listen/{capture.file.name}" in names
-        assert f"listen/{capture.file.with_suffix('.meta.json').name}" in names
+        assert [name for name in names if name.startswith("listen/")] == [f"listen/{capture.file.name}"]
         assert "706#05" in z.read(f"listen/{capture.file.name}").decode("ascii")
     assert str(capture.file) in info
+    assert _captures() == [capture.file]
 
     _stop_listening(app)
     assert capture.file.read_text(encoding="ascii").splitlines() == [
@@ -177,7 +177,10 @@ def test_frames_from_other_nodes_show_in_the_window_and_go_to_the_file_the_statu
     assert app.conn_text.cget("text") == "" and app.status_label.cget("text") == "連接埠未開啟"
     assert str(capture.file) in win.status.cget("text")
     with zipfile.ZipFile(app.export_diagnostics(tmp_path / "after.zip")) as z:
-        assert f"listen/{capture.file.name}" in z.namelist()
+        assert [name for name in z.namelist() if name.startswith("listen/")] == [
+            f"listen/{capture.file.name}",
+            f"listen/{capture.file.with_suffix('.meta.json').name}",
+        ]
 
 
 def test_a_capture_over_the_zip_limit_is_named_in_the_zip_and_left_out(app, bus, tmp_path, monkeypatch):

@@ -12,9 +12,13 @@ Session on the same adapter.
 
 One thread per Capture, `dexmart-listen`, started by open(). It alone opens, reads and closes the source and
 the files.
+
+`<file>.meta.json` appears once the file is on the disk and the adapter is closed, and its `stop_reason` is
+"closed" or the first error. A file with no meta file beside it is still being recorded or was cut short.
 """
 
 import collections
+import contextlib
 import json
 import os
 import re
@@ -195,29 +199,26 @@ class Capture:
                 raise ListenRefused(Refusal.CLOSED)
             started = time.time()
             self.bitrate = source.bitrate
-            self._write_meta(source, started)
         except BaseException:
             try:
                 _release(source, file)
             finally:
                 self.file.unlink(missing_ok=True)
-                self.file.with_suffix(".meta.json").unlink(missing_ok=True)
             raise
         self._ready.set()
         try:
             self._record(source, file)
         except BaseException as exc:
             self.failure = exc
-        finally:
-            # The file and the stop record before the adapter: its close can outlast the wait of a quit
+        stopped = time.time()
+        # The file before the adapter: its close can outlast the wait of a quit. The first failure is the
+        # stop reason, and the steps after it still run.
+        for finish in (lambda: _save(file), source.close):
             try:
-                try:
-                    _save(file)
-                except OSError as exc:  # the tail may not be on the disk: not a clean stop
-                    self.failure = self.failure or exc
-                self._write_meta(source, started, stopped=time.time())
-            finally:
-                source.close()
+                finish()
+            except BaseException as exc:
+                self.failure = self.failure or exc
+        self._write_sidecar(source, started, stopped)
 
     def _create(self):
         directory = self.file.parent
@@ -229,6 +230,8 @@ class Capture:
             stem = self.file.stem
             for n in range(1, 100):
                 self.file = directory / (f"{stem}.log" if n == 1 else f"{stem}-{n}.log")
+                if self.file.with_suffix(".meta.json").exists():
+                    continue  # a sidecar without its file: it must not come to stand for this recording
                 try:
                     return open(self.file, "x", encoding="ascii", newline="\n")
                 except FileExistsError:
@@ -254,25 +257,34 @@ class Capture:
                 file.flush()
                 flushed, dirty = time.monotonic(), False
 
-    def _write_meta(self, source: ListenSource, started: float, stopped: float | None = None) -> None:
-        meta: dict[str, object] = {
+    def _write_sidecar(self, source: ListenSource, started: float, stopped: float) -> None:
+        """How the recording ended, and the only statement that it did: written last, whole or not at all."""
+        failure = self.failure
+        meta = {
             "file": self.file.name,
             "backend": self.spec.backend,
             "channel": self.spec.channel,
             "bitrate": source.bitrate,
             "listen_only_proof": source.proof,
             "started": started,
+            "stopped": stopped,
+            "stop_reason": "closed" if failure is None else f"{type(failure).__name__}: {failure}",
+            "frames": self.total,
+            "lost": self.lost,
+            "bytes": self.size,
         }
-        if stopped is not None:
-            reason = "closed" if self.failure is None else f"{type(self.failure).__name__}: {self.failure}"
-            meta |= {
-                "stopped": stopped,
-                "stop_reason": reason,
-                "frames": self.total,
-                "lost": self.lost,
-                "bytes": self.size,
-            }
-        self.file.with_suffix(".meta.json").write_text(json.dumps(meta, indent=1) + "\n", encoding="utf-8")
+        sidecar = self.file.with_suffix(".meta.json")
+        unfinished = sidecar.with_name(sidecar.name + ".tmp")
+        try:
+            with open(unfinished, "w", encoding="utf-8") as file:
+                file.write(json.dumps(meta, indent=1) + "\n")
+                file.flush()
+                os.fsync(file.fileno())
+            os.replace(unfinished, sidecar)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                unfinished.unlink()
+            raise
 
 
 def _save(file) -> None:

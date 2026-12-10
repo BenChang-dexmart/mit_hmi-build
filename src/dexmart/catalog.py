@@ -7,6 +7,8 @@ from .driverlist import DriverFile, language
 from .errors import ConfigError
 from .params import ParamSpec
 
+ENGINEER_LEVEL = 3  # A_HMI: .mdi2 Lv 1 rows need master level 3 (password)
+
 
 @dataclass(frozen=True)
 class Entry:
@@ -38,15 +40,18 @@ class Entry:
             return self.zero_means
         return raw if self.scale == 1 else raw * self.scale
 
-    def check_raw(self, raw: int, *, table: bool = False) -> int:
+    def check_raw(self, raw: int, *, table: bool = False, ranged: bool = True) -> int:
         """Validate a raw register value. With a partial mask only the masked bits are range-checked.
         An enum row takes any member. With table=True (a Default/Max/Min write) the whole word must lie within
         the file's Min..Max, mask or not: an MIT enum member can exceed it (01-11 = 6 against Max 5), and a
-        table word with reserved bits set is outside it (05-30: 65534 against 0..1)."""
+        table word with reserved bits set is outside it (05-30: 65534 against 0..1). ranged=False
+        (Motor.unrestricted) keeps only what the register can hold: an int of 16 bits."""
         if isinstance(raw, bool) or not isinstance(raw, int):
             raise ConfigError(f"{self.id}: raw value must be an int, got {raw!r}")
         if not 0 <= raw <= 0xFFFF:
             raise ConfigError(f"{self.id}: raw {raw} outside 0..65535")
+        if not ranged:
+            return raw
         if self.enum is not None:
             if raw not in self.enum:
                 raise ConfigError(f"{self.id}: {raw} not in {sorted(self.enum)}")
@@ -57,7 +62,7 @@ class Entry:
             raise ConfigError(f"{self.id}: raw {checked} outside {self.raw_min}..{self.raw_max}")
         return raw
 
-    def to_raw(self, value: float) -> int:
+    def to_raw(self, value: float, *, ranged: bool = True) -> int:
         if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
             raise ConfigError(f"{self.id}: {value!r} is not a finite number")
         raw = round(value / self.scale)
@@ -65,7 +70,18 @@ class Entry:
             raise ConfigError(
                 f"{self.id}: {value} is not a multiple of {self.scale} {self.unit or ''}".rstrip()
             )
-        return self.check_raw(raw)
+        return self.check_raw(raw, ranged=ranged)
+
+
+def write_refusal(entry: Entry, access_level: int) -> str | None:
+    """Why a parameter row is not written at this access level, or None. A row the file marks reserved and
+    gives no name (its meaning is UNKNOWN) and an engineer-level row (.mdi2 Lv 1) both need access level 3,
+    as A_HMI writes every PA at a master level above 0."""
+    if entry.unnamed and access_level < ENGINEER_LEVEL:
+        return f"{entry.id} is reserved in the parameter file; it needs access level {ENGINEER_LEVEL}"
+    if entry.lv == "1" and access_level < ENGINEER_LEVEL:
+        return f"{entry.id} is an engineer-level parameter; it needs access level {ENGINEER_LEVEL}"
+    return None
 
 
 # Files for MIT firmware (spec A §4). OMS2/OMJ1 V0100 predate MIT in their text, so their reserved MIT rows

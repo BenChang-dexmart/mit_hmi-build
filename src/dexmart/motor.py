@@ -14,7 +14,7 @@ from . import mit
 from . import monitor as _monitor
 from . import nmt as _nmt
 from . import pdo as _pdo
-from .catalog import Entry, build_catalog
+from .catalog import ENGINEER_LEVEL, Entry, build_catalog, write_refusal
 from .driverlist import DriverFile, driver_file_for, firmware_matches, load_driver_file, modbus_to_sdo
 from .eds import OdEntry
 from .errors import (
@@ -69,7 +69,6 @@ PARAMETER_RESET, IO_FUNCTION_RESET, CLEAR_WARNING_HISTORY = 0x0020, 0x0021, 0x00
 # sub 00h and 7Ch answer 06020000 (no such object).
 ACCESS_LEVEL_INDEX, ACCESS_LEVEL_SUB = 0x3064, 0x7B
 NET_IO_X, NET_IO_Y = 0x3014, 0x301E  # VAR objects, sub 00h
-ENGINEER_LEVEL = 3  # A_HMI: .mdi2 Lv 1 rows need master level 3 (password)
 # controlword, mode, targets, offsets (§17)
 _CIA402_COMMANDS = frozenset({0x6040, 0x6060, 0x60FF, 0x6071, 0x607A, 0x60B0, 0x60B1, 0x60B2})
 _UNSET = object()
@@ -81,17 +80,6 @@ class _Stopped(SafetyError):
 
 # SafetyError and ConfigError mean nothing was sent (errors.py); an SDO abort means the drive refused it
 _NOT_SENT = (SafetyError, ConfigError, ClosedBeforeSendError, SdoAbortError)
-
-
-def write_refusal(entry: Entry, access_level: int) -> str | None:
-    """Why a parameter row is not written at this access level, or None. A row the file marks reserved and
-    gives no name (its meaning is UNKNOWN) and an engineer-level row (.mdi2 Lv 1) both need access level 3,
-    as A_HMI writes every PA at a master level above 0."""
-    if entry.unnamed and access_level < ENGINEER_LEVEL:
-        return f"{entry.id} is reserved in the parameter file; it needs access level {ENGINEER_LEVEL}"
-    if entry.lv == "1" and access_level < ENGINEER_LEVEL:
-        return f"{entry.id} is an engineer-level parameter; it needs access level {ENGINEER_LEVEL}"
-    return None
 
 
 def _is_net_io_input_row(param: ParamId) -> bool:
@@ -274,9 +262,9 @@ class Motor:
         self._catalog: dict[str, Entry] | None = None
         self._limits: mit.MitLimits | None = None
         self._write_blocked = False
-        # A_HMI master level 0..3 that write_refusal() is asked with; Controller.access_level sets it. A plain
-        # int read once under _op_lock by each write: a caller on the Tk thread never waits behind an SDO.
-        self.access_level = 0
+        # Controller.access_level (A_HMI master level 0..3, asked by write_refusal()) and .unrestricted: plain
+        # values read under _op_lock by each write, so a caller on the Tk thread never waits behind an SDO.
+        self.access_level, self.unrestricted = 0, False
         self._state: MotorState | None = None
         self._seq = 0
         self._cond = threading.Condition()
@@ -351,8 +339,9 @@ class Motor:
     def _require_control(self) -> None:
         """Gate for every path that can make the motor produce force: MIT prepare(), Multi-Drive and CiA 402
         prepare(), Net IO X."""
-        driver = self.driver
-        firmware = self.identity.firmware_version
+        driver, firmware = self.driver, self.identity.firmware_version
+        if self.unrestricted:
+            return
         if driver is None or not driver.has_ddi2:
             raise SafetyError(
                 f"node {self.node}: firmware {firmware!r} has no DRIVERLIST file with a .ddi2; control is refused"
@@ -516,7 +505,7 @@ class Motor:
         """Write an engineering value within the DRIVERLIST range, then read it back. Returns the raw value."""
         with self._op_lock:  # the file that converts the value is the file the write is checked against
             driver = self._require_driver()
-            raw = self.param_info(pid).to_raw(value)
+            raw = self.param_info(pid).to_raw(value, ranged=not self.unrestricted)
         return self._write(pid, raw, target, confirm=confirm, driver=driver)
 
     def write_raw(
@@ -622,7 +611,7 @@ class Motor:
         raw: the value to write. CiA 402 being on does not refuse a write that is itself a stop."""
         route = object_route(entry.index)
         stop_write = raw is not None and object_is_stop(entry.index, raw)
-        if isinstance(route, ObjectRefusal):
+        if isinstance(route, ObjectRefusal) and not self.unrestricted:
             return f"{entry.index:04X}h is {route.reason}"
         if self.access_level < ENGINEER_LEVEL:
             return f"object writes need access level {ENGINEER_LEVEL}"
@@ -641,7 +630,8 @@ class Motor:
             ("Net IO", route is not ObjectPath.NET_IO and self._net_io_written),
             ("Multi-Drive", any(md.running for md in multidrive)),
         )
-        return next((f"{name} control is on: stop it first" for name, on in running if on), None)
+        on = () if self.unrestricted else (name for name, on in running if on)
+        return next((f"{name} control is on: stop it first" for name in on), None)
 
     def _check_object_write(self, entry: OdEntry, raw: int | None = None) -> None:
         reason = self.object_write_refusal(entry, raw)
@@ -667,7 +657,7 @@ class Motor:
         Net IO stop, also when the download failed."""
         with self._session.stops_first() if not raw else contextlib.nullcontext():
             refusal = self.net_io_stop_refusal()
-        if refusal:
+        if refusal and not (raw and self.unrestricted):
             raise SafetyError(f"{refusal}; {where} not written")
         failure: BaseException | None = None
         try:
@@ -736,7 +726,7 @@ class Motor:
         if not (comm and entry.sub == 1):
             return
         owner = _pdo.default_cob_owner(raw)
-        if not raw & 0x80000000 and owner not in (None, self.node):
+        if not raw & 0x80000000 and owner not in (None, self.node) and not self.unrestricted:
             raise SafetyError(
                 f"node {self.node}: {raw & 0x7FF:03X}h is a PDO COB-ID of node {owner}; {where} not written"
             )
@@ -744,9 +734,8 @@ class Motor:
     def _forget_pdo_object(self, index: int) -> None:
         """Before a write to a PDO communication or mapping object: the cached mapping no longer holds."""
         kind, n = ("rpdo" if index < _pdo.COMM_BASE["tpdo"] else "tpdo"), (index & 0x1FF) + 1
-        if kind == "rpdo" and any(
-            md is not None and md.rpdo == n for md in (self._multidrive, self._multidrive_lite)
-        ):
+        multidrive = (self._multidrive, self._multidrive_lite)
+        if kind == "rpdo" and not self.unrestricted and any(md and md.rpdo == n for md in multidrive):
             raise SafetyError(
                 f"node {self.node}: RPDO{n} carries the Multi-Drive commands and their FREE stop; not changed"
             )
@@ -791,8 +780,8 @@ class Motor:
             self._check_rule(entry, page_select=page_select)
             if target in LIMIT_TABLES:
                 self._check_limit_table(entry)
-            raw = entry.check_raw(raw, table=target in LIMIT_TABLES)
-            joint_gain = raw and (index, sub) in _JOINT_GAIN_OBJECTS
+            raw = entry.check_raw(raw, table=target in LIMIT_TABLES, ranged=not self.unrestricted)
+            joint_gain = raw and (index, sub) in _JOINT_GAIN_OBJECTS and not self.unrestricted
             if joint_gain and self._cia402 is not None and self._cia402.enabled:
                 # Basic Joint Control gains act at once: Ks >= 300 oscillated on the PJI106 (bench 2026-11-12),
                 # and Kp pulls the shaft back to the 607Ah recorded at enable. Under _op_lock, as the check in
@@ -815,18 +804,18 @@ class Motor:
         Stop paths (CiA 402 stop words) do not come through here."""
         if self._session.control_stopped:
             raise ClosedBeforeSendError("session is closing; SDO writes are refused")
-        if self._write_blocked:
+        if self._write_blocked and not self.unrestricted:
             raise SafetyError(
                 f"node {self.node}: an earlier write ended with its result unknown; "
                 "create a new Controller and re-read before writing"
             )
         driver = self.driver
-        if driver is None:
+        if driver is None and not self.unrestricted:
             raise ConfigError(
                 f"node {self.node}: no DRIVERLIST file for firmware {self.identity.firmware_version!r}; "
                 "SDO writes are refused"
             )
-        if need_published and not driver.published and self.access_level < ENGINEER_LEVEL:
+        if driver and need_published and not driver.published and self.access_level < ENGINEER_LEVEL:
             raise ConfigError(
                 f"node {self.node}: its DRIVERLIST file {driver.source} is not a published file; "
                 f"SDO writes need access level {ENGINEER_LEVEL}"
@@ -865,7 +854,7 @@ class Motor:
             raise
 
     def _check_mask(self, pid: str, mask: int, index: int, sub: int, raw: int) -> None:
-        if mask != 0xFFFF:
+        if mask != 0xFFFF and not self.unrestricted:
             current = self._sdo.read_u16(index, sub)
             if (raw ^ current) & ~mask & 0xFFFF:
                 raise SafetyError(f"{pid}: only bits 0x{mask:04X} may change (current 0x{current:04X})")
@@ -889,12 +878,12 @@ class Motor:
             raise SafetyError(
                 f"node {self.node}: {entry.id} Default/Max/Min writes need access level {ENGINEER_LEVEL}"
             )
-        if entry.check_drive_range:
+        if entry.check_drive_range and not self.unrestricted:
             raise SafetyError(
                 f"node {self.node}: {entry.id}'s range comes from params.json, not the parameter file; "
                 "its Default/Max/Min are not written"
             )
-        if entry.raw_min < 0:
+        if entry.raw_min < 0 and not self.unrestricted:
             raise SafetyError(f"node {self.node}: {entry.id} is signed; its Default/Max/Min are not written")
         with self._cond:
             mit_on = self._mit_active
@@ -909,7 +898,7 @@ class Motor:
             )
             if on
         ]
-        if running:
+        if running and not self.unrestricted:
             raise SafetyError(
                 f"node {self.node}: {', '.join(running)} control is in force; {entry.id}'s Default/Max/Min "
                 "are not written"
@@ -929,7 +918,7 @@ class Motor:
         now[target] = raw
         lo, hi = now["min"], now["max"]
         for t, name in (("default", "Default"), ("eep", "EEP"), ("ram", "RAM")):
-            if not lo <= now[t] <= hi:
+            if not lo <= now[t] <= hi and not self.unrestricted:
                 raise ConfigError(
                     f"node {self.node} {pid}: {name} {now[t]} would be outside Min {lo}..Max {hi}; "
                     f"{raw} not sent"
@@ -956,7 +945,7 @@ class Motor:
         limit_table = target in LIMIT_TABLES
         if limit_table:
             self._check_limit_order(pid, target, raw, expected)
-        elif entry.check_drive_range:
+        elif entry.check_drive_range and not self.unrestricted:
             self._check_drive_range(pid, raw)
         if stop is not None and stop():
             raise _Stopped(f"node {self.node}: stopped before {pid} was sent; not written")
@@ -1267,6 +1256,8 @@ class Motor:
         if logic is None and self.net_io_logic_row:
             logic = self._net_io_logic()
         refusal = self.net_io_stop_refusal(logic)
+        if x and self.unrestricted:
+            return logic
         if x and refusal:
             raise SafetyError(refusal)
         if logic:
@@ -1524,7 +1515,7 @@ class Motor:
         Not seen here: a write by another tool (A_HMI) or by an earlier Controller (e.g. one whose write
         timed out) without Configure. A reset communication does not clear it (whether it applies RAM: UNKNOWN)."""
         with self._cond:
-            if self._mode_pending:
+            if self._mode_pending and not self.unrestricted:
                 raise SafetyError(
                     f"node {self.node}: 01-11 was written but not applied; power-cycle or reset the node, "
                     "or call configure(confirm=True), then prepare() again"
@@ -1918,7 +1909,8 @@ class Motor:
             raise SafetyError(f"node {self.node}: {reason}")
 
     def _check_net_io_row(self, param: ParamId, target: str) -> None:
-        if self._net_io_written and target in WRITE_TARGETS and _is_net_io_input_row(param):
+        on = self._net_io_written and not self.unrestricted
+        if on and target in WRITE_TARGETS and _is_net_io_input_row(param):
             raise SafetyError(
                 f"node {self.node}: {param} is not written while Net IO X may be on; "
                 "clear X first (an acknowledged X = 0, or a stop), then write"
@@ -1927,12 +1919,12 @@ class Motor:
     def _check_row_writable(self, pid: str, raw: int, target: str) -> None:
         entry = self.param_info(pid)
         self._check_rule(entry)
-        raw = entry.check_raw(raw)
+        raw = entry.check_raw(raw, ranged=not self.unrestricted)
         param = ParamId.parse(pid)
         self._check_net_io_row(param, target)
         index, sub = param.address(target)
         self._check_mask(pid, entry.writable_mask, index, sub, raw)
-        if entry.check_drive_range:
+        if entry.check_drive_range and not self.unrestricted:
             self._check_drive_range(pid, raw)
 
     def check_many(self, values: dict[str, int], target: str) -> dict[str, DexmartError]:
@@ -1973,7 +1965,8 @@ class Motor:
             raise ConfigError(f"writes go to 'ram' or 'eep', not {target!r}")
         if target == "eep" and not confirm:
             raise SafetyError("EEPROM write needs confirm=True")
-        plan = [(pid, self.param_info(pid).check_raw(raw)) for pid, raw in sorted(values.items())]
+        ranged = not self.unrestricted
+        plan = [(p, self.param_info(p).check_raw(raw, ranged=ranged)) for p, raw in sorted(values.items())]
         self._check_batch_node_id(values)
         with self._op_lock:  # every gate is checked before the first download
             self._check_pinned_locked(driver, "the batch")
@@ -2029,7 +2022,7 @@ class Motor:
         generation = self._mode_generation()
         self._require_mode_applied()
         mode = self.read_raw("01-11", "ram")
-        if mode != mit.MIT_CONTROL_MODE:
+        if mode != mit.MIT_CONTROL_MODE and not self.unrestricted:
             raise SafetyError(
                 f"node {self.node}: RAM 01-11 = {mode}; MIT control needs {mit.MIT_CONTROL_MODE}"
             )
@@ -2183,7 +2176,7 @@ class Motor:
             raise SafetyError("set_zero needs confirm=True")
         self._require_mit_id()
         with self._op_lock:
-            if self.mit_on and not in_motor_mode:
+            if self.mit_on and not in_motor_mode and not self.unrestricted:
                 raise SafetyError(f"node {self.node}: set_zero in motor mode; send FD (disable) first")
             self._require_prepared()
             self._session.send(Frame(self.node, mit.SET_ZERO))

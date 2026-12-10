@@ -6,6 +6,7 @@ that no write gate blocks, the same idea as disable() for MIT.
 """
 
 import logging
+import sys
 import threading
 import time
 
@@ -313,7 +314,7 @@ class Cia402:
         m._require_control()
         m._require_mode_applied()
         mode = m.read_raw("01-11", "ram")
-        if mode != 5:
+        if mode != 5 and not m.unrestricted:
             raise SafetyError(f"node {m.node}: RAM 01-11 = {mode}; CiA 402 over CAN needs 5 (CIA402_CAN)")
         with m._cond:  # compare and set as one step against _invalidate_modes
             if m._mode_gen != generation:
@@ -526,7 +527,7 @@ class Cia402:
             )
 
     def _require_no_gains(self) -> None:
-        for pid in BASIC_JOINT_GAINS:
+        for pid in () if self._motor.unrestricted else BASIC_JOINT_GAINS:
             gain = self._motor.read_raw(pid, "ram")
             if gain:
                 raise SafetyError(
@@ -539,7 +540,7 @@ class Cia402:
         the page method that writes it: refused, never changed. Unlike those methods, a velocity or torque
         target of 0 needs no cap (the enable check asks for 0; a 607Ah of 0 is a position and meets the CSP
         step), and no prepare() or mode is required. The mode is 6060h and 6061h both, since 6061h may lag
-        6060h."""
+        6060h. To an unrestricted motor only the caps apply, where one is set or readable."""
         if index == 0x6060:
             self._require_not_operating()
             return
@@ -596,19 +597,19 @@ class Cia402:
         enable_operation() would first set something: a target of _ZERO_TARGET, 607Ah = 6064h in CSP and Basic
         Joint, the Basic Joint torque terms and gains. With bit 4 it also starts a PP move (move_to() checks
         6081h first) or homing (the HMI's timeout and travel guard watch only the runs its window starts)."""
-        modes = self._modes()
+        modes, limited = self._modes(), not self._motor.unrestricted
         if BASIC_JOINT in modes:
             self._require_no_gains()
         zero = {_ZERO_TARGET[mode] for mode in modes if mode in _ZERO_TARGET}
         if BASIC_JOINT in modes:
             zero.update((0x6071, 0x60B2, 0x60FF))
-        for target in sorted(zero):
+        for target in sorted(zero) if limited else ():
             if value := self.read_object(target):
                 raise SafetyError(
                     f"{target:04X}h = {value} acts the moment operation is enabled: write 0 first, or enable "
                     "from the CiA 402 page"
                 )
-        if modes & {CSP, BASIC_JOINT}:
+        if modes & {CSP, BASIC_JOINT} and limited:
             target, position = self.read_object(0x607A), self.position()
             if target != position:
                 raise SafetyError(
@@ -616,7 +617,7 @@ class Cia402:
                     f"{position} first, or enable from the CiA 402 page"
                 )
         if raw & NEW_SET_POINT:
-            if HOMING in modes:
+            if HOMING in modes and limited:
                 raise SafetyError(
                     "homing starts from the CiA 402 page: its timeout and travel guard watch only its own runs"
                 )
@@ -647,6 +648,8 @@ class Cia402:
         self._write(0x6060, 0, mode, f"modes of operation = {mode}", stop=stop)
 
     def _require_not_operating(self) -> None:
+        if self._motor.unrestricted:
+            return
         if self.state() == "operation_enabled":
             raise SafetyError("a mode change while operation is enabled: disable operation first")
         if self._enable_word:
@@ -663,11 +666,11 @@ class Cia402:
             raise SafetyError("this set-point can move the motor: pass confirm=True")
         self._require_prepared()
         modes = (modes,) if isinstance(modes, int) else modes
-        shown = self.mode_display()
-        if shown not in modes:
+        shown, free = self.mode_display(), self._motor.unrestricted
+        if shown not in modes and not free:
             need = " or ".join(f"{m} ({MODES[m]})" for m in modes)
             raise SafetyError(f"mode display is {shown}; this needs mode {need}")
-        if self.state() != "operation_enabled":
+        if self.state() != "operation_enabled" and not free:
             raise SafetyError("drive is not in operation_enabled")
         self.enabled = True  # enabled elsewhere or not: close() must disable voltage
         return shown
@@ -690,6 +693,8 @@ class Cia402:
             limit = self.read_object(0x607F)
         except SdoAbortError:
             limit = 0
+        if not limit and self._motor.unrestricted:
+            return sys.maxsize, "no cap"
         if not limit:
             raise SafetyError(
                 f"node {self._motor.node}: no velocity cap: 607Fh (Max profile velocity) is 0 or unreadable "
@@ -790,6 +795,8 @@ class Cia402:
 
     def _check_torque(self, torque: int) -> None:
         limit = self.torque_limit()
+        if limit is None and self._motor.unrestricted:
+            return
         if limit is None:
             raise SafetyError(
                 f"node {self._motor.node}: 6072h (Max torque) is 0 or unreadable: no torque cap"
@@ -810,6 +817,8 @@ class Cia402:
     def _check_csp_step(self, position: int) -> None:
         limit, _ = self._velocity_cap()
         last = self.csp_target
+        if last is None and self._motor.unrestricted:
+            return
         if last is None:
             raise SafetyError("no CSP target yet: call enable_operation(confirm=True) in CSP first")
         allowed = limit * min(time.monotonic() - self._csp_time, CSP_STEP_S)

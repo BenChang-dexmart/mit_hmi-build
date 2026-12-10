@@ -110,7 +110,7 @@ class MultiDrive:
         m._require_control()
         m._require_mode_applied()
         mode = m.read_raw("01-11", "ram")
-        if mode not in (0, 1, 2):
+        if mode not in (0, 1, 2) and not m.unrestricted:
             raise SafetyError(
                 f"node {m.node}: RAM 01-11 = {mode}; Multi-Drive PDO mapping needs 0, 1 or 2 (§16)"
             )

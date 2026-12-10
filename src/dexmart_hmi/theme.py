@@ -562,9 +562,10 @@ class CellPaint:
     the cell of each row in `colours` (iid -> foreground). It shows the cell's own text after the next sync and
     keeps the row's stripe and selection colours."""
 
-    def __init__(self, tree: ttk.Treeview, column: str):
+    def __init__(self, tree: ttk.Treeview, column: str, on_double=None):
         self.tree = tree
         self.column = column
+        self.on_double = on_double  # called with the row selected, as the tree's own <Double-1> does
         self.colours: dict[str, str] = {}
         self.labels: dict[str, tk.Label] = {}
         self._due = False
@@ -618,13 +619,25 @@ class CellPaint:
     def _make(self, iid: str) -> tk.Label:
         tree = self.tree
         label = tk.Label(tree, anchor="w", padx=4, pady=0, borderwidth=0, font=("TkHeadingFont",))
-        for sequence in ("<Button-1>", "<Double-1>", "<ButtonRelease-1>"):
-            label.bind(sequence, lambda e, s=sequence, w=label: self._forward(w, s, e))
+        label.bind("<Button-1>", lambda e, i=iid: self._press(i, e))
+        label.bind("<Double-1>", lambda _e, i=iid: self._double(i))
         label.bind("<MouseWheel>", lambda e: tree.yview_scroll(-1 if e.delta > 0 else 1, "units"))
         label.bind("<Button-4>", lambda _e: tree.yview_scroll(-1, "units"))
         label.bind("<Button-5>", lambda _e: tree.yview_scroll(1, "units"))
         self.labels[iid] = label
         return label
 
-    def _forward(self, label: tk.Label, sequence: str, event) -> None:
-        self.tree.event_generate(sequence, x=label.winfo_x() + event.x, y=label.winfo_y() + event.y)
+    def _press(self, iid: str, event) -> None:
+        """Select the row as the tree does (Ctrl toggles). No event is forwarded to the tree: a generated
+        press would break Tk's double-click detection."""
+        self.tree.focus_set()
+        if event.state & 0x4:
+            self.tree.selection_toggle(iid)
+        else:
+            self.tree.selection_set(iid)
+        self.tree.focus(iid)
+
+    def _double(self, iid: str) -> None:
+        self.tree.selection_set(iid)
+        if self.on_double:
+            self.on_double(None)

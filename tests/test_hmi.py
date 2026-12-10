@@ -3055,6 +3055,35 @@ def test_a_click_on_the_painted_state_cell_selects_its_row(app):
     assert diag.tree.selection() == ("Diag17",)
 
 
+def test_a_double_click_on_the_painted_state_cell_does_what_one_on_the_tree_cell_does(app, monkeypatch):
+    _connect(app)
+    diag = _show_diag(app)
+    shown = []
+    monkeypatch.setattr(app, "info", lambda *a, **k: shown.append(a))
+    monkeypatch.setattr(app.pages["params"], "edit", lambda pid: shown.append(pid))
+    label = diag.state_cells.labels["Diag17"]
+    x, y = label.winfo_x() + 5, label.winfo_y() + 5
+    for _ in range(2):  # two quick presses make Tk's own <Double-1>
+        diag.tree.event_generate("<Button-1>", x=x, y=y, time=1000)
+    app.update()
+    via_tree = list(shown)
+    assert via_tree  # an IO row is no editable value: the same hint box as for any measured row
+    shown.clear()
+    diag.tree.selection_remove("Diag17")
+    for _ in range(2):
+        label.event_generate("<Button-1>", x=5, y=5, time=5000)
+    app.update()
+    assert shown == via_tree and diag.tree.selection() == ("Diag17",)
+
+
+def test_a_monitor_window_opened_after_a_page_change_starts_on_that_page(multi, monkeypatch):
+    monkeypatch.setattr(multi, "confirm", lambda *a, **k: True)
+    multi.controller.motors[7].dynamic_page = 1
+    multi.open_axis_monitor(7)
+    page = multi.axis_windows[7].page
+    assert page.page.get() == "Page1"
+
+
 def _io_state_colours(diag):
     return {k: diag.state_cells.colours.get(k) for k in ("Diag16", "Diag17")}
 

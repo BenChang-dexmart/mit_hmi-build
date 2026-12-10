@@ -1313,6 +1313,7 @@ class MonitorPage(Page):
         super().on_connected(motor)
         self._dynamic_ok = False  # Dynamic writes RAM 09-17: ask again for every axis
         self._use_driver(motor.driver)
+        self.follow_page(motor)  # a window opened later starts on the page the axis already shows
         self._backoff = 0
         if self._job is None:
             self._tick()
@@ -1691,7 +1692,7 @@ class DiagnosisPage(Page):
         self.tree.frame.pack(fill="both", expand=True)
         self.tree.bind("<Double-1>", self._edit)
         self.tree.bind("<<TreeviewSelect>>", self._show_desc)
-        self.state_cells = theme.CellPaint(self.tree, "value")
+        self.state_cells = theme.CellPaint(self.tree, "value", self._edit)
         self.rows: dict = {}
         self._job = None
         self._pending = False

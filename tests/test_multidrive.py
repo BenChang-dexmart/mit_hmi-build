@@ -2,7 +2,7 @@ import pytest
 
 from dexmart import multidrive as md
 from dexmart import pdo
-from dexmart.errors import ConfigError, SafetyError
+from dexmart.errors import ClosedBeforeSendError, ConfigError, SafetyError
 
 
 def test_command_codes():
@@ -142,6 +142,16 @@ def test_any_write_to_the_rpdo_takes_its_stop_until_prepare(md_rig, same):
         m.jog(60, confirm=True)
         assert controller.run_stops([motor]) == {}
         assert drive.rpdo_log[-1][1][(0x3051, 1)] == 5
+
+
+def test_a_write_closed_before_send_keeps_the_rpdo(md_rig):
+    """Codex 2cec0f2: close() can refuse the download before it is sent; its FREE must still go out."""
+    controller, motor, drive = md_rig
+    m = motor.multidrive()
+    n = m.prepare()
+    with pytest.raises(ClosedBeforeSendError), md.rpdo_object_download(motor, 0x1600 + n - 1):
+        raise ClosedBeforeSendError("closing")
+    assert (m.rpdo, m.prepared) == (n, True)
 
 
 def test_commands_need_prepare(md_rig):

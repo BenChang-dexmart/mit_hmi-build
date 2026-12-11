@@ -1858,9 +1858,9 @@ class DiagnosisPage(Page):
             return T("此列由 03／04 組參數決定，請到參數分頁修改 03-xx／04-xx。")
         return T("此項為量測值，無法修改。")
 
-    def _edit(self, _event):
-        sel = self.tree.selection()
-        r = self.rows.get(sel[0]) if sel else None
+    def _edit(self, event=None):
+        # a double click edits the row under the pointer, never the selection; no pointer: the selected row
+        r = self.rows.get(self.tree.identify_row(event.y) if event else next(iter(self.tree.selection()), ""))
         if r is None:
             return
         pid = self._param_id(r)

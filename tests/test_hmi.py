@@ -3192,6 +3192,29 @@ def test_a_double_click_on_the_painted_state_cell_does_what_one_on_the_tree_cell
     assert shown == via_tree and diag.tree.selection() == ("Diag17",)
 
 
+def test_a_replayed_press_after_a_key_move_never_edits_the_selected_row(app, monkeypatch):
+    _connect(app)
+    diag = _show_diag(app)
+    tree = diag.tree
+    shown = []
+    monkeypatch.setattr(app, "info", lambda title, *a, **k: shown.append(title))
+    monkeypatch.setattr(app.pages["params"], "edit", lambda pid: shown.append(pid))
+    label = diag.state_cells.labels["Diag16"]
+    other = tree.next("Diag16")
+    assert other == "Diag17"
+    names = {diag.rows[other].name, diag._param_id(diag.rows[other])}
+    tree.focus_force()
+    app.update()
+    tree.event_generate("<Button-1>", x=label.winfo_x() - 2, y=label.winfo_y() + 5, time=1000)
+    tree.event_generate("<ButtonRelease-1>", x=label.winfo_x() - 2, y=label.winfo_y() + 5, time=1020)
+    tree.event_generate("<Down>")
+    app.update()
+    assert tree.selection() == (other,)
+    label.event_generate("<Button-1>", x=2, y=5, time=1100)
+    app.update()
+    assert not names & set(shown)
+
+
 def test_a_monitor_window_opened_after_a_page_change_starts_on_that_page(multi, monkeypatch):
     monkeypatch.setattr(multi, "confirm", lambda *a, **k: True)
     multi.controller.motors[7].dynamic_page = 1

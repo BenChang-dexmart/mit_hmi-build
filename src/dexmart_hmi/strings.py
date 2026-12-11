@@ -106,7 +106,7 @@ TABLE: dict[str, str] = {
     "請先中斷連線，再勾選「純監聽」。": "Disconnect first, then tick Listen only.",
     "正在中斷連線，請稍候再勾選「純監聽」。": "Still disconnecting: wait a moment, then tick Listen only.",
     "請先關閉「連線設定」視窗。": "Close the Connection settings window first.",
-    "UART 連線不能純監聽。": "A UART link cannot listen only.",
+    "純監聽不支援 Modbus ASCII。": "Listen only does not support Modbus ASCII.",
     "這種連線介面不能純監聽": "This interface cannot listen only",
     "gs_usb 介面的純監聽只支援 Windows；Linux 請改用 gs_usb（SocketCAN）介面": "Listen only on the gs_usb interface is for Windows; on Linux use the gs_usb (SocketCAN) interface",
     "找不到 gs_usb 轉接器": "No gs_usb adapter found",

@@ -8,7 +8,7 @@ import pytest
 
 from dexmart.busrecord import EFF_FLAG, ERR_FLAG, RTR_FLAG, FrameKind
 from dexmart.listen import ListenRefused, Refusal
-from dexmart.transport.listen_socketcan import link_ctrlmodes, open_listener
+from dexmart.transport.listen_socketcan import CAN_RAW_ERR_FILTER, link_ctrlmodes, open_listener
 
 pytestmark = pytest.mark.skipif(not hasattr(socket, "AF_CAN"), reason="SocketCAN is Linux only")
 
@@ -86,7 +86,7 @@ def _open(mode="<LISTEN-ONLY> "):
 def test_open_asks_for_error_frames_binds_and_only_then_reads_the_mode():
     listener, _sock, events = _open()
     assert events == [
-        ("setsockopt", socket.SOL_CAN_RAW, socket.CAN_RAW_ERR_FILTER, socket.CAN_ERR_MASK),
+        ("setsockopt", socket.SOL_CAN_RAW, CAN_RAW_ERR_FILTER, socket.CAN_ERR_MASK),
         ("bind", ("can0",)),
         ("ip", ["ip", "-details", "link", "show", "dev", "can0"]),
     ]

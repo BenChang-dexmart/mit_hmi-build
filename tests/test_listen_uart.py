@@ -154,3 +154,29 @@ def test_close_releases_the_port_once(line):
     source.close()
     source.close()
     assert (line.opened, line.closed) == (1, 1)
+
+
+@pytest.mark.skipif(not hasattr(os, "openpty"), reason="needs a pseudo-terminal")
+def test_a_port_held_by_a_link_or_a_listener_is_refused_to_the_other():
+    pytest.importorskip("serial")
+    from dexmart.transport.modbus_serial import ModbusSerialTransport
+
+    def listener(port):
+        return listen_uart.open_listener(port, 115200)
+
+    def link(port):
+        return ModbusSerialTransport(port, 115200)
+
+    for first, second in ((listener, listener), (listener, link), (link, listener), (link, link)):
+        ours, theirs = os.openpty()
+        try:
+            port = os.ttyname(theirs)
+            holder = first(port)
+            try:
+                with pytest.raises(OSError, match="cannot open serial port"):
+                    second(port)
+            finally:
+                holder.close()
+        finally:
+            os.close(ours)
+            os.close(theirs)

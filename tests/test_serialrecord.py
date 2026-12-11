@@ -181,3 +181,17 @@ def test_the_log_line_has_the_time_the_port_the_kind_and_the_bytes():
     )
     assert unframed(b"\x00\xff", 1765360215.5).log_line("COM3") == "(1765360215.500000) COM3 RAW 00 FF"
     assert not framed(READ_5).lost
+
+
+def test_a_reply_whose_first_eight_bytes_pass_as_a_request_check_is_one_reply_frame():
+    reply = bytes.fromhex("01 03 06 12 34 56 73 B9 00 00 00")
+    assert modbus.crc16(reply[:6]) == int.from_bytes(reply[6:8], "little"), (
+        "the trap: 8 bytes with a right CRC"
+    )
+    assert RtuSplitter().feed(reply, T0) == [framed(reply)]
+    request = modbus.read_request(1, 0, 3)
+    assert RtuSplitter().feed(request, T0) == [framed(request)]
+
+
+def test_a_port_name_outside_ascii_still_gives_a_line():
+    assert "/dev/\\u99ac\\u9054 RAW 01" in unframed(b"\x01").log_line("/dev/馬達")

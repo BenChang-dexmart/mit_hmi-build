@@ -71,6 +71,7 @@ def open_listener(port: str, baud: int, line: tuple[int, str, int] = (8, "N", 1)
             xonxoff=False,
             rtscts=False,
             dsrdtr=False,
+            exclusive=True,  # POSIX flock: a link or another listener on this port is refused
         )
         link.dtr = False
         link.rts = False

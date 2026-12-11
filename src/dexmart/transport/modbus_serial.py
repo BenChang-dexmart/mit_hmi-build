@@ -100,6 +100,7 @@ class ModbusSerialTransport:
                     parity=parity,
                     stopbits=stopbits,
                     timeout=0.02,
+                    exclusive=True,  # POSIX flock: a listener or another link on this port is refused
                     write_timeout=WRITE_TIMEOUT_S + MAX_FRAME[protocol] * char_bits / baudrate,
                 )
             except Exception as exc:  # pyserial raises SerialException (an OSError) or ValueError

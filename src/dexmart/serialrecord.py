@@ -41,7 +41,13 @@ class SerialRecord:
 
     def log_line(self, channel: str) -> str:
         """`(time) port RTU|RAW bytes`: the time as in a candump log, the bytes in hex with spaces."""
+        channel = channel.encode("ascii", "backslashreplace").decode("ascii")  # the capture file is ASCII
         return f"({self.t:.6f}) {channel} {'RTU' if self.framed else 'RAW'} {self.data.hex(' ').upper()}"
+
+
+def _quantity_fits(function: int, quantity: int) -> bool:
+    """Modbus limits: 1..2000 bits for FC1/FC2, 1..125 registers for FC3/FC4."""
+    return 1 <= quantity <= (2000 if function in (1, 2) else 125)
 
 
 def frame_lengths(head: bytes) -> list[int]:
@@ -50,7 +56,11 @@ def frame_lengths(head: bytes) -> list[int]:
     if function & 0x80:
         lengths = {5} if function & 0x7F in KNOWN_FUNCTIONS else set()
     elif function in READS:
-        lengths = {8, 5 + head[2]}  # request; reply with its byte count
+        lengths = {5 + head[2]}  # reply with its byte count
+        if len(head) < 6 or _quantity_fits(
+            function, int.from_bytes(head[4:6], "big")
+        ):  # quantity not yet seen
+            lengths.add(8)  # request
     elif function in WRITES_OF_ONE:
         lengths = {8}  # the reply repeats the request
     elif function in WRITES_OF_MANY:

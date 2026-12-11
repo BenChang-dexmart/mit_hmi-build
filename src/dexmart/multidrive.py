@@ -7,9 +7,11 @@ block, the same way disable() works for MIT. The motion commands take stop=, ask
 before the frame: a true answer refuses the command.
 """
 
-from .errors import ConfigError, SafetyError
+import contextlib
+
+from .errors import ConfigError, SafetyError, SdoAbortError
 from .frame import Frame
-from .pdo import MapEntry, PdoMapping, default_cob_id
+from .pdo import COMM_BASE, MapEntry, PdoMapping, default_cob_id
 
 MULTI_DRIVE = {  # §15.1, Echo codes
     "ISTOP": 0,
@@ -86,13 +88,35 @@ def split32(value: int) -> tuple[int, int]:
     return (hi - 0x10000 if hi & 0x8000 else hi), (lo - 0x10000 if lo & 0x8000 else lo)
 
 
+@contextlib.contextmanager
+def rpdo_object_download(motor, index: int):
+    """Around every SDO download of a motor. One to a communication or mapping object of an RPDO (1400h..17FFh)
+    takes that RPDO from the command set prepare() found on it: its stops pack FREE for 3051h / 305Bh, and
+    the RPDO may carry other objects or no longer take the frame. Until prepare() finds the set again it has
+    no stop of its own: _stop_on_close() sends nothing. A download the drive aborts changed nothing, so the
+    RPDO and its stops stay."""
+    aborted = False
+    try:
+        yield
+    except SdoAbortError:
+        aborted = True
+        raise
+    finally:
+        if not aborted and COMM_BASE["rpdo"] <= index < COMM_BASE["tpdo"]:
+            for md in (motor._multidrive, motor._multidrive_lite):
+                if md is not None and md.rpdo == (index & 0x1FF) + 1:
+                    md.rpdo, md.prepared = None, False
+
+
 class MultiDrive:
     """Create through Motor.multidrive() or Motor.multidrive_lite(). Call prepare() first."""
 
     def __init__(self, motor, *, lite: bool = False):
         self._motor = motor
         self.lite = lite
-        self.rpdo: int | None = None  # kept for stops even after prepared is cleared
+        # kept for stops even after prepared is cleared; None again after a write to that RPDO's objects
+        self.rpdo: int | None = None
+        self._lifted = False  # prepare() passed a 01-11 check only because the motor was unrestricted
         self.prepared = False  # cleared by a reset, boot-up or 01-11 write: motion needs prepare() again
         self.motion_sent = False
         self.running = False  # a motion command went out and no stop since (Motor.write_object refuses)
@@ -110,7 +134,7 @@ class MultiDrive:
         m._require_control()
         m._require_mode_applied()
         mode = m.read_raw("01-11", "ram")
-        if mode not in (0, 1, 2):
+        if mode not in (0, 1, 2) and not m.unrestricted:
             raise SafetyError(
                 f"node {m.node}: RAM 01-11 = {mode}; Multi-Drive PDO mapping needs 0, 1 or 2 (§16)"
             )
@@ -131,8 +155,8 @@ class MultiDrive:
                             f"node {m.node}: 01-11 may have changed during prepare(); call it again"
                         )
                     self.mode = mode
-                    self.prepared = True
-                m._register_stop(self._stop_on_close)
+                    self._lifted, self.prepared = mode not in (0, 1, 2) or m._mode_pending, True
+                m._register_stop(self._stop_or_report)
                 return n
         name = "Multi-Drive Lite" if self.lite else "Multi-Drive"
         # the mapping is built at power-on from EEP 01-11 (v8 §9.2.2, §16); Configure does not rebuild it (bench
@@ -149,6 +173,15 @@ class MultiDrive:
             if self.lite
             else [cmd, _int16(data1, "data1"), _int16(data2, "data2")]
         )
+
+    @property
+    def prepared(self) -> bool:
+        """As Cia402.prepared: one the flag let through counts while the flag holds; a lower level clears none."""
+        return self._prepared and (not self._lifted or self._motor.unrestricted)
+
+    @prepared.setter
+    def prepared(self, value: bool) -> None:
+        self._prepared = value
 
     def _require_prepared(self) -> int:
         if self.rpdo is None or not self.prepared:
@@ -196,6 +229,24 @@ class MultiDrive:
     def _stop_on_close(self) -> None:
         if self.motion_sent and self.rpdo is not None:
             self._stop("FREE")
+
+    def _stop_or_report(self) -> None:
+        """The registered stop (run_stop_actions, so Esc and close): FREE, or an error when a run has no FREE to
+        send because its RPDO was written (rpdo_object_download). NMT keeps calling _stop_on_close."""
+        self._stop_on_close()
+        if self.running and self.rpdo is None:
+            raise SafetyError(
+                f"node {self._motor.node}: Multi-Drive FREE not sent, its RPDO was written after the run"
+            )
+
+    def _refuse_rpdo_write(self) -> None:
+        """Before Motor.write_object changes an object of this RPDO: only an unrestricted motor sends it, as
+        asked and with no FREE before it."""
+        m = self._motor
+        if not m.unrestricted:
+            raise SafetyError(
+                f"node {m.node}: RPDO{self.rpdo} carries the Multi-Drive commands and their FREE stop; not changed"
+            )
 
     @staticmethod
     def _need(confirm: bool, name: str) -> None:

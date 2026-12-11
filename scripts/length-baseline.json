@@ -1,6 +1,6 @@
 {
- "src/dexmart/motor.py": 2274,
+ "src/dexmart/motor.py": 2271,
  "src/dexmart_hmi/app.py": 2780,
- "src/dexmart_hmi/minimaster.py": 1287,
- "src/dexmart_hmi/pages.py": 4304
+ "src/dexmart_hmi/minimaster.py": 1264,
+ "src/dexmart_hmi/pages.py": 4303
 }

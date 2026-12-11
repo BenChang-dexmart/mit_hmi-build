@@ -17,7 +17,7 @@ from .errors import (
     TransportError,
 )
 from .frame import Frame
-from .motor import WATCHDOG_DEFAULT, Motor, MotorState
+from .motor import ENGINEER_LEVEL, WATCHDOG_DEFAULT, Motor, MotorState
 from .nmt import NMT_ID, NmtCommand
 from .params import load_params
 from .pdo import SYNC_ID
@@ -45,6 +45,7 @@ class Controller:
             raise
         self._motors: dict[int, Motor] = {}
         self._access_level = 0
+        self._unrestricted = False
         self._closed = False
         self.last_mit_errors: dict[int, Exception] = {}
         self._mit_calls: collections.deque = collections.deque()
@@ -146,6 +147,31 @@ class Controller:
         self._access_level = level
         for motor in list(self._motors.values()):
             motor.access_level = level
+        if level < ENGINEER_LEVEL:
+            self.unrestricted = False
+
+    @property
+    def unrestricted(self) -> bool:
+        """True lifts, for every motor: the control gate, "a control is on", the block after an unknown result,
+        the 01-11 checks of prepare(), the file and drive ranges, the object-write rules, Net IO X != 0 under
+        inverted logic. What stays: every stop and the latch after one, confirm=True, what cannot be encoded or
+        sent, a value or file that changed since it was shown, X = 0 under inverted logic (it is the stop), the
+        caps the caller set. Only at access level 3; a lower level clears it. The HMI sets it with the level;
+        a script that only sets the level keeps every refusal. Clearing it changes no other state: each
+        call asks the flag when it acts. A Multi-Drive or CiA 402 prepare() that passed a 01-11 check only
+        under the flag (another mode, or 01-11 written and not applied) counts while the flag holds; one that
+        needed no lift stays good, so a run's zero set-point still goes out. MIT ranges read under the flag
+        serve, once it is gone, only the stream in force (without them its next frame is refused, the
+        watchdog sends FD and a held load drops); a new enable() needs prepare() again."""
+        return self._unrestricted
+
+    @unrestricted.setter
+    def unrestricted(self, lifted: bool) -> None:
+        if lifted and self._access_level < ENGINEER_LEVEL:
+            raise ConfigError(f"unrestricted needs access level {ENGINEER_LEVEL}")
+        self._unrestricted = bool(lifted)
+        for motor in list(self._motors.values()):
+            motor.unrestricted = self._unrestricted
 
     def add_motor(self, node: int, *, watchdog: float | None = WATCHDOG_DEFAULT) -> Motor:
         """watchdog: seconds without send_mit after enable before the SDK sends FD; None turns it off."""
@@ -154,8 +180,10 @@ class Controller:
         if node in self._motors:
             raise ConfigError(f"node {node} already added")
         motor = Motor(self._session, node, self._params, watchdog=watchdog)
-        motor.access_level = self._access_level
         self._motors[node] = motor
+        # after the insert: a level or flag change on another thread sets it on every motor in _motors
+        motor.access_level = self._access_level
+        motor.unrestricted = self._unrestricted
         return motor
 
     def probe_node(self, node: int) -> bool:
@@ -285,11 +313,12 @@ class Controller:
             if command != NmtCommand.START:
                 # Multi-Drive has no stop but the RPDO FREE, and RPDOs are not processed outside Operational
                 # (mock; hardware UNKNOWN): stop first. A failed stop raises and no NMT is sent. Frames for
-                # every motor first, then SDO stops, which can wait sdo_timeout each (as in close()).
+                # every motor first, then SDO stops, which can wait sdo_timeout each (as in close()). A command
+                # set whose RPDO was written since prepare() has no FREE to send, as at close().
                 for motor in affected:
                     for md in (motor._multidrive, motor._multidrive_lite):
-                        if md is not None and md.motion_sent:
-                            md.free()
+                        if md is not None:
+                            md._stop_on_close()
                 for motor in affected:
                     if motor._cia402 is not None and motor._cia402.enabled:
                         motor._cia402.disable_voltage()  # SDO: not processed in Stopped (CiA 301)

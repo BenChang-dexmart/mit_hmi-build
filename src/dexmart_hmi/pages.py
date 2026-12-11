@@ -40,7 +40,9 @@ from dexmart.params import LIMIT_TABLES
 from dexmart.snapshot import Snapshot, load_pelb, save_pelb
 
 from . import log, theme
+from .fields import int_in, mit_range, snap_value, tau_refusal
 from .i18n import T
+from .minimaster import RunKind
 from .param_search import param_matches
 from .worker import JobCancelled, MitStreamer, brief, describe
 
@@ -337,7 +339,7 @@ class CalcDialog(tk.Toplevel):
         target = self.target.get()
         table = target in LIMIT_TABLES
         try:
-            raw = self.entry.check_raw(int(self.display.get()), table=table)
+            raw = self.entry.check_raw(int(self.display.get()), table=table, ranged=not self.app.unrestricted)
         except Exception as exc:
             self.app.error(self.title(), str(exc), parent=self)
             return
@@ -1944,25 +1946,6 @@ def estimated_output_deg(inc: int) -> float:
     return inc * 360 / (INC_PER_MOTOR_REV * GEAR_RATIO)
 
 
-def _int_in(text: str, lo: int, hi: int, name: str) -> int:
-    """An integer from lo to hi. Anything else raises ValueError with the reason; never clamped."""
-    try:
-        value = int(text)
-    except ValueError:
-        value = None
-    if value is None or not lo <= value <= hi:
-        raise ValueError(
-            T(
-                "{name} 要是 {lo} ~ {hi} 之間的整數（目前：「{v}」），未送出。",
-                name=name,
-                lo=lo,
-                hi=hi,
-                v=text,
-            )
-        )
-    return value
-
-
 CIA402_LOG_FIELDS = (
     "time",
     "node",
@@ -2493,7 +2476,7 @@ class Cia402Page(ToolPage):
 
     def pick_mode(self, key: str) -> None:
         """Shows one mode's panel. Refused while the drive may be energized: the mode is set by Enable."""
-        if key != self.mode_key and self.active():
+        if key != self.mode_key and (self._busy or (self.active() and not self.app.unrestricted)):
             return self._warn(T("CiA 402 仍啟用或有指令未完成，請先按 Disable Voltage 再切換模式。"))
         self.mode_key = key
         for k, panel in self.panels.items():
@@ -2735,7 +2718,8 @@ class Cia402Page(ToolPage):
         c = m.cia402()
         if self._busy:
             return self._warn(T("上一個 CiA 402 指令還沒完成，請稍候。"))
-        if c.enabled:
+        free = self.app.unrestricted
+        if c.enabled and (self._hm_run or not free):  # this Enable ends the homing watch: never during a run
             return self._warn(T("CiA 402 仍啟用：請先按 Disable Voltage。"))
         if not c.prepared:
             return self._warn(T("請先 Prepare"))
@@ -2746,14 +2730,20 @@ class Cia402Page(ToolPage):
         try:
             # only the fields this mode applies are checked: a blank unused field never blocks an Enable
             vmax = (
-                _int_in(self.tq_vmax_inc.get(), 1, TQ_VMAX_MAX, T("力矩模式速度上限 (inc/s)"))
+                int_in(self.tq_vmax_inc.get(), 1, TQ_VMAX_MAX, T("力矩模式速度上限 (inc/s)"), free=free)
                 if key == "pt"
-                else _int_in(self.vmax_inc.get(), 1, VMAX_MAX, T("速度上限 vmax (inc/s)"))
+                else int_in(self.vmax_inc.get(), 1, VMAX_MAX, T("速度上限 vmax (inc/s)"), free=free)
             )
             acc = (
-                _int_in(self.acc_inc.get(), 1, ACC_MAX, T("加減速 (inc/s²)")) if key in ("pp", "pv") else None
+                int_in(self.acc_inc.get(), 1, ACC_MAX, T("加減速 (inc/s²)"), free=free)
+                if key in ("pp", "pv")
+                else None
             )
-            torque = _int_in(self.torque_pm.get(), 1, TORQUE_MAX, T("力矩上限 (‰)")) if key == "pt" else None
+            torque = (
+                int_in(self.torque_pm.get(), 1, TORQUE_MAX, T("力矩上限 (‰)"), free=free)
+                if key == "pt"
+                else None
+            )
         except ValueError as exc:
             return self._warn(str(exc))
         gen = self.app.stop_gen
@@ -2788,17 +2778,17 @@ class Cia402Page(ToolPage):
                 check()
                 cap = None
                 if key == "pt":  # read before anything is written: no cap, no Enable
-                    limit = c.torque_limit()
-                    if limit is None:
+                    limit, limited = c.torque_limit(), not self.app.unrestricted
+                    if limit is None and limited:
                         raise SafetyError(
                             T("驅動器的 6072h（最大扭矩）是 0 或讀不到：沒有力矩上限，不能 Enable PT。")
                         )
-                    cap = min(torque, limit)
+                    cap = torque if limit is None else min(torque, limit)
                     # the speed limit of these modes lives in this program: without the drive's own CAN
                     # timeout a crash or a pulled cable leaves the last torque on (bench 2026-11-16: with
                     # 05-23 = 500 the drive faults 0.5 s after the last frame). RAM only says it was written:
                     # whether Configure applied it cannot be read
-                    if m.read_raw("05-23", "ram") == 0:
+                    if limited and m.read_raw("05-23", "ram") == 0:
                         raise SafetyError(
                             T(
                                 "05-23（CAN 通訊逾時）是 0：程式關閉或 CAN 斷線時驅動器會保持最後的力矩。請把 05-23 設成非 0（例如 500）並按 Configure，再 Enable PT。"
@@ -2931,7 +2921,7 @@ class Cia402Page(ToolPage):
         if cap is None:
             return self._warn(T("請先 Enable"))
         try:
-            value = 0 if zero else _int_in(self.inputs[key].get(), -cap, cap, name)
+            value = 0 if zero else int_in(self.inputs[key].get(), -cap, cap, name)
         except ValueError as exc:
             return self._warn(str(exc))
         unit = "‰" if torque else " inc/s"
@@ -3085,10 +3075,11 @@ class Cia402Page(ToolPage):
         if m is None:
             return
         try:
-            method = _int_in(self.inputs["hm"].get(), -128, 127, T("Homing method（6098h）"))
+            method = int_in(self.inputs["hm"].get(), -128, 127, T("Homing method（6098h）"))
         except ValueError as exc:
             return self._warn(str(exc))
-        if self._hm_methods is not None and method not in self._hm_methods:
+        free = self.app.unrestricted
+        if self._hm_methods is not None and method not in self._hm_methods and not free:
             return self._warn(
                 T(
                     "驅動器不支援 Homing method {n}。支援的 method：{list}",
@@ -3097,8 +3088,8 @@ class Cia402Page(ToolPage):
                 )
             )
         try:
-            timeout = _int_in(self.hm_timeout_s.get(), 1, HM_TIMEOUT_MAX, T("Homing 逾時 (秒)"))
-            travel = _int_in(self.hm_travel_inc.get(), 1, HM_TRAVEL_MAX, T("Homing 行程上限 (inc)"))
+            timeout = int_in(self.hm_timeout_s.get(), 1, HM_TIMEOUT_MAX, T("Homing 逾時 (秒)"), free=free)
+            travel = int_in(self.hm_travel_inc.get(), 1, HM_TRAVEL_MAX, T("Homing 行程上限 (inc)"), free=free)
         except ValueError as exc:
             return self._warn(str(exc))
         if method == 37:
@@ -3189,8 +3180,9 @@ class Cia402Page(ToolPage):
         if self._busy:
             return self._warn(T("上一個 CiA 402 指令還沒完成，請稍候。"))
         try:
-            window = _int_in(self.window_inc.get(), 1, WINDOW_MAX, T("安全窗口 ±N (inc)"))
-            target = _int_in(self.target.get(), POS_MIN, POS_MAX, T("目標位置 (inc)"))
+            free = self.app.unrestricted
+            window = int_in(self.window_inc.get(), 1, WINDOW_MAX, T("安全窗口 ±N (inc)"), free=free)
+            target = int_in(self.target.get(), POS_MIN, POS_MAX, T("目標位置 (inc)"))
         except ValueError as exc:
             return self._warn(str(exc))
         center = self.center
@@ -3253,16 +3245,17 @@ class Cia402Page(ToolPage):
     def do_quick_stop(self):
         self._stop("quick_stop", T("Quick stop"), lambda c: c.quick_stop())
 
-    def do_disable_voltage(self):
+    def do_disable_voltage(self, m=None):
         self.center = None  # Disable Voltage voids the window; a Move needs a new Enable (Tk thread)
         self._set_center_text()
-        self._stop("disable_voltage", T("Disable Voltage"), lambda c: c.disable_voltage())
+        self._stop("disable_voltage", T("Disable Voltage"), lambda c: c.disable_voltage(), m)
 
-    def _stop(self, event: str, what: str, send) -> None:
+    def _stop(self, event: str, what: str, send, m=None) -> None:
         """Runs the stop on a daemon thread. The Worker queue would delay it behind a running poll or move, and a
         Tk call here could block for an SDO timeout. stop_gen makes every queued Enable/Move refuse to run.
-        The log rows come after the stop frame and outside its try: a log problem is never a failed stop."""
-        m = self.app.require_motor()
+        The log rows come after the stop frame and outside its try: a log problem is never a failed stop.
+        m: an axis other than the current one (the window's close)."""
+        m = m or self.app.require_motor()
         if m is None:
             return
         clicked = datetime.now()
@@ -3491,6 +3484,11 @@ class Cia402Window(ToolWindow):
     def _close(self):  # closing stops it, as MIT does: no hidden window keeps the drive energized
         if self.page.active():
             self.page.do_disable_voltage()
+        app = self.page.app  # axes left enabled at an axis switch (level 3), never one Mini-Master enabled
+        mm = {n for n, kind in (*app.minimaster.held, *app.minimaster.pending) if kind is RunKind.CIA402}
+        for m in app.controller.motors.values() if app.controller else ():
+            if m is not self.page.motor and m.node not in mm and m._cia402 is not None and m._cia402.enabled:
+                self.page.do_disable_voltage(m)
         self.page.visible = False
         self.withdraw()
 
@@ -3520,25 +3518,6 @@ class NetIoWindow(ToolWindow):
 
 
 # --------------------------------------------------------------------------- MIT control
-def snap_value(value: float, step: float, digits: int, lo: float, hi: float) -> float:
-    """Nearest multiple of step inside [lo, hi], rounded to digits so it prints without float noise.
-    A multiple that overshoots an end steps back toward zero: a slider never writes a refused value."""
-    steps = round(value / step)
-    if round(steps * step, digits) > hi:
-        steps -= 1
-    elif round(steps * step, digits) < lo:
-        steps += 1
-    return round(steps * step, digits) + 0.0  # + 0.0 turns -0.0 into 0.0
-
-
-def tau_refusal(tau: float, limits) -> str:
-    """Why a feed-forward tau above the drive's own T_MAX (RAM 07-25, read by prepare()) is not sent; "" when
-    it fits or the range is not read yet (prepare() reads it before the first FC)."""
-    if limits is None or abs(tau) <= limits.t_max:
-        return ""
-    return T("前饋力矩 {v} Nm 超過驅動器的 T_MAX（07-25）{t} Nm，未送出", v=f"{tau:g}", t=f"{limits.t_max:g}")
-
-
 class MitPage(ToolPage):
     # key, label, lo, hi, init, decimals, step. Decimals follow the MIT v7 packet resolution
     # (range / (2^bits - 1) at the default ranges: pos 3.8e-4, vel 0.032, kp 0.12, kd 1.2e-3, tau 8.8e-3);
@@ -3650,13 +3629,15 @@ class MitPage(ToolPage):
     def _target(self):
         """The five targets. A typed value outside the range shown beside its slider is refused (ValueError),
         never clipped: the spinbox does not limit typed text, and the protocol range is far wider (velocity
-        65 rad/s, Kp 500). The measured position is accepted as it is, outside the slider range too."""
-        out = []
+        65 rad/s, Kp 500; mit_range gives that one at access level 3). The measured position is accepted as it
+        is, outside the slider range too."""
+        out, m = [], self.app.motor
         for key, label, lo, hi, *_ in self.FIELDS:
             try:
                 value = float(self.vars[key].get())
             except (tk.TclError, ValueError, OverflowError):
                 raise ValueError(T("{name} 不是數字，未送出", name=T(label))) from None
+            lo, hi = mit_range(key, lo, hi, getattr(m, "limits", None), self.app.unrestricted)
             if not lo <= value <= hi and (key, value) != ("pos", self._held_pos):
                 raise ValueError(
                     T(
@@ -3668,7 +3649,6 @@ class MitPage(ToolPage):
                     )
                 )
             out.append(value)
-        m = self.app.motor
         if m is not None and (refusal := tau_refusal(out[-1], m.limits)):
             raise ValueError(refusal)
         return tuple(out)
@@ -4086,6 +4066,8 @@ class NetIoPage(ToolPage):
         self._read_node = None
         self._snapshot = None  # (09-01..15, 09-16) as read; a send re-reads them and aborts on any change
         self._blocked = ""  # why sending is refused for the axis that was read
+        # axes the page left with a run input on (axis switch at access level 3): motor -> this session wrote X
+        self._left_on: dict = {}
 
     def on_connected(self, motor):
         super().on_connected(motor)
@@ -4094,6 +4076,8 @@ class NetIoPage(ToolPage):
             self.refresh()
 
     def on_disconnected(self):
+        if self.motor is not None and self._run_input_on():
+            self._left_on[self.motor] = self.motor.net_io_on
         super().on_disconnected()
         self._clear()
 
@@ -4110,10 +4094,20 @@ class NetIoPage(ToolPage):
             var.set("")
         self._show_rows([], 0)
 
+    def _run_input_on(self) -> bool:
+        return any(self._drive_x >> b & 1 for b in self.motion_bits)
+
+    def left_on(self) -> list:
+        """The connected motors the page left with a run input on. One ends at a read of that motor; an X this
+        session wrote also at its acknowledged X = 0 (Motor.net_io_on)."""
+        live = self.app.controller.motors if self.app.controller is not None else {}
+        return [m for m, ours in self._left_on.items() if live.get(m.node) is m and (m.net_io_on or not ours)]
+
     def motion_on(self) -> bool:
-        """True while the drive's last read X has an input on whose function runs the motor, and while a
-        send is on its way (the axis, the language and the driver file stay as they are until it ends)."""
-        return bool(self._sending) or any(self._drive_x >> b & 1 for b in self.motion_bits)
+        """True while the drive's last read X has an input on whose function runs the motor, on this axis or
+        one the page left, and while a send is on its way (the axis, the language and the driver file stay as
+        they are until it ends)."""
+        return bool(self._sending) or self._run_input_on() or bool(self.left_on())
 
     def sending_to(self, m) -> bool:
         """A send of this window to motor m is queued or on the wire: it controls m until the send ends."""
@@ -4187,6 +4181,7 @@ class NetIoPage(ToolPage):
             if self.motor is not m:
                 return  # the axis changed while this read was queued
             x, funcs, snapshot, refused, logic_row = result
+            self._left_on.pop(m, None)
             self._read_node = m.node
             self._drive_x = x
             self._snapshot = snapshot
@@ -4290,6 +4285,10 @@ class NetIoPage(ToolPage):
         m = self.app.require_motor()
         if m is None:
             return
+        if left := self.left_on():  # 全部取消 is the stop the close confirm names: it reaches those axes too
+            self._left_on = dict.fromkeys(left, True)  # from here Motor.net_io_on says when each is cleared
+            log.info("net io all off", left=[n.node for n in left])
+            self.app.stop_net_io(left)
         if reason := self._unwritable(m):
             self.app.stop_written_net_io([m])
             self.app.note(f"{T('寫入 Net IO X')}：{reason}", theme.DANGER)

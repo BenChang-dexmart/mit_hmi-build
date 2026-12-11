@@ -73,9 +73,10 @@ class ReadbackDiffers:
     error: ReadbackMismatchError
 
 
-def _write_range(entry: eds.OdEntry) -> tuple[int, int] | None:
-    """An object the EDS calls writable, of an integer type, that Motor.write_object has a path for."""
-    if not entry.writable or isinstance(object_route(entry.index), ObjectRefusal):
+def _write_range(entry: eds.OdEntry, free: bool) -> tuple[int, int] | None:
+    """An object the EDS calls writable, of an integer type, that Motor.write_object has a path for (free,
+    access level 3: any such object, a plain download where no path covers it)."""
+    if not entry.writable or (isinstance(object_route(entry.index), ObjectRefusal) and not free):
         return None
     return entry.value_range()
 
@@ -85,7 +86,7 @@ def _moves(entry: eds.OdEntry) -> bool:
     return isinstance(route, ObjectPath) and route.moves
 
 
-def build_rows(dictionary: eds.Dictionary, driver, catalog, locked) -> list[Row]:
+def build_rows(dictionary: eds.Dictionary, driver, catalog, locked, free: bool = False) -> list[Row]:
     """The tree's rows in order. A row of the five parameter tables takes its name and description from the
     parameter file (`catalog`, in the interface language) with its id in front; a reserved one, one in
     `locked` (engineer level at access level 0) and every other object keep the EDS name."""
@@ -105,7 +106,7 @@ def build_rows(dictionary: eds.Dictionary, driver, catalog, locked) -> list[Row]
             iid, parent = (top, "") if obj.is_var else (f"{top}:{e.sub:02X}", top)
             label = f"{top}h" if obj.is_var else f"{top}h:{e.sub:02X}"
             param = eds.writable_parameter(e, driver)
-            write_range = _write_range(e) if param is None else None
+            write_range = _write_range(e, free) if param is None else None
             rows.append(Row(iid, parent, label, name, e.type_name, e.access, detail, e, param, write_range))
     return rows
 
@@ -323,7 +324,8 @@ class OdPage(Page):
         self._fit_names()
 
     def _name_rows(self, dictionary, driver, catalog):
-        self._order = build_rows(dictionary, driver, catalog, self.app.locked_ids(catalog))
+        locked = self.app.locked_ids(catalog)
+        self._order = build_rows(dictionary, driver, catalog, locked, self.app.unrestricted)
         self._rows = {r.iid: r for r in self._order}
 
     def _tags(self, r: Row) -> tuple[str, ...]:
@@ -559,8 +561,6 @@ class OdPage(Page):
             return True
         if self.app.refuse_modal_while_mit(T("CANopen OD（物件字典）")):
             return True
-        if _moves(entry) and self.app.refuse_beside_minimaster(T("CANopen OD（物件字典）"), box=False):
-            return True
         reason = m.object_write_refusal(entry)
         if reason:
             log.info("object write refused", node=m.node, object=label, reason=reason)
@@ -703,8 +703,6 @@ class ObjectDialog(tk.Toplevel):
         if not answer or self._gone(is_stop):
             return
         self.destroy()
-        if moves and not is_stop and app.refuse_beside_minimaster(title, box=False):
-            return
         release = (
             app.cia402.page.hold_for_od_write() if route is ObjectPath.CIA402 else (lambda _result=None: None)
         )

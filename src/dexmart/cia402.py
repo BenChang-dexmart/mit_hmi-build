@@ -180,6 +180,7 @@ class Cia402:
 
     def __init__(self, motor):
         self._motor = motor
+        self._lifted = False  # prepare() passed a 01-11 check only because the motor was unrestricted
         self.prepared = False
         self.enabled = False
         self._stopped = False
@@ -319,8 +320,19 @@ class Cia402:
         with m._cond:  # compare and set as one step against _invalidate_modes
             if m._mode_gen != generation:
                 raise SafetyError(f"node {m.node}: 01-11 may have changed during prepare(); call it again")
-            self.prepared = True
+            self._lifted, self.prepared = mode != 5 or m._mode_pending, True
         return self.state()
+
+    @property
+    def prepared(self) -> bool:
+        """prepare() passed and no reset, boot-up, Configure or 01-11 write came since. One that passed a 01-11
+        check only because the motor was unrestricted counts while the motor is. A lower level clears nothing:
+        a run prepared within the rules still gets its set-points, the zero included."""
+        return self._prepared and (not self._lifted or self._motor.unrestricted)
+
+    @prepared.setter
+    def prepared(self, value: bool) -> None:
+        self._prepared = value
 
     def _require_prepared(self) -> None:
         if not self.prepared:

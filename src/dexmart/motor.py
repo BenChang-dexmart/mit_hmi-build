@@ -261,6 +261,7 @@ class Motor:
         self.forced_file: tuple[str, str, int] | None = None  # use_driver_file(): chosen by hand
         self._catalog: dict[str, Entry] | None = None
         self._limits: mit.MitLimits | None = None
+        self._limits_lifted = False  # prepare() read them on an unrestricted motor: its gates were not asked
         self._write_blocked = False
         # Controller.access_level (A_HMI master level 0..3, asked by write_refusal()) and .unrestricted: plain
         # values read under _op_lock by each write, so a caller on the Tk thread never waits behind an SDO.
@@ -734,11 +735,9 @@ class Motor:
     def _forget_pdo_object(self, index: int) -> None:
         """Before a write to a PDO communication or mapping object: the cached mapping no longer holds."""
         kind, n = ("rpdo" if index < _pdo.COMM_BASE["tpdo"] else "tpdo"), (index & 0x1FF) + 1
-        multidrive = (self._multidrive, self._multidrive_lite)
-        if kind == "rpdo" and not self.unrestricted and any(md and md.rpdo == n for md in multidrive):
-            raise SafetyError(
-                f"node {self.node}: RPDO{n} carries the Multi-Drive commands and their FREE stop; not changed"
-            )
+        for md in (self._multidrive, self._multidrive_lite):
+            if md is not None and md.rpdo == n and kind == "rpdo":
+                md._release_rpdo()
         with self._cond:
             self._pdo_maps.pop((kind, n), None)
             self._pdo_gen += 1
@@ -774,22 +773,27 @@ class Motor:
         # 09-17 selects the dynamic page: never between read_dynamic()'s select and read
         page_lock = self._dynamic_lock if pid == "09-17" else contextlib.nullcontext()
         with page_lock, self._op_lock:
+            free = self.unrestricted  # read once for the whole write: _write_locked refuses when it is gone
             self._check_pinned_locked(driver, pid)
             # under the lock: the file and the level in force when the write goes out
             entry = self.param_info(pid)
             self._check_rule(entry, page_select=page_select)
             if target in LIMIT_TABLES:
                 self._check_limit_table(entry)
-            raw = entry.check_raw(raw, table=target in LIMIT_TABLES, ranged=not self.unrestricted)
-            joint_gain = raw and (index, sub) in _JOINT_GAIN_OBJECTS and not self.unrestricted
+            raw = entry.check_raw(raw, table=target in LIMIT_TABLES, ranged=not free)
+            joint_gain = raw and (index, sub) in _JOINT_GAIN_OBJECTS and not free
             if joint_gain and self._cia402 is not None and self._cia402.enabled:
                 # Basic Joint Control gains act at once: Ks >= 300 oscillated on the PJI106 (bench 2026-11-12),
                 # and Kp pulls the shaft back to the 607Ah recorded at enable. Under _op_lock, as the check in
                 # enable_operation(): a write waiting for the lock cannot land between that check and enable.
                 raise SafetyError(f"{pid} (Basic Joint Control gain) is not written while CiA 402 is enabled")
             self._check_net_io_row(param, target)
+            if free and raw and pid == "09-16" and target in WRITE_TARGETS and self._net_io_written:
+                # X = 0 while the stops can still send it: once 09-16 is not 0 they refuse it (_net_io_off_locked)
+                with contextlib.suppress(SafetyError):  # refused already (inverted, unnamed): no stop to keep
+                    self._net_io_off()
             return self._write_locked(
-                pid, entry, index, sub, raw, target, invalidate, stop, page_select, expected, marks_pending
+                pid, entry, param, raw, target, invalidate, stop, page_select, expected, marks_pending, free
             )
 
     def _check_pinned_locked(self, driver: DriverFile | None, what: str) -> None:
@@ -926,8 +930,7 @@ class Motor:
         self,
         pid: str,
         entry: Entry,
-        index: int,
-        sub: int,
+        param: ParamId,
         raw: int,
         target: str,
         invalidate: bool,
@@ -935,10 +938,11 @@ class Motor:
         page_select: bool,
         expected: int | None,
         marks_pending: bool,
+        free: bool,
     ) -> int:
         """The last checks before the download, after the round-trip reads: a stop or a lower access level
         may have landed during them. The driver file cannot change: use_driver_file() waits for _op_lock."""
-        limit_table, free = target in LIMIT_TABLES, self.unrestricted
+        limit_table, (index, sub) = target in LIMIT_TABLES, param.address(target)
         self._check_writable()
         self._check_mask(pid, entry.writable_mask, index, sub, raw)
         if limit_table:
@@ -2008,7 +2012,9 @@ class Motor:
 
     @property
     def limits(self) -> mit.MitLimits | None:
-        return self._limits
+        """None too for ranges read under the flag once it is gone, unless MIT is on (without them: FD)."""
+        lifted = self._limits_lifted and not self.unrestricted and not self.mit_on
+        return None if lifted else self._limits
 
     def prepare(self) -> mit.MitLimits:
         """Check identity and RAM control mode, then read the MIT ranges used for encoding."""
@@ -2031,11 +2037,12 @@ class Motor:
             if self._mode_gen != generation:  # e.g. a boot-up arrived during the reads
                 raise SafetyError(f"node {self.node}: 01-11 may have changed during prepare(); call it again")
             self._limits = limits
+            self._limits_lifted = self.unrestricted or mode != mit.MIT_CONTROL_MODE or self._mode_pending
             self._state = None
         return limits
 
     def _require_prepared(self) -> mit.MitLimits:
-        limits = self._limits
+        limits = self.limits
         if limits is None:
             raise SafetyError(f"node {self.node}: call prepare() first (again after any parameter write)")
         return limits

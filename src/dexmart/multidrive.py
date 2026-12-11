@@ -93,6 +93,7 @@ class MultiDrive:
         self._motor = motor
         self.lite = lite
         self.rpdo: int | None = None  # kept for stops even after prepared is cleared
+        self._lifted = False  # prepare() passed a 01-11 check only because the motor was unrestricted
         self.prepared = False  # cleared by a reset, boot-up or 01-11 write: motion needs prepare() again
         self.motion_sent = False
         self.running = False  # a motion command went out and no stop since (Motor.write_object refuses)
@@ -131,7 +132,7 @@ class MultiDrive:
                             f"node {m.node}: 01-11 may have changed during prepare(); call it again"
                         )
                     self.mode = mode
-                    self.prepared = True
+                    self._lifted, self.prepared = mode not in (0, 1, 2) or m._mode_pending, True
                 m._register_stop(self._stop_on_close)
                 return n
         name = "Multi-Drive Lite" if self.lite else "Multi-Drive"
@@ -149,6 +150,15 @@ class MultiDrive:
             if self.lite
             else [cmd, _int16(data1, "data1"), _int16(data2, "data2")]
         )
+
+    @property
+    def prepared(self) -> bool:
+        """As Cia402.prepared: one the flag let through counts while the flag holds; a lower level clears none."""
+        return self._prepared and (not self._lifted or self._motor.unrestricted)
+
+    @prepared.setter
+    def prepared(self, value: bool) -> None:
+        self._prepared = value
 
     def _require_prepared(self) -> int:
         if self.rpdo is None or not self.prepared:
@@ -195,6 +205,17 @@ class MultiDrive:
 
     def _stop_on_close(self) -> None:
         if self.motion_sent and self.rpdo is not None:
+            self._stop("FREE")
+
+    def _release_rpdo(self) -> None:
+        """Before Motor.write_object changes an object of this RPDO. Unrestricted, the write goes out, after
+        the FREE of a run in force: once the object is changed no stop reaches the drive through it."""
+        m = self._motor
+        if not m.unrestricted:
+            raise SafetyError(
+                f"node {m.node}: RPDO{self.rpdo} carries the Multi-Drive commands and their FREE stop; not changed"
+            )
+        if self.running:
             self._stop("FREE")
 
     @staticmethod

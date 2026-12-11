@@ -157,24 +157,21 @@ class Controller:
         inverted logic. What stays: every stop and the latch after one, confirm=True, what cannot be encoded or
         sent, a value or file that changed since it was shown, X = 0 under inverted logic (it is the stop), the
         caps the caller set. Only at access level 3; a lower level clears it. The HMI sets it with the level;
-        a script that only sets the level keeps every refusal. Clearing it also takes back what prepare() let
-        through: Multi-Drive, CiA 402 and MIT need prepare() again before motion, their stops do not. A MIT
-        stream in force keeps its ranges until a parameter write or reset clears them (without them its next
-        frame is refused, the watchdog sends FD and a held load drops)."""
+        a script that only sets the level keeps every refusal. Clearing it changes no other state: each
+        call asks the flag when it acts. A Multi-Drive or CiA 402 prepare() that passed a 01-11 check only
+        under the flag (another mode, or 01-11 written and not applied) counts while the flag holds; one that
+        needed no lift stays good, so a run's zero set-point still goes out. MIT ranges read under the flag
+        serve, once it is gone, only the stream in force (without them its next frame is refused, the
+        watchdog sends FD and a held load drops); a new enable() needs prepare() again."""
         return self._unrestricted
 
     @unrestricted.setter
     def unrestricted(self, lifted: bool) -> None:
         if lifted and self._access_level < ENGINEER_LEVEL:
             raise ConfigError(f"unrestricted needs access level {ENGINEER_LEVEL}")
-        cleared = self._unrestricted and not lifted
         self._unrestricted = bool(lifted)
         for motor in list(self._motors.values()):
             motor.unrestricted = self._unrestricted
-            if cleared:
-                motor._invalidate_modes()
-                if not motor.mit_on:
-                    motor._forget_drive_state(reset=False)
 
     def add_motor(self, node: int, *, watchdog: float | None = WATCHDOG_DEFAULT) -> Motor:
         """watchdog: seconds without send_mit after enable before the SDK sends FD; None turns it off."""

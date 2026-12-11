@@ -1378,9 +1378,9 @@ class App(tk.Tk):
         return False
 
     def set_access_level(self, level: int) -> bool:
-        """False, with a status-bar note, while a batch parameter write is queued or running (submit_write):
-        its rows were chosen for the level it started with, and Motor.write_many knows no access level."""
-        if level != self.access_level and self.param_writes:
+        """False, with a status-bar note, while connected and a batch parameter write is queued or running
+        (submit_write): its rows were chosen for the level it started with; Motor.write_many knows no level."""
+        if level != self.access_level and self.param_writes and self.controller is not None:
             log.info("access level refused", level=level, kept=self.access_level, writes=self.param_writes)
             self.note(
                 T("參數寫入進行中，存取等級維持 {n}，寫入結束後再變更。", n=self.access_level), theme.DANGER
@@ -2086,6 +2086,8 @@ class App(tk.Tk):
         for page in self._listeners:
             page.on_disconnected()
         controller, self.controller, self.motor = self.controller, None, None
+        if self.access_level:  # user 2026-12-11: the next connection asks for the password again
+            self.set_access_level(0)
         self.online = set()
         self._update_buttons()
         self._refresh_axis_box()

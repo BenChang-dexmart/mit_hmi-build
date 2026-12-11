@@ -6,7 +6,7 @@ import contextlib
 
 import pytest
 
-from dexmart import MockDrive, cia402, eds, mit
+from dexmart import MockDrive, cia402, eds, mit, multidrive, pdo
 from dexmart.controller import Controller
 from dexmart.errors import ConfigError, DexmartError, SafetyError, SdoAbortError, SdoTimeoutError
 from dexmart.motor import Motor
@@ -399,11 +399,12 @@ def test_net_io_x_0_stays_refused_on_a_drive_without_a_driverlist_file():
 
 
 def test_a_lower_level_takes_back_what_prepare_let_through(level3):
-    """Codex d80bd09 (4): prepared under the flag with another 01-11, then used at level 0."""
+    """Codex d80bd09 (4): prepared under the flag with another 01-11, then used at level 0. RAM 01-11 = 3 is
+    the mode of none of the three controls."""
     controller, motor, drive = level3
     drive.eep[(1, 11)] = 2
     drive.power_cycle()
-    drive.ram[(1, 11)] = 5
+    drive.ram[(1, 11)] = 3
     controller.unrestricted = True
     c, md = motor.cia402(), motor.multidrive()
     md.set_speed_limit(100)
@@ -417,12 +418,16 @@ def test_a_lower_level_takes_back_what_prepare_let_through(level3):
     ):
         with pytest.raises(SafetyError, match=r"prepare\(\) first"):
             call()
-    assert controller.transport.sent[start:] == []
+    assert controller.transport.sent[start:] == [] and not c.prepared and not md.prepared
+    with pytest.raises(SafetyError, match="needs 5"):
+        c.prepare()
+    drive.ram[(1, 11)] = 5
     assert c.prepare() and c.prepared
 
 
 def test_a_mit_stream_in_force_keeps_its_ranges_when_the_level_drops(level3):
-    """Without its ranges the stream's next frame is refused and the watchdog sends FD: a held load drops."""
+    """Without its ranges the stream's next frame is refused and the watchdog sends FD: a held load drops.
+    They were read under the flag, so once the stream has ended they start no new one at level 0."""
     controller, motor, drive = level3
     controller.unrestricted = True
     motor.set_watchdog(None)
@@ -433,6 +438,9 @@ def test_a_mit_stream_in_force_keeps_its_ranges_when_the_level_drops(level3):
     motor.send_mit(0.0, 0.0, 0.0, 0.0, 0.0)
     assert len(drive.mit_frames) == frames + 1 and drive.mit_frames[-1] != mit.EXIT_MOTOR_MODE
     motor.disable()
+    with pytest.raises(SafetyError, match=r"prepare\(\) first"):
+        motor.enable()
+    assert drive.mit_frames[-1] == mit.EXIT_MOTOR_MODE
 
 
 def test_a_downgrade_beside_add_motor_reaches_the_new_motor():
@@ -469,3 +477,113 @@ def test_a_write_is_refused_when_the_flag_goes_during_its_last_checks(level3, pi
     with pytest.raises(SafetyError, match="access level dropped"):
         motor.write_raw(pid, raw, "ram", stop=level_drops)
     assert _downloads(controller, start) == []
+
+
+def test_a_write_is_refused_when_the_flag_goes_right_after_its_range_check(level3, monkeypatch):
+    """Codex 60e7cfd (6): the file range passed under the flag, the level dropped before the write read the
+    flag a second time, and the value went out at level 0 with no range check behind it."""
+    controller, motor, _ = level3
+    controller.unrestricted = True
+    after_the_range_check = motor._check_net_io_row
+
+    def level_drops(*args):
+        controller.access_level = 0
+        return after_the_range_check(*args)
+
+    monkeypatch.setattr(motor, "_check_net_io_row", level_drops)
+    start = len(controller.transport.sent)
+    with pytest.raises(SafetyError, match="access level dropped"):
+        motor.write_raw("03-05", 1001, "ram")
+    assert _downloads(controller, start) == []
+
+
+def test_a_write_to_the_rpdo_under_a_multi_drive_run_sends_free_first(level3):
+    """Codex 60e7cfd (3): the write switched off the RPDO that carries FREE while the drive jogged. Nothing is
+    refused: the run ends on that RPDO before the write changes it."""
+    controller, motor, drive = level3
+    drive.ram[(1, 11)] = 2
+    controller.nmt_start(6, confirm=True)
+    controller.unrestricted = True
+    md = motor.multidrive()
+    n = md.prepare()
+    md.set_speed_limit(100)
+    md.jog(60, confirm=True)
+    cob_id, off = _entry(0x1400 + n - 1, 1), 0x80000000 | pdo.default_cob_id("rpdo", n, 6)
+    start = len(controller.transport.sent)
+    with contextlib.suppress(SdoAbortError):
+        motor.write_object(cob_id, off, confirm=True)
+    sent = [f.can_id for f in controller.transport.sent[start:]]
+    assert sent[:2] == [pdo.default_cob_id("rpdo", n, 6), 0x606] and _downloads(controller, start) == [
+        (0x1400 + n - 1, 1)
+    ]
+    assert drive.rpdo_log[-1][1][(0x3051, 1)] == multidrive.code("FREE") and not md.running
+    frames = len(controller.transport.sent)
+    with contextlib.suppress(SdoAbortError):
+        motor.write_object(cob_id, off, confirm=True)  # no run in force: no second FREE
+    assert [f.can_id for f in controller.transport.sent[frames:]][0] == 0x606
+
+
+@pytest.mark.parametrize(
+    "write",
+    [
+        lambda motor: motor.write_raw("09-16", 1, "ram"),
+        lambda motor: motor.write_raw("09-16", 1, "eep", confirm=True),
+        lambda motor: motor.write_many({"09-16": 1}, "ram"),
+    ],
+)
+def test_a_09_16_write_while_x_is_on_clears_x_first(level3, write):
+    """Codex 60e7cfd (4): 09-16 != 0 written while X was on, and from then on the stops' X = 0 refused itself.
+    Nothing is refused: X = 0 goes out while it still can, then the row."""
+    controller, motor, drive = level3
+    controller.unrestricted = True
+    motor.write_net_io(1, confirm=True)
+    start = len(controller.transport.sent)
+    assert motor.check_many({"09-16": 1}, "ram") == {} and drive.od[(0x3014, 0)] == 1  # a check sends no stop
+    write(motor)
+    assert _downloads(controller, start)[0] == (0x3014, 0) and len(_downloads(controller, start)) == 2
+    assert drive.od[(0x3014, 0)] == 0 and not motor.net_io_on
+    assert 1 in (drive.ram[(9, 16)], drive.eep[(9, 16)])
+    assert controller.run_stops([motor]) == {}
+
+
+def test_09_16_is_written_when_x_is_on_under_logic_that_is_already_inverted(level3):
+    """No X = 0 there (it would switch inputs on) and no stop to keep: the write goes out as asked."""
+    controller, motor, drive = level3
+    controller.unrestricted = True
+    drive.ram[(9, 16)] = 1
+    motor.write_net_io(1, confirm=True)
+    assert motor.write_raw("09-16", 3, "ram") == 3
+    assert drive.od[(0x3014, 0)] == 1 and motor.net_io_on
+
+
+def test_a_lower_level_leaves_a_preparation_that_needed_no_lift(level3):
+    """Codex 60e7cfd (5): the level drop cleared every preparation, so the zero set-point of a velocity run
+    was refused and the HMI fell back to a quick stop."""
+    controller, motor, drive = level3
+    controller.unrestricted = True
+    drive.ram[(1, 11)] = 5
+    c = motor.cia402()
+    c.prepare()
+    c.set_velocity_limit(1000)
+    c.set_mode(cia402.PROFILE_VELOCITY, confirm=True)
+    c.enable_operation(confirm=True)
+    c.set_velocity(100, confirm=True)
+    controller.access_level = 0
+    c.set_velocity(0, confirm=True)
+    assert drive.od[(0x60FF, 0)] == 0 and c.prepared
+    c.disable_voltage()
+
+
+def test_a_multi_drive_preparation_that_needed_no_lift_outlives_the_level(level3):
+    controller, motor, drive = level3
+    drive.ram[(1, 11)] = 2
+    controller.nmt_start(6, confirm=True)
+    controller.unrestricted = True
+    md = motor.multidrive()
+    md.prepare()
+    md.set_speed_limit(100)
+    md.jog(60, confirm=True)
+    controller.access_level = 0
+    md.jog(0, confirm=True)
+    assert drive.rpdo_log[-1][1] == {(0x3051, 1): multidrive.code("JG"), (0x3051, 2): 0, (0x3051, 3): 0}
+    md.free()

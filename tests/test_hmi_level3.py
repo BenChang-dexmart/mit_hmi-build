@@ -238,10 +238,6 @@ def test_cia402_enable_takes_a_limit_above_the_windows_own_and_a_new_mode_while_
     page.pick_mode("pv")
     assert page.mode_key == "pv"
     page.do_enable()
-    assert "Prepare" in cia.warnings[-1]  # level 0 in between took the preparation back
-    page.do_prepare()
-    _until(app, lambda: app.motor.cia402().prepared)
-    page.do_enable()
     _until(app, lambda: drive.od[(0x6060, 0)] == 3 and not page._busy)
     assert not cia.errors and app.motor.cia402().state() == "operation_enabled"
     app.emergency_stop()
@@ -339,3 +335,81 @@ def test_a_limit_field_takes_what_its_object_holds_at_level_3():
     for text in ("0", str(fields.FREE_MAX + 1), "1.5", ""):
         with pytest.raises(ValueError):
             fields.int_in(text, 1, 10000, "vmax", free=True)
+
+
+def test_closing_the_cia402_window_disables_the_axis_it_left_enabled(multi, monkeypatch):
+    """Codex 60e7cfd (1): after an axis switch at level 3 the close stop went to the new, idle axis."""
+    rec = _recorder(multi, monkeypatch)
+    drive6 = _ready(rec)
+    _enable(rec)
+    multi.access_level = 3
+    multi.select_axis(7)
+    _until(multi, lambda: multi.motor.node == 7)
+    multi.access_level = 0
+    words = len(drive6.controlwords)
+    multi.cia402._close()
+    left = multi.controller.motors[6].cia402()
+    _until(multi, lambda: drive6.controlwords[words:] == [0x00] and not left.enabled)
+    assert multi.cia402.state() == "withdrawn" and not rec.errors
+
+
+@pytest.mark.parametrize("stop", ["all_off", "emergency_stop"])
+def test_the_net_io_window_asks_about_an_axis_it_left_with_a_run_input_on(multi, monkeypatch, stop):
+    """Codex 60e7cfd (2): the axis switch at level 3 cleared what the window knew about node 6, so closing it
+    skipped the confirm while that input still ran the motor."""
+    from dexmart_hmi.i18n import lang
+
+    rec = _recorder(multi, monkeypatch)
+    page, drive6 = _net_io(multi, {(9, 1): FWD})
+    multi.access_level = 3
+    page.x_vars[0].set(True)
+    page.write()
+    _until(multi, lambda: drive6.od[(0x3014, 0)] == 1 and page._drive_x == 1)
+    multi.select_axis(7)
+    _until(multi, lambda: multi.motor.node == 7 and page._read_node == 7)
+    multi.access_level = 0
+    asked = []
+    monkeypatch.setattr(multi, "ask", lambda *a, **k: bool(asked.append(a)))
+    multi.netio._close()
+    assert len(asked) == 1 and multi.netio.state() == "normal" and page.motion_on()
+    multi.set_language("en")
+    _pump(multi, 0.2)
+    assert lang() == "zh_TW" and multi.netio.page is page and "Net IO" in rec.warnings[-1]
+    page.all_off() if stop == "all_off" else multi.emergency_stop()
+    _until(multi, lambda: drive6.od[(0x3014, 0)] == 0 and not multi.stopping())
+    multi.netio._close()
+    assert len(asked) == 1 and multi.netio.state() == "withdrawn" and not page.motion_on()
+
+
+def test_zero_goes_out_when_the_level_drops_during_a_velocity_run(cia):
+    """Codex 60e7cfd (5): the level drop took the preparation back, the zero was refused and the window sent a
+    quick stop."""
+    app = cia.app
+    app.access_level = 3
+    drive = _ready(cia)
+    page = _page(app)
+    _enable_mode(cia, "pv")
+    _set(page.inputs["pv"], "400")
+    page.do_setpoint()
+    _until(app, lambda: drive.od[(0x60FF, 0)] == 400 and not page._busy)
+    app.access_level = 0
+    words = len(drive.controlwords)
+    page.do_setpoint(zero=True)
+    _until(app, lambda: drive.od[(0x60FF, 0)] == 0 and not page._busy)
+    assert not cia.errors and drive.controlwords[words:] == []
+    app.emergency_stop()
+    _until(app, lambda: drive.controlwords[-1] == 0x00 and not app.stopping())
+
+
+def test_disconnect_drops_level_3_and_the_next_connection_starts_at_level_0(app):
+    """Codex 60e7cfd (7), user 2026-12-11: the password is asked again after a reconnect."""
+    app.set_access_level(3)
+    _connect(app)
+    first = app.controller
+    assert first.unrestricted and "3" in app.title()
+    app.disconnect()
+    _until(app, lambda: first.transport.closed)
+    assert app.access_level == 0 and not app.unrestricted and app.title() == "Dexmart HMI"
+    _connect(app)
+    assert app.controller is not first and app.controller.access_level == 0
+    assert not app.controller.unrestricted and not app.motor.unrestricted

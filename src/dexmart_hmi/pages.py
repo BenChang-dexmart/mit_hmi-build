@@ -3243,16 +3243,17 @@ class Cia402Page(ToolPage):
     def do_quick_stop(self):
         self._stop("quick_stop", T("Quick stop"), lambda c: c.quick_stop())
 
-    def do_disable_voltage(self):
+    def do_disable_voltage(self, m=None):
         self.center = None  # Disable Voltage voids the window; a Move needs a new Enable (Tk thread)
         self._set_center_text()
-        self._stop("disable_voltage", T("Disable Voltage"), lambda c: c.disable_voltage())
+        self._stop("disable_voltage", T("Disable Voltage"), lambda c: c.disable_voltage(), m)
 
-    def _stop(self, event: str, what: str, send) -> None:
+    def _stop(self, event: str, what: str, send, m=None) -> None:
         """Runs the stop on a daemon thread. The Worker queue would delay it behind a running poll or move, and a
         Tk call here could block for an SDO timeout. stop_gen makes every queued Enable/Move refuse to run.
-        The log rows come after the stop frame and outside its try: a log problem is never a failed stop."""
-        m = self.app.require_motor()
+        The log rows come after the stop frame and outside its try: a log problem is never a failed stop.
+        m: an axis other than the current one (the window's close)."""
+        m = m or self.app.require_motor()
         if m is None:
             return
         clicked = datetime.now()
@@ -3482,6 +3483,12 @@ class Cia402Window(ToolWindow):
     def _close(self):  # closing stops it, as MIT does: no hidden window keeps the drive energized
         if self.page.active():
             self.page.do_disable_voltage()
+        controller = self.page.app.controller
+        for m in controller.motors.values() if controller else ():
+            # an axis the window left enabled (the axis switch at access level 3); the SDK's mark, so a
+            # rebuilt window or a later level still finds it
+            if m is not self.page.motor and m._cia402 is not None and m._cia402.enabled:
+                self.page.do_disable_voltage(m)
         self.page.visible = False
         self.withdraw()
 
@@ -4059,6 +4066,8 @@ class NetIoPage(ToolPage):
         self._read_node = None
         self._snapshot = None  # (09-01..15, 09-16) as read; a send re-reads them and aborts on any change
         self._blocked = ""  # why sending is refused for the axis that was read
+        # axes the page left with a run input on (axis switch at access level 3): motor -> this session wrote X
+        self._left_on: dict = {}
 
     def on_connected(self, motor):
         super().on_connected(motor)
@@ -4067,6 +4076,8 @@ class NetIoPage(ToolPage):
             self.refresh()
 
     def on_disconnected(self):
+        if self.motor is not None and self._run_input_on():
+            self._left_on[self.motor] = self.motor.net_io_on
         super().on_disconnected()
         self._clear()
 
@@ -4083,10 +4094,20 @@ class NetIoPage(ToolPage):
             var.set("")
         self._show_rows([], 0)
 
+    def _run_input_on(self) -> bool:
+        return any(self._drive_x >> b & 1 for b in self.motion_bits)
+
+    def left_on(self) -> list:
+        """The connected motors the page left with a run input on. One ends at a read of that motor; an X this
+        session wrote also at its acknowledged X = 0 (Motor.net_io_on)."""
+        live = self.app.controller.motors if self.app.controller is not None else {}
+        return [m for m, ours in self._left_on.items() if live.get(m.node) is m and (m.net_io_on or not ours)]
+
     def motion_on(self) -> bool:
-        """True while the drive's last read X has an input on whose function runs the motor, and while a
-        send is on its way (the axis, the language and the driver file stay as they are until it ends)."""
-        return bool(self._sending) or any(self._drive_x >> b & 1 for b in self.motion_bits)
+        """True while the drive's last read X has an input on whose function runs the motor, on this axis or
+        one the page left, and while a send is on its way (the axis, the language and the driver file stay as
+        they are until it ends)."""
+        return bool(self._sending) or self._run_input_on() or bool(self.left_on())
 
     def sending_to(self, m) -> bool:
         """A send of this window to motor m is queued or on the wire: it controls m until the send ends."""
@@ -4160,6 +4181,7 @@ class NetIoPage(ToolPage):
             if self.motor is not m:
                 return  # the axis changed while this read was queued
             x, funcs, snapshot, refused, logic_row = result
+            self._left_on.pop(m, None)
             self._read_node = m.node
             self._drive_x = x
             self._snapshot = snapshot
@@ -4263,6 +4285,10 @@ class NetIoPage(ToolPage):
         m = self.app.require_motor()
         if m is None:
             return
+        if left := self.left_on():  # 全部取消 is the stop the close confirm names: it reaches those axes too
+            self._left_on = dict.fromkeys(left, True)  # from here Motor.net_io_on says when each is cleared
+            log.info("net io all off", left=[n.node for n in left])
+            self.app.stop_net_io(left)
         if reason := self._unwritable(m):
             self.app.stop_written_net_io([m])
             self.app.note(f"{T('寫入 Net IO X')}：{reason}", theme.DANGER)

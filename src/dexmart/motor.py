@@ -828,7 +828,7 @@ class Motor:
         sdo = self._sdo_gated
         write = {1: sdo.write_u8, 2: sdo.write_u16, 4: sdo.write_u32}[size]
         try:
-            with rpdo_object_download(self, index), self._unknown_result_blocks_writes():
+            with rpdo_object_download(self, index, sub, value), self._unknown_result_blocks_writes():
                 write(index, sub, value)
         except SdoTimeoutError as exc:
             raise SdoTimeoutError(

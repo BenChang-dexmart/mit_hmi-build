@@ -313,11 +313,12 @@ class Controller:
             if command != NmtCommand.START:
                 # Multi-Drive has no stop but the RPDO FREE, and RPDOs are not processed outside Operational
                 # (mock; hardware UNKNOWN): stop first. A failed stop raises and no NMT is sent. Frames for
-                # every motor first, then SDO stops, which can wait sdo_timeout each (as in close()).
+                # every motor first, then SDO stops, which can wait sdo_timeout each (as in close()). A command
+                # set whose RPDO was written since prepare() has no FREE to send, as at close().
                 for motor in affected:
                     for md in (motor._multidrive, motor._multidrive_lite):
-                        if md is not None and md.motion_sent:
-                            md.free()
+                        if md is not None:
+                            md._stop_on_close()
                 for motor in affected:
                     if motor._cia402 is not None and motor._cia402.enabled:
                         motor._cia402.disable_voltage()  # SDO: not processed in Stopped (CiA 301)

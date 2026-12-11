@@ -42,6 +42,7 @@ from dexmart.snapshot import Snapshot, load_pelb, save_pelb
 from . import log, theme
 from .fields import int_in, mit_range, snap_value, tau_refusal
 from .i18n import T
+from .minimaster import RunKind
 from .param_search import param_matches
 from .worker import JobCancelled, MitStreamer, brief, describe
 
@@ -3483,11 +3484,10 @@ class Cia402Window(ToolWindow):
     def _close(self):  # closing stops it, as MIT does: no hidden window keeps the drive energized
         if self.page.active():
             self.page.do_disable_voltage()
-        controller = self.page.app.controller
-        for m in controller.motors.values() if controller else ():
-            # an axis the window left enabled (the axis switch at access level 3); the SDK's mark, so a
-            # rebuilt window or a later level still finds it
-            if m is not self.page.motor and m._cia402 is not None and m._cia402.enabled:
+        app = self.page.app  # axes left enabled at an axis switch (level 3), never one Mini-Master enabled
+        mm = {n for n, kind in (*app.minimaster.held, *app.minimaster.pending) if kind is RunKind.CIA402}
+        for m in app.controller.motors.values() if app.controller else ():
+            if m is not self.page.motor and m.node not in mm and m._cia402 is not None and m._cia402.enabled:
                 self.page.do_disable_voltage(m)
         self.page.visible = False
         self.withdraw()

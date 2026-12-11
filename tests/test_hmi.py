@@ -5421,9 +5421,9 @@ def test_cia402_window_enable_sends_nothing_after_a_stop_during_its_confirm(app,
     assert not app.motor.cia402().enabled
 
 
-def test_minimaster_ram_09_16_while_its_net_io_x_is_on_goes_out_after_x_0(app, monkeypatch):
-    """User 2026-12-10: access level 3 writes 09-16 while X is on. Codex 60e7cfd (4): the stop then left X
-    alone and asked for the power to be cut, so X = 0 goes out before the row."""
+def test_minimaster_ram_09_16_after_its_net_io_x_is_written_and_esc_says_x_is_not_cleared(app, monkeypatch):
+    """User 2026-12-10: access level 3 writes 09-16 while X is on. The stop is as it was: under inverted logic
+    it leaves X alone and asks for the power to be cut."""
     rec = _recorder(app, monkeypatch)
     _connect(app)
     app.access_level = 3
@@ -5437,10 +5437,10 @@ def test_minimaster_ram_09_16_while_its_net_io_x_is_on_goes_out_after_x_0(app, m
     _until(app, lambda: drive.od.get((NET_IO_X, 0)) == 2 and not win.in_flight)
     win.send_frame(set_ram_09_16)
     _until(app, lambda: drive.ram[(9, 16)] == 1 and not win.in_flight)
-    assert drive.od[(0x3014, 0)] == 0 and not m.net_io_on and not rec.errors
+    assert m.net_io_on and not rec.errors
     app.emergency_stop()
-    _until(app, lambda: not app.stopping())
-    assert not rec.errors
+    _until(app, lambda: not app.stopping() and any("切斷馬達電源" in e for e in rec.errors))
+    assert drive.od[(0x3014, 0)] == 2
 
 
 def test_minimaster_mit_frame_that_reencodes_differently_is_refused(app, monkeypatch):

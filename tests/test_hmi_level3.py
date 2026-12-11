@@ -353,6 +353,44 @@ def test_closing_the_cia402_window_disables_the_axis_it_left_enabled(multi, monk
     assert multi.cia402.state() == "withdrawn" and not rec.errors
 
 
+def test_closing_the_cia402_window_leaves_an_axis_minimaster_enabled(app, monkeypatch):
+    """Codex 0d1c72c (1): the close stop went to every enabled axis, also one this window never enabled."""
+    app.settings["nodes"] = "6-8"
+    rec = _recorder(app, monkeypatch)
+    drive6 = _ready(rec)
+    _enable(rec)
+    app.access_level = 3
+    drive8, theirs = app.controller.transport.drives[8], app.controller.motors[8].cia402()
+    drive8.ram[(1, 11)] = 5
+    app.minimaster.send_frame("608#2B4060000F000000")  # Enable Operation
+    _until(app, lambda: theirs.enabled and not app.minimaster.in_flight)
+    app.select_axis(7)
+    _until(app, lambda: app.motor.node == 7)
+    words6, words8 = len(drive6.controlwords), len(drive8.controlwords)
+    app.cia402._close()
+    left = app.controller.motors[6].cia402()
+    _until(app, lambda: drive6.controlwords[words6:] == [0x00] and not left.enabled)
+    _pump(app, 0.3)
+    assert theirs.enabled and drive8.controlwords[words8:] == [] and not rec.errors
+    app.emergency_stop()
+    _until(app, lambda: not theirs.enabled and not app.stopping())
+
+
+def test_esc_and_the_window_close_send_no_free_through_an_rpdo_written_in_the_od_tab(app, monkeypatch):
+    """User 2026-12-11 (as A_HMI): the write goes out during the jog, with no FREE before it. Codex 0d1c72c
+    (3b): Esc and the close then sent FREE through the RPDO as it was before the write."""
+    rec, _win, drive = _md_jog_ready(app, monkeypatch)
+    md = app.motor.multidrive()
+    md.jog(60, confirm=True)
+    _write_object(app, _show(app), "1400:02", "255", monkeypatch)
+    _until(app, lambda: drive.od[(0x1400, 2)] == 255)
+    assert md.running and len(drive.rpdo_log) == 1 and not rec.errors
+    app.emergency_stop()
+    _until(app, lambda: not app.stopping())
+    app.md_window._close()
+    assert len(drive.rpdo_log) == 1 and not rec.errors
+
+
 @pytest.mark.parametrize("stop", ["all_off", "emergency_stop"])
 def test_the_net_io_window_asks_about_an_axis_it_left_with_a_run_input_on(multi, monkeypatch, stop):
     """Codex 60e7cfd (2): the axis switch at level 3 cleared what the window knew about node 6, so closing it

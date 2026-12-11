@@ -35,6 +35,7 @@ from .errors import (
     StopNotSentError,
 )
 from .frame import Frame
+from .multidrive import rpdo_object_download
 from .params import (
     EEP_BASE,
     LIMIT_TABLES,
@@ -737,7 +738,7 @@ class Motor:
         kind, n = ("rpdo" if index < _pdo.COMM_BASE["tpdo"] else "tpdo"), (index & 0x1FF) + 1
         for md in (self._multidrive, self._multidrive_lite):
             if md is not None and md.rpdo == n and kind == "rpdo":
-                md._release_rpdo()
+                md._refuse_rpdo_write()
         with self._cond:
             self._pdo_maps.pop((kind, n), None)
             self._pdo_gen += 1
@@ -788,10 +789,6 @@ class Motor:
                 # enable_operation(): a write waiting for the lock cannot land between that check and enable.
                 raise SafetyError(f"{pid} (Basic Joint Control gain) is not written while CiA 402 is enabled")
             self._check_net_io_row(param, target)
-            if free and raw and pid == "09-16" and target in WRITE_TARGETS and self._net_io_written:
-                # X = 0 while the stops can still send it: once 09-16 is not 0 they refuse it (_net_io_off_locked)
-                with contextlib.suppress(SafetyError):  # refused already (inverted, unnamed): no stop to keep
-                    self._net_io_off()
             return self._write_locked(
                 pid, entry, param, raw, target, invalidate, stop, page_select, expected, marks_pending, free
             )
@@ -831,7 +828,7 @@ class Motor:
         sdo = self._sdo_gated
         write = {1: sdo.write_u8, 2: sdo.write_u16, 4: sdo.write_u32}[size]
         try:
-            with self._unknown_result_blocks_writes():
+            with rpdo_object_download(self, index), self._unknown_result_blocks_writes():
                 write(index, sub, value)
         except SdoTimeoutError as exc:
             raise SdoTimeoutError(

@@ -497,9 +497,8 @@ def test_a_write_is_refused_when_the_flag_goes_right_after_its_range_check(level
     assert _downloads(controller, start) == []
 
 
-def test_a_write_to_the_rpdo_under_a_multi_drive_run_sends_free_first(level3):
-    """Codex 60e7cfd (3): the write switched off the RPDO that carries FREE while the drive jogged. Nothing is
-    refused: the run ends on that RPDO before the write changes it."""
+def _jogging(level3):
+    """A Multi-Drive jog in force on node 6: (the command set, its RPDO number, that RPDO's COB-ID)."""
     controller, motor, drive = level3
     drive.ram[(1, 11)] = 2
     controller.nmt_start(6, confirm=True)
@@ -508,19 +507,70 @@ def test_a_write_to_the_rpdo_under_a_multi_drive_run_sends_free_first(level3):
     n = md.prepare()
     md.set_speed_limit(100)
     md.jog(60, confirm=True)
-    cob_id, off = _entry(0x1400 + n - 1, 1), 0x80000000 | pdo.default_cob_id("rpdo", n, 6)
+    return md, n, pdo.default_cob_id("rpdo", n, 6)
+
+
+def _last_command(drive) -> int:
+    return drive.rpdo_log[-1][1][(0x3051, 1)]
+
+
+def test_a_write_to_the_rpdo_under_a_multi_drive_run_goes_out_with_no_stop_first(level3):
+    """User 2026-12-11 (as A_HMI): the write is sent as asked. Fix round 2 sent FREE before it."""
+    controller, motor, drive = level3
+    md, n, rpdo = _jogging(level3)
     start = len(controller.transport.sent)
-    with contextlib.suppress(SdoAbortError):
-        motor.write_object(cob_id, off, confirm=True)
+    motor.write_object(_entry(0x1400 + n - 1, 2), 255, confirm=True)
     sent = [f.can_id for f in controller.transport.sent[start:]]
-    assert sent[:2] == [pdo.default_cob_id("rpdo", n, 6), 0x606] and _downloads(controller, start) == [
-        (0x1400 + n - 1, 1)
-    ]
-    assert drive.rpdo_log[-1][1][(0x3051, 1)] == multidrive.code("FREE") and not md.running
-    frames = len(controller.transport.sent)
-    with contextlib.suppress(SdoAbortError):
-        motor.write_object(cob_id, off, confirm=True)  # no run in force: no second FREE
-    assert [f.can_id for f in controller.transport.sent[frames:]][0] == 0x606
+    assert sent[0] == 0x606 and rpdo not in sent and drive.od[(0x1400 + n - 1, 2)] == 255
+    assert md.running and _last_command(drive) == multidrive.code("JG")
+
+
+def test_no_free_goes_through_a_written_rpdo_until_prepare_finds_the_command_set_again(level3):
+    """Codex 0d1c72c (3b): the stops kept the RPDO number from before the write."""
+    controller, motor, drive = level3
+    md, n, _ = _jogging(level3)
+    motor.write_object(_entry(0x1400 + n - 1, 2), 255, confirm=True)
+    frames = len(drive.rpdo_log)
+    assert controller.run_stops([motor]) == {} and len(drive.rpdo_log) == frames
+    with pytest.raises(SafetyError, match="prepare"):
+        md.jog(60, confirm=True)
+    assert md.prepare() == n
+    assert controller.run_stops([motor]) == {} and _last_command(drive) == multidrive.code("FREE")
+
+
+def _remap_in_the_od_tab(motor, n):
+    mapping = 0x1600 + n - 1
+    motor.write_object(_entry(mapping, 0), 0, confirm=True)
+    motor.write_object(_entry(mapping, 1), pdo.MapEntry(0x3014, 0, 16).to_u32(), confirm=True)
+    motor.write_object(_entry(mapping, 0), 1, confirm=True)
+
+
+def _remap_in_a_script(motor, n):
+    motor.set_pdo_mapping("rpdo", n, [pdo.MapEntry(0x3014, 0, 16)], confirm=True)
+
+
+@pytest.mark.parametrize("remap", [_remap_in_the_od_tab, _remap_in_a_script])
+def test_no_stop_goes_through_a_remapped_multi_drive_rpdo(level3, remap):
+    """Codex 0d1c72c (3b): after a remap Esc and close packed FREE for 3051h and sent it through an RPDO that
+    carried other objects by then (here Net IO X). The NMT that sends FREE first is not refused for it."""
+    controller, motor, drive = level3
+    md, n, rpdo = _jogging(level3)
+    controller.nmt_pre_operational(6, confirm=True)  # the mock takes mapping edits only outside Operational
+    remap(motor, n)
+    controller.nmt_start(6, confirm=True)
+    start = len(controller.transport.sent)
+    assert controller.run_stops([motor]) == {}
+    controller.nmt_pre_operational(6, confirm=True)
+    assert rpdo not in [f.can_id for f in controller.transport.sent[start:]] and drive.rpdo_errors == []
+
+
+def test_a_write_the_drive_aborts_leaves_the_multi_drive_rpdo_its_stop(level3):
+    """The drive refused the write, so the RPDO is as it was: Esc still sends FREE through it."""
+    controller, motor, drive = level3
+    md, n, _ = _jogging(level3)
+    with pytest.raises(SdoAbortError):
+        motor.write_object(_entry(0x1600 + n - 1, 0), 0, confirm=True)  # Operational: the mock aborts it
+    assert controller.run_stops([motor]) == {} and _last_command(drive) == multidrive.code("FREE")
 
 
 @pytest.mark.parametrize(
@@ -531,19 +581,18 @@ def test_a_write_to_the_rpdo_under_a_multi_drive_run_sends_free_first(level3):
         lambda motor: motor.write_many({"09-16": 1}, "ram"),
     ],
 )
-def test_a_09_16_write_while_x_is_on_clears_x_first(level3, write):
-    """Codex 60e7cfd (4): 09-16 != 0 written while X was on, and from then on the stops' X = 0 refused itself.
-    Nothing is refused: X = 0 goes out while it still can, then the row."""
+def test_09_16_is_written_while_x_is_on_with_no_x_0_first(level3, write):
+    """User 2026-12-11 (as A_HMI): the row is written as asked. Fix round 2 sent X = 0 before it. Once RAM
+    09-16 is not 0 the stops refuse their X = 0 (it would switch inputs on) and say so."""
     controller, motor, drive = level3
     controller.unrestricted = True
     motor.write_net_io(1, confirm=True)
     start = len(controller.transport.sent)
-    assert motor.check_many({"09-16": 1}, "ram") == {} and drive.od[(0x3014, 0)] == 1  # a check sends no stop
     write(motor)
-    assert _downloads(controller, start)[0] == (0x3014, 0) and len(_downloads(controller, start)) == 2
-    assert drive.od[(0x3014, 0)] == 0 and not motor.net_io_on
+    assert len(_downloads(controller, start)) == 1 and (0x3014, 0) not in _downloads(controller, start)
+    assert drive.od[(0x3014, 0)] == 1 and motor.net_io_on
     assert 1 in (drive.ram[(9, 16)], drive.eep[(9, 16)])
-    assert controller.run_stops([motor]) == {}
+    assert ("09-16" in str(controller.run_stops([motor]))) == bool(drive.ram[(9, 16)])
 
 
 def test_09_16_is_written_when_x_is_on_under_logic_that_is_already_inverted(level3):

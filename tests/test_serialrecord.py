@@ -193,5 +193,12 @@ def test_a_reply_whose_first_eight_bytes_pass_as_a_request_check_is_one_reply_fr
     assert RtuSplitter().feed(request, T0) == [framed(request)]
 
 
+def test_a_reply_that_starts_with_a_valid_request_with_quantity_one_is_one_reply_frame():
+    body = bytes.fromhex("01 03 06 12 00 01 24 87 00")
+    reply = body + modbus.crc16(body).to_bytes(2, "little")
+    assert modbus.crc16(reply[:6]) == int.from_bytes(reply[6:8], "little")
+    assert RtuSplitter().feed(reply, T0) == [framed(reply)]
+
+
 def test_a_port_name_outside_ascii_still_gives_a_line():
     assert "/dev/\\u99ac\\u9054 RAW 01" in unframed(b"\x01").log_line("/dev/馬達")

@@ -7,10 +7,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from dexmart import listen
+from dexmart import listen, modbus
 from dexmart.busrecord import EFF_FLAG, ERR_FLAG, RTR_FLAG, BusRecord
 from dexmart.listen import Capture, Ended, ListenRefused, ListenSpec, Refusal, ended_by
-from dexmart.transport import listen_mock
+from dexmart.transport import listen_mock, listen_uart
 
 KINDS = [
     (0x186, bytes.fromhex("0102030405060708")),
@@ -108,14 +108,22 @@ def test_each_backend_opens_its_own_listener_and_nothing_else(monkeypatch):
     opened = []
     monkeypatch.setattr(listen_gsusb, "open_listener", lambda *a: opened.append(("gs_usb", *a)))
     monkeypatch.setattr(listen_socketcan, "open_listener", lambda *a: opened.append(("socketcan", *a)))
+    monkeypatch.setattr(listen_uart, "open_listener", lambda *a: opened.append(("uart", *a)))
     listen._open_source(ListenSpec("gs_usb", "1", 500_000))
     listen._open_source(ListenSpec("socketcan", "can1", 250_000))
-    assert opened == [("gs_usb", 1, 500_000), ("socketcan", "can1", 250_000)]
+    listen._open_source(ListenSpec("uart", "COM3", 57_600, (8, "E", 1)))
+    listen._open_source(ListenSpec("uart", "/dev/ttyUSB0", 115_200))
+    assert opened == [
+        ("gs_usb", 1, 500_000),
+        ("socketcan", "can1", 250_000),
+        ("uart", "COM3", 57_600, (8, "E", 1)),
+        ("uart", "/dev/ttyUSB0", 115_200, (8, "N", 1)),
+    ]
     for spec in (ListenSpec("gs_usb", "can0", 500_000), ListenSpec("gs_usb", "", 500_000)):
         with pytest.raises(ListenRefused) as refused:
             listen._open_source(spec)
         assert refused.value.reason is Refusal.NO_ADAPTER
-    assert len(opened) == 2
+    assert len(opened) == 4
 
 
 def test_a_refused_open_leaves_no_file_and_no_thread(bus, tmp_path):
@@ -129,7 +137,7 @@ def test_a_refused_open_leaves_no_file_and_no_thread(bus, tmp_path):
 
 
 def test_a_link_type_that_cannot_listen_is_refused(bus, tmp_path):
-    capture = _capture(tmp_path, backend="uart")
+    capture = _capture(tmp_path, backend="bluetooth")
     with pytest.raises(ListenRefused) as refused:
         capture.open()
     assert refused.value.reason is Refusal.BACKEND and _files(tmp_path) == []
@@ -355,3 +363,105 @@ def test_frames_lost_before_the_host_read_them_are_counted(bus, tmp_path):
     _wait(lambda: capture.total == 2)
     capture.close()
     assert (capture.total, capture.lost) == (2, 1)
+
+
+@pytest.fixture
+def line(monkeypatch):
+    line = listen_mock.MockLine()
+    monkeypatch.setattr(listen_mock, "LINE", line)
+    monkeypatch.setattr(listen_uart, "time", SimpleNamespace(time=lambda: 1765360215.25))
+    return line
+
+
+READ = modbus.read_request(0x11, 0x8000, 5)
+WRITE = modbus.write_request(0xFF, 0x0912, 6)
+READ_LINE = "(1765360215.250000) /dev/ttyUSB0 RTU 11 03 80 00 00 05 " + READ[-2:].hex(" ").upper()
+HALF_A_WRITE_LINE = "(1765360215.250000) /dev/ttyUSB0 RAW FF 06 09 12 00 06"
+
+
+def _serial_capture(tmp_path) -> Capture:
+    return Capture(ListenSpec("mock-uart", "/dev/ttyUSB0", 115_200), tmp_path / "captures")
+
+
+def test_a_serial_line_is_recorded_one_line_per_frame_and_per_run_of_bytes_that_formed_none(line, tmp_path):
+    capture = _serial_capture(tmp_path)
+    capture.open()
+    try:
+        line.inject(READ + b"\x00" + WRITE)
+        _wait(lambda: capture.total == 3)
+        drained = capture.drain()
+        assert [(r.framed, r.data) for r in drained.records] == [
+            (True, READ),
+            (False, b"\x00"),
+            (True, WRITE),
+        ]
+    finally:
+        assert capture.close()
+    assert capture.file.read_text(encoding="ascii").splitlines() == [
+        READ_LINE,
+        "(1765360215.250000) /dev/ttyUSB0 RAW 00",
+        "(1765360215.250000) /dev/ttyUSB0 RTU FF 06 09 12 00 06 " + WRITE[-2:].hex(" ").upper(),
+    ]
+    assert capture.file.name.endswith("-_dev_ttyUSB0.log") and _files(tmp_path) == [capture.file.name]
+    assert (capture.bitrate, capture.lost, capture.size) == (115_200, 0, capture.file.stat().st_size)
+    assert (line.opened, line.closed) == (1, 1) and ended_by(capture.drain().failure) is Ended.CLOSED
+
+
+def test_bytes_of_an_unfinished_frame_are_in_the_file_when_the_capture_is_closed_on_a_busy_line(
+    line, tmp_path, monkeypatch
+):
+    open_source = listen._open_source
+
+    def closed_while_a_frame_is_half_read(spec):
+        source = open_source(spec)
+        read = source.read
+
+        def read_then_close(timeout):
+            records = read(timeout)
+            capture.close(timeout=0)
+            return records
+
+        source.read = read_then_close
+        return source
+
+    monkeypatch.setattr(listen, "_open_source", closed_while_a_frame_is_half_read)
+    line.inject(READ + WRITE[:6])
+    capture = _serial_capture(tmp_path)
+    capture.open()
+    _wait(lambda: capture.drain().ended)
+    assert capture.file.read_text(encoding="ascii").splitlines() == [READ_LINE, HALF_A_WRITE_LINE]
+    assert (capture.total, capture.size) == (2, capture.file.stat().st_size)
+    assert capture.failure is None and line.closed == 1
+
+
+def test_bytes_of_an_unfinished_frame_are_in_the_file_when_the_adapter_fails(line, tmp_path, monkeypatch):
+    open_source = listen._open_source
+
+    def gone_after_the_first_read(spec):
+        source = open_source(spec)
+        read = source.read
+
+        def read_once(timeout):
+            if capture.total:
+                raise OSError(errno.ENODEV, "No such device")
+            return read(timeout)
+
+        source.read = read_once
+        return source
+
+    monkeypatch.setattr(listen, "_open_source", gone_after_the_first_read)
+    line.inject(READ + WRITE[:6])
+    capture = _serial_capture(tmp_path)
+    capture.open()
+    _wait(lambda: capture.drain().ended)
+    assert capture.file.read_text(encoding="ascii").splitlines() == [READ_LINE, HALF_A_WRITE_LINE]
+    assert ended_by(capture.drain().failure) is Ended.READ_ERROR and line.closed == 1
+
+
+def test_a_can_source_holds_nothing_back(bus):
+    from dexmart.transport import listen_gsusb, listen_socketcan
+
+    pytest.importorskip("gs_usb")
+    assert listen_mock.open_listener(1_000_000).held() == ()
+    assert listen_socketcan.SocketCanListener(None, 1_000_000, "").held() == ()
+    assert listen_gsusb.GsUsbListener(None, 1_000_000, "").held() == ()

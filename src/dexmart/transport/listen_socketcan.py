@@ -71,6 +71,9 @@ class SocketCanListener:
             self._down = exc  # the frames go to the file first; the socket reports ENETDOWN only once
         return records
 
+    def held(self) -> tuple[()]:
+        return ()
+
     def close(self) -> None:
         if not self._closed:
             self._closed = True

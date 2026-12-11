@@ -3,8 +3,9 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from dexmart.busrecord import BusRecord, FrameKind, error_text
-from dexmart.listen import Capture, Drained, Ended, ListenRefused, ListenSpec, Refusal, ended_by
+from dexmart.busrecord import FrameKind, error_text
+from dexmart.listen import Capture, Drained, Ended, ListenRefused, ListenSpec, Record, Refusal, ended_by
+from dexmart.serialrecord import SerialRecord
 
 from . import detect, log, search, theme
 from .i18n import T
@@ -57,9 +58,20 @@ def capture_dir() -> Path:
     return log.log_dir().parent / "captures"
 
 
-def screen_line(record: BusRecord) -> str:
+def listen_spec(settings) -> ListenSpec:
+    backend = str(settings["backend"])
+    channel = detect.normalize_channel(backend, str(settings["channel"]))
+    if backend in search.UART_BACKENDS:
+        line = int(settings["bytesize"]), str(settings["parity"]), int(settings["stopbits"])
+        return ListenSpec(backend, channel, int(settings["baud"]), line)
+    return ListenSpec(backend, channel, int(settings["bitrate"]))
+
+
+def screen_line(record: Record) -> str:
     seconds, _, ms = f"{record.t:.3f}".partition(".")
     stamp = f"{time.strftime('%H:%M:%S', time.localtime(int(seconds)))}.{ms}"
+    if isinstance(record, SerialRecord):
+        return f"{stamp}  {'RTU' if record.framed else 'RAW'}  {record.data.hex(' ').upper()}"
     if record.kind is FrameKind.ERROR:
         return f"{stamp}  ERR  {error_text(record)}"
     ident = f"{record.can_id:08X}" if record.extended else f"{record.can_id:03X}"
@@ -142,8 +154,8 @@ class ListenMode:
             return T("請先中斷連線，再勾選「純監聽」。")
         if any(isinstance(child, ConnectDialog) for child in app.winfo_children()):
             return T("請先關閉「連線設定」視窗。")
-        if app.settings["backend"] in search.UART_BACKENDS:
-            return T("UART 連線不能純監聽。")
+        if app.settings["backend"] in search.UART_BACKENDS and app.settings["protocol"] != "rtu":
+            return T("純監聽不支援 Modbus ASCII。")
         # A disconnect's Controller.close restarts the adapter in normal mode on the worker. The listen-only
         # open is never queued behind it: Esc (Worker.clear) takes a kept job out and puts it back, which can
         # move it behind a job the worker took meanwhile.
@@ -167,9 +179,7 @@ class ListenMode:
             self.sync()
             app.warn("Mini-Master", why, parent=self._box_parent())
             return
-        backend = str(app.settings["backend"])
-        channel = detect.normalize_channel(backend, str(app.settings["channel"]))
-        capture = Capture(ListenSpec(backend, channel, int(app.settings["bitrate"])), capture_dir())
+        capture = Capture(listen_spec(app.settings), capture_dir())
         self._set(Opening(capture))
         app.worker.submit(capture.open, _Quiet(self._opened), _Quiet(self._opened))
 

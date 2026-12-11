@@ -1,14 +1,18 @@
 """Record a bus without taking part in it.
 
     capture = Capture(ListenSpec("socketcan", "can0", 1_000_000), directory)
+    capture = Capture(ListenSpec("uart", "/dev/ttyUSB0", 115_200), directory)  # a Modbus RTU line
     capture.open()     # blocks; raises ListenRefused / OSError, and then nothing was started
     capture.drain()    # the frames since the last drain (for a screen), totals, whether it ended
     capture.close()    # any thread, any number of times
 
 Nothing here can send. This module and the sources it opens (`transport/listen_*.py`) import neither Session,
-Controller, Motor nor a normal transport, and a source has `read` and `close` only;
-tests/test_architecture.py (`listener_findings`) fails when that changes. A Capture is never used beside a
-Session on the same adapter.
+Controller, Motor nor a normal transport, and a source has `read`, `held` and `close` and nothing that
+writes to its link; tests/test_architecture.py (`listener_findings`) fails when that changes. A Capture is
+never used beside a Session on the same adapter.
+
+The file has one line per record: a candump line for a CAN frame (busrecord.py), `(time) port RTU|RAW bytes`
+for a serial line (serialrecord.py).
 
 One thread per Capture, `dexmart-listen`, started by open(). It alone opens, reads and closes the source and
 the file.
@@ -29,11 +33,14 @@ from pathlib import Path
 from typing import Protocol
 
 from .busrecord import BusRecord
+from .serialrecord import SerialRecord
 
+Record = BusRecord | SerialRecord
 log = logging.getLogger(__name__)
 
 SCREEN_MAX = 2000  # records kept for drain(); the file has every one
-READ_TIMEOUT = 0.05  # s; bounds how long close() waits for the thread
+# s; bounds how long close() waits for the thread. A serial line silent this long ends an unfinished frame.
+READ_TIMEOUT = 0.05
 FLUSH_EVERY = 0.05  # s between flushes of the file while frames arrive
 MIN_FREE = 64 * 1024 * 1024  # bytes free in the directory below which open() refuses
 OPEN_TIMEOUT = 10.0  # s open() waits for the adapter
@@ -87,20 +94,27 @@ def ended_by(failure: BaseException | None) -> Ended:
 
 @dataclass(frozen=True)
 class ListenSpec:
-    backend: str  # "gs_usb" | "socketcan" | "mock"
-    channel: str  # gs_usb: index in USB-position order ("0"); socketcan: "can0"
-    bitrate: int  # gs_usb: set on the adapter. socketcan: not applied (the interface has its own)
+    backend: str  # "gs_usb" | "socketcan" | "uart" | "mock" | "mock-uart"
+    channel: str  # gs_usb: index in USB-position order ("0"); socketcan: "can0"; uart: "COM3", "/dev/ttyUSB0"
+    bitrate: int  # gs_usb: set on the adapter. socketcan: not applied (the interface has its own). uart: baud
+    line: tuple[int, str, int] = (8, "N", 1)  # uart: data bits, parity (N, E, O), stop bits
 
 
 class ListenSource(Protocol):
-    """An adapter opened so that it cannot transmit. Used by the capture thread only."""
+    """An adapter opened so that it cannot transmit; a serial port, which has no such mode, opened by code
+    that never writes to it. Used by the capture thread only."""
 
     bitrate: int  # what the adapter runs at
     listen_only_proof: str
 
-    def read(self, timeout: float) -> Sequence[BusRecord]:
+    def read(self, timeout: float) -> Sequence[Record]:
         """Records that arrived, oldest first; empty after `timeout`. OSError when the adapter is gone or the
         link went down; ListenViolation when the adapter shows it transmitted."""
+        ...
+
+    def held(self) -> Sequence[Record]:
+        """What it read and has not given out: a serial source's bytes of an unfinished frame. Asked once,
+        after the last read(), also when that read raised."""
         ...
 
     def close(self) -> None:
@@ -120,16 +134,24 @@ def _open_source(spec: ListenSpec) -> ListenSource:
         from .transport import listen_socketcan
 
         return listen_socketcan.open_listener(spec.channel, spec.bitrate)
+    if spec.backend == "uart":
+        from .transport import listen_uart
+
+        return listen_uart.open_listener(spec.channel, spec.bitrate, spec.line)
     if spec.backend == "mock":
         from .transport import listen_mock
 
         return listen_mock.open_listener(spec.bitrate)
+    if spec.backend == "mock-uart":
+        from .transport import listen_mock
+
+        return listen_mock.open_line(spec.bitrate)
     raise ListenRefused(Refusal.BACKEND, spec.backend)
 
 
 @dataclass(frozen=True)
 class Drained:
-    records: Sequence[BusRecord]  # at most SCREEN_MAX, oldest first
+    records: Sequence[Record]  # at most SCREEN_MAX, oldest first
     skipped: int  # recorded since the last drain but not in `records` (they are in the file)
     total: int  # records written to the file so far
     size: int  # bytes written to the file so far
@@ -149,7 +171,7 @@ class Capture:
         self.failure: BaseException | None = None  # why it ended on its own, once open() had returned
         self._directory = directory
         self._refused: BaseException | None = None
-        self._ring: collections.deque[tuple[int, BusRecord]] = collections.deque(maxlen=SCREEN_MAX)
+        self._ring: collections.deque[tuple[int, Record]] = collections.deque(maxlen=SCREEN_MAX)
         self._drained = 0
         self._stop = threading.Event()
         self._ready = threading.Event()
@@ -228,8 +250,15 @@ class Capture:
             self._record(source, file)
         except BaseException as exc:
             self.failure = exc
-        log_then_adapter = (lambda: _save(file), source.close)
-        for finish in log_then_adapter:
+
+        def held_records() -> None:
+            try:
+                self._put(source.held(), file)
+            except OSError as exc:
+                raise CaptureFileError(*exc.args) from exc
+
+        held_then_log_then_adapter = (held_records, lambda: _save(file), source.close)
+        for finish in held_then_log_then_adapter:
             try:
                 finish()
             except BaseException as exc:
@@ -261,18 +290,21 @@ class Capture:
             records = source.read(READ_TIMEOUT)
             try:
                 if records:
-                    text = "".join(record.log_line(self.log_channel) + "\n" for record in records)
-                    file.write(text)
+                    self._put(records, file)
                     dirty = True
-                    self._ring.extend(enumerate(records, self.total))
-                    self.lost += sum(record.lost for record in records)
-                    self.size += len(text)
-                    self.total += len(records)
                 if dirty and time.monotonic() - flushed >= FLUSH_EVERY:
                     file.flush()
                     flushed, dirty = time.monotonic(), False
             except OSError as exc:
                 raise CaptureFileError(*exc.args) from exc
+
+    def _put(self, records: Sequence[Record], file) -> None:
+        text = "".join(record.log_line(self.log_channel) + "\n" for record in records)
+        file.write(text)
+        self._ring.extend(enumerate(records, self.total))
+        self.lost += sum(record.lost for record in records)
+        self.size += len(text)
+        self.total += len(records)
 
 
 def _save(file) -> None:

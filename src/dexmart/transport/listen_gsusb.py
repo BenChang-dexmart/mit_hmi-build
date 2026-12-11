@@ -48,6 +48,9 @@ class GsUsbListener:
         record = BusRecord.from_wire(frame.can_id, frame.can_dlc, bytes(frame.data), t)
         return [rx_overflow(t), record] if frame.flags & FLAG_OVERFLOW else [record]
 
+    def held(self) -> tuple[()]:
+        return ()
+
     def close(self) -> None:
         if not self._closed:
             self._closed = True

@@ -4,13 +4,15 @@ import os
 import threading
 import time
 import zipfile
+from types import SimpleNamespace
 
 import pytest
 from test_hmi import _connect, _pump, _recorder, _until, app  # noqa: F401  (app is a fixture)
 
+from dexmart import modbus
 from dexmart.busrecord import EFF_FLAG, ERR_FLAG, RTR_FLAG
-from dexmart.listen import Ended, ListenRefused, Refusal
-from dexmart.transport import listen_mock
+from dexmart.listen import Ended, ListenRefused, ListenSpec, Refusal
+from dexmart.transport import listen_mock, listen_uart
 
 
 @pytest.fixture
@@ -294,14 +296,109 @@ def test_the_box_is_refused_while_connected_or_connecting_or_with_the_settings_d
     assert bus.opened == 0
 
 
-def test_a_uart_link_cannot_listen(app, bus, monkeypatch):
+@pytest.fixture
+def line(monkeypatch):
+    line = listen_mock.MockLine()
+    monkeypatch.setattr(listen_mock, "LINE", line)
+    monkeypatch.setattr(listen_uart, "time", SimpleNamespace(time=lambda: 1765360215.5))
+    return line
+
+
+READ = modbus.read_request(0x11, 0x8000, 5)
+WRITE = modbus.write_request(0xFF, 0x0912, 6)
+READ_LINE = "(1765360215.500000) /dev/ttyUSB0 RTU 11 03 80 00 00 05 " + READ[-2:].hex(" ").upper()
+
+
+def test_the_tx_witness_sees_a_normal_uart_connect(app, tx_witness):
+    app.settings.update(backend="mock-uart", channel="mock", nodes="6")
+    _connect(app)
+    assert "MockSerialPort.write" in tx_witness
+
+
+def test_listening_on_a_uart_link_records_the_line_and_sends_nothing_whatever_is_pressed(
+    app, tx_witness, line, monkeypatch
+):
+    rec = _recorder(app, monkeypatch)
+    app.settings.update(backend="mock-uart", channel="/dev/ttyUSB0", baud=57600, parity="E")
+    win = _listen(app)
+    capture = app.listen.state.capture
+    assert capture.spec == ListenSpec("mock-uart", "/dev/ttyUSB0", 57600, (8, "E", 1))
+    line.inject(READ + b"\x00" + WRITE)
+    _until(app, lambda: "FF 06" in win.text.get("1.0", "end"))
+    shown = win.text.get("1.0", "end")
+    for text in ("RTU  11 03 80 00 00 05", "RAW  00\n", "RTU  FF 06 09 12 00 06"):
+        assert text in shown
+    status = win.status.cget("text")
+    assert "純監聽 /dev/ttyUSB0" in status and "57600" in status and str(capture.file) in status
+    assert app.status_label.cget("text") == "純監聽中"
+
+    win.entry.set("11 03 80 00 00 05")
+    win.send_frame()
+    app.emergency_stop()
+    app.event_generate("<Escape>")
+    for press in (app.btn_connect.invoke, app.connect, app.reset_node, app.md_window.show, app.disconnect):
+        press()
+    _pump(app, 1.0)
+    assert app.controller is None and not app._connecting
+    _stop_listening(app)
+    assert tx_witness == [] and rec.warnings
+    assert (line.opened, line.closed) == (1, 1)
+    assert capture.file.read_text(encoding="ascii").splitlines() == [
+        READ_LINE,
+        "(1765360215.500000) /dev/ttyUSB0 RAW 00",
+        "(1765360215.500000) /dev/ttyUSB0 RTU FF 06 09 12 00 06 " + WRITE[-2:].hex(" ").upper(),
+    ]
+    assert "已取消勾選" in win.status.cget("text") and str(capture.file) in win.status.cget("text")
+    logged = _hmi_log()
+    assert "listen-only on /dev/ttyUSB0: mock line" in logged
+    assert f"listen ended reason='closed by user' file={str(capture.file)!r} frames=3 " in logged
+
+
+def test_a_modbus_ascii_line_is_refused(app, line, monkeypatch):
     from dexmart_hmi.listen_mode import Off
 
     rec = _recorder(app, monkeypatch)
-    app.settings.update(backend="uart", channel="/dev/ttyUSB0")
+    app.settings.update(backend="mock-uart", channel="/dev/ttyUSB0", protocol="ascii")
     app.minimaster.show()
     app.listen.set(True)
-    assert isinstance(app.listen.state, Off) and len(rec.warnings) == 1 and bus.opened == 0
+    assert isinstance(app.listen.state, Off) and line.opened == 0 and not app.minimaster.listen_only.get()
+    assert len(rec.warnings) == 1 and "ASCII" in rec.warnings[0]
+
+
+def test_a_serial_port_that_does_not_open_is_one_error_box_and_leaves_no_recording(app, monkeypatch):
+    from dexmart_hmi.listen_mode import Off, Opening
+
+    def no_such_port(port, baud, line):
+        raise OSError(f"cannot open serial port {port}: [Errno 2] No such file or directory")
+
+    monkeypatch.setattr(listen_uart, "open_listener", no_such_port)
+    rec = _recorder(app, monkeypatch)
+    app.settings.update(backend="uart", channel="/dev/ttyUSB9")
+    app.minimaster.show()
+    app.listen.set(True)
+    assert isinstance(app.listen.state, Opening)
+    _until(app, lambda: isinstance(app.listen.state, Off) and rec.errors)
+    assert len(rec.errors) == 1 and "/dev/ttyUSB9" in rec.errors[0]
+    assert _captures() == [] and not app.minimaster.listen_only.get()
+
+
+def test_a_pulled_serial_adapter_ends_the_mode_and_keeps_what_was_recorded(app, line, monkeypatch):
+    from dexmart_hmi.listen_mode import Off
+
+    rec = _recorder(app, monkeypatch)
+    app.settings.update(backend="mock-uart", channel="/dev/ttyUSB0")
+    win = _listen(app)
+    capture = app.listen.state.capture
+    line.inject(READ + WRITE[:6])
+    _until(app, lambda: capture.total == 1)
+    line.unplug()
+    _until(app, lambda: isinstance(app.listen.state, Off))
+    assert "轉接器讀取失敗" in win.status.cget("text") and line.closed == 1
+    assert capture.file.read_text(encoding="ascii").splitlines() == [
+        READ_LINE,
+        "(1765360215.500000) /dev/ttyUSB0 RAW FF 06 09 12 00 06",
+    ]
+    assert "listen ended reason='read error'" in _hmi_log() and not rec.errors and not rec.warnings
 
 
 def _disconnect_with_a_recorded_close(app, monkeypatch, wait=None):
@@ -772,6 +869,15 @@ def test_screen_lines_show_every_kind_of_frame():
     assert screen_line(BusRecord.from_wire(RTR_FLAG | 0x606, 8, b"", t)) == "14:30:15.123  RX  606#R8"
     error = BusRecord.from_wire(ERR_FLAG | 0x204, 8, bytes.fromhex("0010000000008000"), t)
     assert screen_line(error) == "14:30:15.123  ERR  rx-passive tec=128 rec=0"
+
+
+def test_screen_lines_show_the_frames_and_the_other_bytes_of_a_serial_line():
+    from dexmart.serialrecord import SerialRecord
+    from dexmart_hmi.listen_mode import screen_line
+
+    t = time.mktime((2026, 12, 10, 14, 30, 15, 0, 0, -1)) + 0.123
+    assert screen_line(SerialRecord(t, True, READ[:6])) == "14:30:15.123  RTU  11 03 80 00 00 05"
+    assert screen_line(SerialRecord(t, False, b"\x00\xff")) == "14:30:15.123  RAW  00 FF"
 
 
 def test_every_refusal_has_a_text_in_both_languages():

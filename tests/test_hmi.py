@@ -3067,7 +3067,8 @@ def _mouse_click(row, state=0, button=1):
 
 def _painted_and_plain(app, monkeypatch, steps):
     """What the diagnosis table shows after the same mouse events on IO state cells: first through the painted
-    cells, then on the same Treeview with nothing painted. steps: (sequence, row number, event options).
+    cells, then on the same Treeview with nothing painted. steps: (sequence, row number, event options), plus
+    a column name for a step on a cell that is never painted; a "time" option is the step's ms since the first.
     Returns (selection, focus row, xview, yview) three times: painted, plain, and before any event."""
     _connect(app)
     app.geometry("700x420")  # smaller than the table: both scrollbars have somewhere to go
@@ -3081,7 +3082,7 @@ def _painted_and_plain(app, monkeypatch, steps):
     top = tree.yview()[0]
     rows = [i for i in tree.get_children() if i in cells.labels and tree.bbox(i, "value")][:3]
     assert len(rows) == 3 and tree.xview()[1] < 1 and top > 0
-    clock = iter(range(10_000, 10**9, 1_000))  # a second apart: no step makes a double click
+    starts = iter(range(10_000, 10**9, 100_000))  # each run on its own stretch of the clock
 
     def shown():
         return tree.selection(), tree.focus(), tree.xview(), tree.yview()
@@ -3094,18 +3095,23 @@ def _painted_and_plain(app, monkeypatch, steps):
         app.update()
         cells.sync()
         before = shown()
-        for sequence, n, options in steps:
-            widget, x, y = target(rows[n])
-            widget.event_generate(sequence, x=x + 5, y=y + 5, time=next(clock), **options)
+        start = next(starts)
+        for i, (sequence, n, options, *column) in enumerate(steps):
+            widget, x, y = target(rows[n], *column)
+            at = start + options.get("time", i * 1_000)  # a second apart: no double click unless asked for
+            widget.event_generate(sequence, x=x + 5, y=y + 5, **{**options, "time": at})
             app.update()
         return shown(), before
 
-    painted, before = run(lambda row: (cells.labels[row], 0, 0))
+    def cell(row, column="value"):
+        return tree, *tree.bbox(row, column)[:2]
+
+    painted, before = run(lambda row, column=None: cell(row, column) if column else (cells.labels[row], 0, 0))
     monkeypatch.setattr(cells, "paint", lambda *a: None)
     cells.clear()
     cells.sync()
     assert not cells.labels
-    plain, same_start = run(lambda row: (tree, *tree.bbox(row, "value")[:2]))
+    plain, same_start = run(cell)
     assert same_start == before
     return painted, plain, before
 
@@ -3120,6 +3126,18 @@ def test_a_control_click_on_a_painted_state_cell_keeps_the_plain_tables_range_st
     steps = _mouse_click(0) + _mouse_click(2, _CONTROL) + _mouse_click(1, _SHIFT)
     painted, plain, _before = _painted_and_plain(app, monkeypatch, steps)
     assert painted == plain and len(plain[0]) == 2
+
+
+def test_a_click_on_another_row_between_two_on_a_painted_state_cell_makes_no_double_click(app, monkeypatch):
+    def click(row, ms, *column):
+        return [
+            ("<ButtonPress-1>", row, {"time": ms}, *column),
+            ("<ButtonRelease-1>", row, {"time": ms + 50}, *column),
+        ]
+
+    steps = click(0, 0) + click(2, 150, "name") + click(0, 300)  # all within Tk's double-click time
+    painted, plain, _before = _painted_and_plain(app, monkeypatch, steps)
+    assert painted == plain and plain[0] == (plain[1],)  # the last click selected its own row
 
 
 @pytest.mark.parametrize(
@@ -3147,16 +3165,17 @@ def test_closing_a_detached_diagnosis_window_leaves_no_idle_call_to_a_dead_table
     assert errors == []
 
 
-def test_a_double_click_on_the_painted_state_cell_does_what_one_on_the_tree_cell_does(app, monkeypatch):
+@pytest.mark.parametrize("left", [0, 4])  # the first press on the cell, or 4 px to the left: beside the Label
+def test_a_double_click_on_the_painted_state_cell_does_what_one_on_the_tree_cell_does(app, monkeypatch, left):
     _connect(app)
     diag = _show_diag(app)
     shown = []
     monkeypatch.setattr(app, "info", lambda *a, **k: shown.append(a))
     monkeypatch.setattr(app.pages["params"], "edit", lambda pid: shown.append(pid))
     label = diag.state_cells.labels["Diag17"]
-    x, y = label.winfo_x() + 5, label.winfo_y() + 5
-    for _ in range(2):  # two quick presses make Tk's own <Double-1>
-        diag.tree.event_generate("<Button-1>", x=x, y=y, time=1000)
+    x, y = label.winfo_x() + 2, label.winfo_y() + 5
+    for dx in (left, 0):  # two quick presses make Tk's own <Double-1>
+        diag.tree.event_generate("<Button-1>", x=x - dx, y=y, time=1000)
     app.update()
     via_tree = list(shown)
     assert via_tree  # an IO row is no editable value: the same hint box as for any measured row
@@ -3166,8 +3185,9 @@ def test_a_double_click_on_the_painted_state_cell_does_what_one_on_the_tree_cell
     app.update()
     diag.state_cells.sync()
     assert label.winfo_ismapped()
-    for _ in range(2):
-        label.event_generate("<Button-1>", x=5, y=5, time=5000)
+    beside = (diag.tree, label.winfo_x() + 2 - left, label.winfo_y() + 5)
+    for widget, at_x, at_y in (beside if left else (label, 2, 5), (label, 2, 5)):
+        widget.event_generate("<Button-1>", x=at_x, y=at_y, time=5000)
     app.update()
     assert shown == via_tree and diag.tree.selection() == ("Diag17",)
 

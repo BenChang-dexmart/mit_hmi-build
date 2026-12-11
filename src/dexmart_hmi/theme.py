@@ -576,7 +576,10 @@ class CellPaint:
         self.colours: dict[str, str] = {}
         self.labels: dict[str, tk.Label] = {}
         self._due = False
-        self._pressed: tuple[str, dict] | None = None  # the press relayed last
+        self._pressed: tuple[str, dict] | None = None  # the last press the tree got, relayed or its own
+        heard = f"CellPaintHeard{tree}"  # its own tag: a <Double-1> bound on the tree hides no press from it
+        tree.bind_class(heard, "<ButtonPress>", f"{tree.register(self._hear)} %b %x %y %X %Y %s %t")
+        tree.bindtags((heard, *tree.bindtags()))
         for option in ("yscrollcommand", "xscrollcommand"):
             self._follow(option)
         for sequence in ("<Configure>", "<<TreeviewSelect>>", "<B1-Motion>", "<ButtonRelease-1>", "<Map>"):
@@ -634,26 +637,30 @@ class CellPaint:
         self.labels[iid] = label
         return label
 
-    def _relay(self, sequence: str, event, **more) -> tuple[str, dict]:
+    def _relay(self, sequence: str, event, **more) -> None:
         """The Label's event again on the tree: same place on the screen, same modifiers, same time."""
         tree = self.tree
-        options = {
-            "x": event.x_root - tree.winfo_rootx(),
-            "y": event.y_root - tree.winfo_rooty(),
-            "rootx": event.x_root,
-            "rooty": event.y_root,
-            "state": event.state,
-            "time": event.time,
+        tree.event_generate(
+            sequence,
+            x=event.x_root - tree.winfo_rootx(),
+            y=event.y_root - tree.winfo_rooty(),
+            rootx=event.x_root,
+            rooty=event.y_root,
+            state=event.state,
+            time=event.time,
             **more,
-        }
-        tree.event_generate(sequence, **options)
-        return sequence, options
+        )
+
+    def _hear(self, button, x, y, rootx, rooty, state, time) -> None:
+        self._pressed = (
+            f"<ButtonPress-{button}>",
+            {"x": x, "y": y, "rootx": rootx, "rooty": rooty, "state": state, "time": time},
+        )
 
     def _press(self, event) -> None:
-        """Tk counts a double click per window, and the Label's own press sits between two relayed ones. So the
-        tree first gets the press relayed last once more, with no binding listening; whether the new press is
-        a double click is then Tk's own comparison of the two. Only relayed presses are known here: a press
-        elsewhere between two presses on painted cells, all within Tk's double-click time, is not counted."""
+        """Tk counts a double click per window, and the Label's own press sits between the tree's last press
+        and the one relayed now. So the tree first gets its last press once more, with no binding listening;
+        whether the new press is a double click is then Tk's own comparison of the two."""
         tree = self.tree
         if self._pressed:
             tags = tree.bindtags()
@@ -662,4 +669,4 @@ class CellPaint:
                 tree.event_generate(self._pressed[0], **self._pressed[1])
             finally:
                 tree.bindtags(tags)
-        self._pressed = self._relay(f"<ButtonPress-{event.num}>", event)
+        self._relay(f"<ButtonPress-{event.num}>", event)

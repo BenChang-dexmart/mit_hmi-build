@@ -1692,7 +1692,7 @@ class DiagnosisPage(Page):
         self.tree.frame.pack(fill="both", expand=True)
         self.tree.bind("<Double-1>", self._edit)
         self.tree.bind("<<TreeviewSelect>>", self._show_desc)
-        self.state_cells = theme.CellPaint(self.tree, "value", self._edit)
+        self.state_cells = theme.CellPaint(self.tree, "value")
         self.rows: dict = {}
         self._job = None
         self._pending = False

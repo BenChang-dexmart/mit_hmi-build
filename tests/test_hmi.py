@@ -3055,14 +3055,96 @@ def test_a_click_on_the_painted_state_cell_selects_its_row(app):
     assert diag.tree.selection() == ("Diag17",)
 
 
-def test_a_shift_click_on_the_painted_state_cell_extends_the_selection_as_on_the_tree(app):
+_SHIFT, _CONTROL = 0x1, 0x4
+
+
+def _mouse_click(row, state=0, button=1):
+    return [
+        (f"<ButtonPress-{button}>", row, {"state": state}),
+        (f"<ButtonRelease-{button}>", row, {"state": state}),
+    ]
+
+
+def _painted_and_plain(app, monkeypatch, steps):
+    """What the diagnosis table shows after the same mouse events on IO state cells: first through the painted
+    cells, then on the same Treeview with nothing painted. steps: (sequence, row number, event options).
+    Returns (selection, focus row, xview, yview) three times: painted, plain, and before any event."""
     _connect(app)
+    app.geometry("700x420")  # smaller than the table: both scrollbars have somewhere to go
     diag = _show_diag(app)
-    diag.tree.selection_set("Diag16")
-    diag.tree.focus("Diag16")
-    diag.state_cells.labels["Diag17"].event_generate("<Button-1>", x=5, y=5, state=0x1)
+    monkeypatch.setattr(diag, "refresh", lambda *a, **k: None)
+    tree, cells = diag.tree, diag.state_cells
+    listed = tree.get_children()
+    tree.yview_moveto(min(listed.index(i) for i in cells.colours) / len(listed))  # the IO rows from the top
     app.update()
-    assert set(diag.tree.selection()) == {"Diag16", "Diag17"}
+    cells.sync()
+    top = tree.yview()[0]
+    rows = [i for i in tree.get_children() if i in cells.labels and tree.bbox(i, "value")][:3]
+    assert len(rows) == 3 and tree.xview()[1] < 1 and top > 0
+    clock = iter(range(10_000, 10**9, 1_000))  # a second apart: no step makes a double click
+
+    def shown():
+        return tree.selection(), tree.focus(), tree.xview(), tree.yview()
+
+    def run(target):
+        tree.selection_set(())
+        tree.focus("")
+        tree.xview_moveto(0)
+        tree.yview_moveto(top)
+        app.update()
+        cells.sync()
+        before = shown()
+        for sequence, n, options in steps:
+            widget, x, y = target(rows[n])
+            widget.event_generate(sequence, x=x + 5, y=y + 5, time=next(clock), **options)
+            app.update()
+        return shown(), before
+
+    painted, before = run(lambda row: (cells.labels[row], 0, 0))
+    monkeypatch.setattr(cells, "paint", lambda *a: None)
+    cells.clear()
+    cells.sync()
+    assert not cells.labels
+    plain, same_start = run(lambda row: (tree, *tree.bbox(row, "value")[:2]))
+    assert same_start == before
+    return painted, plain, before
+
+
+def test_shift_clicks_on_painted_state_cells_select_what_they_select_on_a_plain_table(app, monkeypatch):
+    steps = _mouse_click(0) + _mouse_click(2, _SHIFT) + _mouse_click(1, _SHIFT)
+    painted, plain, _before = _painted_and_plain(app, monkeypatch, steps)
+    assert painted == plain and len(plain[0]) == 2  # rows A to B: the range still starts at A
+
+
+def test_a_control_click_on_a_painted_state_cell_keeps_the_plain_tables_range_start(app, monkeypatch):
+    steps = _mouse_click(0) + _mouse_click(2, _CONTROL) + _mouse_click(1, _SHIFT)
+    painted, plain, _before = _painted_and_plain(app, monkeypatch, steps)
+    assert painted == plain and len(plain[0]) == 2
+
+
+@pytest.mark.parametrize(
+    ("steps", "axis"),
+    [  # up the rows without a modifier, to the right with Shift: the table has room both ways
+        ([("<MouseWheel>", 0, {"delta": 120})], 3),
+        ([("<MouseWheel>", 0, {"delta": -120, "state": _SHIFT})], 2),
+        (_mouse_click(0, button=4), 3),  # the wheel on X11
+        (_mouse_click(0, _SHIFT, button=5), 2),
+    ],
+)
+def test_the_wheel_over_a_painted_state_cell_scrolls_as_over_a_plain_cell(app, monkeypatch, steps, axis):
+    painted, plain, before = _painted_and_plain(app, monkeypatch, steps)
+    assert painted == plain and plain[axis] != before[axis]
+
+
+def test_closing_a_detached_diagnosis_window_leaves_no_idle_call_to_a_dead_table(multi):
+    multi.open_axis_monitor(7, "diag")
+    window = multi.axis_windows[(7, "diag")]
+    _until(multi, lambda: window.page.state_cells.colours)
+    errors = []
+    multi.tk.createcommand("bgerror", lambda *message: errors.append(message))
+    window.close()
+    multi.update()
+    assert errors == []
 
 
 def test_a_double_click_on_the_painted_state_cell_does_what_one_on_the_tree_cell_does(app, monkeypatch):
@@ -3080,6 +3162,10 @@ def test_a_double_click_on_the_painted_state_cell_does_what_one_on_the_tree_cell
     assert via_tree  # an IO row is no editable value: the same hint box as for any measured row
     shown.clear()
     diag.tree.selection_remove("Diag17")
+    diag.tree.see("Diag17")  # the first double click left the row out of sight: its label was unmapped
+    app.update()
+    diag.state_cells.sync()
+    assert label.winfo_ismapped()
     for _ in range(2):
         label.event_generate("<Button-1>", x=5, y=5, time=5000)
     app.update()

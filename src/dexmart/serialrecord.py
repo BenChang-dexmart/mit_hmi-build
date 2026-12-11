@@ -116,15 +116,19 @@ class RtuSplitter:
         have = len(buf) - at
         if have < MIN_FRAME:
             return NO_FRAME if final else UNDECIDED
+        found = NO_FRAME
         for length in frame_lengths(bytes(buf[at : at + 7])):
             if length > have:
-                if final:
+                if final or found != NO_FRAME:
                     break
                 return UNDECIDED
             crc_at = at + length - 2
             if crc16(bytes(buf[at:crc_at])) == int.from_bytes(buf[crc_at : at + length], "little"):
-                return length
-        return NO_FRAME
+                if found == NO_FRAME or length == 5 + buf[at + 2]:
+                    found = (
+                        length  # a read reply that passes beats the 8-byte request that its head also forms
+                    )
+        return found
 
     def _unframed(self, start: int, end: int) -> list[SerialRecord]:
         records = []

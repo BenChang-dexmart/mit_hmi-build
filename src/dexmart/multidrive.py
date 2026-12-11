@@ -9,7 +9,7 @@ before the frame: a true answer refuses the command.
 
 import contextlib
 
-from .errors import ConfigError, SafetyError, SdoAbortError
+from .errors import ClosedBeforeSendError, ConfigError, SafetyError, SdoAbortError
 from .frame import Frame
 from .pdo import COMM_BASE, MapEntry, PdoMapping, default_cob_id
 
@@ -94,11 +94,11 @@ def rpdo_object_download(motor, index: int):
     prepare() found the command set on takes that RPDO from it, at every access level and whatever the value:
     its stops pack FREE for 3051h / 305Bh, and guessing which writes keep that true sent a stale FREE (Codex
     8798c91). Until prepare() finds the set again it has no stop of its own: _stop_on_close() sends nothing.
-    Only a download the drive aborts changed nothing."""
+    Only a download the drive aborts, or one refused before it was sent, changed nothing."""
     aborted = False
     try:
         yield
-    except SdoAbortError:
+    except (SdoAbortError, ClosedBeforeSendError):
         aborted = True
         raise
     finally:

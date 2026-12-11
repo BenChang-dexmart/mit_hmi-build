@@ -564,10 +564,46 @@ def test_axis_monitor_windows_are_independent_of_the_current_axis(multi):
     assert w.page.motor.node == 7 and w.page.tree.exists("Data01")
     multi.select_axis(6)
     assert w.page.motor.node == 7
-    assert "dynamic" not in [str(c.cget("value")) for c in w.page.source_buttons]
+    assert [str(c.cget("value")) for c in w.page.source_buttons] == ["dynamic", "monitor", "history"]
     multi.disconnect()
     _pump(multi, 0.5)
     assert multi.axis_windows == {} and multi.overview is None
+
+
+def test_axis_monitor_window_offers_dynamic_and_polls_the_same_objects_as_the_main_tab(multi, monkeypatch):
+    asked = []
+    monkeypatch.setattr(multi, "confirm", lambda *a, **k: asked.append(a) or True)
+    multi.open_axis_monitor(7)
+    page = multi.axis_windows[7].page
+    main = multi.pages["monitor"]
+    assert page.page_box.cget("values") == main.page_box.cget("values")
+    assert page.page_box.winfo_manager() == "grid"
+    page.kind.set("dynamic")
+    page._source_changed()
+    assert len(asked) == 1 and page._dynamic_ok  # the same RAM 09-17 confirm as the main tab
+    assert list(page.items) == [i.key for i in page.motor.driver.dynamic[0]]
+    first = next(iter(page.items))
+    _until(
+        multi, lambda: (page.refresh(), page.tree.exists(first) and page.tree.set(first, "value") != "？")[1]
+    )
+    assert page.motor.node == 7 and multi.motor.node == 6
+
+
+def test_two_views_of_one_node_follow_the_dynamic_page_either_one_sets(multi, monkeypatch):
+    from dexmart_hmi import theme
+
+    monkeypatch.setattr(multi, "confirm", lambda *a, **k: True)
+    multi.select_axis(7)
+    multi.open_axis_monitor(7)
+    detached, main = multi.axis_windows[7].page, multi.pages["monitor"]
+    detached.kind.set("dynamic")
+    detached._source_changed()
+    detached.page.set("Page1")
+    detached._source_changed()
+    assert multi.controller.motors[7].dynamic_page == 1 and main.page.get() == "Page1"
+    multi.controller.motors[7].dynamic_page = 2
+    theme.follow_dynamic_page(multi, multi.controller.motors[7])
+    assert main.page.get() == "Page2" and detached.page.get() == "Page2"
 
 
 def test_emergency_stop_sends_fd_to_every_motor(multi, monkeypatch):
@@ -2962,58 +2998,257 @@ def test_diagnosis_hides_status_rows_and_shows_io_state_with_the_function(app):
     assert diag.tree.exists("Diag16") and not diag.tree.exists("Diag15")
 
 
-def test_diagnosis_io_rows_are_green_when_on_and_red_when_off_in_bold(app):
+def _show_diag(app):
+    app.deiconify()
+    app.notebook.select(app.pages["diag"])
+    diag = _diag_refresh(app, lambda rows: "Diag17" in rows)
+    diag.tree.see("Diag17")
+    app.update()
+    diag.state_cells.sync()
+    return diag
+
+
+def test_diagnosis_only_the_io_state_cell_is_green_when_on_and_red_when_off_in_bold(app):
+    from tkinter import font as tkfont
+
     from dexmart_hmi import theme
 
     _connect(app)
     _drive(app).od[(0x3046, 6)] = 0b10  # Diag17 (STO2) on, Diag16 (STO1) off
-    diag = _diag_refresh(app, lambda rows: "Diag17" in rows and rows["Diag17"].state)
-    assert "io_on" in diag.tree.item("Diag17", "tags") and "io_off" not in diag.tree.item("Diag17", "tags")
-    assert "io_off" in diag.tree.item("Diag16", "tags") and "io_on" not in diag.tree.item("Diag16", "tags")
-    assert "link" in diag.tree.item("Diag17", "tags")  # a parameter row keeps its link tag
-    assert str(diag.tree.tag_configure("io_on", "foreground")) == theme.OK
-    assert str(diag.tree.tag_configure("io_off", "foreground")) == theme.DANGER
-    for tag in ("io_on", "io_off"):
-        assert diag.tree.tag_configure(tag, "font")
-    assert not {"io_on", "io_off"} & set(diag.tree.item("Diag03", "tags"))  # a measured value has no state
+    diag = _show_diag(app)
+    _until(app, lambda: (diag.refresh(), diag.state_cells.colours.get("Diag17") == theme.OK)[1])
+    for iid in diag.tree.get_children():
+        assert not {"io_on", "io_off"} & set(diag.tree.item(iid, "tags"))  # no row-wide colour
+    assert "link" in diag.tree.item("Diag17", "tags")  # the other cells keep the row's own colour
+    colours = diag.state_cells.colours
+    assert (colours["Diag16"], colours["Diag17"]) == (theme.DANGER, theme.OK)
+    assert "Diag03" not in colours  # a measured value has no state
+    diag.state_cells.sync()
+    label = diag.state_cells.labels["Diag17"]
+    assert label.winfo_manager() == "place" and str(label.cget("fg")) == theme.OK
+    assert label.cget("text") == diag.tree.set("Diag17", "value")
+    assert label.cget("text").startswith("ON  ")
+    assert tkfont.Font(font=label.cget("font")).actual("weight") == "bold"
     _drive(app).od[(0x3046, 6)] = 0
-    _until(app, lambda: (diag.refresh(), "io_off" in diag.tree.item("Diag17", "tags"))[1])
-    assert "io_on" not in diag.tree.item("Diag17", "tags")
+    _until(app, lambda: (diag.refresh(), diag.state_cells.colours.get("Diag17") == theme.DANGER)[1])
 
 
-def _io_state_tags(diag):
-    return {k: {"io_on", "io_off"} & set(diag.tree.item(k, "tags")) for k in ("Diag16", "Diag17")}
+def test_the_painted_state_cell_follows_the_selection(app):
+    from dexmart_hmi import theme
+
+    _connect(app)
+    diag = _show_diag(app)
+    label = diag.state_cells.labels["Diag17"]
+    assert str(label.cget("bg")) in (theme.BG, theme.STRIPE)
+    diag.tree.selection_set("Diag17")
+    diag.state_cells.sync()
+    assert str(label.cget("bg")) == theme.ACCENT and str(label.cget("fg")) == theme.ON_ACCENT
+
+
+def test_a_click_on_the_painted_state_cell_selects_its_row(app):
+    _connect(app)
+    diag = _show_diag(app)
+    label = diag.state_cells.labels["Diag17"]
+    assert label.winfo_manager() == "place"
+    label.event_generate("<Button-1>", x=5, y=5)
+    app.update()
+    assert diag.tree.selection() == ("Diag17",)
+
+
+_SHIFT, _CONTROL = 0x1, 0x4
+
+
+def _mouse_click(row, state=0, button=1):
+    return [
+        (f"<ButtonPress-{button}>", row, {"state": state}),
+        (f"<ButtonRelease-{button}>", row, {"state": state}),
+    ]
+
+
+def _painted_and_plain(app, monkeypatch, steps):
+    """What the diagnosis table shows after the same mouse events on IO state cells: first through the painted
+    cells, then on the same Treeview with nothing painted. steps: (sequence, row number, event options), plus
+    a column name for a step on a cell that is never painted; a "time" option is the step's ms since the first.
+    Returns (selection, focus row, xview, yview) three times: painted, plain, and before any event."""
+    _connect(app)
+    app.geometry("700x420")  # smaller than the table: both scrollbars have somewhere to go
+    diag = _show_diag(app)
+    monkeypatch.setattr(diag, "refresh", lambda *a, **k: None)
+    tree, cells = diag.tree, diag.state_cells
+    listed = tree.get_children()
+    tree.yview_moveto(min(listed.index(i) for i in cells.colours) / len(listed))  # the IO rows from the top
+    app.update()
+    cells.sync()
+    top = tree.yview()[0]
+    rows = [i for i in tree.get_children() if i in cells.labels and tree.bbox(i, "value")][:3]
+    assert len(rows) == 3 and tree.xview()[1] < 1 and top > 0
+    starts = iter(range(10_000, 10**9, 100_000))  # each run on its own stretch of the clock
+
+    def shown():
+        return tree.selection(), tree.focus(), tree.xview(), tree.yview()
+
+    def run(target):
+        tree.selection_set(())
+        tree.focus("")
+        tree.xview_moveto(0)
+        tree.yview_moveto(top)
+        app.update()
+        cells.sync()
+        before = shown()
+        start = next(starts)
+        for i, (sequence, n, options, *column) in enumerate(steps):
+            widget, x, y = target(rows[n], *column)
+            at = start + options.get("time", i * 1_000)  # a second apart: no double click unless asked for
+            widget.event_generate(sequence, x=x + 5, y=y + 5, **{**options, "time": at})
+            app.update()
+        return shown(), before
+
+    def cell(row, column="value"):
+        return tree, *tree.bbox(row, column)[:2]
+
+    painted, before = run(lambda row, column=None: cell(row, column) if column else (cells.labels[row], 0, 0))
+    monkeypatch.setattr(cells, "paint", lambda *a: None)
+    cells.clear()
+    cells.sync()
+    assert not cells.labels
+    plain, same_start = run(cell)
+    assert same_start == before
+    return painted, plain, before
+
+
+def test_shift_clicks_on_painted_state_cells_select_what_they_select_on_a_plain_table(app, monkeypatch):
+    steps = _mouse_click(0) + _mouse_click(2, _SHIFT) + _mouse_click(1, _SHIFT)
+    painted, plain, _before = _painted_and_plain(app, monkeypatch, steps)
+    assert painted == plain and len(plain[0]) == 2  # rows A to B: the range still starts at A
+
+
+def test_a_control_click_on_a_painted_state_cell_keeps_the_plain_tables_range_start(app, monkeypatch):
+    steps = _mouse_click(0) + _mouse_click(2, _CONTROL) + _mouse_click(1, _SHIFT)
+    painted, plain, _before = _painted_and_plain(app, monkeypatch, steps)
+    assert painted == plain and len(plain[0]) == 2
+
+
+def test_a_click_on_another_row_between_two_on_a_painted_state_cell_makes_no_double_click(app, monkeypatch):
+    def click(row, ms, *column):
+        return [
+            ("<ButtonPress-1>", row, {"time": ms}, *column),
+            ("<ButtonRelease-1>", row, {"time": ms + 50}, *column),
+        ]
+
+    steps = click(0, 0) + click(2, 150, "name") + click(0, 300)  # all within Tk's double-click time
+    painted, plain, _before = _painted_and_plain(app, monkeypatch, steps)
+    assert painted == plain and plain[0] == (plain[1],)  # the last click selected its own row
+
+
+@pytest.mark.parametrize(
+    ("steps", "axis"),
+    [  # up the rows without a modifier, to the right with Shift: the table has room both ways
+        ([("<MouseWheel>", 0, {"delta": 120})], 3),
+        ([("<MouseWheel>", 0, {"delta": -120, "state": _SHIFT})], 2),
+        (_mouse_click(0, button=4), 3),  # the wheel on X11
+        (_mouse_click(0, _SHIFT, button=5), 2),
+    ],
+)
+def test_the_wheel_over_a_painted_state_cell_scrolls_as_over_a_plain_cell(app, monkeypatch, steps, axis):
+    painted, plain, before = _painted_and_plain(app, monkeypatch, steps)
+    assert painted == plain and plain[axis] != before[axis]
+
+
+def test_closing_a_detached_diagnosis_window_leaves_no_idle_call_to_a_dead_table(multi):
+    multi.open_axis_monitor(7, "diag")
+    window = multi.axis_windows[(7, "diag")]
+    _until(multi, lambda: window.page.state_cells.colours)
+    errors = []
+    multi.tk.createcommand("bgerror", lambda *message: errors.append(message))
+    window.close()
+    multi.update()
+    assert errors == []
+
+
+@pytest.mark.parametrize("left", [0, 4])  # the first press on the cell, or 4 px to the left: beside the Label
+def test_a_double_click_on_the_painted_state_cell_does_what_one_on_the_tree_cell_does(app, monkeypatch, left):
+    _connect(app)
+    diag = _show_diag(app)
+    shown = []
+    monkeypatch.setattr(app, "info", lambda *a, **k: shown.append(a))
+    monkeypatch.setattr(app.pages["params"], "edit", lambda pid: shown.append(pid))
+    label = diag.state_cells.labels["Diag17"]
+    x, y = label.winfo_x() + 2, label.winfo_y() + 5
+    for dx in (left, 0):  # two quick presses make Tk's own <Double-1>
+        diag.tree.event_generate("<Button-1>", x=x - dx, y=y, time=1000)
+    app.update()
+    via_tree = list(shown)
+    assert via_tree  # an IO row is no editable value: the same hint box as for any measured row
+    shown.clear()
+    diag.tree.selection_remove("Diag17")
+    diag.tree.see("Diag17")  # the first double click left the row out of sight: its label was unmapped
+    app.update()
+    diag.state_cells.sync()
+    assert label.winfo_ismapped()
+    beside = (diag.tree, label.winfo_x() + 2 - left, label.winfo_y() + 5)
+    for widget, at_x, at_y in (beside if left else (label, 2, 5), (label, 2, 5)):
+        widget.event_generate("<Button-1>", x=at_x, y=at_y, time=5000)
+    app.update()
+    assert shown == via_tree and diag.tree.selection() == ("Diag17",)
+
+
+def test_a_replayed_press_after_a_key_move_never_edits_the_selected_row(app, monkeypatch):
+    _connect(app)
+    diag = _show_diag(app)
+    tree = diag.tree
+    shown = []
+    monkeypatch.setattr(app, "info", lambda title, *a, **k: shown.append(title))
+    monkeypatch.setattr(app.pages["params"], "edit", lambda pid: shown.append(pid))
+    label = diag.state_cells.labels["Diag16"]
+    other = tree.next("Diag16")
+    assert other == "Diag17"
+    names = {diag.rows[other].name, diag._param_id(diag.rows[other])}
+    tree.focus_force()
+    app.update()
+    tree.event_generate("<Button-1>", x=label.winfo_x() - 2, y=label.winfo_y() + 5, time=1000)
+    tree.event_generate("<ButtonRelease-1>", x=label.winfo_x() - 2, y=label.winfo_y() + 5, time=1020)
+    tree.event_generate("<Down>")
+    app.update()
+    assert tree.selection() == (other,)
+    label.event_generate("<Button-1>", x=2, y=5, time=1100)
+    app.update()
+    assert not names & set(shown)
+
+
+def test_a_monitor_window_opened_after_a_page_change_starts_on_that_page(multi, monkeypatch):
+    monkeypatch.setattr(multi, "confirm", lambda *a, **k: True)
+    multi.controller.motors[7].dynamic_page = 1
+    multi.open_axis_monitor(7)
+    page = multi.axis_windows[7].page
+    assert page.page.get() == "Page1"
+
+
+def _io_state_colours(diag):
+    return {k: diag.state_cells.colours.get(k) for k in ("Diag16", "Diag17")}
 
 
 def test_diagnosis_unknown_io_rows_carry_no_state_colour_after_disconnect(app):
+    from dexmart_hmi import theme
+
     _connect(app)
     _drive(app).od[(0x3046, 6)] = 0b10
     diag = _diag_refresh(app, lambda rows: "Diag17" in rows and rows["Diag17"].state)
-    assert _io_state_tags(diag) == {"Diag16": {"io_off"}, "Diag17": {"io_on"}}
+    assert _io_state_colours(diag) == {"Diag16": theme.DANGER, "Diag17": theme.OK}
     app.disconnect()
     assert diag.tree.set("Diag17", "value") == "？"
-    assert _io_state_tags(diag) == {"Diag16": set(), "Diag17": set()}
+    assert _io_state_colours(diag) == {"Diag16": None, "Diag17": None}
 
 
 def test_diagnosis_unknown_io_rows_carry_no_state_colour_after_a_failed_read(app, monkeypatch):
+    from dexmart_hmi import theme
+
     _connect(app)
     _drive(app).od[(0x3046, 6)] = 0b10
     diag = _diag_refresh(app, lambda rows: "Diag17" in rows and rows["Diag17"].state)
-    assert _io_state_tags(diag)["Diag17"] == {"io_on"}
+    assert _io_state_colours(diag)["Diag17"] == theme.OK
     _fail_reads(app, monkeypatch, "read_diagnosis")
     _until(app, lambda: (diag.refresh(), diag.tree.set("Diag17", "value") == "？")[1])
-    assert _io_state_tags(diag) == {"Diag16": set(), "Diag17": set()}
-
-
-def test_io_state_tags_are_configured_before_link():
-    """Tk gives a tag configured earlier the win (theme.py note); the state colours must beat the link colour."""
-    import inspect
-
-    from dexmart_hmi import theme
-
-    src = inspect.getsource(theme)
-    link = src.index('tag_configure("link"')
-    assert src.index('tag_configure("io_on"') < link and src.index('tag_configure("io_off"') < link
+    assert _io_state_colours(diag) == {"Diag16": None, "Diag17": None}
 
 
 def test_diagnosis_io_detail_lists_the_function_codes(app):

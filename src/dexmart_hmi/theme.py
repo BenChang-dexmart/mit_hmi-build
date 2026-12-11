@@ -360,6 +360,13 @@ def center(win, master):
     win.geometry(f"+{max(0, x)}+{max(0, y)}")
 
 
+def _when_idle(widget, call) -> str:
+    """Run call once Tk is idle. The root window owns the Tcl command: one owned by `widget` is deleted with it,
+    and Tk then reports "invalid command name" for a window closed before the idle time. call checks
+    winfo_exists itself."""
+    return widget.nametowidget(".").after_idle(call)
+
+
 def _fit_text_columns(tree: ttk.Treeview, keys: list[str], titles: dict[str, str]) -> None:
     """Keep the text columns as wide as their longest text; the last one also takes the room left in the
     window. ttk cuts a stretch column to the window, so the horizontal scrollbar never reached the end of a
@@ -393,7 +400,7 @@ def _fit_text_columns(tree: ttk.Treeview, keys: list[str], titles: dict[str, str
             if name in ("insert", "delete") or kwargs.get("values") is not None or len(args) > 2:
                 need.clear()  # measured again once, after the caller has filled its rows
                 if not pending:
-                    pending.append(tree.after_idle(fit))
+                    pending.append(_when_idle(tree, fit))
             return result
 
         setattr(tree, name, call)
@@ -422,8 +429,6 @@ def _table(parent, columns: list[tuple[str, str, int, bool]], height: int) -> tu
     tree.tag_configure("section", background=SECTION_BG, foreground=SECTION_FG, font=("TkHeadingFont",))
     tree.tag_configure("odd", background=STRIPE)
     tree.tag_configure("diff", background=DIFF_BG)
-    tree.tag_configure("io_on", foreground=OK, font=("TkHeadingFont",))
-    tree.tag_configure("io_off", foreground=DANGER, font=("TkHeadingFont",))
     tree.tag_configure("link", foreground=ACCENT)
     text = [c[0] for c in columns if c[3]]
     if text:
@@ -549,3 +554,119 @@ def save_settings(values: dict) -> None:
         path.write_text(json.dumps(values, ensure_ascii=False, indent=2), encoding="utf-8")
     except OSError:
         pass  # a read-only home must not stop the app
+
+
+def follow_dynamic_page(app, motor) -> None:
+    """Every Monitor page of this motor (the tab, its detached window) shows the page its one RAM 09-17 holds."""
+    views = [app.pages["monitor"]] + [w.page for w in app.axis_windows.values() if w.kind == "monitor"]
+    for view in views:
+        if view.motor is motor:
+            view.follow_page(motor)
+
+
+class CellPaint:
+    """One coloured cell in a ttk Treeview. Tk 8.6 colours whole rows only (tags), so a bold Label sits over
+    the cell of each row in `colours` (iid -> foreground). It shows the cell's own text after the next sync and
+    keeps the row's stripe and selection colours. The Label handles no input: its mouse events are generated
+    again on the tree (`_relay`), so selection, focus, scrolling and double clicks are the tree's own bindings."""
+
+    def __init__(self, tree: ttk.Treeview, column: str):
+        self.tree = tree
+        self.column = column
+        self.colours: dict[str, str] = {}
+        self.labels: dict[str, tk.Label] = {}
+        self._due = False
+        self._pressed: tuple[str, dict] | None = None  # the last press the tree got, relayed or its own
+        heard = f"CellPaintHeard{tree}"  # its own tag: a <Double-1> bound on the tree hides no press from it
+        tree.bind_class(heard, "<ButtonPress>", f"{tree.register(self._hear)} %b %x %y %X %Y %s %t")
+        tree.bindtags((heard, *tree.bindtags()))
+        for option in ("yscrollcommand", "xscrollcommand"):
+            self._follow(option)
+        for sequence in ("<Configure>", "<<TreeviewSelect>>", "<B1-Motion>", "<ButtonRelease-1>", "<Map>"):
+            tree.bind(sequence, lambda _e: self.schedule(), add="+")
+
+    def _follow(self, option: str) -> None:
+        scrollbar = str(self.tree.cget(option))
+        self.tree[option] = lambda *a: (self.tree.tk.call(scrollbar, *a), self.schedule())
+
+    def paint(self, iid: str, colour: str) -> None:
+        self.colours[iid] = colour
+        self.schedule()
+
+    def clear(self) -> None:
+        self.colours.clear()
+        self.schedule()
+
+    def schedule(self) -> None:
+        if not self._due:
+            self._due = True
+            _when_idle(self.tree, self.sync)
+
+    def sync(self) -> None:
+        self._due = False
+        tree = self.tree
+        if not tree.winfo_exists():
+            return
+        for iid in [k for k in self.labels if k not in self.colours or not tree.exists(k)]:
+            self.labels.pop(iid).destroy()
+        selected = tree.selection()
+        for iid, colour in self.colours.items():
+            if not tree.exists(iid):
+                continue
+            label = self.labels.get(iid) or self._make(iid)
+            box = tree.bbox(iid, self.column)
+            if not box:
+                label.place_forget()
+                continue
+            chosen = iid in selected
+            stripe = "odd" in tree.item(iid, "tags")
+            label.configure(
+                text=tree.set(iid, self.column),
+                fg=ON_ACCENT if chosen else colour,
+                bg=ACCENT if chosen else STRIPE if stripe else BG,
+            )
+            label.place(x=box[0], y=box[1], width=box[2], height=box[3])
+
+    def _make(self, iid: str) -> tk.Label:
+        label = tk.Label(self.tree, anchor="w", padx=4, pady=0, borderwidth=0, font=("TkHeadingFont",))
+        label.bindtags((str(label),))  # the window's and "all" bindings get the event once, through the tree
+        label.bind("<ButtonPress>", self._press)  # the wheel on X11 too: buttons 4 and 5
+        label.bind("<ButtonRelease>", lambda e: self._relay(f"<ButtonRelease-{e.num}>", e))
+        label.bind("<Motion>", lambda e: self._relay("<Motion>", e))
+        label.bind("<MouseWheel>", lambda e: self._relay("<MouseWheel>", e, delta=e.delta))
+        self.labels[iid] = label
+        return label
+
+    def _relay(self, sequence: str, event, **more) -> None:
+        """The Label's event again on the tree: same place on the screen, same modifiers, same time."""
+        tree = self.tree
+        tree.event_generate(
+            sequence,
+            x=event.x_root - tree.winfo_rootx(),
+            y=event.y_root - tree.winfo_rooty(),
+            rootx=event.x_root,
+            rooty=event.y_root,
+            state=event.state,
+            time=event.time,
+            **more,
+        )
+
+    def _hear(self, button, x, y, rootx, rooty, state, time) -> None:
+        self._pressed = (
+            f"<ButtonPress-{button}>",
+            {"x": x, "y": y, "rootx": rootx, "rooty": rooty, "state": state, "time": time},
+        )
+
+    def _press(self, event) -> None:
+        """Tk counts a double click per window, and the Label's own press sits between the tree's last press
+        and the one relayed now. So the tree first gets its last press once more, with no binding listening;
+        whether the new press is a double click is then Tk's own comparison of the two."""
+        tree = self.tree
+        if self._pressed:
+            tags = tree.bindtags()
+            tree.bindtags(("CellPaintUnheard",))
+            try:
+                tree.event_generate(self._pressed[0], **self._pressed[1])
+            finally:
+                tree.bindtags(tags)
+        self._relay(f"<ButtonPress-{event.num}>", event)

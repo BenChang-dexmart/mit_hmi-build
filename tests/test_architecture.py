@@ -215,6 +215,8 @@ SENDERS = {"session", "controller", "motor", "multidrive", "cia402"}
 NORMAL_TRANSPORTS = {"socketcan", "modbus_serial", "mock"}
 PYTHON_CAN_WITHOUT_A_BUS = {"can.bit_timing", "can.bit_timing.BitTiming"}
 TRANSMIT_NAMES = {"send", "sendto", "sendmsg", "sendall", "write", "ctrl_transfer"}
+TRANSMIT_NAMES |= {"writelines", "send_break", "break_condition", "rs485_mode", "setRTS", "setDTR"}
+MODEM_LINES = {"dtr", "rts"}
 LISTEN_ONLY = "GS_CAN_MODE_LISTEN_ONLY"
 
 
@@ -260,6 +262,32 @@ def adapter_findings(tree: ast.Module) -> list[str]:
                 )
         if isinstance(node, ast.Attribute) and node.attr in TRANSMIT_NAMES:
             found.append(f":{node.lineno} uses .{node.attr}: a listener never writes to its link")
+    return found + serial_port_findings(tree)
+
+
+def is_constant(node: ast.AST, value: object) -> bool:
+    return isinstance(node, ast.Constant) and node.value is value
+
+
+def serial_port_findings(tree: ast.Module) -> list[str]:
+    """pyserial opens a port named in Serial() at once, with DTR and RTS on, and either line can be what
+    switches a USB to RS-485 adapter's driver on."""
+    found = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "Serial":
+            closed = not node.args and any(
+                k.arg == "port" and is_constant(k.value, None) for k in node.keywords
+            )
+            if not closed:
+                found.append(
+                    f":{node.lineno} calls Serial( without port=None: the port would open with DTR and RTS on"
+                )
+        if isinstance(node, ast.Assign) and not is_constant(node.value, False):
+            found += [
+                f":{node.lineno} sets .{target.attr} to something other than False: the line may drive the bus"
+                for target in node.targets
+                if isinstance(target, ast.Attribute) and target.attr in MODEM_LINES
+            ]
     return found
 
 
@@ -315,6 +343,7 @@ def test_listener_modules_cannot_transmit():
         "listen_mock.py",
         "listen_gsusb.py",
         "listen_socketcan.py",
+        "listen_uart.py",
         "listen_mode.py",
     }
 
@@ -377,6 +406,41 @@ def test_the_listener_rule_fails_on_the_normal_gs_usb_transport(tmp_path):
             "from .socketcan import SocketCanTransport\n",
             "imports transport.socketcan",
         ),
+        ("dexmart/transport/listen_uart.py", "def go(port):\n    port.write(b'')\n", ":2 uses .write"),
+        (
+            "dexmart/transport/listen_uart.py",
+            "def go(port):\n    port.writelines([])\n",
+            ":2 uses .writelines",
+        ),
+        ("dexmart/transport/listen_uart.py", "def go(port):\n    port.send_break()\n", ":2 uses .send_break"),
+        (
+            "dexmart/transport/listen_uart.py",
+            "def go(port):\n    port.break_condition = True\n",
+            ":2 uses .break_condition",
+        ),
+        (
+            "dexmart/transport/listen_uart.py",
+            "def go(port, settings):\n    port.rs485_mode = settings\n",
+            ":2 uses .rs485_mode",
+        ),
+        ("dexmart/transport/listen_uart.py", "def go(port):\n    port.setRTS(False)\n", ":2 uses .setRTS"),
+        ("dexmart/transport/listen_uart.py", "def go(port):\n    port.rts = True\n", ":2 sets .rts"),
+        ("dexmart/transport/listen_uart.py", "def go(port, level):\n    port.dtr = level\n", ":2 sets .dtr"),
+        (
+            "dexmart/transport/listen_uart.py",
+            "def go(serial, name):\n    return serial.Serial(name, 115200)\n",
+            ":2 calls Serial( without port=None",
+        ),
+        (
+            "dexmart/transport/listen_uart.py",
+            "def go(serial, name):\n    return serial.Serial(port=name)\n",
+            ":2 calls Serial( without port=None",
+        ),
+        (
+            "dexmart/transport/listen_uart.py",
+            "from .modbus_serial import ModbusSerialTransport\n",
+            "imports transport.modbus_serial",
+        ),
         ("dexmart_hmi/listen_mode.py", "from dexmart import Controller\n", "imports controller"),
         ("dexmart_hmi/listen_mode.py", "import usb.core\n", "imports a hardware library"),
         (
@@ -414,6 +478,12 @@ def test_what_a_listener_needs_passes_the_rule(tmp_path):
             "    dev.start(GS_CAN_MODE_LISTEN_ONLY | extra)\n    dev.stop()\n    return dev.read(1, 1)\n"
         ),
         "dexmart/transport/listen_socketcan.py": "import socket\ndef go(sock):\n    return sock.recvmsg(16)\n",
+        "dexmart/transport/listen_uart.py": (
+            "from ..serialrecord import RtuSplitter\n"
+            "def go(name):\n    import serial\n    port = serial.Serial(port=None, timeout=0.05)\n"
+            "    port.dtr = False\n    port.rts = False\n    port.port = name\n    port.open()\n"
+            "    return port.read(port.in_waiting or 1)\n"
+        ),
         "dexmart_hmi/listen_mode.py": (
             "from dexmart.listen import Capture\n"
             "class ListenMode:\n    def set(self, on):\n        self.start()\n"

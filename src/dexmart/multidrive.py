@@ -156,7 +156,7 @@ class MultiDrive:
                         )
                     self.mode = mode
                     self._lifted, self.prepared = mode not in (0, 1, 2) or m._mode_pending, True
-                m._register_stop(self._stop_on_close)
+                m._register_stop(self._stop_or_report)
                 return n
         name = "Multi-Drive Lite" if self.lite else "Multi-Drive"
         # the mapping is built at power-on from EEP 01-11 (v8 §9.2.2, §16); Configure does not rebuild it (bench
@@ -229,6 +229,15 @@ class MultiDrive:
     def _stop_on_close(self) -> None:
         if self.motion_sent and self.rpdo is not None:
             self._stop("FREE")
+
+    def _stop_or_report(self) -> None:
+        """The registered stop (run_stop_actions, so Esc and close): FREE, or an error when a run has no FREE to
+        send because its RPDO was written (rpdo_object_download). NMT keeps calling _stop_on_close."""
+        self._stop_on_close()
+        if self.running and self.rpdo is None:
+            raise SafetyError(
+                f"node {self._motor.node}: Multi-Drive FREE not sent, its RPDO was written after the run"
+            )
 
     def _refuse_rpdo_write(self) -> None:
         """Before Motor.write_object changes an object of this RPDO: only an unrestricted motor sends it, as

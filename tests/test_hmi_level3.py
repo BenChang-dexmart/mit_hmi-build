@@ -376,9 +376,10 @@ def test_closing_the_cia402_window_leaves_an_axis_minimaster_enabled(app, monkey
     _until(app, lambda: not theirs.enabled and not app.stopping())
 
 
-def test_esc_and_the_window_close_send_no_free_through_an_rpdo_written_in_the_od_tab(app, monkeypatch):
+def test_esc_reports_the_free_it_cannot_send_after_an_rpdo_was_written_in_the_od_tab(app, monkeypatch):
     """User 2026-12-11 (as A_HMI): the write goes out during the jog, with no FREE before it. Codex 0d1c72c
-    (3b): Esc and the close then sent FREE through the RPDO as it was before the write."""
+    (3b): Esc and the close then sent FREE through the RPDO as it was before the write. No FREE goes out now,
+    and Esc names the node in the stop-not-confirmed report (whether FD stops Multi-Drive: UNKNOWN)."""
     rec, _win, drive = _md_jog_ready(app, monkeypatch)
     md = app.motor.multidrive()
     md.jog(60, confirm=True)
@@ -386,9 +387,13 @@ def test_esc_and_the_window_close_send_no_free_through_an_rpdo_written_in_the_od
     _until(app, lambda: drive.od[(0x1400, 2)] == 255)
     assert md.running and len(drive.rpdo_log) == 1 and not rec.errors
     app.emergency_stop()
-    _until(app, lambda: not app.stopping())
+    _until(app, lambda: rec.errors)
+    _pump(app, 0.3)
+    assert len(drive.rpdo_log) == 1
+    assert len(rec.errors) == 1 and "切斷馬達電源" in rec.errors[0]
+    assert "Node 6" in rec.errors[0] and "FREE" in rec.errors[0]
     app.md_window._close()
-    assert len(drive.rpdo_log) == 1 and not rec.errors
+    assert len(drive.rpdo_log) == 1
 
 
 @pytest.mark.parametrize("stop", ["all_off", "emergency_stop"])

@@ -121,6 +121,22 @@ def test_close_sends_free_after_motion(md_rig):
     assert drive.rpdo_log[-1][1][(0x3051, 1)] == 5
 
 
+def test_rewriting_the_rpdo_with_the_same_mapping_keeps_the_free_stop(md_rig):
+    """Level 0 (Codex de1dfa6): a write that leaves RPDO1 as it was must not take its stop away."""
+    controller, motor, drive = md_rig
+    m = motor.multidrive()
+    n = m.prepare()
+    controller.nmt_pre_operational(6, confirm=True)
+    motor.set_pdo_mapping("rpdo", n, list(md.MULTI_DRIVE_MAPPING.entries), confirm=True)
+    controller.nmt_start(6, confirm=True)
+    m.set_speed_limit(100)
+    m.jog(60, confirm=True)
+    start = len(controller.transport.sent)
+    assert controller.run_stops([motor]) == {}
+    assert pdo.default_cob_id("rpdo", n, 6) in [f.can_id for f in controller.transport.sent[start:]]
+    assert drive.rpdo_log[-1][1][(0x3051, 1)] == 5
+
+
 def test_commands_need_prepare(md_rig):
     controller, motor, drive = md_rig
     with pytest.raises(SafetyError, match="prepare"):

@@ -88,13 +88,28 @@ def split32(value: int) -> tuple[int, int]:
     return (hi - 0x10000 if hi & 0x8000 else hi), (lo - 0x10000 if lo & 0x8000 else lo)
 
 
+def _rpdo_write_changes(md, node: int, index: int, sub: int, value: int) -> bool:
+    """Whether this download can change what md relies on: its mapping (16xxh), its COB-ID (sub 1 of 14xxh) or
+    the rest of the communication object (transmission type: a SYNC-driven RPDO would not act on FREE at once;
+    the previous value is not known here, so any such write counts)."""
+    if index < COMM_BASE["rpdo"] + 0x200:
+        if sub == 1:
+            return bool(value >> 31 & 1) or value & 0x1FFFFFFF != default_cob_id("rpdo", md.rpdo, node)
+        return sub != 0
+    entries = md._mapping.entries
+    if sub == 0:
+        return value != len(entries)
+    return sub > len(entries) or value != entries[sub - 1].to_u32()
+
+
 @contextlib.contextmanager
-def rpdo_object_download(motor, index: int):
-    """Around every SDO download of a motor. One to a communication or mapping object of an RPDO (1400h..17FFh)
-    takes that RPDO from the command set prepare() found on it: its stops pack FREE for 3051h / 305Bh, and
-    the RPDO may carry other objects or no longer take the frame. Until prepare() finds the set again it has
-    no stop of its own: _stop_on_close() sends nothing. A download the drive aborts changed nothing, so the
-    RPDO and its stops stay."""
+def rpdo_object_download(motor, index: int, sub: int = 0, value: int = 0):
+    """Around every SDO download of a motor. On an unrestricted motor, one that changes the mapping or the
+    COB-ID of the RPDO prepare() found the command set on takes that RPDO from it: its stops pack FREE for
+    3051h / 305Bh, and the RPDO may carry other objects or no longer take the frame. Until prepare() finds
+    the set again it has no stop of its own: _stop_on_close() sends nothing. A download the drive aborts
+    changed nothing, and a write that leaves the mapping and the COB-ID as they were (or any write on a
+    restricted motor) leaves the RPDO and its stops."""
     aborted = False
     try:
         yield
@@ -102,9 +117,11 @@ def rpdo_object_download(motor, index: int):
         aborted = True
         raise
     finally:
-        if not aborted and COMM_BASE["rpdo"] <= index < COMM_BASE["tpdo"]:
+        if not aborted and motor.unrestricted and COMM_BASE["rpdo"] <= index < COMM_BASE["tpdo"]:
             for md in (motor._multidrive, motor._multidrive_lite):
-                if md is not None and md.rpdo == (index & 0x1FF) + 1:
+                if md is None or md.rpdo != (index & 0x1FF) + 1:
+                    continue
+                if _rpdo_write_changes(md, motor.node, index, sub, value):
                     md.rpdo, md.prepared = None, False
 
 

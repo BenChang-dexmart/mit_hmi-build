@@ -531,7 +531,8 @@ def test_no_free_goes_through_a_written_rpdo_until_prepare_finds_the_command_set
     md, n, _ = _jogging(level3)
     motor.write_object(_entry(0x1400 + n - 1, 2), 255, confirm=True)
     frames = len(drive.rpdo_log)
-    assert controller.run_stops([motor]) == {} and len(drive.rpdo_log) == frames
+    errors = controller.run_stops([motor])
+    assert list(errors) == [6] and "FREE not sent" in errors[6][0] and len(drive.rpdo_log) == frames
     with pytest.raises(SafetyError, match="prepare"):
         md.jog(60, confirm=True)
     assert md.prepare() == n

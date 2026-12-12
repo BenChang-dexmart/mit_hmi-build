@@ -10,8 +10,8 @@ sends the same frame (MIT enable / send_mit / set_zero, write_raw, write_net_io,
 methods, Controller.nmt / send_sync), never sent as raw bytes: the SDK's ranges, caps, watchdog, unknown-result write
 block and stop registration apply, so 急停, Esc, disconnect and close stop what Mini-Master started through
 Controller.run_stops (FD for MIT). A frame with no such call, or for a node that is not connected, is refused.
-One confirm per frame or per command list; refused while MIT streams on any axis or another window controls
-the node.
+One confirm per frame or per command list; refused while MIT streams on any axis. Another window's run does
+not refuse it (user 2026-12-10: level 3 has no interlocks).
 
 On a UART link (user 2026-11-13: A_HMI's UART moved in) it is A_HMI's Mini-Master: hex bytes typed with spaces,
 the CRC (RTU) or ':' LRC CR LF (ASCII) added when 加檢查碼 is on, sent and received bytes shown in decimal
@@ -27,7 +27,6 @@ line that went out. A failing line pauses the list at that line; Esc, 急停 and
 the list back to line 1; closing the window or switching the axis only puts the list back to line 1 and stops
 nothing (A_HMI checks nothing and never stops)."""
 
-import collections
 import re
 import threading
 import time
@@ -47,11 +46,10 @@ from dexmart.params import WRITE_TARGETS, parameter_at
 from dexmart.pdo import SYNC_ID, default_cob_id
 
 from . import log, theme
+from .capture_log import CaptureLog
 from .i18n import T
 from .worker import JobCancelled, describe
 
-CAPTURE_MAX = 200_000  # frames kept for saving (a 1 Mbit/s bus fills it in a few minutes)
-SHOWN_MAX = 2000  # lines kept in the window
 CL_DELAY_MAX = 600_000  # ms, the longest DELAY of a command list
 _CANSEND = re.compile(r"\s*([0-9A-Fa-f]{1,3})#([0-9A-Fa-f.]*)\s*")
 
@@ -96,10 +94,6 @@ def parse_command_list(text: str) -> list[tuple[int, str, object]]:
     if not any(kind == "CMD" for _n, kind, _v in steps):
         raise ValueError(T("檔案裡沒有 CMD"))
     return steps
-
-
-def candump_line(t: float, frame: Frame, channel: str = "can0") -> str:
-    return f"({t:.6f}) {channel} {frame.can_id:03X}#{frame.data.hex().upper()}"
 
 
 def plan(controller, frame: Frame) -> "Send":
@@ -183,8 +177,7 @@ class Send(NamedTuple):
     refusal check, confirm, worker; call(stop) with the job's stop predicate, passed as stop= to every SDK
     call that waits on a reply before it writes). nodes: those it may set running or stops. tx: the UART
     bytes shown with the reply (None on CAN, whose tap shows both directions). hold / release: the run it starts or ends on its
-    nodes. mode: it changes the control mode (01-11, 6060h), refused on a node in motion. lite: a UART
-    Multi-Drive Lite broadcast. net_io_stops: refused once a Net IO stop reached one of its nodes since the
+    nodes. lite: a UART Multi-Drive Lite broadcast. net_io_stops: refused once a Net IO stop reached one of its nodes since the
     click or the list's confirm (SYNC applies an RPDO X that 全部取消 cleared)."""
 
     kind: str
@@ -194,7 +187,6 @@ class Send(NamedTuple):
     tx: bytes | None = None
     hold: RunKind | None = None
     release: RunKind | None = None
-    mode: bool = False
     lite: bool = False
     prepare: Callable[[], object] | None = None
     net_io_stops: bool = False
@@ -421,7 +413,6 @@ def _sdo_motion(m, data: bytes) -> Send:
             f"{target.upper()} {pid} = {raw}（Node {m.node}）",
             lambda stop: m.write_raw(pid, raw, target, confirm=True, stop=stop),
             nodes,
-            mode=pid == "01-11",
         )
     if (index, sub) == (NET_IO_X, 0) and size == 2:
         what = f"Net IO X = {raw:04X}h（Node {m.node}）"
@@ -460,7 +451,6 @@ def _sdo_motion(m, data: bytes) -> Send:
             lambda stop: target(m.cia402(), value, stop),
             nodes,
             hold=RunKind.CIA402,
-            mode=index == 0x6060,
             prepare=lambda: _prepared_cia402(m),
         )
     raise ValueError(T("{w}：Mini-Master 不寫這個物件（參數請用 2B 寫 16 位元），不送出。", w=where))
@@ -572,8 +562,6 @@ class MiniMasterWindow(tk.Toplevel):
         self.app = app
         self.title("Mini-Master")
         self.configure(background=theme.BG)
-        self.capture: collections.deque = collections.deque(maxlen=CAPTURE_MAX)
-        self._new: collections.deque = collections.deque()  # frames not shown yet (filled on other threads)
         self._session = None
         self._job = None
         self.steps: list[tuple[int, str, object]] = []
@@ -605,15 +593,23 @@ class MiniMasterWindow(tk.Toplevel):
         entry = ttk.Entry(bar, textvariable=self.entry, width=34, font="TkFixedFont")
         entry.pack(side="left")
         entry.bind("<Return>", lambda _e: self.send_frame())
-        ttk.Button(bar, text=T("送出"), style="Accent.TButton", command=self.send_frame).pack(
-            side="left", padx=6
-        )
+        send = ttk.Button(bar, text=T("送出"), style="Accent.TButton", command=self.send_frame)
+        send.pack(side="left", padx=6)
+        self.send_widgets = (entry, send)
         self.listening = tk.BooleanVar(value=True)
         self.listen_box = ttk.Checkbutton(
             bar, text=T("監聽"), variable=self.listening, command=self._tap_changed
         )
         self.listen_box.pack(side="left", padx=(12, 0))
-        ttk.Button(bar, text=T("清除"), command=self.clear).pack(side="right")
+        self.listen_only = tk.BooleanVar(value=False)
+        self.listen_only_box = ttk.Checkbutton(
+            bar,
+            text=T("純監聽"),
+            variable=self.listen_only,
+            command=lambda: app.listen.set(self.listen_only.get()),
+        )
+        self.listen_only_box.pack(side="left", padx=(12, 0))
+        ttk.Button(bar, text=T("清除"), command=lambda: self.log.clear()).pack(side="right")
         ttk.Button(bar, text=T("存檔…"), command=self.save_dialog).pack(side="right", padx=6)
         self.script_bar = script_bar = ttk.Frame(outer)
         script_bar.pack(fill="x", pady=(6, 0))
@@ -638,6 +634,7 @@ class MiniMasterWindow(tk.Toplevel):
         self.listbox.pack(side="left", fill="x", expand=True)
         self.text = tk.Text(outer, height=24, width=70, state="disabled", font="TkFixedFont")
         self.text.pack(fill="both", expand=True, pady=(8, 0))
+        self.log = CaptureLog(self.text, lambda: str(self.app.settings.get("channel", "can0")))
         self.status = ttk.Label(outer, text="", style="Muted.TLabel")
         self.status.pack(anchor="w", pady=(4, 0))
         self._layout()
@@ -646,11 +643,6 @@ class MiniMasterWindow(tk.Toplevel):
         self.withdraw()
 
     # ---------------------------------------------------------------- capture
-    def _on_frame(self, direction: str, frame: Frame) -> None:  # RX thread or a sending thread
-        item = (time.time(), direction, frame)
-        self.capture.append(item)
-        self._new.append(item)
-
     @property
     def uart(self) -> bool:
         controller = self.app.controller
@@ -672,47 +664,21 @@ class MiniMasterWindow(tk.Toplevel):
         session = controller.session if controller is not None else None
         on = session is not None and self.listening.get() and self.state() != "withdrawn" and not self.uart
         if self._session is not None and (self._session is not session or not on):
-            if self._session.tap == self._on_frame:
+            if self._session.tap == self.log.on_frame:
                 self._session.tap = None
             self._session = None
         if on and session is not None:
-            session.tap = self._on_frame
+            session.tap = self.log.on_frame
             self._session = session
             if self._job is None:
                 self._job = self.after(self.POLL_MS, self._drain)
 
     def _drain(self):
         self._job = None
-        lines = []
-        while self._new:
-            t, direction, frame = self._new.popleft()
-            stamp = time.strftime("%H:%M:%S", time.localtime(t)) + f".{int(t % 1 * 1000):03d}"
-            lines.append(f"{stamp}  {direction.upper()}  {frame.can_id:03X}#{frame.data.hex(' ').upper()}")
-        if lines:
-            self._append(lines)
-        self.status.configure(text=T("已記錄 {n} 幀", n=len(self.capture)))
+        self.log.drain_tap()
+        self.status.configure(text=T("已記錄 {n} 幀", n=len(self.log.capture)))
         if self._session is not None:
             self._job = self.after(self.POLL_MS, self._drain)
-
-    def _append(self, lines):
-        self.text.configure(state="normal")
-        self.text.insert("end", "\n".join(lines) + "\n")
-        extra = int(self.text.index("end-1c").split(".")[0]) - SHOWN_MAX
-        if extra > 0:
-            self.text.delete("1.0", f"{extra + 1}.0")
-        self.text.see("end")
-        self.text.configure(state="disabled")
-
-    def clear(self):
-        self.capture.clear()
-        self._new.clear()
-        self.text.configure(state="normal")
-        self.text.delete("1.0", "end")
-        self.text.configure(state="disabled")
-
-    def candump_text(self) -> str:
-        channel = str(self.app.settings.get("channel", "can0"))
-        return "".join(candump_line(t, f, channel) + "\n" for t, _d, f in list(self.capture))
 
     def save_dialog(self):
         dest = filedialog.asksaveasfilename(
@@ -724,9 +690,11 @@ class MiniMasterWindow(tk.Toplevel):
         )
         if not dest:
             return
+        if self.app.listen.save_copy(dest):
+            return
         try:
             with open(dest, "w", encoding="ascii") as f:
-                f.write(self.candump_text())
+                f.write(self.log.candump_text())
         except OSError as exc:
             messagebox.showerror("Mini-Master", describe(exc), parent=self)
 
@@ -836,12 +804,10 @@ class MiniMasterWindow(tk.Toplevel):
             self._script_gen = self.app.stop_gen
 
     def _send_motion(self, send: Send, done, then, gen, net_io_stop_counts, alive=None) -> None:
-        """Level 3: refused while MIT streams or another window controls a node; one confirm unless a command
-        list was confirmed (gen); the job checks the stop count and the level again right before the SDK call.
-        Every enable path of the other windows is queued on the same worker, after this job. A mode change is
-        checked against this window's own runs again in the job: one queued before it may have started a run.
-        A stop that lands while the frame goes out is sent again after it."""
-        refusal = self._refusal(send.nodes, send.mode)
+        """Level 3: refused while MIT streams; one confirm unless a command list was confirmed (gen); the job
+        checks the stop count, the level and MIT again right before the SDK call. A stop that lands while the
+        frame goes out is sent again after it."""
+        refusal = self._refusal()
         if send.hold is not RunKind.NET_IO and not send.net_io_stops:
             net_io_stop_counts = {}
         elif net_io_stop_counts is None:
@@ -862,7 +828,7 @@ class MiniMasterWindow(tk.Toplevel):
             gen = self.app.stop_gen
             if not self._confirm([send.what], send.nodes):
                 return
-            refusal = _stopped_unsent() if stopped() else self._refusal(send.nodes, send.mode)
+            refusal = _stopped_unsent() if stopped() else self._refusal()
         elif refusal is None and stopped():
             refusal = _stopped_unsent()
         if refusal is not None:
@@ -874,21 +840,13 @@ class MiniMasterWindow(tk.Toplevel):
                 raise SafetyError(T("存取等級不是 3，未送出"))
 
         def require_free():
-            try:
-                refusal = self._refusal(send.nodes, motors=controller.motors)
-            except Exception as exc:
-                log.error("Mini-Master window check failed", error=repr(exc))
-                refusal = T("其他視窗的狀態正在改變，未送出；請再送一次。")
-            if refusal is not None:
+            if (refusal := self._refusal()) is not None:
                 raise SafetyError(refusal)
 
         def job():
             if stopped():
                 raise JobCancelled(_stopped_unsent())
             require_level()
-            for n in send.nodes if send.mode else ():
-                if self.holds(controller.motors[n], queued=False):
-                    raise SafetyError(self._mode_refusal(n))
             require_free()
             if send.prepare is not None:
                 send.prepare()
@@ -1005,10 +963,6 @@ class MiniMasterWindow(tk.Toplevel):
         """The CiA 402 window's Enable takes over a CiA 402 run this window started on node."""
         self.held.discard((node, RunKind.CIA402))
 
-    @staticmethod
-    def _mode_refusal(n: int) -> str:
-        return T("Node {n}：Mini-Master 送出的指令讓它運轉中，請先停止再改控制模式，不送出。", n=n)
-
     def _done(self, send: Send, then):
         def done(result):
             if not self.winfo_exists():
@@ -1024,7 +978,7 @@ class MiniMasterWindow(tk.Toplevel):
                     if self.as_chars.get()
                     else " ".join(f"{b:02X}" for b in result)
                 )
-                self._append(
+                self.log.show(
                     [
                         f"{stamp}  TX  " + " ".join(f"{b:02X}" for b in send.tx),
                         f"{stamp}  RX  {shown or T('無回應')}",
@@ -1040,35 +994,10 @@ class MiniMasterWindow(tk.Toplevel):
 
         return done
 
-    def _refusal(self, nodes, mode: bool = False, motors=None) -> str | None:
-        """Why a motion frame is not sent now. Windows and holders count on every node, not only these: one
-        control path in the program. No Tk calls: the job checks again on the worker, after the jobs the
-        other windows queued before it."""
-        app = self.app
-        if app.mit_active():
-            return T("MIT 控制執行中，請先停止。")
-        for window, name in (
-            (app.md_window, "Multi-Drive"),
-            (app.md_lite_window, "Multi-Drive Lite"),
-            (app.mit_group, T("MIT 多軸控制")),
-            (app.netio, "Net IO"),
-        ):
-            if window.shown:
-                return T("{w} 視窗開著，不送出；請先關閉該視窗。", w=name)
-        motors = app.controller.motors if motors is None else motors
-        netio = app.netio.page
-        for m in motors.values():
-            holder = app.control_holder(m, own=False)
-            if holder is None and m.net_io_on and m.net_io_writer is not Holder.MINI_MASTER:
-                holder = Holder.NET_IO
-            if holder is None and netio.motor is m and netio.motion_on() and not in_force(m, RunKind.NET_IO):
-                holder = Holder.NET_IO
-            if holder is not None:
-                return T("Node {n}：{w} 控制中，不送出。", n=m.node, w=holder.value)
-        for n in nodes if mode else ():
-            if self.holds(motors[n]):
-                return self._mode_refusal(n)
-        return None
+    def _refusal(self) -> str | None:
+        """Why a motion frame is not sent now: MIT streams (the confirm box would cover its stop button). No Tk
+        calls: the job asks again on the worker."""
+        return T("MIT 控制執行中，請先停止。") if self.app.mit_active() else None
 
     def _confirm(self, lines: list[str], nodes, note: str = "") -> bool:
         motor = self.app.controller.motors[nodes[0]] if len(nodes) == 1 else None
@@ -1163,7 +1092,7 @@ class MiniMasterWindow(tk.Toplevel):
         counts = {n: self.app.net_io_stop_count(n) for s in motion for n in s.nodes}
         if motion:
             nodes = tuple(sorted(counts))
-            refusal = self._refusal(nodes)
+            refusal = self._refusal()
             if refusal is None and self.app.stopping():
                 refusal = _stopped_unsent()
             if refusal is not None:
@@ -1185,7 +1114,7 @@ class MiniMasterWindow(tk.Toplevel):
             ):
                 refusal = _stopped_unsent()
             else:
-                refusal = self._refusal(nodes)
+                refusal = self._refusal()
             if refusal is not None:
                 self._fail(refusal, None)
                 return
@@ -1220,11 +1149,11 @@ class MiniMasterWindow(tk.Toplevel):
             self.listbox.itemconfigure(at, background=theme.MATCH_BG)
             self.listbox.see(at)
         self.list_state, self.at = state, at
+        listening = self.app.listen.holds_adapter
         moving = state in (ListState.RUNNING, ListState.STOPPING)
-        self.open_button.state(["disabled" if moving else "!disabled"])
-        self.start_button.state(
-            ["!disabled" if state in (ListState.LOADED, ListState.PAUSED) else "disabled"]
-        )
+        self.open_button.state(["disabled" if moving or listening else "!disabled"])
+        ready = state in (ListState.LOADED, ListState.PAUSED) and not listening
+        self.start_button.state(["!disabled" if ready else "disabled"])
         self.stop_button.state(["!disabled" if state is ListState.RUNNING else "disabled"])
 
     def _next(self) -> None:
@@ -1301,7 +1230,15 @@ class MiniMasterWindow(tk.Toplevel):
     def destroy(self):  # language rebuild: the session must not keep calling into a dead window
         self._cancel_after()
         self._line = None
-        if self._session is not None and self._session.tap == self._on_frame:
+        if self._session is not None and self._session.tap == self.log.on_frame:
             self._session.tap = None
         self._session = None
         super().destroy()
+
+    def adopt(self, old: "MiniMasterWindow") -> None:
+        self.log.capture, self.held, self.pending, self.subids = (
+            old.log.capture,
+            old.held,
+            old.pending,
+            old.subids,
+        )

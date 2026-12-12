@@ -93,7 +93,6 @@
   "MiniMasterWindow._done.done: RET503: Missing explicit `return` at the end of function able to return non-`None` value",
   "MiniMasterWindow._line_done: RET502: Do not implicitly `return None` in function able to return non-`None` value",
   "MiniMasterWindow._line_done: RET503: Missing explicit `return` at the end of function able to return non-`None` value",
-  "MiniMasterWindow._send_motion.job: C901: `job` is too complex",
   "MiniMasterWindow._send_motion: C901: `_send_motion` is too complex",
   "MiniMasterWindow._send_motion: RET502: Do not implicitly `return None` in function able to return non-`None` value",
   "MiniMasterWindow._send_motion: RET503: Missing explicit `return` at the end of function able to return non-`None` value",
@@ -116,7 +115,6 @@
   "MultiDrivePage.send_commands: C901: `send_commands` is too complex"
  ],
  "src/dexmart_hmi/od_page.py": [
-  "ObjectDialog._ok: C901: `_ok` is too complex",
   "OdPage._start: C901: `_start` is too complex",
   "build_rows: SIM102: Use a single `if` statement instead of nested `if` statements"
  ],

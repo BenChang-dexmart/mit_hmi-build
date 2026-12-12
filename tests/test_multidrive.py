@@ -2,7 +2,7 @@ import pytest
 
 from dexmart import multidrive as md
 from dexmart import pdo
-from dexmart.errors import ConfigError, SafetyError
+from dexmart.errors import ClosedBeforeSendError, ConfigError, SafetyError
 
 
 def test_command_codes():
@@ -119,6 +119,39 @@ def test_close_sends_free_after_motion(md_rig):
     m.jog(60, confirm=True)
     controller.close()
     assert drive.rpdo_log[-1][1][(0x3051, 1)] == 5
+
+
+@pytest.mark.parametrize("same", [True, False])
+def test_any_write_to_the_rpdo_takes_its_stop_until_prepare(md_rig, same):
+    """Codex 8798c91: guessing which writes change the RPDO sent a stale FREE. Every accepted write drops it."""
+    controller, motor, drive = md_rig
+    m = motor.multidrive()
+    n = m.prepare()
+    m.set_speed_limit(100)
+    entries = list(md.MULTI_DRIVE_MAPPING.entries)
+    controller.nmt_pre_operational(6, confirm=True)
+    motor.set_pdo_mapping("rpdo", n, entries if same else entries[::-1], confirm=True)
+    controller.nmt_start(6, confirm=True)
+    with pytest.raises(SafetyError, match="prepare"):
+        m.jog(60, confirm=True)
+    start = len(controller.transport.sent)
+    controller.run_stops([motor])
+    assert pdo.default_cob_id("rpdo", n, 6) not in [f.can_id for f in controller.transport.sent[start:]]
+    if same:
+        assert m.prepare() == n
+        m.jog(60, confirm=True)
+        assert controller.run_stops([motor]) == {}
+        assert drive.rpdo_log[-1][1][(0x3051, 1)] == 5
+
+
+def test_a_write_closed_before_send_keeps_the_rpdo(md_rig):
+    """Codex 2cec0f2: close() can refuse the download before it is sent; its FREE must still go out."""
+    controller, motor, drive = md_rig
+    m = motor.multidrive()
+    n = m.prepare()
+    with pytest.raises(ClosedBeforeSendError), md.rpdo_object_download(motor, 0x1600 + n - 1):
+        raise ClosedBeforeSendError("closing")
+    assert (m.rpdo, m.prepared) == (n, True)
 
 
 def test_commands_need_prepare(md_rig):

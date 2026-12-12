@@ -1149,7 +1149,8 @@ def test_a_rebuilt_tab_leaves_no_pending_refresh_of_the_old_page(app, monkeypatc
 
 
 def test_a_pp_start_from_the_controlword_is_capped_at_the_drives_607fh(app, boxes, monkeypatch):
-    """Chaim 2026-12-03: 6040h 0x1F in PP from the OD tab, the CiA 402 window never enabled."""
+    """Chaim 2026-12-03: 6040h 0x1F in PP from the OD tab, the CiA 402 window never enabled. User 2026-12-10:
+    a 607Fh of 0 (no cap) no longer refuses at access level 3, which every object write needs."""
     od = _show(app)
     _connect(app)
     app.set_access_level(3)
@@ -1157,16 +1158,18 @@ def test_a_pp_start_from_the_controlword_is_capped_at_the_drives_607fh(app, boxe
     drive.ram[(1, 11)] = 5
     drive.od[(0x6060, 0)] = drive.od[(0x6061, 0)] = 1
     drive.od[(0x6081, 0)] = 1000
+    drive.od[(0x607F, 0)] = 999
     _settle(app)
     for word in ("0x06", "0x07", "0x0F", "0x1F"):
         _write_object(app, od, "6040", word, monkeypatch)
         _until(app, lambda: not app.worker.busy())
     _pump(app, 0.3)
-    assert drive.controlwords[-1] == 0x0F
-    assert any(T("沒有速度上限：驅動器的 607Fh（最大輪廓速度）是 0 或讀不到") in str(b) for b in boxes)
-    drive.od[(0x607F, 0)] = 1000
-    _write_object(app, od, "6040", "0x1F", monkeypatch)
-    _until(app, lambda: drive.controlwords[-1] == 0x1F)
+    assert drive.controlwords[-1] == 0x0F and any("607Fh" in str(b) for b in boxes)
+    for limit in (1000, 0):
+        drive.od[(0x607F, 0)] = limit
+        _write_object(app, od, "6040", "0x0F", monkeypatch)
+        _write_object(app, od, "6040", "0x1F", monkeypatch)
+        _until(app, lambda: drive.controlwords[-1] == 0x1F)
 
 
 def test_the_access_column_says_what_the_access_type_means(app):
@@ -1251,17 +1254,17 @@ def test_at_level_3_a_write_is_refused_while_mit_streams_without_a_box(app, boxe
     assert [r for r in _sdo(app, start) if r[0] == "down"] == []
 
 
-def test_a_control_that_is_on_refuses_the_dialog_in_the_status_bar(app, boxes, monkeypatch):
+def test_a_control_that_is_on_does_not_refuse_the_dialog(app, boxes, monkeypatch):
+    """User 2026-12-10: access level 3, which every object write needs, has no interlock."""
     od = _show(app)
     _connect(app)
     app.set_access_level(3)
     app.motor.write_net_io(1, confirm=True)
-    start = _settle(app)
+    _settle(app)
     app._note_until = 0.0
     _double_click(app, od, "1017")
-    _pump(app, 0.3)
-    assert not _object_dialogs(app) and "Net IO" in app.status_label.cget("text")
-    assert [r for r in _sdo(app, start) if r[0] == "down"] == []
+    _until(app, lambda: _object_dialogs(app))
+    assert "Net IO" not in app.status_label.cget("text")
     app.motor.write_net_io(0, confirm=True)
 
 
@@ -1494,46 +1497,6 @@ def _hold_download(motor, monkeypatch, index: int = 0x6040):
     return in_flight, release
 
 
-@pytest.mark.parametrize("when", ["click", "confirm"])
-@pytest.mark.parametrize("iid,text", [("3014", "1"), ("6040", "15")])
-def test_minimaster_beside_an_od_write_that_can_move_refuses_it(multi, monkeypatch, when, iid, text):
-    """Reviewer + Codex 5bee864 (F1): Mini-Master drives node 6; an OD 3014h or 6040h write on node 7 went out."""
-    app = multi
-    od = _show(app)
-    app.set_access_level(3)
-    app.select_axis(7)
-    _pump(app, 0.3)
-    drive7 = app.controller.transport.drives[7]
-    drive7.ram[(1, 11)] = 5
-    start = _settle(app)
-    mm = app.minimaster
-    if when == "click":
-        _minimaster_holds_node_6(app, monkeypatch)
-        monkeypatch.setattr("tkinter.messagebox.askyesno", lambda *a, **k: True)
-    else:
-        _recorder(app, monkeypatch)
-
-        def yes(*a, **k):
-            monkeypatch.setattr(mm, "drives", lambda: True)
-            return True
-
-        monkeypatch.setattr("tkinter.messagebox.askyesno", yes)
-    _double_click(app, od, iid)
-    _pump(app, 0.5)
-    dialogs = _object_dialogs(app)
-    assert not dialogs if when == "click" else len(dialogs) == 1
-    for dialog in dialogs:
-        dialog.value.set(text)
-        dialog._ok()
-    _until(app, lambda: app.param_writes == 0)
-    _pump(app, 0.3)
-    assert [r for r in _sdo(app, start) if r == ("down", int(iid, 16), 0)] == []
-    assert drive7.od.get((0x3014, 0), 0) == 0 and not app.motor.cia402().enabled
-    monkeypatch.setattr(mm, "drives", lambda: False)
-    app.emergency_stop()
-    _until(app, lambda: not app.stopping())
-
-
 def _queue_object_write(app, od, iid: str, text: str, monkeypatch) -> threading.Event:
     monkeypatch.setattr("tkinter.messagebox.askyesno", lambda *a, **k: True)
     _double_click(app, od, iid)
@@ -1618,16 +1581,13 @@ def test_a_stop_another_window_sends_the_axis_is_followed_by_the_object_writes_o
     assert drive.od[(0x3014, 0)] == 0 and len(x_downloads) == (2 if when == "on the wire" else 0)
 
 
-def test_mit_group_enable_and_the_axis_wait_for_a_cia402_object_write_on_its_way(multi, boxes, monkeypatch):
+def test_the_axis_switch_waits_for_a_cia402_object_write_on_its_way(multi, boxes, monkeypatch):
     app = multi
     od = _show(app)
     app.set_access_level(3)
     _settle(app)
     gate = _queue_object_write(app, od, "6040", "6", monkeypatch)
-    group, _asked = _group(app, monkeypatch, nodes=(6,))
     try:
-        group.enable()
-        assert not group.active() and "Node 6" in group.note.cget("text")
         app.select_axis(7)
         assert app.motor.node == 6
     finally:

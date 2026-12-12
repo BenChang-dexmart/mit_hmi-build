@@ -2,6 +2,7 @@
 
 ## 版本
 
+- 未發布（2026-12-11，分支 `feat/level3-unlocked`，尚未合併，等使用者核可）：存取等級 3 不再被視窗之間的連鎖、數值範圍與控制權限檢查擋住（Chaim 2026-12-10 項目 2～4）；停止、確認框與「MIT 送出中不開對話框」保留，馬達運轉中改 09-16 或 Multi-Drive 的 RPDO 照送、不先送停止（使用者 2026-12-11，比照 A_HMI；寫入後 ■ 可能停不了馬達，說明書 7.2 請操作員先停止再改）；存取等級 0 不變，中斷連線時等級回到 0（使用者 2026-12-11）。SDK 新增 `Controller.unrestricted`。只在模擬下測過，實機見 `docs/ACCEPTANCE.md` 步驟 76；逐項清單見 `CHANGELOG.md` 未發布段。
 - 1.10.0（準備中，分支 `docs/release-1.10.0`）：要交給客戶的版本，內容是下面 1.9.0 那幾項加上 PR #22～#28（見 `CHANGELOG.md` 1.10.0 段）。版號由使用者 2026-12-05 決定：Chaim 手上已有一份 CI 建置、內容不同的 1.9.0，不再沿用 1.9.0。還沒有 tag，也沒有 Release；使用者 2026-12-07 上機測試後再決定發布。客戶只拿 Windows 的 Setup.exe 與 PDF 說明書，.deb 只留在 repo（使用者決定）。
 - Release 頁的現況（2026-12-05，`git ls-remote --tags build origin`、`gh release list`）：兩個 remote 都沒有 v1.9.0 tag。公司 repo（origin）的 tag 到 v1.7.1，Release 頁標 Latest 的是 1.6.1；個人的 build repo 只有 v1.8.0（預先發行版）。
 - 1.9.0（CI 建置交給 Chaim 測試，沒有 tag 與 Release；2026-11-30）：Windows 插兩支 gs_usb 轉接器時，通道清單標出序號或 USB 位置；gs_usb 連線送不出去或沒有 Node 回應時自動搜尋所有 gs_usb 通道，找到的由使用者按 OK 才連線，找不到時錯誤框加註可能選錯通道。只在模擬下測過，實機見 `docs/ACCEPTANCE.md` 步驟 55。
@@ -34,6 +35,8 @@
 
 ## 只在 mock
 
+- 2026-12-10：Mini-Master「純監聽」（韌體工程師需求）：未連線時勾選，HMI 不送任何幀，轉接器以硬體 listen-only 開啟（不支援就拒絕），每一幀（11／29-bit、RTR、錯誤幀）串流寫入 `captures/listen-*.log`，一次錄製只有這一個檔案；停止原因寫在 HMI 日誌與 Mini-Master 狀態列。錄檔就到最後一行為止，本身不說明是否完整，也不保證沒有掉幀（gs_usb 拔線像沒有流量、SocketCAN 接收佇列滿不計數、CAN FD 幀不錄；Linux 介面開了 FD 時拒絕）；監聽中連線、搜尋、連線設定與送出停用。轉接器韌體是否支援並遵守 listen-only、關閉後下次一般連線是否正常、拔線時的行為：UNKNOWN，`docs/ACCEPTANCE.md` 步驟 76 待操作員。UART 見下一行。
+- 2026-12-11：Mini-Master「純監聽」也錄 UART（RS-485，Modbus RTU；Chaim 12-10 第 6 項）：HMI 不對序列埠寫任何位元組，開埠前把 DTR、RTS 設為關閉，不用流量控制；幀靠功能碼給的長度與 CRC 切開，錄檔一行一筆 `(時間) 序列埠 RTU|RAW 位元組`，沒有組成幀的位元組記成 `RAW`，不丟棄；Modbus ASCII 拒絕。只認得功能碼 1–6、15、16、例外回應與 Multi-Drive 廣播，其他記成 `RAW`；序列埠接收溢位看不出來。只在 mock 與虛擬終端機（pty）測過，沒有開過真的序列埠。轉接器的驅動器致能是否跟著 RTS／DTR、開埠瞬間這兩條線的狀態、拔線時的行為：UNKNOWN，`docs/ACCEPTANCE.md` 步驟 77 待操作員。
 - 2026-12-03：Net IO 視窗「立即傳送」（Chaim 12-03；程式啟動時預設勾選，選擇保留到關閉程式，照 A_HMI；點 X 就走「送出訊號」的同一條路，讀取與停止（全部取消、急停）不會觸發立即傳送，停止只送 X = 0）；Mini-Master 控制中的拒絕訊息改指向 ■ 緊急停止 (Esc)（「停止執行」只停清單、不停馬達）。實機（操作員 2026-12-03，PJI106 node 6）：點 X0／X1 各送一筆寫入，正常；快速連點與停止競態未在實機測過，見 `docs/ACCEPTANCE.md` 步驟 69。
 - 2026-12-03：Chaim 意見（照 A_HMI）：寫過生效方式為 C 的參數後工具列 C 閃爍到 Configure 為止（SDK `Motor.config_pending`，每個寫入路徑都算，監視頁 Dynamic 選頁除外）；存取等級 3 的驅動器資料加「頁碼」與 Configure 按鈕（`Motor.select_hw_page` 寫 RAM 09-17 再讀該頁，換頁後問要不要 Configure；超出 .mdi2 09-17 範圍的頁被拒絕）。實機：操作員 2026-12-03 在 PJI106 用當天的版本（頁碼清單改為只列 0～09-17 Max 之前）做完 `docs/ACCEPTANCE.md` 步驟 70，頁碼 0～3、換頁、Configure 提問正常。只在 mock 測過：換頁途中停止、換軸、中斷連線、存取等級下降或任一軸開始 MIT 時不寫、不讀、不問 Configure；排隊中的 Dynamic 讀取不把舊頁寫回（`Motor.dynamic_page`）；.ddi2 沒有命名的頁。
 - 2026-12-03：Mini-Master 指令清單開啟只顯示、「開始執行」才送、「停止執行」暫停（不送幀給驅動器）、再按「開始執行」從下一行繼續（Chaim 12-03）；繼續前重新檢查整份清單並再確認；暫停時已排隊的那一行不送出（以前停止後仍會送出）。實機步驟 72 待操作員；暫停後驅動器狀態已改變時繼續的行為 UNKNOWN（步驟 72）。

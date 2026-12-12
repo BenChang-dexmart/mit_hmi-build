@@ -18,7 +18,10 @@ DefaultDirName={autopf}\Dexmart HMI
 DefaultGroupName=Dexmart HMI
 DisableProgramGroupPage=yes
 DisableDirPage=no
-PrivilegesRequired=admin
+; company PCs often have no admin rights (user 2026-12-08): "only for me" needs none and installs under
+; %LOCALAPPDATA%\Programs; "all users" (Program Files) asks for admin and is the only mode with the driver
+PrivilegesRequired=lowest
+PrivilegesRequiredOverridesAllowed=dialog commandline
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=..\..\release
@@ -53,7 +56,9 @@ zh_TW.WinUsbInstall=WinUSB 驅動：安裝驅動
 en.WinUsbInstall=WinUSB driver: install
 
 [Tasks]
-Name: "winusb"; Description: "{cm:WinUsbTask}"
+; unchecked: the InnoMaker USB2CAN V3.4.3 gets Microsoft's WinUSB from Windows by itself (2026-12-08);
+; the task stays for gs_usb adapters whose firmware does not ask for WinUSB
+Name: "winusb"; Description: "{cm:WinUsbTask}"; Flags: unchecked; Check: IsAdminInstallMode
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"
 
 [InstallDelete]
@@ -95,5 +100,5 @@ Filename: "{app}\DexmartHMI.exe"; Description: "{cm:LaunchProgram,Dexmart HMI}";
 
 [UninstallRun]
 ; the driver stays in the driver store (Windows keeps using it for the adapter); only the certificate goes
-Filename: "{sys}\certutil.exe"; Parameters: "-delstore Root {#CertThumb}"; Flags: runhidden; RunOnceId: "delroot"
-Filename: "{sys}\certutil.exe"; Parameters: "-delstore TrustedPublisher {#CertThumb}"; Flags: runhidden; RunOnceId: "delpub"
+Filename: "{sys}\certutil.exe"; Parameters: "-delstore Root {#CertThumb}"; Flags: runhidden; RunOnceId: "delroot"; Check: IsAdminInstallMode
+Filename: "{sys}\certutil.exe"; Parameters: "-delstore TrustedPublisher {#CertThumb}"; Flags: runhidden; RunOnceId: "delpub"; Check: IsAdminInstallMode

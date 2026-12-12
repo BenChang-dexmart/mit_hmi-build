@@ -207,7 +207,7 @@ def test_a_multidrive_net_io_waiting_for_a_stop_whose_x_0_got_no_reply_is_refuse
     motor.write_net_io(1, confirm=True)
     in_stop = threading.Event()
 
-    def lost(index, sub, value):
+    def lost(index, sub, value, **kwargs):
         in_stop.set()
         time.sleep(0.3)
         raise SdoTimeoutError("no reply")
@@ -295,7 +295,7 @@ def test_a_multidrive_net_io_the_transport_failed_blocks_writes(md_rig, monkeypa
     m.prepare()
     motor.write_net_io(1, confirm=True)
 
-    def failed(frame):
+    def failed(frame, **kwargs):
         raise TransportError("ENOBUFS")
 
     monkeypatch.setattr(motor._session, "send", failed)
@@ -354,8 +354,8 @@ def test_a_multidrive_net_io_that_failed_after_its_frame_went_out_leaves_x_for_t
     m.prepare()
     send = motor._session.send
 
-    def stopped_after_the_send(frame):
-        send(frame)
+    def stopped_after_the_send(frame, **kwargs):
+        send(frame, **kwargs)
         m.free()
 
         def closed(frame):
@@ -558,8 +558,9 @@ def test_free_landing_during_a_jog_is_resent(md_rig):
         return real(*a, **k)
 
     motor._send_rpdo = send_rpdo
-    m.jog(60, confirm=True)
-    assert [v[(0x3051, 1)] for _, v in drive.rpdo_log[-3:]] == [5, 10, 5]  # FREE, JG, FREE again
+    with pytest.raises(SafetyError, match="stop"):
+        m.jog(60, confirm=True)
+    assert [v[(0x3051, 1)] for _, v in drive.rpdo_log] == [5, 5]  # no stale JG
 
 
 def test_send_rpdo_refuses_multidrive_commands_but_allows_null(md_rig):

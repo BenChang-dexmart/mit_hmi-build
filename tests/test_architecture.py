@@ -536,7 +536,7 @@ def test_a_direct_bump_of_the_stop_count_is_found():
 
 def _sends_a_stop(call: ast.Call) -> bool:
     name = call.func.attr if isinstance(call.func, ast.Attribute) else ""
-    if name == "send_best_effort":
+    if name in ("send_best_effort", "send_stop"):
         return True
     if name not in ("write_u16", "_download", "download") or len(call.args) < 3:
         return False

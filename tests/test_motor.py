@@ -621,7 +621,7 @@ def test_write_protocol_error_blocks_further_writes(bench, monkeypatch):
     motor, drive, *_ = bench
     drive.max.update(dict.fromkeys(((7, 23), (7, 24), (7, 25)), 0xFFFF))  # firmware with writable MIT ranges
 
-    def broken(index, sub, value):
+    def broken(index, sub, value, **kwargs):
         raise SdoProtocolError("late reply")
 
     monkeypatch.setattr(motor._sdo_gated, "write_u16", broken)
@@ -647,10 +647,10 @@ def test_prepare_cannot_interleave_with_write(bench, monkeypatch):
     original = motor._sdo_gated.write_u16
     racer = threading.Thread(target=motor.prepare)
 
-    def slow_write(index, sub, value):
+    def slow_write(index, sub, value, **kwargs):
         racer.start()  # a concurrent prepare() must wait for this write to finish
         time.sleep(0.1)
-        original(index, sub, value)
+        original(index, sub, value, **kwargs)
 
     monkeypatch.setattr(motor._sdo_gated, "write_u16", slow_write)
     motor.write_param("07-25", 5.0, "ram")
@@ -871,7 +871,7 @@ def test_add_motor_passes_the_watchdog(rig):
     assert other.watchdog is None
 
 
-def test_disable_between_arm_and_fc_leaves_the_watchdog_armed(bench):
+def test_disable_between_arm_and_fc_cancels_the_enable(bench):
     motor, drive, *_ = bench
     motor.prepare()
     real = motor._arm_watchdog
@@ -883,9 +883,10 @@ def test_disable_between_arm_and_fc_leaves_the_watchdog_armed(bench):
         return previous
 
     motor._arm_watchdog = arm_then_disable
-    motor.enable()
-    time.sleep(0.3)
-    assert not drive.enabled and motor.watchdog_tripped
+    with pytest.raises(SafetyError, match="stop"):
+        motor.enable()
+    assert drive.mit_frames == [mit.EXIT_MOTOR_MODE]
+    assert not drive.enabled and not motor.mit_on
 
 
 def test_mode_write_needs_configure_before_prepare(bench):
@@ -1515,20 +1516,21 @@ def test_after_a_stop_during_a_net_io_download_the_last_x_written_is_0(rig, monk
     motor.prepare()
     gated, stops = motor._sdo_gated.write_u16, []
 
-    def racing(index, sub, value):
+    def racing(index, sub, value, **kwargs):
         if index == 0x3014 and value:
             stopper = threading.Thread(target=lambda: stops.append(controller.run_stops([motor])))
             stopper.start()
             time.sleep(0.2)
             racing.stopper = stopper
-        gated(index, sub, value)
+        gated(index, sub, value, **kwargs)
 
     monkeypatch.setattr(motor._sdo_gated, "write_u16", racing)
     sent = len(controller.transport.sent)
-    motor.write_net_io(1, confirm=True)
+    with pytest.raises(SafetyError, match="stop"):
+        motor.write_net_io(1, confirm=True)
     racing.stopper.join(5)
     assert stops == [{}]
-    assert _net_io_x_writes(controller, sent) == [1, 0] and drive.od[(0x3014, 0)] == 0
+    assert _net_io_x_writes(controller, sent) == [] and drive.od[(0x3014, 0)] == 0
 
 
 def test_a_stop_before_the_first_net_io_download_refuses_it(rig):
@@ -1561,7 +1563,7 @@ def test_a_net_io_stop_whose_x_0_got_no_reply_blocks_writes_and_the_next_stop_re
     motor.write_net_io(1, confirm=True)
     ungated = motor._sdo.write_u16
 
-    def lost(index, sub, value):
+    def lost(index, sub, value, **kwargs):
         raise SdoTimeoutError("no reply")
 
     monkeypatch.setattr(motor._sdo, "write_u16", lost)
@@ -1577,7 +1579,7 @@ def test_a_first_net_io_x_0_without_a_reply_leaves_the_stop_clearing_x(rig, monk
     motor.prepare()
     drive.od[(0x3014, 0)] = 1
 
-    def lost(index, sub, value):
+    def lost(index, sub, value, **kwargs):
         raise SdoTimeoutError("no reply")
 
     monkeypatch.setattr(motor._sdo_gated, "write_u16", lost)
@@ -1598,9 +1600,9 @@ def test_a_first_net_io_x_0_the_closing_gate_refused_leaves_close_quiet(rig, mon
     motor.prepare()
     gated = motor._sdo_gated.write_u16
 
-    def gate_shut_first(index, sub, value):
+    def gate_shut_first(index, sub, value, **kwargs):
         motor._session.stop_control()
-        gated(index, sub, value)
+        gated(index, sub, value, **kwargs)
 
     monkeypatch.setattr(motor._sdo_gated, "write_u16", gate_shut_first)
     sent = len(controller.transport.sent)
@@ -1654,7 +1656,7 @@ def test_a_stop_x_0_without_a_reply_during_the_09_16_read_after_a_net_io_x_0_is_
 
     writer = threading.Thread(target=write_0)
 
-    def lost(index, sub, value):
+    def lost(index, sub, value, **kwargs):
         raise SdoTimeoutError("no reply")
 
     def stop_while_reading():
@@ -1682,7 +1684,7 @@ def test_a_stop_during_a_first_net_io_x_0_that_gets_no_reply_resends_x_0(rig, mo
     drive.od[(0x3014, 0)] = 1
     stop = controller.close if stopper == "close" else lambda: controller.run_stops([motor])
 
-    def lost(index, sub, value):
+    def lost(index, sub, value, **kwargs):
         lost.thread = threading.Thread(target=stop)
         lost.thread.start()
         time.sleep(0.2)
@@ -1703,7 +1705,7 @@ def test_a_stop_after_an_unanswered_x_0_where_09_16_is_another_parameter_says_so
     drive.ram[(9, 16)] = 1
     gated = motor._sdo_gated.write_u16
 
-    def lost(index, sub, value):
+    def lost(index, sub, value, **kwargs):
         raise SdoTimeoutError("no reply")
 
     monkeypatch.setattr(motor._sdo_gated, "write_u16", lost)
@@ -1754,7 +1756,7 @@ def test_a_net_io_write_waiting_for_a_stop_whose_x_0_got_no_reply_is_refused(rig
     motor.write_net_io(1, confirm=True)
     in_stop = threading.Event()
 
-    def lost(index, sub, value):
+    def lost(index, sub, value, **kwargs):
         in_stop.set()
         time.sleep(0.3)
         raise SdoTimeoutError("no reply")
@@ -1794,7 +1796,7 @@ def test_an_rpdo_x_waiting_for_a_stop_whose_x_0_got_no_reply_is_refused(rig, mon
     motor.write_net_io(1, confirm=True)
     in_stop = threading.Event()
 
-    def lost(index, sub, value):
+    def lost(index, sub, value, **kwargs):
         in_stop.set()
         time.sleep(0.3)
         raise SdoTimeoutError("no reply")
@@ -1863,7 +1865,7 @@ def test_an_rpdo_x_0_the_transport_failed_blocks_writes_and_the_stop_clears_x(ri
     _rpdo2_carries_net_io_x(controller, motor)
     motor.write_net_io(1, confirm=True)
 
-    def failed(frame):
+    def failed(frame, **kwargs):
         raise TransportError("ENOBUFS")
 
     monkeypatch.setattr(motor._session, "send", failed)
@@ -1882,7 +1884,7 @@ def test_an_aborted_x_0_where_09_16_is_another_parameter_leaves_the_stops_quiet(
     _09_16_not_net_io(motor, monkeypatch)
     drive.ram[(9, 16)] = 5
 
-    def aborted(index, sub, value):
+    def aborted(index, sub, value, **kwargs):
         raise SdoAbortError(6, index, sub, 0x08000020, "cannot be stored")
 
     monkeypatch.setattr(motor._sdo_gated, "write_u16", aborted)
@@ -1897,7 +1899,7 @@ def test_a_net_io_stop_the_drive_aborted_does_not_block_writes(rig, monkeypatch)
     motor.write_net_io(1, confirm=True)
     ungated = motor._sdo.write_u16
 
-    def aborted(index, sub, value):
+    def aborted(index, sub, value, **kwargs):
         raise SdoAbortError(6, index, sub, 0x08000020, "cannot be stored")
 
     monkeypatch.setattr(motor._sdo, "write_u16", aborted)
@@ -2520,7 +2522,7 @@ def test_a_refused_c_write_or_configure_changes_nothing(bench, monkeypatch):
     motor, *_ = bench
     real = motor._sdo_gated.write_u16
 
-    def abort(index, sub, value):
+    def abort(index, sub, value, **kwargs):
         raise SdoAbortError(6, index, sub, 0x06090030, "value range exceeded")
 
     monkeypatch.setattr(motor._sdo_gated, "write_u16", abort)

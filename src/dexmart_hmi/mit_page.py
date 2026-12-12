@@ -313,7 +313,7 @@ class MitPage(ToolPage):
             if cancelled():
                 pend()
                 return None
-            m.enable()
+            m.enable(stop=cancelled)
             log.info("mit enable", node=m.node, kp=kp, kd=kd, tau=tau)
             pos = m.wait_state(0.3, after_seq=seq).pos
             streamer.set_target(pos, 0.0, kp, kd, tau)
@@ -413,12 +413,13 @@ class MitPage(ToolPage):
         if self.active() or self.can_send() or self.app.mit_group.page.holds(m):  # a position step
             self.app.warn("Set Zero", T("請先按 Disable，再設定零點。"), parent=self)
             return
+        gen = m.stop_count
         if self.app.confirm(
             "Set Zero",
             T("把目前位置設為零點？\n零點會永久保留（Reset Drive 後仍在），原零點無法復原。\n請先 Disable。"),
             m,
         ):
-            self.app.run(lambda: m.set_zero(confirm=True), None, "Set Zero")
+            self.app.run(lambda: m.set_zero(confirm=True, stop=lambda: m.stop_count != gen), None, "Set Zero")
 
     def _rate(self) -> int:
         """The Hz spinbox clamped to MitStreamer.RATE_RANGE (typed text is not limited by the spinbox)."""
@@ -445,7 +446,7 @@ class MitPage(ToolPage):
         def send():
             if self.app.stop_gen != gen:  # Disable sends its FD at once, ahead of this queued frame
                 raise JobCancelled()
-            m.send_mit(*target)
+            m.send_mit(*target, stop=lambda: self.app.stop_gen != gen)
 
         self.app.run(send, None, T("送出 MIT"))
 

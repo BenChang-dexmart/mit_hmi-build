@@ -232,6 +232,7 @@ class MitStreamer:
         """One-shot: a stopped streamer never starts again (create a new one)."""
         if self.running or self._stop.is_set():
             return
+        self._epoch = self._motor.stop_count
         self._thread = threading.Thread(target=self._run, name="hmi-mit", daemon=True)
         self._thread.start()
 
@@ -240,16 +241,21 @@ class MitStreamer:
         joined (join() would raise); it sees _stop when it starts and sends nothing."""
         self._stop.set()
         t = self._thread
+        if t is not None and t.is_alive():
+            self._motor.cancel_motion()
         if t is not None and t is not threading.current_thread() and t.is_alive():
             t.join(timeout=1.0)
 
     def _run(self) -> None:
+        def cancelled():
+            return self._stop.is_set() or self._motor.stop_count != self._epoch
+
         next_t = time.monotonic()
         while not self._stop.is_set():
             with self._lock:
                 target = self._target
             try:
-                self._motor.send_mit(*target)
+                self._motor.send_mit(*target, stop=cancelled)
                 self.sent += 1
             except BaseException as exc:  # refused (limits, watchdog trip) or link down: stop streaming
                 self.error = exc

@@ -203,7 +203,7 @@ class Cia402:
 
     def _write(
         self, index: int, sub: int, value: int, what: str, *, motion: bool = False, stop=None,
-        torque_epoch: int | None = None,
+        torque_epoch: int | None = None, generation: int | None = None,
     ) -> None:  # fmt: skip
         size, _ = _spec(index)
         raw = to_raw(value, index)
@@ -225,7 +225,7 @@ class Cia402:
             if index == 0x6040 and raw & ENABLE_OPERATION == ENABLE_OPERATION:
                 self._enable_word = True  # before the frame: the outcome may be unknown
             try:
-                m._download(index, sub, raw, what, size=size)
+                m._download(index, sub, raw, what, size=size, epoch=generation)
                 if index == 0x6040:
                     self._sent_word(raw)
             finally:
@@ -350,8 +350,8 @@ class Cia402:
                 )
             time.sleep(0.01)
 
-    def _control(self, word: int, what: str, *, motion: bool = False, stop=None) -> None:
-        self._write(0x6040, 0, word, what, motion=motion, stop=stop)
+    def _control(self, word: int, what: str, *, generation: int, motion: bool = False, stop=None) -> None:
+        self._write(0x6040, 0, word, what, generation=generation, motion=motion, stop=stop)
 
     def _stop_down(self, word: int) -> None:
         """Ungated stop word, but never from a lower state where it would advance the state machine
@@ -389,13 +389,14 @@ class Cia402:
 
     def switch_on(self, *, confirm: bool = False, stop=None) -> None:
         """Transition 3 switches the power stage on (§17.1.4.1). stop: as in enable_operation()."""
+        generation = self._motor.stop_count
         if not confirm:
             raise SafetyError("switch_on energizes the power stage: pass confirm=True")
         self._require_prepared()
         _require_not_stopped(stop, self._motor.node, "controlword switch on")
         self.enabled = True  # set before the frame: close() must disable voltage
         try:
-            self._control(SWITCH_ON, "controlword switch on", stop=stop)
+            self._control(SWITCH_ON, "controlword switch on", stop=stop, generation=generation)
         finally:
             self._resend_disable_voltage_if_stopped()
 
@@ -409,8 +410,9 @@ class Cia402:
 
     def fault_reset(self, *, stop=None) -> None:
         """Rising edge on bit 7 (§17.1.4.1). Does not enable anything. stop: as in enable_operation()."""
-        self._control(DISABLE_VOLTAGE, "controlword fault reset (low)", stop=stop)
-        self._control(FAULT_RESET, "controlword fault reset (high)", stop=stop)
+        generation = self._motor.stop_count
+        self._control(DISABLE_VOLTAGE, "controlword fault reset (low)", stop=stop, generation=generation)
+        self._control(FAULT_RESET, "controlword fault reset (high)", stop=stop, generation=generation)
 
     def disable_voltage(self) -> None:
         self._stop_word(DISABLE_VOLTAGE)
@@ -483,14 +485,16 @@ class Cia402:
         _require_not_stopped(stop, self._motor.node, "the enable walk")
         self.enabled = True  # set before the first frame: the outcome may be unknown
         if state == "quick_stop_active":  # Shutdown is not legal here; Disable voltage is (transition 12)
-            self._control(DISABLE_VOLTAGE, "controlword disable voltage", motion=True, stop=stopped)
+            self._control(
+                DISABLE_VOLTAGE, "controlword disable voltage", motion=True, stop=stopped, generation=count
+            )
             self._wait_state("switch_on_disabled", timeout)
             state = "switch_on_disabled"
         if state in ("switch_on_disabled", "not_ready_to_switch_on"):
-            self._control(SHUTDOWN, "controlword shutdown", motion=True, stop=stopped)
+            self._control(SHUTDOWN, "controlword shutdown", motion=True, stop=stopped, generation=count)
             self._wait_state("ready_to_switch_on", timeout)
         if self.state() == "ready_to_switch_on":
-            self._control(SWITCH_ON, "controlword switch on", motion=True, stop=stopped)
+            self._control(SWITCH_ON, "controlword switch on", motion=True, stop=stopped, generation=count)
             self._wait_state("switched_on", timeout)
         # _op_lock from the gain check to the enable word: a 07-21/07-22 write (Motor._write checks `enabled`
         # under the same lock) lands before the check or is refused, never in between
@@ -500,7 +504,15 @@ class Cia402:
                 self._require_no_torque_mode({self.read_object(0x6060), mode})
 
             def set_point(index: int, value: int, what: str) -> None:
-                self._write(index, 0, value, f"{what} before enable operation", motion=True, stop=stopped)
+                self._write(
+                    index,
+                    0,
+                    value,
+                    f"{what} before enable operation",
+                    motion=True,
+                    stop=stopped,
+                    generation=count,
+                )
 
             target = _ZERO_TARGET.get(mode)
             if target is not None:  # an old set-point must not act the moment operation is enabled
@@ -515,7 +527,9 @@ class Cia402:
                 for index in (0x6071, 0x60B2, 0x60FF):
                     set_point(index, 0, f"{index:04X}h = 0")
                 set_point(0x607A, self.position(), "607Ah = 6064h")
-            self._control(ENABLE_OPERATION, "controlword enable operation", motion=True, stop=stopped)
+            self._control(
+                ENABLE_OPERATION, "controlword enable operation", motion=True, stop=stopped, generation=count
+            )
         self._wait_state("operation_enabled", timeout)
 
     def _begin_enable_unless_stopped_since(self, count: int) -> bool:
@@ -648,13 +662,14 @@ class Cia402:
     # modes and set-points
     def set_mode(self, mode: int, *, confirm: bool = False, stop=None) -> None:
         """stop: as in enable_operation(), asked after the statusword read."""
+        generation = self._motor.stop_count
         if not confirm:
             raise SafetyError("set_mode changes how the drive moves: pass confirm=True")
         if mode not in MODES:
             raise ConfigError(f"mode {mode} not in {sorted(MODES)}")
         self._require_prepared()
         self._require_not_operating()
-        self._write(0x6060, 0, mode, f"modes of operation = {mode}", stop=stop)
+        self._write(0x6060, 0, mode, f"modes of operation = {mode}", stop=stop, generation=generation)
 
     def _require_not_operating(self) -> None:
         if self._motor.unrestricted:
@@ -763,13 +778,23 @@ class Cia402:
         confirm: bool = False,
     ) -> None:  # fmt: skip
         """PP: write 607Ah, raise bit 4 (new set-point), wait for set-point acknowledge (bit 12), clear bit 4."""
+        generation = self._motor.stop_count
         base = ENABLE_OPERATION | (CHANGE_IMMEDIATELY if immediate else 0) | (RELATIVE if relative else 0)
         with self._motor._op_lock:
             self._require(PROFILE_POSITION, confirm)
             self._check_drive_velocity(0x6081)
-            self._write(0x607A, 0, position, f"target position {position}", motion=True)
-            self._write(0x6040, 0, base, "controlword PP base", motion=True)
-            self._write(0x6040, 0, base | NEW_SET_POINT, "controlword PP new set-point", motion=True)
+            self._write(
+                0x607A, 0, position, f"target position {position}", motion=True, generation=generation
+            )
+            self._write(0x6040, 0, base, "controlword PP base", motion=True, generation=generation)
+            self._write(
+                0x6040,
+                0,
+                base | NEW_SET_POINT,
+                "controlword PP new set-point",
+                motion=True,
+                generation=generation,
+            )
         deadline = time.monotonic() + timeout
         try:
             while not self.statusword() & (1 << 12):
@@ -778,29 +803,49 @@ class Cia402:
                 time.sleep(0.01)
         except BaseException:
             try:  # a failed clear must not hide the original error
-                self._write(0x6040, 0, base, "controlword PP clear new set-point", motion=True)
+                self._write(
+                    0x6040, 0, base, "controlword PP clear new set-point", motion=True, generation=generation
+                )
             except Exception:
                 pass
             raise
-        self._write(0x6040, 0, base, "controlword PP clear new set-point", motion=True)
+        self._write(0x6040, 0, base, "controlword PP clear new set-point", motion=True, generation=generation)
 
     def target_reached(self) -> bool:
         return bool(self.statusword() & (1 << 10))
 
     def set_velocity(self, velocity: int, *, confirm: bool = False, stop=None) -> None:
         """stop: as in enable_operation(), asked after the mode and statusword reads."""
+        generation = self._motor.stop_count
         with self._motor._op_lock:
             self._check_velocity(velocity)
             self._require((PROFILE_VELOCITY, CSV), confirm)
-            self._write(0x60FF, 0, velocity, f"target velocity {velocity}", motion=True, stop=stop)
+            self._write(
+                0x60FF,
+                0,
+                velocity,
+                f"target velocity {velocity}",
+                motion=True,
+                stop=stop,
+                generation=generation,
+            )
 
     def set_torque(self, torque: int, *, confirm: bool = False) -> None:
         """6071h in PT, CST (per mille of rated current, §17.9) or Basic Joint Control (0.1 % of rated torque,
         §17.12), capped at the drive's own 6072h (torque_limit)."""
+        generation = self._motor.stop_count
         epoch = self._motor._torque_epoch
         self._require((PROFILE_TORQUE, CST, BASIC_JOINT), confirm)
         self._check_torque(torque)
-        self._write(0x6071, 0, torque, f"target torque {torque}", motion=True, torque_epoch=epoch)
+        self._write(
+            0x6071,
+            0,
+            torque,
+            f"target torque {torque}",
+            motion=True,
+            torque_epoch=epoch,
+            generation=generation,
+        )
 
     def _check_torque(self, torque: int) -> None:
         limit = self.torque_limit()
@@ -817,10 +862,19 @@ class Cia402:
         """CSP 607Ah. The drive has no trajectory in CSP (§17.4.7), so each target may move at most
         the velocity cap x min(time since the last target, 10 ms) from the last one (6064h at
         enable_operation). Callers ramp in steps of about 10 ms. stop: as in set_velocity()."""
+        generation = self._motor.stop_count
         with self._motor._op_lock:
             self._require(CSP, confirm)
             self._check_csp_step(position)
-            self._write(0x607A, 0, position, f"CSP target position {position}", motion=True, stop=stop)
+            self._write(
+                0x607A,
+                0,
+                position,
+                f"CSP target position {position}",
+                motion=True,
+                stop=stop,
+                generation=generation,
+            )
             self.csp_target, self._csp_time = position, time.monotonic()
 
     def _check_csp_step(self, position: int) -> None:
@@ -835,14 +889,24 @@ class Cia402:
             raise SafetyError(f"CSP target {position!r} is more than {allowed:.0f} inc from the last {last}")
 
     def start_homing(self, method: int | None = None, *, confirm: bool = False) -> None:
+        generation = self._motor.stop_count
         with self._motor._op_lock:
             self._require(HOMING, confirm)
             self._check_drive_velocity(0x6099, 1)
             self._check_drive_velocity(0x6099, 2)
             if method is not None:
-                self._write(0x6098, 0, method, f"homing method {method}")
-            self._write(0x6040, 0, ENABLE_OPERATION, "controlword homing base", motion=True)
-            self._write(0x6040, 0, ENABLE_OPERATION | HOMING_START, "controlword homing start", motion=True)
+                self._write(0x6098, 0, method, f"homing method {method}", generation=generation)
+            self._write(
+                0x6040, 0, ENABLE_OPERATION, "controlword homing base", motion=True, generation=generation
+            )
+            self._write(
+                0x6040,
+                0,
+                ENABLE_OPERATION | HOMING_START,
+                "controlword homing start",
+                motion=True,
+                generation=generation,
+            )
 
     def homing_methods(self) -> list[int]:
         """The methods the drive lists in 60E3h (§17.6.6.2). PJI106 and PJI78: 1-14, 17-30, 33, 34, 37."""

@@ -506,7 +506,7 @@ def test_net_io_all_off_is_not_queued_behind_the_reads_of_sends_it_superseded(mu
     events: list = []
     real, write = pages_mod._net_io_params, m._write_net_io
     monkeypatch.setattr(pages_mod, "_net_io_params", lambda mm: events.append("read") or real(mm))
-    monkeypatch.setattr(m, "_write_net_io", lambda x, *a: events.append(x) or write(x, *a))
+    monkeypatch.setattr(m, "_write_net_io", lambda x, *a, **kw: events.append(x) or write(x, *a, **kw))
     gate = threading.Event()
     multi.worker.submit(lambda: gate.wait(2.0))
     page.x_vars[0].set(True)
@@ -610,7 +610,7 @@ def test_mit_disable_leaves_the_net_io_x_0_to_the_stop_thread(multi, monkeypatch
 def test_a_failed_mit_enable_switches_off_the_net_io_inputs(multi, monkeypatch, which):
     page, drive, m = _x_on(multi, monkeypatch, {(9, 1): FWD})
 
-    def fc_lost():
+    def fc_lost(**kwargs):
         raise OSError("bus off")
 
     monkeypatch.setattr(m, "enable", fc_lost)
@@ -927,7 +927,7 @@ def test_a_failed_mit_enable_whose_fd_also_failed_shows_the_cut_power_box_first(
     boxes = []
     monkeypatch.setattr("tkinter.messagebox.showerror", lambda title, *a, **k: boxes.append(title))
 
-    def lost():
+    def lost(**kwargs):
         raise OSError("bus off")
 
     monkeypatch.setattr(m, "enable", lost)
@@ -979,7 +979,7 @@ def test_net_io_all_off_without_a_reply_blocks_writes_and_esc_resends_x_0(multi,
     page, drive, m = _x_on(multi, monkeypatch, {(9, 1): FWD})
     ungated = m._sdo.write_u16
 
-    def lost(index, sub, value):
+    def lost(index, sub, value, **kwargs):
         raise SdoTimeoutError("no reply")
 
     monkeypatch.setattr(m._sdo, "write_u16", lost)
@@ -1016,11 +1016,11 @@ def test_net_io_all_off_of_an_x_from_before_the_connection_waits_for_a_09_16_wri
     m.access_level = 3
     entered, gate, write = threading.Event(), threading.Event(), m._sdo_gated.write_u16
 
-    def held(index, sub, value):
+    def held(index, sub, value, **kwargs):
         if index == 0x303C + 9:
             entered.set()
             gate.wait(3.0)
-        return write(index, sub, value)
+        return write(index, sub, value, **kwargs)
 
     monkeypatch.setattr(m._sdo_gated, "write_u16", held)
     boxes = []
@@ -1664,10 +1664,10 @@ def test_minimaster_keeps_a_cia402_hold_its_unacknowledged_disable_voltage_left_
     assert c.enabled and mm.holds(m)
     real = m._sdo.write_u16
 
-    def lost(index, sub, value):
+    def lost(index, sub, value, **kwargs):
         if (index, value) == (0x6040, 0):
             raise SdoTimeoutError("no reply")
-        return real(index, sub, value)
+        return real(index, sub, value, **kwargs)
 
     monkeypatch.setattr(m._sdo, "write_u16", lost)
     mm.send_frame("606#2B40600000000000")  # Disable Voltage

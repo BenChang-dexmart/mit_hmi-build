@@ -41,7 +41,7 @@ ABORT_CODES = {  # §4.4
     0x08000024: "No data available",
 }
 
-Exchange = Callable[[int, bytes], bytes]
+Exchange = Callable[..., bytes]
 
 
 class _ToggleError(SdoProtocolError):
@@ -127,8 +127,11 @@ class SdoClient:
         with self._lock:
             return action(*args)
 
-    def _call(self, index: int, sub: int, request: bytes) -> bytes:
-        reply = self._exchange(self.node, request)
+    def _call(self, index: int, sub: int, request: bytes, epoch=None) -> bytes:
+        if epoch is None:
+            reply = self._exchange(self.node, request)
+        else:
+            reply = self._exchange(self.node, request, epoch=epoch)
         if len(reply) != 8:
             raise SdoProtocolError(f"node {self.node}: SDO reply length {len(reply)}")
         if reply[0] >> 5 == 4:
@@ -241,16 +244,16 @@ class SdoClient:
             return struct.unpack("<I", data)[0]
         raise SdoProtocolError(f"node {self.node} {index:04X}h:{sub:02X}h: expected u32, got {data.hex(' ')}")
 
-    def write_u8(self, index: int, sub: int, value: int) -> None:
-        self._download(index, sub, _pack(value, 1))
+    def write_u8(self, index: int, sub: int, value: int, *, epoch=None) -> None:
+        self._download(index, sub, _pack(value, 1), epoch)
 
-    def write_u16(self, index: int, sub: int, value: int) -> None:
-        self._download(index, sub, _pack(value, 2))
+    def write_u16(self, index: int, sub: int, value: int, *, epoch=None) -> None:
+        self._download(index, sub, _pack(value, 2), epoch)
 
-    def write_u32(self, index: int, sub: int, value: int) -> None:
-        self._download(index, sub, _pack(value, 4))
+    def write_u32(self, index: int, sub: int, value: int, *, epoch=None) -> None:
+        self._download(index, sub, _pack(value, 4), epoch)
 
-    def _download(self, index: int, sub: int, data: bytes) -> None:
+    def _download(self, index: int, sub: int, data: bytes, epoch) -> None:
         request = download_request(index, sub, data)
-        reply = self._transfer(self._call, index, sub, request)
+        reply = self._transfer(self._call, index, sub, request, epoch)
         self._check_initiate(index, sub, reply, scs=3)

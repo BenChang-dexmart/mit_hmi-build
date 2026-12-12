@@ -103,3 +103,10 @@ def _io_state(d: DiagItem, items: list[DiagItem], raws: list[int | None]) -> boo
     if raw is None or not re.fullmatch(r"[0-9]{1,2}", bit) or int(bit) > 15:
         return None
     return bool(raw >> int(bit) & 1)
+
+
+def signed_registers(driver):
+    """(index, sub) of signed monitor registers, from the .ddi2 file."""
+    for item in (i for items in driver.monitor.values() for i in items):
+        if item.signed:
+            yield modbus_to_sdo(item.modbus)

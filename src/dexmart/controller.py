@@ -247,12 +247,22 @@ class Controller:
         """One MIT frame per motor, all sent before any reply is awaited. Each goes through Motor.send_mit
         (every check applies); a refused or busy motor is skipped, the others are still sent. Errors are in
         last_mit_errors. Pair with wait_states() for the replies."""
+        epochs = {node: motor.stop_count for node, motor in self._motors.items()}
         self.last_mit_errors = {}
         sent = {}
         for node, command in commands.items():
             try:
                 pos, vel, kp, kd, tau = command
-                self._motor(node).send_mit(pos, vel, kp, kd, tau, blocking=False)
+                motor = self._motor(node)
+                motor.send_mit(
+                    pos,
+                    vel,
+                    kp,
+                    kd,
+                    tau,
+                    blocking=False,
+                    stop=lambda m=motor: m.stop_count != epochs.get(m.node),
+                )
                 sent[node] = True
             except Exception as exc:  # one motor must not stop the batch
                 self.last_mit_errors[node] = exc
@@ -298,6 +308,7 @@ class Controller:
         if isinstance(node, bool) or not isinstance(node, int) or not 0 <= node <= 127:
             raise ConfigError(f"NMT node {node!r} outside 0..127")
         affected = [m for n, m in sorted(self._motors.items()) if node in (0, n)]
+        epochs = {m.node: m.stop_count for m in affected}
         reset = command in (NmtCommand.RESET_NODE, NmtCommand.RESET_COMMUNICATION)
         with contextlib.ExitStack() as stack:
             for motor in affected:  # node order, so two callers never lock in opposite orders
@@ -324,7 +335,11 @@ class Controller:
                         motor._comm_reset = True
             sent = False
             try:
-                self._session.send(Frame(NMT_ID, bytes([command, node])))
+                frame = Frame(NMT_ID, bytes([command, node]))
+                if command == NmtCommand.START:
+                    self._session.send(frame, group=epochs)
+                else:
+                    self._session.send(frame)
                 sent = True
             finally:  # a failed send may still have reached the bus: forget either way
                 for motor in affected:
@@ -347,11 +362,14 @@ class Controller:
     def nmt_reset_communication(self, node: int, *, confirm: bool = False) -> None:
         self.nmt(NmtCommand.RESET_COMMUNICATION, node, confirm=confirm)
 
-    def send_sync(self, *, confirm: bool = False) -> None:
+    def send_sync(self, *, confirm: bool = False, stop=None) -> None:
         """SYNC (080h): synchronous TPDOs answer and synchronous RPDOs take effect. Operator-only on hardware."""
         if not confirm:
             raise SafetyError("send_sync needs confirm=True")
-        self._session.send(Frame(SYNC_ID, b""))
+        epochs = {n: m.stop_count for n, m in self._motors.items()}
+        if stop is not None and stop():
+            raise SafetyError("stopped before SYNC")
+        self._session.send(Frame(SYNC_ID, b""), group=epochs)
 
     def close(self) -> None:
         if self._closed:

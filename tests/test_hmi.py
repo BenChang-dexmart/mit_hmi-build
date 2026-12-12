@@ -89,12 +89,14 @@ def test_pycan_transport_passes_classic_frames_only():
 def test_mit_streamer_stops_on_refusal():
     calls = []
 
-    def send_mit(*target):
+    def send_mit(*target, **kwargs):
         calls.append(target)
         if len(calls) == 3:
             raise ConfigError("refused")
 
-    s = worker.MitStreamer(SimpleNamespace(send_mit=send_mit), rate_hz=500)
+    s = worker.MitStreamer(
+        SimpleNamespace(send_mit=send_mit, stop_count=0, cancel_motion=lambda: None), rate_hz=500
+    )
     s.set_target(1, 0, 5, 0.5, 0)
     s.start()
     time.sleep(0.1)
@@ -132,7 +134,10 @@ def _fd_count(drive):
 def test_mit_streamer_stop_before_its_thread_starts_sends_nothing(monkeypatch):
     calls = []
     entered, proceed = _gate_mit_start(monkeypatch)
-    s = worker.MitStreamer(SimpleNamespace(send_mit=lambda *a: calls.append(a)), rate_hz=500)
+    s = worker.MitStreamer(
+        SimpleNamespace(send_mit=lambda *a, **kw: calls.append(a), stop_count=0, cancel_motion=lambda: None),
+        rate_hz=500,
+    )
     starter = threading.Thread(target=s.start)
     starter.start()
     try:

@@ -362,7 +362,7 @@ class MitGroupPage(ttk.Frame):
                     if sm.watchdog_tripped:
                         raise SafetyError(f"Node {sn}: " + T("看門狗已送 FD"))
                 seq = m.state.seq if m.state else 0
-                m.enable()
+                m.enable(stop=cancelled)
                 log.info("mit group enable", node=n)
                 pos = m.wait_state(0.3, after_seq=seq).pos
                 s.set_target(*targets[n]._replace(pos=pos, vel=0.0))

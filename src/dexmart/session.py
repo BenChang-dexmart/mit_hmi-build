@@ -10,6 +10,7 @@ import time
 from collections.abc import Callable
 from typing import Protocol, cast
 
+from .control import NodeGate
 from .errors import (
     ClosedBeforeSendError,
     ConfigError,
@@ -51,6 +52,7 @@ class SdoChannel:
     def __init__(self, session, node: int):
         self.session = session
         self.node = node
+        self.gate = NodeGate(node)
         self.lock = threading.RLock()
         self.owned = cast(_NativeRLock, self.lock)._is_owned
         self._waiting: set = set()
@@ -243,12 +245,27 @@ class Session:
         with self._control_lock:
             self._control_stopped.set()
 
-    def send(self, frame: Frame) -> None:
+    def send(self, frame: Frame, *, motion: tuple[int, int] | None = None, group=None) -> None:
         with self._control_lock:
             self._check_open()
             if self._control_stopped.is_set():
                 raise SessionClosedError("session is closing; control frames are refused")
-            self._send(frame)
+            if motion is not None:
+                node, epoch = motion
+                self.channel(node).gate.submit(epoch, self._send, frame)
+            elif group:
+                with contextlib.ExitStack() as stack:
+                    gates = [(self.channel(n).gate, group[n]) for n in sorted(group)]
+                    for gate, _ in gates:
+                        stack.enter_context(gate.wire)
+                    for gate, expected in gates:
+                        gate.check(expected)
+                    self._send(frame)
+            else:
+                self._send(frame)
+
+    def send_stop(self, node: int, frame: Frame) -> None:
+        self.channel(node).gate.submit(None, self.send_best_effort, frame)
 
     def send_best_effort(self, frame: Frame) -> None:
         """Send even after an RX failure (used for disable). Refused once closed."""
@@ -291,7 +308,7 @@ class Session:
         if request[0] == 0x80:
             self.send_best_effort(frame)
         else:
-            self.channel(node).run(self.send_best_effort, frame)
+            self.channel(node).run(self.send_stop, node, frame)
 
     def sdo_read_once(self, node: int, request: bytes) -> bytes:
         """Mini-Master asks for the first frame only. End any segmented upload before releasing the node."""
@@ -308,14 +325,14 @@ class Session:
     def sdo_exchange(self, node: int, request: bytes, *, gated: bool = False) -> bytes:
         return self.channel(node).run(self._exchange, node, request, gated)
 
-    def _exchange(self, node: int, request: bytes, gated: bool = False) -> bytes:
+    def _exchange(self, node: int, request: bytes, gated: bool = False, *, epoch: int | None = None) -> bytes:
         channel = self.channel(node)
         if request and request[0] == 0x40:
             channel.mux = request[1:4]
         pending = _Pending(request, channel.mux)
         key = RX_BASE + node
         try:
-            self._send_request(Frame(TX_BASE + node, request), key, pending, gated)
+            self._send_request(Frame(TX_BASE + node, request), key, pending, gated, epoch)
             try:
                 reply = pending.replies.get(timeout=self.sdo_timeout)
             except queue.Empty:
@@ -332,7 +349,7 @@ class Session:
             raise SessionClosedError("session closed while waiting for an SDO reply")
         return reply
 
-    def _send_request(self, frame: Frame, key: int, pending: _Pending, gated: bool):
+    def _send_request(self, frame: Frame, key: int, pending: _Pending, gated: bool, epoch: int | None):
         with self._control_lock if gated else contextlib.nullcontext():
             if gated and self._control_stopped.is_set():
                 raise ClosedBeforeSendError("session is closing; SDO writes are refused")
@@ -341,7 +358,11 @@ class Session:
                 if key in self._pending:
                     raise SdoProtocolError("nested SDO exchange on the same node")
                 self._pending[key] = pending
-            self._send(frame)
+            node = key - RX_BASE
+            if epoch is not None or (frame.data[0] >> 5 == 1 and self.is_stopping(node)):
+                self.channel(node).gate.submit(epoch, self._send, frame)
+            else:
+                self._send(frame)
 
     def close(self) -> None:
         """Idempotent. A second caller waits until the first has closed the transport."""

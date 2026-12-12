@@ -10,11 +10,17 @@ from dexmart.errors import SafetyError
 from dexmart.frame import Frame
 
 
-@pytest.mark.parametrize("kind", ["enable", "mit", "zero", "net", "cia", "multi"])
+@pytest.mark.parametrize("kind", ["enable", "mit", "zero", "net", "cia", "multi", "sync", "nmt", "reset"])
 def test_stop_invalidates_motion_already_waiting_to_send(rig, kind):
     controller, motor, drive = rig
     motor.set_watchdog(None)
-    if kind == "multi":
+    if kind in ("sync", "nmt", "reset"):
+        command = {
+            "sync": lambda: controller.send_sync(confirm=True),
+            "nmt": lambda: controller.nmt_start(6, confirm=True),
+            "reset": lambda: motor.alarm_reset(confirm=True),
+        }[kind]
+    elif kind == "multi":
         drive.ram[(1, 11)] = 2
         controller.nmt_start(6, confirm=True)
         md = motor.multidrive()
@@ -72,3 +78,48 @@ def test_stop_of_one_node_does_not_cancel_another(rig):
     controller.add_motor(7).disable()
     motor.enable()
     assert drive.enabled
+
+
+def test_batch_keeps_the_epoch_from_before_the_first_send():
+    from dexmart import Controller, MockDrive
+
+    with Controller.mock(MockDrive(6), MockDrive(7)) as controller:
+        first, second = [controller.add_motor(n, watchdog=None) for n in (6, 7)]
+        first.prepare()
+        second.prepare()
+        send = first.send_mit
+
+        def stop_next(*args, **kwargs):
+            send(*args, **kwargs)
+            second.disable()
+
+        first.send_mit = stop_next
+        assert controller.send_mit_many(dict.fromkeys((6, 7), (0, 0, 0, 0, 0))) == {6: True, 7: False}
+        assert isinstance(controller.last_mit_errors[7], SafetyError)
+        assert controller.transport.sent[-1].data == mit.EXIT_MOTOR_MODE
+
+
+def test_stream_cannot_refresh_its_epoch_after_an_external_disable(rig):
+    from dexmart_hmi.worker import MitStreamer
+
+    controller, motor, drive = rig
+    motor.prepare()
+    first = threading.Event()
+    send = motor.send_mit
+
+    def disable_after_first(*args, **kwargs):
+        send(*args, **kwargs)
+        if not first.is_set():
+            motor.disable()
+            first.set()
+
+    motor.send_mit = disable_after_first
+    stream = MitStreamer(motor)
+    stream.start()
+    try:
+        assert first.wait(1)
+        stream._thread.join(0.2)
+        assert not stream.running
+        assert len(drive.mit_frames) == 2 and drive.mit_frames[-1] == mit.EXIT_MOTOR_MODE
+    finally:
+        stream.stop()

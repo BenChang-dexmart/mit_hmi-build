@@ -2,7 +2,6 @@
 quick toolbar down the right edge, connection status bottom-left. MIT control, CiA 402 control and Net IO open
 as separate windows from the 工具 menu and the toolbar (MIT, 402, IO). 語言 switches the interface live."""
 
-import collections
 import itertools
 import json
 import platform
@@ -805,8 +804,6 @@ class App(tk.Tk):
         self.stop_gen = (
             0  # bumped by every stop: a confirmed Enable that has not run yet must not run after it
         )
-        self._stops_all = 0
-        self._stops_axis: collections.Counter[int] = collections.Counter()
         self.stop_threads: tuple[threading.Thread, ...] = ()
         self._net_io_stop_counts: dict[int, int] = {}
         self._net_io_stop_tickets = itertools.count(1)
@@ -2067,13 +2064,11 @@ class App(tk.Tk):
         """Every stop button counts here, at the press. m: the one axis it was pressed for (MIT Disable, a
         CiA 402 stop word); None when it stops every axis (the emergency stop)."""
         self.stop_gen += 1
-        if m is None:
-            self._stops_all += 1
-        else:
-            self._stops_axis[m.node] += 1
-
-    def stops_for(self, m) -> tuple[int, int, int]:
-        return self._stops_all, self._stops_axis[m.node], m.stop_count
+        if m is not None:
+            m.cancel_motion()
+        elif self.controller is not None:
+            for motor in self.controller.motors.values():
+                motor.cancel_motion()
 
     def emergency_stop(self):
         failed = self._emergency_stop()
@@ -2168,6 +2163,7 @@ class App(tk.Tk):
 
     def count_net_io_stops(self, motors) -> None:
         for m in motors:
+            m.cancel_motion()
             self._net_io_stop_counts[m.node] = next(self._net_io_stop_tickets)
 
     def pend_net_io_stops(self, motors) -> None:

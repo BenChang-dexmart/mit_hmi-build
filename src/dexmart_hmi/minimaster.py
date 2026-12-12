@@ -286,7 +286,7 @@ def plan_motion(controller, frame: Frame) -> Send:
         return Send(
             "motion",
             "SYNC",
-            lambda _stop: controller.send_sync(confirm=True),
+            lambda stop: controller.send_sync(confirm=True, stop=stop),
             tuple(sorted(motors)),
             net_io_stops=True,
         )
@@ -317,7 +317,7 @@ def _mit_motion(m, data: bytes) -> Send:
         return Send(
             "motion",
             f"MIT FC（Node {m.node}）",
-            lambda _stop: m.enable(),
+            lambda stop: m.enable(stop=stop),
             (m.node,),
             hold=RunKind.MIT,
             prepare=m.prepare,
@@ -329,7 +329,7 @@ def _mit_motion(m, data: bytes) -> Send:
                 m.prepare()
 
         what = f"MIT Set Zero（Node {m.node}）"
-        return Send("motion", what, lambda _stop: m.set_zero(confirm=True), (m.node,), prepare=prepare)
+        return Send("motion", what, lambda s: m.set_zero(confirm=True, stop=s), (m.node,), prepare=prepare)
 
     def command(_stop):
         limits = m.limits
@@ -338,7 +338,7 @@ def _mit_motion(m, data: bytes) -> Send:
         values = mit.decode_command(data, limits)
         if mit.encode_command(*values, limits) != data:
             raise SafetyError(T("Node {n}：這個 MIT 幀重新編碼後不同，不送出。", n=m.node))
-        m.send_mit(*values)
+        m.send_mit(*values, stop=_stop)
 
     return Send("motion", f"MIT {T('控制幀')}（Node {m.node}）", command, (m.node,), hold=RunKind.MIT)
 

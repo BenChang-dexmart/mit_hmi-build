@@ -383,7 +383,7 @@ def test_mit_group_sends_nothing_when_one_prepare_is_refused(multi, monkeypatch)
     monkeypatch.setattr(m7, "prepare", refused)
     fcs = []
     for m in multi.controller.motors.values():
-        monkeypatch.setattr(m, "enable", lambda m=m: fcs.append(m.node))
+        monkeypatch.setattr(m, "enable", lambda m=m, **kwargs: fcs.append(m.node))
     drives = multi.controller.transport.drives
     page.enable()
     _until(multi, lambda: not page._job)
@@ -446,7 +446,7 @@ def test_mit_group_emergency_stop_during_enable_disables_both(multi, monkeypatch
     real = m7.enable
     entered, stopped, sent = threading.Event(), threading.Event(), []
 
-    def late_enable():
+    def late_enable(**kwargs):
         entered.set()
         stopped.wait(5)
         real()
@@ -486,7 +486,7 @@ def test_mit_group_disable_during_enable_leaves_the_window_usable(multi, monkeyp
     m7 = multi.controller.motors[7]
     real, go_on = m7.enable, threading.Event()
 
-    def late_enable():
+    def late_enable(**kwargs):
         go_on.wait(5)
         real()
 
@@ -591,7 +591,7 @@ def test_mit_group_earlier_axis_error_stops_the_job_before_the_next_fc(multi, mo
     m6, m7 = multi.controller.motors[6], multi.controller.motors[7]
     fcs = []
     real_enable7, real_wait6 = m7.enable, m6.wait_state
-    monkeypatch.setattr(m7, "enable", lambda: fcs.append(7) or real_enable7())
+    monkeypatch.setattr(m7, "enable", lambda **kwargs: fcs.append(7) or real_enable7(**kwargs))
 
     def wait_then_fail(timeout, after_seq=0):  # node 6 errors after its FC, before node 7's FC is sent
         state = real_wait6(timeout, after_seq=after_seq)
@@ -613,7 +613,7 @@ def test_mit_group_dead_streamer_trips_the_group_while_the_next_axis_enables(mul
     m6, m7 = multi.controller.motors[6], multi.controller.motors[7]
     real_enable7, entered, go_on = m7.enable, threading.Event(), threading.Event()
 
-    def held_enable():  # node 7's FC waits while node 6 streams; longer than the trip check below
+    def held_enable(**kwargs):  # node 7's FC waits while node 6 streams; longer than the trip check below
         entered.set()
         go_on.wait(10)
         real_enable7()

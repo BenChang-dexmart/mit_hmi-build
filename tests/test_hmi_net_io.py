@@ -281,7 +281,7 @@ def test_pycan_transport_drops_frames_longer_than_8_bytes():
 
 
 def test_emergency_stop_cancels_a_net_io_write_already_running(multi, monkeypatch):
-    import dexmart_hmi.pages as pages_mod
+    import dexmart_hmi.net_io_page as pages_mod
 
     monkeypatch.setattr("tkinter.messagebox.showerror", lambda *a, **k: None)
     monkeypatch.setattr("tkinter.messagebox.showwarning", lambda *a, **k: None)
@@ -580,7 +580,7 @@ def test_monitor_reads_again_at_once_when_a_tick_found_the_last_read_still_runni
 def test_monitor_shows_the_period_between_completed_reads(app, monkeypatch):
     from types import SimpleNamespace
 
-    import dexmart_hmi.pages as pages
+    import dexmart_hmi.monitor_page as pages
 
     _connect(app)
     monitor = app.pages["monitor"]

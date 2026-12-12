@@ -978,7 +978,7 @@ def test_params_search_after_the_rows_are_gone_points_at_nothing(app, monkeypatc
     params.search.set("01-")
     _pump(app, 0.05)
     assert params.search_count.cget("text").startswith("1／")
-    monkeypatch.setattr("dexmart_hmi.pages.offline_files", lambda: ({}, ""))
+    monkeypatch.setattr("dexmart_hmi.params_page.offline_files", lambda: ({}, ""))
     params.on_disconnected()
     assert params.tree.get_children() == () and params.search_count.cget("text") == "0"
     params._step(1)

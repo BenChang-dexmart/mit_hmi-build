@@ -498,7 +498,7 @@ def test_net_io_send_clicked_during_the_emergency_stop_is_refused_at_the_click(m
 
 
 def test_net_io_all_off_is_not_queued_behind_the_reads_of_sends_it_superseded(multi, monkeypatch):
-    import dexmart_hmi.pages as pages_mod
+    import dexmart_hmi.net_io_page as pages_mod
 
     _quiet(monkeypatch, multi)
     page, drive = _net_io(multi, {(9, 1): FWD}, x=0)

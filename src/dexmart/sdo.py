@@ -84,6 +84,19 @@ def download_u16_request(index: int, sub: int, value: int) -> bytes:
     return download_request(index, sub, _pack(value, 2))
 
 
+def answers(request: bytes, reply: bytes, mux: bytes | None = None) -> bool:
+    """Route identifiable replies only. Leave malformed frames to the client's protocol checks."""
+    if len(reply) != 8 or len(request) != 8:
+        return True
+    cmd, response = request[0] >> 5, reply[0] >> 5
+    if response == 4:
+        expected = mux if cmd == 3 else request[1:4]
+        return expected is None or reply[1:4] == expected
+    if cmd == 3:
+        return response == 0 and (request[0] ^ reply[0]) & 0x10 == 0
+    return response == {1: 3, 2: 2}.get(cmd) and reply[1:4] == request[1:4]
+
+
 class SdoClient:
     """SDO client for one node. `exchange` sends one request and returns the matching 8-byte reply."""
 
@@ -95,17 +108,24 @@ class SdoClient:
         send: Callable[[int, bytes], None] | None = None,
         upload_retries: int = 2,
         let_stops_go: Callable[[], None] = lambda: None,
+        transfer=None,
     ):
         if type(upload_retries) is not int or upload_retries < 0:
             raise ConfigError(f"upload_retries must be an int >= 0, not {upload_retries!r}")
         self._exchange = exchange
         self._send = send  # one request without waiting for a reply (client abort); None = never sent
         self._let_stops_go = let_stops_go
+        self._transfer = transfer or self._locked
         self.node = node
         # Extra upload attempts after an SdoTimeoutError (a lost frame). Downloads are never retried.
         self.upload_retries = upload_retries
         # One transfer at a time per node: segments of two uploads must never interleave.
         self._lock = lock if lock is not None else threading.RLock()
+
+    def _locked(self, action, *args):
+        self._let_stops_go()
+        with self._lock:
+            return action(*args)
 
     def _call(self, index: int, sub: int, request: bytes) -> bytes:
         reply = self._exchange(self.node, request)
@@ -136,15 +156,11 @@ class SdoClient:
         the retries."""
         # ponytail: fixed count, no backoff; a loss burst longer than ~3 sdo_timeouts still fails
         for _ in range(self.upload_retries):
-            self._let_stops_go()
-            with self._lock:
-                try:
-                    return self._upload(index, sub)
-                except SdoTimeoutError:
-                    pass
-        self._let_stops_go()
-        with self._lock:
-            return self._upload(index, sub)
+            try:
+                return self._transfer(self._upload, index, sub)
+            except SdoTimeoutError:
+                pass
+        return self._transfer(self._upload, index, sub)
 
     def _upload(self, index: int, sub: int) -> bytes:
         reply = self._call(index, sub, upload_request(index, sub))
@@ -236,7 +252,5 @@ class SdoClient:
 
     def _download(self, index: int, sub: int, data: bytes) -> None:
         request = download_request(index, sub, data)
-        self._let_stops_go()
-        with self._lock:
-            reply = self._call(index, sub, request)
-            self._check_initiate(index, sub, reply, scs=3)
+        reply = self._transfer(self._call, index, sub, request)
+        self._check_initiate(index, sub, reply, scs=3)

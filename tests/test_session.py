@@ -195,7 +195,7 @@ def test_session_refuses_a_timeout_that_would_block_or_crash(bad):
 
 def test_the_sdo_channel_is_guarded_by_the_interpreters_own_locks(setup):
     session, _, _ = setup
-    assert type(session._sdo_lock) is type(threading.Lock())
+    assert type(session._routing) is type(threading.Lock())
     assert type(session.node_lock(6)) is type(threading.RLock())
 
 
@@ -210,13 +210,13 @@ def test_one_sdo_request_is_out_at_a_time_while_stops_and_reads_compete():
 
         def send_slowly(frame):
             if 0x600 < frame.can_id < 0x680:
-                log.append("request")
+                log.append((frame.can_id - 0x600, "request"))
                 time.sleep(0.001)
             bus_send(frame)
 
         def replies_seen(direction, frame):
             if direction == "rx" and 0x580 < frame.can_id < 0x600:
-                log.append("reply")
+                log.append((frame.can_id - 0x580, "reply"))
 
         controller.transport.send = send_slowly
         controller.session.tap = replies_seen
@@ -236,16 +236,9 @@ def test_one_sdo_request_is_out_at_a_time_while_stops_and_reads_compete():
         for thread in threads:
             thread.join(30)
             assert not thread.is_alive()
-        requests = replies = 0
-        for event in log:
-            if event == "request":
-                assert replies == requests, (
-                    f"request {requests + 1} left before request {requests} was answered"
-                )
-                requests += 1
-            else:
-                replies += 1
-        assert requests == replies == 2 * (2 * 100) + 2 * 20 * 3
+        for node in (6, 7):
+            events = [event for n, event in log if n == node]
+            assert events == ["request", "reply"] * (2 * 100 + 20 * 3)
     finally:
         controller.session.tap = None
         controller.close()

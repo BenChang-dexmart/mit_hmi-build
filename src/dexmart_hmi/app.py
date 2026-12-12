@@ -1731,9 +1731,7 @@ class App(tk.Tk):
             self._watch_next += 1
 
     def _controlled(self) -> bool:
-        """A window drives an axis: no read of a node that may be dead then. The session runs one SDO exchange
-        at a time (Session._sdo_lock), so a CiA 402 stop word or the Net IO clear would wait behind that read
-        for its timeout (review 2026-11-16: the stops themselves do not use the worker)."""
+        """Keep background probes off controlled axes. Each node has one SDO transfer slot."""
         motors = self.controller.motors.values()
         return (
             any(self.control_holder(m) for m in motors)

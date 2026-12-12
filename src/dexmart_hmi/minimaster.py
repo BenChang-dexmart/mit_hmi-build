@@ -103,13 +103,7 @@ def plan(controller, frame: Frame) -> "Send":
         session = controller.session
 
         def read():
-            with session.node_lock(node):  # the same lock the SDK holds for a whole transfer
-                reply = session.sdo_exchange(node, frame.data)
-                if len(reply) == 8 and reply[0] & 0xE0 == 0x40 and not reply[0] & 0x02:
-                    # a segmented upload started: end it the way SdoClient does, so the next SDK read is clean
-                    index, sub = int.from_bytes(frame.data[1:3], "little"), frame.data[3]
-                    session.sdo_send(node, sdo.abort_request(index, sub, 0x08000000))
-            return reply
+            return session.sdo_read_once(node, frame.data)
 
         return Send("read", T("SDO 讀取 Node {n}", n=node), read)
     motors = controller.motors

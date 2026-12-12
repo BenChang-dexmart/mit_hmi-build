@@ -19,8 +19,7 @@ from .errors import (
     TorqueModeError,
     TransportError,
 )
-from .frame import Frame
-from .sdo import TX_BASE, download_u16_request
+from .sdo import download_u16_request
 
 log = logging.getLogger(__name__)
 
@@ -273,7 +272,7 @@ class Cia402:
         If the SDO exchange fails (RX dead, no reply) the same expedited download goes out unacknowledged.
         """
         m = self._motor
-        with m._session.stops_first(), self._stop_lock:
+        with m._session.stops_first(m.node), self._stop_lock:
             if word & HALT and self._strong_stop:
                 # stops only escalate: 0x10F after quick stop would re-enable (transition 16)
                 word = QUICK_STOP
@@ -296,14 +295,12 @@ class Cia402:
                     unconfirmed_raises
                 ):  # the drive answered: a second frame's reply would go to a later exchange
                     raise
-                m._session.send_best_effort(Frame(TX_BASE + m.node, download_u16_request(0x6040, 0, word)))
+                m._session.sdo_send(m.node, download_u16_request(0x6040, 0, word))
             except Exception as exc:
                 # with RX alive a resend's late ack could confirm the next stop word, so a typed stop resends
                 # only on a transport failure (RX broken, or the word never went out)
                 if not unconfirmed_raises or isinstance(exc, TransportError):
-                    m._session.send_best_effort(
-                        Frame(TX_BASE + m.node, download_u16_request(0x6040, 0, word))
-                    )
+                    m._session.sdo_send(m.node, download_u16_request(0x6040, 0, word))
                 if unconfirmed_raises:
                     raise
 
@@ -359,7 +356,7 @@ class Cia402:
     def _stop_down(self, word: int) -> None:
         """Ungated stop word, but never from a lower state where it would advance the state machine
         (0x06 from switch_on_disabled, 0x07 from ready_to_switch_on). Unreadable state: disable voltage."""
-        with self._motor._session.stops_first():
+        with self._motor._session.stops_first(self._motor.node):
             try:
                 state = self.state()
             except Exception:
@@ -435,7 +432,7 @@ class Cia402:
         this sends quick stop instead. A halt word is never sent after a quick stop or disable voltage:
         quick stop goes out again."""
         self.enabled = True
-        with self._motor._session.stops_first():
+        with self._motor._session.stops_first(self._motor.node):
             try:
                 operating = self.state() == "operation_enabled"
             except Exception:
@@ -641,7 +638,7 @@ class Cia402:
         what Halt and Quick stop do to the 6071h term in Basic Joint Control is UNKNOWN."""
         m = self._motor
         m._new_torque_epoch()
-        with m._op_lock, m._session.stops_first():
+        with m._op_lock, m._session.stops_first(m.node):
             self._write(0x6071, 0, 0, "target torque 0")
 
     def _stop_on_close(self) -> None:

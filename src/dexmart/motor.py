@@ -2,7 +2,6 @@
 
 import collections
 import contextlib
-import functools
 import logging
 import threading
 import time
@@ -56,7 +55,6 @@ from .params import (
     ParamSpec,
     parameter_at,
 )
-from .sdo import SdoClient
 from .snapshot import Snapshot
 
 log = logging.getLogger(__name__)
@@ -149,21 +147,8 @@ class Motor:
         self.enable_attempted = False
         self._session = session
         self._params = params
-        self._sdo = SdoClient(
-            session.sdo_exchange,
-            node,
-            session.node_lock(node),
-            send=session.sdo_send,
-            let_stops_go=session.let_stops_go,
-        )
-        # Every gated download (_download) goes through this client: refused atomically once close() starts.
-        self._sdo_gated = SdoClient(
-            functools.partial(session.sdo_exchange, gated=True),
-            node,
-            session.node_lock(node),
-            send=session.sdo_send,
-            let_stops_go=session.let_stops_go,
-        )
+        self._sdo = session.client(node)
+        self._sdo_gated = session.client(node, gated=True)
         self._identity: Identity | None = None
         self.driver_error = ""  # why the DRIVERLIST lookup failed (duplicate or broken file), else ""
         self.identity_errors: dict[str, str] = {}  # "1008h" etc. -> reason, for each string read as UNKNOWN
@@ -566,7 +551,7 @@ class Motor:
         """3014h through write_net_io. Refused where its stop (_net_io_off) could not clear what it sets. A stop
         that does not clear X itself (FD, a Multi-Drive stop) landing while X != 0 went out is followed by the
         Net IO stop, also when the download failed."""
-        with self._session.stops_first() if not raw else contextlib.nullcontext():
+        with self._session.stops_first(self.node) if not raw else contextlib.nullcontext():
             refusal = self.net_io_stop_refusal()
         if refusal and not (raw and self.unrestricted):
             raise SafetyError(f"{refusal}; {where} not written")
@@ -1064,7 +1049,7 @@ class Motor:
     def _write_net_io(
         self, x: int, stop, logic_read_under_lock: int | None = None, writer: object | None = None
     ) -> None:
-        x_0_goes_first = self._session.stops_first() if not x else contextlib.nullcontext()
+        x_0_goes_first = self._session.stops_first(self.node) if not x else contextlib.nullcontext()
         with self._op_lock, x_0_goes_first:
             self._check_writable()
             with self._net_io_x(x, stop, logic_read_under_lock, writer) as logic:
@@ -1112,7 +1097,7 @@ class Motor:
                 self._clear_net_io_locked()
 
     def _clear_net_io_locked(self) -> None:
-        with self._session.stops_first():
+        with self._session.stops_first(self.node):
             self._check_writable()
             self._require_control()
             logic_read_under_lock = self._net_io_logic() if self.net_io_logic_row else None
@@ -1213,7 +1198,7 @@ class Motor:
             self._net_io_writer = None
             if not self._net_io_written:
                 return False
-            with self._session.stops_first():
+            with self._session.stops_first(self.node):
                 self._net_io_off_locked()
             return True
 

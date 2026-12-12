@@ -147,3 +147,71 @@ def test_all_inflight_waiters_wake_on_close_or_receive_failure(bus, close):
         for job in jobs:
             with pytest.raises(SessionClosedError if close else TransportError):
                 job.result(timeout=0.5)
+
+
+def test_a_reply_before_the_gated_send_is_not_an_ack(bus):
+    session = bus.session
+    session.sdo_timeout = 0.25
+    reached = threading.Event()
+    old = session._control_lock
+
+    class Gate:
+        def __enter__(self):
+            reached.set()
+            return old.__enter__()
+
+        def __exit__(self, *args):
+            return old.__exit__(*args)
+
+    session._control_lock = Gate()
+    bus.transport.send = lambda frame: None
+    with ThreadPoolExecutor(1) as pool:
+        with old:
+            job = pool.submit(session.sdo_exchange, 6, STOP, gated=True)
+            assert reached.wait(1)
+            bus.transport.inject_rx(Frame(0x586, bytes.fromhex("6040600000000000")))
+            deadline = time.monotonic() + 0.2
+            while not session.dropped and time.monotonic() < deadline:
+                time.sleep(0.001)
+        with pytest.raises(sdo.SdoTimeoutError):
+            job.result(timeout=1)
+
+
+def test_existing_node_owner_can_finish_while_stop_waits(bus):
+    session = bus.session
+    motor = bus.add_motor(6)
+    got = threading.Event()
+
+    def owner():
+        with session.node_lock(6):
+            got.set()
+            deadline = time.monotonic() + 1
+            while not session.channel(6)._waiting:
+                assert time.monotonic() < deadline
+                time.sleep(0.001)
+            motor.read_object(0x6041, 0)
+
+    thread = threading.Thread(target=owner, daemon=True)
+    thread.start()
+    assert got.wait(1)
+
+    def request_stop():
+        with session.stops_first(6):
+            session.sdo_exchange(6, STOP)
+
+    stop = threading.Thread(target=request_stop, daemon=True)
+    stop.start()
+    thread.join(1)
+    stop.join(1)
+    assert not thread.is_alive() and not stop.is_alive()
+
+
+def test_batch_stop_preserves_the_callers_net_io_reentry_check(bus):
+    first, other = [bus.add_motor(n) for n in (6, 7)]
+    first._register_stop(first._net_io_off)
+    first._net_io_owner = threading.get_ident()
+    try:
+        errors = bus.run_stops([first, other])
+    finally:
+        first._net_io_owner = None
+    assert "stop= check" in errors[6][0]

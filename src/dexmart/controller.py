@@ -21,7 +21,7 @@ from .motor import ENGINEER_LEVEL, WATCHDOG_DEFAULT, Motor, MotorState
 from .nmt import NMT_ID, NmtCommand
 from .params import load_params
 from .pdo import SYNC_ID
-from .sdo import RX_BASE, TX_BASE, SdoClient
+from .sdo import RX_BASE, TX_BASE
 from .session import Session
 
 log = logging.getLogger(__name__)
@@ -190,14 +190,7 @@ class Controller:
         """One SDO read of 1001h, no retry: True if the node answered (an abort or a malformed reply counts),
         False on timeout. No Motor is created and nothing is subscribed."""
         s = self._session
-        client = SdoClient(
-            s.sdo_exchange,
-            node,
-            s.node_lock(node),
-            send=s.sdo_send,
-            upload_retries=0,
-            let_stops_go=s.let_stops_go,
-        )
+        client = s.client(node, upload_retries=0)
         try:
             client.read_u8(0x1001, 0)
         except (SdoAbortError, SdoProtocolError):
@@ -216,7 +209,7 @@ class Controller:
         only when no node answered and a send failed or the session's receive thread has failed."""
         s, answered, error, timed_out_in_a_row = self._session, set(), None, 0
         request = bytes([0x40, 0x01, 0x10, 0x00, 0, 0, 0, 0])
-        nodes = list(nodes)
+        nodes = list(dict.fromkeys(nodes))
 
         def on_reply(frame: Frame, n: int) -> None:
             data = bytes(frame.data)
@@ -224,26 +217,25 @@ class Controller:
             if upload_or_abort and data[1:4] == request[1:4]:
                 answered.add(n)
 
-        for n in nodes:
-            s.subscribe(RX_BASE + n, lambda frame, n=n: on_reply(frame, n))
-        try:
-            with s._sdo_lock:
-                for n in nodes:
-                    try:
-                        s.send_best_effort(Frame(TX_BASE + n, request))
-                        timed_out_in_a_row = 0
-                    except TransportError as exc:
-                        error = error or exc
-                        timed_out = isinstance(exc, SendTimeoutError)
-                        timed_out_in_a_row = timed_out_in_a_row + 1 if timed_out else 0
-                        if timed_out_in_a_row == PROBE_TIMED_OUT_SENDS:
-                            break
-                    if gap:
-                        time.sleep(gap)
-                time.sleep(wait)
-        finally:
+        with contextlib.ExitStack() as scan:
+            for n in sorted(nodes):
+                scan.enter_context(s.node_lock(n))
             for n in nodes:
-                s.unsubscribe(RX_BASE + n)
+                s.subscribe(RX_BASE + n, lambda frame, n=n: on_reply(frame, n))
+                scan.callback(s.unsubscribe, RX_BASE + n)
+            for n in nodes:
+                try:
+                    s.send_best_effort(Frame(TX_BASE + n, request))
+                    timed_out_in_a_row = 0
+                except TransportError as exc:
+                    error = error or exc
+                    timed_out = isinstance(exc, SendTimeoutError)
+                    timed_out_in_a_row = timed_out_in_a_row + 1 if timed_out else 0
+                    if timed_out_in_a_row == PROBE_TIMED_OUT_SENDS:
+                        break
+                if gap:
+                    time.sleep(gap)
+            time.sleep(wait)
         if not answered:
             if s.failure is not None:
                 raise TransportError(f"CAN receive failed: {s.failure}")
@@ -386,10 +378,12 @@ class Controller:
     def run_stops(self, motors: list[Motor]) -> dict[int, list[str]]:
         """Registered Multi-Drive / CiA 402 stops: single frames for every motor first, then SDO ones."""
         errors: dict[int, list[str]] = {}
-        for sdo in (False, True):
-            for motor in motors:
-                for error in motor.run_stop_actions(sdo=sdo):
-                    errors.setdefault(motor.node, []).append(error)
+        for motor in motors:
+            if failed := motor.run_stop_actions(sdo=False):
+                errors[motor.node] = failed
+        for node, failed in self._session.run_sdo_stops(motors).items():
+            if failed:
+                errors.setdefault(node, []).extend(failed)
         return errors
 
     def disable_all(self, *, stops: bool = True) -> dict[int, list[str]]:

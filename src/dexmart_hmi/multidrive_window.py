@@ -680,7 +680,7 @@ class MultiDrivePage(ttk.Frame):
         """Nodes the other Multi-Drive window drives: one drive takes motion from one window, since the other
         command set goes to another RPDO of the same drive."""
         other = getattr(self.app, "md_window" if self.lite else "md_lite_window", None)
-        return set(other.page.driven) if other is not None else set()
+        return set(other.page.driven) if other is not None and not self.app.unrestricted else set()
 
     def _other_text(self, node: int) -> str:
         return T("Node {n} 已由另一個 Multi-Drive 視窗送過運轉指令：請先關閉那個視窗（會送 FREE）。", n=node)

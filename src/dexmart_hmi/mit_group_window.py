@@ -9,8 +9,10 @@ from typing import NamedTuple
 from dexmart.errors import SafetyError
 
 from . import detect, log, theme
+from .fields import mit_range, snap_value, tau_refusal
 from .i18n import T
-from .pages import MitPage, snap_value, tau_refusal
+from .minimaster import Holder
+from .pages import MitPage
 from .worker import JobCancelled, MitStreamer, brief, describe
 
 MAX_AGE = 0.1  # s: feedback older than this (or 3 frame periods at a low rate) disables the group
@@ -217,6 +219,7 @@ class MitGroupPage(ttk.Frame):
                 value = float(text)
             except ValueError:
                 raise ValueError(f"Node {n}: " + T("{name} 不是數字，未送出", name=T(label))) from None
+            lo, hi = mit_range(k, lo, hi, m.limits, self.app.unrestricted)
             if not lo <= value <= hi and (k, value) != ("pos", self._held.get(n)):
                 raise ValueError(
                     f"Node {n}: "
@@ -249,11 +252,12 @@ class MitGroupPage(ttk.Frame):
 
     def bus_refusal(self, new_hz: float) -> str:
         """Why new_hz more MIT frames per second would push the bus over BUS_LOAD_MAX (command + feedback,
-        ~125 bit each), counting the group's and the single window's running streams; "" when it fits."""
+        ~125 bit each), counting the group's and the single window's running streams; "" when it fits, and
+        at access level 3."""
         s = self.app.mit.page.streamer
         hz = new_hz + sum(st.rate_hz for _m, st in self.group.values())
         hz += s.rate_hz if s is not None and self.app.mit.page.active() else 0  # an Enable job counts too
-        if hz * 2 * 125 / self._bitrate() > BUS_LOAD_MAX:
+        if hz * 2 * 125 / self._bitrate() > BUS_LOAD_MAX and not self.app.unrestricted:
             return T("MIT 合計 {r} Hz 會超過 CAN 匯流排負載 50%，未送出", r=f"{hz:g}")
         return ""
 
@@ -266,10 +270,11 @@ class MitGroupPage(ttk.Frame):
         return T("已按停止，未送出") if self.app.stopping() else ""
 
     def _held_refusal(self, motors: dict) -> str:
-        """The refusal for the first picked axis that another window controls now; "" when none is held."""
+        """The refusal for the first picked axis that another window controls now; "" when none is held. At
+        access level 3 only another MIT stream holds an axis."""
         for n, m in motors.items():
             holder = self.app.control_holder(m)
-            if holder:
+            if holder and (holder is Holder.MIT or not self.app.unrestricted):
                 return T("Node {n} 由 {w} 控制中，請先停止。", n=n, w=holder.value)
         return ""
 

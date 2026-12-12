@@ -442,7 +442,7 @@ def test_net_io_waits_for_the_emergency_stop_to_clear_x(multi, monkeypatch):
     off_gate, logic = threading.Event(), m._net_io_logic
 
     def held_logic():
-        if threading.current_thread().name == "hmi-estop":
+        if m._session.is_stopping(m.node):
             off_gate.wait(3.0)
         return logic()
 
@@ -476,7 +476,7 @@ def test_net_io_send_clicked_during_the_emergency_stop_is_refused_at_the_click(m
     off_gate, logic = threading.Event(), m._net_io_logic
 
     def held_logic():
-        if threading.current_thread().name == "hmi-estop":
+        if m._session.is_stopping(m.node):
             off_gate.wait(3.0)
         return logic()
 

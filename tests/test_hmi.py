@@ -1614,7 +1614,7 @@ def _hold_the_stop_thread(monkeypatch, m) -> threading.Event:
     gate, logic = threading.Event(), m._net_io_logic
 
     def held():
-        if threading.current_thread().name == "hmi-estop":
+        if m._session.is_stopping(m.node):
             gate.wait(3.0)
         return logic()
 

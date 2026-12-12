@@ -12,9 +12,7 @@
 - **單軸監視視窗（監視資料外拉出來的視窗）也有 Dynamic**（Chaim 2026-12-10）：監視項目多了 Dynamic 與頁碼，和主視窗的監視資料分頁同一份清單、同一個確認框「讀 Dynamic 頁會寫 RAM 09-17（選頁）。繼續？」，MIT 執行中同樣拒絕。同一個軸的 RAM 09-17 只有一個值：主分頁、外拉視窗、驅動器資料視窗任一處換頁，其他處的頁碼跟著變，不會出現標題是 Page1、讀的卻是 Page2。只在 mock 測過；實機尚未驗證。
 - **安裝程式的 WinUSB 驅動改為預設不勾**（使用者 2026-12-08 在 Windows 實測：移除 Dexmart 驅動與自簽憑證後，InnoMaker USB2CAN V3.4.3 由 Windows 自動載入 Microsoft WinUSB，HMI 不用 Zadig 也能使用）：Setup.exe 預設不再安裝自簽憑證與驅動。工作項目保留，給 Windows 沒有自動辨識的 gs_usb 轉接器用；說明書、README、GUIDE 同步改寫。只在一台裝過再移除 Dexmart 驅動的電腦上測過，見 `docs/ACCEPTANCE.md`。
 - **安裝不再需要系統管理員權限**（使用者 2026-12-08：「公司電腦都有鎖管理員權限」）：Setup.exe 開始時選「僅為我安裝」或「為所有使用者安裝」。僅為我安裝不跳 UAC，程式裝在 `%LOCALAPPDATA%\Programs\Dexmart HMI`，捷徑只在自己的帳號；為所有使用者安裝照舊裝在 Program Files、需要管理員權限，WinUSB 驅動選項只在這個模式出現。命令列可用 `/CURRENTUSER` 或 `/ALLUSERS`。release.yml 的 Windows 工作兩種模式各安裝、執行、解除安裝一次；Windows 實機尚未測。
-### 變更
-
-- **存取等級 3 不再被連鎖與範圍擋住**（Chaim 2026-12-10：「打完密碼取得最高權限後，不應該有任何限制」；使用者：「等級3拿掉所有限制」）。存取等級 0 的行為沒有改。只在 mock 測過，實機見 `docs/ACCEPTANCE.md` 步驟 76。
+- **存取等級 3 不再被連鎖與範圍擋住**（Chaim 2026-12-10：「打完密碼取得最高權限後，不應該有任何限制」；使用者：「等級3拿掉所有限制」）。存取等級 0 的行為沒有改。只在 mock 測過，實機見 `docs/ACCEPTANCE.md` 步驟 78。
   - 視窗之間的連鎖：Mini-Master 送過運轉指令後仍可開 Net IO、Multi-Drive、MIT 多軸視窗，CiA 402 與 MIT 仍可 Enable；CiA 402、Multi-Drive、Net IO 或 Mini-Master 控制中仍可寫參數（含 01-11）、Configure、寫入參數檔、複製參數、使用進階工具與更換驅動器型號檔；仍可切換目前軸。Mini-Master 不再因為其他視窗開著或其他軸在控制中而拒送，也可以在自己送過指令的軸上改控制模式。
   - CiA 402 視窗：啟用中可以換模式並再按 Enable（Homing 進行中不行）；速度上限、加減速、力矩上限、安全窗口、Homing 逾時與行程欄位不再受視窗本身的上限限制；6072h 是 0 或 05-23 是 0 時仍可 Enable PT；驅動器沒列出的 Homing method 也可送出。
   - MIT 視窗：五個目標欄位的範圍改為幀本身的編碼範圍（驅動器 07-23～07-25 與 Kp 500、Kd 5），不再計算匯流排負載。

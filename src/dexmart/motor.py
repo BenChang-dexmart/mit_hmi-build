@@ -1496,7 +1496,7 @@ class Motor:
 
         signed = {(e.index, e.sub) for e in mapping.entries if OBJECTS.get(e.index, (0, False))[1]}
         if self._driver is not _UNSET and self._driver is not None:
-            signed.update(_monitor.signed_registers(self._driver))
+            signed.update(_monitor._monitor_signed(self._driver))
         signed = frozenset(signed)
         with self._cond:
             if self._pdo_gen == generation:

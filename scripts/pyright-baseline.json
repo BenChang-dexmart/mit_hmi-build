@@ -1,5 +1,6 @@
 {
  "src/dexmart/motor.py": [
+  "Motor._remember_mapping: reportArgumentType: Argument of type \"object | DriverFile\" cannot be assigned to parameter \"driver\" of type \"DriverFile\" in function \"_monitor_signed\"\n  Type \"object | DriverFile\" is not assignable to type \"DriverFile\"\n    \"object\" is not assignable to \"DriverFile\"",
   "Motor.driver: reportReturnType: Type \"object | DriverFile | None\" is not assignable to return type \"DriverFile | None\"\n  Type \"object | DriverFile | None\" is not assignable to type \"DriverFile | None\"\n    Type \"object\" is not assignable to type \"DriverFile | None\"\n      \"object\" is not assignable to \"DriverFile\"\n      \"object\" is not assignable to \"None\"",
   "Motor.read_dynamic: reportOptionalSubscript: Object of type \"None\" is not subscriptable",
   "Motor.use_driver_file: reportArgumentType: Argument of type \"DriverFile | None\" cannot be assigned to parameter \"driver\" of type \"DriverFile\" in function \"build_catalog\"\n  Type \"DriverFile | None\" is not assignable to type \"DriverFile\"\n    \"None\" is not assignable to \"DriverFile\""

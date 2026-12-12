@@ -18,6 +18,15 @@ PYTEST = [sys.executable, "-m", "pytest"]
 
 SECONDS_PER_TEST_BY_FILE = {
     "tests/test_hmi.py": 1.6,
+    "tests/test_hmi_cia402.py": 1.6,
+    "tests/test_hmi_connection.py": 1.6,
+    "tests/test_hmi_control.py": 1.6,
+    "tests/test_hmi_copy.py": 1.6,
+    "tests/test_hmi_monitor.py": 1.6,
+    "tests/test_hmi_multidrive.py": 1.6,
+    "tests/test_hmi_net_io.py": 1.6,
+    "tests/test_hmi_parameters.py": 1.6,
+    "tests/test_hmi_tools.py": 1.6,
     "tests/test_bench_scripts.py": 1.4,
     "tests/test_driverlist.py": 0.3,
     "tests/test_motor.py": 0.3,

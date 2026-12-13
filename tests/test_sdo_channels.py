@@ -215,3 +215,50 @@ def test_batch_stop_preserves_the_callers_net_io_reentry_check(bus):
     finally:
         first._net_io_owner = None
     assert "stop= check" in errors[6][0]
+
+
+@pytest.mark.parametrize("stop", [False, True])
+def test_matching_ack_during_node_gate_wait_cannot_confirm_a_later_write(bus, monkeypatch, stop):
+    session = bus.session
+    session.sdo_timeout = 0.15
+    gate = session.channel(6).gate
+    submit = gate.submit
+    ack = Frame(0x586, bytes.fromhex("6040600000000000"))
+    observed = threading.Event()
+    session.subscribe(0x586, lambda frame: observed.set())
+    sent = []
+
+    def at_gate(epoch, send, frame):
+        bus.transport.inject_rx(ack)
+        observed.wait(0.25)
+        submit(epoch, send, frame)
+
+    monkeypatch.setattr(gate, "submit", at_gate)
+    bus.transport.send = sent.append
+    client = session.client(6, gated=not stop)
+    with pytest.raises(sdo.SdoTimeoutError):
+        if stop:
+            with session.stops_first(6):
+                client.write_u16(0x6040, 0, 2)
+        else:
+            client.write_u16(0x6040, 0, 7, epoch=gate.epoch)
+    assert observed.is_set() and len(sent) == 1
+
+
+def test_rx_tap_cannot_move_an_old_ack_to_a_new_exchange(bus):
+    session = bus.session
+    session.sdo_timeout = 0.2
+    received, sent = threading.Event(), threading.Event()
+
+    def tap(direction, frame):
+        if direction == "rx":
+            received.set()
+            sent.wait(1)
+
+    session.tap = tap
+    bus.transport.send = lambda frame: sent.set()
+    bus.transport.inject_rx(Frame(0x586, bytes.fromhex("6040600000000000")))
+    assert received.wait(1)
+    with pytest.raises(sdo.SdoTimeoutError):
+        session.sdo_exchange(6, STOP)
+    assert sent.is_set()

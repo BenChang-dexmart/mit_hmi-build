@@ -628,7 +628,7 @@ class MiniMasterWindow(tk.Toplevel):
         self.listbox.pack(side="left", fill="x", expand=True)
         self.text = tk.Text(outer, height=24, width=70, state="disabled", font="TkFixedFont")
         self.text.pack(fill="both", expand=True, pady=(8, 0))
-        self.log = CaptureLog(self.text, lambda: str(self.app.settings.get("channel", "can0")))
+        self.log = CaptureLog(self.text, lambda: str(app.settings.get("channel", "can0")), script_bar)
         self.status = ttk.Label(outer, text="", style="Muted.TLabel")
         self.status.pack(anchor="w", pady=(4, 0))
         self._layout()
@@ -644,6 +644,7 @@ class MiniMasterWindow(tk.Toplevel):
 
     def _layout(self):
         """CAN: cansend form and the bus monitor; UART: A_HMI's hex form and its two check boxes."""
+        self.status.configure(text="")
         if self.uart:
             self.hint.configure(text=T("16 進位位元組，以空白分開，例如 11 03 80 00 00 05。"))
             self.uart_bar.pack(fill="x", pady=(4, 0), before=self.script_bar)
@@ -669,8 +670,7 @@ class MiniMasterWindow(tk.Toplevel):
 
     def _drain(self):
         self._job = None
-        self.log.drain_tap()
-        self.status.configure(text=T("已記錄 {n} 幀", n=len(self.log.capture)))
+        self.log.drain_tap(active=self._session is not None)
         if self._session is not None:
             self._job = self.after(self.POLL_MS, self._drain)
 

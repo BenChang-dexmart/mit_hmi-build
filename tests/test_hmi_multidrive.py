@@ -2034,3 +2034,22 @@ def test_file_write_is_called_off_by_a_stop_during_the_backup_read(multi, monkey
     _pump(multi, 0.3)
     assert not asked and drive.eep[(1, 4)] == old
     window.destroy()
+
+
+def test_minimaster_count_refresh_keeps_the_last_read_reply(app):
+    _connect(app)
+    win = app.minimaster
+    win.show()
+    completed = []
+    win.send_frame(
+        "606#4001100000000000", then=lambda error: completed.append((error, win.status.cget("text")))
+    )
+    _until(app, lambda: completed)
+    error, reply = completed[0]
+    assert error is None and "回覆" in reply
+    win.after_cancel(win._job)
+    win._drain()
+    assert win.status.cget("text") == reply
+    assert "已記錄" in win.log.counter.cget("text")
+    win._close()
+    _until(app, lambda: not win.log.counter.cget("text"))

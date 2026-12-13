@@ -19,6 +19,7 @@ from test_hmi import (  # noqa: F401
     _md_two_axes,
     _multidrive_frame,
     _net_io_x_download,
+    _observe_download,
     _page,
     _press,
     _pump,
@@ -628,24 +629,23 @@ def test_minimaster_stop_during_a_motion_send_is_sent_again_after_it(app, monkey
     app.access_level = 3
     win, drive, m = app.minimaster, _drive(app), app.motor
     drive.ram[(9, 1)] = 1  # X0 = FWD
-    real = m._download
 
     seen = []
 
-    def raced(index, sub, value, what, size=2):
-        real(index, sub, value, what, size=size)
-        if (index, value) == (0x3014, 1):
+    def raced(request):
+        if (request.index, request.value) == (0x3014, 1):
             app.stop_gen += 1
             seen.append(drive.od[(0x3014, 0)])
 
-    monkeypatch.setattr(m, "_download", raced)
+    _observe_download(m, monkeypatch, after=raced)
     assert not app._controlled()
     win.send_frame("606#2B14300001000000")
     _until(app, lambda: seen and not m._net_io_written)
     assert seen == [1] and drive.od[(0x3014, 0)] == 0 and not rec.errors
 
 
-def test_minimaster_stop_landing_while_switch_on_goes_out_ends_with_disable_voltage(app, monkeypatch):
+@pytest.mark.parametrize("stage", ["before", "after"])
+def test_minimaster_stop_landing_while_switch_on_goes_out_ends_with_disable_voltage(app, monkeypatch, stage):
     from dexmart import cia402
 
     rec = _recorder(app, monkeypatch)
@@ -653,21 +653,23 @@ def test_minimaster_stop_landing_while_switch_on_goes_out_ends_with_disable_volt
     app.access_level = 3
     win, drive, m = app.minimaster, _drive(app), app.motor
     drive.ram[(1, 11)] = 5
-    real = m._download
     fired = []
 
-    def download(index, sub, value, what, size=2):
-        if index == 0x6040 and value == cia402.SWITCH_ON and not fired:
+    def download(request):
+        if request.index == 0x6040 and request.value == cia402.SWITCH_ON and not fired:
             fired.append(1)
             app.stop_gen += 1
             app.controller.run_stops([m])
-        real(index, sub, value, what, size=size)
 
-    monkeypatch.setattr(m, "_download", download)
+    _observe_download(m, monkeypatch, **{stage: download})
     win.send_frame("606#2B40600007000000")
-    _until(app, lambda: fired and not m.cia402().enabled)
-    _pump(app, 0.2)
-    assert drive.controlwords[-1] == 0x00 and not rec.errors
+    _until(app, lambda: fired and not win.in_flight and not m.cia402().enabled)
+    assert drive.controlwords[-1] == cia402.DISABLE_VOLTAGE
+    if stage == "before":
+        assert cia402.SWITCH_ON not in drive.controlwords
+        assert len(rec.errors) == 1 and "已按停止" in rec.errors[0]
+    else:
+        assert drive.controlwords.count(cia402.SWITCH_ON) == 1 and not rec.errors
 
 
 @pytest.mark.parametrize("event", ["logout", "stop"])
@@ -682,17 +684,15 @@ def test_minimaster_enable_operation_sends_no_enable_word_after_a_logout_or_stop
     app.access_level = 3
     win, drive, m = app.minimaster, _drive(app), app.motor
     drive.ram[(1, 11)] = 5
-    real = m._download
 
-    def download(index, sub, value, what, size=2):
-        real(index, sub, value, what, size=size)
-        if index == 0x6040 and value == cia402.SWITCH_ON:
+    def download(request):
+        if request.index == 0x6040 and request.value == cia402.SWITCH_ON:
             if event == "logout":
                 app._access_level = 0
             else:
                 app.stop_gen += 1
 
-    monkeypatch.setattr(m, "_download", download)
+    _observe_download(m, monkeypatch, after=download)
     win.send_frame("606#2B4060000F000000")
     _until(app, lambda: not win.in_flight and not app.worker.busy())
     assert cia402.SWITCH_ON in drive.controlwords

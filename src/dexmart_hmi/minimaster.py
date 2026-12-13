@@ -38,6 +38,7 @@ from typing import NamedTuple, NewType
 
 from dexmart import cia402, mit, modbus, sdo
 from dexmart import multidrive as md
+from dexmart.control import MotionCancelled
 from dexmart.errors import SafetyError, TorqueModeError
 from dexmart.frame import Frame
 from dexmart.motor import ENGINEER_LEVEL, NET_IO_X
@@ -865,7 +866,7 @@ class MiniMasterWindow(tk.Toplevel):
                 sent = True
                 return result
             except SafetyError as exc:
-                if refused:
+                if refused or isinstance(exc, MotionCancelled):
                     raise JobCancelled(_stopped_unsent()) from exc
                 raise
             finally:

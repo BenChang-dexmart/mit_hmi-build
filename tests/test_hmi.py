@@ -2047,3 +2047,18 @@ def _minimaster_cia402(app, monkeypatch, frames):
         _until(app, lambda: not win.in_flight)
     assert not rec.errors
     return rec, drive, win, app.motor.cia402()
+
+
+def _observe_download(motor, monkeypatch, *, before=None, after=None):
+    """Observe the immutable write before queueing or after a validated acknowledgement."""
+    client = motor._sdo_gated
+    submit = client.submit_download
+
+    def observe(request):
+        if before:
+            before(request)
+        submit(request)
+        if after:
+            after(request)
+
+    monkeypatch.setattr(client, "submit_download", observe)

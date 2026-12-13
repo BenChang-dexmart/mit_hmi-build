@@ -21,7 +21,7 @@ from .errors import (
     TransportError,
 )
 from .frame import Frame
-from .sdo import RX_BASE, TX_BASE, SdoClient, abort_request, answers
+from .sdo import RX_BASE, TX_BASE, Download, SdoClient, abort_request, answers
 from .transport import WriteTimeoutError
 
 log = logging.getLogger(__name__)
@@ -325,7 +325,11 @@ class Session:
     def sdo_exchange(self, node: int, request: bytes, *, gated: bool = False) -> bytes:
         return self.channel(node).run(self._exchange, node, request, gated)
 
-    def _exchange(self, node: int, request: bytes, gated: bool = False, *, epoch: int | None = None) -> bytes:
+    def _exchange(self, node: int, request: bytes | Download, gated: bool = False) -> bytes:
+        epoch = None
+        if isinstance(request, Download):
+            epoch = request.epoch
+            request = request.encode()
         channel = self.channel(node)
         if request and request[0] == 0x40:
             channel.mux = request[1:4]

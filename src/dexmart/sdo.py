@@ -3,6 +3,7 @@
 import struct
 import threading
 from collections.abc import Callable
+from dataclasses import dataclass
 
 from .errors import ConfigError, SdoAbortError, SdoProtocolError, SdoTimeoutError
 
@@ -42,6 +43,24 @@ ABORT_CODES = {  # §4.4
 }
 
 Exchange = Callable[..., bytes]
+
+
+@dataclass(frozen=True, slots=True)
+class Download:
+    """One immutable expedited write, including the generation captured by the caller."""
+
+    node: int
+    index: int
+    sub: int
+    data: bytes
+    epoch: int | None
+
+    @property
+    def value(self) -> int:
+        return int.from_bytes(self.data, "little")
+
+    def encode(self) -> bytes:
+        return download_request(self.index, self.sub, self.data)
 
 
 class _ToggleError(SdoProtocolError):
@@ -127,11 +146,8 @@ class SdoClient:
         with self._lock:
             return action(*args)
 
-    def _call(self, index: int, sub: int, request: bytes, epoch=None) -> bytes:
-        if epoch is None:
-            reply = self._exchange(self.node, request)
-        else:
-            reply = self._exchange(self.node, request, epoch=epoch)
+    def _call(self, index: int, sub: int, request: bytes | Download) -> bytes:
+        reply = self._exchange(self.node, request)
         if len(reply) != 8:
             raise SdoProtocolError(f"node {self.node}: SDO reply length {len(reply)}")
         if reply[0] >> 5 == 4:
@@ -254,6 +270,13 @@ class SdoClient:
         self._download(index, sub, _pack(value, 4), epoch)
 
     def _download(self, index: int, sub: int, data: bytes, epoch) -> None:
-        request = download_request(index, sub, data)
-        reply = self._transfer(self._call, index, sub, request, epoch)
-        self._check_initiate(index, sub, reply, scs=3)
+        self.submit_download(Download(self.node, index, sub, data, epoch))
+
+    def submit_download(self, request: Download) -> None:
+        """Queue one write and return only after checking its acknowledgement."""
+        if request.node != self.node:
+            raise ConfigError("download belongs to a different node")
+        # Standalone SDO clients retain their bytes-only exchange callback.
+        payload = request.encode() if request.epoch is None else request
+        reply = self._transfer(self._call, request.index, request.sub, payload)
+        self._check_initiate(request.index, request.sub, reply, scs=3)

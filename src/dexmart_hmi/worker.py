@@ -1,5 +1,6 @@
 """Run SDK calls off the Tk thread. Results come back on the Tk thread through root.after polling."""
 
+import logging
 import queue
 import sys
 import threading
@@ -122,20 +123,27 @@ class Worker:
         self._jobs: queue.Queue = queue.Queue()
         self._results: queue.Queue = queue.Queue()
         self._undelivered = 0  # jobs submitted whose result the pump has not handed back yet
+        self._closing = False
         self._count = threading.Lock()
         self._thread = threading.Thread(target=self._run, name="hmi-worker", daemon=True)
         self._thread.start()
         self._idle_timer = self._root.after(self.PUMP_IDLE_MS, self._pump)
 
-    def submit(self, fn, done=None, error=None, *, keep: bool = False) -> None:
-        """keep=True: the job survives clear() (used for Controller.close)."""
+    def submit(self, fn, done=None, error=None, *, keep: bool = False, discard=None) -> None:
+        """Keep cleanup jobs across cancellation. discard releases unclaimed results without Tk."""
         with self._count:
+            self.check_open()
             self._undelivered += 1
-        self._jobs.put((fn, done, error, keep))
+            self._jobs.put((fn, done, error, keep, discard))
         if self._idle_timer is not None and threading.current_thread() is threading.main_thread():
             self._root.after_cancel(self._idle_timer)  # Tk calls only from its own thread
             self._idle_timer = None
             self._root.after(self.PUMP_MS, self._pump)
+
+    def check_open(self) -> None:
+        """A running job can abandon the remaining steps after the user quits."""
+        if self._closing:
+            raise JobCancelled("worker closing")
 
     def busy(self) -> bool:
         return not self._jobs.empty()
@@ -148,36 +156,69 @@ class Worker:
     def clear(self) -> None:
         """Drop queued jobs (emergency stop): a confirmed Enable still waiting must not run afterwards.
         Each dropped job's error callback receives JobCancelled, so pending flags and buttons reset."""
+        if self._closing:
+            return
         kept = []
         try:
             while True:
-                fn, done, error, keep = self._jobs.get_nowait()
+                job = self._jobs.get_nowait()
+                fn, _, error, keep, _ = job
                 if keep:
-                    kept.append((fn, done, error, keep))
+                    kept.append(job)
                 else:
                     self._results.put(
-                        (error, None, JobCancelled(f"{getattr(fn, '__qualname__', fn)} dropped"))
+                        (error, None, JobCancelled(f"{getattr(fn, '__qualname__', fn)} dropped"), None)
                     )
         except queue.Empty:
             pass
         for job in kept:
             self._jobs.put(job)
 
+    def shutdown(self) -> None:
+        """Called by Tk on exit. Finish in-flight work and retained cleanup without blocking Tk."""
+        with self._count:
+            if self._closing:
+                return
+            self._closing = True
+            self._jobs.put(None)
+
     def _run(self) -> None:
-        while True:
-            fn, done, error, _keep = self._jobs.get()
+        while (job := self._jobs.get()) is not None:
+            fn, done, error, keep, discard = job
+            if self._closing and not keep:
+                with self._count:
+                    self._undelivered -= 1
+                continue
             try:
                 result = fn()
-            except BaseException as exc:  # reported on the Tk thread
-                self._results.put((error, None, exc))
+            except BaseException as exc:
+                self._results.put((error, None, exc, None))
             else:
-                self._results.put((done, result, None))
+                self._results.put((done, result, None, discard))
+
+        # Tk has stopped pumping. This includes results queued before shutdown.
+        while True:
+            try:
+                _, result, _, discard = self._results.get_nowait()
+            except queue.Empty:
+                return
+            self._release(discard, result)
+            with self._count:
+                self._undelivered -= 1
+
+    @staticmethod
+    def _release(discard, result) -> None:
+        if discard is not None:
+            try:
+                discard(result)
+            except Exception:
+                logging.getLogger(__name__).exception("could not release undelivered job result")
 
     def _pump(self) -> None:
         self._idle_timer = None  # this call is the timer; a submit now must not start a second pump chain
         try:
-            while True:
-                callback, result, exc = self._results.get_nowait()
+            while not self._closing:
+                callback, result, exc, discard = self._results.get_nowait()
                 with self._count:
                     self._undelivered -= 1
                 # one failing call (e.g. a page destroyed by a language switch) must not stop the pump, and a
@@ -187,7 +228,9 @@ class Worker:
                         self._on_status(classify(exc), exc)
                     except Exception:
                         self._root.report_callback_exception(*sys.exc_info())
-                if callback is not None:
+                if self._closing:  # a status callback may have closed the window
+                    self._release(discard, result)
+                elif callback is not None:
                     try:
                         callback(exc if exc is not None else result)
                     except Exception:
@@ -195,10 +238,11 @@ class Worker:
         except queue.Empty:
             pass
         finally:
-            if self._undelivered:
-                self._root.after(self.PUMP_MS, self._pump)
-            else:
-                self._idle_timer = self._root.after(self.PUMP_IDLE_MS, self._pump)
+            if not self._closing:
+                if self._undelivered:
+                    self._root.after(self.PUMP_MS, self._pump)
+                else:
+                    self._idle_timer = self._root.after(self.PUMP_IDLE_MS, self._pump)
 
 
 class MitStreamer:

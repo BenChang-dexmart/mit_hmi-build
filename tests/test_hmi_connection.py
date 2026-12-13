@@ -1170,3 +1170,85 @@ def test_advanced_drive_model_shows_the_file_in_the_offline_view(app):
     dialog._use(("OMJ1", "MD1", 101))
     assert params.offline_box.get().startswith("OMJ1MD1 V0101") and dialog.version_box.get() == "V0101"
     dialog.destroy()
+
+
+@pytest.mark.parametrize("stage", ["opening", "awaiting_delivery"])
+def test_quit_releases_a_connection_that_tk_never_claimed(app, monkeypatch, stage):
+    from dexmart import Controller
+
+    controller = Controller.mock()
+    opened, release, queued = threading.Event(), threading.Event(), threading.Event()
+    closed = []
+    close = controller.close
+
+    def open_bus(*args):
+        opened.set()
+        assert release.wait(5)
+        return controller
+
+    def record_close():
+        closed.append(True)
+        close()
+
+    monkeypatch.setattr(controller, "close", record_close)
+    monkeypatch.setattr("dexmart_hmi.app._open_controller", open_bus)
+    try:
+        app.connect()
+        assert opened.wait(2)
+        app.worker.submit(queued.set)
+        if stage == "awaiting_delivery":
+            release.set()
+            assert queued.wait(3)  # open_bus result is queued, with no Tk pump in between
+        assert app.controller is None
+        with monkeypatch.context() as patch:
+            patch.setattr(app, "destroy", lambda: None)
+            app._quit()
+        release.set()
+        app.worker._thread.join(2)
+        assert not app.worker._thread.is_alive()
+        if stage == "opening":
+            assert not controller.transport.sent  # no scan after quit while opening the adapter
+        assert closed == [True] and controller.transport.closed
+        assert not controller.session._thread.is_alive()
+        assert app.controller is None and app.worker.idle()
+        assert queued.is_set() == (stage == "awaiting_delivery")
+    finally:
+        release.set()
+        close()
+
+
+def test_quit_preserves_queued_cleanup_and_rejects_late_jobs(app, monkeypatch):
+    from dexmart_hmi.worker import JobCancelled
+
+    entered, release = threading.Event(), threading.Event()
+    calls = []
+
+    def hold():
+        entered.set()
+        release.wait(5)
+
+    app.worker.submit(hold)
+    assert entered.wait(2)
+    app.worker.submit(lambda: calls.append("ordinary"))
+    app.worker.submit(lambda: calls.append("cleanup"), lambda _: calls.append("tk"), keep=True)
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(app, "destroy", lambda: None)
+            app._quit()
+            app._quit()
+    finally:
+        release.set()
+    app.worker._thread.join(2)
+    assert not app.worker._thread.is_alive()
+    assert calls == ["cleanup"] and app.worker.idle()
+    with pytest.raises(JobCancelled):
+        app.worker.submit(lambda: calls.append("late"))
+
+
+def test_quit_cancels_root_and_child_timers_before_destroy(app, monkeypatch):
+    pending = []
+    timers = [app.after(60000, lambda: None), app.body.after(60000, lambda: None)]
+    with monkeypatch.context() as patch:
+        patch.setattr(app, "destroy", lambda: pending.extend(app.tk.splitlist(app.tk.call("after", "info"))))
+        app._quit()
+    assert set(timers).isdisjoint(pending)

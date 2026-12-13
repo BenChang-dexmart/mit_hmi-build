@@ -1386,10 +1386,8 @@ class App(tk.Tk):
             if done is not None:
                 done(result)
 
-        if writes_params:
-            self.submit_write(fn, ok, error, keep=keep)
-        else:
-            self.worker.submit(fn, ok, error, keep=keep)
+        submit = self.submit_write if writes_params else self.worker.submit
+        submit(fn, ok, error, keep=keep)
 
     def open_copy(self):
         if self.require_motor() is None:
@@ -1429,17 +1427,17 @@ class App(tk.Tk):
         s = dict(self.settings)
 
         def open_bus():
-            from dexmart.errors import SdoTimeoutError
-
             nodes = parse_nodes(s["nodes"])
             controller = _open_controller(s, nodes, s["sdo_timeout"])
             try:
                 if not controller.can_frames:  # one drive per UART link: its node is its 09-19
+                    self.worker.check_open()
                     nodes = [controller.transport.read_node()]
                     if not 1 <= nodes[0] <= 127:
                         raise ValueError(f"09-19 (node id) is {nodes[0]}, not 1..127")
                 online = []
                 for n in nodes:
+                    self.worker.check_open()
                     motor = controller.add_motor(n)
                     try:
                         # with upload retries; an abort or protocol error gives UNKNOWN
@@ -1500,7 +1498,7 @@ class App(tk.Tk):
             for page in self._listeners:
                 page.on_connected(self.motor)
 
-        self.worker.submit(open_bus, done, done)
+        self.worker.submit(open_bus, done, done, discard=lambda result: result[0].close())
 
     def _show_connection(self):
         s, m = self.connected_with, self.motor
@@ -2286,4 +2284,6 @@ class App(tk.Tk):
             if free_failed:
                 self.minimaster.report_free_failed(free_failed)
         self.listen.shutdown()
+        self.worker.shutdown()
+        theme.cancel_timers_before_exit(self)
         self.destroy()

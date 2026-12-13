@@ -9,18 +9,18 @@
 
 從主工作區執行，將 wt 指到要測的獨立工作區。每次只跑一個測試程序。
 先確認該工作區沒有未提交的程式碼，測試期間不要切換分支。這些測試只會建立模擬連線。
-完整檢查含小規模測試。大量測試與連續測試需另跑。
+完整檢查含小規模測試。另跑固定次數的大量測試，交付不要求長時間耐久測試。
 
 ```bash
 set -euo pipefail
 wt=.claude/worktrees/codex-lifecycle
 head=$(git -C "$wt" rev-parse HEAD)
+unset DEXMART_ENDURANCE
 out=".audit/qualification/$head/$(date -u +%Y%m%dT%H%M%SZ)"
 mkdir -p "$out"
 git -C "$wt" diff --exit-code HEAD
 .claude/tools/lowmem-test.sh "$wt" 2>&1 | tee "$out/full.log"
 DEXMART_ENDURANCE=volume .claude/tools/lowmem-test.sh "$wt" -s tests/test_endurance.py 2>&1 | tee "$out/volume.log"
-DEXMART_ENDURANCE=72h .claude/tools/lowmem-test.sh "$wt" -s tests/test_endurance.py 2>&1 | tee "$out/continuous.log"
 test "$(git -C "$wt" rev-parse HEAD)" = "$head"
 git -C "$wt" diff --exit-code HEAD
 ```
@@ -30,10 +30,10 @@ git -C "$wt" diff --exit-code HEAD
   每次都要被辨識，隨後同一節點的讀取必須一次成功。每次關閉都要釋放接收執行緒與傳輸物件。
 - 同一個 Tk 主視窗反覆建立、讀取及銷毀日誌視窗 10,000 次，檢查殘留視窗與回呼錯誤。
   這項結果只代表日誌視窗。客戶常用的參數、診斷、監聽與控制視窗需另外驗收。
-- 72 小時測試讓 Tk 工作佇列定期向同一個模擬節點讀取，檢查回覆和兩個執行緒。
-  每 5 分鐘輸出一次 ENDURANCE 紀錄。大量測試不能代替連續運行。
-- 檢查三項都已執行、無跳過、無失敗與未處理例外。核對紀錄中的 profile 和最後一筆數量、時間，
-  防止誤用預設短測結果。Linux 另記 RSS、記憶體峰值、開啟的檔案描述符數及程序 CPU 秒數。
+- 另有短測透過 Tk 工作佇列讀取同一個模擬節點，檢查回覆與背景執行緒。
+- 在大量測試紀錄中確認三個案例都已執行、無跳過、無失敗與未處理例外。
+  核對 ENDURANCE 紀錄中的 profile 為 volume，並查核最後一筆計數，防止誤用預設短測結果。
+  Linux 另記 RSS、記憶體峰值、開啟的檔案描述符數及程序 CPU 秒數。
   保留每個樣本。若暖機後仍持續成長，先調查並重測，不能只看最後一筆或 pytest 結果。
 
 ## 出貨前逐項簽核

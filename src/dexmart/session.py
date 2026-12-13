@@ -182,8 +182,13 @@ class Session:
                 return
             if frame is None:
                 continue
+            # Bind at reception. A monitor callback can outlive the exchange that saw this frame.
+            recipient = None
+            if RX_BASE < frame.can_id <= RX_BASE + 127:
+                with self._routing:
+                    recipient = self._pending.get(frame.can_id)
             self._tap("rx", frame)
-            if RX_BASE < frame.can_id <= RX_BASE + 127 and self._route(frame):
+            if recipient is not None and self._route(frame, recipient):
                 continue
             if (handler := self._handlers.get(frame.can_id)) is not None:
                 try:
@@ -198,10 +203,9 @@ class Session:
             for pending in self._pending.values():
                 pending.replies.put(reason)
 
-    def _route(self, frame: Frame) -> bool:
+    def _route(self, frame: Frame, pending: _Pending) -> bool:
         with self._routing:
-            pending = self._pending.get(frame.can_id)
-            if pending is None:
+            if self._pending.get(frame.can_id) is not pending:
                 return False
             if answers(pending.request, frame.data, pending.mux):
                 pending.replies.put(frame.data)
@@ -354,19 +358,24 @@ class Session:
         return reply
 
     def _send_request(self, frame: Frame, key: int, pending: _Pending, gated: bool, epoch: int | None):
-        with self._control_lock if gated else contextlib.nullcontext():
-            if gated and self._control_stopped.is_set():
-                raise ClosedBeforeSendError("session is closing; SDO writes are refused")
+        def submit(outgoing: Frame) -> None:
+            # Publish only after all submission locks and epoch checks. Never hold
+            # the routing lock over transport I/O (the RX thread needs it).
             with self._routing:
                 self._check_open()
                 if key in self._pending:
                     raise SdoProtocolError("nested SDO exchange on the same node")
                 self._pending[key] = pending
+            self._send(outgoing)
+
+        with self._control_lock if gated else contextlib.nullcontext():
+            if gated and self._control_stopped.is_set():
+                raise ClosedBeforeSendError("session is closing; SDO writes are refused")
             node = key - RX_BASE
             if epoch is not None or (frame.data[0] >> 5 == 1 and self.is_stopping(node)):
-                self.channel(node).gate.submit(epoch, self._send, frame)
+                self.channel(node).gate.submit(epoch, submit, frame)
             else:
-                self._send(frame)
+                submit(frame)
 
     def close(self) -> None:
         """Idempotent. A second caller waits until the first has closed the transport."""

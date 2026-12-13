@@ -262,3 +262,30 @@ def test_rx_tap_cannot_move_an_old_ack_to_a_new_exchange(bus):
     with pytest.raises(sdo.SdoTimeoutError):
         session.sdo_exchange(6, STOP)
     assert sent.is_set()
+
+
+def test_rx_tap_outliving_the_first_download_cannot_confirm_the_second(bus):
+    session = bus.session
+    session.sdo_timeout = 0.3
+    received, second = threading.Event(), threading.Event()
+    sent = []
+
+    def tap(direction, frame):
+        if direction == "rx":
+            received.set()
+            second.wait(2)
+
+    def send(frame):
+        sent.append(frame)
+        if len(sent) == 1:
+            bus.transport.inject_rx(Frame(0x586, bytes.fromhex("6040600000000000")))
+            assert received.wait(1)
+        else:
+            second.set()
+
+    session.tap = tap
+    bus.transport.send = send
+    for _ in range(2):
+        with pytest.raises(sdo.SdoTimeoutError):
+            session.sdo_exchange(6, STOP)
+    assert len(sent) == 2

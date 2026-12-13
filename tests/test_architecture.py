@@ -607,10 +607,12 @@ def skipped_on_ci(tests: Path, workflow: str) -> list[str]:
     return found
 
 
-def test_ci_installs_every_hardware_library_a_test_would_skip_without():
+@pytest.mark.parametrize("name", ["check.yml", "release.yml"])
+def test_ci_installs_every_hardware_library_a_test_would_skip_without(name):
     root = SRC.parent
-    workflow = (root / ".github" / "workflows" / "check.yml").read_text(encoding="utf-8")
-    assert skipped_on_ci(root / "tests", workflow) == []
+    workflow = (root / ".github" / "workflows" / name).read_text(encoding="utf-8")
+    test_job = workflow.split("\n  test:", 1)[1].split("\n  linux:", 1)[0]
+    assert skipped_on_ci(root / "tests", test_job) == []
 
 
 def test_a_test_that_would_skip_on_ci_is_found(tmp_path):

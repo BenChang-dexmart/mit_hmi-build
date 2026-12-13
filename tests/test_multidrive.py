@@ -544,6 +544,42 @@ def test_jog_rechecks_prepared_under_the_op_lock(md_rig):
     assert errors and "prepare" in str(errors[0]) and len(drive.rpdo_log) == sent
 
 
+@pytest.mark.parametrize("lite", [False, True])
+def test_failed_stop_keeps_motion_active_until_a_stop_is_sent(md_rig, monkeypatch, lite):
+    controller, motor, _drive = md_rig
+    commands = motor.multidrive_lite() if lite else motor.multidrive()
+    commands.prepare()
+    commands.svon(confirm=True)
+
+    def offline(frame):
+        assert commands.running
+        raise OSError("adapter offline")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(controller.transport, "send", offline)
+        errors = controller.run_stops([motor])
+        assert "adapter offline" in errors[motor.node][0]
+        assert commands.running
+    assert controller.run_stops([motor]) == {}
+    assert not commands.running
+
+
+def test_a_new_run_during_stop_delivery_stays_active(md_rig, monkeypatch):
+    _controller, motor, _drive = md_rig
+    commands = motor.multidrive()
+    commands.prepare()
+    commands.svon(confirm=True)
+    send = motor._session.send_best_effort
+
+    def send_then_restart(frame):
+        send(frame)
+        commands.svon(confirm=True)
+
+    monkeypatch.setattr(motor._session, "send_best_effort", send_then_restart)
+    commands.free()
+    assert commands.running
+
+
 def test_free_landing_during_a_jog_is_resent(md_rig):
     controller, motor, drive = md_rig
     m = motor.multidrive()

@@ -608,7 +608,8 @@ def test_two_views_of_one_node_follow_the_dynamic_page_either_one_sets(multi, mo
 
 
 def test_emergency_stop_sends_fd_to_every_motor(multi, monkeypatch):
-    monkeypatch.setattr("tkinter.messagebox.showerror", lambda *a, **k: None)
+    errors = []
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda _title, text, **k: errors.append(text))
     drives = multi.controller.transport.drives
     for n in (6, 7):
         m = multi.controller.motors[n]
@@ -621,10 +622,43 @@ def test_emergency_stop_sends_fd_to_every_motor(multi, monkeypatch):
     def broken():
         raise OSError("x")
 
-    monkeypatch.setattr(multi.controller.motors[6], "disable", broken)
-    multi.emergency_stop()
-    _pump(multi, 0.5)
-    assert not drives[7].enabled
+    started, release = threading.Event(), threading.Event()
+    cancelled = []
+
+    def block_worker():
+        started.set()
+        release.wait(5)
+
+    multi.worker.submit(block_worker)
+    assert started.wait(1)
+    multi.run(lambda: pytest.fail("cancelled job ran"), what="queued job", on_error=cancelled.append)
+
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(multi.controller.motors[6], "disable", broken)
+            multi.emergency_stop()
+        assert not drives[7].enabled
+        assert errors and "Node 6" in errors[0]
+        warning = "FD 送出失敗，請立即切斷馬達電源！"
+        assert multi.status_label.cget("text") == warning
+        _until(multi, lambda: cancelled)
+        assert isinstance(cancelled[0], worker.JobCancelled)
+        assert multi.status_label.cget("text") == warning
+    finally:
+        release.set()
+
+
+@pytest.mark.parametrize("node, expected", [(6, "已送出停止（FD）"), (20, "沒有支援 FD 停止的節點。")])
+def test_emergency_stop_status_reports_if_fd_was_sent(app, node, expected):
+    app.settings["nodes"] = str(node)
+    _connect(app)
+    drive = _drive(app)
+    before = _fd_count(drive)
+
+    app.emergency_stop()
+
+    assert app.status_label.cget("text") == expected
+    assert _fd_count(drive) - before == int(app.motor.mit_capable)
 
 
 def test_net_io_follows_the_axis_switch_and_names_the_node(multi, monkeypatch):

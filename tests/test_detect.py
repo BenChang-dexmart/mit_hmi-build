@@ -404,6 +404,24 @@ def test_a_closed_gs_usb_bus_releases_its_handle(monkeypatch):
     assert disposed == ["pyusb-dev-1"]
 
 
+def test_pycan_accepts_only_classic_data_frames():
+    from dexmart.frame import Frame
+    from dexmart.transport.pycan import PyCanTransport
+
+    classic = types.SimpleNamespace(
+        arbitration_id=0x123, data=bytes(8), is_extended_id=False, is_remote_frame=False, is_error_frame=False
+    )
+    fd = types.SimpleNamespace(**vars(classic), is_fd=True)
+    explicit_classic = types.SimpleNamespace(**vars(classic), is_fd=False)
+
+    messages = iter((fd, explicit_classic, classic))
+    transport = PyCanTransport(bus=types.SimpleNamespace(recv=lambda _timeout: next(messages)))
+
+    assert transport.recv(0.1) is None
+    assert transport.recv(0.1) == Frame(0x123, bytes(8))
+    assert transport.recv(0.1) == Frame(0x123, bytes(8))
+
+
 def test_a_gs_usb_write_that_timed_out_is_told_apart_from_other_send_failures(monkeypatch):
     """python-can's gs_usb raises CanOperationError("The message could not be sent") from pyusb's USBError; only
     a USBTimeoutError (pyusb's libusb1 backend: LIBUSB_ERROR_TIMEOUT) means the adapter took no frame."""

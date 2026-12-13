@@ -4,6 +4,7 @@ before. Mock only."""
 # ruff: noqa: F811  (the fixtures are imported from test_hmi and named again as each test's argument)
 
 import time
+from types import SimpleNamespace
 
 import pytest
 from test_hmi import (  # noqa: F401  (app, multi and cia are fixtures)
@@ -34,6 +35,7 @@ from test_od_tab import _dictionary, _show, _write_object
 from dexmart import mit, multidrive, sdo
 from dexmart.driverlist import driver_file_for
 from dexmart.params import ParamId
+from dexmart.snapshot import Snapshot
 from dexmart_hmi import od_page, pages
 from dexmart_hmi.minimaster import Holder, ListState
 
@@ -48,6 +50,46 @@ def test_level_3_sets_the_sdk_flag_at_connect_and_a_lower_level_takes_it_back(ap
     assert not app.unrestricted and not app.controller.unrestricted and not app.motor.unrestricted
     app.set_access_level(3)
     assert app.motor.unrestricted
+
+
+@pytest.mark.parametrize("target", ["ram", "default", "min", "max"])
+def test_non_eep_json_shows_and_compares_its_target_without_writes(app, monkeypatch, tmp_path, target):
+    _connect(app)
+    app.set_access_level(3)
+    path = tmp_path / "snapshot.json"
+    Snapshot(target, {"01-04": 24}).save_json(path)
+    monkeypatch.setattr(pages.filedialog, "askopenfilename", lambda **_kw: str(path))
+    asked, compared, messages = [], [], []
+    monkeypatch.setattr(app, "ask", lambda *args, **_kw: asked.append(args) or False)
+    monkeypatch.setattr(app, "info", lambda _title, message, **_kw: messages.append(message))
+
+    def read_all(table):
+        compared.append(table)
+        return Snapshot(table, {"01-04": 25})
+
+    app.pages["params"].open_file()
+    [window] = [child for child in app.winfo_children() if isinstance(child, pages.FileWindow)]
+    assert str(window.tree.set("01-04", target)) == "24"
+    assert window.tree.set("01-04", "eep") == ""
+    write, compare = window.drive_buttons
+    assert write.instate(["disabled"]) and compare.instate(["!disabled"])
+    window.tree.selection_set("01-04")
+
+    def unexpected_job(*_args, **_kwargs):
+        pytest.fail("a write action submitted a job from a non-EEP snapshot")
+
+    with monkeypatch.context() as blocked:
+        blocked.setattr(app, "run", unexpected_job)
+        window._write_one(None)
+        window.write_all()
+    assert not asked
+
+    monkeypatch.setattr(window, "_bound_motor", lambda: SimpleNamespace(read_all=read_all))
+    compare.invoke()
+    _until(app, lambda: bool(messages))
+    assert compared == [target]
+    assert "diff" in window.tree.item("01-04", "tags")
+    window.destroy()
 
 
 def test_net_io_opens_beside_a_minimaster_run_at_level_3_and_esc_still_clears_x(multi, monkeypatch):
@@ -392,7 +434,10 @@ def test_esc_reports_the_free_it_cannot_send_after_an_rpdo_was_written_in_the_od
     assert len(drive.rpdo_log) == 1
     assert len(rec.errors) == 1 and "切斷馬達電源" in rec.errors[0]
     assert "Node 6" in rec.errors[0] and "FREE" in rec.errors[0]
+    app.md_window.page.stop_all()
+    assert "Node 6" in rec.errors[-1] and "ISTOP" in rec.errors[-1]
     app.md_window._close()
+    assert len(rec.errors) == 3 and "FREE" in rec.errors[-1] and "Node 6" in rec.errors[-1]
     assert len(drive.rpdo_log) == 1
 
 

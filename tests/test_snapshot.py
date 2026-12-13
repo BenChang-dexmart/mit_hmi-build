@@ -1,3 +1,4 @@
+import sys
 from pathlib import Path
 
 import pytest
@@ -17,6 +18,12 @@ def test_snapshot_json_roundtrip(tmp_path):
     snap = Snapshot("eep", {"01-04": 4188}, firmware="OMS2MD1V100b", taken_at="2026-10-02T00:00:00Z")
     snap.save_json(tmp_path / "s.json")
     assert Snapshot.load_json(tmp_path / "s.json") == snap
+
+
+def test_snapshot_json_optional_metadata_defaults(tmp_path):
+    path = tmp_path / "s.json"
+    path.write_text('{"target": "ram", "values": {"07-23": 65535}}', encoding="utf-8")
+    assert Snapshot.load_json(path) == Snapshot("ram", {"07-23": 65535})
 
 
 def test_read_all_every_target(bench):
@@ -221,12 +228,43 @@ def test_real_snapshot_reserved_rows_are_written_back_at_access_level_3_only(ben
         '{"target": "ram"}',
         '{"target": "ram", "values": {"07-23": "33"}}',
         '{"target": "ram", "values": {"x": 1}}',
+        '{"target": "ram", "values": {}, "firmware": null}',
+        '{"target": "ram", "values": {}, "taken_at": []}',
     ],
 )
 def test_load_json_rejects_bad_files_with_config_error(tmp_path, text):
     path = tmp_path / "s.json"
     path.write_text(text, encoding="utf-8")
     with pytest.raises(ConfigError):
+        Snapshot.load_json(path)
+
+
+def test_load_json_rejects_unknown_target(tmp_path):
+    path = tmp_path / "s.json"
+    Snapshot("other", {}).save_json(path)
+    with pytest.raises(ConfigError, match="unknown snapshot target 'other'"):
+        Snapshot.load_json(path)
+
+
+@pytest.mark.parametrize(
+    "text, field",
+    [
+        ('{"target": "ram", "target": "eep", "values": {}}', "target"),
+        ('{"target": "ram", "values": {"07-23": 33, "07-23": 34}}', "07-23"),
+    ],
+)
+def test_load_json_rejects_duplicate_fields(tmp_path, text, field):
+    path = tmp_path / "s.json"
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(ConfigError, match=f"duplicate field '{field}'"):
+        Snapshot.load_json(path)
+
+
+def test_load_json_reports_excessive_nesting_as_config_error(tmp_path):
+    depth = sys.getrecursionlimit() + 1
+    path = tmp_path / "s.json"
+    path.write_text("[" * depth + "0" + "]" * depth, encoding="utf-8")
+    with pytest.raises(ConfigError, match="not a snapshot file"):
         Snapshot.load_json(path)
 
 

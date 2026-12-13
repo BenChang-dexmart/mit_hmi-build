@@ -48,6 +48,16 @@ def test_interface_text_has_no_date_mock_or_unknown():
     )
 
 
+def test_unknown_write_result_is_distinct_from_a_refused_write():
+    from dexmart.errors import SafetyError, SdoTimeoutError
+    from dexmart_hmi import worker
+
+    timeout = SdoTimeoutError("write timed out, result unknown")
+    refused = SafetyError("an earlier write ended with its result unknown")
+    assert worker.brief(timeout).startswith("寫入結果不明，請勿重試")
+    assert "這次寫入已被拒絕" in worker.describe(refused)
+
+
 def test_the_scan_sees_text_in_every_shape(tmp_path):
     (tmp_path / "page.py").write_text(
         '"""Module note: verified on the mock, 2026-11-12, UNKNOWN on hardware."""\n'

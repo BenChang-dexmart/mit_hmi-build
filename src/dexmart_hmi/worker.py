@@ -60,9 +60,11 @@ def _explain(exc: BaseException) -> tuple[str, str]:
     text = str(exc)
     if isinstance(exc, StopNotSentError):  # first: its text may quote a write whose result is unknown
         return T("停止命令沒有送出，馬達可能仍在運轉"), T("請立即切斷馬達電源！")
-    if "result unknown" in text:  # Motor._download / _check_writable: every later write is refused
+    if "result unknown" in text:
         return (
-            T("先前一次寫入的結果不明，之後的寫入都被封鎖"),
+            T("先前一次寫入的結果不明，這次寫入已被拒絕")
+            if isinstance(exc, SafetyError)
+            else T("寫入結果不明，請勿重試"),
             T("請按 ✖ 再按 ✔ 重新連線，並重新讀取參數確認。"),
         )
     if "no velocity cap" in text:

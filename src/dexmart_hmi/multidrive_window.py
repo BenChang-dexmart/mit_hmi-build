@@ -655,12 +655,16 @@ class MultiDrivePage(ttk.Frame):
             elif ids:
                 self._append(self.sent, "ISTOP  SubID " + ", ".join(map(str, sorted(ids))))
             return
-        for node, obj in self._stop_targets(lambda o: o.rpdo is not None):
+        failed = []
+        for node, obj in self._stop_targets(lambda o: o.rpdo is not None or o.running):
             try:
                 obj.istop()
                 self._append(self.sent, f"Node {node}  ISTOP")
             except Exception as exc:  # one failure never skips another drive
                 self._append(self.sent, f"Node {node}  ISTOP  " + T("失敗：{e}", e=brief(exc)))
+                failed.append(f"Node {node}: ISTOP: {exc}")
+        if failed:
+            self._refused(T("停止命令沒有確認，請立即切斷馬達電源！\n（{e}）", e="; ".join(failed)))
 
     def _stop_targets(self, keep):
         controller = self.app.controller
@@ -696,12 +700,13 @@ class MultiDrivePage(ttk.Frame):
             if errors:
                 self.driven |= driven  # not freed: still driven, so Esc and disconnect try again
                 failed += errors
-        for _node, obj in self._stop_targets(lambda o: o.motion_sent and o.rpdo is not None):
+        for _node, obj in self._stop_targets(lambda o: o.motion_sent and (o.rpdo is not None or o.running)):
             try:
                 obj.free()
                 log.info("%s close: FREE to node %d", self.label, _node)
             except Exception as exc:  # one failure never skips another drive
                 log.exception("Multi-Drive FREE on close failed")
+                self.driven.add(_node)
                 failed.append(f"Node {_node}: {exc}")
         if failed:  # closing the window is taken as "stopped": a FREE that did not go out must be seen
             messagebox.showerror(

@@ -11,6 +11,7 @@ import time
 import tkinter as tk
 import zipfile
 from collections import Counter
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from tkinter import messagebox, ttk
@@ -1369,10 +1370,8 @@ class App(tk.Tk):
             if on_error is not None:
                 on_error(exc)
             if isinstance(exc, JobCancelled):  # dropped by the emergency stop: no box to dismiss
-                if what:
-                    self.note(
-                        T("已送出停止（FD）") + "　" + T("{what}：已按停止，未執行", what=what), theme.DANGER
-                    )
+                if what and time.monotonic() >= self._note_until:
+                    self.note(T("{what}：已按停止，未執行", what=what), theme.DANGER)
                 return
             log.info("action", what=what, error=f"{type(exc).__name__}: {exc}")
             # no modal box while MIT runs: it would hide the stop button
@@ -2086,14 +2085,10 @@ class App(tk.Tk):
         fd_errors = controller.disable_all(stops=False) if controller is not None else {}
         if controller is not None:
             log.info("emergency stop", nodes=sorted(controller.motors), fd_errors=fd_errors or None)
-        try:
+        with suppress(Exception):
             self.mit.stop_stream()  # frames after the FD meet a disabled drive
-        except Exception:
-            pass
-        try:
+        with suppress(Exception):
             self.mit_group.page.stop_streams()
-        except Exception:
-            pass
         self.netio.page.clear_ticks()
         if controller is None:
             return self._stop_minimaster()
@@ -2108,12 +2103,16 @@ class App(tk.Tk):
             messagebox.showerror(
                 T("緊急停止"), T("停止命令沒有送出，請立即切斷馬達電源！\n（FD 送出失敗：{e}）", e=detail)
             )
-        if controller is not None and not controller.can_frames:
+        if not controller.can_frames:
             for window in (self.md_window, self.md_lite_window):  # FREE to the SubIDs they drove
                 window.page.close_stop()
             self.note(T("UART 連線沒有停止命令：Net IO 請按「全部取消」，必要時切斷電源。"), theme.DANGER)
-            return free_failed
-        self.note(T("已送出停止（FD）"), theme.DANGER)
+        elif fd_errors:
+            self.note(T("FD 送出失敗，請立即切斷馬達電源！"), theme.DANGER)
+        elif any(m.mit_capable for m in motors):
+            self.note(T("已送出停止（FD）"), theme.DANGER)
+        else:
+            self.note(T("沒有支援 FD 停止的節點。"), theme.DANGER)
         return free_failed
 
     def _stop_minimaster(self) -> UnreportedFreeErrors:

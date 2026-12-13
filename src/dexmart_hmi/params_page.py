@@ -9,7 +9,7 @@ from dexmart.errors import (
 )
 from dexmart.motor import NODE_ID_PARAM
 from dexmart.params import LIMIT_TABLES
-from dexmart.snapshot import Snapshot, load_pelb, save_pelb
+from dexmart.snapshot import Snapshot, load_snapshot_columns, save_pelb
 
 from . import log, theme
 from .calc_dialog import CalcDialog
@@ -412,7 +412,7 @@ class ParamsPage(Page):
         if not path:
             return
         try:
-            columns = {"eep": Snapshot.load_json(path)} if path.lower().endswith(".json") else load_pelb(path)
+            columns = load_snapshot_columns(path)
         except Exception as exc:
             self.app.error(T("開啟檔案"), str(exc))
             return
@@ -468,12 +468,12 @@ class FileWindow(tk.Toplevel):
         self._sync_buttons()
 
     def _sync_buttons(self):
-        """Write and compare need a connection: disabled while offline, enabled once connected."""
+        """Both actions need a connection, and writing also needs an EEP column."""
         if not self.winfo_exists():
             return
         state = ["disabled"] if self.app.motor is None else ["!disabled"]
-        for b in self.drive_buttons:
-            b.state(state)
+        self.drive_buttons[0].state(state if "eep" in self.columns else ["disabled"])
+        self.drive_buttons[1].state(state)
         self.after(500, self._sync_buttons)
 
     def _bound_motor(self):
@@ -531,14 +531,15 @@ class FileWindow(tk.Toplevel):
         return True
 
     def _write_one(self, _event):
+        if "eep" not in self.columns:
+            return
         if self.app.mit_active():  # the confirm is a box: it would hide the stop button
             self.app.warn(T("寫入驅動器"), T("MIT 控制執行中，請先停止再寫入參數。"))
             return
-        sel = self.tree.selection()
+        pid = next(iter(self.tree.selection()), "")
         m = self._bound_motor()
-        if not sel or m is None or not _PID.fullmatch(sel[0]) or "eep" not in self.columns:
+        if m is None or not _PID.fullmatch(pid):
             return
-        pid = sel[0]
         raw = self.columns["eep"].values.get(pid)
         if raw is None or not 1 <= int(pid[:2]) <= 9:
             return
@@ -577,8 +578,8 @@ class FileWindow(tk.Toplevel):
             return
         self.status.configure(text=T("進行中，請耐心等待…"))
 
-        def read():
-            return {t: m.read_all(t) for t in ("eep", "ram") if t in self.columns}
+        def read():  # PELB compares EEP and RAM. JSON compares the target recorded in the file.
+            return {t: m.read_all(t) for t in self.columns if len(self.columns) == 1 or t in ("eep", "ram")}
 
         def done(drive):
             if not self.winfo_exists():  # the window was closed while the read ran
@@ -593,14 +594,16 @@ class FileWindow(tk.Toplevel):
         self.app.run(read, done, T("跟驅動器參數比較"))
 
     def write_all(self):
+        if "eep" not in self.columns:
+            return
         title = T("將參數檔寫入驅動器")
         if self.app.mit_active():  # the confirm and the result are boxes: they would hide the stop button
             self.app.warn(title, T("MIT 控制執行中，請先停止再寫入參數。"))
             return
         m = self._bound_motor()
-        if m is None or "eep" not in self.columns or self._refill_if_driver_changed(m):
+        if m is None or self._refill_if_driver_changed(m):
             return
-        from .copy_params import backup_dir, motor_offset_ids
+        from .copy_params import motor_offset_ids, save_eep_backup
 
         if self.app.refuse_while_controlled(title, m):
             return
@@ -663,10 +666,7 @@ class FileWindow(tk.Toplevel):
 
         def read():  # nothing is written without a backup of what the drive holds now
             before = m.read_all("eep")
-            folder = backup_dir()
-            folder.mkdir(parents=True, exist_ok=True)
-            path = folder / f"eep-node{m.node}-{stamp}.json"
-            before.save_json(path)
+            path = save_eep_backup(before, m.node, stamp)
             return before, path, m.check_many(values, "eep")
 
         def ready(result):

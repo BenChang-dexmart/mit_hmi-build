@@ -150,7 +150,7 @@ class SdoClient:
         reply = self._exchange(self.node, request)
         if len(reply) != 8:
             raise SdoProtocolError(f"node {self.node}: SDO reply length {len(reply)}")
-        if reply[0] >> 5 == 4:
+        if reply[0] == 0x80:
             code = struct.unpack_from("<I", reply, 4)[0]
             if reply[1:4] != _mux(index, sub):
                 # Real aborts echo the request mux (bench candump 2026-10-05; the v8 §4.4 example does not).
@@ -161,8 +161,8 @@ class SdoClient:
             raise SdoAbortError(self.node, index, sub, code, ABORT_CODES.get(code, "unknown abort code"))
         return reply
 
-    def _check_initiate(self, index: int, sub: int, reply: bytes, scs: int) -> None:
-        if reply[0] >> 5 != scs:
+    def _check_initiate(self, index: int, sub: int, reply: bytes, command: int, *, mask: int = 0xFF) -> None:
+        if reply[0] & mask != command:
             raise SdoProtocolError(f"node {self.node}: unexpected SDO command byte 0x{reply[0]:02X}")
         if reply[1:4] != _mux(index, sub):
             raise SdoProtocolError(
@@ -183,7 +183,7 @@ class SdoClient:
 
     def _upload(self, index: int, sub: int) -> bytes:
         reply = self._call(index, sub, upload_request(index, sub))
-        self._check_initiate(index, sub, reply, scs=2)
+        self._check_initiate(index, sub, reply, 0x40, mask=0xE0)
         cmd = reply[0]
         expedited, sized = bool(cmd & 0x02), bool(cmd & 0x01)
         if expedited:
@@ -279,4 +279,4 @@ class SdoClient:
         # Standalone SDO clients retain their bytes-only exchange callback.
         payload = request.encode() if request.epoch is None else request
         reply = self._transfer(self._call, request.index, request.sub, payload)
-        self._check_initiate(request.index, request.sub, reply, scs=3)
+        self._check_initiate(request.index, request.sub, reply, 0x60)

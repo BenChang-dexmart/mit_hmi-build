@@ -56,6 +56,7 @@ class PyCanTransport:
             msg.is_extended_id
             or msg.is_remote_frame
             or msg.is_error_frame
+            or getattr(msg, "is_fd", False)
             or getattr(msg, "is_rx", True) is False
             or len(msg.data) > 8
         ):

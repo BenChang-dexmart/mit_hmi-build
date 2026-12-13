@@ -6,8 +6,18 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from .errors import ConfigError
+from .params import READ_TARGETS
 
 _PID = re.compile(r"\d\d-\d\d")
+
+
+def _unique_json_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    fields: dict[str, object] = {}
+    for key, value in pairs:
+        if key in fields:
+            raise ValueError(f"duplicate field {key!r}")
+        fields[key] = value
+    return fields
 
 
 @dataclass
@@ -31,19 +41,27 @@ class Snapshot:
         """Groups 01..09 only: groups 10..12 have no CAN mapping and are never written."""
         return {k: v for k, v in self.values.items() if 1 <= int(k[:2]) <= 9}
 
+    def to_json(self) -> str:
+        return json.dumps(asdict(self), ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+
     def save_json(self, path) -> None:
-        text = json.dumps(asdict(self), ensure_ascii=False, indent=2, sort_keys=True)
-        Path(path).write_text(text + "\n", encoding="utf-8")
+        Path(path).write_text(self.to_json(), encoding="utf-8")
 
     @classmethod
     def load_json(cls, path) -> "Snapshot":
         try:
-            snap = cls(**json.loads(Path(path).read_text(encoding="utf-8")))
-        except (ValueError, TypeError) as exc:  # bad JSON or unknown/missing fields
+            data = json.loads(Path(path).read_text(encoding="utf-8"), object_pairs_hook=_unique_json_fields)
+            snap = cls(**data)
+        except (ValueError, TypeError, RecursionError) as exc:
             raise ConfigError(f"{path}: not a snapshot file: {exc}") from None
         values = snap.values
         if not isinstance(snap.target, str) or not isinstance(values, dict):
             raise ConfigError(f"{path}: not a snapshot file")
+        if snap.target not in READ_TARGETS:
+            raise ConfigError(f"{path}: unknown snapshot target {snap.target!r}")
+        for field in ("firmware", "taken_at"):
+            if not isinstance(getattr(snap, field), str):
+                raise ConfigError(f"{path}: {field} must be a string")
         for pid, raw in values.items():
             if not _PID.fullmatch(pid) or isinstance(raw, bool) or not isinstance(raw, int):
                 raise ConfigError(f"{path}: bad entry {pid!r}: {raw!r}")
@@ -54,6 +72,14 @@ class Snapshot:
 PELB_COLUMNS = ("eep", "default", "max", "min", "ram")
 _PELB_HEADER = "\tvalue\t\tdef\t\tmax\t\tmin\t\tRam"
 _PELB_ROW = re.compile(r"(\d\d)-(\d\d):")
+
+
+def load_snapshot_columns(path) -> dict[str, Snapshot]:
+    """Open a PELB file or a JSON snapshot, keyed by the target each column records."""
+    if str(path).lower().endswith(".json"):
+        snapshot = Snapshot.load_json(path)
+        return {snapshot.target: snapshot}
+    return load_pelb(path)
 
 
 def load_pelb(path) -> dict[str, Snapshot]:

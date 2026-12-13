@@ -7,11 +7,16 @@ check runs before the first frame, stops at the first failure), read EEP again a
 another 1008h device name or firmware is selectable but marked and named again in the confirm. Parameter writes only:
 nothing here makes a motor move. The rules without Tk are in copy_plan.py."""
 
+import os
 import tkinter as tk
+from contextlib import suppress
 from dataclasses import asdict
 from datetime import datetime
+from pathlib import Path
 from tkinter import font as tkfont
 from tkinter import ttk
+
+from dexmart.snapshot import Snapshot
 
 from . import copy_plan, theme
 from . import log as hlog
@@ -38,6 +43,33 @@ def target_changed(c: Comparison, motors) -> bool:
 
 def backup_dir():
     return hlog.log_dir().parent / "backups"
+
+
+def save_eep_backup(snapshot: Snapshot, node: int, stamp: str) -> Path:
+    """Keep every pre-write snapshot, including repeated writes to a node in the same second."""
+    folder = backup_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    stem = f"eep-node{node}-{stamp}"
+    text = snapshot.to_json()
+    number = 1
+    while True:
+        suffix = "" if number == 1 else f"-{number}"
+        path = folder / f"{stem}{suffix}.json"
+        try:
+            file = path.open("x", encoding="utf-8")
+        except FileExistsError:
+            number += 1
+            continue
+        try:
+            with file:
+                file.write(text)
+                file.flush()
+                os.fsync(file.fileno())
+        except BaseException:
+            with suppress(OSError):
+                path.unlink()
+            raise
+        return path
 
 
 def mismatch(source, target) -> str:
@@ -115,10 +147,7 @@ def copy_to(
     report = Report(target.node, refused=refused)
     try:
         before = target.read_all("eep")
-        folder = backup_dir()
-        folder.mkdir(parents=True, exist_ok=True)
-        path = folder / f"eep-node{target.node}-{stamp}.json"
-        before.save_json(path)
+        path = save_eep_backup(before, target.node, stamp)
     except Exception as exc:  # no backup: nothing is written to this target
         report.error = T("備份失敗，未寫入：{e}", e=brief(exc))
         return report

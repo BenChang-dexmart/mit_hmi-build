@@ -13,7 +13,6 @@ from . import monitor as _monitor
 from . import nmt as _nmt
 from . import pdo as _pdo
 from .catalog import ENGINEER_LEVEL, Entry, build_catalog, write_refusal
-from .control import MotionCancelled
 from .driverlist import DriverFile, driver_file_for, firmware_matches, load_driver_file, modbus_to_sdo
 from .eds import OdEntry
 from .errors import (
@@ -21,6 +20,7 @@ from .errors import (
     ClosedBeforeSendError,
     ConfigError,
     DexmartError,
+    MotionCancelled,
     MotorFaultError,
     PageChangedError,
     ReadbackError,

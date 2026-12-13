@@ -3,12 +3,8 @@
 import threading
 from collections.abc import Callable
 
-from .errors import SafetyError
+from .errors import MotionCancelled
 from .frame import Frame
-
-
-class MotionCancelled(SafetyError):
-    """The frame never reached the transport."""
 
 
 class NodeGate:

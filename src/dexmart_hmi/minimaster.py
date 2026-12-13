@@ -38,8 +38,7 @@ from typing import NamedTuple, NewType
 
 from dexmart import cia402, mit, modbus, sdo
 from dexmart import multidrive as md
-from dexmart.control import MotionCancelled
-from dexmart.errors import SafetyError, TorqueModeError
+from dexmart.errors import MotionCancelled, SafetyError, TorqueModeError
 from dexmart.frame import Frame
 from dexmart.motor import ENGINEER_LEVEL, NET_IO_X
 from dexmart.nmt import NMT_ID

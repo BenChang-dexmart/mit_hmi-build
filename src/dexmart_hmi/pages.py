@@ -885,7 +885,7 @@ class Cia402Page(ToolPage):
                     ).start()
                 return self.app.note(ok_text, theme.OK)
 
-        def zero_torque(_value, confirm):
+        def zero_torque():
             try:
                 c.zero_torque()
             except Exception:
@@ -893,13 +893,13 @@ class Cia402Page(ToolPage):
                     c.disable_voltage()
                 raise
 
-        send = zero_torque if torque else c.set_velocity
+        send = zero_torque if torque else c.zero_velocity
         self._submit(
             m,
             "torque" if torque else "velocity",
             f"start {value}",
             T("CiA 402"),
-            lambda _stopped: send(value, confirm=True),
+            lambda _stopped: send() if not value else c.set_velocity(value, confirm=True),
             ok_text,
             zero=not value,
             setpoint=True,

@@ -653,7 +653,31 @@ class Cia402:
         m = self._motor
         m._new_torque_epoch()
         with m._op_lock, m._session.stops_first(m.node):
-            self._write(0x6071, 0, 0, "target torque 0")
+            self._stop_target(velocity=False)
+
+    def zero_velocity(self) -> None:
+        """Clear a PV/CSV target. Other modes need a controlword stop instead."""
+        m = self._motor
+        with m._op_lock, m._session.stops_first(m.node):
+            self._stop_target(velocity=True)
+
+    def _stop_target(self, *, velocity: bool) -> None:
+        # Fixed zeroes only. Retain reset invalidation and close gating independently of level.
+        m = self._motor
+        if not self._prepared:
+            raise SafetyError("call prepare() first")
+        if velocity:
+            if self._stopped:
+                raise SafetyError("a stop was sent")
+            if self.mode_display() not in (PROFILE_VELOCITY, CSV) or self.state() != "operation_enabled":
+                raise SafetyError("velocity zero needs operation_enabled in PV or CSV")
+            self.enabled = True
+            try:
+                m._download(0x60FF, 0, 0, "target velocity 0", size=4)
+            finally:
+                self.resend_stop_after_racing_write()
+        else:
+            m._download(0x6071, 0, 0, "target torque 0")
 
     def _stop_on_close(self) -> None:
         if self.enabled:

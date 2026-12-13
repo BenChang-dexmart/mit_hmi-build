@@ -119,12 +119,23 @@ class MultiDrive:
         self._lifted = False  # prepare() passed a 01-11 check only because the motor was unrestricted
         self.prepared = False  # cleared by a reset, boot-up or 01-11 write: motion needs prepare() again
         self.motion_sent = False
-        self.running = False  # a motion command went out and no stop since (Motor.write_object refuses)
+        self._pending_run: object | None = None
         self._stops = 0  # bumped by every stop: a motion command racing one re-sends it (see _send)
         self._last_stop: str | None = None
         self.max_jog: int | None = None  # |JG DATA| cap set by the caller; None refuses jog
         self.mode: int | None = None  # 01-11 read by prepare()
         self._mapping = LITE_MAPPING if lite else MULTI_DRIVE_MAPPING
+
+    @property
+    def running(self) -> bool:
+        """A run still needs a successful stop submission, even after a remap."""
+        with self._motor._cond:
+            return self._pending_run is not None
+
+    def _arm_stop(self) -> None:
+        with self._motor._cond:
+            self.motion_sent = True
+            self._pending_run = object()
 
     def prepare(self) -> int:
         """Check firmware and control mode, find the RPDO that carries this command set. Returns its number."""
@@ -210,7 +221,7 @@ class MultiDrive:
             if motion:
                 self._motor._require_control()  # again at the action: the file may have changed since prepare()
             if motion:
-                self.motion_sent = self.running = True
+                self._arm_stop()
             try:
                 self._motor._send_rpdo(
                     n,
@@ -225,6 +236,7 @@ class MultiDrive:
                 changed = self._stops != stops  # before _last_stop: _stop() sets the name first
                 last = self._last_stop
                 if motion and changed and last is not None:
+                    self._arm_stop()  # the racing stop could have cleared it before send
                     self._stop(last)  # a stop (not under _op_lock) landed before this command went out
 
     def _stop(self, name: str, echo: bool = True) -> None:
@@ -235,10 +247,14 @@ class MultiDrive:
         if n is None:
             raise SafetyError("call prepare() first: no RPDO is known for this command set")
         data = self._mapping.pack(self._values(name, echo, 0, 0), SIGNED)
-        self._last_stop, self._stops = name, self._stops + 1
-        self.running = False
         m = self._motor
+        with m._cond:
+            self._last_stop, self._stops = name, self._stops + 1
+            pending = self._pending_run
         m._session.send_stop(m.node, Frame(default_cob_id("rpdo", n, m.node), data))
+        with m._cond:
+            if self._pending_run is pending:
+                self._pending_run = None
 
     def _stop_on_close(self) -> None:
         if self.motion_sent and self.rpdo is not None:

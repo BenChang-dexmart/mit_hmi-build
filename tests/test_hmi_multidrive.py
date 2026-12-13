@@ -1408,14 +1408,11 @@ def test_cia402_zero_that_fails_ends_in_a_quick_stop(cia, monkeypatch):
     page.do_setpoint()
     _until(app, lambda: drive.od[(0x606C, 0)] == 300 and not page._busy)
     c = app.motor.cia402()
-    real = c.set_velocity
 
-    def lost(v, **kw):  # the reply to 60FFh = 0 is lost: the SDK blocks every later write
-        if v == 0:
-            raise SdoTimeoutError("60FFh timed out, result unknown")
-        return real(v, **kw)
+    def lost():
+        raise SdoTimeoutError("60FFh timed out, result unknown")
 
-    monkeypatch.setattr(c, "set_velocity", lost)
+    monkeypatch.setattr(c, "zero_velocity", lost)
     page.do_setpoint(zero=True)
     _until(
         app, lambda: cia.errors and c.stopped, timeout=4

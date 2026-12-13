@@ -123,3 +123,30 @@ def test_stream_cannot_refresh_its_epoch_after_an_external_disable(rig):
         assert len(drive.mit_frames) == 2 and drive.mit_frames[-1] == mit.EXIT_MOTOR_MODE
     finally:
         stream.stop()
+
+
+def test_download_submission_keeps_the_original_epoch_and_axis(rig, monkeypatch):
+    from dataclasses import FrozenInstanceError
+
+    controller, motor, drive = rig
+    drive.ram[(1, 11)] = 5
+    c = motor.cia402()
+    c.prepare()
+    client = motor._sdo_gated
+    submit = client.submit_download
+    original = motor.stop_count
+    seen = []
+
+    def stop_before_queue(request):
+        seen.append((request.node, request.index, request.sub, request.value, request.epoch))
+        with pytest.raises(FrozenInstanceError):
+            request.epoch = original + 1
+        motor.disable()
+        return submit(request)
+
+    monkeypatch.setattr(client, "submit_download", stop_before_queue)
+    with pytest.raises(SafetyError, match="stop"):
+        c.switch_on(confirm=True)
+    assert seen == [(6, 0x6040, 0, 7, original)]
+    assert 7 not in drive.controlwords
+    assert not motor._write_blocked

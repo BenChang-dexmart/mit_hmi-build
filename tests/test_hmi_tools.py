@@ -438,30 +438,38 @@ def test_mit_group_refuses_tau_above_the_drives_t_max_before_any_fc(multi, monke
     assert sent_beyond_fd() == []
 
 
-def test_mit_group_emergency_stop_during_enable_disables_both(multi, monkeypatch):
-    page, _asked = _group(multi, monkeypatch)
-    import threading
+@pytest.mark.parametrize("submitted", [False, True])
+def test_mit_group_emergency_stop_during_enable_disables_both(multi, monkeypatch, submitted):
+    from dexmart import mit
 
+    page, _asked = _group(multi, monkeypatch)
     m7 = multi.controller.motors[7]
     real = m7.enable
-    entered, stopped, sent = threading.Event(), threading.Event(), []
+    entered, stopped = threading.Event(), threading.Event()
 
     def late_enable(**kwargs):
+        if submitted:
+            real(**kwargs)
         entered.set()
         stopped.wait(5)
-        real()
-        sent.append(7)
+        if not submitted:
+            real(**kwargs)
 
     monkeypatch.setattr(m7, "enable", late_enable)
     drives = multi.controller.transport.drives
+    start = {node: len(drives[node].mit_frames) for node in (6, 7)}
     page.enable()
-    _until(multi, entered.is_set)  # the job is inside node 7's enable, past its cancelled() check
+    _until(multi, entered.is_set)
     multi.emergency_stop()
-    stopped.set()  # node 7's FC goes out after the e-stop's FD
-    assert page.active()  # the job is still running: no second Enable before its done
+    stopped.set()
+    assert page.active()
     _until(multi, lambda: not page._job)
     _pump(multi, 0.3)
-    assert sent == [7]  # the race happened
+    for node in (6, 7):
+        frames = drives[node].mit_frames[start[node] :]
+        assert frames.count(mit.ENTER_MOTOR_MODE) == int(node == 6 or submitted)
+        assert mit.EXIT_MOTOR_MODE in frames
+        assert mit.ENTER_MOTOR_MODE not in frames[frames.index(mit.EXIT_MOTOR_MODE) :]
     assert not drives[6].enabled and not drives[7].enabled and not _hmi_mit_threads()
 
 

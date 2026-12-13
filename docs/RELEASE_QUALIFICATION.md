@@ -10,6 +10,7 @@
 從主工作區執行，將 wt 指到要測的獨立工作區。每次只跑一個測試程序。
 先確認該工作區沒有未提交的程式碼，測試期間不要切換分支。這些測試只會建立模擬連線。
 完整檢查含小規模測試。另跑固定次數的大量測試，交付不要求長時間耐久測試。
+大量測試每項的時限為 30 分鐘，避免一萬次重連被一般單項測試的 5 分鐘上限中止。一般回歸維持原上限。
 
 ```bash
 set -euo pipefail
@@ -20,7 +21,7 @@ out=".audit/qualification/$head/$(date -u +%Y%m%dT%H%M%SZ)"
 mkdir -p "$out"
 git -C "$wt" diff --exit-code HEAD
 .claude/tools/lowmem-test.sh "$wt" 2>&1 | tee "$out/full.log"
-DEXMART_ENDURANCE=volume .claude/tools/lowmem-test.sh "$wt" -s tests/test_endurance.py 2>&1 | tee "$out/volume.log"
+DEXMART_ENDURANCE=volume .claude/tools/lowmem-test.sh "$wt" -o faulthandler_timeout=1800 -s tests/test_endurance.py 2>&1 | tee "$out/volume.log"
 test "$(git -C "$wt" rev-parse HEAD)" = "$head"
 git -C "$wt" diff --exit-code HEAD
 ```

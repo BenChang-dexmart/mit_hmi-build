@@ -2625,3 +2625,39 @@ def test_a_gated_net_io_stop_does_not_hold_up_the_write_it_waits_for(rig, stop):
     stopper.join(5)
     assert not stopper.is_alive() and drive.od[(0x3014, 0)] == 0
     assert waited < SECONDS_A_TRANSFER_WAITS_FOR_STOPS / 2, f"the write took {waited:.2f} s"
+
+
+def test_disable_skips_busy_axis_wire(rig):
+    controller, motor, _ = rig
+    other = controller.add_motor(7)
+
+    def disable_both():
+        motor.disable()
+        other.disable()
+
+    worker = threading.Thread(target=disable_both)
+    try:
+        with motor._gate.wire:
+            worker.start()
+            worker.join(1)
+            assert not worker.is_alive()
+            assert controller.transport.sent[-2:] == [Frame(n, mit.EXIT_MOTOR_MODE) for n in (6, 7)]
+    finally:
+        worker.join(1)
+
+
+def test_enable_in_flight_repeats_disable(rig, monkeypatch):
+    controller, motor, drive = rig
+    motor.prepare()
+    motor.set_watchdog(None)
+    send = controller.transport.send
+
+    def disable_before_fc(frame):
+        if frame.data == mit.ENTER_MOTOR_MODE:
+            motor.disable()
+        return send(frame)
+
+    monkeypatch.setattr(controller.transport, "send", disable_before_fc)
+    motor.enable()
+    assert drive.mit_frames[-3:] == [mit.EXIT_MOTOR_MODE, mit.ENTER_MOTOR_MODE, mit.EXIT_MOTOR_MODE]
+    assert not drive.enabled

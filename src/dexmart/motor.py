@@ -1733,10 +1733,7 @@ class Motor:
 
     @property
     def stop_count(self) -> int:
-        """Stops this SDK has issued for this motor: every FD (disable(), the watchdog), Multi-Drive stop
-        command, CiA 402 stop word, Net IO X = 0 and run_stop_actions() call, each counted before its
-        frame. Two readings that differ had a stop between them, whoever asked for it; a stop of another
-        motor never moves it."""
+        """Per-axis generation advanced before stops and on cancellation. Compare for equality only."""
         return self._gate.epoch
 
     def _count_stop(self) -> None:
@@ -1747,9 +1744,7 @@ class Motor:
         self._gate.revoke()
 
     def run_stop_actions(self, *, sdo: bool | None = None) -> list[str]:
-        """Best-effort stops registered by Multi-Drive / CiA 402 objects. Returns the errors, never raises.
-        sdo=False runs only the single-frame stops (Multi-Drive FREE), sdo=True only the SDO ones (CiA 402 and
-        Net IO X = 0, which can wait for a reply), None all of them."""
+        """Return stop errors. Run single frames (False), SDO stops (True), or both (None)."""
         self._count_stop()
         errors = []
         for action in list(self._stop_actions):
@@ -1931,27 +1926,33 @@ class Motor:
                 self._gate.check(epoch)
                 self.enable_attempted = True
                 self._arm_watchdog(enabling=True)
-            self._session.send(Frame(self.node, mit.ENTER_MOTOR_MODE), motion=(self.node, epoch))
+            submitted = True
+            try:
+                self._session.send(Frame(self.node, mit.ENTER_MOTOR_MODE), motion=(self.node, epoch))
+            except MotionCancelled:
+                submitted = False  # gate refused FC before transport entry
+                raise
+            finally:
+                if submitted and self.stop_count != epoch:
+                    self._session.send_best_effort(Frame(self.node, mit.EXIT_MOTOR_MODE))
             with self._cond:
                 if self.stop_count == epoch:
                     self._start_countdown()
 
     def disable(self) -> None:
         """Send Exit Motor Mode once, even after an RX failure. Not a hardware stop; not acknowledged."""
-        # Keep the watchdog armed if the transport refuses FD.
         self._count_stop()
         if not self.mit_capable:
             return  # MIT was never possible on this id; an FD here would spoof another motor's reply id
-        with self._gate.wire:
-            with self._cond:
-                gen = self._enable_gen
-            self._session.send_stop(self.node, Frame(self.node, mit.EXIT_MOTOR_MODE))
-            with self._cond:
-                if self._enable_gen == gen:  # no enable() since: the drive is disabled, so disarm
-                    self._wd_deadline = None
-                    self._mit_active = False
-                    self.watchdog_tripped = False  # the zero-gain MIT while disabled is allowed again
-                self._cond.notify_all()
+        gen = self._enable_gen
+        self._gate.revoke()
+        # A failed FD must leave the watchdog armed.
+        self._session.send_best_effort(Frame(self.node, mit.EXIT_MOTOR_MODE))
+        with self._cond:
+            if self._enable_gen == gen:
+                self._wd_deadline = None
+                self._mit_active = self.watchdog_tripped = False
+            self._cond.notify_all()
 
     @property
     def mit_on(self) -> bool:
@@ -1979,8 +1980,7 @@ class Motor:
             self._cond.notify_all()
 
     def _arm_watchdog(self, *, enabling: bool) -> float | None:
-        """Check the trip latch, then (re)start the countdown, as one step under _cond. enable() clears the
-        latch; send_mit is refused while it is set. Returns the deadline before this call."""
+        """Atomically check the trip latch, restart the watchdog and return the previous deadline."""
         with self._cond:
             if enabling:
                 self._enable_gen += 1

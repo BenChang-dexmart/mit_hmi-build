@@ -101,8 +101,9 @@ def test_reply_for_another_object_is_rejected():
         sdo.SdoClient(ex, 6).read_u16(0x3043, 0x17)
 
 
-def test_wrong_command_byte_is_rejected():
-    ex = Script(("2B 43 30 17 21 00 00 00", "4B 43 30 17 00 00 00 00"))  # upload reply to a download
+@pytest.mark.parametrize("command", ["4B", "61", "81"])
+def test_wrong_command_byte_is_rejected(command):
+    ex = Script(("2B 43 30 17 21 00 00 00", f"{command} 43 30 17 00 00 00 00"))
     with pytest.raises(SdoProtocolError, match="command byte"):
         sdo.SdoClient(ex, 6).write_u16(0x3043, 0x17, 33)
 

@@ -80,9 +80,9 @@ pre { padding: 4px 8px; }
 <li><a href="#s5">5. 診斷<span class="dots"></span><span class="pn">16</span></a></li>
 <li><a href="#s6">6. 控制功能<span class="dots"></span><span class="pn">17</span></a>
   <ol><li><a href="#s6-0">6.0 安全須知<span class="dots"></span><span class="pn">17</span></a></li><li><a href="#s6-1">6.1 MIT 控制<span class="dots"></span><span class="pn">17</span></a></li><li><a href="#s6-2">6.2 CiA 402 控制<span class="dots"></span><span class="pn">18</span></a></li><li><a href="#s6-3">6.3 Net IO<span class="dots"></span><span class="pn">21</span></a></li><li><a href="#s6-4">6.4 多軸總覽<span class="dots"></span><span class="pn">23</span></a></li><li><a href="#s6-5">6.5 Multi-Drive 與 Multi-Drive Lite<span class="dots"></span><span class="pn">23</span></a></li><li><a href="#s6-6">6.6 Mini-Master<span class="dots"></span><span class="pn">25</span></a></li><li><a href="#s6-7">6.7 MIT 多軸控制<span class="dots"></span><span class="pn">27</span></a></li></ol></li>
-<li><a href="#s7">7. 其他功能<span class="dots"></span><span class="pn">28</span></a>
-  <ol><li><a href="#s7-1">7.1 驅動器資料<span class="dots"></span><span class="pn">28</span></a></li><li><a href="#s7-2">7.2 進階設定<span class="dots"></span><span class="pn">28</span></a></li><li><a href="#s7-3">7.3 語言<span class="dots"></span><span class="pn">29</span></a></li><li><a href="#s7-4">7.4 日誌與回報問題<span class="dots"></span><span class="pn">29</span></a></li><li><a href="#s7-5">7.5 CANopen OD（物件字典）<span class="dots"></span><span class="pn">30</span></a></li></ol></li>
-<li><a href="#s8">8. 已知限制<span class="dots"></span><span class="pn">32</span></a></li>
+<li><a href="#s7">7. 其他功能<span class="dots"></span><span class="pn">29</span></a>
+  <ol><li><a href="#s7-1">7.1 驅動器資料<span class="dots"></span><span class="pn">29</span></a></li><li><a href="#s7-2">7.2 進階設定<span class="dots"></span><span class="pn">29</span></a></li><li><a href="#s7-3">7.3 語言<span class="dots"></span><span class="pn">32</span></a></li><li><a href="#s7-4">7.4 日誌與回報問題<span class="dots"></span><span class="pn">32</span></a></li><li><a href="#s7-5">7.5 CANopen OD（物件字典）<span class="dots"></span><span class="pn">32</span></a></li></ol></li>
+<li><a href="#s8">8. 已知限制<span class="dots"></span><span class="pn">35</span></a></li>
 </ol>
 </nav>
 
@@ -226,7 +226,7 @@ pre { padding: 4px 8px; }
 <li><b>掃不到 Node</b>：馬達有沒有上電；通道對不對；CAN_H／CAN_L 是否接反或鬆脫；匯流排兩端各要一個 120 Ω 終端；驅動器的 CAN 速率要和介面一致。</li>
 <li><b>出現「CAN send failed」（Windows，插兩支轉接器）</b>：多半是選到沒接馬達的那支。程式會自動在所有 gs_usb 通道搜尋，找到後按 OK 或 Enter 連線；之後請用通道標記選接著馬達的那支。</li>
 <li><b>都對還是沒回應</b>：拔插轉接器 USB，馬達斷電重開，再重新連線。</li>
-<li><b>Linux 介面狀態</b>：<code>ip -details link show can0</code> 要是 UP、ERROR-ACTIVE。BUS-OFF 不會自己恢復，請執行 <code>sudo ip link set can0 down &amp;&amp; sudo ip link set can0 up</code>（狀態列也會顯示這個指令）。ERROR-PASSIVE 時先檢查馬達電源與接線，持續的話同樣把介面 down 再 up。Windows 的 gs_usb 讀不到介面狀態，請重新插拔轉接器。</li>
+<li><b>Linux 介面狀態</b>。連線後，狀態列會另外顯示 SocketCAN 介面異常。即使畫面數值仍在更新，也請留意此提示。「未更新」表示最近一次查詢失敗，顯示的是上次讀到的狀態。ERROR-PASSIVE 時先檢查馬達電源與接線。若持續異常或出現 BUS-OFF，先確認各軸已安全停止、允許中斷通訊，再由現場人員排查。用 <code>ip -details link show can0</code> 核對 UP 與 ERROR-ACTIVE。程式不會自動重設介面。Windows 的 gs_usb 讀不到介面狀態。</li>
 <li><b>還是不行</b>：幫助 → 匯出診斷包…，把 zip 連同操作步驟交給 Dexmart（見 7.4）。</li>
 </ol>
 
@@ -761,10 +761,12 @@ Net IO 有運轉輸入開著時切換目前軸：原本那一軸的輸入保持�
 <h1 id="s8">8. 已知限制</h1>
 <ul>
 <li>■／Esc 只送停止命令，不是硬體急停；必須隨時能切斷馬達電源。</li>
+<li>MIT 視窗較窄或字體較大時，狀態文字可能遮住同列的按鈕。請拉寬視窗，若仍看不清控制項，請勿操作。</li>
+<li>關閉主視窗時，程式會提示尚未回報的停止錯誤與未完成的停止作業。請在關閉前確認各軸已停止。視窗消失或沒有警告，都不能證明馬達已停止。</li>
 <li>第一次使用請空載，並把速度、力矩上限設低。</li>
 <li>CiA 402 力矩模式（PT）的限速、Homing 的逾時與行程上限由本程式執行：程式關閉或 CAN 斷線時不起作用（PT 驅動器保持最後的力矩，見 6.2）。</li>
 <li>FD 停不住 Net IO 與 Multi-Drive 啟動的運轉（見 6.3、6.5）。</li>
-<li>CiA 402 的停止與參數、監視的讀寫共用同一條 SDO 通道；停止字要等正在進行的那一筆交換結束（含分段讀取剩下的段落），那一筆沒有回覆時再多等一次 SDO 逾時（預設 1 秒）。需要立刻斷電時請用硬體急停或切斷電源。</li>
+<li>每個 CAN 節點有自己的 SDO 通道。停止優先於同一節點排隊中的一般讀寫，仍須等已開始的傳輸結束（含分段讀取）。若對方沒回覆，當筆交換可能等到逾時（預設 1 秒）。同一物件的同類回覆沒有交易序號，逾時後無法單靠回覆確認前後兩次寫入的結果。需要立刻斷電時請用硬體急停或切斷電源。</li>
 <li>MIT 的 Enable 還沒送完時按停止，馬達可能出力最多約 0.3 秒，之後程式再送一次停止。</li>
 <li>UART：一個序列埠只連一台驅動器；不能用 MIT、CiA 402 與 OD 分頁；Mini-Master 不送寫入（FC6）；不能開啟 .PEL2、.PEL 參數檔。</li>
 <li>存取等級只有 0 與 3，用來避免誤改，不是資安防護。</li>

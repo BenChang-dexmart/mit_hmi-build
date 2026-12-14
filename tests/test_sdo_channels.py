@@ -1,0 +1,291 @@
+"""Deterministic SDO routing and contention tests on the in-process transport."""
+
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
+
+from dexmart import Controller, MockDrive, sdo
+from dexmart.errors import SdoProtocolError, SessionClosedError, TransportError
+from dexmart.frame import Frame
+
+READ = sdo.upload_request(0x6041, 0)
+STOP = sdo.download_u16_request(0x6040, 0, 2)
+
+
+@pytest.fixture
+def bus():
+    with Controller.mock(MockDrive(6), MockDrive(7), sdo_timeout=1.5) as controller:
+        yield controller
+
+
+def test_another_nodes_silence_cannot_delay_a_stop(bus):
+    motor = bus.add_motor(6)
+    sent = threading.Event()
+    original = bus.transport.send
+
+    def hold(frame):
+        if frame.can_id == 0x607:
+            sent.set()
+        else:
+            original(frame)
+
+    bus.transport.send = hold
+    with ThreadPoolExecutor(2) as pool:
+        read = pool.submit(bus.session.sdo_exchange, 7, READ)
+        assert sent.wait(1)
+        stop = pool.submit(motor.cia402().quick_stop)
+        try:
+            stop.result(timeout=0.5)
+            assert Frame(0x606, STOP) in bus.transport.sent
+        finally:
+            original(Frame(0x607, READ))
+            read.result(timeout=2)
+
+
+def test_registered_sdo_stops_do_not_wait_for_another_nodes_reply(bus):
+    motors = [bus.add_motor(n) for n in (6, 7)]
+    for m in motors:
+        m.cia402().enabled = True
+    sent = threading.Event()
+    original = bus.transport.send
+    held = []
+
+    def hold(frame):
+        if frame.can_id == 0x606 and not held:
+            held.append(frame)
+        else:
+            original(frame)
+            if frame.can_id == 0x607:
+                sent.set()
+
+    bus.transport.send = hold
+    with ThreadPoolExecutor(1) as pool:
+        stops = pool.submit(bus.run_stops, motors)
+        try:
+            assert sent.wait(0.5)
+        finally:
+            if held:
+                original(held[0])
+        assert stops.result(timeout=2) == {}
+
+
+def test_stop_precedes_reads_already_queued_on_the_same_node(bus):
+    motor = bus.add_motor(6)
+    ready = threading.Barrier(5)
+
+    def read():
+        ready.wait(timeout=2)
+        bus.session.sdo_exchange(6, READ)
+
+    with ThreadPoolExecutor(5) as pool:
+        with bus.session.node_lock(6):
+            reads = [pool.submit(read) for _ in range(4)]
+            ready.wait(timeout=2)
+            time.sleep(0.03)
+            stop = pool.submit(motor.cia402().quick_stop)
+            deadline = time.monotonic() + 1
+            while not motor.stop_count:
+                assert time.monotonic() < deadline
+                time.sleep(0.001)
+        stop.result(timeout=2)
+        for job in reads:
+            job.result(timeout=2)
+    assert bus.transport.sent[0] == Frame(0x606, STOP)
+
+
+@pytest.mark.parametrize("stale", ["4b426000", "4b416001", "60416000", "80426000", "00000000"])
+def test_wrong_mux_class_or_segment_does_not_steal_an_upload(bus, stale):
+    send = bus.transport.send
+
+    def inject(frame):
+        bus.transport.inject_rx(Frame(0x586, bytes.fromhex(stale + "12345678")))
+        send(frame)
+
+    bus.transport.send = inject
+    reply = bus.session.sdo_exchange(6, READ)
+    assert reply[:4] == bytes.fromhex("4b416000")
+    assert bus.session.dropped == 1 and len(bus.transport.sent) == 1
+
+
+def test_a_late_read_cannot_acknowledge_a_download(bus):
+    def send(frame):
+        for data in ("4b406000ff000000", "6040600000000000"):
+            bus.transport.inject_rx(Frame(0x586, bytes.fromhex(data)))
+
+    bus.transport.send = send
+    assert bus.session.sdo_exchange(6, STOP)[0] == 0x60
+
+
+def test_only_foreign_replies_remain_a_protocol_error_without_extra_retries(bus):
+    motor = bus.add_motor(6)
+    sent = []
+    bus.session.sdo_timeout = 0.05
+
+    def send(frame):
+        sent.append(frame)
+        bus.transport.inject_rx(Frame(0x586, bytes.fromhex("4b42600000000000")))
+
+    bus.transport.send = send
+    with pytest.raises(SdoProtocolError):
+        motor.read_object(0x6041, 0)
+    assert len(sent) == 1
+
+
+@pytest.mark.parametrize("close", [True, False])
+def test_all_inflight_waiters_wake_on_close_or_receive_failure(bus, close):
+    barrier = threading.Barrier(3)
+    bus.transport.send = lambda frame: barrier.wait(timeout=1)
+    with ThreadPoolExecutor(2) as pool:
+        jobs = [pool.submit(bus.session.sdo_exchange, n, READ) for n in (6, 7)]
+        barrier.wait(timeout=1)
+        if close:
+            bus.session.close()
+        else:
+            bus.transport.rx_broken = True
+        for job in jobs:
+            with pytest.raises(SessionClosedError if close else TransportError):
+                job.result(timeout=0.5)
+
+
+def test_a_reply_before_the_gated_send_is_not_an_ack(bus):
+    session = bus.session
+    session.sdo_timeout = 0.25
+    reached = threading.Event()
+    old = session._control_lock
+
+    class Gate:
+        def __enter__(self):
+            reached.set()
+            return old.__enter__()
+
+        def __exit__(self, *args):
+            return old.__exit__(*args)
+
+    session._control_lock = Gate()
+    bus.transport.send = lambda frame: None
+    with ThreadPoolExecutor(1) as pool:
+        with old:
+            job = pool.submit(session.sdo_exchange, 6, STOP, gated=True)
+            assert reached.wait(1)
+            bus.transport.inject_rx(Frame(0x586, bytes.fromhex("6040600000000000")))
+            deadline = time.monotonic() + 0.2
+            while not session.dropped and time.monotonic() < deadline:
+                time.sleep(0.001)
+        with pytest.raises(sdo.SdoTimeoutError):
+            job.result(timeout=1)
+
+
+def test_existing_node_owner_can_finish_while_stop_waits(bus):
+    session = bus.session
+    motor = bus.add_motor(6)
+    got = threading.Event()
+
+    def owner():
+        with session.node_lock(6):
+            got.set()
+            deadline = time.monotonic() + 1
+            while not session.channel(6)._waiting:
+                assert time.monotonic() < deadline
+                time.sleep(0.001)
+            motor.read_object(0x6041, 0)
+
+    thread = threading.Thread(target=owner, daemon=True)
+    thread.start()
+    assert got.wait(1)
+
+    def request_stop():
+        with session.stops_first(6):
+            session.sdo_exchange(6, STOP)
+
+    stop = threading.Thread(target=request_stop, daemon=True)
+    stop.start()
+    thread.join(1)
+    stop.join(1)
+    assert not thread.is_alive() and not stop.is_alive()
+
+
+def test_batch_stop_preserves_the_callers_net_io_reentry_check(bus):
+    first, other = [bus.add_motor(n) for n in (6, 7)]
+    first._register_stop(first._net_io_off)
+    first._net_io_owner = threading.get_ident()
+    try:
+        errors = bus.run_stops([first, other])
+    finally:
+        first._net_io_owner = None
+    assert "stop= check" in errors[6][0]
+
+
+@pytest.mark.parametrize("stop", [False, True])
+def test_matching_ack_during_node_gate_wait_cannot_confirm_a_later_write(bus, monkeypatch, stop):
+    session = bus.session
+    session.sdo_timeout = 0.15
+    gate = session.channel(6).gate
+    submit = gate.submit
+    ack = Frame(0x586, bytes.fromhex("6040600000000000"))
+    observed = threading.Event()
+    session.subscribe(0x586, lambda frame: observed.set())
+    sent = []
+
+    def at_gate(epoch, send, frame):
+        bus.transport.inject_rx(ack)
+        observed.wait(0.25)
+        submit(epoch, send, frame)
+
+    monkeypatch.setattr(gate, "submit", at_gate)
+    bus.transport.send = sent.append
+    client = session.client(6, gated=not stop)
+    with pytest.raises(sdo.SdoTimeoutError):
+        if stop:
+            with session.stops_first(6):
+                client.write_u16(0x6040, 0, 2)
+        else:
+            client.write_u16(0x6040, 0, 7, epoch=gate.epoch)
+    assert observed.is_set() and len(sent) == 1
+
+
+def test_rx_tap_cannot_move_an_old_ack_to_a_new_exchange(bus):
+    session = bus.session
+    session.sdo_timeout = 0.2
+    received, sent = threading.Event(), threading.Event()
+
+    def tap(direction, frame):
+        if direction == "rx":
+            received.set()
+            sent.wait(1)
+
+    session.tap = tap
+    bus.transport.send = lambda frame: sent.set()
+    bus.transport.inject_rx(Frame(0x586, bytes.fromhex("6040600000000000")))
+    assert received.wait(1)
+    with pytest.raises(sdo.SdoTimeoutError):
+        session.sdo_exchange(6, STOP)
+    assert sent.is_set()
+
+
+def test_rx_tap_outliving_the_first_download_cannot_confirm_the_second(bus):
+    session = bus.session
+    session.sdo_timeout = 0.3
+    received, second = threading.Event(), threading.Event()
+    sent = []
+
+    def tap(direction, frame):
+        if direction == "rx":
+            received.set()
+            second.wait(2)
+
+    def send(frame):
+        sent.append(frame)
+        if len(sent) == 1:
+            bus.transport.inject_rx(Frame(0x586, bytes.fromhex("6040600000000000")))
+            assert received.wait(1)
+        else:
+            second.set()
+
+    session.tap = tap
+    bus.transport.send = send
+    for _ in range(2):
+        with pytest.raises(sdo.SdoTimeoutError):
+            session.sdo_exchange(6, STOP)
+    assert len(sent) == 2

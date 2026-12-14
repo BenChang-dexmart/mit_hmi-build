@@ -317,6 +317,13 @@ def em(n: float) -> int:
     return round(n * tkfont.nametofont("TkDefaultFont").measure("字"))
 
 
+def cancel_timers_before_exit(root) -> None:
+    """Only for a whole Tk interpreter at exit. A widget destroy deletes its Python
+    commands, but Tcl timers referencing them may still fire in a later mainloop."""
+    for timer in root.tk.splitlist(root.tk.call("after", "info")):
+        root.tk.call("after", "cancel", timer)
+
+
 def modal(win, master):
     """transient + grab once the window is mapped (grab_set on an unmapped window raises 'not viewable')."""
     win.transient(master)

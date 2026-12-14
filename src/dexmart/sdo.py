@@ -3,6 +3,7 @@
 import struct
 import threading
 from collections.abc import Callable
+from dataclasses import dataclass
 
 from .errors import ConfigError, SdoAbortError, SdoProtocolError, SdoTimeoutError
 
@@ -41,7 +42,25 @@ ABORT_CODES = {  # §4.4
     0x08000024: "No data available",
 }
 
-Exchange = Callable[[int, bytes], bytes]
+Exchange = Callable[..., bytes]
+
+
+@dataclass(frozen=True, slots=True)
+class Download:
+    """One immutable expedited write, including the generation captured by the caller."""
+
+    node: int
+    index: int
+    sub: int
+    data: bytes
+    epoch: int | None
+
+    @property
+    def value(self) -> int:
+        return int.from_bytes(self.data, "little")
+
+    def encode(self) -> bytes:
+        return download_request(self.index, self.sub, self.data)
 
 
 class _ToggleError(SdoProtocolError):
@@ -84,6 +103,19 @@ def download_u16_request(index: int, sub: int, value: int) -> bytes:
     return download_request(index, sub, _pack(value, 2))
 
 
+def answers(request: bytes, reply: bytes, mux: bytes | None = None) -> bool:
+    """Route identifiable replies only. Leave malformed frames to the client's protocol checks."""
+    if len(reply) != 8 or len(request) != 8:
+        return True
+    cmd, response = request[0] >> 5, reply[0] >> 5
+    if response == 4:
+        expected = mux if cmd == 3 else request[1:4]
+        return expected is None or reply[1:4] == expected
+    if cmd == 3:
+        return response == 0 and (request[0] ^ reply[0]) & 0x10 == 0
+    return response == {1: 3, 2: 2}.get(cmd) and reply[1:4] == request[1:4]
+
+
 class SdoClient:
     """SDO client for one node. `exchange` sends one request and returns the matching 8-byte reply."""
 
@@ -95,23 +127,30 @@ class SdoClient:
         send: Callable[[int, bytes], None] | None = None,
         upload_retries: int = 2,
         let_stops_go: Callable[[], None] = lambda: None,
+        transfer=None,
     ):
         if type(upload_retries) is not int or upload_retries < 0:
             raise ConfigError(f"upload_retries must be an int >= 0, not {upload_retries!r}")
         self._exchange = exchange
         self._send = send  # one request without waiting for a reply (client abort); None = never sent
         self._let_stops_go = let_stops_go
+        self._transfer = transfer or self._locked
         self.node = node
         # Extra upload attempts after an SdoTimeoutError (a lost frame). Downloads are never retried.
         self.upload_retries = upload_retries
         # One transfer at a time per node: segments of two uploads must never interleave.
         self._lock = lock if lock is not None else threading.RLock()
 
-    def _call(self, index: int, sub: int, request: bytes) -> bytes:
+    def _locked(self, action, *args):
+        self._let_stops_go()
+        with self._lock:
+            return action(*args)
+
+    def _call(self, index: int, sub: int, request: bytes | Download) -> bytes:
         reply = self._exchange(self.node, request)
         if len(reply) != 8:
             raise SdoProtocolError(f"node {self.node}: SDO reply length {len(reply)}")
-        if reply[0] >> 5 == 4:
+        if reply[0] == 0x80:
             code = struct.unpack_from("<I", reply, 4)[0]
             if reply[1:4] != _mux(index, sub):
                 # Real aborts echo the request mux (bench candump 2026-10-05; the v8 §4.4 example does not).
@@ -122,8 +161,8 @@ class SdoClient:
             raise SdoAbortError(self.node, index, sub, code, ABORT_CODES.get(code, "unknown abort code"))
         return reply
 
-    def _check_initiate(self, index: int, sub: int, reply: bytes, scs: int) -> None:
-        if reply[0] >> 5 != scs:
+    def _check_initiate(self, index: int, sub: int, reply: bytes, command: int, *, mask: int = 0xFF) -> None:
+        if reply[0] & mask != command:
             raise SdoProtocolError(f"node {self.node}: unexpected SDO command byte 0x{reply[0]:02X}")
         if reply[1:4] != _mux(index, sub):
             raise SdoProtocolError(
@@ -136,19 +175,15 @@ class SdoClient:
         the retries."""
         # ponytail: fixed count, no backoff; a loss burst longer than ~3 sdo_timeouts still fails
         for _ in range(self.upload_retries):
-            self._let_stops_go()
-            with self._lock:
-                try:
-                    return self._upload(index, sub)
-                except SdoTimeoutError:
-                    pass
-        self._let_stops_go()
-        with self._lock:
-            return self._upload(index, sub)
+            try:
+                return self._transfer(self._upload, index, sub)
+            except SdoTimeoutError:
+                pass
+        return self._transfer(self._upload, index, sub)
 
     def _upload(self, index: int, sub: int) -> bytes:
         reply = self._call(index, sub, upload_request(index, sub))
-        self._check_initiate(index, sub, reply, scs=2)
+        self._check_initiate(index, sub, reply, 0x40, mask=0xE0)
         cmd = reply[0]
         expedited, sized = bool(cmd & 0x02), bool(cmd & 0x01)
         if expedited:
@@ -225,18 +260,23 @@ class SdoClient:
             return struct.unpack("<I", data)[0]
         raise SdoProtocolError(f"node {self.node} {index:04X}h:{sub:02X}h: expected u32, got {data.hex(' ')}")
 
-    def write_u8(self, index: int, sub: int, value: int) -> None:
-        self._download(index, sub, _pack(value, 1))
+    def write_u8(self, index: int, sub: int, value: int, *, epoch=None) -> None:
+        self._download(index, sub, _pack(value, 1), epoch)
 
-    def write_u16(self, index: int, sub: int, value: int) -> None:
-        self._download(index, sub, _pack(value, 2))
+    def write_u16(self, index: int, sub: int, value: int, *, epoch=None) -> None:
+        self._download(index, sub, _pack(value, 2), epoch)
 
-    def write_u32(self, index: int, sub: int, value: int) -> None:
-        self._download(index, sub, _pack(value, 4))
+    def write_u32(self, index: int, sub: int, value: int, *, epoch=None) -> None:
+        self._download(index, sub, _pack(value, 4), epoch)
 
-    def _download(self, index: int, sub: int, data: bytes) -> None:
-        request = download_request(index, sub, data)
-        self._let_stops_go()
-        with self._lock:
-            reply = self._call(index, sub, request)
-            self._check_initiate(index, sub, reply, scs=3)
+    def _download(self, index: int, sub: int, data: bytes, epoch) -> None:
+        self.submit_download(Download(self.node, index, sub, data, epoch))
+
+    def submit_download(self, request: Download) -> None:
+        """Queue one write and return only after checking its acknowledgement."""
+        if request.node != self.node:
+            raise ConfigError("download belongs to a different node")
+        # Standalone SDO clients retain their bytes-only exchange callback.
+        payload = request.encode() if request.epoch is None else request
+        reply = self._transfer(self._call, request.index, request.sub, payload)
+        self._check_initiate(request.index, request.sub, reply, 0x60)

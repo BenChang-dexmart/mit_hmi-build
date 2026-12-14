@@ -1,0 +1,186 @@
+# ruff: noqa: F811  (imported Tk fixtures)
+"""An error delivered only through a later Tk timer is lost at exit."""
+
+import threading
+from types import MethodType
+
+import pytest
+from test_hmi import _connect, _until, app, multi  # noqa: F401
+
+
+def _record(window, monkeypatch):
+    events = []
+
+    def alert(title, text, **kwargs):
+        assert threading.current_thread() is threading.main_thread()
+        events.append(text)
+
+    monkeypatch.setattr("tkinter.messagebox.showerror", alert)
+    destroy = window.destroy
+
+    def finish():
+        events.append("destroy")
+        destroy()
+        window._quit = lambda: None  # the fixture would otherwise quit the destroyed root again
+
+    monkeypatch.setattr(window, "destroy", finish)
+    return events
+
+
+def _fail(motor, reason):
+    def stop(self):
+        raise TimeoutError(reason)
+
+    motor._register_stop(MethodType(stop, motor))
+
+
+@pytest.mark.parametrize("before", ["none", "stop", "disconnect"])
+def test_exit_reports_unconfirmed_stop_before_destroy(app, monkeypatch, before):
+    _connect(app)
+    events = _record(app, monkeypatch)
+    _fail(app.motor, "lost acknowledgement")
+    if before == "stop":
+        app.emergency_stop()
+    if before == "disconnect":
+        app.disconnect()
+    for thread in app.stop_threads:
+        thread.join(3)
+        assert not thread.is_alive()
+    app._quit()
+    assert len(events) == 2 and events[-1] == "destroy"
+    assert "Node 6" in events[0] and events[0].count("lost acknowledgement") == 1
+
+
+def test_exit_reports_errors_from_close_itself(multi, monkeypatch):
+    events = _record(multi, monkeypatch)
+    controller = multi.controller
+
+    def only_close_fails(motors):
+        if threading.current_thread() is threading.main_thread():
+            return {6: ["first"], 7: ["second"]}
+        return {}
+
+    monkeypatch.setattr(controller, "run_stops", only_close_fails)
+    multi._quit()
+    assert len(events) == 2 and events[-1] == "destroy"
+    assert "Node 6: first" in events[0] and "Node 7: second" in events[0]
+    assert controller.transport.closed
+
+
+def test_exit_does_not_erase_an_earlier_failure_when_close_succeeds(app, monkeypatch):
+    _connect(app)
+    events = _record(app, monkeypatch)
+    motor = app.motor
+
+    def single_failure(self):
+        self._stop_actions.remove(action)
+        raise TimeoutError("first attempt")
+
+    action = MethodType(single_failure, motor)
+    motor._register_stop(action)
+    app.emergency_stop()
+    app.stop_threads[0].join(3)
+    app._quit()
+    assert len(events) == 2 and "first attempt" in events[0]
+
+
+def test_exit_does_not_block_on_pending_stop_or_silently_claim_success(app, monkeypatch):
+    _connect(app)
+    events = _record(app, monkeypatch)
+    entered, release = threading.Event(), threading.Event()
+
+    def delayed(motor):
+        entered.set()
+        release.wait(5)
+
+    app._start_net_io_stops([app.motor], delayed)
+    assert entered.wait(2)
+    pending = app.stop_threads[0]
+    try:
+        app._quit()
+        assert pending.is_alive()
+        assert len(events) == 2 and "Node 6" in events[0] and "未完成" in events[0]
+    finally:
+        release.set()
+        pending.join(2)
+
+
+def test_exit_does_not_repeat_a_delivered_alert(app, monkeypatch):
+    _connect(app)
+    events = _record(app, monkeypatch)
+
+    def failure(motor):
+        raise TimeoutError("already shown")
+
+    app._start_net_io_stops([app.motor], failure)
+    _until(app, lambda: events)
+    app._quit()
+    assert len(events) == 2 and events[-1] == "destroy" and "already shown" in events[0]
+
+
+def test_clean_exit_has_no_alarm(app, monkeypatch):
+    _connect(app)
+    events = _record(app, monkeypatch)
+    app._quit()
+    assert events == ["destroy"]
+
+
+def test_exit_keeps_a_uart_free_alert_queued_just_before_quit(app, monkeypatch):
+    app.settings.update(backend="mock-uart", channel="mock", nodes="6")
+    _connect(app)
+    events = _record(app, monkeypatch)
+    monkeypatch.setattr(app.minimaster, "_free_uart", lambda transport: ["SubID 6: no reply"])
+    app.disconnect()
+    app._quit()
+    assert any("FREE" in text and "SubID 6" in text for text in events[:-1])
+
+
+def test_exit_displays_a_close_exception_even_after_a_successful_stop(app, monkeypatch):
+    _connect(app)
+    close = app.controller.close
+    events = _record(app, monkeypatch)
+
+    def broken_close():
+        close()
+        raise OSError("close failed")
+
+    monkeypatch.setattr(app.controller, "close", broken_close)
+    app._quit()
+    assert "Node 6" in events[0] and "close failed" in events[0]
+
+
+def test_real_mock_disconnect_close_error_is_visible_without_a_tk_timer(app, monkeypatch):
+    _connect(app)
+    events = _record(app, monkeypatch)
+    controller = app.controller
+    original = controller.run_stops
+
+    def fail_in_worker(motors):
+        if threading.current_thread() is app.worker._thread:
+            return {6: ["close retry rejected"]}
+        return original(motors)
+
+    monkeypatch.setattr(controller, "run_stops", fail_in_worker)
+    app.disconnect()
+    # Ensure the close completed but leave both Tk result deliveries queued.
+    closed = threading.Event()
+    app.worker.submit(closed.set)
+    assert closed.wait(3)
+    app._quit()
+    assert "close retry rejected" in events[0] and events[-1] == "destroy"
+
+
+def test_exit_alert_can_neither_reenter_close_nor_restart_control(app, monkeypatch):
+    _connect(app)
+    _fail(app.motor, "timeout")
+    controller = app.controller
+    events = _record(app, monkeypatch)
+
+    def alert(*args, **kwargs):
+        events.append("warning")
+        assert controller.transport.closed
+        app._quit()
+
+    monkeypatch.setattr("tkinter.messagebox.showerror", alert)
+    app._quit()
+    assert events == ["warning", "destroy"]

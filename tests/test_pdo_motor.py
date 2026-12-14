@@ -237,7 +237,9 @@ def test_stop_landing_during_a_cia402_rpdo_is_resent(rig):
         real(action)
 
     motor._register_stop = register
-    motor.send_rpdo(2, [0x0F], confirm=True)
+    with pytest.raises(SafetyError, match="stop"):
+        motor.send_rpdo(2, [0x0F], confirm=True)
+    assert not drive.rpdo_log
     motor._register_stop = real
     assert controller.transport.sent[-1].data[:5] == bytes([0x2B, 0x40, 0x60, 0x00, 0x02])  # quick stop again
 
@@ -259,7 +261,9 @@ def test_halt_racing_an_rpdo_is_not_resent_as_0x10f_from_a_lower_state(rig):
         real(action)
 
     motor._register_stop = register
-    motor.send_rpdo(2, [0x07], confirm=True)
+    with pytest.raises(SafetyError, match="stop"):
+        motor.send_rpdo(2, [0x07], confirm=True)
+    assert not drive.rpdo_log
     motor._register_stop = real
     assert cia.state() != "operation_enabled"  # resent as quick stop, not 0x10F (transition 4)
     assert drive.controlwords[-1] == cia402.QUICK_STOP
@@ -283,7 +287,9 @@ def test_disable_operation_racing_an_rpdo_is_resent_without_trusting_a_stale_sta
         real(action)
 
     motor._register_stop = register
-    motor.send_rpdo(2, [0x0F], confirm=True)
+    with pytest.raises(SafetyError, match="stop"):
+        motor.send_rpdo(2, [0x0F], confirm=True)
+    assert not drive.rpdo_log
     motor._register_stop = real
     del cia.state
     assert drive.controlwords[-1] == cia402.QUICK_STOP
@@ -314,7 +320,14 @@ def test_send_rpdo_with_expect_mapping_still_refuses_multidrive_commands(rig):
     with pytest.raises(TypeError):  # the mapping check is private to the Multi-Drive object now
         motor.send_rpdo(1, [10, 0, 3000], confirm=True, expect_mapping=MULTI_DRIVE_MAPPING)
     with pytest.raises(SafetyError, match="Multi-Drive"):
-        motor._send_rpdo(1, [10, 0, 3000], confirm=True, signed=None, expect_mapping=MULTI_DRIVE_MAPPING)
+        motor._send_rpdo(
+            1,
+            [10, 0, 3000],
+            confirm=True,
+            signed=None,
+            expect_mapping=MULTI_DRIVE_MAPPING,
+            epoch=motor.stop_count,
+        )
     assert not motor.enable_attempted and drive.od.get((0x3051, 3), 0) == 0
 
 

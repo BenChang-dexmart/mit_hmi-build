@@ -637,3 +637,102 @@ def test_a_multi_drive_preparation_that_needed_no_lift_outlives_the_level(level3
     md.jog(0, confirm=True)
     assert drive.rpdo_log[-1][1] == {(0x3051, 1): multidrive.code("JG"), (0x3051, 2): 0, (0x3051, 3): 0}
     md.free()
+
+
+@pytest.mark.parametrize("velocity", [True, False])
+def test_stop_target_does_not_consult_level_after_lifted_prepare(level3, velocity, monkeypatch):
+    controller, motor, drive = level3
+    controller.unrestricted = True
+    drive.ram[(1, 11)] = 6
+    c = motor.cia402()
+    c.prepare()
+    c.set_mode(cia402.PROFILE_VELOCITY if velocity else cia402.PROFILE_TORQUE, confirm=True)
+    c.enable_operation(confirm=True)
+    controller.unrestricted = False
+    assert not c.prepared
+    start = len(controller.transport.sent)
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            Motor, "unrestricted", property(lambda self: pytest.fail("stop read level")), raising=False
+        )
+        if velocity:
+            c.zero_velocity()
+        else:
+            c.zero_torque()
+    assert _downloads(controller, start) == [(0x60FF if velocity else 0x6071, 0)]
+    assert not c.prepared
+
+
+def test_failed_free_remains_reportable_after_level3_remap(level3):
+    controller, motor, _ = level3
+    md, n, _ = _jogging(level3)
+    controller.transport.fail_send = True
+    try:
+        with pytest.raises(DexmartError):
+            md.free()
+    finally:
+        controller.transport.fail_send = False
+    motor.write_object(_entry(0x1400 + n - 1, 2), 255, confirm=True)
+    assert md.running
+    assert "FREE not sent" in controller.run_stops([motor])[6][0]
+
+
+def test_a_returning_free_does_not_clear_a_newer_run(level3, monkeypatch):
+    controller, motor, drive = level3
+    md, _, _ = _jogging(level3)
+    send = motor._session.send_best_effort
+
+    def after_send(frame):
+        send(frame)
+        md.jog(30, confirm=True)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(motor._session, "send_best_effort", after_send)
+        md.free()
+    assert md.running and _last_command(drive) == multidrive.code("JG")
+    assert controller.run_stops([motor]) == {}
+    assert not md.running and _last_command(drive) == multidrive.code("FREE")
+
+
+def test_registered_stops_never_read_the_level(level3, monkeypatch):
+    controller, motor, drive = level3
+    md, _, _ = _jogging(level3)
+    motor.write_net_io(1, confirm=True)
+    c = motor.cia402()
+    c.quick_stop()
+    with monkeypatch.context() as patch:
+        for attr in ("unrestricted", "access_level"):
+            patch.setattr(Motor, attr, property(lambda self: pytest.fail("stop read level")), raising=False)
+        assert controller.run_stops([motor]) == {}
+    assert not md.running and not c.enabled and not motor.net_io_on
+    assert drive.od[(0x3014, 0)] == 0 and _last_command(drive) == multidrive.code("FREE")
+
+
+def test_unrestricted_does_not_turn_wrong_mode_zero_into_success(cia):
+    controller, _, _, c = cia
+    controller.unrestricted = True
+    c.set_mode(cia402.PROFILE_POSITION, confirm=True)
+    start = len(controller.transport.sent)
+    with pytest.raises(SafetyError, match="PV or CSV"):
+        c.zero_velocity()
+    assert not _downloads(controller, start)
+
+
+def test_free_commit_cancels_a_request_captured_after_stop_announcement(level3, monkeypatch):
+    from dexmart.errors import MotionCancelled
+
+    controller, motor, _ = level3
+    md, _, _ = _jogging(level3)
+    submit = controller.session.send_stop
+    captured = []
+
+    def after_announcement(node, frame):
+        captured.append(motor.stop_count)
+        submit(node, frame)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(controller.session, "send_stop", after_announcement)
+        md.free()
+    assert len(captured) == 1 and not md.running
+    with pytest.raises(MotionCancelled):
+        motor._gate.check(captured[0])

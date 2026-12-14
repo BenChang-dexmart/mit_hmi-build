@@ -113,8 +113,8 @@ def test_a_stop_that_lands_during_a_cia402_object_write_is_sent_again(od):
     cia = motor.cia402()
     real = motor._download
 
-    def racing(index, sub, value, what, size=2):
-        real(index, sub, value, what, size)
+    def racing(index, sub, value, what, size=2, **kwargs):
+        real(index, sub, value, what, size, **kwargs)
         cia.quick_stop()  # an emergency stop on its own thread, just after the write went out
 
     motor._download = racing
@@ -130,8 +130,8 @@ def _flag_a_stop_after_the_download(motor, then=lambda: None) -> list[bool]:
     flagged: list[bool] = []
     real = motor._download
 
-    def racing(index, sub, value, what, size=2):
-        real(index, sub, value, what, size)
+    def racing(index, sub, value, what, size=2, **kwargs):
+        real(index, sub, value, what, size, **kwargs)
         then()
         flagged.append(True)
 
@@ -275,10 +275,10 @@ def _time_out_the_download_under_a_stop(motor, drive, transport, *, bus_gone: bo
     flagged: list[bool] = []
     real = motor._download
 
-    def racing(index, sub, value, what, size=2):
+    def racing(index, sub, value, what, size=2, **kwargs):
         drive.inject = "sdo_timeout"
         try:
-            real(index, sub, value, what, size)
+            real(index, sub, value, what, size, **kwargs)
         finally:
             flagged.append(True)
             transport.fail_send = bus_gone

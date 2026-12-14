@@ -60,9 +60,6 @@
   "merge_settings: SIM105: Use `contextlib.suppress(ValueError)` instead of `try`-`except`-`pass`"
  ],
  "src/dexmart_hmi/app.py": [
-  "App._emergency_stop: SIM105: Use `contextlib.suppress(Exception)` instead of `try`-`except`-`pass`",
-  "App._emergency_stop: SIM105: Use `contextlib.suppress(Exception)` instead of `try`-`except`-`pass`",
-  "App._quit: SIM105: Use `contextlib.suppress(Exception)` instead of `try`-`except`-`pass`",
   "App.connect.open_bus: B018: Found useless expression. Either assign it to a variable or remove it.",
   "App.connect: C901: `connect` is too complex",
   "App.probe.alive: B018: Found useless expression. Either assign it to a variable or remove it.",
@@ -76,6 +73,9 @@
   "ConnectDialog._saved_link: SIM105: Use `contextlib.suppress(KeyError, ValueError)` instead of `try`-`except`-`pass`",
   "ConnectDialog._search_done: C901: `_search_done` is too complex",
   "ConnectDialog._search_done: SIM105: Use `contextlib.suppress(tk.TclError)` instead of `try`-`except`-`pass`"
+ ],
+ "src/dexmart_hmi/calc_dialog.py": [
+  "CalcDialog._ok: C901: `_ok` is too complex"
  ],
  "src/dexmart_hmi/copy_params.py": [
   "CopyDialog.compare: C901: `compare` is too complex",
@@ -109,17 +109,26 @@
   "MitGroupPage.enable.go: C901: `go` is too complex",
   "MitGroupPage.enable: C901: `enable` is too complex"
  ],
+ "src/dexmart_hmi/mit_page.py": [
+  "MitPage.enable: C901: `enable` is too complex"
+ ],
+ "src/dexmart_hmi/monitor_page.py": [
+  "MonitorPage.toggle_logger: SIM115: Use a context manager for opening files"
+ ],
  "src/dexmart_hmi/multidrive_window.py": [
   "MultiDrivePage._send_uart: C901: `_send_uart` is too complex",
   "MultiDrivePage.send_commands.job: C901: `job` is too complex",
   "MultiDrivePage.send_commands: C901: `send_commands` is too complex"
+ ],
+ "src/dexmart_hmi/net_io_page.py": [
+  "NetIoPage._send: C901: `_send` is too complex",
+  "NetIoPage.refresh: C901: `refresh` is too complex"
  ],
  "src/dexmart_hmi/od_page.py": [
   "OdPage._start: C901: `_start` is too complex",
   "build_rows: SIM102: Use a single `if` statement instead of nested `if` statements"
  ],
  "src/dexmart_hmi/pages.py": [
-  "CalcDialog._ok: C901: `_ok` is too complex",
   "Cia402Page._poll.read: SIM105: Use `contextlib.suppress(SdoAbortError, SdoProtocolError)` instead of `try`-`except`-`pass`",
   "Cia402Page.do_enable.job: C901: `job` is too complex",
   "Cia402Page.do_enable: C901: `do_enable` is too complex",
@@ -143,12 +152,10 @@
   "Cia402Page.do_setpoint: RET502: Do not implicitly `return None` in function able to return non-`None` value",
   "Cia402Page.do_setpoint: RET503: Missing explicit `return` at the end of function able to return non-`None` value",
   "Cia402Page.pick_mode: RET503: Missing explicit `return` at the end of function able to return non-`None` value",
+  "OverviewWindow._tick.fill: B905: `zip()` without an explicit `strict=` parameter"
+ ],
+ "src/dexmart_hmi/params_page.py": [
   "FileWindow.write_all: C901: `write_all` is too complex",
-  "MitPage.enable: C901: `enable` is too complex",
-  "MonitorPage.toggle_logger: SIM115: Use a context manager for opening files",
-  "NetIoPage._send: C901: `_send` is too complex",
-  "NetIoPage.refresh: C901: `refresh` is too complex",
-  "OverviewWindow._tick.fill: B905: `zip()` without an explicit `strict=` parameter",
   "ParamsPage.on_connected: C901: `on_connected` is too complex"
  ],
  "src/dexmart_hmi/search.py": [
@@ -177,8 +184,12 @@
   "direct_boxes: SIM114: Combine `if` branches using logical `or` operator"
  ],
  "tests/test_hmi.py": [
-  "_md_two_axes: B905: `zip()` without an explicit `strict=` parameter",
-  "test_minimaster_mit_frame_that_reencodes_differently_is_refused.<lambda>: B023: Function definition does not bind loop variable `sent`",
+  "_md_two_axes: B905: `zip()` without an explicit `strict=` parameter"
+ ],
+ "tests/test_hmi_multidrive.py": [
+  "test_minimaster_mit_frame_that_reencodes_differently_is_refused.<lambda>: B023: Function definition does not bind loop variable `sent`"
+ ],
+ "tests/test_hmi_parameters.py": [
   "test_mit_page_slider_dragged_to_an_end_stays_inside_the_field_range: B905: `zip()` without an explicit `strict=` parameter"
  ],
  "tests/test_mit.py": [

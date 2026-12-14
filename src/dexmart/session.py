@@ -1,23 +1,27 @@
 """Owns the transport and the only RX thread; routes SDO replies and MIT feedback by CAN id."""
 
 import contextlib
+import functools
 import logging
 import math
 import queue
 import threading
 import time
 from collections.abc import Callable
+from typing import Protocol, cast
 
+from .control import NodeGate
 from .errors import (
     ClosedBeforeSendError,
     ConfigError,
+    SdoProtocolError,
     SdoTimeoutError,
     SendTimeoutError,
     SessionClosedError,
     TransportError,
 )
 from .frame import Frame
-from .sdo import RX_BASE, TX_BASE
+from .sdo import RX_BASE, TX_BASE, Download, SdoClient, abort_request, answers
 from .transport import WriteTimeoutError
 
 log = logging.getLogger(__name__)
@@ -29,16 +33,65 @@ SDO_TIMEOUTS_A_STOP_KEEPS_OTHERS_WAITING = 2
 
 
 class _StopUnderWay:
-    __slots__ = ("since", "thread")
+    __slots__ = ("since", "thread", "node")
 
-    def __init__(self) -> None:
-        self.thread = threading.get_ident()
+    def __init__(self, node=None) -> None:
+        self.node = node
+        self.thread = threading.current_thread()
         self.since = time.monotonic()
 
 
+class _NativeRLock(Protocol):
+    def _is_owned(self) -> bool: ...
+
+
+class SdoChannel:
+    """The native lock covers a whole transfer. A stop advertises only while taking it.
+    Even an interrupted wait leaves no locked ticket behind to block other transfers."""
+
+    def __init__(self, session, node: int):
+        self.session = session
+        self.node = node
+        self.gate = NodeGate(node)
+        self.lock = threading.RLock()
+        self.owned = cast(_NativeRLock, self.lock)._is_owned
+        self._waiting: set = set()
+        self.mux: bytes | None = None
+
+    def run(self, action, *args):
+        # An existing owner must finish its transfer before a waiting stop can proceed.
+        # CPython's native RLock exposes the same ownership check used by Condition.
+        if self.owned():
+            return action(*args)
+        if self.session.is_stopping(self.node):
+            ticket = threading.Lock()
+            with ticket:
+                try:
+                    self._waiting.add(ticket)
+                    with self.lock:
+                        return action(*args)
+                finally:
+                    self._waiting.discard(ticket)
+        self.session.let_stops_go(self.node)
+        while True:
+            with self.lock:
+                waiting = next((t for t in self._waiting.copy() if t.locked()), None)
+                if waiting is None:
+                    return action(*args)
+            # A stop joined while we waited. Yield without holding the transfer lock.
+            with waiting:
+                pass
+
+
+class _Pending:
+    def __init__(self, request, mux):
+        self.request, self.mux = request, mux
+        self.replies: queue.Queue = queue.Queue()
+        self.foreign = False
+
+
 class Session:
-    """One CAN link. At most one SDO request/reply exchange runs at a time; a multi-frame transfer releases
-    the bus between segments and is kept atomic per node by node_lock()."""
+    """One CAN link, one RX thread and one independent SDO transfer per node."""
 
     def __init__(self, transport, *, sdo_timeout: float = 1.0, poll: float = 0.05):
         if not (isinstance(sdo_timeout, (int, float)) and math.isfinite(sdo_timeout) and sdo_timeout > 0):
@@ -51,13 +104,11 @@ class Session:
         # thread, after the send). For a bus monitor; it must be quick and it cannot change the routing.
         self.tap: Callable[[str, Frame], None] | None = None
         self._poll = poll
-        self._sdo_lock = threading.Lock()
+        self._routing = threading.Lock()
+        self._pending: dict[int, _Pending] = {}
         self._stops_under_way: set[_StopUnderWay] = set()
-        self._sdo_replies: queue.Queue = queue.Queue()
-        self._sdo_expect: int | None = None
+        self._channels: dict[int, SdoChannel] = {}
         self._handlers: dict[int, Callable[[Frame], None]] = {}
-        self._node_locks: dict[int, threading.RLock] = {}
-        self._node_locks_guard = threading.Lock()
         self._close_lock = threading.Lock()
         self._closed = threading.Event()
         self._control_stopped = threading.Event()
@@ -65,27 +116,46 @@ class Session:
         self._thread = threading.Thread(target=self._rx_loop, name="dexmart-rx", daemon=True)
         self._thread.start()
 
+    def channel(self, node: int) -> SdoChannel:
+        with self._routing:
+            if node not in self._channels:
+                self._channels[node] = SdoChannel(self, node)
+            return self._channels[node]
+
     def node_lock(self, node: int) -> threading.RLock:
-        """Lock that keeps one multi-frame SDO transfer per node atomic (shared by all clients of the node)."""
-        with self._node_locks_guard:
-            return self._node_locks.setdefault(node, threading.RLock())
+        return self.channel(node).lock
+
+    def client(self, node: int, *, gated=False, upload_retries=2) -> SdoClient:
+        channel = self.channel(node)
+        return SdoClient(
+            functools.partial(self._exchange, gated=gated),
+            node,
+            channel.lock,
+            send=self.sdo_send,
+            upload_retries=upload_retries,
+            transfer=channel.run,
+        )
+
+    def is_stopping(self, node: int) -> bool:
+        me = threading.current_thread()
+        return any(s.thread is me and s.node in (None, node) for s in self._stops_under_way.copy())
 
     @contextlib.contextmanager
-    def stops_first(self):
-        stop = _StopUnderWay()
+    def stops_first(self, node=None):
+        stop = _StopUnderWay(node)
         try:
             self._stops_under_way.add(stop)
             yield
         finally:
             self._stops_under_way.discard(stop)
 
-    def let_stops_go(self) -> None:
+    def let_stops_go(self, node=None) -> None:
         if not self._stops_under_way:
             return
-        me = threading.get_ident()
+        me = threading.current_thread()
         waits_until = time.monotonic() + SECONDS_A_TRANSFER_WAITS_FOR_STOPS
         while (now := time.monotonic()) < waits_until:
-            stops = self._stops_under_way.copy()
+            stops = [s for s in self._stops_under_way.copy() if s.node in (None, node)]
             still_counts_since = now - SDO_TIMEOUTS_A_STOP_KEEPS_OTHERS_WAITING * self.sdo_timeout
             if any(stop.thread == me for stop in stops):
                 return
@@ -108,20 +178,41 @@ class Session:
                 if not self._closed.is_set():
                     self.failure = exc
                     log.error("CAN receive failed: %s", exc)
-                    self._sdo_replies.put(_RX_FAILED)
+                    self._wake_all(_RX_FAILED)
                 return
             if frame is None:
                 continue
+            # Bind at reception. A monitor callback can outlive the exchange that saw this frame.
+            recipient = None
+            if RX_BASE < frame.can_id <= RX_BASE + 127:
+                with self._routing:
+                    recipient = self._pending.get(frame.can_id)
             self._tap("rx", frame)
-            if frame.can_id == self._sdo_expect:
-                self._sdo_replies.put(frame.data)
-            elif (handler := self._handlers.get(frame.can_id)) is not None:
+            if recipient is not None and self._route(frame, recipient):
+                continue
+            if (handler := self._handlers.get(frame.can_id)) is not None:
                 try:
                     handler(frame)
                 except Exception:
                     log.exception("handler for CAN id 0x%X failed", frame.can_id)
             else:
                 self.dropped += 1
+
+    def _wake_all(self, reason):
+        with self._routing:
+            for pending in self._pending.values():
+                pending.replies.put(reason)
+
+    def _route(self, frame: Frame, pending: _Pending) -> bool:
+        with self._routing:
+            if self._pending.get(frame.can_id) is not pending:
+                return False
+            if answers(pending.request, frame.data, pending.mux):
+                pending.replies.put(frame.data)
+            else:
+                self.dropped += 1
+                pending.foreign = True
+            return True
 
     def _check_open(self) -> None:
         if self._closed.is_set():
@@ -158,12 +249,27 @@ class Session:
         with self._control_lock:
             self._control_stopped.set()
 
-    def send(self, frame: Frame) -> None:
+    def send(self, frame: Frame, *, motion: tuple[int, int | None] | None = None, group=None) -> None:
         with self._control_lock:
             self._check_open()
             if self._control_stopped.is_set():
                 raise SessionClosedError("session is closing; control frames are refused")
-            self._send(frame)
+            if motion is not None:
+                node, epoch = motion
+                self.channel(node).gate.submit(epoch, self._send, frame)
+            elif group:
+                with contextlib.ExitStack() as stack:
+                    gates = [(self.channel(n).gate, group[n]) for n in sorted(group)]
+                    for gate, _ in gates:
+                        stack.enter_context(gate.wire)
+                    for gate, expected in gates:
+                        gate.check(expected)
+                    self._send(frame)
+            else:
+                self._send(frame)
+
+    def send_stop(self, node: int, frame: Frame) -> None:
+        self.channel(node).gate.submit(None, self.send_best_effort, frame)
 
     def send_best_effort(self, frame: Frame) -> None:
         """Send even after an RX failure (used for disable). Refused once closed."""
@@ -171,38 +277,105 @@ class Session:
             raise SessionClosedError("session is closed")
         self._send(frame)
 
+    def run_sdo_stops(self, motors):
+        """Join all CAN stops. Keep reentrant callbacks on the thread that holds their locks."""
+        workers, inline, results = [], [], {}
+
+        def stop(motor):
+            results[motor.node] = motor.run_stop_actions(sdo=True)
+
+        for motor in motors:
+            if (
+                len(motors) < 2
+                or not getattr(self.transport, "can_frames", True)
+                or motor._net_io_owner == threading.get_ident()
+                or self.channel(motor.node).owned()
+            ):
+                inline.append(motor)
+                continue
+            worker = threading.Thread(target=stop, args=(motor,), name=f"sdo-stop-{motor.node}")
+            try:
+                worker.start()
+            except RuntimeError:  # no thread available: still try the stop
+                inline.append(motor)
+            else:
+                workers.append(worker)
+        for motor in inline:
+            stop(motor)
+        for worker in workers:
+            worker.join()
+        return results
+
     def sdo_send(self, node: int, request: bytes) -> None:
-        """One SDO request without waiting for a reply (client abort). Best effort, like disable."""
-        self.send_best_effort(Frame(TX_BASE + node, request))
+        """Abort inside the current transfer, or send an unconfirmed stop in its own slot."""
+        frame = Frame(TX_BASE + node, request)
+        if request[0] == 0x80:
+            self.send_best_effort(frame)
+        else:
+            self.channel(node).run(self.send_stop, node, frame)
+
+    def sdo_read_once(self, node: int, request: bytes) -> bytes:
+        """Mini-Master asks for the first frame only. End any segmented upload before releasing the node."""
+
+        def read():
+            reply = self._exchange(node, request)
+            if len(reply) == 8 and reply[0] & 0xE0 == 0x40 and not reply[0] & 0x02:
+                index = int.from_bytes(request[1:3], "little")
+                self.sdo_send(node, abort_request(index, request[3], 0x08000000))
+            return reply
+
+        return self.channel(node).run(read)
 
     def sdo_exchange(self, node: int, request: bytes, *, gated: bool = False) -> bytes:
-        """gated: the stop_control() check and the request send are one step (under the control lock), so a
-        gated download never goes out after close() has started sending disables. The reply wait is not."""
-        with self._sdo_lock:
-            self._check_open()
-            while not self._sdo_replies.empty():  # drop replies that arrived after an earlier timeout
-                self._sdo_replies.get_nowait()
-            self._check_open()  # the drain may have discarded an RX-failure or close sentinel
-            self._sdo_expect = RX_BASE + node
+        return self.channel(node).run(self._exchange, node, request, gated)
+
+    def _exchange(self, node: int, request: bytes | Download, gated: bool = False) -> bytes:
+        epoch = None
+        if isinstance(request, Download):
+            epoch = request.epoch
+            request = request.encode()
+        channel = self.channel(node)
+        if request and request[0] == 0x40:
+            channel.mux = request[1:4]
+        pending = _Pending(request, channel.mux)
+        key = RX_BASE + node
+        try:
+            self._send_request(Frame(TX_BASE + node, request), key, pending, gated, epoch)
             try:
-                if gated:
-                    with self._control_lock:
-                        if self._control_stopped.is_set():
-                            raise ClosedBeforeSendError("session is closing; SDO writes are refused")
-                        self._send(Frame(TX_BASE + node, request))
-                else:
-                    self._send(Frame(TX_BASE + node, request))
-                try:
-                    reply = self._sdo_replies.get(timeout=self.sdo_timeout)
-                except queue.Empty:
-                    raise SdoTimeoutError(f"node {node}: no SDO reply in {self.sdo_timeout}s") from None
-            finally:
-                self._sdo_expect = None
+                reply = pending.replies.get(timeout=self.sdo_timeout)
+            except queue.Empty:
+                if pending.foreign:
+                    raise SdoProtocolError(f"node {node}: only unrelated SDO replies") from None
+                raise SdoTimeoutError(f"node {node}: no SDO reply in {self.sdo_timeout}s") from None
+        finally:
+            with self._routing:
+                if self._pending.get(key) is pending:
+                    del self._pending[key]
         if reply is _RX_FAILED:
             raise TransportError(f"CAN receive failed: {self.failure}")
         if reply is _CLOSED:
             raise SessionClosedError("session closed while waiting for an SDO reply")
         return reply
+
+    def _send_request(self, frame: Frame, key: int, pending: _Pending, gated: bool, epoch: int | None):
+        def submit(outgoing: Frame) -> None:
+            # Publish only after all submission locks and epoch checks. Never hold
+            # the routing lock over transport I/O (the RX thread needs it).
+            with self._routing:
+                self._check_open()
+                if key in self._pending:
+                    raise SdoProtocolError("nested SDO exchange on the same node")
+                self._pending[key] = pending
+            self._send(outgoing)
+
+        with self._control_lock if gated else contextlib.nullcontext():
+            if gated and self._control_stopped.is_set():
+                raise ClosedBeforeSendError("session is closing; SDO writes are refused")
+            node = key - RX_BASE
+            if epoch is not None or (frame.data[0] >> 5 == 1 and self.is_stopping(node)):
+                self.channel(node).gate.submit(epoch, submit, frame)
+            else:
+                submit(frame)
 
     def close(self) -> None:
         """Idempotent. A second caller waits until the first has closed the transport."""
@@ -210,7 +383,7 @@ class Session:
             if self._closed.is_set():
                 return
             self._closed.set()
-            self._sdo_replies.put(_CLOSED)
+            self._wake_all(_CLOSED)
             self._thread.join(timeout=1.0)
             try:
                 self.transport.close()

@@ -180,3 +180,41 @@ def test_a_port_held_by_a_link_or_a_listener_is_refused_to_the_other():
         finally:
             os.close(ours)
             os.close(theirs)
+
+
+def test_one_port_read_loses_the_wire_gap_but_keeps_every_byte(clock):
+    """FC03 has valid CRCs at 8 and 13 bytes. A host timestamp cannot choose between them."""
+    request = bytes.fromhex("01 03 08 12 00 01 26 6F")
+    reply = bytes.fromhex("01 03 02 D0 F1 24 00")
+    burst = request + reply
+    assert all(modbus.crc16(data) == 0 for data in (request, reply, burst[:13]))
+
+    def capture(gap_chars):
+        # Model bytes already queued by the time the application calls read(size).
+        char_time = 11 / 9600
+        arrivals = [
+            (T0 + (i + (gap_chars if i >= len(request) else 0)) * char_time, byte)
+            for i, byte in enumerate(burst)
+        ]
+        clock[0] = T0 + 0.1
+
+        class Port:
+            timeout = 0.01
+
+            @property
+            def in_waiting(self):
+                return sum(t <= clock[0] for t, _ in arrivals)
+
+            def read(self, size):
+                received = bytes(byte for _, byte in arrivals[:size])
+                del arrivals[:size]
+                return received
+
+        source = listen_uart.UartListener(Port(), 9600, "mock")
+        records = source.read(0.01) + source.held()
+        assert not arrivals
+        assert b"".join(record.data for record in records) == burst
+        assert {record.t for record in records} == {clock[0]}
+        return records
+
+    assert capture(0) == capture(4)

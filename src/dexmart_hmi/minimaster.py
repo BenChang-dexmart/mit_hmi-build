@@ -38,7 +38,7 @@ from typing import NamedTuple, NewType
 
 from dexmart import cia402, mit, modbus, sdo
 from dexmart import multidrive as md
-from dexmart.errors import SafetyError, TorqueModeError
+from dexmart.errors import MotionCancelled, SafetyError, TorqueModeError
 from dexmart.frame import Frame
 from dexmart.motor import ENGINEER_LEVEL, NET_IO_X
 from dexmart.nmt import NMT_ID
@@ -103,13 +103,7 @@ def plan(controller, frame: Frame) -> "Send":
         session = controller.session
 
         def read():
-            with session.node_lock(node):  # the same lock the SDK holds for a whole transfer
-                reply = session.sdo_exchange(node, frame.data)
-                if len(reply) == 8 and reply[0] & 0xE0 == 0x40 and not reply[0] & 0x02:
-                    # a segmented upload started: end it the way SdoClient does, so the next SDK read is clean
-                    index, sub = int.from_bytes(frame.data[1:3], "little"), frame.data[3]
-                    session.sdo_send(node, sdo.abort_request(index, sub, 0x08000000))
-            return reply
+            return session.sdo_read_once(node, frame.data)
 
         return Send("read", T("SDO 讀取 Node {n}", n=node), read)
     motors = controller.motors
@@ -292,7 +286,7 @@ def plan_motion(controller, frame: Frame) -> Send:
         return Send(
             "motion",
             "SYNC",
-            lambda _stop: controller.send_sync(confirm=True),
+            lambda stop: controller.send_sync(confirm=True, stop=stop),
             tuple(sorted(motors)),
             net_io_stops=True,
         )
@@ -323,7 +317,7 @@ def _mit_motion(m, data: bytes) -> Send:
         return Send(
             "motion",
             f"MIT FC（Node {m.node}）",
-            lambda _stop: m.enable(),
+            lambda stop: m.enable(stop=stop),
             (m.node,),
             hold=RunKind.MIT,
             prepare=m.prepare,
@@ -335,7 +329,7 @@ def _mit_motion(m, data: bytes) -> Send:
                 m.prepare()
 
         what = f"MIT Set Zero（Node {m.node}）"
-        return Send("motion", what, lambda _stop: m.set_zero(confirm=True), (m.node,), prepare=prepare)
+        return Send("motion", what, lambda s: m.set_zero(confirm=True, stop=s), (m.node,), prepare=prepare)
 
     def command(_stop):
         limits = m.limits
@@ -344,7 +338,7 @@ def _mit_motion(m, data: bytes) -> Send:
         values = mit.decode_command(data, limits)
         if mit.encode_command(*values, limits) != data:
             raise SafetyError(T("Node {n}：這個 MIT 幀重新編碼後不同，不送出。", n=m.node))
-        m.send_mit(*values)
+        m.send_mit(*values, stop=_stop)
 
     return Send("motion", f"MIT {T('控制幀')}（Node {m.node}）", command, (m.node,), hold=RunKind.MIT)
 
@@ -634,7 +628,7 @@ class MiniMasterWindow(tk.Toplevel):
         self.listbox.pack(side="left", fill="x", expand=True)
         self.text = tk.Text(outer, height=24, width=70, state="disabled", font="TkFixedFont")
         self.text.pack(fill="both", expand=True, pady=(8, 0))
-        self.log = CaptureLog(self.text, lambda: str(self.app.settings.get("channel", "can0")))
+        self.log = CaptureLog(self.text, lambda: str(app.settings.get("channel", "can0")), script_bar)
         self.status = ttk.Label(outer, text="", style="Muted.TLabel")
         self.status.pack(anchor="w", pady=(4, 0))
         self._layout()
@@ -650,6 +644,7 @@ class MiniMasterWindow(tk.Toplevel):
 
     def _layout(self):
         """CAN: cansend form and the bus monitor; UART: A_HMI's hex form and its two check boxes."""
+        self.status.configure(text="")
         if self.uart:
             self.hint.configure(text=T("16 進位位元組，以空白分開，例如 11 03 80 00 00 05。"))
             self.uart_bar.pack(fill="x", pady=(4, 0), before=self.script_bar)
@@ -675,8 +670,7 @@ class MiniMasterWindow(tk.Toplevel):
 
     def _drain(self):
         self._job = None
-        self.log.drain_tap()
-        self.status.configure(text=T("已記錄 {n} 幀", n=len(self.log.capture)))
+        self.log.drain_tap(active=self._session is not None)
         if self._session is not None:
             self._job = self.after(self.POLL_MS, self._drain)
 
@@ -871,7 +865,7 @@ class MiniMasterWindow(tk.Toplevel):
                 sent = True
                 return result
             except SafetyError as exc:
-                if refused:
+                if refused or isinstance(exc, MotionCancelled):
                     raise JobCancelled(_stopped_unsent()) from exc
                 raise
             finally:

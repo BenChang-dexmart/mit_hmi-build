@@ -42,6 +42,7 @@ def test_close_survives_send_failure_and_is_idempotent(rig):
     controller.transport.fail_send = True
     controller.close()
     controller.close()
+    assert list(controller.close_errors) == [motor.node]
     assert controller.transport.closed
     with pytest.raises(SessionClosedError):
         controller.add_motor(7)

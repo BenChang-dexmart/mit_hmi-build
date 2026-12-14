@@ -13,6 +13,10 @@ class SafetyError(DexmartError):
     """An SDK safety rule refused the action. Nothing was sent."""
 
 
+class MotionCancelled(SafetyError):
+    """The frame never reached the transport."""
+
+
 class StopNotSentError(DexmartError):
     """A stop ran while a write that can start the motor went out, and the stop that had to follow the write
     could not be sent: the motor may run. Stop again or cut the motor power. Not a SafetyError: the write may

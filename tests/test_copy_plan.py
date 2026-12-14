@@ -1,5 +1,8 @@
 """Parameter copy without Tk and without a drive: exclusion menus, the difference table, what is written
-to which target, and the one-line result of a target. The last test reads mock drives."""
+to which target, and the one-line result of a target."""
+
+from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
 
 import pytest
 
@@ -7,6 +10,7 @@ from dexmart.catalog import build_catalog
 from dexmart.driverlist import load_driver_file
 from dexmart.motor import write_refusal
 from dexmart.params import load_params
+from dexmart.snapshot import Snapshot
 from dexmart_hmi import copy_plan
 from dexmart_hmi.copy_plan import Comparison, Report, TargetView
 
@@ -177,6 +181,43 @@ def test_details_name_the_rows_that_still_differ_and_the_backup():
     text = copy_plan.details(rep)
     assert "Node 7" in text and "01-04" in text and "3500" in text and "3000" in text
     assert "/b/eep-node7.json" in text
+
+
+def test_backups_for_the_same_node_and_timestamp_keep_each_snapshot(monkeypatch, tmp_path):
+    from dexmart_hmi import copy_params
+
+    monkeypatch.setattr(copy_params, "backup_dir", lambda: tmp_path)
+    original = Snapshot("eep", {"01-04": 1})
+    stamp = "20261212-120000"
+    first = copy_params.save_eep_backup(original, 7, stamp)
+    assert first.name == "eep-node7-20261212-120000.json"
+
+    def save(raw):
+        return copy_params.save_eep_backup(Snapshot("eep", {"01-04": raw}), 7, stamp)
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        paths = list(pool.map(save, range(2, 6)))
+    assert len(set(paths + [first])) == 5
+    assert Snapshot.load_json(first) == original
+    assert [Snapshot.load_json(p).values["01-04"] for p in paths] == [2, 3, 4, 5]
+
+
+def test_copy_does_not_write_when_the_backup_cannot_be_flushed(monkeypatch, tmp_path):
+    from dexmart_hmi import copy_params
+
+    def no_space(_fd):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(copy_params, "backup_dir", lambda: tmp_path)
+    monkeypatch.setattr(copy_params.os, "fsync", no_space)
+    target = SimpleNamespace(
+        node=7,
+        read_all=lambda _target: Snapshot("eep", {"01-04": 1}),
+        write_many=lambda *_args, **_kwargs: pytest.fail("copy must wait for a successful backup"),
+    )
+    report = copy_params.copy_to({"01-04": 2}, target, "20261212-120000")
+    assert not report.backup and "disk full" in report.error
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_the_comparison_refuses_net_io_input_rows_of_a_target_whose_x_may_be_on():

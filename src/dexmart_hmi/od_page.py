@@ -647,7 +647,7 @@ class ObjectDialog(tk.Toplevel):
         super().__init__(app)
         self.app, self.motor, self.row, self.entry, self.on_written = app, m, row, entry, on_written
         self.bounds = bounds
-        self.stops = app.stops_for(m)
+        self.stops = m.stop_count
         self.net_io_stops = app.net_io_stop_count(m.node)  # 全部取消 stops only Net IO X
         self.title(f"{row.label}  {row.name}")
         self.resizable(False, False)
@@ -729,7 +729,7 @@ class ObjectDialog(tk.Toplevel):
         counted, pending or still running: its X = 0 may go out before this X."""
         app, m = self.app, self.motor
         net_io = object_route(self.entry.index) is ObjectPath.NET_IO
-        return app.stops_for(m) != self.stops or (
+        return m.stop_count != self.stops or (
             net_io and (app.net_io_stopping(m.node) or app.net_io_stop_count(m.node) != self.net_io_stops)
         )
 

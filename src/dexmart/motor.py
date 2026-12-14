@@ -2,13 +2,11 @@
 
 import collections
 import contextlib
-import functools
 import logging
 import threading
 import time
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from datetime import datetime, timezone
-from enum import Enum
 
 from . import mit
 from . import monitor as _monitor
@@ -22,6 +20,7 @@ from .errors import (
     ClosedBeforeSendError,
     ConfigError,
     DexmartError,
+    MotionCancelled,
     MotorFaultError,
     PageChangedError,
     ReadbackError,
@@ -35,20 +34,29 @@ from .errors import (
     StopNotSentError,
 )
 from .frame import Frame
+from .motor_types import Identity, MotorState, WriteResult
 from .multidrive import rpdo_object_download
+from .object_routes import (
+    _CIA402_COMMANDS,
+    _PARAMETER_OBJECTS,
+    MAINTENANCE_INDEX,
+    NET_IO_X,
+    NET_IO_Y,
+    ObjectPath,
+    ObjectRefusal,
+    _send_rpdo_allowed,
+    entry_is_cia402_stop,
+    object_is_stop,
+    object_route,
+)
 from .params import (
-    EEP_BASE,
     LIMIT_TABLES,
-    MAX_BASE,
-    MIN_BASE,
-    RAM_BASE,
     READ_TARGETS,
     WRITE_TARGETS,
     ParamId,
     ParamSpec,
     parameter_at,
 )
-from .sdo import SdoClient
 from .snapshot import Snapshot
 
 log = logging.getLogger(__name__)
@@ -58,7 +66,6 @@ WATCHDOG_DEFAULT = 0.1  # s without send_mit after enable before the SDK sends F
 NODE_ID_PARAM = "09-19"  # RS485/CAN node id
 # 07-21 / 07-22 (Basic Joint Control Kp / Ks, v8 §17.12) in EEP and RAM
 _JOINT_GAIN_OBJECTS = frozenset((index, sub) for index in (0x3007, 0x3043) for sub in (21, 22))
-MAINTENANCE_INDEX = 0x300A  # CANopen v8 §14.3, write-only, sub 00h
 WARNING_HISTORY_SUBS = range(1, 33)
 UNKNOWN = "UNKNOWN"  # identity string the drive did not give (SDO abort or protocol error); Motor.identity
 ALARM_RESET, CLEAR_ALARM_HISTORY, CLEAR_COM_ERROR_HISTORY, CONFIGURE = 0x0000, 0x0022, 0x0026, 0x0027
@@ -69,9 +76,6 @@ PARAMETER_RESET, IO_FUNCTION_RESET, CLEAR_WARNING_HISTORY = 0x0020, 0x0021, 0x00
 # Bench 2026-11-12 (node 6, OMS2MD1V100b, SDO reads only): 3064h sub 7Bh answers 06010001 (write only),
 # sub 00h and 7Ch answer 06020000 (no such object).
 ACCESS_LEVEL_INDEX, ACCESS_LEVEL_SUB = 0x3064, 0x7B
-NET_IO_X, NET_IO_Y = 0x3014, 0x301E  # VAR objects, sub 00h
-# controlword, mode, targets, offsets (§17)
-_CIA402_COMMANDS = frozenset({0x6040, 0x6060, 0x60FF, 0x6071, 0x607A, 0x60B0, 0x60B1, 0x60B2})
 _UNSET = object()
 
 
@@ -85,142 +89,6 @@ _NOT_SENT = (SafetyError, ConfigError, ClosedBeforeSendError, SdoAbortError)
 
 def _is_net_io_input_row(param: ParamId) -> bool:
     return param.group == 9 and param.item <= 16
-
-
-def _monitor_signed(driver: DriverFile):
-    """(index, sub) of signed monitor registers, from the .ddi2 file."""
-    for item in (i for items in driver.monitor.values() for i in items):
-        if item.signed:
-            yield modbus_to_sdo(item.modbus)
-
-
-@dataclass(frozen=True)
-class Identity:
-    device_name: str  # 1008h
-    hardware_version: str  # 1009h
-    firmware_version: str  # 100Ah
-
-
-@dataclass(frozen=True)
-class MotorState:
-    """Last decoded MIT feedback. `received_at` is time.monotonic(). Stale data does not mean stopped."""
-
-    pos: float
-    vel: float
-    tau: float
-    error_code: int
-    error_name: str
-    mos_temp_raw: int
-    motor_temp_raw: int
-    received_at: float
-    seq: int
-
-    @property
-    def age(self) -> float:
-        return time.monotonic() - self.received_at
-
-
-@dataclass(frozen=True)
-class WriteResult:
-    id: str
-    status: str  # "written" | "unchanged" | "failed" | "not_run"
-    raw: int
-    error: str = ""
-
-
-_MULTI_DRIVE_OBJECTS = (0x3051, 0x305B, 0x3052, 0x305C)  # M1 and M2 Multi-Drive / -Lite (CANopen v8 §15)
-# Never written by RPDO (CANopen v8 §8.2): EEP 3001h..3009h, maintenance 300Ah, Default 300Bh..3013h, Max 3015h..301Dh,
-# Min 301Fh..3027h (the drive's own range, which _check_drive_range trusts), RAM 303Dh..3045h. 3014h/301Eh are Net IO.
-_PARAMETER_OBJECTS = frozenset(
-    (
-        *range(EEP_BASE + 1, MAX_BASE),
-        *range(MAX_BASE + 1, MIN_BASE),
-        *range(MIN_BASE + 1, MIN_BASE + 10),
-        *range(RAM_BASE + 1, RAM_BASE + 10),
-    )
-)
-
-
-class ObjectPath(Enum):
-    """How write_object() writes an object: the path that already owns its rules, and so its stop."""
-
-    PARAMETER = "parameter"
-    MAINTENANCE = "maintenance"
-    NET_IO = "net_io"
-    PDO = "pdo"
-    CIA402 = "cia402"
-    PLAIN = "plain"
-
-    @property
-    def moves(self) -> bool:
-        """The write can start motion or energize the drive (the HMI warns more strongly). An alarm reset
-        (300Ah) may resume a run."""
-        return self in (ObjectPath.MAINTENANCE, ObjectPath.NET_IO, ObjectPath.CIA402)
-
-
-@dataclass(frozen=True)
-class ObjectRefusal:
-    """No path of write_object() covers the object."""
-
-    reason: str
-
-
-_PARAMETER_TABLES = frozenset((*range(EEP_BASE + 1, EEP_BASE + 10), *range(RAM_BASE + 1, RAM_BASE + 10)))
-# CiA 402 objects of the second axis (+800h, I04VDU1 V0503): the close stop writes disable voltage to 6040h only
-_SECOND_AXIS_COMMANDS = frozenset(index + 0x800 for index in _CIA402_COMMANDS)
-_PDO_OBJECTS = range(_pdo.COMM_BASE["rpdo"], _pdo.MAP_BASE["tpdo"] + 0x200)  # 1400h..1BFFh (v8 §8.1.2)
-_OBJECT_ROUTES: tuple[tuple[frozenset[int] | range, ObjectPath | ObjectRefusal], ...] = (
-    (frozenset({MAINTENANCE_INDEX}), ObjectPath.MAINTENANCE),
-    (frozenset({NET_IO_X}), ObjectPath.NET_IO),
-    (_PARAMETER_TABLES, ObjectPath.PARAMETER),
-    (_PARAMETER_OBJECTS, ObjectRefusal("a Default, Max or Min table: the drive's own reference")),
-    (_PDO_OBJECTS, ObjectPath.PDO),
-    (_CIA402_COMMANDS, ObjectPath.CIA402),
-    (_SECOND_AXIS_COMMANDS, ObjectRefusal("a second-axis CiA 402 command: no stop covers that axis")),
-    (
-        frozenset(_MULTI_DRIVE_OBJECTS),
-        ObjectRefusal("a Multi-Drive command written by SDO: no stop covers it (FREE goes by RPDO)"),
-    ),
-)
-
-
-def object_route(index: int) -> ObjectPath | ObjectRefusal:
-    return next((route for indexes, route in _OBJECT_ROUTES if index in indexes), ObjectPath.PLAIN)
-
-
-# the frames the SDK's own stops send: X = 0, disable voltage, quick stop. Shutdown, switch on and halt are not
-# here: 0x06 advances from switch on disabled, 0x07 energizes from ready to switch on, 0x10F enables operation.
-_STOP_WRITES = frozenset({(NET_IO_X, 0), (0x6040, 0x00), (0x6040, 0x02)})
-
-
-def object_is_stop(index: int, raw: int) -> bool:
-    """The write is itself a stop: no overlapping stop refuses it."""
-    return (index, raw) in _STOP_WRITES
-
-
-def entry_is_cia402_stop(entry: OdEntry, raw: int) -> bool:
-    return (entry.index, entry.sub, entry.size) == (0x6040, 0, 2) and object_is_stop(entry.index, raw)
-
-
-def _send_rpdo_allowed(mapping, values) -> bool:
-    """True when the mapping carries no Multi-Drive object, or carries only its CMD set to NULL (no action,
-    asks for the echo, §15.1). Anything else must go through MultiDrive and its limits and stops."""
-    entries = [(e.index, e.sub) for e in mapping.entries]
-    if not any(index in _MULTI_DRIVE_OBJECTS for index, _ in entries):
-        return True
-    null = {
-        (0x3051, 1): (99,),
-        (0x305B, 1): (0x63,),
-        (0x3052, 1): (99,),
-        (0x305C, 1): (0x63,),
-    }  # NoEcho NULL (199) does not fit the 8-bit CMD
-    md = [(key, value) for key, value in zip(entries, values, strict=False) if key[0] in _MULTI_DRIVE_OBJECTS]
-    commands = [(key, value) for key, value in md if key in null]
-    return (
-        bool(commands)
-        and all(value in null[key] for key, value in commands)
-        and all(key in null or value == 0 for key, value in md)
-    )
 
 
 class Motor:
@@ -240,21 +108,8 @@ class Motor:
         self.enable_attempted = False
         self._session = session
         self._params = params
-        self._sdo = SdoClient(
-            session.sdo_exchange,
-            node,
-            session.node_lock(node),
-            send=session.sdo_send,
-            let_stops_go=session.let_stops_go,
-        )
-        # Every gated download (_download) goes through this client: refused atomically once close() starts.
-        self._sdo_gated = SdoClient(
-            functools.partial(session.sdo_exchange, gated=True),
-            node,
-            session.node_lock(node),
-            send=session.sdo_send,
-            let_stops_go=session.let_stops_go,
-        )
+        self._sdo = session.client(node)
+        self._sdo_gated = session.client(node, gated=True)
         self._identity: Identity | None = None
         self.driver_error = ""  # why the DRIVERLIST lookup failed (duplicate or broken file), else ""
         self.identity_errors: dict[str, str] = {}  # "1008h" etc. -> reason, for each string read as UNKNOWN
@@ -297,8 +152,7 @@ class Motor:
         self._heartbeat: _nmt.Heartbeat | None = None
         self._hb_seq = 0
         self._stop_actions: list = []  # best-effort stops run by Controller.close (Multi-Drive, CiA 402, Net IO)
-        self._stop_gen = 0
-        self._stop_gen_lock = threading.Lock()
+        self._gate = session.channel(node).gate
         self._net_io_written = False  # write_net_io() was called: the stops clear X (_net_io_off)
         # One X download at a time, write or stop: a stop's X = 0 always follows an X write that passed its
         # stop check. Taken after _op_lock, before the node's SDO lock; _net_io_off never takes _op_lock.
@@ -561,7 +415,7 @@ class Motor:
         still waiting on another thread). A stop of another axis must not turn it True: the stop that
         follows the write would go to this one."""
         # first: a stop from here on refuses the write, even one that found nothing to stop
-        gen = self._stop_gen
+        gen = self._gate.epoch
         where = f"{entry.index:04X}h:{entry.sub:02X}h"
         if not confirm:
             raise SafetyError(f"write_object needs confirm=True: {where} may change how the drive runs")
@@ -576,7 +430,7 @@ class Motor:
         is_stop = object_is_stop(entry.index, raw)
 
         def stopped() -> bool:
-            return not is_stop and (self._stop_gen != gen or (stop is not None and stop()))
+            return not is_stop and (self._gate.epoch != gen or (stop is not None and stop()))
 
         if route is ObjectPath.PARAMETER:
             self._write_parameter_object(entry, raw, stopped)
@@ -657,7 +511,7 @@ class Motor:
         """3014h through write_net_io. Refused where its stop (_net_io_off) could not clear what it sets. A stop
         that does not clear X itself (FD, a Multi-Drive stop) landing while X != 0 went out is followed by the
         Net IO stop, also when the download failed."""
-        with self._session.stops_first() if not raw else contextlib.nullcontext():
+        with self._session.stops_first(self.node) if not raw else contextlib.nullcontext():
             refusal = self.net_io_stop_refusal()
         if refusal and not (raw and self.unrestricted):
             raise SafetyError(f"{refusal}; {where} not written")
@@ -695,7 +549,9 @@ class Motor:
         words = cia._stops
         failure: BaseException | None = None
         try:
-            self._download(entry.index, entry.sub, raw, f"write {where} = {raw:#x}", size=entry.size)
+            self._download(
+                entry.index, entry.sub, raw, f"write {where} = {raw:#x}", size=entry.size, epoch=count
+            )
         except BaseException as exc:
             failure = exc  # the word may have gone out all the same: the stop below still follows it
         if enables and stopped():
@@ -822,14 +678,17 @@ class Motor:
                 f"SDO writes need access level {ENGINEER_LEVEL}"
             )
 
-    def _download(self, index: int, sub: int, value: int, what: str, size: int = 2) -> None:
+    def _download(self, index: int, sub: int, value: int, what: str, size: int = 2, *, epoch=None) -> None:
         """Gated SDO download: refused once close() has started, as one step with the send (see
         Session.sdo_exchange). Any failure except an SDO abort leaves the result unknown and blocks writes."""
         sdo = self._sdo_gated
         write = {1: sdo.write_u8, 2: sdo.write_u16, 4: sdo.write_u32}[size]
         try:
             with rpdo_object_download(self, index), self._unknown_result_blocks_writes():
-                write(index, sub, value)
+                if epoch is None:
+                    write(index, sub, value)
+                else:
+                    write(index, sub, value, epoch=epoch)
         except SdoTimeoutError as exc:
             raise SdoTimeoutError(
                 f"node {self.node}: {what} timed out, result unknown; do not retry. Reconnect and re-read."
@@ -848,7 +707,7 @@ class Motor:
         result unknown and blocks writes."""
         try:
             yield
-        except SdoAbortError:
+        except (SdoAbortError, MotionCancelled):
             raise
         except BaseException:
             self._write_blocked = True
@@ -1013,9 +872,10 @@ class Motor:
 
     # maintenance (300Ah) and Net IO
     def _maintenance(self, code: int) -> None:
+        epoch = self.stop_count if code == ALARM_RESET else None
         with self._op_lock:
             self._check_writable()
-            self._download(MAINTENANCE_INDEX, 0, code, f"maintenance command {code:04X}h")
+            self._download(MAINTENANCE_INDEX, 0, code, f"maintenance command {code:04X}h", epoch=epoch)
 
     def alarm_reset(self, *, confirm: bool = False) -> None:
         """Send Alarm Reset (300Ah). It does not clear the CAN communication timeout alarm (alarm 21, MIT
@@ -1138,7 +998,7 @@ class Motor:
         writer: kept as net_io_writer once this X != 0 passes the stop check; another X != 0 write, an
         acknowledged X = 0 or a stop sets it back to None.
         An X = 0 whose result is unknown (no reply, transport error) leaves the stops sending X = 0."""
-        gen = self._stop_gen  # first: a stop from here on refuses the write
+        gen = self._gate.epoch  # first: a stop from here on refuses the write
         if not confirm:
             raise SafetyError("write_net_io needs confirm=True: X inputs can start the motor")
         if isinstance(x, bool) or not isinstance(x, int) or not 0 <= x <= 0xFFFF:
@@ -1148,19 +1008,25 @@ class Motor:
             if stop is not None and stop():
                 return True
             # X = 0 is itself the Net IO stop, except where it might not switch every input off
-            return self._stop_gen != gen and (x != 0 or bool(self.net_io_stop_refusal()))
+            return self._gate.epoch != gen and (x != 0 or bool(self.net_io_stop_refusal()))
 
-        self._write_net_io(x, stopped, writer=writer)
+        self._write_net_io(x, stopped, writer=writer, epoch=gen)
 
     def _write_net_io(
-        self, x: int, stop, logic_read_under_lock: int | None = None, writer: object | None = None
+        self,
+        x: int,
+        stop,
+        logic_read_under_lock: int | None = None,
+        writer: object | None = None,
+        *,
+        epoch=None,
     ) -> None:
-        x_0_goes_first = self._session.stops_first() if not x else contextlib.nullcontext()
+        x_0_goes_first = self._session.stops_first(self.node) if not x else contextlib.nullcontext()
         with self._op_lock, x_0_goes_first:
             self._check_writable()
             with self._net_io_x(x, stop, logic_read_under_lock, writer) as logic:
                 try:
-                    self._download(NET_IO_X, 0, x, f"Net IO X = {x:04X}h")
+                    self._download(NET_IO_X, 0, x, f"Net IO X = {x:04X}h", epoch=epoch if x else None)
                 except _NOT_SENT:
                     raise
                 except BaseException:
@@ -1203,7 +1069,7 @@ class Motor:
                 self._clear_net_io_locked()
 
     def _clear_net_io_locked(self) -> None:
-        with self._session.stops_first():
+        with self._session.stops_first(self.node):
             self._check_writable()
             self._require_control()
             logic_read_under_lock = self._net_io_logic() if self.net_io_logic_row else None
@@ -1304,7 +1170,7 @@ class Motor:
             self._net_io_writer = None
             if not self._net_io_written:
                 return False
-            with self._session.stops_first():
+            with self._session.stops_first(self.node):
                 self._net_io_off_locked()
             return True
 
@@ -1630,7 +1496,7 @@ class Motor:
 
         signed = {(e.index, e.sub) for e in mapping.entries if OBJECTS.get(e.index, (0, False))[1]}
         if self._driver is not _UNSET and self._driver is not None:
-            signed.update(_monitor_signed(self._driver))
+            signed.update(_monitor._monitor_signed(self._driver))
         signed = frozenset(signed)
         with self._cond:
             if self._pdo_gen == generation:
@@ -1775,9 +1641,12 @@ class Motor:
         refused after a stop and makes close() send disable voltage. The SDK does not range-check those
         values (no velocity or torque cap here), and a mapped 6060h can change the mode while operation is
         enabled (set_mode() refuses that; what the drive then does is UNKNOWN)."""
-        self._send_rpdo(n, list(values), confirm=confirm, signed=signed)  # read once: packed and gated
+        epoch = self.stop_count
+        self._send_rpdo(
+            n, list(values), confirm=confirm, signed=signed, epoch=epoch
+        )  # read once: packed and gated
 
-    def _send_rpdo(self, n, values, *, confirm, signed, expect_mapping=None, multidrive=False) -> None:
+    def _send_rpdo(self, n, values, *, confirm, signed, expect_mapping=None, multidrive=False, epoch) -> None:
         """multidrive=True is the Multi-Drive object's private path: it applies its own speed limit and stop."""
         if not confirm:
             raise SafetyError("send_rpdo needs confirm=True: an RPDO can carry motion commands")
@@ -1827,7 +1696,9 @@ class Motor:
                     self._register_stop(cia._stop_on_close)
                 try:
                     with self._unknown_result_blocks_writes():
-                        self._session.send(Frame(_pdo.default_cob_id("rpdo", n, self.node), data))
+                        self._session.send(
+                            Frame(_pdo.default_cob_id("rpdo", n, self.node), data), motion=(self.node, epoch)
+                        )
                 finally:
                     if any(e.index == 0x6072 for e in known[0].entries):
                         self._new_torque_epoch()
@@ -1862,20 +1733,18 @@ class Motor:
 
     @property
     def stop_count(self) -> int:
-        """Stops this SDK has issued for this motor: every FD (disable(), the watchdog), Multi-Drive stop
-        command, CiA 402 stop word, Net IO X = 0 and run_stop_actions() call, each counted before its
-        frame. Two readings that differ had a stop between them, whoever asked for it; a stop of another
-        motor never moves it."""
-        return self._stop_gen
+        """Per-axis generation advanced before stops and on cancellation. Compare for equality only."""
+        return self._gate.epoch
 
     def _count_stop(self) -> None:
-        with self._stop_gen_lock:
-            self._stop_gen += 1
+        self.cancel_motion()
+
+    def cancel_motion(self) -> None:
+        """Invalidate pending motion immediately, without waiting for a bus transfer."""
+        self._gate.revoke()
 
     def run_stop_actions(self, *, sdo: bool | None = None) -> list[str]:
-        """Best-effort stops registered by Multi-Drive / CiA 402 objects. Returns the errors, never raises.
-        sdo=False runs only the single-frame stops (Multi-Drive FREE), sdo=True only the SDO ones (CiA 402 and
-        Net IO X = 0, which can wait for a reply), None all of them."""
+        """Return stop errors. Run single frames (False), SDO stops (True), or both (None)."""
         self._count_stop()
         errors = []
         for action in list(self._stop_actions):
@@ -2044,34 +1913,46 @@ class Motor:
             raise SafetyError(f"node {self.node}: call prepare() first (again after any parameter write)")
         return limits
 
-    def enable(self) -> None:
+    def enable(self, *, stop=None) -> None:
         """Send Enter Motor Mode once. Acceptance by the drive is not confirmed. Arms the watchdog."""
+        epoch = self.stop_count
         self._require_mit_id()
         with self._op_lock:
             self._require_prepared()
-            self._require_control()  # again at the action: the file may have changed since prepare()
-            self.enable_attempted = True  # set before sending: the outcome may be unknown
-            self._arm_watchdog(enabling=True)
-            self._session.send(Frame(self.node, mit.ENTER_MOTOR_MODE))
-            with self._cond:  # a disable() between the arm and the FC disarmed it: the FC is out now, re-arm
-                self._mit_active = True
-                self._start_countdown()
+            self._require_control()
+            if stop is not None and stop():
+                raise MotionCancelled("stopped before enable")
+            with self._gate.wire:
+                self._gate.check(epoch)
+                self.enable_attempted = True
+                self._arm_watchdog(enabling=True)
+            submitted = True
+            try:
+                self._session.send(Frame(self.node, mit.ENTER_MOTOR_MODE), motion=(self.node, epoch))
+            except MotionCancelled:
+                submitted = False  # gate refused FC before transport entry
+                raise
+            finally:
+                if submitted and self.stop_count != epoch:
+                    self._count_stop()
+                    self._session.send_best_effort(Frame(self.node, mit.EXIT_MOTOR_MODE))
+            with self._cond:
+                if self.stop_count == epoch:
+                    self._start_countdown()
 
     def disable(self) -> None:
         """Send Exit Motor Mode once, even after an RX failure. Not a hardware stop; not acknowledged."""
-        # Send first: if it raises, the armed watchdog or its retry loop keeps trying to send FD. An enable()
-        # racing this keeps its watchdog: enable() re-arms after its FC.
         self._count_stop()
         if not self.mit_capable:
             return  # MIT was never possible on this id; an FD here would spoof another motor's reply id
-        with self._cond:
-            gen = self._enable_gen
+        gen = self._enable_gen
+        self._gate.revoke()
+        # A failed FD must leave the watchdog armed.
         self._session.send_best_effort(Frame(self.node, mit.EXIT_MOTOR_MODE))
         with self._cond:
-            if self._enable_gen == gen:  # no enable() since: the drive is disabled, so disarm
+            if self._enable_gen == gen:
                 self._wd_deadline = None
-                self._mit_active = False
-                self.watchdog_tripped = False  # the zero-gain MIT while disabled is allowed again
+                self._mit_active = self.watchdog_tripped = False
             self._cond.notify_all()
 
     @property
@@ -2100,8 +1981,7 @@ class Motor:
             self._cond.notify_all()
 
     def _arm_watchdog(self, *, enabling: bool) -> float | None:
-        """Check the trip latch, then (re)start the countdown, as one step under _cond. enable() clears the
-        latch; send_mit is refused while it is set. Returns the deadline before this call."""
+        """Atomically check the trip latch, restart the watchdog and return the previous deadline."""
         with self._cond:
             if enabling:
                 self._enable_gen += 1
@@ -2147,14 +2027,15 @@ class Motor:
         log.warning("node %d: no send_mit for %ss; watchdog sends Exit Motor Mode", self.node, self._watchdog)
         delay, failures = 0.01, 0
         while True:
-            with self._cond:
-                if not self.watchdog_tripped:
-                    return  # disable() or enable() took over (also before the first FD)
             try:
-                self._session.send_best_effort(Frame(self.node, mit.EXIT_MOTOR_MODE))
-                with self._cond:
-                    if self._enable_gen == gen:
-                        self._mit_active = False
+                with self._gate.wire:
+                    with self._cond:
+                        if not self.watchdog_tripped or self._enable_gen != gen:
+                            return
+                    self._session.send_stop(self.node, Frame(self.node, mit.EXIT_MOTOR_MODE))
+                    with self._cond:
+                        if self._enable_gen == gen:
+                            self._mit_active = False
                 if failures:
                     log.warning(
                         "node %d: watchdog Exit Motor Mode sent after %d failures", self.node, failures
@@ -2173,9 +2054,10 @@ class Motor:
                 self._cond.wait(delay)
             delay = min(delay * 2, 0.1)
 
-    def set_zero(self, *, confirm: bool = False, in_motor_mode: bool = False) -> None:
+    def set_zero(self, *, confirm: bool = False, in_motor_mode: bool = False, stop=None) -> None:
         """FE. Refused in motor mode (FC or a MIT frame sent, no FD since): with Kp set the new zero is a
         position step. in_motor_mode=True: the caller sent a zero-gain MIT frame first (bench measurements)."""
+        epoch = self.stop_count
         if not confirm:
             raise SafetyError("set_zero needs confirm=True")
         self._require_mit_id()
@@ -2183,10 +2065,12 @@ class Motor:
             if self.mit_on and not in_motor_mode and not self.unrestricted:
                 raise SafetyError(f"node {self.node}: set_zero in motor mode; send FD (disable) first")
             self._require_prepared()
-            self._session.send(Frame(self.node, mit.SET_ZERO))
+            if stop is not None and stop():
+                raise MotionCancelled("stopped before set zero")
+            self._session.send(Frame(self.node, mit.SET_ZERO), motion=(self.node, epoch))
 
     def send_mit(
-        self, pos: float, vel: float, kp: float, kd: float, tau: float, *, blocking: bool = True
+        self, pos: float, vel: float, kp: float, kd: float, tau: float, *, blocking: bool = True, stop=None
     ) -> None:
         """Send one MIT frame. No repeat: the caller's loop sets the rate.
 
@@ -2197,6 +2081,7 @@ class Motor:
         the watchdog, which then sends FD.
         Do not mix those calls into a MIT loop on the same motor. blocking=False raises BusyError instead of
         waiting for _op_lock (used by Controller.send_mit_many)."""
+        epoch = self.stop_count
         self._require_mit_id()
         if not self._op_lock.acquire(blocking=blocking):
             raise BusyError(f"node {self.node}: busy with an SDO exchange; MIT frame not sent")
@@ -2207,10 +2092,16 @@ class Motor:
                 # FF×7 FC/FD/FE are enter/exit/set-zero; other endings are undocumented. Never send them.
                 raise SafetyError(f"MIT values encode to a command frame {data.hex(' ')}; refused")
             # Armed even without enable(): a MIT frame can act on a drive enabled elsewhere.
-            previous = self._arm_watchdog(enabling=False)  # refuses after a trip until enable() or disable()
+            if stop is not None and stop():
+                raise MotionCancelled("stopped before MIT")
+            with self._gate.wire:
+                self._gate.check(epoch)
+                previous = self._arm_watchdog(
+                    enabling=False
+                )  # refuses after a trip until enable() or disable()
             self.enable_attempted = True
             try:
-                self._session.send(Frame(self.node, data))
+                self._session.send(Frame(self.node, data), motion=(self.node, epoch))
             except BaseException:
                 with self._cond:  # a frame that was not sent does not feed the watchdog
                     if previous is not None and self._wd_deadline is not None:

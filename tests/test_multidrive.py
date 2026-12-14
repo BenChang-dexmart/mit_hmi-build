@@ -207,7 +207,7 @@ def test_a_multidrive_net_io_waiting_for_a_stop_whose_x_0_got_no_reply_is_refuse
     motor.write_net_io(1, confirm=True)
     in_stop = threading.Event()
 
-    def lost(index, sub, value):
+    def lost(index, sub, value, **kwargs):
         in_stop.set()
         time.sleep(0.3)
         raise SdoTimeoutError("no reply")
@@ -295,7 +295,7 @@ def test_a_multidrive_net_io_the_transport_failed_blocks_writes(md_rig, monkeypa
     m.prepare()
     motor.write_net_io(1, confirm=True)
 
-    def failed(frame):
+    def failed(frame, **kwargs):
         raise TransportError("ENOBUFS")
 
     monkeypatch.setattr(motor._session, "send", failed)
@@ -354,8 +354,8 @@ def test_a_multidrive_net_io_that_failed_after_its_frame_went_out_leaves_x_for_t
     m.prepare()
     send = motor._session.send
 
-    def stopped_after_the_send(frame):
-        send(frame)
+    def stopped_after_the_send(frame, **kwargs):
+        send(frame, **kwargs)
         m.free()
 
         def closed(frame):
@@ -544,6 +544,42 @@ def test_jog_rechecks_prepared_under_the_op_lock(md_rig):
     assert errors and "prepare" in str(errors[0]) and len(drive.rpdo_log) == sent
 
 
+@pytest.mark.parametrize("lite", [False, True])
+def test_failed_stop_keeps_motion_active_until_a_stop_is_sent(md_rig, monkeypatch, lite):
+    controller, motor, _drive = md_rig
+    commands = motor.multidrive_lite() if lite else motor.multidrive()
+    commands.prepare()
+    commands.svon(confirm=True)
+
+    def offline(frame):
+        assert commands.running
+        raise OSError("adapter offline")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(controller.transport, "send", offline)
+        errors = controller.run_stops([motor])
+        assert "adapter offline" in errors[motor.node][0]
+        assert commands.running
+    assert controller.run_stops([motor]) == {}
+    assert not commands.running
+
+
+def test_a_new_run_during_stop_delivery_stays_active(md_rig, monkeypatch):
+    _controller, motor, _drive = md_rig
+    commands = motor.multidrive()
+    commands.prepare()
+    commands.svon(confirm=True)
+    send = motor._session.send_best_effort
+
+    def send_then_restart(frame):
+        send(frame)
+        commands.svon(confirm=True)
+
+    monkeypatch.setattr(motor._session, "send_best_effort", send_then_restart)
+    commands.free()
+    assert commands.running
+
+
 def test_free_landing_during_a_jog_is_resent(md_rig):
     controller, motor, drive = md_rig
     m = motor.multidrive()
@@ -558,8 +594,9 @@ def test_free_landing_during_a_jog_is_resent(md_rig):
         return real(*a, **k)
 
     motor._send_rpdo = send_rpdo
-    m.jog(60, confirm=True)
-    assert [v[(0x3051, 1)] for _, v in drive.rpdo_log[-3:]] == [5, 10, 5]  # FREE, JG, FREE again
+    with pytest.raises(SafetyError, match="stop"):
+        m.jog(60, confirm=True)
+    assert [v[(0x3051, 1)] for _, v in drive.rpdo_log] == [5, 5]  # no stale JG
 
 
 def test_send_rpdo_refuses_multidrive_commands_but_allows_null(md_rig):
@@ -603,3 +640,22 @@ def test_a_stop_sent_while_a_jog_waits_for_the_lock_keeps_it_from_going_out(md_r
     thread.join()
     assert errors and "stop" in str(errors[0])
     assert [v[(0x3051, 1)] for _, v in drive.rpdo_log[sent:]] == [5]  # the FREE only
+
+
+@pytest.mark.parametrize("method, command", [("jog", "JG"), ("net_io", "NET_IO")])
+def test_zero_survives_axis_revocation(md_rig, monkeypatch, method, command):
+    _, motor, drive = md_rig
+    multi = motor.multidrive()
+    multi.prepare()
+    multi.set_speed_limit(100)
+    send = motor._send_rpdo
+    epoch = motor.stop_count
+
+    def revoke_before_send(*args, **kwargs):
+        motor.cancel_motion()
+        return send(*args, **kwargs)
+
+    monkeypatch.setattr(motor, "_send_rpdo", revoke_before_send)
+    getattr(multi, method)(0, confirm=True)
+    assert drive.rpdo_log[-1][1] == {(0x3051, 1): md.code(command), (0x3051, 2): 0, (0x3051, 3): 0}
+    assert motor.stop_count > epoch + 1  # the zero frame itself revoked pending motion

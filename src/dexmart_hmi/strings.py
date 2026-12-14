@@ -2,6 +2,11 @@
 every T("...") in the HMI has a row here."""
 
 TABLE: dict[str, str] = {
+    "{s}（未更新）": "{s} (stale)",
+    "介面狀態不明": "Interface state unavailable",
+    "狀態查詢中": "Checking status",
+    "請檢查 CAN 介面": "Check the CAN interface",
+    "關閉時停止作業尚未完成": "Stop still pending at exit",
     "停止沒有送出：{e}": "Stop not sent: {e}",
     "請立即切斷馬達電源！": "Cut motor power now!",
     "停止命令沒有送出，馬達可能仍在運轉": "The stop command was NOT sent; the motor may still be running",
@@ -340,7 +345,9 @@ TABLE: dict[str, str] = {
     "NMT Reset Node：驅動器重新開機並放掉出力，RAM 回到 EEP 的值。繼續？": "NMT reset node: the drive restarts and releases torque; RAM reloads from EEP. Continue?",
     "緊急停止": "Emergency stop",
     "停止命令沒有送出，請立即切斷馬達電源！\n（FD 送出失敗：{e}）": "The stop command was NOT sent. Cut motor power now!\n(FD not sent: {e})",
+    "FD 送出失敗，請立即切斷馬達電源！": "FD send failed. Cut motor power now!",
     "已送出停止（FD）": "Stop sent (FD)",
+    "沒有支援 FD 停止的節點。": "No nodes support an FD stop.",
     # parameters
     "說明": "Description",
     "寫入對象": "Write to",
@@ -601,7 +608,8 @@ TABLE: dict[str, str] = {
     "{name} 不是數字，未送出": "{name} is not a number; not sent",
     "{name} = {v} 超出 {lo} ~ {hi}，未送出": "{name} = {v} is outside {lo} ~ {hi}; not sent",
     "請先按 Disable，再設定零點。": "Press Disable before setting the zero.",
-    "先前一次寫入的結果不明，之後的寫入都被封鎖": "An earlier write ended with an unknown result, so further writes are blocked",
+    "先前一次寫入的結果不明，這次寫入已被拒絕": "This write was refused because an earlier write had an unknown result",
+    "寫入結果不明，請勿重試": "The write result is unknown. Do not retry",
     "請按 ✖ 再按 ✔ 重新連線，並重新讀取參數確認。": "Press ✖ then ✔ to reconnect, and read the parameters again to check.",
     "驅動器沒有回應": "The drive did not answer",
     "請檢查馬達電源、CAN 線、Node 與傳輸速率。": "Check motor power, the CAN cable, the node and the bitrate.",

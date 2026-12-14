@@ -409,11 +409,11 @@ def test_stop_landing_between_the_check_and_the_download_is_sent_again_after_the
     real = motor._download
     fired = []
 
-    def download(index, sub, value, what, size=2):
+    def download(index, sub, value, what, size=2, **kwargs):
         if index == 0x6040 and not fired:
             fired.append(1)
             c.quick_stop()  # another thread's stop lands after _write's check, before its frame
-        real(index, sub, value, what, size=size)
+        real(index, sub, value, what, size=size, **kwargs)
 
     motor._download = download
     with pytest.raises(SafetyError, match="stop"):
@@ -426,14 +426,16 @@ def test_a_stop_landing_while_switch_on_goes_out_ends_with_disable_voltage(cia):
     real = motor._download
     fired = []
 
-    def download(index, sub, value, what, size=2):
+    def download(index, sub, value, what, size=2, **kwargs):
         if index == 0x6040 and value == cia402.SWITCH_ON and not fired:
             fired.append(1)
             controller.run_stops([motor])
-        real(index, sub, value, what, size=size)
+        real(index, sub, value, what, size=size, **kwargs)
 
     motor._download = download
-    c.switch_on(confirm=True)
+    with pytest.raises(SafetyError, match="stop"):
+        c.switch_on(confirm=True)
+    assert cia402.SWITCH_ON not in drive.controlwords
     assert fired and drive.controlwords[-1] == 0x00 and not c.enabled
 
 
@@ -467,11 +469,11 @@ def test_resend_never_uses_a_stop_word_from_before_the_last_enable(cia):
     real = motor._download
     fired = []
 
-    def download(index, sub, value, what, size=2):
+    def download(index, sub, value, what, size=2, **kwargs):
         if index == 0x6040 and not fired:
             fired.append(1)
             c._stopped = True  # a new stop is mid-flight (e.g. halt() still reading the state)
-        real(index, sub, value, what, size=size)
+        real(index, sub, value, what, size=size, **kwargs)
 
     motor._download = download
     with pytest.raises(SafetyError, match="stop"):
@@ -491,11 +493,11 @@ def test_a_stop_during_enable_operation_is_not_undone_by_the_walk(cia):
     real = motor._download
     fired = []
 
-    def download(index, sub, value, what, size=2):
+    def download(index, sub, value, what, size=2, **kwargs):
         if index == 0x6040 and not fired:
             fired.append(1)
             c.quick_stop()  # lands right after enable_operation cleared its flags
-        real(index, sub, value, what, size=size)
+        real(index, sub, value, what, size=size, **kwargs)
 
     motor._download = download
     with pytest.raises((SafetyError, StaleStateError)):
@@ -696,8 +698,8 @@ def test_stop_down_reading_a_stale_lower_state_after_an_enable_still_stops(cia):
     c.set_mode(cia402.PROFILE_VELOCITY, confirm=True)
     real = c._control
 
-    def control(word, what, *, motion=False, stop=None):
-        real(word, what, motion=motion, stop=stop)
+    def control(word, what, *, motion=False, stop=None, generation):
+        real(word, what, motion=motion, stop=stop, generation=generation)
         if word == cia402.ENABLE_OPERATION:  # after the write and its resend check: another thread's stop
             c.state = lambda: "switched_on"  # 6041h has not caught up with the 0x0F
             c.disable_operation()
@@ -814,8 +816,8 @@ def test_enable_operation_without_allow_torque_checks_the_mode_again_before_the_
     c.set_mode(cia402.PROFILE_POSITION, confirm=True)
     real = motor._download
 
-    def download(index, sub, value, what, size=2):
-        real(index, sub, value, what, size=size)
+    def download(index, sub, value, what, size=2, **kwargs):
+        real(index, sub, value, what, size=size, **kwargs)
         if index == 0x6040 and value == cia402.SWITCH_ON:
             drive.od[(0x6060, 0)] = cia402.PROFILE_TORQUE
 
@@ -849,15 +851,16 @@ def test_stop_down_in_a_lower_state_still_stops_a_racing_enable(cia):
     c.set_mode(cia402.PROFILE_VELOCITY, confirm=True)
     real, fired = motor._download, []
 
-    def hooked(index, sub, value, what, size=2):
+    def hooked(index, sub, value, what, size=2, **kwargs):
         if index == 0x6040 and value == 0x0F and not fired:
             fired.append(1)
             c.disable_operation()  # another thread's stop reads switched_on: nothing to send yet
-        return real(index, sub, value, what, size=size)
+        return real(index, sub, value, what, size=size, **kwargs)
 
     motor._download = hooked
-    with pytest.raises(StaleStateError):  # the stop wins: enable_operation() never reaches operation enabled
+    with pytest.raises(SafetyError, match="stop"):
         c.enable_operation(confirm=True)
+    assert 0x0F not in drive.controlwords
     assert drive.controlwords[-1] == cia402.DISABLE_VOLTAGE and c.state() == "switch_on_disabled"
 
 

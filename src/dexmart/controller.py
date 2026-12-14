@@ -21,7 +21,7 @@ from .motor import ENGINEER_LEVEL, WATCHDOG_DEFAULT, Motor, MotorState
 from .nmt import NMT_ID, NmtCommand
 from .params import load_params
 from .pdo import SYNC_ID
-from .sdo import RX_BASE, TX_BASE, SdoClient
+from .sdo import RX_BASE, TX_BASE
 from .session import Session
 
 log = logging.getLogger(__name__)
@@ -47,6 +47,7 @@ class Controller:
         self._access_level = 0
         self._unrestricted = False
         self._closed = False
+        self.close_errors: dict[int, list[str]] = {}
         self.last_mit_errors: dict[int, Exception] = {}
         self._mit_calls: collections.deque = collections.deque()
         self._load_warned = False
@@ -190,14 +191,7 @@ class Controller:
         """One SDO read of 1001h, no retry: True if the node answered (an abort or a malformed reply counts),
         False on timeout. No Motor is created and nothing is subscribed."""
         s = self._session
-        client = SdoClient(
-            s.sdo_exchange,
-            node,
-            s.node_lock(node),
-            send=s.sdo_send,
-            upload_retries=0,
-            let_stops_go=s.let_stops_go,
-        )
+        client = s.client(node, upload_retries=0)
         try:
             client.read_u8(0x1001, 0)
         except (SdoAbortError, SdoProtocolError):
@@ -216,7 +210,7 @@ class Controller:
         only when no node answered and a send failed or the session's receive thread has failed."""
         s, answered, error, timed_out_in_a_row = self._session, set(), None, 0
         request = bytes([0x40, 0x01, 0x10, 0x00, 0, 0, 0, 0])
-        nodes = list(nodes)
+        nodes = list(dict.fromkeys(nodes))
 
         def on_reply(frame: Frame, n: int) -> None:
             data = bytes(frame.data)
@@ -224,26 +218,25 @@ class Controller:
             if upload_or_abort and data[1:4] == request[1:4]:
                 answered.add(n)
 
-        for n in nodes:
-            s.subscribe(RX_BASE + n, lambda frame, n=n: on_reply(frame, n))
-        try:
-            with s._sdo_lock:
-                for n in nodes:
-                    try:
-                        s.send_best_effort(Frame(TX_BASE + n, request))
-                        timed_out_in_a_row = 0
-                    except TransportError as exc:
-                        error = error or exc
-                        timed_out = isinstance(exc, SendTimeoutError)
-                        timed_out_in_a_row = timed_out_in_a_row + 1 if timed_out else 0
-                        if timed_out_in_a_row == PROBE_TIMED_OUT_SENDS:
-                            break
-                    if gap:
-                        time.sleep(gap)
-                time.sleep(wait)
-        finally:
+        with contextlib.ExitStack() as scan:
+            for n in sorted(nodes):
+                scan.enter_context(s.node_lock(n))
             for n in nodes:
-                s.unsubscribe(RX_BASE + n)
+                s.subscribe(RX_BASE + n, lambda frame, n=n: on_reply(frame, n))
+                scan.callback(s.unsubscribe, RX_BASE + n)
+            for n in nodes:
+                try:
+                    s.send_best_effort(Frame(TX_BASE + n, request))
+                    timed_out_in_a_row = 0
+                except TransportError as exc:
+                    error = error or exc
+                    timed_out = isinstance(exc, SendTimeoutError)
+                    timed_out_in_a_row = timed_out_in_a_row + 1 if timed_out else 0
+                    if timed_out_in_a_row == PROBE_TIMED_OUT_SENDS:
+                        break
+                if gap:
+                    time.sleep(gap)
+            time.sleep(wait)
         if not answered:
             if s.failure is not None:
                 raise TransportError(f"CAN receive failed: {s.failure}")
@@ -255,12 +248,22 @@ class Controller:
         """One MIT frame per motor, all sent before any reply is awaited. Each goes through Motor.send_mit
         (every check applies); a refused or busy motor is skipped, the others are still sent. Errors are in
         last_mit_errors. Pair with wait_states() for the replies."""
+        epochs = {node: motor.stop_count for node, motor in self._motors.items()}
         self.last_mit_errors = {}
         sent = {}
         for node, command in commands.items():
             try:
                 pos, vel, kp, kd, tau = command
-                self._motor(node).send_mit(pos, vel, kp, kd, tau, blocking=False)
+                motor = self._motor(node)
+                motor.send_mit(
+                    pos,
+                    vel,
+                    kp,
+                    kd,
+                    tau,
+                    blocking=False,
+                    stop=lambda m=motor: m.stop_count != epochs.get(m.node),
+                )
                 sent[node] = True
             except Exception as exc:  # one motor must not stop the batch
                 self.last_mit_errors[node] = exc
@@ -306,6 +309,7 @@ class Controller:
         if isinstance(node, bool) or not isinstance(node, int) or not 0 <= node <= 127:
             raise ConfigError(f"NMT node {node!r} outside 0..127")
         affected = [m for n, m in sorted(self._motors.items()) if node in (0, n)]
+        epochs = {m.node: m.stop_count for m in affected}
         reset = command in (NmtCommand.RESET_NODE, NmtCommand.RESET_COMMUNICATION)
         with contextlib.ExitStack() as stack:
             for motor in affected:  # node order, so two callers never lock in opposite orders
@@ -332,7 +336,11 @@ class Controller:
                         motor._comm_reset = True
             sent = False
             try:
-                self._session.send(Frame(NMT_ID, bytes([command, node])))
+                frame = Frame(NMT_ID, bytes([command, node]))
+                if command == NmtCommand.START:
+                    self._session.send(frame, group=epochs)
+                else:
+                    self._session.send(frame)
                 sent = True
             finally:  # a failed send may still have reached the bus: forget either way
                 for motor in affected:
@@ -355,11 +363,14 @@ class Controller:
     def nmt_reset_communication(self, node: int, *, confirm: bool = False) -> None:
         self.nmt(NmtCommand.RESET_COMMUNICATION, node, confirm=confirm)
 
-    def send_sync(self, *, confirm: bool = False) -> None:
+    def send_sync(self, *, confirm: bool = False, stop=None) -> None:
         """SYNC (080h): synchronous TPDOs answer and synchronous RPDOs take effect. Operator-only on hardware."""
         if not confirm:
             raise SafetyError("send_sync needs confirm=True")
-        self._session.send(Frame(SYNC_ID, b""))
+        epochs = {n: m.stop_count for n, m in self._motors.items()}
+        if stop is not None and stop():
+            raise SafetyError("stopped before SYNC")
+        self._session.send(Frame(SYNC_ID, b""), group=epochs)
 
     def close(self) -> None:
         if self._closed:
@@ -371,13 +382,16 @@ class Controller:
             # Single frames for every motor first; then SDO stops, which can wait sdo_timeout per motor.
             for motor in motors:
                 if motor.enable_attempted and not motor.mit_capable:
+                    self.close_errors[motor.node] = [_NO_FD.format(node=motor.node)]
                     log.warning(_NO_FD.format(node=motor.node))
                 elif motor.enable_attempted:
                     try:
                         motor.disable()
                     except Exception as exc:  # cleanup must reach every motor
+                        self.close_errors[motor.node] = [f"{type(exc).__name__}: {exc}"]
                         log.warning("disable of node %d failed during close: %s", motor.node, exc)
             for node, errs in self.run_stops(motors).items():
+                self.close_errors.setdefault(node, []).extend(errs)
                 for error in errs:
                     log.warning("stop action of node %d failed during close: %s", node, error)
         finally:
@@ -386,10 +400,12 @@ class Controller:
     def run_stops(self, motors: list[Motor]) -> dict[int, list[str]]:
         """Registered Multi-Drive / CiA 402 stops: single frames for every motor first, then SDO ones."""
         errors: dict[int, list[str]] = {}
-        for sdo in (False, True):
-            for motor in motors:
-                for error in motor.run_stop_actions(sdo=sdo):
-                    errors.setdefault(motor.node, []).append(error)
+        for motor in motors:
+            if failed := motor.run_stop_actions(sdo=False):
+                errors[motor.node] = failed
+        for node, failed in self._session.run_sdo_stops(motors).items():
+            if failed:
+                errors.setdefault(node, []).extend(failed)
         return errors
 
     def disable_all(self, *, stops: bool = True) -> dict[int, list[str]]:

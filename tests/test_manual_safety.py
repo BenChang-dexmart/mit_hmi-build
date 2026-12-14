@@ -27,6 +27,8 @@ SAFETY_FACTS = {
     "set_zero_is_permanent": "零點永久保留，原零點無法復原",
     "list_pause_does_not_stop_motor": "停止執行暫停清單。不會停止馬達",
     "stop_key_is_not_hardware_estop": "■／Esc 只是送出停止命令，不是硬體急停，必須隨時能切斷馬達電源",
+    "quit_reports_pending_stops": "程式會提示尚未回報的停止錯誤與未完成的停止作業",
+    "quit_does_not_prove_stop": "視窗消失或沒有警告，都不能證明馬達已停止",
     "mit_multi_axis_speed_range": "速度範圍 ±1.75 rad/s，超出範圍的輸入，該軸維持上一個目標",
     "mode_locked_until_0x07": "6040h 回到 0x07 之前不能改 6060h",
     "no_vmax_reads_607f_each_time": "沒有視窗 vmax 時，速度上限是每次讀取的 607Fh",

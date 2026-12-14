@@ -13,6 +13,7 @@ from test_hmi import (  # noqa: F401  (app and multi are fixtures)
     _group,
     _minimaster_holds_node_6,
     _net_io,
+    _observe_download,
     _pump,
     _quiet,
     _recorder,
@@ -1485,15 +1486,13 @@ def test_an_od_x_confirmed_while_a_net_io_stop_still_runs_is_not_written(app, bo
 def _hold_download(motor, monkeypatch, index: int = 0x6040):
     """The next download of `index` to `motor` goes out and then waits: (went out, let it return)."""
     in_flight, release = threading.Event(), threading.Event()
-    real = motor._download
 
-    def held(at, sub, value, what, size=2):
-        real(at, sub, value, what, size)
-        if at == index:
+    def held(request):
+        if request.index == index:
             in_flight.set()
             release.wait(5)
 
-    monkeypatch.setattr(motor, "_download", held)
+    _observe_download(motor, monkeypatch, after=held)
     return in_flight, release
 
 

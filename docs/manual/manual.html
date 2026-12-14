@@ -80,9 +80,9 @@ pre { padding: 4px 8px; }
 <li><a href="#s5">5. 診斷<span class="dots"></span><span class="pn">16</span></a></li>
 <li><a href="#s6">6. 控制功能<span class="dots"></span><span class="pn">17</span></a>
   <ol><li><a href="#s6-0">6.0 安全須知<span class="dots"></span><span class="pn">17</span></a></li><li><a href="#s6-1">6.1 MIT 控制<span class="dots"></span><span class="pn">17</span></a></li><li><a href="#s6-2">6.2 CiA 402 控制<span class="dots"></span><span class="pn">18</span></a></li><li><a href="#s6-3">6.3 Net IO<span class="dots"></span><span class="pn">21</span></a></li><li><a href="#s6-4">6.4 多軸總覽<span class="dots"></span><span class="pn">23</span></a></li><li><a href="#s6-5">6.5 Multi-Drive 與 Multi-Drive Lite<span class="dots"></span><span class="pn">23</span></a></li><li><a href="#s6-6">6.6 Mini-Master<span class="dots"></span><span class="pn">25</span></a></li><li><a href="#s6-7">6.7 MIT 多軸控制<span class="dots"></span><span class="pn">27</span></a></li></ol></li>
-<li><a href="#s7">7. 其他功能<span class="dots"></span><span class="pn">28</span></a>
-  <ol><li><a href="#s7-1">7.1 驅動器資料<span class="dots"></span><span class="pn">28</span></a></li><li><a href="#s7-2">7.2 進階設定<span class="dots"></span><span class="pn">28</span></a></li><li><a href="#s7-3">7.3 語言<span class="dots"></span><span class="pn">29</span></a></li><li><a href="#s7-4">7.4 日誌與回報問題<span class="dots"></span><span class="pn">29</span></a></li><li><a href="#s7-5">7.5 CANopen OD（物件字典）<span class="dots"></span><span class="pn">30</span></a></li></ol></li>
-<li><a href="#s8">8. 已知限制<span class="dots"></span><span class="pn">32</span></a></li>
+<li><a href="#s7">7. 其他功能<span class="dots"></span><span class="pn">29</span></a>
+  <ol><li><a href="#s7-1">7.1 驅動器資料<span class="dots"></span><span class="pn">29</span></a></li><li><a href="#s7-2">7.2 進階設定<span class="dots"></span><span class="pn">29</span></a></li><li><a href="#s7-3">7.3 語言<span class="dots"></span><span class="pn">32</span></a></li><li><a href="#s7-4">7.4 日誌與回報問題<span class="dots"></span><span class="pn">32</span></a></li><li><a href="#s7-5">7.5 CANopen OD（物件字典）<span class="dots"></span><span class="pn">32</span></a></li></ol></li>
+<li><a href="#s8">8. 已知限制<span class="dots"></span><span class="pn">35</span></a></li>
 </ol>
 </nav>
 
@@ -761,6 +761,8 @@ Net IO 有運轉輸入開著時切換目前軸：原本那一軸的輸入保持�
 <h1 id="s8">8. 已知限制</h1>
 <ul>
 <li>■／Esc 只送停止命令，不是硬體急停；必須隨時能切斷馬達電源。</li>
+<li>MIT 視窗較窄或字體較大時，狀態文字可能遮住同列的按鈕。請拉寬視窗，若仍看不清控制項，請勿操作。</li>
+<li>關閉主視窗時，停止失敗的警告可能來不及顯示。請在關閉前確認各軸已停止。視窗消失或沒有警告，都不能證明馬達已停止。</li>
 <li>第一次使用請空載，並把速度、力矩上限設低。</li>
 <li>CiA 402 力矩模式（PT）的限速、Homing 的逾時與行程上限由本程式執行：程式關閉或 CAN 斷線時不起作用（PT 驅動器保持最後的力矩，見 6.2）。</li>
 <li>FD 停不住 Net IO 與 Multi-Drive 啟動的運轉（見 6.3、6.5）。</li>

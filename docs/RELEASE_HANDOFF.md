@@ -1,32 +1,33 @@
-# Release 交接（2026-12-02，Ben → Chaim）
+# 交接（2026-12-14 更新）
 
-這份文件寫給接手下一次 release 的人。內容只列現況與步驟，細節在各檔案。
+這份文件寫給之後接手 Dexmart HMI 的人。內容只列現況、步驟與還沒解決的事，細節在各檔案。
 
 ## 現況
 
-- 公司 repo `Dexmart-electronics/mit_hmi` 的 `master` 停在 1.7.1 加上 PR #6（`22bf876`，UART 標籤、RS 選項、日誌匯出）。
-- 1.8.0 已在 2026-11-28 以預先發行版發布，但發布在 Ben 的個人 repo `BenChang-dexmart/mit_hmi-build`（tag `v1.8.0`），沒有進公司 repo 的 `master`。
-- 這次推上來的分支包含 1.8.0 的全部內容，加上 1.8.0 之後的修改（`CHANGELOG.md` 的 1.9.0 段落）。版本號已升為 1.9.0（預先發行版）。
-- 所有新功能都只在 mock（模擬驅動器）上測過，還沒有在實機或 Windows 實機上跑過，除非 `docs/ACCEPTANCE.md` 該步驟另有實機紀錄。
+- 公司 repo `Dexmart-electronics/mit_hmi` 的 `master` 是 1.10.1 加上 #41～#46（存取等級 3、Mini-Master 純監聽、安裝不需管理員權限）。
+- 2026-12-14 的整合分支 `integration/rc-1214` 再加上：每個 Node 的 SDO 一次只跑一筆、停止優先送出、停止時撤銷排隊中的運轉指令、關閉程式時回報停止結果、CAN 介面狀態警告、MIT 控制列與驅動器資訊的版面修正。它取代草稿 PR #47～#54；#49、#50 不合併。
+- 公司 repo 的 GitHub Actions 因帳務額度停用。CI 與安裝檔改在個人 repo `BenChang-dexmart/mit_hmi-build` 上跑：`.claude/tools/ci-build.sh <分支>` 跑 `check.yml`，`.claude/tools/mirror-build.sh <commit> <新資料夾>` 跑 `release.yml` 並下載 Setup.exe。兩個腳本都會暫時把該 repo 設為公開，結束時改回私有，不要同時跑。
+- 版本號仍是 1.10.1。正式發行時要升版（步驟見下）。
+
+## 實機驗證範圍
+
+- 實機（操作員，PJI106 Node 6，韌體 OMS2MD1V101b，空載，Linux SocketCAN）：2026-12-14 驗過 MIT 運轉與停止、IO 運轉、03-05 RAM 與 EEP 寫入、Multi-Drive JG 與停止、Net IO 運轉與停止、關閉程式。證據在 `.audit/bench-accept-node6-20261214-145047/` 與 `.audit/rc-1214-fix/bench-20261214-155745/`（本機，未進 repo）。
+- 只在 mock 驗過：多軸同時運轉時的停止交錯、遲到的 SDO 回覆、UART 純監聽、Mini-Master 等級 3 運轉指令，以及 `docs/ACCEPTANCE.md` 裡標「待操作員」的步驟。
+- 沒有驗過：Windows 實機安裝、升級、回退與執行；PJI57、PJI78；有負載的運轉。
 
 ## 發布前要做的事
 
-1. 這條 PR 已把版本升到 1.9.0、說明書改成 Revision 1.9，PDF 也已重建。之後再升版時改這幾處：
-   - `pyproject.toml`、`src/dexmart/__init__.py`、`tests/test_params_models.py` 裡的版本字串、README 的徽章。
-   - `docs/manual/manual.html` 裡每個 `DexmartHMI x.y.z`、Revision 與日期，再用 `/usr/bin/python3 docs/manual/build.py` 重建 PDF（需要 `google-chrome`、`pdfinfo`、`pdftotext`，在 Linux 上做）。
-   - `CHANGELOG.md`：把「未發布」改成新版本的標題。
-2. 跑 `bash scripts/check.sh`（ruff、格式、型別檢查、全部 mock 測試）。記憶體少於 8 GB 的電腦要分段跑，例如先跑 `tests/test_hmi.py` 以外的檔案，再把 `tests/test_hmi.py` 用 `-k` 分兩半。
-3. 實機步驟：`docs/ACCEPTANCE.md` 第 50～65 步是 1.8.0 之後新增的。標「只由操作員執行」的步驟會讓馬達運轉或寫參數，要空載、旁邊開 `candump` 監聽。至少先做擋上線的項目（`docs/GO_LIVE_1.7.0.md` 的「擋上線」欄）。
-4. PR 合併進 `master` 後，在合併的 commit 上打 tag `v<版本>` 並推上去。`.github/workflows/release.yml` 會建 Linux 與 Windows 版，在草稿 Release 上只放 `Dexmart_hmi_setup.exe`。
-   - 如果 job 失敗並寫「Artifact storage quota has been hit」，不用改程式；1.7.1 與 1.8.0 發布時都遇過，隔幾小時後用 `gh run rerun <id> --failed` 重跑。超過一天要整個 workflow 重跑（暫存檔只保留一天）。
-5. 下載 Setup.exe，核對 release job 印出的 sha256，再把草稿 Release 改成正式。還有實機項目沒跑時，標成預先發行版（pre-release）。
+1. 升版：`pyproject.toml`、`src/dexmart/__init__.py`、`tests/test_params_models.py` 的版本字串、README 的徽章；`docs/manual/manual.html` 裡每個 `DexmartHMI x.y.z`、Revision 與日期，再用 `/usr/bin/python3 docs/manual/build.py` 重建 PDF（需要 `google-chrome`、`pdfinfo`、`pdftotext`）；`CHANGELOG.md` 的「未發布」改成新版本標題。
+2. 測試：在記憶體少於 8 GB 的電腦上一律用 `.claude/tools/lowmem-test.sh <checkout>`，它會一次跑一組；其他電腦可直接跑 `bash scripts/check.sh`。
+3. 實機：照 `docs/ACCEPTANCE.md`，標「只由操作員執行」的步驟會讓馬達運轉或寫參數，要空載、旁邊開 `candump` 監聽。
+4. 安裝檔：在合併後的 commit 上跑 `mirror-build.sh`，只交付 `Dexmart_hmi_setup.exe`，並核對 Windows 與 release 兩份檔案相同（腳本會比對）。
 
-## 還沒決定的事（要你或公司決定）
+## 還沒解決的事
 
-- `feat/motor-control-owner`（每顆馬達單一控制出口）是 Ben 本機的分支，沒有推上來、也沒有合併。用 OD 寫 6040h Enable 之後，CiA 402 頁面的 Enable 會被拒，但頁面的速度目標可以借 OD 的控制權送出，要不要分開需要決定。
-- Mini-Master 指令清單在 SDK 看門狗送出 FD 之後，仍會繼續送下一行；要不要改成自動停下。
-- HWEEP 的位址 3081h 只在 PJI106 上用唯讀讀取確認過，換頁（寫 RAM 09-17）與其他系列都還是 UNKNOWN。
-- gs_usb 雙通道轉接器「USB 位置較小的那一半 = 外殼 CH0」是推論，要用 `docs/ACCEPTANCE.md` 第 64 步在 Windows 上確認。
+- 停止路徑（下一版優先）：同一物件、同一類 SDO 回覆沒有序號，遲到的確認可能被當成下一筆寫入的成功；中斷連線後立刻關閉程式，排隊中的清理可能還沒做完；關閉時的停止順序。
+- 驅動器：V101b 韌體與 V0100 EDS 有 3 處寬度不同；2026-12-14 上午 can0 曾在 HMI 送出前就是 ERROR-PASSIVE，重啟介面後恢復，原因 UNKNOWN。
+- Windows 上的 UART 純監聽拿不到同一批資料內的時間間隔，只能靠功能碼長度與 CRC 切幀（#50）。
+- `feat/motor-control-owner`、Mini-Master 在看門狗 FD 之後是否自動停下、HWEEP 3081h 換頁、gs_usb 雙通道對應：仍待決定或驗證（見 `docs/ACCEPTANCE.md`）。
 
 ## 去哪裡找
 

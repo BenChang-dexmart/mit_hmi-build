@@ -1,6 +1,6 @@
 # 2026-12-14 停止路徑交接
 
-本機分支 `codex-stop-next`，worktree 在主目錄的 `.claude/worktrees/codex-stop-next`。基底為 `integration/rc-1214` 的 `88d5f00954cb1411d430594d0a9d74859dd8e34c`，未包含主工作區未提交的變更。請先確認整合目標，避免把整個 RC 的差異算進本次修改。此次沒有改韌體、版號或安裝程式。最新修改包含 CAN 唯讀查詢，見下方「第二輪」章節。
+本機分支 `codex-stop-next`，worktree 在主目錄的 `.claude/worktrees/codex-stop-next`。基底為 `integration/rc-1214` 的 `88d5f00954cb1411d430594d0a9d74859dd8e34c`，未包含主工作區未提交的變更。請先確認整合目標，避免把整個 RC 的差異算進本次修改。此次沒有改韌體、版號或安裝程式。最新的 SDO 研究和上機準備見「第四輪」。
 
 ## Claude Code 接手
 
@@ -120,7 +120,7 @@ wt=.claude/worktrees/codex-stop-next
 ```bash
 wt=.claude/worktrees/codex-stop-next
 out=.audit/qualification/codex-stop-recovery-20261214
-git -C "$wt" diff 995758d HEAD -- src tests scripts | cmp - "$out/tested.patch"
+git -C "$wt" diff 995758d 5b05567 -- src tests scripts | cmp - "$out/tested.patch"
 (cd "$out" && sha256sum -c SHA256SUMS)
 .claude/tools/lowmem-test.sh "$wt" -vv tests/test_exit_alert.py tests/test_sdo_channels.py tests/test_sdo.py tests/test_object_write.py tests/test_controller.py tests/test_cia402.py tests/test_motor.py tests/test_session.py tests/test_ui_text.py tests/test_architecture.py tests/test_hmi.py::test_every_interface_string_has_simplified_and_english
 .claude/tools/lowmem-test.sh "$wt" -vv tests/test_hmi_control.py tests/test_hmi_cia402.py tests/test_hmi_tools.py tests/test_hmi_monitor.py -k "stop or disable or unacknowledged or controlword or cia402_hold or enable or mini_master or minimaster"
@@ -179,7 +179,7 @@ Mini-Master 的 on_stop 原會在失敗時清掉所有控制權。現在以 SDK 
 ```bash
 wt=.claude/worktrees/codex-stop-next
 out=.audit/qualification/codex-stop-offline-20261214
-git -C "$wt" diff 5b05567 HEAD -- src tests | cmp - "$out/tested.patch"
+git -C "$wt" diff 5b05567 f87e004 -- src tests | cmp - "$out/tested.patch"
 (cd "$out" && sha256sum -c SHA256SUMS)
 .claude/tools/lowmem-test.sh "$wt" -vv tests/test_session.py tests/test_sdo_channels.py tests/test_sdo.py tests/test_controller.py tests/test_cia402.py tests/test_motor.py tests/test_object_write.py tests/test_architecture.py tests/test_exit_alert.py tests/test_hmi_multidrive.py::test_session_tap_sees_rx_and_tx_and_a_failing_tap_is_harmless tests/test_hmi_multidrive.py::test_minimaster_ends_a_segmented_upload_it_started tests/test_hmi_control.py::test_minimaster_keeps_a_cia402_hold_its_unacknowledged_disable_voltage_left_on
 .claude/tools/lowmem-test.sh "$wt" -c pyproject.toml -vv "$PWD/.audit/qualification/codex-stop-recovery-20261214/test_capture.py"
@@ -187,3 +187,54 @@ git -C "$wt" diff 5b05567 HEAD -- src tests | cmp - "$out/tested.patch"
 ```
 
 最終回歸 regression.log 為 739 通過（124.65 秒），另以既有封包重播 replay.log 為 5 通過（2.28 秒）。Ruff、格式通過，Pyright 與 Ratchet 無新增問題。未重跑全套、Windows 或實機測試。受測差異的 SHA-256 為 `41df0fd446bb3c68e1233216b05366ae7ef4127d53633a3557f7ee603118a66c`。
+
+## 第四輪　2026-12-14 離線研究與 12-15 上機準備
+
+**決策**　維持 f87e004 的寫入限制。這輪只新增獨立探測腳本、離線測試及交接資料。沒有改 SDK、HMI 或韌體，沒有開啟實體 CAN。自動重新同步和解除限制仍未驗收。Windows 驗收另列。
+
+### 哪些資訊還不夠
+
+[CiA 301 §7.2.4.2.16](https://blog.mbedded.ninja/misc/can-protocol/cia-301-canopen-specification-document.pdf#page=47) 定義 Abort 為無確認服務。送出 Abort 無法證明先前的請求或回覆已排空。手邊 DEXMART CANopen 說明 v8 §4.1、4.2、4.4 也未提供排空保證。
+
+新增兩個純記憶體測試，分別比較主機看到完全相同回覆的兩種歷史。這是對恢復條件的反例，並未證實 V101b 會重排封包。
+
+| 案例 | 主機所見 | 仍可能不同的結果 |
+|---|---|---|
+| test_abort_and_reads_cannot_distinguish_delayed_ack | 第一次逾時、Abort、連讀三次、送停止後收到 6014300000000000 | 停止生效，或停止遺失且收到第一次寫入的舊確認 |
+| test_fresh_zero_does_not_exclude_a_queued_write | 第一次逾時、Abort、停止確認、真正讀回零 | 第一次請求已遺失，或仍在排隊並於讀回之後才抵達 |
+
+判定要分開處理兩件事。第一，如何排除舊確認被配對到新請求。第二，如何排除舊請求稍後生效。第二條通道若有獨立回覆 ID，只提供區分回覆的線索。要自動恢復，仍需確認主機、轉接器和驅動器的傳送順序、取消或排空語意及回覆來源。可採用現有設備的書面保證或可驗證的既有協定機制，無須預設更改韌體。有限次測到的最大延遲不能直接當成保證上限。
+
+### 明天的唯讀實機檢查
+
+依 [CiA SDO 說明](https://www.can-cia.org/can-knowledge/sdo-protocol) 和 [CiA 301 圖 65、表 64](https://blog.mbedded.ninja/misc/can-protocol/cia-301-canopen-specification-document.pdf#page=125) 搜尋選配通道。限操作員確認單一隔離、閒置驅動器、無其他主站、已知節點與 can0 設定正確後執行。以下假設節點仍為 6。先記錄實機型號、韌體、轉接器及位元率。腳本不變更介面設定。
+
+```bash
+cd /data/Dexmart/mit_hmi/.claude/worktrees/codex-stop-next
+out=../../../.audit/qualification/codex-sdo-study-20261214
+.venv/bin/python scripts/bench_sdo_channels.py --live --node 6 --out "$out/live-$(date +%Y%m%d-%H%M%S).json"
+```
+
+只從 600h + Node-ID 發 40h 讀取。前後讀 1001h，依序讀 1200h–127Fh 子索引 0，存在才按回報讀 1–3。探測前等 2 秒，請求間等 50 ms。SDK 可見的其他標準資料幀（含心跳）、逾時、非預期回覆、寬度錯、非零錯誤暫存器或未預期 Abort 都會中止。SocketCAN 封裝會忽略延伸、RTR 與錯誤幀，安靜檢查不能證明匯流排隔離。不要為跑完探測而停用心跳。未指定 --live 時只跑 mock。輸出檔不覆寫。
+
+- complete=false 時保留部分 trace，檢查最後請求及 error。不要推論剩餘通道不存在。
+- complete=true 只代表讀取流程完成。06020000 僅記為該索引回報物件不存在。即使 1200h 不公開也可能有預設 SDO 通道。
+- candidate_only 僅通過基本格式與局部 ID 檢查。仍要核對主通道、客戶端限制、其他節點、PDO 與其他服務的 ID 占用。腳本不會用發現的 ID 發送，不會解鎖。elapsed_us 是本機觀測值。
+- 若沒有候選通道，保留限制並向供應商核對上述順序和排空語意。不要用實機運動寫入重演記憶體反例。
+
+### 第四輪測試與交接核對
+
+在 worktree 執行 `../../tools/lowmem-test.sh . -vv tests/test_sdo_probe.py tests/test_sdo_channels.py tests/test_sdo.py tests/test_bench_scripts.py`。mock-final.json 共 130 筆，全部為 606h 上的 40h 讀取，其中 128 筆為模擬的物件不存在。Ruff 檢查兩個新檔通過。ratchet 既有 139 項與 4 個長檔，型別基線 143 項，皆無新增。
+
+本機原始日誌留在主目錄下的 .audit，未提交。Claude Code 可從主目錄核對以下檔案，若 HEAD 已前進可指定第四輪提交代替 HEAD。
+
+```bash
+wt=.claude/worktrees/codex-stop-next
+out=.audit/qualification/codex-sdo-study-20261214
+(cd "$out" && sha256sum -c SHA256SUMS)
+git -C "$wt" diff f87e004 HEAD -- src tests scripts | cmp - "$out/tested.patch"
+```
+
+tested.patch SHA-256 為 `6cbb39085dea18d9adbe2bcdcd5e29d5fabc7a5a84ec9fbafd82d54fc050cb2c`。
+
+本輪 154 個案例全部通過（含新增 13 個），耗時 259.72 秒，check.sh 結束碼 0。均為離線測試。

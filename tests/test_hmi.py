@@ -200,6 +200,8 @@ def app(tmp_path, monkeypatch):
         cleanup.setattr(theme, "_show_dialog", lambda *a, **k: "ok")
         try:
             window._quit()
+            if window._quitting:  # retained disconnect still owns this Tk interpreter
+                _until(window, lambda: not window._quitting)
         except BaseException:
             # A failed quit must not leave this Tk root alive under the next test's App.
             window.destroy()

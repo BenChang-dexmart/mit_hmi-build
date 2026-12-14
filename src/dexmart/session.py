@@ -56,6 +56,7 @@ class SdoChannel:
         self.lock = threading.RLock()
         self.owned = cast(_NativeRLock, self.lock)._is_owned
         self._waiting: set = set()
+        self.uncertain_downloads: set[bytes] = set()
         self.mux: bytes | None = None
 
     def run(self, action, *args):
@@ -337,6 +338,22 @@ class Session:
         channel = self.channel(node)
         if request and request[0] == 0x40:
             channel.mux = request[1:4]
+        if request[0] >> 5 != 1:
+            return self._await_reply(node, request, gated, epoch, channel)
+        # A download ACK echoes only the object, never the value or a sequence number.
+        # Still transmit stops. After an unresolved send, even a valid ACK is ambiguous.
+        mux = request[1:4]
+        ambiguous = mux in channel.uncertain_downloads
+        reply = self._await_reply(node, request, gated, epoch, channel)
+        if ambiguous:
+            raise SdoProtocolError(
+                f"node {node}: ambiguous SDO download reply for {mux.hex()}, result unknown"
+            )
+        if len(reply) == 8 and reply[0] in (0x60, 0x80) and reply[1:4] == mux:
+            channel.uncertain_downloads.discard(mux)
+        return reply
+
+    def _await_reply(self, node, request, gated, epoch, channel):
         pending = _Pending(request, channel.mux)
         key = RX_BASE + node
         try:
@@ -351,6 +368,8 @@ class Session:
             with self._routing:
                 if self._pending.get(key) is pending:
                     del self._pending[key]
+                    if request[0] >> 5 == 1:  # installed only after the gate accepted submission
+                        channel.uncertain_downloads.add(request[1:4])
         if reply is _RX_FAILED:
             raise TransportError(f"CAN receive failed: {self.failure}")
         if reply is _CLOSED:

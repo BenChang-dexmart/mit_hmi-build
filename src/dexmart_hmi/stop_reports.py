@@ -42,6 +42,8 @@ class StopReports:
     def __init__(self, app):
         self.app = app
         self.pending: list[StopAttempt] = []
+        self.emergency: threading.Thread | None = None
+        self.disconnects: set[StopAttempt] = set()
         self.free_errors: list[str] = []
 
     def register(self, motors):
@@ -66,6 +68,32 @@ class StopReports:
                 page.refresh(page.motor)
 
         self.app.after(100, poll)
+        return thread
+
+    @staticmethod
+    def run_stops(controller, motors, failed: dict) -> None:
+        """Side thread of the emergency stop: FD does not stop a drive in CiA 402 or Multi-Drive mode, these
+        stops do. A CiA 402 object still enabled afterwards got no reply to its Disable Voltage."""
+        failed.update(controller.run_stops(motors))
+        for m in motors:
+            c = getattr(m, "_cia402", None)
+            if c is not None and c.enabled:
+                failed.setdefault(m.node, []).append("CiA 402 Disable Voltage not acknowledged")
+
+    def close_now(self, controller):
+        cleanup = self._close_job(controller, self.register(controller.motors.values()))
+        cleanup()
+
+    def _close_job(self, controller, attempt):
+        # Finish this controller's emergency pass before close retries registered stops.
+        previous, self.emergency = self.emergency, None
+
+        def cleanup():
+            if previous is not None:
+                previous.join()
+            attempt.close(controller)
+
+        return cleanup
 
     def queue_free(self, errors):
         self.free_errors.extend(errors)
@@ -87,13 +115,22 @@ class StopReports:
         attempt = self.register(motors)
         cia402 = {m.node for m in motors if m._cia402 is not None}
 
+        self.disconnects.add(attempt)
+
         def closed(_):
+            self.disconnects.discard(attempt)
             self.app.after(0, self.deliver, attempt, cia402)
             done()
 
-        self.app.run(lambda: attempt.close(controller), closed, T("中斷連線"), keep=True)
+        self.app.run(self._close_job(controller, attempt), closed, T("中斷連線"), keep=True)
 
     def finish(self):
+        # The worker no longer delivers callbacks. Keep Tk alive for retained closes.
+        if any(a.failed is None for a in self.disconnects):
+            self.app.withdraw()
+            self.app.after(50, self.finish)
+            return
+
         self._show_free()
         failed: dict[int, list[str]] = {}
         for attempt in self.pending:
@@ -102,3 +139,7 @@ class StopReports:
                 seen.extend(e for e in errors if e not in seen)
         self.pending.clear()
         self.app._show_stop_errors(failed, failed.keys())
+        try:
+            self.app.destroy()
+        finally:
+            self.app._quitting = False

@@ -289,3 +289,27 @@ def test_rx_tap_outliving_the_first_download_cannot_confirm_the_second(bus):
         with pytest.raises(sdo.SdoTimeoutError):
             session.sdo_exchange(6, STOP)
     assert len(sent) == 2
+
+
+def test_late_download_ack_cannot_confirm_a_stop(bus, monkeypatch):
+    from dexmart.errors import SdoTimeoutError
+
+    bus.session.sdo_timeout = 0.1
+    sent = []
+    enable = sdo.download_u16_request(0x6040, 0, 15)
+
+    def send(frame):
+        sent.append(frame)
+        if len(sent) > 1:
+            # On the first stop only the old enable ACK arrives.
+            bus.transport.inject_rx(Frame(frame.can_id - 0x80, b"\x60" + frame.data[1:4] + bytes(4)))
+
+    monkeypatch.setattr(bus.transport, "send", send)
+    with pytest.raises(SdoTimeoutError):
+        bus.session.sdo_exchange(6, enable)
+    for _ in range(2):
+        with pytest.raises(SdoProtocolError, match="result unknown"):
+            bus.session.client(6).write_u16(0x6040, 0, 2)
+    assert sent == [Frame(0x606, enable), Frame(0x606, STOP), Frame(0x606, STOP)]
+    bus.session.client(7).write_u16(0x6040, 0, 2)
+    bus.session.client(6).write_u16(0x6040, 1, 2)

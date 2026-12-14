@@ -47,6 +47,8 @@ def test_exit_reports_unconfirmed_stop_before_destroy(app, monkeypatch, before):
         thread.join(3)
         assert not thread.is_alive()
     app._quit()
+    if not events:
+        _until(app, lambda: "destroy" in events)
     assert len(events) == 2 and events[-1] == "destroy"
     assert "Node 6" in events[0] and events[0].count("lost acknowledgement") == 1
 
@@ -132,6 +134,8 @@ def test_exit_keeps_a_uart_free_alert_queued_just_before_quit(app, monkeypatch):
     monkeypatch.setattr(app.minimaster, "_free_uart", lambda transport: ["SubID 6: no reply"])
     app.disconnect()
     app._quit()
+    if not events:
+        _until(app, lambda: "destroy" in events)
     assert any("FREE" in text and "SubID 6" in text for text in events[:-1])
 
 
@@ -184,3 +188,47 @@ def test_exit_alert_can_neither_reenter_close_nor_restart_control(app, monkeypat
     monkeypatch.setattr("tkinter.messagebox.showerror", alert)
     app._quit()
     assert events == ["warning", "destroy"]
+
+
+def test_immediate_quit_waits_for_disconnect_cleanup(app, monkeypatch):
+    _connect(app)
+    events = _record(app, monkeypatch)
+    controller = app.controller
+    release = threading.Event()
+    entered = threading.Event()
+    app.worker.submit(lambda: entered.set() or release.wait(5))
+    assert entered.wait(2)
+    close = controller.close
+
+    def fail_after_close():
+        close()
+        raise OSError("delayed close failure")
+
+    monkeypatch.setattr(controller, "close", fail_after_close)
+    try:
+        app.disconnect()
+        app._quit()
+        app._quit()  # pending cleanup must not start a second shutdown
+        assert app._quitting and not events
+    finally:
+        release.set()
+    _until(app, lambda: events)
+    assert controller.transport.closed and events[-1] == "destroy" and not app._quitting
+    assert "delayed close failure" in events[0]
+
+
+def test_exit_stops_before_saving_and_closes_after_emergency_pass(app, monkeypatch):
+    _connect(app)
+    events = _record(app, monkeypatch)
+    controller = app.controller
+    disable = controller.disable_all
+
+    def first(**kwargs):
+        events.append("fd")
+        return disable(**kwargs)
+
+    monkeypatch.setattr(controller, "disable_all", first)
+    monkeypatch.setattr(controller, "run_stops", lambda motors: events.append("stops") or {})
+    monkeypatch.setattr(app, "save", lambda: events.append("save"))
+    app._quit()
+    assert events == ["fd", "stops", "stops", "save", "destroy"]

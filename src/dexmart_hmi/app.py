@@ -34,6 +34,7 @@ from .minimaster import Holder, LinkSubIds, RunKind, UnreportedFreeErrors
 from .settings_dialogs import AUTO, AdvancedDialog, TimingDialog
 from .settings_dialogs import PASSWORD as PASSWORD
 from .settings_dialogs import driver_files as driver_files
+from .stop_reports import StopReports
 from .worker import (
     CANCELLED,
     CMD_DENY,
@@ -805,6 +806,8 @@ class App(tk.Tk):
         self.stop_gen = (
             0  # bumped by every stop: a confirmed Enable that has not run yet must not run after it
         )
+        self._quitting = False
+        self._stops = StopReports(self)
         self.stop_threads: tuple[threading.Thread, ...] = ()
         self._net_io_stop_counts: dict[int, int] = {}
         self._net_io_stop_tickets = itertools.count(1)
@@ -1602,7 +1605,7 @@ class App(tk.Tk):
         self._update_buttons()
         self._refresh_axis_box()
         self.conn_text.configure(text="")
-        self.run(controller.close, lambda _r: self._set_status(READY, None), T("中斷連線"), keep=True)
+        self._stops.disconnect(controller, lambda: self._set_status(READY, None))
 
     # ------------------------------------------------------------------ menu / toolbar actions
     def can_only(self, title: str) -> bool:
@@ -2070,10 +2073,10 @@ class App(tk.Tk):
     def emergency_stop(self):
         failed = self._emergency_stop()
         if failed:
-            self.after(0, self.minimaster.report_free_failed, failed)
+            self._stops.queue_free(failed)
 
     def _emergency_stop(self) -> UnreportedFreeErrors:
-        """FD to every motor right now on the Tk thread (disable() is lock-free), then the registered
+        """FD to every motor on the Tk thread, then the registered
         Multi-Drive / CiA 402 stops on a side thread so a slow SDO never delays an FD."""
         self.count_stop()
         self.worker.clear()  # dropped jobs get JobCancelled: their pending flags and buttons reset themselves
@@ -2093,7 +2096,7 @@ class App(tk.Tk):
         motors = list(controller.motors.values())
         net_io = [m for m in motors if m.net_io_on]
         cia402 = {m.node for m in motors if m._cia402 is not None}
-        self._start_stops(lambda failed: self._run_stops(controller, motors, failed), net_io, cia402)
+        self._stops.start(motors, lambda failed: self._run_stops(controller, motors, failed), net_io, cia402)
         free_failed = self._stop_minimaster()
         if fd_errors:
             detail = "; ".join(f"Node {n}: {', '.join(e)}" for n, e in sorted(fd_errors.items()))
@@ -2120,13 +2123,6 @@ class App(tk.Tk):
             log.error("emergency stop: Mini-Master stop failed", error=repr(exc))
             return UnreportedFreeErrors([])
 
-    def _start_stops(self, run, net_io, cia402: AbstractSet[int] = frozenset()) -> None:
-        failed: dict[int, list[str]] = {}
-        thread = threading.Thread(target=run, args=(failed,), name="hmi-estop", daemon=True)
-        thread.start()
-        self.stop_threads = (*self.stop_threads, thread)
-        self.after(100, lambda: self._await_stops(thread, failed, net_io, cia402))
-
     def stop_written_net_io(self, motors) -> None:
         """FD does not stop a run a Net IO input started (bench 2026-11-16): X = 0 where this session wrote X."""
         self.count_net_io_stops(motors)
@@ -2150,7 +2146,7 @@ class App(tk.Tk):
                 except Exception as exc:
                     failed.setdefault(m.node, []).append(f"{type(exc).__name__}: {exc}")
 
-        self._start_stops(run, motors)
+        self._stops.start(motors, run, motors)
 
     def stopping(self) -> bool:
         return any(t.is_alive() for t in self.stop_threads)
@@ -2197,19 +2193,7 @@ class App(tk.Tk):
             if c is not None and c.enabled:
                 failed.setdefault(m.node, []).append("CiA 402 Disable Voltage not acknowledged")
 
-    def _await_stops(self, thread, failed: dict, net_io=(), cia402: AbstractSet[int] = frozenset()) -> None:
-        """Tk thread: a box once the stop thread has ended with a stop that failed or was not acknowledged.
-        It stays modal when a failed node had a CiA 402 object (src/dexmart_hmi/CLAUDE.md); otherwise it goes
-        to the status bar while MIT streams on another axis.
-        net_io: the motors whose Net IO X this session wrote (the stops clear it).
-        cia402: the nodes that had a CiA 402 object when the stop started."""
-        if thread.is_alive():
-            self.after(100, lambda: self._await_stops(thread, failed, net_io, cia402))
-            return
-        self.stop_threads = tuple(t for t in self.stop_threads if t is not thread)
-        page = self.netio.page
-        if self.controller is not None and page.motor in net_io:
-            page.refresh(page.motor)  # the stops set X = 0 (Motor._net_io_off): show what the drive has now
+    def _show_stop_errors(self, failed: dict, cia402: AbstractSet[int]) -> None:
         if failed:
             detail = "; ".join(f"Node {n}: {', '.join(e)}" for n, e in sorted(failed.items()))
             log.error("emergency stop: stop not confirmed", detail=detail)
@@ -2269,6 +2253,15 @@ class App(tk.Tk):
         return self.stop_gen == gen and not self.refuse_while_controlled(title, m, mit_only=mit_only)
 
     def _quit(self):
+        if self._quitting:
+            return
+        self._quitting = True
+        try:
+            self._shutdown()
+        finally:
+            self._quitting = False
+
+    def _shutdown(self):
         self.after_cancel(self._config_job)
         self.save()
         if self.controller is not None:
@@ -2277,13 +2270,11 @@ class App(tk.Tk):
             if not controller.can_frames:
                 free_failed.extend(self.minimaster.free_after_broadcast(controller.transport))
             self.controller = None
-            try:
-                controller.close()
-            except Exception:
-                pass
+            self._stops.register(controller.motors.values()).close(controller)
             if free_failed:
-                self.minimaster.report_free_failed(free_failed)
+                self._stops.queue_free(free_failed)
         self.listen.shutdown()
         self.worker.shutdown()
         theme.cancel_timers_before_exit(self)
+        self._stops.finish()
         self.destroy()

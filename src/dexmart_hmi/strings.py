@@ -2,6 +2,7 @@
 every T("...") in the HMI has a row here."""
 
 TABLE: dict[str, str] = {
+    "關閉時停止作業尚未完成": "Stop still pending at exit",
     "停止沒有送出：{e}": "Stop not sent: {e}",
     "請立即切斷馬達電源！": "Cut motor power now!",
     "停止命令沒有送出，馬達可能仍在運轉": "The stop command was NOT sent; the motor may still be running",

@@ -194,7 +194,11 @@ def app(tmp_path, monkeypatch):
 
     hooks = sys.excepthook, threading.excepthook
     yield window
-    window._quit()
+    # A fault intentionally left active can now raise an exit alert. Only the fixture's
+    # implicit cleanup dismisses it. Tests calling _quit exercise the real dialog path.
+    with monkeypatch.context() as cleanup:
+        cleanup.setattr(theme, "_show_dialog", lambda *a, **k: "ok")
+        window._quit()
     from dexmart_hmi import log
 
     log.setup(None)

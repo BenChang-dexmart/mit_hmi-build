@@ -60,7 +60,6 @@
   "merge_settings: SIM105: Use `contextlib.suppress(ValueError)` instead of `try`-`except`-`pass`"
  ],
  "src/dexmart_hmi/app.py": [
-  "App._quit: SIM105: Use `contextlib.suppress(Exception)` instead of `try`-`except`-`pass`",
   "App.connect.open_bus: B018: Found useless expression. Either assign it to a variable or remove it.",
   "App.connect: C901: `connect` is too complex",
   "App.probe.alive: B018: Found useless expression. Either assign it to a variable or remove it.",

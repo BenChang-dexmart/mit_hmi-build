@@ -47,6 +47,7 @@ class Controller:
         self._access_level = 0
         self._unrestricted = False
         self._closed = False
+        self.close_errors: dict[int, list[str]] = {}
         self.last_mit_errors: dict[int, Exception] = {}
         self._mit_calls: collections.deque = collections.deque()
         self._load_warned = False
@@ -381,13 +382,16 @@ class Controller:
             # Single frames for every motor first; then SDO stops, which can wait sdo_timeout per motor.
             for motor in motors:
                 if motor.enable_attempted and not motor.mit_capable:
+                    self.close_errors[motor.node] = [_NO_FD.format(node=motor.node)]
                     log.warning(_NO_FD.format(node=motor.node))
                 elif motor.enable_attempted:
                     try:
                         motor.disable()
                     except Exception as exc:  # cleanup must reach every motor
+                        self.close_errors[motor.node] = [f"{type(exc).__name__}: {exc}"]
                         log.warning("disable of node %d failed during close: %s", motor.node, exc)
             for node, errs in self.run_stops(motors).items():
+                self.close_errors.setdefault(node, []).extend(errs)
                 for error in errs:
                     log.warning("stop action of node %d failed during close: %s", node, error)
         finally:

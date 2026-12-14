@@ -1934,7 +1934,8 @@ class App(tk.Tk):
             if self.motor is not m:
                 return
             if self.mit_active():
-                return self.info(T("驅動器資料"), text)
+                self.info(T("驅動器資料"), text)
+                return
             self._close_hweep()
             if found is None or self.access_level < 3:
                 self._hweep_window = drive_info.IdentityWindow(self, m, text)

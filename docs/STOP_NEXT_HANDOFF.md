@@ -151,3 +151,39 @@ Mini-Master 的 on_stop 原會在失敗時清掉所有控制權。現在以 SDK 
 .claude/tools/lowmem-test.sh "$wt" -vv tests/test_hmi_multidrive.py::test_uart_minimaster_free_failure_box_opens_after_the_other_stops_started
 .claude/tools/lowmem-test.sh "$wt" -vv tests/test_exit_alert.py tests/test_sdo_channels.py tests/test_hmi_control.py::test_minimaster_keeps_a_cia402_hold_its_unacknowledged_disable_voltage_left_on tests/test_hmi_multidrive.py::test_uart_minimaster_free_failure_box_opens_after_the_other_stops_started tests/test_motor.py::test_enable_in_flight_repeats_disable tests/test_hmi_multidrive.py::test_minimaster_keeps_its_own_cia402_run_with_the_cia402_window_open tests/test_hmi_multidrive.py::test_emergency_stop_says_when_a_cia402_stop_was_not_acknowledged tests/test_architecture.py::test_every_stop_frame_the_sdk_sends_counts_for_its_motor
 ```
+
+## 第三輪　離線研究與主機監聽延遲（基底 5b05567）
+
+**結論**　SDK 能自行辨識一種假逾時。若回覆確實尚未到達接收執行緒，仍沒有可證實的自動解除寫入限制條件。這一輪未存取 CAN 介面或改動韌體。上一輪的日誌與 SHA-256 對應當時的程式，核對第二輪時請用 `git diff 995758d 5b05567 -- src tests scripts`。
+
+### 修正與邊界
+
+- 原流程在接收執行緒取得回覆後先叫用監聽回呼，再把資料交給等待者。監聽回呼卡住時，已收到的 ACK 仍會被判定逾時，觸發不必要的寫入封鎖。修改測試後先在舊程式重現，見 red.log。
+- Session 在監聽回呼前把第一筆完整相符的下載 ACK 或 Abort 及單調時鐘時間記在原本請求上。正常情況仍走原本佇列。等待屆滿時，只有期限內已收到的相符回覆可供原請求使用。Abort 仍回報拒絕，既有不確定標記仍生效。沒有新增傳輸、重送或等候時間。
+- 時間點是主機 RX 取得並記錄回覆的時間，非驅動器、USB 或 CAN 線上的時間。若監聽回呼卡在更早一幀而 RX 尚未讀到本次 ACK，仍會判定逾時。這項修正不清除先前的封鎖，不保證跨重連的舊回覆已排空。
+
+### 為何不能用讀取成功解除限制
+
+在 mock 讓 3014h:00h 的寫入逾時，連讀三次 6041h 成功，然後送出 3014h:00h 清除命令。此時收到的 `60 14 30 00 00 00 00 00` 可能是上一筆的遲到確認，也可能是本次清除命令的確認。即使兩次收發紀錄逐位元組相同，實際執行結果仍可能不同。test_read_barrier_cannot_prove_which_download_was_acknowledged 保留此反例。能讓舊回覆延遲任意久的模型下，增加有限次讀取或等待也無法排除此反例。
+
+[CiA 的 SDO 說明](https://www.can-cia.org/can-knowledge/sdo-protocol)列出伺服器通道參數位於 1200h–127Fh，只有第一通道必須支援。本機 DEXMART CANopen 說明 v8 §4.1、§4.2、§4.4 描述預設通道、下載 initiate 與 Abort，沒有找到能證明舊回覆已清除的規定。專案隨附 13 份 EDS 皆未列出這個範圍的物件，含 OMS2MD1 V0100 的兩份。EDS 未列不能直接推論 V101b 韌體一定不支援。
+
+掃描 44 份既有紀錄，限定文字格式符合 candump 的 Node 6、606h/586h、8-byte 資料幀。15,528,233 幀中辨識 1,240 筆 expedited 寫入，下一個請求前配到相同物件的 ACK 1,238 筆、Abort 2 筆。未發現 1201h–127Fh 的讀取要求。不同檔案可能重疊，且混合不同時間與韌體。紀錄僅是觀察次數，不能據此承諾延遲上限或排除舊 ACK。
+
+未來若有該型號的第二條獨立 SDO 通道規格，可評估以不同回覆 CAN ID 隔離舊確認。這也不能撤銷已排隊的舊寫入，仍需確認原寫入的副作用與設備狀態。另一條可行路徑是取得設備和轉接器的明確清空保證。這兩項都不要求先修改韌體。
+
+### 第三輪複驗
+
+證據在主工作區 `.audit/qualification/codex-stop-offline-20261214/`。scan.py 只讀取檔案。captures.tsv 列出各來源檔的路徑、SHA-256 與計數。執行以下指令可核對受測版本和重現測試。
+
+```bash
+wt=.claude/worktrees/codex-stop-next
+out=.audit/qualification/codex-stop-offline-20261214
+git -C "$wt" diff 5b05567 HEAD -- src tests | cmp - "$out/tested.patch"
+(cd "$out" && sha256sum -c SHA256SUMS)
+.claude/tools/lowmem-test.sh "$wt" -vv tests/test_session.py tests/test_sdo_channels.py tests/test_sdo.py tests/test_controller.py tests/test_cia402.py tests/test_motor.py tests/test_object_write.py tests/test_architecture.py tests/test_exit_alert.py tests/test_hmi_multidrive.py::test_session_tap_sees_rx_and_tx_and_a_failing_tap_is_harmless tests/test_hmi_multidrive.py::test_minimaster_ends_a_segmented_upload_it_started tests/test_hmi_control.py::test_minimaster_keeps_a_cia402_hold_its_unacknowledged_disable_voltage_left_on
+.claude/tools/lowmem-test.sh "$wt" -c pyproject.toml -vv "$PWD/.audit/qualification/codex-stop-recovery-20261214/test_capture.py"
+(cd "$wt" && env -u PYTHONPATH .venv/bin/python scripts/typecheck.py && .venv/bin/python scripts/ratchet.py)
+```
+
+最終回歸 regression.log 為 739 通過（124.65 秒），另以既有封包重播 replay.log 為 5 通過（2.28 秒）。Ruff、格式通過，Pyright 與 Ratchet 無新增問題。未重跑全套、Windows 或實機測試。受測差異的 SHA-256 為 `41df0fd446bb3c68e1233216b05366ae7ef4127d53633a3557f7ee603118a66c`。

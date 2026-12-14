@@ -285,10 +285,17 @@ def test_rx_tap_outliving_the_first_download_cannot_confirm_the_second(bus):
 
     session.tap = tap
     bus.transport.send = send
-    for _ in range(2):
+    try:
+        # The first reply reached RX before the deadline. A blocked monitor must
+        # neither lose that ACK nor carry it over to the next request.
+        assert session.sdo_exchange(6, STOP) == bytes.fromhex("6040600000000000")
+        assert not session.unconfirmed_downloads(6)
         with pytest.raises(sdo.SdoTimeoutError):
             session.sdo_exchange(6, STOP)
-    assert len(sent) == 2
+        assert session.unconfirmed_downloads(6) == ((0x6040, 0),)
+        assert len(sent) == 2
+    finally:
+        second.set()
 
 
 def test_late_download_ack_cannot_confirm_a_stop(bus, monkeypatch):
@@ -351,3 +358,118 @@ def test_unconfirmed_disable_is_in_close_errors(bus):
     bus.close()
     assert "not acknowledged" in bus.close_errors[6][0]
     assert bus.transport.drives[6].controlwords == [0]
+
+
+def test_read_barrier_cannot_prove_which_download_was_acknowledged(bus, monkeypatch):
+    """The same trace fits either an old ACK after the read, or a fresh stop ACK."""
+    session = bus.session
+    session.sdo_timeout = 0.1
+    sent = []
+    start = sdo.download_u16_request(0x3014, 0, 1)
+    clear = sdo.download_u16_request(0x3014, 0, 0)
+    status = bytes.fromhex("4b41600040020000")
+
+    def send(frame):
+        sent.append(frame.data)
+        if frame.data == READ:
+            bus.transport.inject_rx(Frame(0x586, status))
+        elif frame.data == clear:
+            bus.transport.inject_rx(Frame(0x586, bytes.fromhex("6014300000000000")))
+
+    monkeypatch.setattr(bus.transport, "send", send)
+    with pytest.raises(sdo.SdoTimeoutError):
+        session.sdo_exchange(6, start, gated=True)
+    for _ in range(3):
+        assert session.sdo_exchange(6, READ) == status
+    with pytest.raises(SdoProtocolError, match="result unknown"):
+        session.sdo_exchange(6, clear)
+    assert sent == [start, READ, READ, READ, clear]
+    assert session.unconfirmed_downloads(6) == ((0x3014, 0),)
+
+
+@pytest.mark.parametrize("abort", [False, True])
+def test_slow_monitor_keeps_confirmed_writes_usable_without_retry(bus, abort):
+    from dexmart.errors import SdoAbortError
+
+    motor = bus.add_motor(6)
+    _ = motor.identity  # cache it before blocking the monitor
+    session = bus.session
+    session.sdo_timeout = 0.1
+    release = threading.Event()
+    entered = threading.Event()
+    start = len(bus.transport.sent)
+
+    def tap(direction, frame):
+        if direction == "rx" and frame.data[1:4] == bytes.fromhex("64307b"):
+            entered.set()
+            release.wait(2)
+
+    session.tap = tap
+    if abort:
+        bus.transport.drives[6].inject = "sdo_abort"
+    try:
+        if abort:
+            with pytest.raises(SdoAbortError):
+                motor.write_access_level(0)
+        else:
+            motor.write_access_level(0)
+        assert entered.is_set() and not session.unconfirmed_downloads(6)
+        assert not motor._write_blocked
+    finally:
+        release.set()
+    motor.write_access_level(0)
+    assert len(bus.transport.sent[start:]) == 2
+
+
+def test_slow_monitor_never_removes_a_previous_timeout(bus, monkeypatch):
+    from dexmart.errors import AmbiguousDownloadError
+
+    session = bus.session
+    session.sdo_timeout = 0.1
+    release = threading.Event()
+    received = threading.Event()
+    ack = Frame(0x586, bytes.fromhex("6040600000000000"))
+
+    def tap(direction, frame):
+        if direction == "rx":
+            received.set()
+            release.wait(2)
+
+    def old_reply(frame):
+        bus.transport.inject_rx(ack)
+        assert received.wait(1)
+
+    monkeypatch.setattr(bus.transport, "send", lambda frame: None)
+    with pytest.raises(sdo.SdoTimeoutError):
+        session.sdo_exchange(6, STOP)
+    session.tap = tap
+    monkeypatch.setattr(bus.transport, "send", old_reply)
+    try:
+        with pytest.raises(AmbiguousDownloadError):
+            session.sdo_exchange(6, STOP)
+        assert session.unconfirmed_downloads(6) == ((0x6040, 0),)
+    finally:
+        release.set()
+
+
+@pytest.mark.parametrize("queued", [False, True])
+def test_a_reply_past_deadline_cannot_rescue_a_delayed_waiter(monkeypatch, queued):
+    import queue
+    from types import SimpleNamespace
+
+    from dexmart import session
+
+    pending = session._Pending(STOP, None)
+    clock = iter([10.0, 10.51])
+    monkeypatch.setattr(session, "time", SimpleNamespace(monotonic=lambda: next(clock)))
+
+    def delayed_get(timeout):
+        ack = bytes.fromhex("6040600000000000")
+        pending.remember_download(ack)
+        if queued:
+            return ack
+        raise queue.Empty
+
+    monkeypatch.setattr(pending.replies, "get", delayed_get)
+    with pytest.raises(sdo.SdoTimeoutError):
+        pending.wait(6, 0.5)

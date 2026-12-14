@@ -91,6 +91,35 @@ class _Pending:
         self.request, self.mux = request, mux
         self.replies: queue.Queue = queue.Queue()
         self.foreign = False
+        self.received: tuple[float, bytes] | None = None
+
+    def remember_download(self, data: bytes) -> None:
+        # Capture only a complete matching response, bound to this request before
+        # the monitor runs. Never carry it into a later exchange.
+        if (
+            self.request[0] >> 5 == 1
+            and len(data) == 8
+            and data[0] in (0x60, 0x80)
+            and data[1:4] == self.request[1:4]
+            and self.received is None
+        ):
+            self.received = time.monotonic(), data
+
+    def wait(self, node: int, timeout: float):
+        deadline = time.monotonic() + timeout
+        try:
+            reply = self.replies.get(timeout=timeout)
+        except queue.Empty:
+            # RX already had this reply while the monitor was still running.
+            if self.received is None:
+                if self.foreign:
+                    raise SdoProtocolError(f"node {node}: only unrelated SDO replies") from None
+                raise SdoTimeoutError(f"node {node}: no SDO reply in {timeout}s") from None
+            reply = self.received[1]
+        # A delayed waiter can also get an item queued just past its deadline.
+        if self.received is not None and reply is self.received[1] and self.received[0] > deadline:
+            raise SdoTimeoutError(f"node {node}: no SDO reply in {timeout}s")
+        return reply
 
 
 class Session:
@@ -190,6 +219,8 @@ class Session:
             if RX_BASE < frame.can_id <= RX_BASE + 127:
                 with self._routing:
                     recipient = self._pending.get(frame.can_id)
+                    if recipient is not None:
+                        recipient.remember_download(frame.data)
             self._tap("rx", frame)
             if recipient is not None and self._route(frame, recipient):
                 continue
@@ -209,7 +240,8 @@ class Session:
     def _route(self, frame: Frame, pending: _Pending) -> bool:
         with self._routing:
             if self._pending.get(frame.can_id) is not pending:
-                return False
+                # The waiter may already have consumed this response during tap().
+                return pending.received is not None
             if answers(pending.request, frame.data, pending.mux):
                 pending.replies.put(frame.data)
             else:
@@ -373,12 +405,7 @@ class Session:
         key = RX_BASE + node
         try:
             self._send_request(Frame(TX_BASE + node, request), key, pending, gated, epoch)
-            try:
-                reply = pending.replies.get(timeout=self.sdo_timeout)
-            except queue.Empty:
-                if pending.foreign:
-                    raise SdoProtocolError(f"node {node}: only unrelated SDO replies") from None
-                raise SdoTimeoutError(f"node {node}: no SDO reply in {self.sdo_timeout}s") from None
+            reply = pending.wait(node, self.sdo_timeout)
         finally:
             with self._routing:
                 if self._pending.get(key) is pending:

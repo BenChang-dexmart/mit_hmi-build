@@ -206,7 +206,7 @@ class MultiDrive:
         data2: int = 0,
         *,
         stops: int,
-        epoch: int,
+        epoch: int | None,
         echo: bool = True,
         stop=None,
     ) -> None:
@@ -333,7 +333,7 @@ class MultiDrive:
             raise SafetyError(f"jog {rpm} ({rpm_eff} r/min effective) exceeds the limit {self.max_jog}")
         if self.lite and self.mode == DUTY_MODE and abs(rpm) > 1000:
             raise SafetyError(f"jog {rpm} exceeds 100.0 % duty (0.1 % units, §15.2)")
-        self._send("JG", 0, rpm, stops=self._stops, epoch=epoch, echo=echo, stop=stop)
+        self._send("JG", 0, rpm, stops=self._stops, epoch=epoch if rpm else None, echo=echo, stop=stop)
 
     def net_io(
         self, bits: int, *, confirm: bool = False, echo: bool = True, stop=None, writer: object | None = None
@@ -355,7 +355,7 @@ class MultiDrive:
                 raise SafetyError(f"{refusal}; X = 0 not written")
             with m._net_io_x(bits, stop, logic, writer):
                 data2 = bits - 0x10000 if bits & 0x8000 else bits  # DATA2 is signed16
-                self._send("NET_IO", 0, data2, stops=stops, epoch=epoch, echo=echo)
+                self._send("NET_IO", 0, data2, stops=stops, epoch=epoch if bits else None, echo=echo)
 
     def _position(self, name: str, value: int, confirm: bool, echo: bool, stop) -> None:
         epoch = self._motor.stop_count

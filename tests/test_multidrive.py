@@ -640,3 +640,22 @@ def test_a_stop_sent_while_a_jog_waits_for_the_lock_keeps_it_from_going_out(md_r
     thread.join()
     assert errors and "stop" in str(errors[0])
     assert [v[(0x3051, 1)] for _, v in drive.rpdo_log[sent:]] == [5]  # the FREE only
+
+
+@pytest.mark.parametrize("method, command", [("jog", "JG"), ("net_io", "NET_IO")])
+def test_zero_survives_axis_revocation(md_rig, monkeypatch, method, command):
+    _, motor, drive = md_rig
+    multi = motor.multidrive()
+    multi.prepare()
+    multi.set_speed_limit(100)
+    send = motor._send_rpdo
+    epoch = motor.stop_count
+
+    def revoke_before_send(*args, **kwargs):
+        motor.cancel_motion()
+        return send(*args, **kwargs)
+
+    monkeypatch.setattr(motor, "_send_rpdo", revoke_before_send)
+    getattr(multi, method)(0, confirm=True)
+    assert drive.rpdo_log[-1][1] == {(0x3051, 1): md.code(command), (0x3051, 2): 0, (0x3051, 3): 0}
+    assert motor.stop_count > epoch + 1  # the zero frame itself revoked pending motion

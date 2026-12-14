@@ -249,7 +249,7 @@ class Session:
         with self._control_lock:
             self._control_stopped.set()
 
-    def send(self, frame: Frame, *, motion: tuple[int, int] | None = None, group=None) -> None:
+    def send(self, frame: Frame, *, motion: tuple[int, int | None] | None = None, group=None) -> None:
         with self._control_lock:
             self._check_open()
             if self._control_stopped.is_set():

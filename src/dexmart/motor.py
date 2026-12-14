@@ -1934,6 +1934,7 @@ class Motor:
                 raise
             finally:
                 if submitted and self.stop_count != epoch:
+                    self._count_stop()
                     self._session.send_best_effort(Frame(self.node, mit.EXIT_MOTOR_MODE))
             with self._cond:
                 if self.stop_count == epoch:

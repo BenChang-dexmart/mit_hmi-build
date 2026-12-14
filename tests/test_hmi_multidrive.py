@@ -943,9 +943,19 @@ def test_uart_minimaster_free_failure_box_opens_after_the_other_stops_started(ap
     _connect(app)
     mm, controller = app.minimaster, app.controller
     events, boxes, gate = [], [], threading.Event()
-    monkeypatch.setattr(app, "_run_stops", lambda *a: gate.wait(5.0))
+
+    def wait_for_windows(*args):
+        if gate.wait(5.0):
+            events.append("stop ended")
+
+    def close_window(window):
+        events.append(window)
+        if how == "quit" and app.md_window in events and app.md_lite_window in events:
+            gate.set()  # exit waits for the emergency pass before closing the controller
+
+    monkeypatch.setattr(app._stops, "run_stops", wait_for_windows)
     for window in (app.md_window, app.md_lite_window):
-        monkeypatch.setattr(window.page, "close_stop", lambda w=window: events.append(w))
+        monkeypatch.setattr(window.page, "close_stop", lambda w=window: close_window(w))
     monkeypatch.setattr(mm, "_free_uart", lambda transport: ["SubID 6: no reply"])
     real_close = controller.close
     monkeypatch.setattr(controller, "close", lambda: events.append("close") or real_close())
@@ -962,11 +972,11 @@ def test_uart_minimaster_free_failure_box_opens_after_the_other_stops_started(ap
         gate.set()
         del app.destroy
     text, stopping, before, connected = boxes[0]
-    assert "FREE" in text and stopping
+    assert "FREE" in text and stopping == (how != "quit")
     assert app.md_window in before and app.md_lite_window in before
     assert connected is (controller if how == "esc" else None)
     if how == "quit":
-        assert "close" in before and "destroy" not in before
+        assert before.index("stop ended") < before.index("close") and "destroy" not in before
     _until(app, lambda: not app.stopping())
 
 

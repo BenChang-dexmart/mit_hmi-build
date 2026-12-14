@@ -232,3 +232,41 @@ def test_exit_stops_before_saving_and_closes_after_emergency_pass(app, monkeypat
     monkeypatch.setattr(app, "save", lambda: events.append("save"))
     app._quit()
     assert events == ["fd", "stops", "stops", "save", "destroy"]
+
+
+def test_stop_status_query_only_reads_and_keeps_write_interlock(app, monkeypatch):
+    _connect(app)
+    controller = app.controller
+    motor = app.motor
+    drive = controller.transport.drives[motor.node]
+    drive.od[(0x3014, 0)] = 3
+    drive.od[(0x6041, 0)] = 0x227
+    drive.od[(0x606C, 0)] = 0xFFFFFFFE
+    motor._write_blocked = True
+    controller.session.channel(motor.node).uncertain_downloads.add(bytes.fromhex("143000"))
+    messages = []
+    monkeypatch.setattr(app, "warn", lambda title, msg: messages.append(msg))
+    start = len(controller.transport.sent)
+    app._stops.inspect()
+    _until(app, lambda: messages)
+    assert all(s in messages[0] for s in ("3014h  0x0003", "6041h  0x0227", "606Ch  -2", "不能證明"))
+    assert "3014h:00h" in messages[0]
+    assert controller.session.unconfirmed_downloads(motor.node) == ((0x3014, 0),)
+    assert motor._write_blocked
+    requests = [f.data for f in controller.transport.sent[start:] if f.can_id == 0x606]
+    assert all(data[0] == 0x40 for data in requests)
+
+
+def test_status_observation_rejected_after_a_stop(app, monkeypatch):
+    _connect(app)
+    jobs = []
+    messages = []
+    monkeypatch.setattr(app, "warn", lambda title, msg: messages.append(msg))
+    monkeypatch.setattr(app, "run", lambda fn, done, title: jobs.append((fn, done)))
+    app._stops.inspect()
+    sample, show = jobs.pop()
+    rows = sample()
+    app.count_stop()
+    assert sample() is None
+    show(rows)
+    assert not messages

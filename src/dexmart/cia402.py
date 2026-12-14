@@ -11,9 +11,11 @@ import threading
 import time
 
 from .errors import (
+    AmbiguousDownloadError,
     ConfigError,
     SafetyError,
     SdoAbortError,
+    SdoProtocolError,
     SessionClosedError,
     StaleStateError,
     TorqueModeError,
@@ -261,6 +263,9 @@ class Cia402:
         self.enabled = True
         try:
             self._stop_word(DISABLE_VOLTAGE if word in (DISABLE_VOLTAGE, SHUTDOWN) else QUICK_STOP)
+        except AmbiguousDownloadError:
+            # This method reports dispatch, not acknowledgement. Keep enabled for close.
+            return True
         except Exception as exc:
             log.warning("node %d: stop resend after a racing %s failed: %s", self._motor.node, what, exc)
             return False
@@ -290,16 +295,22 @@ class Cia402:
                 self._sent_word(word)  # acknowledged; unacknowledged keeps the flag
                 if word == DISABLE_VOLTAGE:
                     self.enabled = False  # acknowledged; unacknowledged keeps enabled so close() retries
+            except AmbiguousDownloadError:
+                # Already sent. Repeating a halt or a transition here can be unsafe.
+                self.enabled = True
+                raise
             except SdoAbortError:
                 if (
                     unconfirmed_raises
                 ):  # the drive answered: a second frame's reply would go to a later exchange
                     raise
+                self.enabled = True
                 m._session.sdo_send(m.node, download_u16_request(0x6040, 0, word))
             except Exception as exc:
                 # with RX alive a resend's late ack could confirm the next stop word, so a typed stop resends
                 # only on a transport failure (RX broken, or the word never went out)
                 if not unconfirmed_raises or isinstance(exc, TransportError):
+                    self.enabled = True
                     m._session.sdo_send(m.node, download_u16_request(0x6040, 0, word))
                 if unconfirmed_raises:
                     raise
@@ -422,7 +433,7 @@ class Cia402:
         self._stop_word(QUICK_STOP)
 
     def stop_from_object(self, raw: int) -> None:
-        """Raises what kept the drive from confirming the word, after the word went out a second time."""
+        """Surface an unconfirmed stop. Only transport failures trigger a best-effort resend."""
         if raw not in (DISABLE_VOLTAGE, QUICK_STOP):
             raise SafetyError(f"node {self._motor.node}: {raw:#06x} is not a stop word; not written")
         self._mark_enabled()
@@ -682,6 +693,8 @@ class Cia402:
     def _stop_on_close(self) -> None:
         if self.enabled:
             self._stop_word(DISABLE_VOLTAGE)  # sets _stopped: a racing motion write gets it re-sent
+            if self.enabled:
+                raise SdoProtocolError("CiA 402 Disable Voltage not acknowledged")
 
     # modes and set-points
     def set_mode(self, mode: int, *, confirm: bool = False, stop=None) -> None:

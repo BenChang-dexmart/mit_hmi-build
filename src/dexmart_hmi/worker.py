@@ -66,7 +66,7 @@ def _explain(exc: BaseException) -> tuple[str, str]:
             T("先前一次寫入的結果不明，這次寫入已被拒絕")
             if isinstance(exc, SafetyError)
             else T("寫入結果不明，請勿重試"),
-            T("請按 ✖ 再按 ✔ 重新連線，並重新讀取參數確認。"),
+            T("請先確認設備安全。CAN 可從「檢視」查詢停止狀態。重新連線後請核對參數，勿直接重送。"),
         )
     if "no velocity cap" in text:
         return T("沒有速度上限：驅動器的 607Fh（最大輪廓速度）是 0 或讀不到"), ""

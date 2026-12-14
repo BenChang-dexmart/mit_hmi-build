@@ -1139,6 +1139,7 @@ class App(tk.Tk):
             "檢視",
             [
                 ("驅動器資料", self.show_info),
+                ("停止狀態查詢", self._stops.inspect),
                 ("多軸總覽", self.open_overview),
                 None,
                 ("監視資料（另開視窗）", lambda: self.detach("monitor")),
@@ -2095,9 +2096,7 @@ class App(tk.Tk):
         motors = list(controller.motors.values())
         net_io = [m for m in motors if m.net_io_on]
         cia402 = {m.node for m in motors if m._cia402 is not None}
-        self._stops.emergency = self._stops.start(
-            motors, lambda failed: self._stops.run_stops(controller, motors, failed), net_io, cia402
-        )
+        self._stops.start_emergency(controller, motors, net_io, cia402)
         free_failed = self._stop_minimaster()
         if fd_errors:
             detail = "; ".join(f"Node {n}: {', '.join(e)}" for n, e in sorted(fd_errors.items()))

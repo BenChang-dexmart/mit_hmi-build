@@ -1672,8 +1672,14 @@ def test_minimaster_keeps_a_cia402_hold_its_unacknowledged_disable_voltage_left_
     _until(app, lambda: not mm.in_flight)
     assert c.enabled and mm.holds(m) and mm.drives()
     monkeypatch.setattr(m._sdo, "write_u16", real)
+    cia.errors.clear()
     app.emergency_stop()
-    _until(app, lambda: not app.stopping() and not c.enabled)
+    _until(app, lambda: not app.stopping() and cia.errors)
+    assert c.enabled and mm.holds(m)
+    assert "ambiguous" in cia.errors[-1]
+    app.disconnect()
+    _until(app, app.worker.idle)
+    assert not mm.held
 
 
 def test_minimaster_holds_mit_until_the_watchdog_fd_went_out(app, monkeypatch):

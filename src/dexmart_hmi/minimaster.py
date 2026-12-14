@@ -45,7 +45,7 @@ from dexmart.nmt import NMT_ID
 from dexmart.params import WRITE_TARGETS, parameter_at
 from dexmart.pdo import SYNC_ID, default_cob_id
 
-from . import log, theme
+from . import log, stop_reports, theme
 from .capture_log import CaptureLog
 from .i18n import T
 from .worker import JobCancelled, describe
@@ -427,7 +427,7 @@ def _sdo_motion(m, data: bytes) -> Send:
         return Send(
             "motion",
             f"CiA 402 {name}（Node {m.node}）",
-            lambda stop: word(m, stop),
+            lambda stop: stop_reports.checked_controlword(m, word, m, stop),
             nodes,
             hold=None if off else RunKind.CIA402,
             release=RunKind.CIA402 if off else None,
@@ -1003,7 +1003,7 @@ class MiniMasterWindow(tk.Toplevel):
         """App.emergency_stop (Esc, 急停, disconnect, quit): the command list goes back to line 1; on UART, FREE
         to every SubID a level-3 broadcast drove (CAN runs stop through Controller.run_stops)."""
         self.reset_list()
-        self.held.clear()
+        self.held.difference_update(pair for pair in self.held.copy() if pair[1] is not RunKind.CIA402)
         controller = self.app.controller
         if controller is None or controller.can_frames:
             return UnreportedFreeErrors([])

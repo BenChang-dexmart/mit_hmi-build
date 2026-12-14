@@ -313,3 +313,41 @@ def test_late_download_ack_cannot_confirm_a_stop(bus, monkeypatch):
     assert sent == [Frame(0x606, enable), Frame(0x606, STOP), Frame(0x606, STOP)]
     bus.session.client(7).write_u16(0x6040, 0, 2)
     bus.session.client(6).write_u16(0x6040, 1, 2)
+
+
+def test_unconfirmed_fallback_cannot_ack_a_later_stop(bus, monkeypatch):
+    from dexmart.errors import AmbiguousDownloadError, SafetyError
+
+    session = bus.session
+    motor = bus.add_motor(6)
+    cia = motor.cia402()
+    cia.enabled = True
+    sent = []
+    old = Frame(0x586, bytes.fromhex("6040600000000000"))
+
+    def send(frame):
+        sent.append(frame.data)
+        if len(sent) == 1:
+            bus.transport.inject_rx(Frame(0x586, bytes.fromhex("8040600000000008")))
+        elif len(sent) == 3:
+            bus.transport.inject_rx(old)  # only the unconfirmed fallback replied
+
+    monkeypatch.setattr(bus.transport, "send", send)
+    cia.quick_stop()
+    assert sent == [STOP, STOP]
+    with pytest.raises(SafetyError, match="not sent"):
+        session.client(6, gated=True).write_u16(0x6040, 0, 15)
+    with pytest.raises(AmbiguousDownloadError):
+        cia.disable_voltage()
+    assert sent == [STOP, STOP, sdo.download_u16_request(0x6040, 0, 0)]
+    assert cia.enabled  # close must still attempt disable
+    monkeypatch.undo()
+
+
+def test_unconfirmed_disable_is_in_close_errors(bus):
+    motor = bus.add_motor(6)
+    motor.cia402().enabled = True
+    bus.transport.drives[6].inject = "sdo_abort"
+    bus.close()
+    assert "not acknowledged" in bus.close_errors[6][0]
+    assert bus.transport.drives[6].controlwords == [0]

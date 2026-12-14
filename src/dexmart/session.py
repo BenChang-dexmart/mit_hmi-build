@@ -12,8 +12,10 @@ from typing import Protocol, cast
 
 from .control import NodeGate
 from .errors import (
+    AmbiguousDownloadError,
     ClosedBeforeSendError,
     ConfigError,
+    SafetyError,
     SdoProtocolError,
     SdoTimeoutError,
     SendTimeoutError,
@@ -270,7 +272,12 @@ class Session:
                 self._send(frame)
 
     def send_stop(self, node: int, frame: Frame) -> None:
-        self.channel(node).gate.submit(None, self.send_best_effort, frame)
+        channel = self.channel(node)
+        if frame.can_id == TX_BASE + node and frame.data and frame.data[0] >> 5 == 1:
+            # sdo_send holds the transfer lock. This fallback has no waiter to
+            # consume its ACK, even when the previous exchange got an abort.
+            channel.uncertain_downloads.add(frame.data[1:4])
+        channel.gate.submit(None, self.send_best_effort, frame)
 
     def send_best_effort(self, frame: Frame) -> None:
         """Send even after an RX failure (used for disable). Refused once closed."""
@@ -315,6 +322,12 @@ class Session:
         else:
             self.channel(node).run(self.send_stop, node, frame)
 
+    def unconfirmed_downloads(self, node: int) -> tuple[tuple[int, int], ...]:
+        """Snapshot the ambiguous (index, subindex) pairs after the current transfer."""
+        channel = self.channel(node)
+        keys = channel.run(channel.uncertain_downloads.copy)
+        return tuple(sorted((int.from_bytes(key[:2], "little"), key[2]) for key in keys if len(key) == 3))
+
     def sdo_read_once(self, node: int, request: bytes) -> bytes:
         """Mini-Master asks for the first frame only. End any segmented upload before releasing the node."""
 
@@ -344,9 +357,11 @@ class Session:
         # Still transmit stops. After an unresolved send, even a valid ACK is ambiguous.
         mux = request[1:4]
         ambiguous = mux in channel.uncertain_downloads
+        if ambiguous and gated and not self.is_stopping(node):
+            raise SafetyError(f"node {node}: previous SDO download result unknown for {mux.hex()}; not sent")
         reply = self._await_reply(node, request, gated, epoch, channel)
         if ambiguous:
-            raise SdoProtocolError(
+            raise AmbiguousDownloadError(
                 f"node {node}: ambiguous SDO download reply for {mux.hex()}, result unknown"
             )
         if len(reply) == 8 and reply[0] in (0x60, 0x80) and reply[1:4] == mux:

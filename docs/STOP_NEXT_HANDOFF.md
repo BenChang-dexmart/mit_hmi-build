@@ -1,6 +1,6 @@
 # 2026-12-14 停止路徑交接
 
-本機分支 `codex-stop-next`，worktree 在主目錄的 `.claude/worktrees/codex-stop-next`。基底為 `integration/rc-1214` 的 `88d5f00954cb1411d430594d0a9d74859dd8e34c`，未包含主工作區未提交的變更。請先確認整合目標，避免把整個 RC 的差異算進本次修改。此次沒有改版號、安裝程式或新增功能。
+本機分支 `codex-stop-next`，worktree 在主目錄的 `.claude/worktrees/codex-stop-next`。基底為 `integration/rc-1214` 的 `88d5f00954cb1411d430594d0a9d74859dd8e34c`，未包含主工作區未提交的變更。請先確認整合目標，避免把整個 RC 的差異算進本次修改。此次沒有改韌體、版號或安裝程式。最新修改包含 CAN 唯讀查詢，見下方「第二輪」章節。
 
 ## Claude Code 接手
 
@@ -43,12 +43,12 @@ git -C "$wt" diff 88d5f00 HEAD -- src tests scripts
 
 未完成 Windows 及台架簽核，維持預先發行狀態。
 
-## 本機回歸報告
+## 第一輪本機回歸報告（2e617d8）
 
 Ubuntu 26.04.1、Python 3.14.4、pytest 9.1.1、Tk/Xvfb、mock。主工作區下的 `.audit/qualification/codex-stop-next-20261214/` 保存逐項輸出、失敗初跑、靜態檢查和受測修補檔。此目錄僅留本機。確認測試涵蓋的程式版本可執行下列指令，預期 SHA-256 為 `515ee783c9e6c43ef2dc1b25ff78ac517480282bbef560bbe038c9f4241bd950`。
 
 ```bash
-git -C "$wt" diff 88d5f00 HEAD -- src tests scripts | sha256sum
+git -C "$wt" diff 88d5f00 2e617d8 -- src tests scripts | sha256sum
 (cd .audit/qualification/codex-stop-next-20261214 && sha256sum -c SHA256SUMS)
 ```
 
@@ -89,3 +89,65 @@ wt=.claude/worktrees/codex-stop-next
 ```
 
 保留同一 Session 內的保守判定。尚無證據證明 Abort、讀取其他物件或重新開埠能排除舊 ACK。需韌體端說明同步條件與轉接器排隊行為，才能評估自動恢復。
+
+## 第二輪　主機端處理未確認寫入
+
+此輪從 995758d 接續。只改 SDK、HMI、測試與對應檔案長度基準。程式沒有送出新的 Reset、Abort 或試寫命令來解鎖。
+
+### 操作員會看到什麼
+
+- 若出現「停止命令沒有確認」，依現場安全程序處理。診斷讀值不能取代獨立停機確認。不要為取得 ACK 重送原動作。
+- 已確認現場安全、保持 CAN 連線時，選擇對應軸，再選「檢視 → 停止狀態查詢」。顯示該 Node 的 Net IO X（3014h）、CiA 402 狀態字（6041h）、有號速度原始值（606Ch），以及本次連線中未確認的 SDO 物件。有破折號代表無有效讀值。切換節點或斷線後捨棄舊結果。
+- 此功能只讀。三筆讀取依序進行，時間點不同，各自不重試。MIT、Multi-Drive 的停機不能由這三個欄位證明。查詢不會解除寫入限制。停止已送出、SDO 已確認、機械已停止是三件事。
+- 這版不會自動恢復同一連線中不明的寫入。新連線沒有舊標記。重新連線前需由操作員確認現場安全及舊通訊已結束，重新核對設備與參數。無法確認舊回覆是否仍在佇列時，保持停用。不能把重新開啟 CAN 介面、任一正常讀值或固定等候時間當作同步證明。
+
+### 程式與測試變更
+
+1. Session 對無等待者的 SDO 停止補送也記錄不確定性。即使第一筆收到明確 Abort，補送本身仍可能產生遲到的 ACK。受寫入檢查的同物件一般命令在送出前拒絕，停止仍能發送。後續回覆無法歸屬時拋出 AmbiguousDownloadError。
+2. CiA 402 對模糊回覆保留後續停止責任，避免因該回覆立刻再送一筆。關閉時未確認的 Disable Voltage 進入 close_errors。控制頁和 Mini-Master 對 SDK 的無確認補送也檢查控制字確認狀態。
+3. 架構測試發現原 RC 的 MIT Enable 與 Disable 交錯時，補發的 FD 未更新該軸停止計數。本輪補計一次，讓兩次 FD 之間排隊的工作失效。原本的幀順序不變。
+4. 初跑 406 項中 7 項 OD 測試仍要求失敗後下一筆停止回覆能解除限制。修正斷言，確認停止有送出、不能把模糊 ACK 當成功、控制權仍受保護。後續 734 項中架構檢查指出兩處停止送出路徑。保留原檢查，調整補送標記位置與上述 MIT 計數。Mini-Master 的舊驗收也改為檢查警告與控制權保留。
+5. 新增測試覆蓋無等待者的回覆、同物件普通寫入拒絕、停止仍送出、關閉錯誤、唯讀查詢及跨停止世代的結果失效。
+
+### 第二輪實機證據
+
+台北時間 2026-12-14 16:43，Node 6、can0。以限制封包的 SocketCAN 傳輸執行新查詢的讀值函式，沒有啟動實體 HMI 視窗。側錄只有三筆唯讀要求、三筆回覆。3014h = 0x0000，6041h = 0x0000，606Ch = 0，沒有新增介面錯誤。沒有在實機製造寫入逾時或改變運轉狀態。仍需操作員驗證真實故障、獨立回授與 Windows。
+
+### 第二輪重現方式
+
+從主工作區執行。日誌與校驗檔位於 `.audit/qualification/codex-stop-recovery-20261214/`。舊結果只供追溯，請依此輪修補檔與日誌判斷涵蓋範圍。
+
+```bash
+wt=.claude/worktrees/codex-stop-next
+out=.audit/qualification/codex-stop-recovery-20261214
+git -C "$wt" diff 995758d HEAD -- src tests scripts | cmp - "$out/tested.patch"
+(cd "$out" && sha256sum -c SHA256SUMS)
+.claude/tools/lowmem-test.sh "$wt" -vv tests/test_exit_alert.py tests/test_sdo_channels.py tests/test_sdo.py tests/test_object_write.py tests/test_controller.py tests/test_cia402.py tests/test_motor.py tests/test_session.py tests/test_ui_text.py tests/test_architecture.py tests/test_hmi.py::test_every_interface_string_has_simplified_and_english
+.claude/tools/lowmem-test.sh "$wt" -vv tests/test_hmi_control.py tests/test_hmi_cia402.py tests/test_hmi_tools.py tests/test_hmi_monitor.py -k "stop or disable or unacknowledged or controlword or cia402_hold or enable or mini_master or minimaster"
+(cd "$wt" && env -u PYTHONPATH .venv/bin/python scripts/typecheck.py && .venv/bin/python scripts/ratchet.py)
+```
+
+重播取同一天已錄好的 Net IO 兩筆不同寫入及 ACK。第一筆固定逾時，再試普通寫入應在傳送前被拒絕，停止則送出。測試分別注入僅舊回覆、重複舊回覆、舊回覆再加真回覆、全部遺失、僅真回覆。五種情形都必須保留標記。最後一種會保守地把真回覆列為結果不明，因為其內容與第一種完全相同。測試使用 mock，無實機傳送。第一次收集外部測試時誤載主工作區模組，未執行案例。已指定 worktree 設定，並在測試內檢查實際載入路徑。
+
+```bash
+.claude/tools/lowmem-test.sh "$wt" -c pyproject.toml -vv "$PWD/$out/test_capture.py"
+```
+
+| 第二輪最終項目 | 結果 | 日誌 |
+|---|---|---|
+| SDK、OD、退出、介面文字、架構等 | 734 通過，136.31 秒 | core.log |
+| 實機封包離線故障重播 | 5 通過，2.79 秒 | replay.log |
+| Ruff、格式、Pyright、Ratchet | Ruff、格式通過。143 個既有型別錯誤、139 個既有 Ruff 發現與 4 個長檔，皆無新增 | core.log、typecheck.log、ratchet.log |
+| HMI 第一組 | 164 通過，1 項 Mini-Master 控制權失敗，已修正並複驗 | hmi.log、mini-fixed.log |
+| HMI 第二組 | 183 通過，含上述控制權測試。3 項 UART 測試替身仍指向舊方法，更新後 3 項皆通過 | final-hmi.log、uart.log |
+| 最終重點複驗 | 46 通過，19.62 秒，包含上述 4 項 | smoke.log |
+
+依 pytest 案例 ID 去重，core、hmi、final-hmi、uart、smoke 五份日誌共 964 個案例，各自最後一次皆通過。另有 5 個外部重播案例。這是分批回歸結果，沒有在最終版本重跑全部案例。可直接查 last-results.tsv 的案例、結果及日誌。測試期間的程式版本分別存為 before-mini.patch（core、hmi）、before-uart-test.patch（final-hmi）和 tested.patch（uart、smoke）。最後兩版只差 UART 測試。最終修補檔 SHA-256 為 `b9eeb1122f5f22751d5c431319991a9448ae6ddae4d2a2efa9a371cb0296d9d8`。
+
+Mini-Master 的 on_stop 原會在失敗時清掉所有控制權。現在以 SDK 的 CiA 402 啟用標記判斷，未確認時保留，確認完成或中斷連線後清除。UART 測試改攔截 StopReports.run_stops，驗證退出先完成停止，再關閉控制器，接著顯示 FREE 失敗，最後才銷毀視窗。Esc 與斷線維持背景停止。
+
+```bash
+.claude/tools/lowmem-test.sh "$wt" -vv tests/test_exit_alert.py tests/test_architecture.py tests/test_ui_text.py tests/test_hmi.py::test_every_interface_string_has_simplified_and_english tests/test_hmi_control.py::test_minimaster_keeps_a_cia402_hold_its_unacknowledged_disable_voltage_left_on tests/test_hmi_multidrive.py tests/test_hmi_cia402.py tests/test_hmi_tools.py -k "test_exit_alert or test_architecture or test_ui_text or test_every_interface or unacknowledged or minimaster or stop or disable"
+.claude/tools/lowmem-test.sh "$wt" -vv tests/test_hmi_multidrive.py::test_uart_minimaster_free_failure_box_opens_after_the_other_stops_started
+.claude/tools/lowmem-test.sh "$wt" -vv tests/test_exit_alert.py tests/test_sdo_channels.py tests/test_hmi_control.py::test_minimaster_keeps_a_cia402_hold_its_unacknowledged_disable_voltage_left_on tests/test_hmi_multidrive.py::test_uart_minimaster_free_failure_box_opens_after_the_other_stops_started tests/test_motor.py::test_enable_in_flight_repeats_disable tests/test_hmi_multidrive.py::test_minimaster_keeps_its_own_cia402_run_with_the_cia402_window_open tests/test_hmi_multidrive.py::test_emergency_stop_says_when_a_cia402_stop_was_not_acknowledged tests/test_architecture.py::test_every_stop_frame_the_sdk_sends_counts_for_its_motor
+```

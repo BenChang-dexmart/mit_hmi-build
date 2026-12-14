@@ -3,7 +3,28 @@
 import threading
 from typing import AbstractSet
 
+from dexmart.errors import AmbiguousDownloadError, DexmartError
+
 from .i18n import T
+
+
+def checked_controlword(motor, action, *args):
+    """The SDK can send a best-effort stop after RX loss. Do not log it as confirmed."""
+    action(*args)
+    if (0x6040, 0) in motor._session.unconfirmed_downloads(motor.node):
+        raise AmbiguousDownloadError(f"node {motor.node}: 6040h stop result unknown")
+
+
+def _status_row(client, index, size):
+    label = f"{index:04X}h"
+    try:
+        data = client.upload(index, 0)
+    except DexmartError:
+        data = b""
+    if len(data) != size:
+        return f"{label}  —"
+    value = int.from_bytes(data, "little", signed=index == 0x606C)
+    return f"{label}  {value}" if index == 0x606C else f"{label}  0x{value:04X}"
 
 
 class StopAttempt:
@@ -62,6 +83,11 @@ class StopReports:
                 self.app.after(100, poll)
                 return
             self.app.stop_threads = tuple(t for t in self.app.stop_threads if t is not thread)
+            controller = self.app.controller
+            if controller is not None:
+                for m in motors:
+                    if m.node in cia402 and controller.motors.get(m.node) is m and not m.cia402().enabled:
+                        self.app.minimaster.hand_back_cia402(m.node)
             self.deliver(attempt, cia402)
             page = self.app.netio.page
             if self.app.controller is not None and page.motor in net_io:
@@ -69,6 +95,60 @@ class StopReports:
 
         self.app.after(100, poll)
         return thread
+
+    def inspect(self):
+        """Operator-requested observations only. Skip remaining reads when a stop begins."""
+        app = self.app
+        title = T("停止狀態查詢")
+        motor = app.require_motor()
+        if motor is None or app.can_only(title) or app.refuse_modal_while_mit(title):
+            return
+        if app.stopping():
+            app.warn(title, T("停止作業進行中，請稍後查詢。"))
+            return
+        controller, generation = app.controller, app.stop_gen
+
+        def current():
+            return (
+                not app._quitting
+                and app.controller is controller
+                and app.motor is motor
+                and app.stop_gen == generation
+                and not app.stopping()
+            )
+
+        def sample():
+            client = controller.session.client(motor.node, upload_retries=0)
+            rows = []
+            for index, size in ((0x3014, 2), (0x6041, 2), (0x606C, 4)):
+                if not current():
+                    return None
+                rows.append(_status_row(client, index, size))
+            pending = controller.session.unconfirmed_downloads(motor.node)
+            if pending:
+                objects = ", ".join(f"{i:04X}h:{sub:02X}h" for i, sub in pending)
+                rows.append(T("本次連線有未確認的寫入（{objects}）", objects=objects))
+            return rows
+
+        def show(rows):
+            if rows and current():
+                app.warn(
+                    title,
+                    f"Node {motor.node}\n"
+                    + "\n".join(rows)
+                    + "\n\n"
+                    + T(
+                        "依序為 Net IO X、狀態字與實際速度原始值。— 表示無有效資料。"
+                        "讀值可能延遲，不能證明馬達已停止，也不會解除寫入限制。"
+                    ),
+                )
+
+        app.run(sample, show, title)
+
+    def start_emergency(self, controller, motors, net_io, cia402):
+        self.emergency = self.start(
+            motors, lambda failed: self.run_stops(controller, motors, failed), net_io, cia402
+        )
 
     @staticmethod
     def run_stops(controller, motors, failed: dict) -> None:
@@ -111,6 +191,9 @@ class StopReports:
             self.app._show_stop_errors(attempt.result(), cia402)
 
     def disconnect(self, controller, done):
+        # Esc retains Mini-Master ownership while Disable Voltage remains unconfirmed.
+        # Clear the old session's holds before a reconnect can reuse its node numbers.
+        self.app.minimaster.held.clear()
         motors = list(controller.motors.values())
         attempt = self.register(motors)
         cia402 = {m.node for m in motors if m._cia402 is not None}

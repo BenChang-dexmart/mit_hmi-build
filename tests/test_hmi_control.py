@@ -13,6 +13,7 @@ from test_hmi import (  # noqa: F401
     _connect,
     _download_count,
     _drive,
+    _drive_info,
     _enable_mode,
     _group,
     _hold,
@@ -128,11 +129,8 @@ def test_uart_link_reads_parameters_and_refuses_can_only_tools(app, monkeypatch)
     assert not app.mit.winfo_viewable()
     app.emergency_stop()
     assert "UART" in app.status_label.cget("text")
-    infos = []
-    monkeypatch.setattr("tkinter.messagebox.showinfo", lambda *a, **k: infos.append(a))
-    app.show_info()
-    _until(app, lambda: infos)
-    assert "Device name" in infos[0][1] and "1001h" not in infos[0][1]
+    info = _drive_info(app)
+    assert "Device name" in info and "1001h" not in info
     drive = app.controller.transport._port.drive
     monkeypatch.setattr(app, "confirm", lambda *a, **k: True)
     notes = []

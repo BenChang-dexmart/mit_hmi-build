@@ -793,7 +793,7 @@ class App(tk.Tk):
         set_lang(theme.load_settings().get("lang", "zh_TW"))
         self.controller: Controller | None = None
         self.access_level = 0  # A_HMI 存取等級, 0 or 3: never saved, every start is level 0
-        self._hweep_window = None  # the open 驅動器資料 window that lists HWEEP rows
+        self._hweep_window = None  # the open 驅動器資料 window at either access level
         self.param_writes = 0  # batch parameter writes queued or running (submit_write)
         self.title("Dexmart HMI")
         self.geometry("1100x700")
@@ -915,7 +915,7 @@ class App(tk.Tk):
         return True
 
     def _close_hweep(self, m=None) -> None:
-        """Close 驅動器資料 (level 3), or only when it shows motor m."""
+        """Close 驅動器資料, or only when it shows motor m."""
         window = self._hweep_window
         if window is not None and (m is None or window.motor is m):
             if window.winfo_exists():
@@ -1927,23 +1927,21 @@ class App(tk.Tk):
         # A_HMI shows HWEEP in 進階設定 only; level 0 and an MIT stream send no 3081h read
         hw = self.access_level >= 3 and not self.mit_active()
 
-        from . import pages
-
-        def hweep():
-            if self.access_level < 3:  # it may have dropped while the job waited in the queue
-                return None
-            return pages.read_hweep(m)
+        from . import drive_info, pages
 
         def show(result):
             text, found = result
-            if found is None or self.access_level < 3 or self.mit_active() or self.motor is not m:
-                self.info(T("驅動器資料"), text)
+            if self.motor is not m:
                 return
-            self._close_hweep()  # one at a time, so a drop of the level closes every copy
-            section, page = found
-            self._hweep_window = pages.DriveInfoWindow(
-                self, m, [(T("驅動器"), text.splitlines()), section], page
-            )
+            if self.mit_active():
+                return self.info(T("驅動器資料"), text)
+            self._close_hweep()
+            if found is None or self.access_level < 3:
+                self._hweep_window = drive_info.IdentityWindow(self, m, text)
+            else:
+                section, page = found
+                sections = [(T("驅動器"), text.splitlines()), section]
+                self._hweep_window = pages.DriveInfoWindow(self, m, sections, page)
 
         def read():
             from dexmart.driverlist import EXTERNAL_DIR, scan_files
@@ -1962,7 +1960,7 @@ class App(tk.Tk):
                 extra += [T("參數檔資料夾問題：{e}", e=p) for p in scan_files().problems]
             except Exception as exc:  # a duplicate file raises ConfigError; show it, do not fail the dialog
                 extra.append(T("參數檔資料夾問題：{e}", e=exc))
-            return "\n".join(
+            text = "\n".join(
                 [
                     f"Device name (1008h): {ident.device_name}",
                     f"Hardware (1009h): {hardware_label(ident.hardware_version)}",
@@ -1987,8 +1985,9 @@ class App(tk.Tk):
                     *extra,
                 ]
             )
+            return text, pages.read_hweep(m) if hw and self.access_level >= 3 else None
 
-        self.run(lambda: (read(), hweep() if hw else None), show, T("驅動器資料"))
+        self.run(read, show, T("驅動器資料"))
 
     def alarm_reset(self):
         m = self.require_motor()

@@ -732,9 +732,9 @@ def test_parameter_write_tells_how_a_c_or_d_row_takes_effect(app, monkeypatch):
     assert errors == []
 
 
-def test_drive_info_leaves_out_the_support_rows(app, monkeypatch):
+def test_drive_info_leaves_out_the_support_rows(app):
     _connect(app)
-    text = _drive_info(app, monkeypatch)
+    text = _drive_info(app)
     assert "Device name (1008h)" in text and "Firmware (100Ah)" in text
     for row in ("型號：", "型號來源", "韌體已驗證", "可控制", "Error register", "Heartbeat"):
         assert row not in text
@@ -752,7 +752,7 @@ def test_drive_info_at_level_0_reads_no_hweep(app, monkeypatch):
     _connect(app)
     reads = []
     monkeypatch.setattr(app.motor, "read_hw_info", lambda: reads.append(1))
-    assert "HWEEP" not in _drive_info(app, monkeypatch) and reads == []
+    assert "HWEEP" not in _drive_info(app) and reads == []
 
 
 def test_drive_info_at_level_3_lists_the_hweep_rows_of_the_current_page(app, monkeypatch):
@@ -789,14 +789,13 @@ def test_drive_info_drops_the_hweep_rows_when_the_level_falls_during_the_read(ap
         return original()
 
     monkeypatch.setattr(app.motor, "read_hw_info", read_after_the_level_drops)
-    infos, shown = [], []
-    monkeypatch.setattr("tkinter.messagebox.showinfo", lambda title, text, **k: infos.append(text))
+    shown = []
     monkeypatch.setattr("dexmart_hmi.pages.DriveInfoWindow", lambda *a: shown.append(a))
     app.show_info()
     app.access_level = 0
     lowered.set()
-    _until(app, lambda: infos, 30.0)
-    assert shown == [] and "HWEEP" not in infos[0]
+    _until(app, lambda: app._hweep_window, 30.0)
+    assert shown == [] and "HWEEP" not in app._hweep_window.text.get("1.0", "end-1c")
 
 
 def test_an_open_drive_info_with_hweep_closes_when_the_level_drops(app):
@@ -829,16 +828,16 @@ def test_drive_info_opens_no_window_while_mit_streams(app, monkeypatch):
     assert shown == [] and not [n for n in notes if "HWEEP" in n]
 
 
-def test_drive_info_shows_the_hardware_letter(app, monkeypatch):
+def test_drive_info_shows_the_hardware_letter(app):
     _connect(app)
-    assert "Hardware (1009h): 02（B 版）" in _drive_info(app, monkeypatch)
+    assert "Hardware (1009h): 02（B 版）" in _drive_info(app)
 
 
-def test_drive_info_shows_the_serial_number_or_a_dash(app, monkeypatch):
+def test_drive_info_shows_the_serial_number_or_a_dash(app):
     _connect(app)
-    assert "SN (3082h): —" in _drive_info(app, monkeypatch)
+    assert "SN (3082h): —" in _drive_info(app)
     _drive(app).strings[0x3082] = "2036I04A0020"
-    assert "SN (3082h): 2036I04A0020" in _drive_info(app, monkeypatch)
+    assert "SN (3082h): 2036I04A0020" in _drive_info(app)
 
 
 def test_c_button_blinks_after_an_apply_c_write_until_configure(app, monkeypatch):
@@ -1335,3 +1334,38 @@ def test_minimaster_resume_checks_the_list_again_and_asks_again(app, monkeypatch
         assert len(rec.asked) == 1 and "存取等級 3" in rec.errors.pop()
     _pump(app, 0.4)
     assert len(drive.mit_frames) == sent and win.list_state is ListState.PAUSED
+
+
+def test_basic_drive_info_reflows_long_paths_without_hiding_text(app, monkeypatch):
+    from pathlib import Path
+
+    from dexmart import driverlist
+
+    _connect(app)
+    app.deiconify()
+    folder = Path("/tmp") / ("long_path_" * 15)
+    monkeypatch.setattr(driverlist, "EXTERNAL_DIR", folder)
+    fixed = []
+    monkeypatch.setattr("tkinter.messagebox.showinfo", lambda *a, **kw: fixed.append(a))
+    app.show_info()
+    _until(app, lambda: fixed or app._hweep_window)
+    assert not fixed
+    window = app._hweep_window
+    text = window.text
+    content = text.get("1.0", "end-1c")
+    assert str(folder) in content and "HWEEP" not in content
+    assert str(text.cget("state")) == "disabled"
+
+    def rows(width):
+        window.geometry(f"{width}x320")
+        app.update()
+        return int(text.tk.call(text, "count", "-update", "-displaylines", "1.0", "end"))
+
+    wide = rows(960)
+    assert rows(420) > wide
+    assert window.bar.winfo_ismapped()
+    text.yview_moveto(1)
+    app.update()
+    assert text.yview()[1] == 1
+    assert rows(960) == wide
+    assert text.get("1.0", "end-1c") == content

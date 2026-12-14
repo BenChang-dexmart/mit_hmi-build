@@ -1953,12 +1953,11 @@ def _toolbar_tip(app, text):
     return tips[0] if tips else None
 
 
-def _drive_info(app, monkeypatch):
-    infos = []
-    monkeypatch.setattr("tkinter.messagebox.showinfo", lambda title, text, **k: infos.append(text))
+def _drive_info(app):
+    previous = app._hweep_window
     app.show_info()
-    _until(app, lambda: infos, 30.0)
-    return infos[0]
+    _until(app, lambda: app._hweep_window is not None and app._hweep_window is not previous, 30.0)
+    return app._hweep_window.text.get("1.0", "end-1c")
 
 
 def _drive_info_notes(app, monkeypatch):

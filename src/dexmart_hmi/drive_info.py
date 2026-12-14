@@ -111,6 +111,15 @@ def hweep_section(info) -> tuple[str, list[str]]:
     return T("HWEEP（第 {page} 頁）", page=info.page), rows
 
 
+class IdentityWindow(NoteWindow):
+    """Read-only drive identity without engineering rows or page controls."""
+
+    def __init__(self, app, motor, text: str):
+        self.motor = motor
+        super().__init__(app, T("驅動器資料"), [(T("驅動器"), text.splitlines())])
+        self.title(f"Node {motor.node} · {self._heading}")
+
+
 class DriveInfoWindow(NoteWindow):
     """驅動器資料 at access level 3, for one motor: the drive's identity, the HWEEP rows of the page the drive
     shows, and A_HMI's 進階設定 page box and Config. button. A page change writes RAM 09-17

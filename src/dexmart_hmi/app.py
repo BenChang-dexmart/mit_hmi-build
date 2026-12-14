@@ -27,6 +27,7 @@ from dexmart.errors import (
 from dexmart.motor import write_refusal
 
 from . import detect, listen_mode, log, search, theme
+from .can_health import CanHealth
 from .i18n import LANGS, T, lang, set_lang
 from .log_window import LogExportDialog as LogExportDialog
 from .log_window import LogWindow
@@ -823,7 +824,7 @@ class App(tk.Tk):
         self._watch_next = 0
         self._note_until = 0.0
         self._link_logged = FINE  # last link state written to the log
-        self._link_hint = ""  # what to do about the CAN interface, shown while the link is not fine
+        self._can_health = CanHealth(self)
         self.worker = Worker(self, self._set_status)
         self.listen = listen_mode.ListenMode(self)
         log.setup(log.log_dir())
@@ -1001,6 +1002,9 @@ class App(tk.Tk):
         status.pack(side="bottom", fill="x")
         self.status_dot = tk.Label(status, text="●", bg=theme.PANEL, font=("TkDefaultFont", 11))
         self.status_dot.pack(side="left")
+        self.can_label = tk.Label(status, bg=theme.PANEL)
+        self.can_label.pack(side="left")
+        self._can_health.render()
         self.status_label = tk.Label(status, text="", anchor="w", bg=theme.PANEL)
         self.status_label.pack(side="left", padx=(4, 0))
         self.conn_text = ttk.Label(status, text="", style="Status.TLabel")
@@ -1294,38 +1298,30 @@ class App(tk.Tk):
         link = status if status in (TIME_OUT, FRAME_ERROR, LINK_ERROR) else FINE if status == FINE else None
         if link is not None and link != self._link_logged:  # each change once: a pulled cable, power off
             self._link_logged = link
-            can = self._can_state() if link != FINE else ""
-            # BUS-OFF does not end on its own (restart-ms is 0 unless set) and the HMI has no root to
-            # restart the interface. ERROR-PASSIVE is what a powered-off motor gives (no ACK); by the CAN
-            # rules the interface still sends and counts back down, so it is logged only (not checked alone
-            # on the bench). ponytail: read once per link change; a BUS-OFF that comes later is not seen
-            self._link_hint = (
-                T("{c} 是 BUS-OFF，請在終端機執行：", c=self.settings["channel"])
-                + " "
-                + detect.restart_hint(str(self.settings["channel"]))
-                if can == "BUS-OFF"
-                else ""
-            )
+            can = self._can_state()
             log.info(
                 "link", state=link, error="" if exc is None else f"{type(exc).__name__}: {exc}", can_state=can
             )
+        self._can_health.last_status = status
         text, colour = status_text(status)
         if self.controller is None and status in (FINE, READY):
             text, colour = self.listen.link_status() or status_text(READY)
+        elif status == FINE and self._can_health.visible:
+            text, colour = self._can_health.advice(), self._can_health.colour
         self.status_dot.configure(fg=colour)
         held = time.monotonic() < self._note_until
         if status == FINE and self.controller is not None and exc is None and held:
             return  # the polls report FINE twice a second: a note would be gone before it is read
         self._note_until = 0.0
-        if link not in (None, FINE) and self._link_hint:
-            text = f"{text}：{self._link_hint}"
+        if link not in (None, FINE) and self._can_state() == "BUS-OFF":
+            channel = str(self.settings["channel"])
+            text += (
+                "：" + T("{c} 是 BUS-OFF，請在終端機執行：", c=channel) + " " + detect.restart_hint(channel)
+            )
         self.status_label.configure(text=text if exc is None else f"{text}：{exc}", fg=colour)
 
     def _can_state(self) -> str:
-        """SocketCAN only: gs_usb through python-can (Windows) does not report the controller state."""
-        if self.controller is None or self.settings.get("backend") != "socketcan":
-            return ""
-        return detect.can_state(str(self.settings["channel"]))
+        return self._can_health.state if not self._can_health.stale else ""
 
     NOTE_HOLD = 6.0  # seconds a note stays before the next "連線正常" may replace it
 
@@ -1494,6 +1490,7 @@ class App(tk.Tk):
             self.motor = self.controller.motors[current]
             self.settings["current"] = current
             self.connected_with = s
+            self._can_health.check()
             self._update_buttons()
             self._refresh_axis_box()
             self._show_connection()
@@ -1605,6 +1602,7 @@ class App(tk.Tk):
         self._update_buttons()
         self._refresh_axis_box()
         self.conn_text.configure(text="")
+        self._can_health.reset()
         self._stops.disconnect(controller, lambda: self._set_status(READY, None))
 
     # ------------------------------------------------------------------ menu / toolbar actions
@@ -1720,6 +1718,7 @@ class App(tk.Tk):
         power stayed online and one that was silent at connect never came back). Not with one motor (its pages
         show a timeout themselves) and not while a window controls an axis (see _controlled)."""
         self.after(self.WATCH_MS, self._watch)
+        self._can_health.check()
         c = self.controller
         if c is None or self.overview is not None or len(c.motors) < 2 or self._controlled():
             return

@@ -2,6 +2,10 @@
 every T("...") in the HMI has a row here."""
 
 TABLE: dict[str, str] = {
+    "{s}（未更新）": "{s} (stale)",
+    "介面狀態不明": "Interface state unavailable",
+    "狀態查詢中": "Checking status",
+    "請檢查 CAN 介面": "Check the CAN interface",
     "關閉時停止作業尚未完成": "Stop still pending at exit",
     "停止沒有送出：{e}": "Stop not sent: {e}",
     "請立即切斷馬達電源！": "Cut motor power now!",

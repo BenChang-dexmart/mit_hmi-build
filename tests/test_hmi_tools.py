@@ -134,8 +134,7 @@ def test_link_changes_are_logged_once(app, monkeypatch):
 
 
 def test_bus_off_shows_the_restart_command(app, monkeypatch):
-    """A BUS-OFF interface stays off (restart-ms 0) and the HMI has no root: say what to run. ERROR-PASSIVE is
-    what a powered-off motor gives and ends on its own: logged only."""
+    """Only BUS-OFF receives the restart hint. ERROR-PASSIVE has its own state indicator."""
     from dexmart_hmi import app as hmi_app
     from dexmart_hmi.worker import FINE, TIME_OUT
 

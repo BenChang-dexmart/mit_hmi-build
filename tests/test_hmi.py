@@ -198,7 +198,12 @@ def app(tmp_path, monkeypatch):
     # implicit cleanup dismisses it. Tests calling _quit exercise the real dialog path.
     with monkeypatch.context() as cleanup:
         cleanup.setattr(theme, "_show_dialog", lambda *a, **k: "ok")
-        window._quit()
+        try:
+            window._quit()
+        except BaseException:
+            # A failed quit must not leave this Tk root alive under the next test's App.
+            window.destroy()
+            raise
     from dexmart_hmi import log
 
     log.setup(None)

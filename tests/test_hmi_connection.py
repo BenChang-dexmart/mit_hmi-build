@@ -434,7 +434,8 @@ def test_a_gs_usb_connect_no_node_answers_searches_the_other_bitrates(app, monke
     _until(app, lambda: app.motor is not None, 30)
     assert app.connected_with["bitrate"] == 500_000 and app.connected_with["channel"] == "0"
     app.disconnect()
-    _until(app, lambda: app.controller is None)
+    # Quitting before the worker's close ends is the next version's case (codex-stop-next).
+    _until(app, lambda: app.controller is None and not app._stops.pending, 30)
 
 
 def test_a_search_after_a_failed_connect_that_finds_nothing_shows_the_connect_error(app, monkeypatch):

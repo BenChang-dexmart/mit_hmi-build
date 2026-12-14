@@ -1355,3 +1355,25 @@ def test_diagnosis_resolved_text_follows_the_interface_language(app):
     _drive(app).ram[(1, 11)] = 0
     diag = _diag_refresh(app, lambda rows: rows["Diag14"].resolved is not None)
     assert diag.tree.set("Diag14", "source") == "Parameter 03-09"
+
+
+@pytest.mark.parametrize("language", ["zh_TW", "en"])
+def test_mit_long_status_keeps_stream_controls_visible(app, language):
+    from tkinter.font import nametofont
+
+    app.set_language(language)
+    if language == "en":
+        font = nametofont("TkDefaultFont", root=app)
+        font.configure(size=round(font.cget("size") * 1.5))
+    _connect(app)
+    app.open_mit()
+    page = app.mit.page
+    app.update_idletasks()
+    page.ready_text.configure(text="Node 6 未就緒 " * 18)
+    for width in (940, 1280, 940):
+        app.mit.geometry(f"{width}x600")
+        app.update_idletasks()
+        for button in (page.stream_btn, page.once_btn):
+            assert button.winfo_ismapped()
+            assert button.winfo_width() >= button.winfo_reqwidth()
+            assert button.winfo_rootx() + button.winfo_width() <= page.winfo_rootx() + page.winfo_width()

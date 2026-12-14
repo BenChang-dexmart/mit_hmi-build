@@ -45,16 +45,9 @@ class MitPage(ToolPage):
         ttk.Button(top, text="Disable (FD)", command=self.disable).pack(side="left", padx=6)
         ttk.Button(top, text=T("目前位置當目標"), command=self.hold_here).pack(side="left")
         ttk.Button(top, text="Set Zero…", command=self.set_zero).pack(side="left", padx=6)
-        # ready line, with the stream controls on its right: the check (Motor.prepare, reads only) runs by itself
-        # while the window is shown
-        ready = ttk.Frame(self)
-        ready.pack(fill="x", pady=(8, 0))
-        self.ready_dot = tk.Label(ready, text="●", bg=theme.BG, font=("TkDefaultFont", 12))
-        self.ready_dot.pack(side="left")
-        self.ready_text = ttk.Label(ready, text="")
-        self.ready_text.pack(side="left", padx=(4, 0))
-        right = ttk.Frame(ready)
-        right.pack(side="right")
+        # Reserve a separate row so changing status text cannot displace the controls.
+        right = ttk.Frame(self)
+        right.pack(fill="x", pady=(8, 0))
         ttk.Button(right, text=T("重新檢查"), command=self.recheck).pack(side="left", padx=(0, 12))
         self.stream_btn = ttk.Button(right, text=T("開始連續送出"), command=self.toggle_stream)
         self.stream_btn.pack(side="left")
@@ -63,6 +56,14 @@ class MitPage(ToolPage):
         ttk.Spinbox(right, from_=20, to=500, increment=10, textvariable=self.rate, width=5).pack(side="left")
         self.once_btn = ttk.Button(right, text=T("送一幀"), command=self.send_once)
         self.once_btn.pack(side="left", padx=(8, 0))
+
+        ready = ttk.Frame(self)
+        ready.pack(fill="x", pady=(4, 0))
+        self.ready_dot = tk.Label(ready, text="●", bg=theme.BG, font=("TkDefaultFont", 12))
+        self.ready_dot.pack(side="left", anchor="n")
+        self.ready_text = ttk.Label(ready, text="", width=1, wraplength=880)
+        self.ready_text.pack(side="left", fill="x", expand=True, padx=(4, 0))
+        self.ready_text.bind("<Configure>", lambda e: self.ready_text.configure(wraplength=max(1, e.width)))
 
         grid = ttk.LabelFrame(self, text=T("目標（改動立即套用到連續送出）"), padding=10)
         grid.pack(fill="x", pady=10)

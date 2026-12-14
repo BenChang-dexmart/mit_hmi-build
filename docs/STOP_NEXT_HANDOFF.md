@@ -73,3 +73,19 @@ wt=.claude/worktrees/codex-stop-next
 - 擴大測試有 149 項通過、6 項純監聽失敗（before-fix.log）。單跑純監聽前四項通過，模擬 destroy 後接續三項失敗（listen-repro.log）。退出旗標使測試替身還原後的清理失效，Tk 預設根視窗殘留。修正為清理期間防止重入、銷毀結束後復原旗標。測試共用 fixture 也會等到 Tk 完成退出。
 - 新增測試見 test_sdo_channels.py 的 test_late_download_ack_cannot_confirm_a_stop，以及 test_exit_alert.py 的 test_immediate_quit_waits_for_disconnect_cleanup、test_exit_stops_before_saving_and_closes_after_emergency_pass。前次通過數不重複計入最終結果。
 - 此次沒有執行完整 pytest、volume、vcan、Windows CI 或任何真實裝置操作。
+
+## 追加實測 2026-12-14 16:31–16:33 台北
+
+本節更新前述未上機狀態。Node 6 唯讀與離線重播已完成。Windows、真實寫入逾時與實際停機仍為 UNKNOWN。程式版本仍為 2e617d8。
+
+- can0、gs_usb、1 Mbps，01-OMS2C-N015RE，硬體 02，韌體 OMS2MD1V101b 2026112010T2。前後 ERROR-ACTIVE，error-pass 累計維持 1，RX dropped 維持 2，無新增傳輸錯誤。未改設定、未對實機寫入、未發送 Abort 或控制命令。
+- 先被動監聽，再以 SocketCAN 查詢身分及狀態。1001h、1017h、6041h 均為 0。交替單筆讀這三個物件各 100 次，兩次查詢間監聽 20 ms。300/300 相符。candump 請求至回覆時間中位數 0.481 ms、P95 0.741 ms、最大 0.978 ms。包含身分等額外查詢，整段共 329 個請求幀與 329 個回覆幀。狀態字沒有獨立機械回授的效力。
+- 離線檢查當天操作員既有 CAN 紀錄。Node 6 共 33 筆下載都有相符確認，未見孤立或重複 ACK。最慢 21.567 ms。3014h:0 的 14 筆中最慢 0.672 ms。不同寫入值都能收到相同確認 6014300000000000。樣本沒有逾時，不能據此設定可靠的自動解鎖時間。
+- 離線故障重播取 14:50 那份紀錄的首兩筆 3014h:0，讓第一筆逾時，在第二筆送出後只注入第一筆 ACK。兩版都送出兩筆模擬請求。88d5f00 誤判成功，2e617d8 回報結果不明。獨立 pytest 1 passed，1.87 秒。延遲是模擬注入，沒有在實機製造故障。
+- 證據放在主工作區的 `.audit/qualification/codex-stop-next-20261214/readonly-node6-1631/`。在該目錄執行 `sha256sum -c SHA256SUMS`。analysis.txt 與 replay.log 可直接查看。read.py 與 series.py 會存取實機，無須為交接重跑。重播僅用 mock，從主工作區執行以下指令。
+
+```bash
+.claude/tools/lowmem-test.sh .claude/worktrees/codex-stop-next -s "$PWD/.audit/qualification/codex-stop-next-20261214/readonly-node6-1631/test_replay.py"
+```
+
+保留同一 Session 內的保守判定。尚無證據證明 Abort、讀取其他物件或重新開埠能排除舊 ACK。需韌體端說明同步條件與轉接器排隊行為，才能評估自動恢復。

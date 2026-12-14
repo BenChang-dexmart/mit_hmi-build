@@ -1,6 +1,7 @@
 """Deliver registered stop failures on Tk, including when the next timer will never run."""
 
 import threading
+from typing import AbstractSet
 
 from .i18n import T
 
@@ -48,7 +49,7 @@ class StopReports:
         self.pending.append(attempt)
         return attempt
 
-    def start(self, motors, action, net_io, cia402=frozenset()):
+    def start(self, motors, action, net_io, cia402: AbstractSet[int] = frozenset()):
         attempt = self.register(motors)
         thread = threading.Thread(target=attempt.run, args=(action,), name="hmi-estop", daemon=True)
         thread.start()

@@ -1,11 +1,14 @@
 """Deliver registered stop failures on Tk, including when the next timer will never run."""
 
 import threading
+import time
 from typing import AbstractSet
 
 from dexmart.errors import AmbiguousDownloadError, DexmartError
 
 from .i18n import T
+
+_QUIT_TIMEOUT = 3.0
 
 
 def checked_controlword(motor, action, *args):
@@ -15,8 +18,7 @@ def checked_controlword(motor, action, *args):
         raise AmbiguousDownloadError(f"node {motor.node}: 6040h stop result unknown")
 
 
-def _status_row(client, index, size):
-    label = f"{index:04X}h"
+def _status_row(client, index, size, label):
     try:
         data = client.upload(index, 0)
     except DexmartError:
@@ -120,10 +122,14 @@ class StopReports:
         def sample():
             client = controller.session.client(motor.node, upload_retries=0)
             rows = []
-            for index, size in ((0x3014, 2), (0x6041, 2), (0x606C, 4)):
+            for index, size, label in (
+                (0x3014, 2, "3014h Net IO X"),
+                (0x6041, 2, T("6041h 狀態字")),
+                (0x606C, 4, T("606Ch 實際速度")),
+            ):
                 if not current():
                     return None
-                rows.append(_status_row(client, index, size))
+                rows.append(_status_row(client, index, size, label))
             pending = controller.session.unconfirmed_downloads(motor.node)
             if pending:
                 objects = ", ".join(f"{i:04X}h:{sub:02X}h" for i, sub in pending)
@@ -134,13 +140,7 @@ class StopReports:
             if rows and current():
                 app.warn(
                     title,
-                    f"Node {motor.node}\n"
-                    + "\n".join(rows)
-                    + "\n\n"
-                    + T(
-                        "依序為 Net IO X、狀態字與實際速度原始值。— 表示無有效資料。"
-                        "讀值可能延遲，不能證明馬達已停止，也不會解除寫入限制。"
-                    ),
+                    f"Node {motor.node}\n" + "\n".join(rows),
                 )
 
         app.run(sample, show, title)
@@ -170,7 +170,11 @@ class StopReports:
 
         def cleanup():
             if previous is not None:
-                previous.join()
+                # Keep disconnect ordered, but abandon the retry when quitting.
+                while previous.is_alive():
+                    previous.join(timeout=_QUIT_TIMEOUT)
+                    if previous.is_alive() and self.app._quitting:
+                        return
             attempt.close(controller)
 
         return cleanup
@@ -207,11 +211,13 @@ class StopReports:
 
         self.app.run(self._close_job(controller, attempt), closed, T("中斷連線"), keep=True)
 
-    def finish(self):
+    def finish(self, deadline=None):
         # The worker no longer delivers callbacks. Keep Tk alive for retained closes.
-        if any(a.failed is None for a in self.disconnects):
+        if deadline is None:
+            deadline = time.monotonic() + _QUIT_TIMEOUT
+        if time.monotonic() < deadline and any(a.failed is None for a in self.disconnects):
             self.app.withdraw()
-            self.app.after(50, self.finish)
+            self.app.after(50, self.finish, deadline)
             return
 
         self._show_free()

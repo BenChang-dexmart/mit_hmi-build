@@ -249,7 +249,10 @@ def test_stop_status_query_only_reads_and_keeps_write_interlock(app, monkeypatch
     start = len(controller.transport.sent)
     app._stops.inspect()
     _until(app, lambda: messages)
-    assert all(s in messages[0] for s in ("3014h  0x0003", "6041h  0x0227", "606Ch  -2", "不能證明"))
+    assert all(
+        s in messages[0] for s in ("3014h Net IO X  0x0003", "6041h 狀態字  0x0227", "606Ch 實際速度  -2")
+    )
+    assert "不能證明" not in messages[0]
     assert "3014h:00h" in messages[0]
     assert controller.session.unconfirmed_downloads(motor.node) == ((0x3014, 0),)
     assert motor._write_blocked
@@ -270,3 +273,33 @@ def test_status_observation_rejected_after_a_stop(app, monkeypatch):
     assert sample() is None
     show(rows)
     assert not messages
+
+
+@pytest.mark.parametrize("disconnect", [True, False])
+def test_quit_deadline_reports_unfinished_stop(app, monkeypatch, disconnect):
+    _connect(app)
+    events = _record(app, monkeypatch)
+    controller = app.controller
+    release = threading.Event()
+    entered = threading.Event()
+    monkeypatch.setattr("dexmart_hmi.stop_reports._QUIT_TIMEOUT", 0.1)
+
+    def stuck(*args):
+        entered.set()
+        release.wait(3)
+        return {}
+
+    try:
+        if disconnect:
+            monkeypatch.setattr(controller, "close", stuck)
+            app.disconnect()
+            assert entered.wait(1)
+        else:
+            monkeypatch.setattr(controller, "run_stops", stuck)
+        app._quit()
+        if not events:
+            _until(app, lambda: events, timeout=1)
+        assert entered.is_set() and events[-1] == "destroy"
+        assert "Node 6" in events[0] and "未完成" in events[0]
+    finally:
+        release.set()

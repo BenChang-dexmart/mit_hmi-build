@@ -2,6 +2,10 @@
 every T("...") in the HMI has a row here."""
 
 TABLE: dict[str, str] = {
+    "{what}：重置後尚未確認通訊，未執行。": "{what} cancelled. Communication after reset is unconfirmed.",
+    "等待驅動器重新開機…": "Waiting for drive boot-up…",
+    "驅動器已重新開機，通訊已恢復。": "Drive rebooted. Communication restored.",
+    "無法確認驅動器已重新開機，已暫停輪詢。請確認驅動器就緒後重新連線。": "Drive restart unconfirmed. Polling paused. Reconnect once the drive is ready.",
     "{s}（未更新）": "{s} (stale)",
     "無法確認馬達狀態，未送出 Net IO。": "Motor state unavailable. Net IO was not sent.",
     "Node {n} 警報 23（MIT 位置超限保護），未送出 Net IO。": "Node {n} alarm 23 (MIT position limit protection). Net IO was not sent.",

@@ -26,7 +26,7 @@ from dexmart.errors import (
 )
 from dexmart.motor import write_refusal
 
-from . import detect, listen_mode, log, search, theme
+from . import detect, drive_reset, listen_mode, log, search, theme
 from .can_health import CanHealth
 from .i18n import LANGS, T, lang, set_lang
 from .log_window import LogExportDialog as LogExportDialog
@@ -1371,7 +1371,7 @@ class App(tk.Tk):
                 on_error(exc)
             if isinstance(exc, JobCancelled):  # dropped by the emergency stop: no box to dismiss
                 if what and time.monotonic() >= self._note_until:
-                    self.note(T("{what}：已按停止，未執行", what=what), theme.DANGER)
+                    self.note(drive_reset.cancel_message(exc, what), theme.DANGER)
                 return
             log.info("action", what=what, error=f"{type(exc).__name__}: {exc}")
             # no modal box while MIT runs: it would hide the stop button
@@ -1590,6 +1590,7 @@ class App(tk.Tk):
         if self.controller is None:
             return
         self.emergency_stop()
+        self.worker.reset_pending = False
         log.info("disconnect")  # after the FD
         log.session_start = None
         self._close_axis_windows()
@@ -2057,8 +2058,7 @@ class App(tk.Tk):
         if self.confirm(
             "Reset Drive", T("NMT Reset Node：驅動器重新開機並放掉出力，RAM 回到 EEP 的值。繼續？")
         ):
-            self.mit.stop_stream()
-            self.run(lambda: controller.nmt_reset_node(m.node, confirm=True), None, "Reset Drive")
+            drive_reset.start(self, controller, m)
 
     def count_stop(self, m=None) -> None:
         """Every stop button counts here, at the press. m: the one axis it was pressed for (MIT Disable, a

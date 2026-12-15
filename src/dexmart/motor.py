@@ -142,9 +142,8 @@ class Motor:
         self._op_lock = threading.RLock()
         self._torque_epoch = 0
         self._torque_epoch_lock = threading.Lock()
-        self._dynamic_lock = (
-            threading.RLock()
-        )  # page select + page read as one step; also held by 09-17 writes
+        self._dynamic_lock = threading.RLock()  # page select + read, also held by 09-17 writes
+        self.boot_count = 0  # retained even if a regular heartbeat immediately follows boot-up
         # The page read_dynamic() selects when called without one, read when it runs (not when it was queued).
         self.dynamic_page: int | None = None
         self._emcy: collections.deque = collections.deque(maxlen=64)
@@ -1402,6 +1401,7 @@ class Motor:
                 comm_reset, self._comm_reset = self._comm_reset, False
             self._forget_drive_state(reset=True, applied=not comm_reset)
         with self._cond:
+            self.boot_count += int(state == 0)
             self._hb_seq += 1
             self._heartbeat = _nmt.Heartbeat(
                 state, _nmt.NMT_STATES.get(state, f"unknown 0x{state:02X}"), time.monotonic(), self._hb_seq

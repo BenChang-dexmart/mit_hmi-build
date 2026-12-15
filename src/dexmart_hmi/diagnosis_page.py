@@ -82,7 +82,8 @@ class DiagnosisPage(Page):
             shown = _GROUP_SPELLING.get(group, group)
             self.tree.insert("", "end", iid=f"g:{group}", values=(shown, "", "", ""), tags=("section",))
         if self.tree.exists(key):
-            self.tree.item(key, values=row)
+            if self.tree.item(key, "values") != tuple(map(str, row)):
+                self.tree.item(key, values=row)
             return False
         self.tree.insert("", "end", iid=key, values=row)
         return True

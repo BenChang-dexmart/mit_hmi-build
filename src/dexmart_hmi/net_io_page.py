@@ -32,6 +32,19 @@ def _enum_from_text(text: str) -> dict[int, str]:
     return {int(k): v.strip() for k, v in _ENUM_ITEM.findall(text)}
 
 
+def _check_motion_fault(m):
+    # Data02 can retain an old alarm after recovery. Data01 is the current state.
+    values = m.read_monitor(keys=("Data01", "Data02"))
+    if "Data01" not in values:
+        raise SafetyError(T("無法確認馬達狀態，未送出 Net IO。"))
+    if values["Data01"].raw == 5:
+        alarm = values.get("Data02")
+        code = alarm.raw if alarm else "?"
+        if code == 23 and m.identity.firmware_version.startswith("OMS2MD1"):
+            raise SafetyError(T("Node {n} 警報 23（MIT 位置超限保護），未送出 Net IO。", n=m.node))
+        raise SafetyError(T("Node {n} 故障（警報 {code}），未送出 Net IO。", n=m.node, code=code))
+
+
 class NetIoPage(ToolPage):
     """Net IO (CANopen v8: 3014h Net-IO Xin RW). Bit n is remote input Xn, whose function is parameter
     09-(n+1); 0 = NC (no function). Only assigned inputs are shown, as plain check boxes (user 2026-10-07)."""
@@ -238,6 +251,7 @@ class NetIoPage(ToolPage):
             self.app.warn(T("寫入 Net IO X"), reason)
             return
 
+        motion = any(x >> bit & 1 for bit in self.motion_bits)
         stopped = ""
 
         def stop() -> bool:
@@ -255,6 +269,10 @@ class NetIoPage(ToolPage):
                         n=m.node,
                     )
                 )
+            if motion:
+                if stop():
+                    raise SafetyError(stopped)
+                _check_motion_fault(m)
             log.info("net io write", node=m.node, x=f"{x:04X}h")
             try:
                 m.write_net_io(x, confirm=True, stop=stop if x else None)

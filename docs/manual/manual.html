@@ -514,7 +514,7 @@ pre { padding: 4px 8px; }
 <figure><img src="img/netio.png" style="width:42%"><figcaption>圖 6-4　Net IO 視窗</figcaption></figure>
 <table>
 <tr><th style="width:19%">項目</th><th>功能</th></tr>
-<tr><td>勾選框</td><td>勾選＝該輸入 ON。勾著「立即傳送」時每點一下就送出；勾選紅字功能，馬達會立刻運轉。「立即傳送」勾著時，點編號或功能名稱也會送出整組輸入（含黃底列）。</td></tr>
+<tr><td>勾選框</td><td>勾選＝該輸入 ON。勾著「立即傳送」時每點一下就送出；勾選紅字功能可能讓馬達立即運轉。「立即傳送」勾著時，點編號或功能名稱也會送出整組輸入（含黃底列）。</td></tr>
 <tr><td>紅字</td><td>會讓馬達運轉的功能。SERVO-ON、HOME 與沒有文件說明的代碼也標紅字。</td></tr>
 <tr><td>黃底</td><td>與驅動器目前的值不同，尚未送出。</td></tr>
 <tr><td>送出訊號</td><td>把勾選狀態寫入驅動器，不再確認。</td></tr>
@@ -522,6 +522,8 @@ pre { padding: 4px 8px; }
 <tr><td>全部取消</td><td>停止這一軸的 Net IO：全部輸入設為 OFF 並送出，不需確認。■ 與「全部取消」只送 X = 0；「全部取消」也會丟掉這一軸尚未送出的 Net IO 與 Multi-Drive NET-IO。</td></tr>
 <tr><td>重新讀取</td><td>重讀輸入狀態與 09-01～09-16。切換目前軸後要先讀取才能送出。</td></tr>
 </table>
+<p>送出含紅字功能的輸入前，Net IO 會讀取馬達狀態。Data01 為 5（Fault）時會拒絕送出並顯示警報代碼，仍可使用「全部取消」。寫入成功只表示驅動器接受輸入。請從監視頁確認實際轉速。</p>
+<p>OMS2MD1 警報 23 表示 MIT 位置超限保護（《OMX MIT Mode》v7，第 11 頁）。請先核對零點、機械位置及 07-23 的位置範圍。切換模式不保證解除警報。復歸前須確認沒有待執行的運轉指令。</p>
 <h3>常用輸入功能代碼（09-01～09-15）</h3>
 <table>
 <tr><th style="width:8%">代碼</th><th style="width:26%">名稱</th><th>說明</th></tr>

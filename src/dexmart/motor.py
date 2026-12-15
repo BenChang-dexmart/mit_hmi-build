@@ -1915,7 +1915,7 @@ class Motor:
 
     def enable(self, *, stop=None) -> None:
         """Send Enter Motor Mode once. Acceptance by the drive is not confirmed. Arms the watchdog."""
-        epoch = self.stop_count
+        epoch, submitted = self.stop_count, True
         self._require_mit_id()
         with self._op_lock:
             self._require_prepared()
@@ -1926,7 +1926,6 @@ class Motor:
                 self._gate.check(epoch)
                 self.enable_attempted = True
                 self._arm_watchdog(enabling=True)
-            submitted = True
             try:
                 self._session.send(Frame(self.node, mit.ENTER_MOTOR_MODE), motion=(self.node, epoch))
             except MotionCancelled:
@@ -1934,7 +1933,7 @@ class Motor:
                 raise
             finally:
                 if submitted and self.stop_count != epoch:
-                    self._count_stop()
+                    self._count_stop()  # the repeated FD cancels operations queued since the first
                     self._session.send_best_effort(Frame(self.node, mit.EXIT_MOTOR_MODE))
             with self._cond:
                 if self.stop_count == epoch:

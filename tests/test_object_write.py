@@ -10,6 +10,7 @@ import pytest
 from dexmart import eds, pdo
 from dexmart.cia402 import CSP, CST, CSV, PROFILE_POSITION, PROFILE_TORQUE, PROFILE_VELOCITY
 from dexmart.errors import (
+    AmbiguousDownloadError,
     ConfigError,
     DexmartError,
     ReadbackMismatchError,
@@ -161,7 +162,8 @@ def test_a_stop_that_cannot_follow_a_cia402_object_write_is_not_reported_as_sent
         transport.fail_send = False
     assert drive.controlwords == [0x0F]
     assert "CiA 402" in motor.object_write_refusal(_entry(0x1017))  # still on: the next stop tries again
-    assert controller.run_stops([motor]) == {} and drive.controlwords == [0x0F, 0x00]
+    assert "AmbiguousDownloadError" in controller.run_stops([motor])[motor.node][0]
+    assert drive.controlwords == [0x0F, 0x00]
 
 
 def test_an_x_of_0_that_cannot_follow_a_raced_net_io_write_is_not_reported_as_sent(od):
@@ -197,7 +199,7 @@ def test_cia402_stays_on_when_the_stop_was_acknowledged_and_the_one_after_the_wr
         transport.fail_send = False
     assert "CiA 402" in (motor.object_write_refusal(_entry(0x1017)) or "")
     start = len(transport.sent)
-    assert controller.run_stops([motor]) == {}
+    assert "AmbiguousDownloadError" in controller.run_stops([motor])[motor.node][0]
     assert _downloads(controller, start) == [(0x6040, 0, b"\x00\x00")]
 
 
@@ -303,7 +305,7 @@ def test_a_stop_that_cannot_follow_a_write_with_an_unknown_result_reports_both(o
     assert isinstance(error.__cause__, SdoTimeoutError) and str(error.__cause__) in str(error)
     assert control in motor.object_write_refusal(_entry(0x1017))  # still on: the next stop tries again
     start = len(transport.sent)
-    assert controller.run_stops([motor]) == {}
+    assert "AmbiguousDownloadError" in controller.run_stops([motor])[motor.node][0]
     assert _downloads(controller, start) == [(index, 0, b"\x00\x00")]
 
 
@@ -314,7 +316,7 @@ def test_a_stop_still_follows_a_cia402_write_whose_result_is_unknown(od):
     with pytest.raises(SdoTimeoutError):
         motor.write_object(_entry(0x6040), 0x0F, confirm=True, stop=lambda: bool(flagged))
     assert drive.controlwords == [0x00]
-    assert motor.object_write_refusal(_entry(0x1017)) is None
+    assert "CiA 402" in motor.object_write_refusal(_entry(0x1017))  # sent but not confirmed
 
 
 _RACED = {"cia402": (0x6040, 0x0F), "net_io": (0x3014, 1)}
@@ -1425,7 +1427,11 @@ def test_a_stop_word_written_as_an_object_goes_out_while_writes_are_blocked(od):
         motor.write_object(_entry(0x6040), 0x07, confirm=True)
     with pytest.raises(SafetyError, match="result unknown"):
         motor.write_object(_entry(0x6040), 0x06, confirm=True)
-    assert motor.write_object(_entry(0x6040), 0x00, confirm=True) == 0x00
+    sent = len(controller.transport.sent)
+    with pytest.raises(AmbiguousDownloadError):
+        motor.write_object(_entry(0x6040), 0x00, confirm=True)
+    assert _downloads(controller, sent) == [(0x6040, 0, bytes([0x00, 0]))]
+    assert motor.cia402().enabled
     assert drive.controlwords[-1] == 0x00
 
 
@@ -1509,7 +1515,11 @@ def test_a_typed_stop_word_whose_result_is_unknown_blocks_later_writes_but_not_s
         motor.write_object(_entry(0x6040), 0x00, confirm=True)
     with pytest.raises(SafetyError, match="result unknown"):
         motor.write_object(_entry(0x6040), 0x06, confirm=True)
-    assert motor.write_object(_entry(0x6040), 0x02, confirm=True) == 0x02
+    sent = len(controller.transport.sent)
+    with pytest.raises(AmbiguousDownloadError):
+        motor.write_object(_entry(0x6040), 0x02, confirm=True)
+    assert _downloads(controller, sent) == [(0x6040, 0, bytes([0x02, 0]))]
+    assert motor.cia402().enabled
 
 
 def test_a_typed_x_0_does_not_make_way_for_another_stop_under_way(od):

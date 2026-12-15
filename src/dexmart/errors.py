@@ -57,6 +57,10 @@ class SdoProtocolError(DexmartError):
     """An SDO reply did not match the request."""
 
 
+class AmbiguousDownloadError(SdoProtocolError):
+    """A response arrived, but an earlier download has the same reply signature."""
+
+
 class SdoAbortError(DexmartError):
     """The drive answered with an SDO abort."""
 

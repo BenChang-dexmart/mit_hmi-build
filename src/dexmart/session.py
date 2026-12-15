@@ -12,8 +12,10 @@ from typing import Protocol, cast
 
 from .control import NodeGate
 from .errors import (
+    AmbiguousDownloadError,
     ClosedBeforeSendError,
     ConfigError,
+    SafetyError,
     SdoProtocolError,
     SdoTimeoutError,
     SendTimeoutError,
@@ -56,6 +58,7 @@ class SdoChannel:
         self.lock = threading.RLock()
         self.owned = cast(_NativeRLock, self.lock)._is_owned
         self._waiting: set = set()
+        self.uncertain_downloads: set[bytes] = set()
         self.mux: bytes | None = None
 
     def run(self, action, *args):
@@ -88,6 +91,35 @@ class _Pending:
         self.request, self.mux = request, mux
         self.replies: queue.Queue = queue.Queue()
         self.foreign = False
+        self.received: tuple[float, bytes] | None = None
+
+    def remember_download(self, data: bytes) -> None:
+        # Capture only a complete matching response, bound to this request before
+        # the monitor runs. Never carry it into a later exchange.
+        if (
+            self.request[0] >> 5 == 1
+            and len(data) == 8
+            and data[0] in (0x60, 0x80)
+            and data[1:4] == self.request[1:4]
+            and self.received is None
+        ):
+            self.received = time.monotonic(), data
+
+    def wait(self, node: int, timeout: float):
+        deadline = time.monotonic() + timeout
+        try:
+            reply = self.replies.get(timeout=timeout)
+        except queue.Empty:
+            # RX already had this reply while the monitor was still running.
+            if self.received is None:
+                if self.foreign:
+                    raise SdoProtocolError(f"node {node}: only unrelated SDO replies") from None
+                raise SdoTimeoutError(f"node {node}: no SDO reply in {timeout}s") from None
+            reply = self.received[1]
+        # A delayed waiter can also get an item queued just past its deadline.
+        if self.received is not None and reply is self.received[1] and self.received[0] > deadline:
+            raise SdoTimeoutError(f"node {node}: no SDO reply in {timeout}s")
+        return reply
 
 
 class Session:
@@ -187,6 +219,8 @@ class Session:
             if RX_BASE < frame.can_id <= RX_BASE + 127:
                 with self._routing:
                     recipient = self._pending.get(frame.can_id)
+                    if recipient is not None:
+                        recipient.remember_download(frame.data)
             self._tap("rx", frame)
             if recipient is not None and self._route(frame, recipient):
                 continue
@@ -206,7 +240,8 @@ class Session:
     def _route(self, frame: Frame, pending: _Pending) -> bool:
         with self._routing:
             if self._pending.get(frame.can_id) is not pending:
-                return False
+                # The waiter may already have consumed this response during tap().
+                return pending.received is not None
             if answers(pending.request, frame.data, pending.mux):
                 pending.replies.put(frame.data)
             else:
@@ -269,7 +304,12 @@ class Session:
                 self._send(frame)
 
     def send_stop(self, node: int, frame: Frame) -> None:
-        self.channel(node).gate.submit(None, self.send_best_effort, frame)
+        channel = self.channel(node)
+        if frame.can_id == TX_BASE + node and frame.data and frame.data[0] >> 5 == 1:
+            # sdo_send holds the transfer lock. This fallback has no waiter to
+            # consume its ACK, even when the previous exchange got an abort.
+            channel.uncertain_downloads.add(frame.data[1:4])
+        channel.gate.submit(None, self.send_best_effort, frame)
 
     def send_best_effort(self, frame: Frame) -> None:
         """Send even after an RX failure (used for disable). Refused once closed."""
@@ -314,6 +354,12 @@ class Session:
         else:
             self.channel(node).run(self.send_stop, node, frame)
 
+    def unconfirmed_downloads(self, node: int) -> tuple[tuple[int, int], ...]:
+        """Snapshot the ambiguous (index, subindex) pairs after the current transfer."""
+        channel = self.channel(node)
+        keys = channel.run(channel.uncertain_downloads.copy)
+        return tuple(sorted((int.from_bytes(key[:2], "little"), key[2]) for key in keys if len(key) == 3))
+
     def sdo_read_once(self, node: int, request: bytes) -> bytes:
         """Mini-Master asks for the first frame only. End any segmented upload before releasing the node."""
 
@@ -337,20 +383,35 @@ class Session:
         channel = self.channel(node)
         if request and request[0] == 0x40:
             channel.mux = request[1:4]
+        if request[0] >> 5 != 1:
+            return self._await_reply(node, request, gated, epoch, channel)
+        # A download ACK echoes only the object, never the value or a sequence number.
+        # Still transmit stops. After an unresolved send, even a valid ACK is ambiguous.
+        mux = request[1:4]
+        ambiguous = mux in channel.uncertain_downloads
+        if ambiguous and gated and not self.is_stopping(node):
+            raise SafetyError(f"node {node}: previous SDO download result unknown for {mux.hex()}; not sent")
+        reply = self._await_reply(node, request, gated, epoch, channel)
+        if ambiguous:
+            raise AmbiguousDownloadError(
+                f"node {node}: ambiguous SDO download reply for {mux.hex()}, result unknown"
+            )
+        if len(reply) == 8 and reply[0] in (0x60, 0x80) and reply[1:4] == mux:
+            channel.uncertain_downloads.discard(mux)
+        return reply
+
+    def _await_reply(self, node, request, gated, epoch, channel):
         pending = _Pending(request, channel.mux)
         key = RX_BASE + node
         try:
             self._send_request(Frame(TX_BASE + node, request), key, pending, gated, epoch)
-            try:
-                reply = pending.replies.get(timeout=self.sdo_timeout)
-            except queue.Empty:
-                if pending.foreign:
-                    raise SdoProtocolError(f"node {node}: only unrelated SDO replies") from None
-                raise SdoTimeoutError(f"node {node}: no SDO reply in {self.sdo_timeout}s") from None
+            reply = pending.wait(node, self.sdo_timeout)
         finally:
             with self._routing:
                 if self._pending.get(key) is pending:
                     del self._pending[key]
+                    if request[0] >> 5 == 1:  # installed only after the gate accepted submission
+                        channel.uncertain_downloads.add(request[1:4])
         if reply is _RX_FAILED:
             raise TransportError(f"CAN receive failed: {self.failure}")
         if reply is _CLOSED:

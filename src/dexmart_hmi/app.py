@@ -1139,6 +1139,7 @@ class App(tk.Tk):
             "檢視",
             [
                 ("驅動器資料", self.show_info),
+                ("停止狀態查詢", self._stops.inspect),
                 ("多軸總覽", self.open_overview),
                 None,
                 ("監視資料（另開視窗）", lambda: self.detach("monitor")),
@@ -2095,7 +2096,7 @@ class App(tk.Tk):
         motors = list(controller.motors.values())
         net_io = [m for m in motors if m.net_io_on]
         cia402 = {m.node for m in motors if m._cia402 is not None}
-        self._stops.start(motors, lambda failed: self._run_stops(controller, motors, failed), net_io, cia402)
+        self._stops.start_emergency(controller, motors, net_io, cia402)
         free_failed = self._stop_minimaster()
         if fd_errors:
             detail = "; ".join(f"Node {n}: {', '.join(e)}" for n, e in sorted(fd_errors.items()))
@@ -2182,16 +2183,6 @@ class App(tk.Tk):
     def net_io_stopped_text(node: int) -> str:
         return T("已按停止，Node {n} 的 Net IO 沒有送出。", n=node)
 
-    @staticmethod
-    def _run_stops(controller, motors, failed: dict) -> None:
-        """Side thread of the emergency stop: FD does not stop a drive in CiA 402 or Multi-Drive mode, these
-        stops do. A CiA 402 object still enabled afterwards got no reply to its Disable Voltage."""
-        failed.update(controller.run_stops(motors))
-        for m in motors:
-            c = getattr(m, "_cia402", None)
-            if c is not None and c.enabled:
-                failed.setdefault(m.node, []).append("CiA 402 Disable Voltage not acknowledged")
-
     def _show_stop_errors(self, failed: dict, cia402: AbstractSet[int]) -> None:
         if failed:
             detail = "; ".join(f"Node {n}: {', '.join(e)}" for n, e in sorted(failed.items()))
@@ -2257,23 +2248,23 @@ class App(tk.Tk):
         self._quitting = True
         try:
             self._shutdown()
-        finally:
+        except BaseException:
             self._quitting = False
+            raise
 
     def _shutdown(self):
         self.after_cancel(self._config_job)
-        self.save()
         if self.controller is not None:
             free_failed = self._emergency_stop()
             controller = self.controller
             if not controller.can_frames:
                 free_failed.extend(self.minimaster.free_after_broadcast(controller.transport))
             self.controller = None
-            self._stops.register(controller.motors.values()).close(controller)
+            self._stops.close_now(controller)
             if free_failed:
                 self._stops.queue_free(free_failed)
+        self.save()
         self.listen.shutdown()
         self.worker.shutdown()
         theme.cancel_timers_before_exit(self)
         self._stops.finish()
-        self.destroy()

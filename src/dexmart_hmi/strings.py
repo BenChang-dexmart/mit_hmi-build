@@ -3,7 +3,15 @@ every T("...") in the HMI has a row here."""
 
 TABLE: dict[str, str] = {
     "{s}（未更新）": "{s} (stale)",
+    "無法確認馬達狀態，未送出 Net IO。": "Motor state unavailable. Net IO was not sent.",
+    "Node {n} 警報 23（MIT 位置超限保護），未送出 Net IO。": "Node {n} alarm 23 (MIT position limit protection). Net IO was not sent.",
+    "Node {n} 故障（警報 {code}），未送出 Net IO。": "Node {n} fault (alarm {code}). Net IO was not sent.",
     "介面狀態不明": "Interface state unavailable",
+    "本次連線有未確認的寫入（{objects}）": "Unconfirmed writes in this session ({objects})",
+    "停止狀態查詢": "Check stop status",
+    "停止作業進行中，請稍後查詢。": "A stop is in progress. Check again later.",
+    "6041h 狀態字": "6041h Statusword",
+    "606Ch 實際速度": "606Ch Actual velocity",
     "狀態查詢中": "Checking status",
     "請檢查 CAN 介面": "Check the CAN interface",
     "關閉時停止作業尚未完成": "Stop still pending at exit",

@@ -28,7 +28,7 @@ from dexmart.errors import (
     SessionClosedError,
 )
 
-from . import log, theme
+from . import log, stop_reports, theme
 from .calc_dialog import CalcDialog as CalcDialog
 from .diagnosis_page import DiagnosisPage
 from .drive_info import DriveInfoWindow as DriveInfoWindow
@@ -1193,7 +1193,7 @@ class Cia402Page(ToolPage):
 
         def run():
             try:
-                send(c)
+                stop_reports.checked_controlword(m, send, c)
             except Exception as exc:
                 self._stop_error = (what, exc)  # _tick reports it
                 result = f"error: {type(exc).__name__}: {exc}"

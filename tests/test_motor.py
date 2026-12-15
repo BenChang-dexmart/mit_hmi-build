@@ -2652,12 +2652,16 @@ def test_enable_in_flight_repeats_disable(rig, monkeypatch):
     motor.set_watchdog(None)
     send = controller.transport.send
 
+    after_first = []
+
     def disable_before_fc(frame):
         if frame.data == mit.ENTER_MOTOR_MODE:
             motor.disable()
+            after_first.append(motor.stop_count)
         return send(frame)
 
     monkeypatch.setattr(controller.transport, "send", disable_before_fc)
     motor.enable()
+    assert motor.stop_count != after_first[0]
     assert drive.mit_frames[-3:] == [mit.EXIT_MOTOR_MODE, mit.ENTER_MOTOR_MODE, mit.EXIT_MOTOR_MODE]
     assert not drive.enabled

@@ -622,3 +622,25 @@ def test_saved_backend_that_no_longer_exists_falls_back_to_defaults(monkeypatch)
     assert merge_settings(defaults, soulde, {}) == defaults
     with pytest.raises(SystemExit):  # the command line no longer offers the removed backend
         main(["--backend", "retired_backend"])
+
+
+def test_net_io_fault_blocks_motion_but_allows_zero_and_rechecks(multi, monkeypatch):
+    page, drive = _net_io(multi, {(9, 1): FWD})
+    errors = []
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda *a, **k: errors.append(str(a)))
+    written = _net_io_writes(monkeypatch, page.motor)
+    drive.od[(0x3046, 1)] = 5
+    drive.od[(0x3046, 2)] = 23
+    page.x_vars[0].set(True)
+    page.write()
+    _until(multi, lambda: not page._sending)
+    assert written == [] and "23" in str(errors) and "MIT" in str(errors)
+    page.clear_ticks()
+    page.write()
+    _until(multi, lambda: not page._sending)
+    assert written == [0]
+    drive.od[(0x3046, 1)] = 0  # the alarm code alone can be stale
+    page.x_vars[0].set(True)
+    page.write()
+    _until(multi, lambda: not page._sending)
+    assert written == [0, 1]

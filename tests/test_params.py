@@ -71,7 +71,7 @@ def test_versions_agree():
     from dexmart_hmi.app import APP_VERSION
 
     toml = (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8")
-    assert re.search(r'^version = "([^"]+)"', toml, re.M)[1] == dexmart.__version__ == "1.10.1"
+    assert re.search(r'^version = "([^"]+)"', toml, re.M)[1] == dexmart.__version__ == "1.11.0"
     assert APP_VERSION.endswith(dexmart.__version__)
     root = Path(__file__).resolve().parents[1]  # hand-typed copies of the version a customer sees
     readme = (root / "README.md").read_text(encoding="utf-8")

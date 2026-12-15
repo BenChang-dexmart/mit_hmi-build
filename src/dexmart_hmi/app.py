@@ -26,7 +26,7 @@ from dexmart.errors import (
 )
 from dexmart.motor import write_refusal
 
-from . import detect, drive_reset, listen_mode, log, search, theme
+from . import can_recovery, detect, drive_reset, listen_mode, log, search, theme
 from .can_health import CanHealth
 from .i18n import LANGS, T, lang, set_lang
 from .log_window import LogExportDialog as LogExportDialog
@@ -1406,7 +1406,6 @@ class App(tk.Tk):
             log.info("confirm", what=title, node=motor.node, answer=answer)
         return answer
 
-    # ------------------------------------------------------------------ connection
     def edit_settings(self, failed: BaseException | None = None):
         if self.refuse_modal_while_mit(T("連線設定")) or self.listen.refuses(T("連線設定")):
             return
@@ -1423,10 +1422,12 @@ class App(tk.Tk):
             return
         self._connecting = True
         self._update_buttons()
-        self.note(T("連線中…"), theme.MUTED)
         s = dict(self.settings)
+        repair = can_recovery.offer(s)
+        self.note(T("連線中…"), theme.MUTED)
 
         def open_bus():
+            can_recovery.recover(repair)
             nodes = parse_nodes(s["nodes"])
             controller = _open_controller(s, nodes, s["sdo_timeout"])
             try:
@@ -1478,7 +1479,6 @@ class App(tk.Tk):
                 else:
                     messagebox.showerror(T("連線"), describe(result))
                 return
-            # truncated to ms like the log's timestamps, so the connect record is included
             log.session_start = int(time.time() * 1000) / 1000.0
             log.info("connect", backend=s["backend"], channel=s["channel"], online=list(result[1]))
             controller, online, current = result

@@ -3,7 +3,7 @@
 import time
 from tkinter import messagebox
 
-from . import log, theme
+from . import detect, log, theme
 from .i18n import T
 from .worker import JobCancelled
 
@@ -21,6 +21,7 @@ def _reset(app, controller, motor):
     check_connection()
     before = motor.boot_count
     controller.nmt_reset_node(motor.node, confirm=True)
+    started = time.monotonic()
     deadline = time.monotonic() + BOOT_TIMEOUT
     while motor.boot_count == before:
         check_connection()
@@ -28,7 +29,18 @@ def _reset(app, controller, motor):
             raise TimeoutError(f"Node {motor.node}: no CANopen boot-up")
         time.sleep(0.02)
     check_connection()
+    settings = getattr(app, "connected_with", {})
+    if settings.get("backend") == "socketcan":
+        while time.monotonic() - started < 2.0:
+            time.sleep(0.025)
+            check_connection()
     controller.session.client(motor.node, upload_retries=0).read_u8(0x1001, 0)
+    if settings.get("backend") == "socketcan":
+        channel = detect.normalize_channel("socketcan", str(settings["channel"]))
+        state = detect.can_state(channel)
+        log.info("Reset Drive readback", channel=channel, state=state)
+        return state
+    return None
 
 
 def start(app, controller, motor):
@@ -37,10 +49,18 @@ def start(app, controller, motor):
         return
     app.mit.stop_stream()
 
-    def ready(_):
+    def ready(state):
         if app.controller is controller:
             worker.reset_pending = False
             log.info("action", what="Reset Drive", ok=True)
+            if state == "ERROR-PASSIVE":
+                app.note(
+                    T("驅動器已回應，但介面仍為 ERROR-PASSIVE。請中斷後再連線，選擇修復介面。"), theme.WARN
+                )
+                return
+            if state not in (None, "ERROR-ACTIVE"):
+                app.note(T("請檢查 CAN 介面"), theme.WARN)
+                return
             app.note(T("驅動器已重新開機，通訊已恢復。"), theme.OK)
 
     def failed(exc):

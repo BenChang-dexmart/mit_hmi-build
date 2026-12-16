@@ -4,7 +4,9 @@
 
 - Net IO 讀回資料時保留原有核取方塊，減少畫面閃爍。
 - Windows 診斷頁捲動時保留狀態文字，停止捲動後恢復顏色，減少殘影。
-- CAN 重置驅動器後暫停輪詢，等待開機通知並讀取確認。Linux 重新連線時可選擇修復 ERROR-PASSIVE 介面。
+- CAN 重置驅動器後暫停輪詢，等待開機通知並讀取確認。Linux 重新連線時可選擇修復 ERROR-PASSIVE 介面（是：重新啟動介面，需要系統密碼；否：照常連線）。
+
+驗證：build 鏡像 CI（commit 987c8e3）測試、Windows、Linux、Release 全部通過，安裝檔為 Setup.exe 與 Ubuntu 22.04 的 .deb。畫面閃爍與殘影的改善只在 Wine 量過，Reset Drive 與介面修復只在 mock 測過；實機與 Windows 實測見 `docs/ACCEPTANCE.md` 步驟 80。
 
 ## 1.11.0（2026-12-15）
 

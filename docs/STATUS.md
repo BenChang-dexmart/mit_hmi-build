@@ -1,7 +1,10 @@
-# 進度（2026-12-05 更新）
+# 進度（2026-12-16 更新）
 
 ## 版本
 
+- 1.11.1（2026-12-16，公司 repo `master` 381138e，沒有 tag 與 Release）：Reset Drive 等驅動器開機與讀回後才恢復更新；Linux 連線時可選擇重新啟動 ERROR-PASSIVE 的介面；Windows 的 Net IO 閃爍與診斷頁殘影修正。安裝檔由 build 鏡像 CI（commit 987c8e3）產生。只在 mock 與 Wine 測過，實機見 `docs/ACCEPTANCE.md` 步驟 80。
+- 1.11.0（2026-12-15，`master` e98a770，沒有 tag 與 Release）：停止路徑與 SDO 通道（見 `CHANGELOG.md`）、Net IO 運轉前檢查故障、存取等級 3 手冊。實機（2026-12-15，Node 6，PJI106 空載）：關閉程式與中斷連線後關閉都在 0.2 秒內結束並送出 FD；Net IO 與 Multi-Drive JG 運轉中按停止，FD、X = 0、FREE 都送出且轉速歸零；沒有第二條 SDO 通道（1200h～127Fh 都回物件不存在）。存取等級 3 的步驟 78 還沒有實機結果。
+- 以下為 2026-12-05 以前的紀錄。
 - 未發布。關閉時的工作佇列與未交付連線已加入模擬回歸。Windows 轉接器釋放待驗，見 [交付驗證](RELEASE_QUALIFICATION.md)。
 - 未發布（2026-12-11，分支 `feat/level3-unlocked`，尚未合併，等使用者核可）：存取等級 3 不再被視窗之間的連鎖、數值範圍與控制權限檢查擋住（Chaim 2026-12-10 項目 2～4）；停止、確認框與「MIT 送出中不開對話框」保留，馬達運轉中改 09-16 或 Multi-Drive 的 RPDO 照送、不先送停止（使用者 2026-12-11，比照 A_HMI；寫入後 ■ 可能停不了馬達，說明書 7.2 請操作員先停止再改）；存取等級 0 不變，中斷連線時等級回到 0（使用者 2026-12-11）。SDK 新增 `Controller.unrestricted`。只在模擬下測過，實機見 `docs/ACCEPTANCE.md` 步驟 76；逐項清單見 `CHANGELOG.md` 未發布段。
 - 1.10.0（準備中，分支 `docs/release-1.10.0`）：要交給客戶的版本，內容是下面 1.9.0 那幾項加上 PR #22～#28（見 `CHANGELOG.md` 1.10.0 段）。版號由使用者 2026-12-05 決定：Chaim 手上已有一份 CI 建置、內容不同的 1.9.0，不再沿用 1.9.0。還沒有 tag，也沒有 Release；使用者 2026-12-07 上機測試後再決定發布。客戶只拿 Windows 的 Setup.exe 與 PDF 說明書，.deb 只留在 repo（使用者決定）。

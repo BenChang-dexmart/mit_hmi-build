@@ -8,7 +8,7 @@
   size: A4;
   margin: 22mm 18mm 20mm 18mm;
   @top-right { content: "DexmartHMI 1.11.1　使用說明"; font: 8pt "Noto Sans CJK TC"; color: #555; }
-  @bottom-left { content: "Revision 1.11　　Release Date 2026-12-15"; font: 8pt "Noto Sans CJK TC"; color: #555; }
+  @bottom-left { content: "Revision 1.11　　Release Date 2026-12-16"; font: 8pt "Noto Sans CJK TC"; color: #555; }
   @bottom-center { content: "創盟電子工業股份有限公司"; font: 8pt "Noto Sans CJK TC"; color: #555; }
   @bottom-right { content: "Page " counter(page) " of " counter(pages); font: 8pt "Noto Sans CJK TC"; color: #555; }
 }
@@ -59,7 +59,7 @@ pre { padding: 4px 8px; }
   <div>
     <div class="t1">DexmartHMI 1.11.1</div>
     <div class="t2">使用說明</div>
-    <div class="t3">Revision 1.11 — 2026-12-15</div>
+    <div class="t3">Revision 1.11 — 2026-12-16</div>
     <div class="t3">適用驅動器：使用本公司發布參數檔的 Dexmart 驅動器（見 2.3）</div>
   </div>
   <div class="foot">本說明書依 A_HMI V3.00 使用說明（UM-01-S0281）的章節編排。<br>
@@ -118,7 +118,7 @@ pre { padding: 4px 8px; }
 <tr><td>Mini-Master</td><td>監看匯流排上的每一幀並手動送幀，見 6.6</td></tr>
 <tr><td>參數複製到多顆馬達…</td><td>見 3.6</td></tr>
 <tr><td>清除歷史紀錄</td><td>清除 Alarm、COM_Error 與 1003h 錯誤歷史（無法復原）</td></tr>
-<tr><td>Reset Drive（NMT Reset Node）</td><td>驅動器重新開機，放掉出力，RAM 回到 EEP 的值</td></tr>
+<tr><td>Reset Drive（NMT Reset Node）</td><td>驅動器重新開機，放掉出力，RAM 回到 EEP 的值。CAN 連線時，程式等驅動器送出開機通知並讀回成功後才恢復更新；5 秒內沒有開機通知時暫停更新，請確認驅動器就緒後重新連線</td></tr>
 <tr><td rowspan="2">進階</td><td>進階設定</td><td>驅動器型號、存取等級、進階工具，見 7.2</td></tr>
 <tr><td>連線與更新</td><td>SDO 逾時與畫面更新間隔，見 7.2</td></tr>
 <tr><td>語言 (Language)</td><td>中文(繁)／English</td><td>見 7.3</td></tr>
@@ -226,7 +226,7 @@ pre { padding: 4px 8px; }
 <li><b>掃不到 Node</b>：馬達有沒有上電；通道對不對；CAN_H／CAN_L 是否接反或鬆脫；匯流排兩端各要一個 120 Ω 終端；驅動器的 CAN 速率要和介面一致。</li>
 <li><b>出現「CAN send failed」（Windows，插兩支轉接器）</b>：多半是選到沒接馬達的那支。程式會自動在所有 gs_usb 通道搜尋，找到後按 OK 或 Enter 連線；之後請用通道標記選接著馬達的那支。</li>
 <li><b>都對還是沒回應</b>：拔插轉接器 USB，馬達斷電重開，再重新連線。</li>
-<li><b>Linux 介面狀態</b>。連線後，狀態列會另外顯示 SocketCAN 介面異常。即使畫面數值仍在更新，也請留意此提示。「未更新」表示最近一次查詢失敗，顯示的是上次讀到的狀態。ERROR-PASSIVE 時先檢查馬達電源與接線。若持續異常或出現 BUS-OFF，先確認各軸已安全停止、允許中斷通訊，再由現場人員排查。用 <code>ip -details link show can0</code> 核對 UP 與 ERROR-ACTIVE。程式不會自動重設介面。Windows 的 gs_usb 讀不到介面狀態。</li>
+<li><b>Linux 介面狀態</b>。連線後，狀態列會另外顯示 SocketCAN 介面異常。即使畫面數值仍在更新，也請留意此提示。「未更新」表示最近一次查詢失敗，顯示的是上次讀到的狀態。ERROR-PASSIVE 時先檢查馬達電源與接線。若持續異常或出現 BUS-OFF，先確認各軸已安全停止、允許中斷通訊，再由現場人員排查。用 <code>ip -details link show can0</code> 核對 UP 與 ERROR-ACTIVE。程式不會自動重設介面。按 ✔ 連線時若介面仍是 ERROR-PASSIVE，程式會詢問是否重新啟動介面：按「是」會要求系統密碼並重新啟動介面，同一介面上的其他程式會中斷，先確認各軸已停止、無負載；按「否」照常連線。Windows 的 gs_usb 讀不到介面狀態。</li>
 <li><b>還是不行</b>：幫助 → 匯出診斷包…，把 zip 連同操作步驟交給 Dexmart（見 7.4）。</li>
 </ol>
 

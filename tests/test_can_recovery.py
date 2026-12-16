@@ -13,9 +13,9 @@ def test_passive_recovery(monkeypatch):
         return SimpleNamespace(stdout="link/can can state ERROR-PASSIVE", returncode=0, stderr="")
 
     monkeypatch.setattr(recovery.subprocess, "run", run)
-    monkeypatch.setattr(recovery.messagebox, "askyesnocancel", lambda *a, **kw: True)
+    app = SimpleNamespace(ask=lambda *a, **kw: True)
     monkeypatch.setattr(recovery.detect, "can_state", lambda c: "ERROR-ACTIVE")
-    recovery.recover(recovery.offer({"backend": "socketcan", "channel": "1"}))
+    recovery.recover(recovery.offer(app, {"backend": "socketcan", "channel": "1"}))
     assert calls == [None, None, "link set dev can1 down\nlink set dev can1 up\n"]
     monkeypatch.setattr(recovery.detect, "can_state", lambda c: "ERROR-PASSIVE")
     with pytest.raises(OSError, match="ERROR-PASSIVE"):
@@ -29,9 +29,20 @@ def test_skip_listen_only_and_untrusted_names(monkeypatch):
 
     monkeypatch.setattr(recovery.subprocess, "run", run)
     for channel in ["can0", "eth0", "can1\nlink set dev can0 down"]:
-        assert recovery.offer({"backend": "socketcan", "channel": channel}) == ""
-    with pytest.raises(recovery.JobCancelled):
-        recovery.recover(None)
+        assert recovery.offer(None, {"backend": "socketcan", "channel": channel}) == ""
+
+
+def test_no_means_connect_without_repair(monkeypatch):
+    def run(args, **kwargs):
+        assert "pkexec" not in args[0]
+        return SimpleNamespace(stdout="link/can can state ERROR-PASSIVE")
+
+    monkeypatch.setattr(recovery.subprocess, "run", run)
+    channel = recovery.offer(
+        SimpleNamespace(ask=lambda *a, **kw: False), {"backend": "socketcan", "channel": "can0"}
+    )
+    assert channel == ""
+    recovery.recover(channel)
 
 
 def test_passive_after_readback(monkeypatch):

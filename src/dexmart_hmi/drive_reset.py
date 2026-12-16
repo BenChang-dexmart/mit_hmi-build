@@ -1,7 +1,6 @@
 """Keep the HMI quiet while the only other CAN participant may be rebooting."""
 
 import time
-from tkinter import messagebox
 
 from . import detect, log, theme
 from .i18n import T
@@ -72,7 +71,7 @@ def start(app, controller, motor):
         log.info("action", what="Reset Drive", error=repr(exc))
         hint = T("無法確認驅動器已重新開機，已暫停輪詢。請確認驅動器就緒後重新連線。")
         app.note(hint, theme.DANGER)
-        messagebox.showerror("Reset Drive", f"{hint}\n\n{exc}")
+        app.error("Reset Drive", f"{hint}\n\n{exc}")
 
     app.note(T("等待驅動器重新開機…"))
     worker.submit(lambda: _reset(app, controller, motor), ready, failed)

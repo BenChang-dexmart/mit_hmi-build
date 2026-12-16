@@ -1423,7 +1423,7 @@ class App(tk.Tk):
         self._connecting = True
         self._update_buttons()
         s = dict(self.settings)
-        repair = can_recovery.offer(s)
+        repair = can_recovery.offer(self, s)
         self.note(T("連線中…"), theme.MUTED)
 
         def open_bus():

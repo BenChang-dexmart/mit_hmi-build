@@ -32,7 +32,7 @@ def test_no_boot_stays_paused_until_disconnect(app, monkeypatch):
     _connect(app)
     bus = app.controller.transport
     errors = []
-    monkeypatch.setattr("tkinter.messagebox.showerror", lambda *args: errors.append(args))
+    monkeypatch.setattr("tkinter.messagebox.showerror", lambda *args, **kw: errors.append(args))
     monkeypatch.setattr(app, "confirm", lambda *args: True)
     monkeypatch.setattr("dexmart_hmi.drive_reset.BOOT_TIMEOUT", 0.15)
     monkeypatch.setattr(_drive(app), "_nmt", lambda command: [])

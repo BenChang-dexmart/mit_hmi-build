@@ -2,11 +2,9 @@
 
 import re
 import subprocess
-from tkinter import messagebox
 
 from . import detect, log
 from .i18n import T
-from .worker import JobCancelled
 
 
 def _passive(channel):
@@ -25,26 +23,24 @@ def _passive(channel):
     return "link/can " in details and "LISTEN-ONLY" not in details and "state ERROR-PASSIVE" in details
 
 
-def offer(settings):
+def offer(app, settings):
     if settings["backend"] != "socketcan":
         return ""
     channel = detect.normalize_channel("socketcan", str(settings["channel"]))
     if not _passive(channel):
         return ""
-    answer = messagebox.askyesnocancel(
+    answer = app.ask(
         T("修復 CAN 介面"),
         T(
             "{c} 仍是 ERROR-PASSIVE。要重新啟動介面嗎？這會中斷所有使用此介面的程式。請先確認所有軸已停止、無負載且沒有其他程式使用。選「否」可直接連線。",
             c=channel,
         ),
-        default="cancel",
+        icon="warning",
     )
-    return None if answer is None else channel if answer else ""
+    return channel if answer else ""
 
 
 def recover(channel):
-    if channel is None:
-        raise JobCancelled("connect cancelled")
     if not channel or not _passive(channel):
         return
     commands = f"link set dev {channel} down\nlink set dev {channel} up\n"

@@ -1,5 +1,7 @@
 ﻿; Dexmart HMI Windows installer (Inno Setup 6). Built by .github/workflows/release.yml:
-;   iscc /DAppVersion=1.2.0 /DCertThumb=<sha1> packaging\windows\setup.iss
+;   iscc /DAppVersion=1.2.0 /DCertThumb=<sha1> [/DCustomer] packaging\windows\setup.iss
+; Two editions (user 2026-12-16): without /DCustomer the internal Dexmart_hmi_setup_internal.exe installs with no
+; admin rights; with /DCustomer the customer Dexmart_hmi_setup.exe always asks for admin and installs for all users.
 ; Expects app\DexmartHMI\ (PyInstaller one-folder build), app\driverlist\, app\eds\, and packaging\windows\driver\ (inf, signed cat, cer).
 #ifndef AppVersion
   #error AppVersion is required
@@ -18,14 +20,19 @@ DefaultDirName={autopf}\Dexmart HMI
 DefaultGroupName=Dexmart HMI
 DisableProgramGroupPage=yes
 DisableDirPage=no
+#ifdef Customer
+PrivilegesRequired=admin
+OutputBaseFilename=Dexmart_hmi_setup
+#else
 ; company PCs often have no admin rights (user 2026-12-08): "only for me" needs none and installs under
 ; %LOCALAPPDATA%\Programs; "all users" (Program Files) asks for admin and is the only mode with the driver
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog commandline
+OutputBaseFilename=Dexmart_hmi_setup_internal
+#endif
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=..\..\release
-OutputBaseFilename=Dexmart_hmi_setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern

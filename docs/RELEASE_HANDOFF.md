@@ -20,7 +20,7 @@
 1. 升版：`pyproject.toml`、`src/dexmart/__init__.py`、`tests/test_params_models.py` 的版本字串、README 的徽章；`docs/manual/manual.html` 裡每個 `DexmartHMI x.y.z`、Revision 與日期，再用 `/usr/bin/python3 docs/manual/build.py` 重建 PDF（需要 `google-chrome`、`pdfinfo`、`pdftotext`）；`CHANGELOG.md` 的「未發布」改成新版本標題。
 2. 測試：在記憶體少於 8 GB 的電腦上一律用 `.claude/tools/lowmem-test.sh <checkout>`，它會一次跑一組；其他電腦可直接跑 `bash scripts/check.sh`。
 3. 實機：照 `docs/ACCEPTANCE.md`，標「只由操作員執行」的步驟會讓馬達運轉或寫參數，要空載、旁邊開 `candump` 監聽。
-4. 安裝檔：在合併後的 commit 上跑 `mirror-build.sh`，只交付 `Dexmart_hmi_setup.exe`，並核對 Windows 與 release 兩份檔案相同（腳本會比對）。
+4. 安裝檔：在合併後的 commit 上跑 `mirror-build.sh`，客戶只拿 `Dexmart_hmi_setup.exe`（需要系統管理員權限），公司內部用 `Dexmart_hmi_setup_internal.exe`（不需要）；腳本會核對兩個檔案各自的 Windows 與 release 兩份相同。
 
 ## 還沒解決的事
 

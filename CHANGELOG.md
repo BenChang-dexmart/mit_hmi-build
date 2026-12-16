@@ -1,5 +1,11 @@
 # 變更紀錄
 
+## 未發布
+
+- Windows 安裝檔分成兩個版本，程式內容相同（使用者 2026-12-16）：客戶版 `Dexmart_hmi_setup.exe` 一律要系統管理員權限，為所有使用者安裝到 Program Files；內部版 `Dexmart_hmi_setup_internal.exe` 跟以前一樣，可選「僅為我安裝」，不需要系統管理員權限。Release 頁只放客戶版，內部版在建置的 `release` artifact。
+
+驗證：兩個版本都在 Wine 上編譯並靜默安裝過（客戶版加 `/CURRENTUSER` 仍是系統管理員模式、裝到 Program Files；內部版是非系統管理員模式）。CI 與 Windows 實機尚未執行，見 `docs/ACCEPTANCE.md` 步驟 81。
+
 ## 1.11.1（2026-12-16）
 
 - Net IO 讀回資料時保留原有核取方塊，減少畫面閃爍。

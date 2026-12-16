@@ -77,9 +77,9 @@ td code { font-size: 9pt; }
   <ol><li><a href="#s3-1">3.1 讀取與寫入<span class="dots"></span><span class="pn">5</span></a></li><li><a href="#s3-2">3.2 參數檔與參數複製<span class="dots"></span><span class="pn">6</span></a></li></ol></li>
 <li><a href="#s4">4 監視與診斷<span class="dots"></span><span class="pn">6</span></a></li>
 <li><a href="#s5">5 控制功能<span class="dots"></span><span class="pn">6</span></a>
-  <ol><li><a href="#s5-1">5.1 安全須知<span class="dots"></span><span class="pn">6</span></a></li><li><a href="#s5-2">5.2 MIT 控制<span class="dots"></span><span class="pn">7</span></a></li><li><a href="#s5-3">5.3 MIT 多軸控制<span class="dots"></span><span class="pn">7</span></a></li><li><a href="#s5-4">5.4 CiA 402 控制<span class="dots"></span><span class="pn">7</span></a></li><li><a href="#s5-5">5.5 Net IO<span class="dots"></span><span class="pn">9</span></a></li><li><a href="#s5-6">5.6 Multi-Drive 與 Multi-Drive Lite<span class="dots"></span><span class="pn">9</span></a></li><li><a href="#s5-7">5.7 Mini-Master<span class="dots"></span><span class="pn">9</span></a></li></ol></li>
+  <ol><li><a href="#s5-1">5.1 安全須知<span class="dots"></span><span class="pn">6</span></a></li><li><a href="#s5-2">5.2 MIT 控制<span class="dots"></span><span class="pn">7</span></a></li><li><a href="#s5-3">5.3 MIT 多軸控制<span class="dots"></span><span class="pn">7</span></a></li><li><a href="#s5-4">5.4 CiA 402 控制<span class="dots"></span><span class="pn">7</span></a></li><li><a href="#s5-5">5.5 Net IO<span class="dots"></span><span class="pn">9</span></a></li><li><a href="#s5-6">5.6 Multi-Drive 與 Multi-Drive Lite<span class="dots"></span><span class="pn">9</span></a></li><li><a href="#s5-7">5.7 Mini-Master<span class="dots"></span><span class="pn">10</span></a></li></ol></li>
 <li><a href="#s6">6 進階設定與其他功能<span class="dots"></span><span class="pn">10</span></a>
-  <ol><li><a href="#s6-1">6.1 存取等級<span class="dots"></span><span class="pn">10</span></a></li><li><a href="#s6-2">6.2 其他功能<span class="dots"></span><span class="pn">10</span></a></li></ol></li>
+  <ol><li><a href="#s6-1">6.1 存取等級<span class="dots"></span><span class="pn">10</span></a></li><li><a href="#s6-2">6.2 其他功能<span class="dots"></span><span class="pn">11</span></a></li></ol></li>
 <li><a href="#s7">7 日誌與回報問題<span class="dots"></span><span class="pn">11</span></a></li>
 <li><a href="#s8">8 使用時注意<span class="dots"></span><span class="pn">11</span></a></li>
 </ol>
@@ -268,7 +268,7 @@ td code { font-size: 9pt; }
 <li>選 Node 後用拉桿調整，或在表格輸入後按 Enter。</li>
 <li>按 Disable (FD) 停止全部軸。■／Esc、關閉視窗、中斷連線也會停止全部軸。</li>
 </ol>
-<p>任一軸送出失敗、看門狗觸發或回授超過 0.1 秒沒更新，全部軸停止。在單軸 MIT 視窗對群組內任一軸按 Disable，整組停止。確認框開著時按 Esc 也是緊急停止，之後按「是」不會啟用。</p>
+<p>任一軸送出失敗、看門狗觸發或回授超過 0.1 秒（送出頻率低於 30 Hz 時為 3 個送出週期）沒更新，全部軸停止。在單軸 MIT 視窗對群組內任一軸按 Disable，整組停止。確認框開著時按 Esc 也是緊急停止，之後按「是」不會啟用。</p>
 
 <h2 id="s5-4">5.4 CiA 402 控制</h2>
 <p>需要 RAM 01-11 = 5。</p>
@@ -289,10 +289,10 @@ td code { font-size: 9pt; }
 </table>
 <table>
 <tr><th style="width:12%">模式</th><th>操作</th></tr>
-<tr><td>PP 位置</td><td>輸入目標位置（inc），按 Move。目標必須在安全窗口（Enable 時的位置 ± N）之內。</td></tr>
+<tr><td>PP 位置</td><td>輸入絕對目標位置（inc，不是相對移動量），按 Move。目標必須在安全窗口（Enable 時的位置 ± N）之內。</td></tr>
 <tr><td>PV 速度</td><td>輸入速度，按「送出」。馬達一直轉，到按「歸零」或停止按鈕為止。</td></tr>
 <tr><td>PT 力矩</td><td>輸入力矩（額定的千分比），按「送出」。力矩維持到按「歸零」或停止按鈕。「歸零」只放掉力矩，馬達滑行停下。</td></tr>
-<tr><td>Homing</td><td>輸入 method，按「開始 Homing」。37：目前位置設為 0，馬達不轉。33／34：找編碼器 Z 相，最多約一圈。1～30：需要限位或原點開關，沒有開關訊號時馬達會一直轉，到按停止或超過 Homing 逾時、行程上限為止。</td></tr>
+<tr><td>Homing</td><td>輸入 method，按「開始 Homing」。37：目前位置設為 0，馬達不轉。33／34：找編碼器 Z 相，最多約一圈。1～30：需要限位或原點開關，沒有開關訊號時馬達會一直轉，到按停止或超過 Homing 逾時、行程上限為止。Homing 狀態顯示 attained 才算完成；attained_target_not_reached 表示已找到原點、馬達還在回到定位，請等待。</td></tr>
 </table>
 <div class="note"><b>力矩模式（PT）注意。</b>
 <ul>
@@ -304,11 +304,11 @@ td code { font-size: 9pt; }
 <div class="note"><b>Homing 注意。</b>Homing 逾時與行程上限由本程式執行，只在 CiA 402 視窗開著時有效。程式關閉或 CAN 斷線時，馬達會繼續找原點。</div>
 <p><b>沒有實體開關時的 Homing（method 1、2、3）</b>可用 Net IO 輸入代替開關：method 1 用功能 26（CCW-LIMIT），2 用 25（CW-LIMIT），3 用 27（HOME）。</p>
 <ol>
-<li>把一個沒用到的輸入設成該功能（例如 09-08 = 26），01-11 設為 5，按 C。這些設定斷電後消失。</li>
-<li>Net IO 視窗取消「立即傳送」，勾好該輸入，先不送出。</li>
+<li>把一個沒用到的輸入設成該功能（例如 09-08 = 26），01-11 設為 5，寫入 RAM，按 C。寫 RAM 的設定斷電後消失。</li>
+<li>Net IO 視窗按「重新讀取」，取消「立即傳送」，勾好該輸入，先不送出。</li>
 <li>CiA 402 視窗選 Homing，Prepare、Enable，輸入 method，按「開始 Homing」。</li>
 <li>馬達轉動後，在 Net IO 按「送出訊號」，馬達反轉。再按「全部取消」，馬達走到 Z 相並歸零。</li>
-<li>按 Disable Voltage。</li>
+<li>等 Homing 狀態變成 attained 再按 Disable Voltage。attained_target_not_reached 表示已找到原點、馬達還在回到定位，這段期間只檢查逾時，不檢查行程上限。</li>
 </ol>
 
 <h2 id="s5-5">5.5 Net IO</h2>
@@ -333,8 +333,8 @@ td code { font-size: 9pt; }
 <h2 id="s5-6">5.6 Multi-Drive 與 Multi-Drive Lite</h2>
 <p>一次對最多 8 顆驅動器各送一個指令，與 A_HMI 的同名視窗相同。需要 01-11 = 0、1 或 2。EEP 01-11 = 5 的驅動器，先把 EEP 01-11 寫成 2 再 Reset Drive，用完改回 5 並再 Reset Drive。</p>
 <ol>
-<li>選驅動器數量與 SubID，填 JG 速度上限。</li>
-<li>每列選 CMD，填 Data（JG 是轉速，位置指令是位置 High／Low）。</li>
+<li>選驅動器數量與 SubID，填 JG 速度上限（r/min；Lite 的 Duty 模式為 0.1 %）。</li>
+<li>每列選 CMD，填 Data（JG 是轉速 r/min；Lite 的 Duty 模式是 0.1 % PWM，例如 500 = 50 %。位置指令是位置 High／Low）。</li>
 <li>按「傳送指令」。會讓馬達運轉的指令先確認。核對確認框列出的合併位置：Data1 = 0、Data2 = −100 是 +65436。</li>
 </ol>
 <div class="note"><b>FD 停不住 Multi-Drive 的運轉。</b>要停請按「全部 ISTOP」、送 ISTOP／FREE，或切斷電源。關閉視窗與緊急停止會對收過運轉指令的驅動器送 FREE。SVON、JG、位置指令、NET-IO、ALM-RST 都可能讓馬達運轉。CAN 的 Lite 在 09-27 為預設值時，「接收」沒有回覆不代表馬達沒有執行指令。</div>
@@ -344,6 +344,7 @@ td code { font-size: 9pt; }
 <div class="note"><b>注意。</b>
 <ul>
 <li>「停止執行」只暫停清單，不會停止馬達；正在等匯流排的那一幀仍可能送出。要停馬達請按 ■／Esc，或送停止幀（FD、FREE、X = 0）。</li>
+<li>停在 DELAY 時暫停再繼續，會重新等滿整段；下一行若是停止命令，要等滿整段才送出，這段期間馬達可能還在轉。</li>
 <li>清單內的停止行不會擋住後面的行，後面的行可能讓馬達再次運轉。</li>
 <li>按 ■／Esc 或中斷連線會停止清單。關閉視窗或切換軸不會停止已經在轉的馬達。清單停在 CiA 402 啟用流程中間時，請按 ■。</li>
 <li>MIT FC 送出後 0.1 秒內沒有下一個 MIT 幀，程式自動送 FD。</li>
@@ -384,7 +385,7 @@ td code { font-size: 9pt; }
 <tr><td>CANopen OD</td><td>依 EDS 檔列出物件與目前值（只限 CAN）。參數物件的寫入規則同 3.1。等級 3 可寫其他物件。</td></tr>
 </table>
 <div class="note"><b>參數回復預設</b>立刻生效，也會改回 01-11、01-24（位置校正）與 09-19（Node ID）。先備份，做完把這幾個值寫回，再 Reset Drive。</div>
-<div class="note"><b>OD 寫入注意。</b>寫 6060h 就開始 CiA 402 控制。寫過 CiA 402 物件或非 0 的 3014h 後，■／Esc 與中斷連線會送 Disable Voltage 或 X = 0。在 OD 寫 6040h = 0／2 也是停止，但會排在其他工作之後；要立刻停止請按 ■ 或 Esc。6040h 的 6、7、0x10F 可能讓驅動器啟用。CSP 的 607Ah = 0 是位置，不是停止。60B2h 會加在 6071h 上，6071h 為 0 不代表力矩為 0。停止沒有得到確認時，馬達仍在運轉就切斷電源。</div>
+<div class="note"><b>OD 寫入注意。</b>寫 6060h 就開始 CiA 402 控制。寫過 CiA 402 物件或非 0 的 3014h 後，■／Esc 與中斷連線會送 Disable Voltage 或 X = 0。在 OD 寫 6040h = 0／2 也是停止，但會排在其他工作之後；要立刻停止請按 ■ 或 Esc。6040h 的 6、7、0x10F 可能讓驅動器啟用。CSP 的 607Ah = 0 是位置，不是停止。60B2h 會加在 6071h 上，6071h 為 0 不代表力矩為 0。停止沒有得到確認時，馬達仍在運轉就切斷電源。出現「已寫入，但讀回不符」表示寫入已到驅動器，不要當成失敗重送。</div>
 
 <!-- ================================================================ 7 -->
 <h1 id="s7">7 日誌與回報問題</h1>

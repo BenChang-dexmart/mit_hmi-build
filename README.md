@@ -42,7 +42,7 @@ CiA 402 視窗的 PT 以 Basic Joint Control（6060h = −1）送力矩（標準
 - 客戶版 `Dexmart_hmi_setup.exe`：放在 [Releases](https://github.com/Dexmart-electronics/mit_hmi/releases)，執行時要系統管理員權限，為所有使用者安裝（預設在 Program Files）。
 - 內部版 `Dexmart_hmi_setup_internal.exe`：只在建置的 `release` artifact，不放 Releases。可選「僅為我安裝」，不需要系統管理員權限，裝在 `%LOCALAPPDATA%\Programs`；也可選「為所有使用者安裝」（需要權限）。
 
-執行後選擇安裝位置，程式、參數檔、EDS、說明書與授權都裝在那裡。InnoMaker USB2CAN 由 Windows 自動載入驅動；WinUSB 驅動只在以系統管理員權限安裝時可選（預設不勾），給 Windows 沒有自動辨識的 gs_usb 轉接器用。Linux 請從原始碼執行。
+執行後選擇安裝位置，程式、參數檔、EDS、說明書與授權都裝在那裡。InnoMaker USB2CAN 由 Windows 自動載入驅動；WinUSB 驅動只在以系統管理員權限安裝時可選（預設不勾；內部版要選「為所有使用者安裝」），給 Windows 沒有自動辨識的 gs_usb 轉接器用。Linux 請從原始碼執行。
 
 **從原始碼執行**（Python 3.11 以上）：
 

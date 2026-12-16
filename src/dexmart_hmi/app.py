@@ -26,7 +26,7 @@ from dexmart.errors import (
 )
 from dexmart.motor import write_refusal
 
-from . import detect, listen_mode, log, search, theme
+from . import can_recovery, detect, drive_reset, listen_mode, log, search, theme
 from .can_health import CanHealth
 from .i18n import LANGS, T, lang, set_lang
 from .log_window import LogExportDialog as LogExportDialog
@@ -1371,7 +1371,7 @@ class App(tk.Tk):
                 on_error(exc)
             if isinstance(exc, JobCancelled):  # dropped by the emergency stop: no box to dismiss
                 if what and time.monotonic() >= self._note_until:
-                    self.note(T("{what}：已按停止，未執行", what=what), theme.DANGER)
+                    self.note(drive_reset.cancel_message(exc, what), theme.DANGER)
                 return
             log.info("action", what=what, error=f"{type(exc).__name__}: {exc}")
             # no modal box while MIT runs: it would hide the stop button
@@ -1406,7 +1406,6 @@ class App(tk.Tk):
             log.info("confirm", what=title, node=motor.node, answer=answer)
         return answer
 
-    # ------------------------------------------------------------------ connection
     def edit_settings(self, failed: BaseException | None = None):
         if self.refuse_modal_while_mit(T("連線設定")) or self.listen.refuses(T("連線設定")):
             return
@@ -1423,10 +1422,12 @@ class App(tk.Tk):
             return
         self._connecting = True
         self._update_buttons()
-        self.note(T("連線中…"), theme.MUTED)
         s = dict(self.settings)
+        repair = can_recovery.offer(self, s)
+        self.note(T("連線中…"), theme.MUTED)
 
         def open_bus():
+            can_recovery.recover(repair)
             nodes = parse_nodes(s["nodes"])
             controller = _open_controller(s, nodes, s["sdo_timeout"])
             try:
@@ -1478,7 +1479,6 @@ class App(tk.Tk):
                 else:
                     messagebox.showerror(T("連線"), describe(result))
                 return
-            # truncated to ms like the log's timestamps, so the connect record is included
             log.session_start = int(time.time() * 1000) / 1000.0
             log.info("connect", backend=s["backend"], channel=s["channel"], online=list(result[1]))
             controller, online, current = result
@@ -1590,6 +1590,7 @@ class App(tk.Tk):
         if self.controller is None:
             return
         self.emergency_stop()
+        self.worker.reset_pending = False
         log.info("disconnect")  # after the FD
         log.session_start = None
         self._close_axis_windows()
@@ -2057,8 +2058,7 @@ class App(tk.Tk):
         if self.confirm(
             "Reset Drive", T("NMT Reset Node：驅動器重新開機並放掉出力，RAM 回到 EEP 的值。繼續？")
         ):
-            self.mit.stop_stream()
-            self.run(lambda: controller.nmt_reset_node(m.node, confirm=True), None, "Reset Drive")
+            drive_reset.start(self, controller, m)
 
     def count_stop(self, m=None) -> None:
         """Every stop button counts here, at the press. m: the one axis it was pressed for (MIT Disable, a

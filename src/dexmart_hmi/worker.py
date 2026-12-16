@@ -123,6 +123,7 @@ class Worker:
         self._jobs: queue.Queue = queue.Queue()
         self._results: queue.Queue = queue.Queue()
         self._undelivered = 0  # jobs submitted whose result the pump has not handed back yet
+        self.reset_pending = False
         self._closing = False
         self._count = threading.Lock()
         self._thread = threading.Thread(target=self._run, name="hmi-worker", daemon=True)
@@ -134,7 +135,10 @@ class Worker:
         with self._count:
             self.check_open()
             self._undelivered += 1
-            self._jobs.put((fn, done, error, keep, discard))
+            if self.reset_pending and not keep:
+                self._results.put((error, None, JobCancelled("Reset Drive"), None))
+            else:
+                self._jobs.put((fn, done, error, keep, discard))
         if self._idle_timer is not None and threading.current_thread() is threading.main_thread():
             self._root.after_cancel(self._idle_timer)  # Tk calls only from its own thread
             self._idle_timer = None

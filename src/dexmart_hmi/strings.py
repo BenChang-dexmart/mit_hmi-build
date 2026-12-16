@@ -2,6 +2,13 @@
 every T("...") in the HMI has a row here."""
 
 TABLE: dict[str, str] = {
+    "修復 CAN 介面": "Recover CAN interface",
+    "{c} 仍是 ERROR-PASSIVE。要重新啟動介面嗎？這會中斷所有使用此介面的程式。請先確認所有軸已停止、無負載且沒有其他程式使用。選「否」可直接連線。": "{c} is ERROR-PASSIVE. Restart this interface? This interrupts all users of the interface. Confirm all axes are stopped and unloaded and no other program is using it. Select No to connect without restarting.",
+    "驅動器已回應，但介面仍為 ERROR-PASSIVE。請中斷後再連線，選擇修復介面。": "Drive responded but the interface is ERROR-PASSIVE. Disconnect and reconnect to recover the interface.",
+    "{what}：重置後尚未確認通訊，未執行。": "{what} cancelled. Communication after reset is unconfirmed.",
+    "等待驅動器重新開機…": "Waiting for drive boot-up…",
+    "驅動器已重新開機，通訊已恢復。": "Drive rebooted. Communication restored.",
+    "無法確認驅動器已重新開機，已暫停輪詢。請確認驅動器就緒後重新連線。": "Drive restart unconfirmed. Polling paused. Reconnect once the drive is ready.",
     "{s}（未更新）": "{s} (stale)",
     "無法確認馬達狀態，未送出 Net IO。": "Motor state unavailable. Net IO was not sent.",
     "Node {n} 警報 23（MIT 位置超限保護），未送出 Net IO。": "Node {n} alarm 23 (MIT position limit protection). Net IO was not sent.",

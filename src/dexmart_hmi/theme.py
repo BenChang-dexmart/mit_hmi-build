@@ -4,6 +4,7 @@ import json
 import os
 import sys
 import tkinter as tk
+from functools import lru_cache
 from pathlib import Path
 from tkinter import font as tkfont
 from tkinter import messagebox, ttk
@@ -379,6 +380,7 @@ def _fit_text_columns(tree: ttk.Treeview, keys: list[str], titles: dict[str, str
     window. ttk cuts a stretch column to the window, so the horizontal scrollbar never reached the end of a
     long description (user 2026-11-17)."""
     font = tkfont.nametofont("TkDefaultFont")
+    measure = lru_cache(maxsize=1024)(font.measure)
     order = list(tree["columns"])
     need: dict[str, int] = {}
     pending = []
@@ -392,12 +394,15 @@ def _fit_text_columns(tree: ttk.Treeview, keys: list[str], titles: dict[str, str
             for k in keys:
                 j = order.index(k)
                 texts = [titles[k], *(str(r[j]) for r in rows if j < len(r))]
-                need[k] = max(font.measure(t) for t in texts) + 24
+                need[k] = max(measure(t) for t in texts) + 24
         room = tree.winfo_width() - sum(tree.column(c, "width") for c in order if c not in keys)
         for k in keys[:-1]:
-            tree.column(k, width=need[k])
+            if tree.column(k, "width") != need[k]:
+                tree.column(k, width=need[k])
             room -= need[k]
-        tree.column(keys[-1], width=max(need[keys[-1]], room))
+        width = max(need[keys[-1]], room)
+        if tree.column(keys[-1], "width") != width:
+            tree.column(keys[-1], width=width)
 
     def watch(name):
         method = getattr(tree, name)
@@ -582,6 +587,9 @@ class CellPaint:
         self.column = column
         self.colours: dict[str, str] = {}
         self.labels: dict[str, tk.Label] = {}
+        self._placed: dict[str, tuple] = {}
+        self._defer_scroll = tree.tk.call("tk", "windowingsystem") == "win32"
+        self._scroll_job = None
         self._due = False
         self._pressed: tuple[str, dict] | None = None  # the last press the tree got, relayed or its own
         heard = f"CellPaintHeard{tree}"  # its own tag: a <Double-1> bound on the tree hides no press from it
@@ -594,7 +602,33 @@ class CellPaint:
 
     def _follow(self, option: str) -> None:
         scrollbar = str(self.tree.cget(option))
-        self.tree[option] = lambda *a: (self.tree.tk.call(scrollbar, *a), self.schedule())
+        previous = None
+
+        def follow(first, last):
+            nonlocal previous
+            self.tree.tk.call(scrollbar, first, last)
+            if self._defer_scroll and previous is not None and first != previous:
+                self._scrolling()
+            previous = first
+            self.schedule()
+
+        self.tree[option] = follow
+
+    def _scrolling(self):
+        # Native Win32 Treeview text stays visible while moving. Moving a child HWND per
+        # coloured cell exposes stale pixels until Windows finishes repainting the parent.
+        root = self.tree.nametowidget(".")
+        if self._scroll_job is not None:
+            root.after_cancel(self._scroll_job)
+        else:
+            for iid in self._placed:
+                self.labels[iid].place_forget()
+            self._placed.clear()
+        self._scroll_job = root.after(90, self._settled)
+
+    def _settled(self):
+        self._scroll_job = None
+        self.sync()
 
     def paint(self, iid: str, colour: str) -> None:
         self.colours[iid] = colour
@@ -612,27 +646,37 @@ class CellPaint:
     def sync(self) -> None:
         self._due = False
         tree = self.tree
-        if not tree.winfo_exists():
+        if not tree.winfo_exists() or self._scroll_job is not None:
             return
         for iid in [k for k in self.labels if k not in self.colours or not tree.exists(k)]:
+            self._placed.pop(iid, None)
             self.labels.pop(iid).destroy()
         selected = tree.selection()
         for iid, colour in self.colours.items():
             if not tree.exists(iid):
                 continue
-            label = self.labels.get(iid) or self._make(iid)
             box = tree.bbox(iid, self.column)
             if not box:
-                label.place_forget()
+                if self._placed.pop(iid, None):
+                    self.labels[iid].place_forget()
                 continue
             chosen = iid in selected
             stripe = "odd" in tree.item(iid, "tags")
-            label.configure(
-                text=tree.set(iid, self.column),
-                fg=ON_ACCENT if chosen else colour,
-                bg=ACCENT if chosen else STRIPE if stripe else BG,
+            style = (
+                tree.set(iid, self.column),
+                ON_ACCENT if chosen else colour,
+                ACCENT if chosen else STRIPE if stripe else BG,
             )
+            self._place(iid, box, style)
+
+    def _place(self, iid, box, style):
+        old_box, old_style = self._placed.get(iid, (None, None))
+        label = self.labels.get(iid) or self._make(iid)
+        if style != old_style:
+            label.configure(text=style[0], fg=style[1], bg=style[2])
+        if box != old_box:
             label.place(x=box[0], y=box[1], width=box[2], height=box[3])
+        self._placed[iid] = box, style
 
     def _make(self, iid: str) -> tk.Label:
         label = tk.Label(self.tree, anchor="w", padx=4, pady=0, borderwidth=0, font=("TkHeadingFont",))

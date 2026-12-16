@@ -57,7 +57,6 @@
   "App.probe: reportFunctionMemberAccess: Cannot assign to attribute \"quiet\" for class \"FunctionType\"\n  Attribute \"quiet\" is unknown",
   "App.probe: reportOptionalMemberAccess: \"motors\" is not a known attribute of \"None\"",
   "App.probe: reportOptionalMemberAccess: \"motors\" is not a known attribute of \"None\"",
-  "App.reset_node.<lambda>: reportOptionalMemberAccess: \"nmt_reset_node\" is not a known attribute of \"None\"",
   "App.reset_node: reportOptionalMemberAccess: \"can_frames\" is not a known attribute of \"None\"",
   "App.reset_node: reportOptionalMemberAccess: \"transport\" is not a known attribute of \"None\"",
   "App.set_access_level: reportAttributeAccessIssue: Cannot access attribute \"_fill\" for class \"Toplevel\"\n  Attribute \"_fill\" is unknown",

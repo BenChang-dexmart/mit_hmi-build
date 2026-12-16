@@ -142,6 +142,18 @@ class NetIoPage(ToolPage):
 
     def _show_rows(self, bits: list[int], unassigned: int, note: str = ""):
         """One check box per assigned input; NC inputs are only counted in the note."""
+        if bits != self.visible_bits:
+            self._build_rows(bits)
+        for bit, (_, _, _, label) in self._rows.items():
+            colour = theme.DANGER if bit in self.motion_bits else theme.TEXT
+            if str(label.cget("fg")) != colour:
+                label.configure(fg=colour)
+        if unassigned and not note:
+            note = T("其餘 {n} 個輸入未指定功能（參數 09-01～09-15 設為 0 = NC），勾選無作用。", n=unassigned)
+        self.note.configure(text=note)
+        self._mark()
+
+    def _build_rows(self, bits):
         for child in self.box.winfo_children():
             child.destroy()
         self._rows = {}
@@ -159,18 +171,14 @@ class NetIoPage(ToolPage):
             label = tk.Label(row, textvariable=self.functions[bit], anchor="w", bg=theme.BG)
             label.pack(side="left", fill="x", expand=True)
             label.bind("<Button-1>", lambda _e, b=bit: self._toggle(b))
-            if bit in self.motion_bits:
-                label.configure(fg=theme.DANGER)
             self._rows[bit] = (row, box, num, label)
-        if unassigned and not note:
-            note = T("其餘 {n} 個輸入未指定功能（參數 09-01～09-15 設為 0 = NC），勾選無作用。", n=unassigned)
-        self.note.configure(text=note)
-        self._mark()
 
     def _mark(self):
         pending = self.pending_bits() if self._read_node is not None else set()
         for bit, widgets in self._rows.items():
             bg = theme.PENDING_BG if bit in pending else theme.BG
+            if str(widgets[0].cget("bg")) == bg:
+                continue
             for widget in widgets:
                 widget.configure(bg=bg)
 

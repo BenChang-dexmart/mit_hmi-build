@@ -459,6 +459,8 @@ def test_about_box_points_to_the_third_party_notices_in_both_languages(app, monk
     _pump(app, 1.0)
     assert len(infos) == 2 and all("THIRD-PARTY-NOTICES.txt" in text for text in infos)
     assert "第三方開放原始碼元件" in infos[0] and "third-party open-source components" in infos[1]
+    assert "創睿智能科技股份有限公司" in infos[0] and "創盟電子工業股份有限公司" in infos[0]
+    assert all("Dexmart Robotics Inc." in text and "DEXMART TECHNOLOGY CORP." in text for text in infos)
 
 
 def test_language_switch_keeps_the_net_io_immediate_send_choice(app):

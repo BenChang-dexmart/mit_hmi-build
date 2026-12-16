@@ -1830,7 +1830,9 @@ class App(tk.Tk):
         self.info(
             T("關於"),
             T(
-                "{v}\n© 2026 創盟電子工業股份有限公司\n"
+                "{v}\n"
+                "創睿智能科技股份有限公司　Dexmart Robotics Inc.\n"
+                "創盟電子工業股份有限公司　DEXMART TECHNOLOGY CORP.\n"
                 "本軟體包含第三方開放原始碼元件，授權條款見安裝資料夾的 THIRD-PARTY-NOTICES.txt。\n"
                 "部分型號的參數名稱與說明只有繁體中文。",
                 v=APP_VERSION,

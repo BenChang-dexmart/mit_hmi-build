@@ -194,13 +194,13 @@ jobs:
           ver=$(grep -m1 '^__version__' src/dexmart/__init__.py | cut -d'"' -f2)
           test "v$ver" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME, __version__ $ver"; exit 1; }
       - run: |
-          # one uploaded path: the artifact root is its folder, so the file sits at the top
+          # both setups sit at the top of the windows artifact
           mkdir release && cp built/windows/Dexmart_hmi_setup.exe built/windows/Dexmart_hmi_setup_internal.exe release/
           sha256sum release/*
       - uses: actions/upload-artifact@v4
         with:
           name: release
-          retention-days: 3  # a tag build also puts these files on the Release page
+          retention-days: 3  # a tag build also puts the customer setup on the Release page
           path: release/*
       - uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/tags/')

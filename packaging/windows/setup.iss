@@ -28,6 +28,8 @@ OutputBaseFilename=Dexmart_hmi_setup
 ; %LOCALAPPDATA%\Programs; "all users" (Program Files) asks for admin and is the only mode with the driver
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog commandline
+; ask every time: both editions share the AppId, so a customer (all-users) install would otherwise skip the choice
+UsePreviousPrivileges=no
 OutputBaseFilename=Dexmart_hmi_setup_internal
 #endif
 ArchitecturesAllowed=x64compatible

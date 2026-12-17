@@ -65,14 +65,14 @@ td code { font-size: 9pt; }
   <ol><li><a href="#s1-1">1.1 安裝<span class="dots"></span><span class="pn">5</span></a></li><li><a href="#s1-2">1.2 連線<span class="dots"></span><span class="pn">5</span></a></li><li><a href="#s1-3">1.3 控制權限<span class="dots"></span><span class="pn">6</span></a></li><li><a href="#s1-4">1.4 連不上時<span class="dots"></span><span class="pn">6</span></a></li><li><a href="#s1-5">1.5 UART 連線<span class="dots"></span><span class="pn">6</span></a></li></ol></li>
 <li><a href="#s2">2 主視窗<span class="dots"></span><span class="pn">7</span></a></li>
 <li><a href="#s3">3 參數<span class="dots"></span><span class="pn">8</span></a>
-  <ol><li><a href="#s3-1">3.1 讀取與寫入<span class="dots"></span><span class="pn">8</span></a></li><li><a href="#s3-2">3.2 參數檔<span class="dots"></span><span class="pn">8</span></a></li><li><a href="#s3-3">3.3 參數複製<span class="dots"></span><span class="pn">9</span></a></li></ol></li>
-<li><a href="#s4">4 監視與診斷<span class="dots"></span><span class="pn">10</span></a></li>
-<li><a href="#s5">5 控制功能<span class="dots"></span><span class="pn">11</span></a>
-  <ol><li><a href="#s5-1">5.1 MIT 控制<span class="dots"></span><span class="pn">11</span></a></li><li><a href="#s5-2">5.2 MIT 多軸控制<span class="dots"></span><span class="pn">12</span></a></li><li><a href="#s5-3">5.3 CiA 402 控制<span class="dots"></span><span class="pn">12</span></a></li><li><a href="#s5-4">5.4 Net IO<span class="dots"></span><span class="pn">13</span></a></li><li><a href="#s5-5">5.5 Multi-Drive<span class="dots"></span><span class="pn">14</span></a></li><li><a href="#s5-6">5.6 Mini-Master<span class="dots"></span><span class="pn">15</span></a></li></ol></li>
-<li><a href="#s6">6 進階設定<span class="dots"></span><span class="pn">16</span></a>
-  <ol><li><a href="#s6-1">6.1 存取等級<span class="dots"></span><span class="pn">16</span></a></li><li><a href="#s6-2">6.2 其他功能<span class="dots"></span><span class="pn">16</span></a></li></ol></li>
-<li><a href="#s7">7 日誌與聯絡<span class="dots"></span><span class="pn">17</span></a></li>
-<li><a href="#s8">8 已知限制<span class="dots"></span><span class="pn">18</span></a></li>
+  <ol><li><a href="#s3-1">3.1 讀取與寫入<span class="dots"></span><span class="pn">8</span></a></li><li><a href="#s3-2">3.2 參數檔<span class="dots"></span><span class="pn">9</span></a></li><li><a href="#s3-3">3.3 參數複製<span class="dots"></span><span class="pn">9</span></a></li></ol></li>
+<li><a href="#s4">4 監視與診斷<span class="dots"></span><span class="pn">11</span></a></li>
+<li><a href="#s5">5 控制功能<span class="dots"></span><span class="pn">12</span></a>
+  <ol><li><a href="#s5-1">5.1 MIT 控制<span class="dots"></span><span class="pn">12</span></a></li><li><a href="#s5-2">5.2 MIT 多軸控制<span class="dots"></span><span class="pn">13</span></a></li><li><a href="#s5-3">5.3 CiA 402 控制<span class="dots"></span><span class="pn">13</span></a></li><li><a href="#s5-4">5.4 Net IO<span class="dots"></span><span class="pn">14</span></a></li><li><a href="#s5-5">5.5 Multi-Drive<span class="dots"></span><span class="pn">15</span></a></li><li><a href="#s5-6">5.6 Mini-Master<span class="dots"></span><span class="pn">16</span></a></li></ol></li>
+<li><a href="#s6">6 進階設定<span class="dots"></span><span class="pn">17</span></a>
+  <ol><li><a href="#s6-1">6.1 存取等級<span class="dots"></span><span class="pn">17</span></a></li><li><a href="#s6-2">6.2 其他功能<span class="dots"></span><span class="pn">17</span></a></li><li><a href="#s6-3">6.3 OD 寫入規則<span class="dots"></span><span class="pn">17</span></a></li></ol></li>
+<li><a href="#s7">7 日誌與聯絡<span class="dots"></span><span class="pn">19</span></a></li>
+<li><a href="#s8">8 已知限制<span class="dots"></span><span class="pn">20</span></a></li>
 </ol>
 </nav>
 
@@ -89,15 +89,15 @@ td code { font-size: 9pt; }
 <table>
 <tr><th style="width:5%">　</th><th>使用前必讀</th></tr>
 <tr><td>1</td><td>控制功能會讓馬達出力或轉動。操作前確認軸周圍淨空、馬達已固定。</td></tr>
-<tr><td>2</td><td>■／Esc 只送停止命令，<b>不是硬體急停</b>。必須隨時能切斷馬達電源。</td></tr>
+<tr><td>2</td><td><b>■／Esc 只是送出停止命令，不是硬體急停，必須隨時能切斷馬達電源。</b></td></tr>
 <tr><td>3</td><td>程式跳出「請立即切斷馬達電源」時，立即斷電。</td></tr>
 <tr><td>4</td><td>FD 與 Disable 停不住 Net IO 與 Multi-Drive 的運轉。Net IO 按「全部取消」，Multi-Drive 按「全部 ISTOP」；停不住就斷電。</td></tr>
 <tr><td>5</td><td>UART 沒有通用的停止命令，必要時斷電。</td></tr>
-<tr><td>6</td><td>力矩上限由驅動器設定（MIT 07-25、CiA 402 6072h），程式不檢查。</td></tr>
-<tr><td>7</td><td>CiA 402 力矩模式不保持位置，「歸零」不煞車，有負載會落下。程式關閉或 CAN 斷線時，驅動器保持最後的力矩。</td></tr>
+<tr><td>6</td><td>力矩上限由驅動器設定（MIT 07-25、CiA 402 6072h）。這兩個值設得比馬達能承受的大時，程式不會擋。</td></tr>
+<tr><td>7</td><td>CiA 402 力矩模式不保持位置。「歸零」只放掉力矩，馬達滑行停下，有負載會落下。程式關閉或 CAN 斷線時，驅動器保持最後的力矩。</td></tr>
 <tr><td>8</td><td>第一次使用請空載，速度與力矩上限設低。按「是」前確認 Node 是要動的那一顆。</td></tr>
 <tr><td>9</td><td>寫入 01-11、09-01～09-15、09-19 前先備份參數。</td></tr>
-<tr><td>10</td><td>視窗關閉不代表馬達已停止。關閉前確認各軸已停。</td></tr>
+<tr><td>10</td><td>關閉主視窗時，程式會提示尚未回報的停止錯誤與未完成的停止作業。視窗消失或沒有警告，都不能證明馬達已停止。</td></tr>
 <tr><td>11</td><td>CAN 沒有身分驗證，只能用在獨立、可信任的匯流排上。</td></tr>
 </table>
 
@@ -143,6 +143,7 @@ td code { font-size: 9pt; }
 <tr><td>轉接器被占用</td><td>關閉其他 HMI 或 CAN 工具</td></tr>
 <tr><td>掃不到 Node</td><td>檢查馬達電源、CAN_H／CAN_L、兩端 120 Ω 終端電阻</td></tr>
 <tr><td>CAN send failed</td><td>選錯轉接器，改用自動搜尋</td></tr>
+<tr><td>狀態列顯示 CAN 介面異常</td><td>ERROR-PASSIVE 時先檢查馬達電源與接線，再按 ✔ 重新連線。Windows 的 gs_usb 讀不到介面狀態</td></tr>
 <tr><td>還是不行</td><td>幫助 → 匯出診斷包，交給 Dexmart</td></tr>
 </table>
 <h2 id="s1-5">1.5 UART 連線</h2>
@@ -195,8 +196,11 @@ td code { font-size: 9pt; }
 </ol>
 <table>
 <tr><th style="width:25%">情況</th><th>說明</th></tr>
-<tr><td>超出範圍</td><td>拒絕寫入，不會截斷</td></tr>
-<tr><td>寫入結果不明</td><td>之後的寫入全部封鎖，重新連線</td></tr>
+<tr><td>超出範圍</td><td>數值超出範圍會拒絕，不會自動截斷。</td></tr>
+<tr><td>逾時</td><td>寫入結果不明時（例如逾時），之後的寫入全部封鎖，需重新連線。</td></tr>
+<tr><td>讀回失敗</td><td>出現「已寫入，但讀回失敗」時，先重新讀取再決定下一步。</td></tr>
+<tr><td>讀回不符</td><td>出現「已寫入，但讀回不符」表示寫入已到驅動器，不要當成失敗重送。</td></tr>
+<tr><td>C 不亮</td><td>C 沒有亮不代表參數已生效：重新連線後不顯示前次的寫入。</td></tr>
 <tr><td>改了 01-11</td><td>按 C、Reset Drive 或重新上電後才能控制</td></tr>
 </table>
 <h2 id="s3-2">3.2 參數檔</h2>
@@ -242,7 +246,7 @@ td code { font-size: 9pt; }
 <tr><td>看門狗</td><td>0.1 秒沒有新指令 → 自動送 FD</td></tr>
 <tr><td>超出範圍</td><td>不送出，保持上一個目標</td></tr>
 <tr><td>07-25</td><td>只限制前饋力矩，Kp／Kd 產生的力矩不受限</td></tr>
-<tr><td>Set Zero</td><td>把目前位置永久設為零點；先 Disable</td></tr>
+<tr><td>Set Zero</td><td>目前位置設為零點。零點永久保留，原零點無法復原。MIT 啟用時 Set Zero 會被拒絕：先送 FD。</td></tr>
 </table>
 <h2 id="s5-2">5.2 MIT 多軸控制</h2>
 <figure><img src="img/mit-group.png" style="width:62%"><figcaption>圖 5-2　MIT 多軸控制</figcaption></figure><ol>
@@ -251,7 +255,7 @@ td code { font-size: 9pt; }
 <li>選 Node → 拉桿或輸入數值。</li>
 <li>按 Disable (FD) 停止全部軸。</li>
 </ol>
-<p>任一軸出錯或回授中斷，全部軸停止。</p>
+<p>速度範圍 ±1.75 rad/s，超出範圍的輸入，該軸維持上一個目標。任一軸出錯或回授中斷，全部軸停止。</p>
 <h2 id="s5-3">5.3 CiA 402 控制</h2>
 <figure><img src="img/cia402.png" style="width:70%"><figcaption>圖 5-3　CiA 402 控制</figcaption></figure><ol>
 <li>確認 RAM 01-11 = 5。</li>
@@ -265,7 +269,7 @@ td code { font-size: 9pt; }
 <tr><th style="width:16%">模式</th><th>說明</th></tr>
 <tr><td>PP 位置</td><td>目標是<b>絕對位置</b>（inc），須在安全窗口內</td></tr>
 <tr><td>PV 速度</td><td>一直轉，到按「歸零」或停止為止</td></tr>
-<tr><td>PT 力矩</td><td>力矩維持到按「歸零」或停止。Enable 前把 05-23 設非 0（例：500）並按 C</td></tr>
+<tr><td>PT 力矩</td><td>力矩以斜坡（1000‰/s）加上去，維持到按「歸零」或停止。Enable 前把 05-23 設非 0（例：500）並按 C</td></tr>
 <tr><td>Homing</td><td>37：目前位置設為 0。33／34：找 Z 相。1～30：需要限位或原點開關，沒有訊號會一直轉。狀態顯示 attained 才完成</td></tr>
 </table>
 <table>
@@ -302,14 +306,16 @@ td code { font-size: 9pt; }
 <tr><th style="width:22%">Data</th><th>說明</th></tr>
 <tr><td>JG</td><td>轉速 r/min</td></tr>
 <tr><td>Lite Duty</td><td>0.1 %（500 = 50 %）</td></tr>
-<tr><td>位置指令</td><td>High／Low 兩欄合併，以確認框顯示的值為準</td></tr>
+<tr><td>位置指令</td><td>High／Low 兩欄合併，以確認框為準：Data1 = 0、Data2 = −100 是 +65436</td></tr>
 </table>
+<p>SVON、JG、位置指令、NET-IO、ALM-RST 都可能讓馬達運轉。CAN Lite 在 09-27 為預設值時要等 SYNC 才回覆，「接收」沒有回覆不代表馬達沒執行。</p>
 <h2 id="s5-6">5.6 Mini-Master</h2>
 <figure><img src="img/minimaster.png" style="width:58%"><figcaption>圖 5-6　Mini-Master</figcaption></figure>
 <p>顯示匯流排上的每一幀，可手動送幀或執行指令清單（.CL）。會讓馬達動的幀需要存取等級 3。</p>
 <table>
 <tr><th style="width:22%">項目</th><th>說明</th></tr>
-<tr><td>停止執行</td><td>只暫停清單，<b>不會停止馬達</b>；停馬達請按 ■／Esc</td></tr>
+<tr><td>停止執行</td><td>停止執行暫停清單。不會停止馬達；停馬達請按 ■／Esc</td></tr>
+<tr><td>DELAY</td><td>含 MIT 幀的清單，DELAY 必須小於 100 ms</td></tr>
 <tr><td>純監聽</td><td>未連線時勾選，只錄不送，存成 .log</td></tr>
 </table>
 
@@ -336,6 +342,17 @@ td code { font-size: 9pt; }
 <tr><td>驅動器型號</td><td>預設 Auto；選錯會讓寫入與顯示錯誤</td></tr>
 <tr><td>進階工具</td><td>參數回復預設、清除紀錄；無法復原，先備份</td></tr>
 <tr><td>CANopen OD</td><td>依 EDS 列出物件與目前值（只限 CAN）</td></tr>
+</table>
+<h2 id="s6-3">6.3 OD 寫入規則</h2>
+<p>在 OD 分頁直接寫 CiA 402 物件（存取等級 3）時適用。</p>
+<table>
+<tr><th style="width:22%">物件</th><th>規則</th></tr>
+<tr><td>6060h</td><td>寫入會啟用 Operation 的 6040h 後，6040h 回到 0x07 之前不能改 6060h。</td></tr>
+<tr><td>6040h</td><td>驅動器在力矩模式（−1、4、10）時，不送 Enable Operation。再次從 OD 寫入啟用的 6040h 會清除先前的停止。</td></tr>
+<tr><td>607Fh</td><td>沒有視窗 vmax 時，速度上限是每次讀取的 607Fh。</td></tr>
+<tr><td>6081h</td><td>6081h 要在第一個 CiA 402 命令物件之前寫。</td></tr>
+<tr><td>607Ah</td><td>CSP：每個 607Ah 與前一個目標的差不能超過速度上限 × 10 ms（0 是位置，不是停止）。</td></tr>
+<tr><td>300Ah</td><td>300Ah 只接受已知的維護命令。</td></tr>
 </table>
 
 <h1 id="s7">7 日誌與聯絡</h1>

@@ -595,7 +595,7 @@ TABLE: dict[str, str] = {
     "Halt 後驅動器仍是 operation enabled：要先按 Disable Voltage，才能再 Enable。": "After Halt the drive is still operation enabled: press Disable Voltage before the next Enable.",
     "估算輸出角度以 {inc} inc/馬達圈、減速比 {gear} 計算，僅供參考。": "The output angle is estimated from {inc} inc per motor revolution and gear ratio {gear}; for reference only.",
     "模式說明": "Notes",
-    "{v}\n© 2026 創盟電子工業股份有限公司\n本軟體包含第三方開放原始碼元件，授權條款見安裝資料夾的 THIRD-PARTY-NOTICES.txt。\n部分型號的參數名稱與說明只有繁體中文。": "{v}\n© 2026 Dexmart Co., Ltd.\nThis software includes third-party open-source components; see THIRD-PARTY-NOTICES.txt in the installation folder.\nFor some models, parameter names and descriptions exist in Traditional Chinese only.",
+    "{v}\n創睿智能科技股份有限公司　Dexmart Robotics Inc.\n創盟電子工業股份有限公司　DEXMART TECHNOLOGY CORP.\n本軟體包含第三方開放原始碼元件，授權條款見安裝資料夾的 THIRD-PARTY-NOTICES.txt。\n部分型號的參數名稱與說明只有繁體中文。": "{v}\nDexmart Robotics Inc.\nDEXMART TECHNOLOGY CORP.\nThis software includes third-party open-source components; see THIRD-PARTY-NOTICES.txt in the installation folder.\nFor some models, parameter names and descriptions exist in Traditional Chinese only.",
     "按「送出」後力矩以斜坡加上並維持；「歸零」只放掉力矩，不煞車。100‰ = 額定力矩的 10%。": "After Send the torque ramps up and stays; Zero only releases it, with no braking. 100‰ = 10% of the rated torque.",
     "{what}：已按停止，未執行": "{what}: not run, stop was pressed",
     "Net IO 仍開著會讓馬達運轉的輸入：請先在 Net IO 視窗按「全部取消」再切換軸。": "Net IO still has an input on that runs the motor: press Clear all in the Net IO window before switching axes.",

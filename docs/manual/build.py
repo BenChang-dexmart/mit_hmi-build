@@ -6,6 +6,10 @@ here = Path(__file__).resolve().parent
 html, pdf = here / "manual.html", here / "DexmartHMI-Manual.pdf"
 
 
+def squash(text):
+    return re.sub(r"\s+", "", text)
+
+
 def render():
     subprocess.run(["google-chrome", "--headless=new", "--disable-gpu", "--no-pdf-header-footer",
                     f"--print-to-pdf={pdf}", html.as_uri()], check=True, capture_output=True)
@@ -23,7 +27,7 @@ for _ in range(2):
     s = html.read_text()
     found = {}
     for hid, title in re.findall(r'<h[12] id="([^"]+)">([^<]+)</h[12]>', s):
-        found[hid] = next(i for i, t in enumerate(texts[2:], 3) if title.strip() in map(str.strip, t.splitlines()))
+        found[hid] = next(i for i, t in enumerate(texts[2:], 3) if squash(title) in map(squash, t.splitlines()))
     s2 = re.sub(r'(<a href="#([^"]+)">[^<]+<span class="dots"></span><span class="pn">)\d*(</span>)',
                 lambda m: f"{m[1]}{found[m[2]]}{m[3]}", s)
     if s2 == s:

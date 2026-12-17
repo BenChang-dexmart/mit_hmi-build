@@ -1,6 +1,9 @@
 # Tag v<version> (matching src/dexmart/__init__.py) → Linux build on ubuntu-22.04 (glibc 2.35: runs on Ubuntu 22.04
 # and newer; checked), Windows build on a real Windows runner, then on the draft GitHub Release only:
-#   Dexmart_hmi_setup.exe  installer (version in its file properties) with the signed WinUSB driver for gs_usb (no Zadig); test-installed here
+#   Dexmart_hmi_setup.exe  customer installer (asks for admin, all users; version in its file properties) with the signed
+#                          WinUSB driver for gs_usb (no Zadig); test-installed here
+# Dexmart_hmi_setup_internal.exe (the same program, installs without admin rights; user 2026-12-16) is built and
+# test-installed too, and goes to the release artifact only, never to the Release page.
 # The .deb (/opt + menu entry + udev rules) is still built and test-installed, not released (2026-11-30).
 # Mock runs are not hardware tests, and no adapter is plugged into the runners: driver binding needs a real PC.
 # No backslash escapes in this file (the CAN guard reads them as obfuscation): grep/cut, forward slashes.
@@ -121,7 +124,9 @@ jobs:
           cp src/dexmart/data/eds/*.eds app/eds/
           sed "s/@VERSION@/$ver/g" packaging/README.txt > app/README.txt
           choco install innosetup -y --no-progress >/dev/null
-          "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" -Q "-DAppVersion=$ver" "-DCertThumb=${{ steps.sign.outputs.thumb }}" packaging/windows/setup.iss
+          iscc="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
+          "$iscc" -Q "-DAppVersion=$ver" "-DCertThumb=${{ steps.sign.outputs.thumb }}" -DCustomer packaging/windows/setup.iss
+          "$iscc" -Q "-DAppVersion=$ver" "-DCertThumb=${{ steps.sign.outputs.thumb }}" packaging/windows/setup.iss
           ls -l release
       - name: test install (silent), driver in the store, installed exe runs, uninstall
         shell: pwsh
@@ -150,10 +155,10 @@ jobs:
           Stop-Process -Id $q.Id
           $u = Start-Process (Join-Path $dir "unins000.exe") -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
           if ($u.ExitCode -ne 0) { throw "uninstall exit $($u.ExitCode)" }
-      - name: test install for the current user only (no admin mode, no driver task)
+      - name: test the internal setup for the current user only (no admin mode, no driver task)
         shell: pwsh
         run: |
-          $setup = Get-ChildItem release/Dexmart_hmi_setup.exe | Select-Object -First 1
+          $setup = Get-ChildItem release/Dexmart_hmi_setup_internal.exe | Select-Object -First 1
           $p = Start-Process $setup.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/CURRENTUSER','/LOG=setup-user.log' -Wait -PassThru
           Get-Content setup-user.log -Tail 20
           if ($p.ExitCode -ne 0) { throw "setup exit $($p.ExitCode)" }
@@ -172,6 +177,7 @@ jobs:
           retention-days: 1
           path: |
             release/Dexmart_hmi_setup.exe
+            release/Dexmart_hmi_setup_internal.exe
   release:
     needs: [linux, windows]
     runs-on: ubuntu-latest
@@ -188,16 +194,16 @@ jobs:
           ver=$(grep -m1 '^__version__' src/dexmart/__init__.py | cut -d'"' -f2)
           test "v$ver" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME, __version__ $ver"; exit 1; }
       - run: |
-          # one uploaded path: the artifact root is its folder, so the file sits at the top
-          mkdir release && cp built/windows/Dexmart_hmi_setup.exe release/
+          # both setups sit at the top of the windows artifact
+          mkdir release && cp built/windows/Dexmart_hmi_setup.exe built/windows/Dexmart_hmi_setup_internal.exe release/
           sha256sum release/*
       - uses: actions/upload-artifact@v4
         with:
           name: release
-          retention-days: 3  # a tag build also puts these files on the Release page
+          retention-days: 3  # a tag build also puts the customer setup on the Release page
           path: release/*
       - uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/tags/')
         with:
           draft: true
-          files: release/*
+          files: release/Dexmart_hmi_setup.exe  # customer edition only; the internal one stays in the artifact

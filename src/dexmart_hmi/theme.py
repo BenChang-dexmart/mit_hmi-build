@@ -223,6 +223,8 @@ def apply(root, lang: str) -> dict:
     )
     style.configure("Treeview", rowheight=26, background=BG, fieldbackground=BG, bordercolor=BORDER)
     style.map("Treeview", background=[("selected", ACCENT)], foreground=[("selected", ON_ACCENT)])
+    # no field border: Treeviews side by side look like one table
+    style.layout("Joined.Treeview", [("Treeview.treearea", {"sticky": "nswe"})])
     style.configure(
         "Treeview.Heading",
         background=HEADER_BG,
@@ -375,12 +377,17 @@ def _when_idle(widget, call) -> str:
     return widget.nametowidget(".").after_idle(call)
 
 
-def _fit_text_columns(tree: ttk.Treeview, keys: list[str], titles: dict[str, str]) -> None:
+def _fit_text_columns(tree: ttk.Treeview, keys: list[str], titles: dict[str, str], *, natural=False) -> None:
     """Keep the text columns as wide as their longest text; the last one also takes the room left in the
     window. ttk cuts a stretch column to the window, so the horizontal scrollbar never reached the end of a
     long description (user 2026-11-17)."""
     font = tkfont.nametofont("TkDefaultFont")
-    measure = lru_cache(maxsize=1024)(font.measure)
+    heading = tkfont.nametofont("TkHeadingFont")
+
+    @lru_cache(maxsize=1024)
+    def measure(text):
+        return max(font.measure(text), heading.measure(text)) if natural else font.measure(text)
+
     order = list(tree["columns"])
     need: dict[str, int] = {}
     pending = []
@@ -395,6 +402,12 @@ def _fit_text_columns(tree: ttk.Treeview, keys: list[str], titles: dict[str, str
                 j = order.index(k)
                 texts = [titles[k], *(str(r[j]) for r in rows if j < len(r))]
                 need[k] = max(measure(t) for t in texts) + 24
+        if natural:
+            if any(tree.column(k, "minwidth") != max(40, need[k]) for k in keys):
+                for k in keys:
+                    tree.column(k, width=max(40, need[k]), minwidth=max(40, need[k]))
+                tree.configure(displaycolumns="#all")
+            return
         room = tree.winfo_width() - sum(tree.column(c, "width") for c in order if c not in keys)
         for k in keys[:-1]:
             if tree.column(k, "width") != need[k]:
@@ -436,16 +449,20 @@ def _table(parent, columns: list[tuple[str, str, int, bool]], height: int) -> tu
     xs.grid(row=1, column=0, sticky="ew")
     frame.rowconfigure(0, weight=1)
     frame.columnconfigure(0, weight=1)
+    _table_tags(tree)
+    text = [c[0] for c in columns if c[3]]
+    if text:
+        _fit_text_columns(tree, text, {c[0]: c[1] for c in columns})
+    return frame, tree
+
+
+def _table_tags(tree):
     # a tag configured earlier wins over a later one whatever the order in an item's tags (measured, Tk 8.6.17)
     tree.tag_configure("match", background=MATCH_BG)
     tree.tag_configure("section", background=SECTION_BG, foreground=SECTION_FG, font=("TkHeadingFont",))
     tree.tag_configure("odd", background=STRIPE)
     tree.tag_configure("diff", background=DIFF_BG)
     tree.tag_configure("link", foreground=ACCENT)
-    text = [c[0] for c in columns if c[3]]
-    if text:
-        _fit_text_columns(tree, text, {c[0]: c[1] for c in columns})
-    return frame, tree
 
 
 def table(parent, columns: list[tuple[str, str, int, bool]], height: int = 20) -> ttk.Treeview:
@@ -574,150 +591,3 @@ def follow_dynamic_page(app, motor) -> None:
     for view in views:
         if view.motor is motor:
             view.follow_page(motor)
-
-
-class CellPaint:
-    """One coloured cell in a ttk Treeview. Tk 8.6 colours whole rows only (tags), so a bold Label sits over
-    the cell of each row in `colours` (iid -> foreground). It shows the cell's own text after the next sync and
-    keeps the row's stripe and selection colours. The Label handles no input: its mouse events are generated
-    again on the tree (`_relay`), so selection, focus, scrolling and double clicks are the tree's own bindings."""
-
-    def __init__(self, tree: ttk.Treeview, column: str):
-        self.tree = tree
-        self.column = column
-        self.colours: dict[str, str] = {}
-        self.labels: dict[str, tk.Label] = {}
-        self._placed: dict[str, tuple] = {}
-        self._defer_scroll = tree.tk.call("tk", "windowingsystem") == "win32"
-        self._scroll_job = None
-        self._due = False
-        self._pressed: tuple[str, dict] | None = None  # the last press the tree got, relayed or its own
-        heard = f"CellPaintHeard{tree}"  # its own tag: a <Double-1> bound on the tree hides no press from it
-        tree.bind_class(heard, "<ButtonPress>", f"{tree.register(self._hear)} %b %x %y %X %Y %s %t")
-        tree.bindtags((heard, *tree.bindtags()))
-        for option in ("yscrollcommand", "xscrollcommand"):
-            self._follow(option)
-        for sequence in ("<Configure>", "<<TreeviewSelect>>", "<B1-Motion>", "<ButtonRelease-1>", "<Map>"):
-            tree.bind(sequence, lambda _e: self.schedule(), add="+")
-
-    def _follow(self, option: str) -> None:
-        scrollbar = str(self.tree.cget(option))
-        previous = None
-
-        def follow(first, last):
-            nonlocal previous
-            self.tree.tk.call(scrollbar, first, last)
-            if self._defer_scroll and previous is not None and first != previous:
-                self._scrolling()
-            previous = first
-            self.schedule()
-
-        self.tree[option] = follow
-
-    def _scrolling(self):
-        # Native Win32 Treeview text stays visible while moving. Moving a child HWND per
-        # coloured cell exposes stale pixels until Windows finishes repainting the parent.
-        root = self.tree.nametowidget(".")
-        if self._scroll_job is not None:
-            root.after_cancel(self._scroll_job)
-        else:
-            for iid in self._placed:
-                self.labels[iid].place_forget()
-            self._placed.clear()
-        self._scroll_job = root.after(90, self._settled)
-
-    def _settled(self):
-        self._scroll_job = None
-        self.sync()
-
-    def paint(self, iid: str, colour: str) -> None:
-        self.colours[iid] = colour
-        self.schedule()
-
-    def clear(self) -> None:
-        self.colours.clear()
-        self.schedule()
-
-    def schedule(self) -> None:
-        if not self._due:
-            self._due = True
-            _when_idle(self.tree, self.sync)
-
-    def sync(self) -> None:
-        self._due = False
-        tree = self.tree
-        if not tree.winfo_exists() or self._scroll_job is not None:
-            return
-        for iid in [k for k in self.labels if k not in self.colours or not tree.exists(k)]:
-            self._placed.pop(iid, None)
-            self.labels.pop(iid).destroy()
-        selected = tree.selection()
-        for iid, colour in self.colours.items():
-            if not tree.exists(iid):
-                continue
-            box = tree.bbox(iid, self.column)
-            if not box:
-                if self._placed.pop(iid, None):
-                    self.labels[iid].place_forget()
-                continue
-            chosen = iid in selected
-            stripe = "odd" in tree.item(iid, "tags")
-            style = (
-                tree.set(iid, self.column),
-                ON_ACCENT if chosen else colour,
-                ACCENT if chosen else STRIPE if stripe else BG,
-            )
-            self._place(iid, box, style)
-
-    def _place(self, iid, box, style):
-        old_box, old_style = self._placed.get(iid, (None, None))
-        label = self.labels.get(iid) or self._make(iid)
-        if style != old_style:
-            label.configure(text=style[0], fg=style[1], bg=style[2])
-        if box != old_box:
-            label.place(x=box[0], y=box[1], width=box[2], height=box[3])
-        self._placed[iid] = box, style
-
-    def _make(self, iid: str) -> tk.Label:
-        label = tk.Label(self.tree, anchor="w", padx=4, pady=0, borderwidth=0, font=("TkHeadingFont",))
-        label.bindtags((str(label),))  # the window's and "all" bindings get the event once, through the tree
-        label.bind("<ButtonPress>", self._press)  # the wheel on X11 too: buttons 4 and 5
-        label.bind("<ButtonRelease>", lambda e: self._relay(f"<ButtonRelease-{e.num}>", e))
-        label.bind("<Motion>", lambda e: self._relay("<Motion>", e))
-        label.bind("<MouseWheel>", lambda e: self._relay("<MouseWheel>", e, delta=e.delta))
-        self.labels[iid] = label
-        return label
-
-    def _relay(self, sequence: str, event, **more) -> None:
-        """The Label's event again on the tree: same place on the screen, same modifiers, same time."""
-        tree = self.tree
-        tree.event_generate(
-            sequence,
-            x=event.x_root - tree.winfo_rootx(),
-            y=event.y_root - tree.winfo_rooty(),
-            rootx=event.x_root,
-            rooty=event.y_root,
-            state=event.state,
-            time=event.time,
-            **more,
-        )
-
-    def _hear(self, button, x, y, rootx, rooty, state, time) -> None:
-        self._pressed = (
-            f"<ButtonPress-{button}>",
-            {"x": x, "y": y, "rootx": rootx, "rooty": rooty, "state": state, "time": time},
-        )
-
-    def _press(self, event) -> None:
-        """Tk counts a double click per window, and the Label's own press sits between the tree's last press
-        and the one relayed now. So the tree first gets its last press once more, with no binding listening;
-        whether the new press is a double click is then Tk's own comparison of the two."""
-        tree = self.tree
-        if self._pressed:
-            tags = tree.bindtags()
-            tree.bindtags(("CellPaintUnheard",))
-            try:
-                tree.event_generate(self._pressed[0], **self._pressed[1])
-            finally:
-                tree.bindtags(tags)
-        self._relay(f"<ButtonPress-{event.num}>", event)

@@ -1060,73 +1060,17 @@ def _show_diag(app):
     diag = _diag_refresh(app, lambda rows: "Diag17" in rows)
     diag.tree.see("Diag17")
     app.update()
-    diag.state_cells.sync()
     return diag
 
 
-_SHIFT, _CONTROL = 0x1, 0x4
-
-
-def _mouse_click(row, state=0, button=1):
-    return [
-        (f"<ButtonPress-{button}>", row, {"state": state}),
-        (f"<ButtonRelease-{button}>", row, {"state": state}),
-    ]
-
-
-def _painted_and_plain(app, monkeypatch, steps):
-    """What the diagnosis table shows after the same mouse events on IO state cells: first through the painted
-    cells, then on the same Treeview with nothing painted. steps: (sequence, row number, event options), plus
-    a column name for a step on a cell that is never painted; a "time" option is the step's ms since the first.
-    Returns (selection, focus row, xview, yview) three times: painted, plain, and before any event."""
-    _connect(app)
-    app.geometry("700x420")  # smaller than the table: both scrollbars have somewhere to go
-    diag = _show_diag(app)
-    monkeypatch.setattr(diag, "refresh", lambda *a, **k: None)
-    tree, cells = diag.tree, diag.state_cells
-    listed = tree.get_children()
-    tree.yview_moveto(min(listed.index(i) for i in cells.colours) / len(listed))  # the IO rows from the top
-    app.update()
-    cells.sync()
-    top = tree.yview()[0]
-    rows = [i for i in tree.get_children() if i in cells.labels and tree.bbox(i, "value")][:3]
-    assert len(rows) == 3 and tree.xview()[1] < 1 and top > 0
-    starts = iter(range(10_000, 10**9, 100_000))  # each run on its own stretch of the clock
-
-    def shown():
-        return tree.selection(), tree.focus(), tree.xview(), tree.yview()
-
-    def run(target):
-        tree.selection_set(())
-        tree.focus("")
-        tree.xview_moveto(0)
-        tree.yview_moveto(top)
-        app.update()
-        cells.sync()
-        before = shown()
-        start = next(starts)
-        for i, (sequence, n, options, *column) in enumerate(steps):
-            widget, x, y = target(rows[n], *column)
-            at = start + options.get("time", i * 1_000)  # a second apart: no double click unless asked for
-            widget.event_generate(sequence, x=x + 5, y=y + 5, **{**options, "time": at})
-            app.update()
-        return shown(), before
-
-    def cell(row, column="value"):
-        return tree, *tree.bbox(row, column)[:2]
-
-    painted, before = run(lambda row, column=None: cell(row, column) if column else (cells.labels[row], 0, 0))
-    monkeypatch.setattr(cells, "paint", lambda *a: None)
-    cells.clear()
-    cells.sync()
-    assert not cells.labels
-    plain, same_start = run(cell)
-    assert same_start == before
-    return painted, plain, before
-
-
 def _io_state_colours(diag):
-    return {k: diag.state_cells.colours.get(k) for k in ("Diag16", "Diag17")}
+    tree = diag.tree.middle
+    colours = {}
+    for iid in ("Diag16", "Diag17"):
+        tags = set(tree.item(iid, "tags")) & {"io_on", "io_off"}
+        assert len(tags) <= 1
+        colours[iid] = str(tree.tag_configure(tags.pop(), "foreground")) if tags else None
+    return colours
 
 
 def _values(page, column):

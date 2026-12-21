@@ -101,9 +101,6 @@
  "src/dexmart_hmi/detect.py": [
   "_gs_usb_devices: reportMissingImports: Import \"usb.util\" could not be resolved"
  ],
- "src/dexmart_hmi/diagnosis_page.py": [
-  "DiagnosisPage.__init__: reportAttributeAccessIssue: Cannot access attribute \"frame\" for class \"Treeview\"\n  Attribute \"frame\" is unknown"
- ],
  "src/dexmart_hmi/drive_info.py": [
   "NoteWindow.__init__: reportArgumentType: Argument of type \"(first: str, last: str) -> None\" cannot be assigned to parameter \"yscrollcommand\" of type \"str | ((float, float) -> object)\" in function \"__init__\"\n  Type \"(first: str, last: str) -> None\" is not assignable to type \"str | ((float, float) -> object)\"\n    \"MethodType\" is not assignable to \"str\"\n    Type \"(first: str, last: str) -> None\" is not assignable to type \"(float, float) -> object\"\n      Parameter 1: type \"float\" is incompatible with type \"str\"\n        \"float\" is not assignable to \"str\"\n      Parameter 2: type \"float\" is incompatible with type \"str\"\n        \"float\" is not assignable to \"str\""
  ],

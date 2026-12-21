@@ -1,13 +1,15 @@
-"""What a parameter copy does, without Tk and without a drive: the exclusion menus, how the source differs
+"""What a parameter copy does, without Tk and without a drive: the selection menus, how the source differs
 from each target, what goes to which target, and how a finished target is summed up."""
 
 from dataclasses import dataclass, field
 from typing import Literal
 
 from dexmart.driverlist import DriverFile
+from dexmart.errors import ConfigError
 from dexmart.motor import NODE_ID_PARAM
 
 from .i18n import T
+from .worker import brief
 
 COMM_GROUP = 9
 
@@ -17,19 +19,19 @@ Cell = Literal["same", "change", "refused", "none"]
 
 @dataclass(frozen=True)
 class Choice:
-    """One row of a group's exclusion menu.
+    """One row of a group's selection menu.
 
-    kind "reserved": an unnamed row left out until the user unticks it at level 3.
+    kind "reserved": an unnamed row left out until the user ticks it at level 3.
     "locked": never copied (the node id and rows hidden at this access level)."""
 
     id: str
     name: str
-    excluded: bool
+    selected: bool
     kind: Kind = "free"
 
 
 def menus(catalog, *, locked: set[str], offsets) -> dict[int, list[Choice]]:
-    """The exclusion menus of a parameter file, one per group it holds, with the state they open in: the
+    """The selection menus of a parameter file, one per group it holds, with the state they open in: the
     communication group, the per-motor offset rows and every locked row are left out."""
     offsets = set(offsets)
     out: dict[int, list[Choice]] = {}
@@ -41,20 +43,20 @@ def menus(catalog, *, locked: set[str], offsets) -> dict[int, list[Choice]]:
             "locked" if pid == NODE_ID_PARAM or pid in locked else "reserved" if entry.unnamed else "free"
         )
         name = "-" if pid in locked else entry.name
-        excluded = kind != "free" or group == COMM_GROUP or pid in offsets
-        out.setdefault(group, []).append(Choice(pid, name, excluded, kind))
+        selected = kind == "free" and group != COMM_GROUP and pid not in offsets
+        out.setdefault(group, []).append(Choice(pid, name, selected, kind))
     return out
 
 
-def default_excluded(menus: dict[int, list[Choice]]) -> set[str]:
-    return {c.id for group in menus.values() for c in group if c.excluded}
+def default_selected(menus: dict[int, list[Choice]]) -> set[str]:
+    return {c.id for group in menus.values() for c in group if c.selected}
 
 
-def set_group(excluded: set[str], menu: list[Choice], on: bool) -> set[str]:
-    """Select-all (on) or clear of one group; clear leaves a reserved row as it is."""
+def set_group(selected: set[str], menu: list[Choice], on: bool) -> set[str]:
+    """Select-all (on) or clear of one group; only manual ticks can add reserved rows."""
     if on:
-        return excluded | {c.id for c in menu if c.kind != "locked"}
-    return excluded - {c.id for c in menu if c.kind == "free"}
+        return selected | {c.id for c in menu if c.kind == "free"}
+    return selected - {c.id for c in menu}
 
 
 def _copyable(values: dict[str, int], catalog) -> dict[str, int]:
@@ -63,12 +65,12 @@ def _copyable(values: dict[str, int], catalog) -> dict[str, int]:
     return {pid: v for pid, v in values.items() if pid in catalog and pid != NODE_ID_PARAM}
 
 
-def copy_values(values: dict[str, int], catalog, excluded: set[str]) -> dict[str, int]:
-    return {pid: v for pid, v in _copyable(values, catalog).items() if pid not in excluded}
+def copy_values(values: dict[str, int], catalog, selected: set[str]) -> dict[str, int]:
+    return {pid: v for pid, v in _copyable(values, catalog).items() if pid in selected}
 
 
-def left_out(values: dict[str, int], catalog, excluded: set[str]) -> dict[str, int]:
-    return {pid: v for pid, v in _copyable(values, catalog).items() if pid in excluded}
+def left_out(values: dict[str, int], catalog, selected: set[str]) -> dict[str, int]:
+    return {pid: v for pid, v in _copyable(values, catalog).items() if pid not in selected}
 
 
 @dataclass(frozen=True)
@@ -99,6 +101,9 @@ class Comparison:
         if target.values.get(pid) == self.wanted[pid]:
             return "same"
         return "refused" if pid in target.refused else "change"
+
+    def writable(self, pid: str) -> bool:
+        return any(self.cell(pid, t) == "change" for t in self.targets)
 
     def rows(self) -> list[str]:
         """The copied rows that differ on at least one target, in id order."""
@@ -139,7 +144,7 @@ def counts(c: Comparison, unticked: set[str]) -> Counts:
     ticked = [pid for pid in c.rows() if pid not in unticked]
     readable = [t for t in c.targets if not t.error]
     return Counts(
-        write=sum(any(c.cell(pid, t) == "change" for t in c.targets) for pid in ticked),
+        write=sum(c.writable(pid) for pid in ticked),
         unticked=len(c.rows()) - len(ticked),
         refused=sum(c.cell(pid, t) == "refused" for pid in ticked for t in c.targets),
         left_out=sum(any(t.values.get(pid) != v for t in readable) for pid, v in c.left_out.items()),
@@ -217,3 +222,21 @@ def details(rep: Report) -> str:
     if rep.backup:
         lines.append(T("備份：{p}", p=rep.backup))
     return "\n".join(lines)
+
+
+def refusal(entry, raw: int, exc: Exception, unrestricted: bool) -> str:
+    if isinstance(exc, ConfigError) and entry and entry.enum is None and not unrestricted:
+        value = raw & entry.writable_mask
+        if not entry.raw_min <= value <= entry.raw_max:
+            return T("{v} 超出範圍 {lo}～{hi}", v=value, lo=entry.raw_min, hi=entry.raw_max)
+    return brief(exc)
+
+
+def target_counts(c: Comparison, unticked: set[str]) -> dict[int, str]:
+    """What the write does on each target that could be read, for its row of the target table."""
+    writes = plan(c, unticked)
+    return {
+        t.node: T("寫入 {w}，拒絕 {r}", w=len(writes.get(t.node, {})), r=len(t.refused.keys() - unticked))
+        for t in c.targets
+        if not t.error
+    }

@@ -113,7 +113,7 @@ def test_escape_in_a_modal_dialog_runs_the_emergency_stop(multi, tmp_path, which
     assert {n: after.get(n, 0) - before.get(n, 0) for n in multi.controller.motors} == {6: 1, 7: 1, 8: 1}
 
 
-def test_escape_in_the_copy_exclusion_list_runs_the_emergency_stop(multi):
+def test_escape_in_the_copy_selection_list_runs_the_emergency_stop(multi):
     dialog = None
     multi.deiconify()
     try:
@@ -205,7 +205,7 @@ def test_a_failing_status_bar_does_not_keep_the_access_level_locked(multi, monke
 @pytest.mark.parametrize(
     ("level", "by_hand", "copied"), [(0, True, False), (3, False, False), (3, True, True)]
 )
-def test_copy_writes_a_reserved_row_only_at_access_level_3_and_only_when_unticked_by_hand(
+def test_copy_writes_a_reserved_row_only_at_access_level_3_and_only_when_ticked_by_hand(
     app, copy_bus, level, by_hand, copied
 ):
     """06-27 is reserved and unnamed in OMS2MD1 V0100; the PJI106 holds 50 there, Max 99."""
@@ -214,7 +214,7 @@ def test_copy_writes_a_reserved_row_only_at_access_level_3_and_only_when_unticke
     drives[7].eep[(6, 27)], drives[7].max[(6, 27)] = 0, 99
     app.set_access_level(level)
     dialog = _copy_dialog(app)
-    assert "06-27" in dialog.excluded
+    assert "06-27" not in dialog.selected
     if by_hand:
         io = dialog.menus[6]
         io.button.event_generate("<ButtonPress-1>")

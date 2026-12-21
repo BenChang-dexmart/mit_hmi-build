@@ -2089,23 +2089,18 @@ def test_a_row_the_parameter_file_lacks_is_refused_by_name(bench):
     assert _downloads(transport, sent) == []
 
 
-def test_a_reserved_row_is_written_only_at_access_level_3(bench):
-    """06-27 is reserved and unnamed in OMS2MD1 V0100 (the PJI106 holds 50, Max 99). Below level 3 every write
-    path refuses it before a frame; at level 3 it is written like any row, as A_HMI writes every PA when the
-    master level is not 0. 07-23..25 are reserved in the same file but carry the MIT names
-    of params.json: written at every level."""
+def test_reserved_row_uses_drive_range_at_every_level(bench):
     motor, drive, transport, _ = bench
     drive.max[(6, 27)] = 99
+    assert motor.write_raw("01-23", 7, "ram") == 7
+    assert motor.write_raw("06-27", 99, "ram") == 99
+    assert motor.write_param("06-27", 50, "ram") == 50
+    assert motor.write_many({"06-27": 50}, "eep", confirm=True)[0].status == "written"
+    assert motor.check_many({"06-27": 50, "01-04": 4000}, "eep") == {}
     sent = len(transport.sent)
-    for write in (
-        lambda: motor.write_raw("06-27", 50, "eep", confirm=True),
-        lambda: motor.write_param("06-27", 50, "ram"),
-        lambda: motor.write_many({"06-27": 50}, "eep", confirm=True),
-    ):
-        with pytest.raises(SafetyError, match="reserved"):
-            write()
-    assert isinstance(motor.check_many({"06-27": 50, "01-04": 4000}, "eep")["06-27"], SafetyError)
-    assert set(motor.check_many({"06-27": 50, "01-04": 4000}, "eep")) == {"06-27"}
+    for pid, value in [("01-23", 65536), ("06-27", 100)]:
+        with pytest.raises(ConfigError):
+            motor.write_raw(pid, value, "ram")
     assert _downloads(transport, sent) == []
     drive.max[(7, 23)] = 100
     assert motor.write_raw("07-23", 33, "ram") == 33
@@ -2118,26 +2113,26 @@ def test_a_reserved_row_is_written_only_at_access_level_3(bench):
         motor.write_raw("06-27", 100, "ram")  # the drive's own Max still holds at level 3
 
 
-def test_an_engineer_row_needs_access_level_3_at_the_moment_of_the_write(rig):
+def test_an_engineer_row_is_writable_at_every_level(rig):
     """01-23 is engineer-level (Lv 1) in OMS2MD1 V0100. The level lives on the Controller and reaches every
     motor, also one added later; the SDK starts at 0."""
     controller, motor, drive = rig
     assert controller.access_level == 0 and motor.access_level == 0
-    with pytest.raises(SafetyError, match="access level 3"):
-        motor.write_raw("01-23", 7, "ram")
-    assert "01-23" in motor.check_many({"01-23": 7}, "eep")
-    with pytest.raises(SafetyError, match="access level 3"):
-        motor.write_many({"01-23": 7, "01-04": 4000}, "eep", confirm=True)
+    assert motor.write_raw("01-23", 7, "ram") == 7
+    assert motor.check_many({"01-23": 7}, "eep") == {}
+    assert [r.status for r in motor.write_many({"01-23": 7, "01-04": 4000}, "eep", confirm=True)] == [
+        "written",
+        "written",
+    ]
     controller.access_level = 3
     assert motor.write_raw("01-23", 7, "ram") == 7
     controller.access_level = 0
-    with pytest.raises(SafetyError, match="access level 3"):
-        motor.write_param("01-23", 8, "ram")
+    assert motor.write_param("01-23", 8, "ram") == 8
     with pytest.raises(ConfigError, match="0, 1, 2 or 3"):
         controller.access_level = 4
 
 
-def test_a_level_drop_during_a_batch_stops_at_the_next_engineer_row(bench):
+def test_a_level_drop_during_a_batch_permits_the_next_engineer_row(bench):
     motor, drive, transport, _ = bench
     motor.access_level = 3
 
@@ -2146,8 +2141,8 @@ def test_a_level_drop_during_a_batch_stops_at_the_next_engineer_row(bench):
         return False
 
     results = motor.write_many({"01-04": 4000, "01-23": 7}, "eep", confirm=True, stop=drop)
-    assert [r.status for r in results] == ["written", "failed"] and "access level 3" in results[1].error
-    assert drive.eep[(1, 23)] != 7
+    assert [r.status for r in results] == ["written", "written"]
+    assert drive.eep[(1, 23)] == 7
 
 
 def test_a_stop_during_a_batch_rows_unchanged_read_sends_no_write(bench, monkeypatch):
@@ -2196,16 +2191,17 @@ def test_a_stop_during_the_masked_rows_read_inside_the_write_sends_no_download(b
 
 def test_the_rule_reads_the_file_in_force_when_the_write_takes_the_lock(bench):
     """A file change between the caller's check and the write: 06-27 is named (Lv 0) in OMS2MD1 V0101 and
-    reserved in V0100, so at level 0 it is written under V0101 only."""
+    reserved in V0100, where the drive range applies."""
     motor, drive, transport, _ = bench
     drive.max[(6, 27)] = 99
     motor.use_driver_file(("OMS2", "MD1", 101))
     assert motor.write_raw("06-27", 50, "ram") == 50
     motor.use_driver_file(("OMS2", "MD1", 100))
     sent = len(transport.sent)
-    with pytest.raises(SafetyError, match="reserved"):
-        motor.write_raw("06-27", 51, "ram")
+    with pytest.raises(ConfigError, match="own range"):
+        motor.write_raw("06-27", 100, "ram")
     assert _downloads(transport, sent) == []
+    assert motor.write_raw("06-27", 51, "ram") == 51
 
 
 def _on_range_read(motor, monkeypatch, pid, action):
@@ -2223,16 +2219,14 @@ def _on_range_read(motor, monkeypatch, pid, action):
     monkeypatch.setattr(motor._sdo, "read_u16", read)
 
 
-def test_a_level_drop_during_a_rows_range_read_sends_no_download(bench, monkeypatch):
-    """06-27 is reserved in OMS2MD1 V0100: written at level 3, refused once the level drops to 0."""
+def test_a_level_drop_during_a_rows_range_read_permits_the_download(bench, monkeypatch):
     motor, drive, transport, _ = bench
     drive.max[(6, 27)] = 99
     motor.access_level = 3
     _on_range_read(motor, monkeypatch, "06-27", lambda: setattr(motor, "access_level", 0))
     sent = len(transport.sent)
-    with pytest.raises(SafetyError, match="reserved"):
-        motor.write_raw("06-27", 51, "eep", confirm=True)
-    assert _downloads(transport, sent) == [] and drive.eep[(6, 27)] != 51
+    assert motor.write_raw("06-27", 51, "eep", confirm=True) == 51
+    assert _downloads(transport, sent) and drive.eep[(6, 27)] == 51
 
 
 def test_a_stop_during_a_single_rows_range_read_sends_no_download(bench, monkeypatch):

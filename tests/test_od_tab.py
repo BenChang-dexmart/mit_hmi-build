@@ -85,7 +85,7 @@ def test_rows_without_a_parameter_file_or_for_a_locked_parameter_keep_the_eds_na
     assert (
         locked["3001:01"].name == "M1: Motor-Sensor Type"
     )  # the EDS is the customer's file; no DRIVERLIST name
-    assert locked["3001:01"].param == ("01-01", "eep")  # the keypad path asks for the access level
+    assert locked["3001:01"].param == ("01-01", "eep")
 
 
 def test_search_shows_objects_by_index_or_name():
@@ -493,14 +493,16 @@ def test_double_click_while_mit_streams_refuses_in_the_status_bar(app, boxes, mo
         assert not _keypads(app) and not boxes and said in app.status_label.cget("text")
 
 
-def test_a_locked_parameter_keeps_the_eds_name_and_asks_for_the_level(app, boxes):
+def test_a_locked_parameter_keeps_the_eds_name_and_opens_by_number(app, boxes):
     od = _show(app)
     _connect(app)
-    assert app.access_level == 0 and app.locked(app.motor.catalog["01-01"])
+    assert app.access_level == 0 and app.hidden(app.motor.catalog["01-01"])
     assert od.tree.set("3001:01", "name") == "M1: Motor-Sensor Type"
     _expand(od, "3001")
     _double_click(app, od, "3001:01")
-    assert not _keypads(app) and [b[0] for b in boxes] == ["showwarning"]
+    keypad = _keypad(app)
+    assert keypad.title() == "01-01" and not boxes
+    keypad.destroy()
     app.set_access_level(3)
     app.update()
     assert od.tree.set("3001:01", "name").startswith("01-01  ")

@@ -154,8 +154,7 @@ def test_copy_writes_no_engineer_row_once_the_access_level_dropped(app, copy_bus
 
 @pytest.mark.parametrize("level", [0, 3])
 def test_copy_refuses_a_row_the_targets_own_file_keeps_back(app, copy_bus, level):
-    """06-27 is named (Lv 0) in OMS2MD1 V0101 (the source and node 7) and reserved in V0100 (node 8). Motor
-    refuses it at level 0; at level 3 a row reserved in the target is never chosen by default either."""
+    """06-27 is named on the source and node 7. Node 8 reserves it, so the copy skips it at both levels."""
     drives = copy_bus.connect("6-8", firmware={6: V101, 7: V101})
     drives[6].eep[(6, 27)] = 50
     app.set_access_level(level)
@@ -396,8 +395,7 @@ def test_file_write_sends_no_row_a_driver_file_change_queued_ahead_of_it_locks(m
 
 def test_file_row_write_sends_nothing_after_a_driver_file_change_queued_ahead_of_it(multi, monkeypatch):
     """Double-click on 06-27 under OMS2MD1 V0101, where it is named; 進階設定 queues V0100, where it is
-    reserved, ahead of the write. At access level 3 Motor writes reserved rows, so the row the operator
-    confirmed under the old file is not written."""
+    reserved, ahead of the write. The confirmation applies only to the original file."""
     from dexmart.snapshot import Snapshot
     from dexmart_hmi.app import AdvancedDialog
     from dexmart_hmi.pages import FileWindow
@@ -505,16 +503,16 @@ def test_file_write_sends_nothing_when_the_level_dropped_while_it_read_the_drive
     window.destroy()
 
 
-def test_copy_to_sends_no_row_the_level_keeps_back(multi, monkeypatch, tmp_path):
-    """Motor asks the rule when each row goes out: 01-23 is engineer-level in OMS2MD1 V0100."""
+def test_copy_to_accepts_engineer_rows_at_every_level(multi, monkeypatch, tmp_path):
     from dexmart_hmi import copy_params, copy_plan
 
     monkeypatch.setattr(copy_params, "backup_dir", lambda: tmp_path)
     target, drive = multi.controller.motors[7], _drive_of(multi, 7)
     old = drive.eep[(1, 23)]
     rep = copy_params.copy_to({"01-04": 3500, "01-23": old + 5}, target, "t")
-    assert (rep.written, rep.not_run) == (0, 2) and "access level 3" in rep.error
-    assert drive.eep[(1, 4)] != 3500 and drive.eep[(1, 23)] == old
+    assert (rep.written, rep.not_run) == (2, 0) and copy_plan.succeeded(rep)
+    assert drive.eep[(1, 4)] == 3500 and drive.eep[(1, 23)] == old + 5
+    drive.eep[(1, 4)], drive.eep[(1, 23)] = 3000, old
     multi.controller.access_level = 3
 
     def drop():
@@ -522,9 +520,9 @@ def test_copy_to_sends_no_row_the_level_keeps_back(multi, monkeypatch, tmp_path)
             multi.controller.access_level = 0
         return False
 
-    during = copy_params.copy_to({"01-04": 3500, "01-23": old + 5}, target, "t", stop=drop)
-    assert (during.written, during.failed_at) == (1, "01-23") and drive.eep[(1, 23)] == old
-    assert "access level 3" in during.error and not copy_plan.succeeded(during)
+    during = copy_params.copy_to({"01-04": 3500, "01-23": old + 5}, target, "during", stop=drop)
+    assert during.written == 2 and drive.eep[(1, 23)] == old + 5
+    assert multi.controller.access_level == 0 and copy_plan.succeeded(during)
 
 
 def test_copy_to_reads_nothing_back_when_the_target_refuses_the_whole_write(multi, monkeypatch, tmp_path):

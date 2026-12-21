@@ -324,7 +324,7 @@ class OdPage(Page):
         self._fit_names()
 
     def _name_rows(self, dictionary, driver, catalog):
-        locked = self.app.locked_ids(catalog)
+        locked = self.app.hidden_ids(catalog)
         self._order = build_rows(dictionary, driver, catalog, locked, self.app.unrestricted)
         self._rows = {r.iid: r for r in self._order}
 
@@ -542,7 +542,7 @@ class OdPage(Page):
         if m is None:
             self.app.note(T("請先連線"))
         elif row.param is not None and row.param[0] in catalog:
-            if self.app.pages["params"].may_edit(row.param[0], catalog[row.param[0]]):
+            if self.app.pages["params"].may_edit(row.param[0]):
                 self._edit_row = row.iid
                 self._read([row.iid])
         elif row.write_range is None:

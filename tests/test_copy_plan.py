@@ -6,9 +6,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from dexmart.catalog import build_catalog
+from dexmart.catalog import build_catalog, needs_engineer
 from dexmart.driverlist import load_driver_file
-from dexmart.motor import write_refusal
 from dexmart.params import load_params
 from dexmart.snapshot import Snapshot
 from dexmart_hmi import copy_plan
@@ -21,8 +20,8 @@ def oms2():
 
 
 def _menus(catalog, level=0, offsets=("01-07",)):
-    """The menus as the copy window builds them: locked are the rows Motor refuses at this access level."""
-    locked = {pid for pid, e in catalog.items() if write_refusal(e, level)}
+    """The copy window locks rows hidden at the current access level."""
+    locked = {pid for pid, e in catalog.items() if needs_engineer(e, level)}
     return copy_plan.menus(catalog, locked=locked, offsets=offsets)
 
 
@@ -235,9 +234,7 @@ def test_the_comparison_refuses_net_io_input_rows_of_a_target_whose_x_may_be_on(
         assert set(view.refused) == {"09-05"} and "Net IO X" in view.refused["09-05"]
 
 
-def test_a_row_locked_in_the_targets_own_file_is_refused_for_that_target():
-    """On mock drives, without a window. 08-04 is reserved in OMS2MD1 V0100 and engineer-level in V0101:
-    each target's own file and the access level decide (Motor.check_many)."""
+def test_target_level_does_not_refuse_explicitly_selected_rows():
     from dexmart import Controller, MockDrive
     from dexmart_hmi.copy_params import read_comparison
 
@@ -249,12 +246,12 @@ def test_a_row_locked_in_the_targets_own_file_is_refused_for_that_target():
         excluded = set(source.catalog) - copied
         c = read_comparison(source, targets, excluded)
         t7, t8 = c.targets
-        assert "reserved" in t7.refused["08-04"] and "access level 3" in t8.refused["08-04"]
+        assert all("08-04" not in t.refused for t in (t7, t8))
         assert "10000" in t8.refused["02-01"]  # the reason is the range: it holds at every level
-        assert [c.cell("08-04", t) for t in c.targets] == ["refused", "refused"]
-        assert copy_plan.plan(c, set()) == {7: {"01-04": 3500}, 8: {"01-04": 3500}}
-        assert "08-04" not in copy_plan.expected(c, set(), t8) and copy_plan.counts(c, set()).refused == 4
+        assert [c.cell("08-04", t) for t in c.targets] == ["change", "change"]
+        wanted = {"01-04": 3500, "08-04": 5}
+        assert copy_plan.plan(c, set()) == {7: wanted, 8: wanted}
+        assert copy_plan.expected(c, set(), t8) == wanted and copy_plan.counts(c, set()).refused == 2
         controller.access_level = 3
         unlocked = read_comparison(source, targets, excluded)
-        wanted = {"01-04": 3500, "08-04": 5}
         assert copy_plan.plan(unlocked, set()) == {7: wanted, 8: wanted}

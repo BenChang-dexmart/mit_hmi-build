@@ -106,9 +106,17 @@ def test_access_level_0_hides_engineer_parameters_until_the_password(app, monkey
     _until(app, lambda: params.values.get("ram", {}).get("01-11") == 6, 10.0)
     assert app.motor.catalog["01-01"].lv == "1" and app.motor.catalog["01-11"].lv == "0"
     assert params.tree.set("01-01", "name") == "-" and params.tree.set("01-11", "name") != "-"
-    params.edit("01-01")  # no keypad: a box says where the password goes
+    params.tree.selection_set("01-01")
+    params._show_desc()
+    params.edit("01-01")
     calcs = [w for w in app.winfo_children() if type(w).__name__ == "CalcDialog"]
-    assert "存取等級 3" in warned[-1] and not calcs
+    assert not warned and params.desc.cget("text") == "01-01"
+    (keypad,) = calcs
+    assert keypad.title() == "01-01"
+    keypad.target.set("ram")
+    keypad.display.set("29")
+    keypad._ok()
+    _until(app, lambda: _drive(app).ram.get((1, 1)) == 29)
     asked, close = [], [False]
     monkeypatch.setattr(
         "tkinter.messagebox.askyesno", lambda title, text, **k: asked.append(text) or close[0]
@@ -149,26 +157,23 @@ def test_access_level_0_leaves_engineer_parameters_out_of_a_file_write(multi, mo
     assert window.tree.set("01-23", "name") == "-"
     warned = []
     monkeypatch.setattr("tkinter.messagebox.showwarning", lambda title, text, **k: warned.append(text))
-    window.tree.selection_set("01-23")
-    window._write_one(None)  # a double click on the row: refused as on the parameter page
-    _pump(multi, 0.5)
-    assert "存取等級 3" in warned[-1] and len(asked) == 0 and drive.eep[(1, 23)] == calibration
     window.write_all()
     _until(multi, lambda: drive.eep[(1, 4)] == old + 1)
     _pump(multi, 0.5)
     assert "工程級參數 1 個不會寫入" in asked[0] and drive.eep[(1, 23)] == calibration
-    assert multi.locked_ids(multi.motor.catalog) >= {"01-01", "01-23", "07-21"}
+    window.tree.selection_set("01-23")
+    window._write_one(None)
+    _until(multi, lambda: drive.eep[(1, 23)] == calibration + 5)
+    assert not warned and len(asked) == 2
+    assert multi.hidden_ids(multi.motor.catalog) >= {"01-01", "01-23", "07-21"}
     multi.set_access_level(3)
-    assert not multi.locked_ids(multi.motor.catalog)
+    assert not multi.hidden_ids(multi.motor.catalog)
     assert window.tree.set("01-23", "name") == multi.motor.catalog["01-23"].name  # the open window follows
     window.destroy()
 
 
-def test_a_reserved_row_is_written_from_the_keypad_and_the_file_window_at_access_level_3_only(
-    multi, monkeypatch
-):
-    """06-27 is reserved and unnamed in OMS2MD1 V0100 (the PJI106 holds 50, Max 99). Level 0 refuses it as an
-    engineer row."""
+@pytest.mark.parametrize("level", [0, 3])
+def test_reserved_single_writes_and_batch_exclusion(multi, monkeypatch, level):
     from dexmart.snapshot import Snapshot
     from dexmart_hmi.pages import FileWindow
 
@@ -185,18 +190,12 @@ def test_a_reserved_row_is_written_from_the_keypad_and_the_file_window_at_access
         return [w for w in multi.winfo_children() if type(w).__name__ == "CalcDialog"]
 
     params = multi.pages["params"]
-    params.edit("06-27")
-    assert "存取等級 3" in warned[-1] and not keypads()
     window = FileWindow(multi, "other.json", {"eep": Snapshot("eep", {"01-04": old + 1, "06-27": 50})})
-    window.tree.selection_set("06-27")
-    window._write_one(None)
-    _pump(multi, 0.5)
-    assert len(warned) == 2 and "存取等級 3" in warned[-1] and not asked
     window.write_all()
     _until(multi, lambda: drive.eep[(1, 4)] == old + 1)
     _pump(multi, 0.5)
     assert "參數檔標為保留的參數 1 個不會寫入" in asked[0] and drive.eep[(6, 27)] == 0
-    multi.set_access_level(3)
+    multi.set_access_level(level)
     params.edit("06-27")
     (keypad,) = keypads()
     keypad.target.set("ram")
@@ -211,7 +210,7 @@ def test_a_reserved_row_is_written_from_the_keypad_and_the_file_window_at_access
     window.tree.selection_set("06-27")
     window._write_one(None)
     _until(multi, lambda: drive.eep[(6, 27)] == 50)
-    assert len(warned) == 2 and not errors
+    assert not warned and not errors
     window.destroy()
 
 
@@ -1253,3 +1252,37 @@ def test_quit_cancels_root_and_child_timers_before_destroy(app, monkeypatch):
         patch.setattr(app, "destroy", lambda: pending.extend(app.tk.splitlist(app.tk.call("after", "info"))))
         app._quit()
     assert set(timers).isdisjoint(pending)
+
+
+def test_help_contact(app, monkeypatch):
+    opened = []
+    monkeypatch.setattr("webbrowser.open", opened.append)
+    menu = app.nametowidget(str(app.cget("menu")))
+    help_menu = app.nametowidget(str(menu.entrycget("end", "menu")))
+    index = help_menu.index("使用說明書") + 1
+    assert help_menu.entrycget(index, "label") == "聯絡我們"
+    help_menu.invoke(index)
+    assert opened == ["https://www.dexmart.com.tw/contact"]
+
+
+def test_hidden_enum_keeps_range_without_legend(app, monkeypatch):
+    from dataclasses import replace
+
+    from test_hmi import _keypads
+
+    _connect(app)
+    catalog = app.motor.catalog
+    monkeypatch.setitem(catalog, "01-01", replace(catalog["01-01"], enum={1: "Private choice"}))
+    app.pages["params"].edit("01-01")
+    (keypad,) = _keypads(app)
+
+    def texts(parent):
+        for child in parent.winfo_children():
+            if "text" in child.configure():
+                yield str(child.cget("text"))
+            yield from texts(child)
+
+    labels = list(texts(keypad))
+    assert "範圍 0 ~ 65535" in labels
+    assert all("Private choice" not in label and catalog["01-01"].name not in label for label in labels)
+    keypad.destroy()

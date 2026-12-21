@@ -961,7 +961,7 @@ def test_params_search_tags_the_matches_and_selects_the_first(app):
     params = app.pages["params"]
     catalog = params.offline_catalog
     odd = next(p for p in params.tree.get_children() if "odd" in params.tree.item(p, "tags"))
-    expected = param_matches(catalog, odd, app.locked_ids(catalog))
+    expected = param_matches(catalog, odd, app.hidden_ids(catalog))
     assert odd in expected
     params.search.set(odd)
     _pump(app, 0.1)
@@ -997,7 +997,7 @@ def test_params_search_next_and_previous_wrap(app):
     params = app.pages["params"]
     catalog = params.offline_catalog
     text = sorted(catalog)[0][:3]  # "01-": every parameter of the first group
-    expected = param_matches(catalog, text, app.locked_ids(catalog))
+    expected = param_matches(catalog, text, app.hidden_ids(catalog))
     assert len(expected) >= 3
     params.search.set(text)
     _pump(app, 0.05)
@@ -1020,7 +1020,7 @@ def test_params_search_survives_a_refill_and_a_refresh_without_stealing_the_sele
     params = app.pages["params"]
     catalog = params.motor.catalog
     text = sorted(catalog)[0][:3]
-    expected = param_matches(catalog, text, app.locked_ids(catalog))
+    expected = param_matches(catalog, text, app.hidden_ids(catalog))
     params.search.set(text)
     _pump(app, 0.05)
     params.search_next.invoke()

@@ -147,7 +147,6 @@
   "ParamsPage.__init__: reportAttributeAccessIssue: Cannot access attribute \"frame\" for class \"Treeview\"\n  Attribute \"frame\" is unknown",
   "ParamsPage.__init__: reportAttributeAccessIssue: Cannot access attribute \"frame\" for class \"Treeview\"\n  Attribute \"frame\" is unknown",
   "ParamsPage._edit: reportOptionalMemberAccess: \"catalog\" is not a known attribute of \"None\"",
-  "ParamsPage.edit: reportOptionalMemberAccess: \"catalog\" is not a known attribute of \"None\"",
   "ParamsPage.on_connected: reportOptionalMemberAccess: \"fw\" is not a known attribute of \"None\"",
   "ParamsPage.on_connected: reportOptionalMemberAccess: \"model\" is not a known attribute of \"None\"",
   "ParamsPage.on_connected: reportOptionalMemberAccess: \"version\" is not a known attribute of \"None\""

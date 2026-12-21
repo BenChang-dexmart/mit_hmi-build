@@ -7,7 +7,7 @@ from .driverlist import DriverFile, language
 from .errors import ConfigError
 from .params import ParamSpec
 
-ENGINEER_LEVEL = 3  # A_HMI: .mdi2 Lv 1 rows need master level 3 (password)
+ENGINEER_LEVEL = 3  # A_HMI master level for engineer names and table edits
 
 
 @dataclass(frozen=True)
@@ -73,15 +73,9 @@ class Entry:
         return self.check_raw(raw, ranged=ranged)
 
 
-def write_refusal(entry: Entry, access_level: int) -> str | None:
-    """Why a parameter row is not written at this access level, or None. A row the file marks reserved and
-    gives no name (its meaning is UNKNOWN) and an engineer-level row (.mdi2 Lv 1) both need access level 3,
-    as A_HMI writes every PA at a master level above 0."""
-    if entry.unnamed and access_level < ENGINEER_LEVEL:
-        return f"{entry.id} is reserved in the parameter file; it needs access level {ENGINEER_LEVEL}"
-    if entry.lv == "1" and access_level < ENGINEER_LEVEL:
-        return f"{entry.id} is an engineer-level parameter; it needs access level {ENGINEER_LEVEL}"
-    return None
+def needs_engineer(entry: Entry, access_level: int) -> bool:
+    """Hide the name and omit the row from HMI batch writes at this level."""
+    return access_level < ENGINEER_LEVEL and (entry.unnamed or entry.lv == "1")
 
 
 # Files for MIT firmware (spec A §4). OMS2/OMJ1 V0100 predate MIT in their text, so their reserved MIT rows

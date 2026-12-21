@@ -139,14 +139,13 @@ m.read_param("01-04", "ram")
 m.write_raw("01-04", 4000, "ram")     # 依參數檔 Max/Min 檢查，寫後讀回
 snap = m.read_all("eep")              # 01～09 組 288 項
 values = {k: v for k, v in snap.writable_values().items() if not m.catalog[k].unnamed}
-controller.access_level = 3              # 工程級（Lv 1）參數要等級 3，預設 0
 m.write_many(values, "eep", confirm=True)
 save_pelb("backup.PELB", m.read_pelb_columns())
 m.read_monitor(); m.read_alarm_history(); m.read_dynamic(0); m.read_diagnosis()
 m.alarm_reset(confirm=True); m.configure(confirm=True)
 ```
 
-- 參數檔內的參數都可寫，範圍依檔案 Max／Min，與 A_HMI 相同；工程級（Lv 1）參數與參數檔標「保留」且沒有名稱的列要 `controller.access_level = 3`（預設 0；低於 3 時 `SafetyError`，2026-11-27 起）。保留列的意義未知，寫入後驅動器的反應 UNKNOWN，只寫同型號、同韌體驅動器讀出的值（`motor.write_refusal(entry, level)` 說明哪些列在該等級不寫）。MIT 相關參數（07-23～25 等）的範圍取自 MIT v7，但寫入前會再讀驅動器自己的 Max／Min，超出就不送出。PJI106 韌體 `OMS2MD1V100b 2026070210T11` 的 07-23～25 是 0..0，所以 MIT 範圍固定為 12.5 / 65 / 18（2026-10-05 實機）。
+- 參數檔內的參數都可寫，範圍依檔案 Max／Min，與 A_HMI 相同；SDK 在每個存取等級都接受工程級（Lv 1）與保留列（2026-12-21 起），批次寫入前由呼叫端自己排除不想寫的列（`catalog.needs_engineer(entry, level)`）；寫預設值／最大值／最小值表仍要 `controller.access_level = 3`。保留列的意義未知，寫入後驅動器的反應 UNKNOWN，只寫同型號、同韌體驅動器讀出的值。MIT 相關參數（07-23～25 等）的範圍取自 MIT v7，但寫入前會再讀驅動器自己的 Max／Min，超出就不送出。PJI106 韌體 `OMS2MD1V100b 2026070210T11` 的 07-23～25 是 0..0，所以 MIT 範圍固定為 12.5 / 65 / 18（2026-10-05 實機）。
 - HMI 未連線時，參數分頁上方可選一個參數檔（內建或外部資料夾），離線查看全部參數的名稱與說明；數值、預設、最大、最小值與 Ram 欄都顯示「？」，不能寫入。也可在未連線時開啟 PELB 檔比對。連線後這一列隱藏。
 - HMI 工具 → 參數複製到多顆馬達…：把目前軸的 EEP 寫入其他在線馬達（金樣本複製）。09-19 一律不複製，09-xx 預設不複製；device name（1008h）或韌體不同時紅字並再確認；每顆先備份 EEP 到設定資料夾的 `backups/`，寫入後讀回並列出差異。寫完要重新上電才生效。
 - `configure(confirm=True)` 讓 Apply 為 C 的 RAM 值生效，不會把 RAM 存進 EEP（2026-10-05 實機，05-23）。

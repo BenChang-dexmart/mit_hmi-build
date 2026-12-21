@@ -19,8 +19,8 @@ Cell = Literal["same", "change", "refused", "none"]
 class Choice:
     """One row of a group's exclusion menu.
 
-    kind "reserved": an unnamed row Motor writes at this level, left out until the user unticks it.
-    "locked": never copied (the node id, and the rows Motor refuses at this access level)."""
+    kind "reserved": an unnamed row left out until the user unticks it at level 3.
+    "locked": never copied (the node id and rows hidden at this access level)."""
 
     id: str
     name: str

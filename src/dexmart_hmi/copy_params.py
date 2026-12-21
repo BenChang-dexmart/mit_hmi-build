@@ -116,7 +116,7 @@ def _view(wanted: dict[str, int], target, by_hand: set[str]) -> TargetView:
 
 def read_comparison(source, targets, excluded: set[str], stopped=lambda: False) -> Comparison:
     """Reads only: the source's EEP, then each target's EEP and which of the differing rows it would refuse
-    (its own parameter file and the access level decide, Motor.check_many). A failed source read raises; a
+    (Motor.check_many checks each target against its own file). A failed source read raises; a
     target that cannot be read gets its error in its TargetView."""
     values = source.read_all("eep").values
     catalog = source.catalog or {}
@@ -141,8 +141,7 @@ def copy_to(
     driver=None,
 ) -> Report:
     """One target: backup, write, read back. Every failure goes into the report; nothing raises.
-    expected: the rows that must equal the source afterwards (default: the rows written). The target's
-    parameter file and the access level in force when each row goes out decide what it refuses (Motor).
+    expected: the rows that must equal the source afterwards (default: the rows written).
     driver: the target's file at compare; Motor refuses every row once another file is in use."""
     report = Report(target.node, refused=refused)
     try:
@@ -596,7 +595,7 @@ class CopyDialog(tk.Toplevel):
         box = ttk.LabelFrame(outer, text=T("不複製"), padding=8)
         box.pack(fill="x", pady=(10, 0))
         catalog = src.catalog or {}
-        self._locked = self.app.locked_ids(catalog)
+        self._locked = self.app.hidden_ids(catalog)
         choices = copy_plan.menus(catalog, locked=self._locked, offsets=motor_offset_ids(src))
         self.excluded = copy_plan.default_excluded(choices)
         self.menus: dict[int, GroupMenu] = {}
@@ -678,7 +677,7 @@ class CopyDialog(tk.Toplevel):
 
     def _level_changed(self) -> bool:
         """The access level was changed while the window was open: the menus start over."""
-        locked = self.app.locked_ids(self.source.catalog or {})
+        locked = self.app.hidden_ids(self.source.catalog or {})
         if locked == self._locked:
             return False
         self._locked = locked

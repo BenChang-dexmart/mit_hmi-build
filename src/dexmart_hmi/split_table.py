@@ -7,7 +7,7 @@ from . import theme
 
 
 class LinkedTable(ttk.Frame):
-    """Native panes with identical row ids and heights."""
+    """The panes must hold the same row ids and heights."""
 
     def _link(self, *trees, focus_selection=False):
         self._focus_selection = focus_selection

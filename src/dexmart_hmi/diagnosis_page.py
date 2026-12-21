@@ -308,7 +308,7 @@ class DiagnosisPage(Page):
         if r is None:
             return
         pid = self._param_id(r)
-        if pid and self.app.mit_active():  # a keypad or level box is modal: it would hide the stop button
+        if pid and self.app.mit_active():  # the keypad is modal: it would hide the stop button
             self.app.info(r.name, T("MIT 控制執行中，請先停止再修改參數。"), parent=self)
         elif pid and self.motor is not None and self.motor is not self.app.motor:
             # the keypad writes the current axis: a window of another node must not open it

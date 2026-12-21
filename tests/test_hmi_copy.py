@@ -561,7 +561,7 @@ def test_copy_write_waits_for_a_comparison_of_the_current_choices(app, copy_bus)
     menu = dialog.menus[1]
     menu.button.event_generate("<ButtonPress-1>")
     app.update()
-    _press(menu.tree, "01-04")  # a selection changed
+    _press(menu.tree, "01-04")
     assert dialog.go_btn.instate(["disabled"]) and dialog.table.rows() == ()
     assert dialog.targets.set("7", "plan") == ""  # the counts belonged to the old comparison
     _compare(app, dialog)

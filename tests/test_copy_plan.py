@@ -20,7 +20,6 @@ def oms2():
 
 
 def _menus(catalog, level=0, offsets=("01-07",)):
-    """The copy window locks rows hidden at the current access level."""
     locked = {pid for pid, e in catalog.items() if needs_engineer(e, level)}
     return copy_plan.menus(catalog, locked=locked, offsets=offsets)
 

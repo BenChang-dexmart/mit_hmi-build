@@ -7,7 +7,7 @@ from .driverlist import DriverFile, language
 from .errors import ConfigError
 from .params import ParamSpec
 
-ENGINEER_LEVEL = 3  # A_HMI master level for engineer names and table edits
+ENGINEER_LEVEL = 3  # A_HMI master level
 
 
 @dataclass(frozen=True)
@@ -74,7 +74,7 @@ class Entry:
 
 
 def needs_engineer(entry: Entry, access_level: int) -> bool:
-    """Hide the name and omit the row from HMI batch writes at this level."""
+    """A reserved or .mdi2 Lv 1 row below level 3. For display and batch writes only: Motor does not refuse it."""
     return access_level < ENGINEER_LEVEL and (entry.unnamed or entry.lv == "1")
 
 

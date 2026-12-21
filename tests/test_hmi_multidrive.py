@@ -97,7 +97,6 @@ def test_diagnosis_parameter_rows_open_no_keypad_while_mit_streams(app, monkeypa
     drive.ram[(1, 11)], drive.ram[(1, 12)], drive.od[(0x3046, 3)] = 0, 1, 2
     diag = _diag_refresh(app, lambda rows: rows["Diag10"].resolved == "參數 03-03")
     monkeypatch.setattr(app, "mit_active", lambda: True)
-    monkeypatch.setattr(app, "locked", lambda entry: True)  # an engineer-level parameter: no level box either
     notes = []
     monkeypatch.setattr(app, "note", lambda text, *a: notes.append(text))
     diag.tree.selection_set("Diag10")

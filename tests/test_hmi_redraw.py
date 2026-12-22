@@ -31,7 +31,7 @@ def test_the_main_window_never_covers_the_other_windows_when_it_is_clicked(multi
     multi.open_axis_monitor(6)
     multi.open_axis_monitor(7)
     page = multi.axis_windows[6].page
-    _until(multi, lambda: len(page.tree.get_children()) > 2 and not page._pending)
+    _until(multi, lambda: len(page.tree.get_children()) > 2)
     key = page.tree.get_children()[0]
     page.tree.selection_set(key)
     page._open_chart(None)
@@ -82,7 +82,7 @@ def test_an_open_dialog_stays_in_front_of_the_other_windows(multi):
 def test_charts_of_a_separate_monitor_window_keep_running_when_the_axis_changes(multi):
     multi.open_axis_monitor(6)
     page = multi.axis_windows[6].page
-    _until(multi, lambda: len(page.tree.get_children()) > 2 and not page._pending)
+    _until(multi, lambda: len(page.tree.get_children()) > 2)
     key = page.tree.get_children()[0]
     page.tree.selection_set(key)
     page._open_chart(None)

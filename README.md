@@ -5,7 +5,7 @@ Dexmart 關節模組（PJI106／PJI78／PJI57）的設定與控制工具，分�
 - **Dexmart HMI**：桌面程式，介面依照 A_HMI，有參數、監視、診斷，另外加上 MIT 控制、CiA 402、Net IO 和多軸總覽。Windows 和 Linux 都可以直接執行。
 - **dexmart SDK**：純 Python 函式庫，只用標準函式庫，提供 OMX MIT 控制，以及 CANopen 的 SDO、PDO、NMT、EMCY、Multi-Drive、CiA 402。
 
-![version](https://img.shields.io/badge/version-1.11.2-blue) ![python](https://img.shields.io/badge/python-3.11%2B-blue) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-lightgrey) ![deps](https://img.shields.io/badge/SDK%20dependencies-none-green)
+![version](https://img.shields.io/badge/version-1.12.0-blue) ![python](https://img.shields.io/badge/python-3.11%2B-blue) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-lightgrey) ![deps](https://img.shields.io/badge/SDK%20dependencies-none-green)
 
 公司內部使用（[LICENSE](LICENSE)）。
 

@@ -1,4 +1,6 @@
 # ruff: noqa: F811
+import tkinter as tk
+
 from test_hmi import _connect, _net_io, _show_diag, _until, app, multi  # noqa: F401
 
 from dexmart_hmi import theme
@@ -19,12 +21,83 @@ def test_net_io_reuses_checkbuttons_and_updates_motion_colour(multi):
     assert not row[1].winfo_exists()
 
 
+def _front_to_back(app):
+    return [str(w) for w in reversed(app.tk.splitlist(app.tk.call("wm", "stackorder", ".")))]
+
+
+def test_the_main_window_never_covers_the_other_windows_when_it_is_clicked(multi):
+    """Meeting 2026-12-22: a click on IO in the main window hid the open charts behind it."""
+    multi.deiconify()
+    multi.open_axis_monitor(6)
+    multi.open_axis_monitor(7)
+    page = multi.axis_windows[6].page
+    _until(multi, lambda: len(page.tree.get_children()) > 2 and not page._pending)
+    key = page.tree.get_children()[0]
+    page.tree.selection_set(key)
+    page._open_chart(None)
+    chart = page.charts[key]
+    assert chart.title().startswith("Node 6")
+    other = multi.axis_windows[7]
+    # clear of the pointer: without a window manager (Xvfb) the focus goes to a window raised under it
+    x, y = multi.winfo_pointerxy()
+    multi.axis_windows[6].geometry(f"300x200+{x + 20}+{y + 20}")
+    other.geometry(f"300x200+{x + 40}+{y + 40}")
+    chart.geometry(f"300x200+{x + 60}+{y + 60}")
+    multi.update()
+    other.lift()
+    chart.lift()
+    chart.focus_force()
+    multi.update()
+    multi.lift()
+    assert _front_to_back(multi)[0] == "."
+    multi.focus_force()
+    multi.update()
+    order = _front_to_back(multi)
+    assert order.index(str(chart)) < order.index(str(other)) < order.index(".")
+    assert multi.focus_get().winfo_toplevel() is multi
+    chart.withdraw()
+    other.focus_force()
+    multi.update()
+    multi.focus_force()
+    multi.update()
+    assert not chart.winfo_viewable()
+    page._open_chart(None)
+    multi.update()
+    assert chart.winfo_viewable()
+
+
+def test_an_open_dialog_stays_in_front_of_the_other_windows(multi):
+    multi.deiconify()
+    multi.open_axis_monitor(7)
+    dialog = tk.Toplevel(multi)
+    multi.update()
+    dialog.grab_set()
+    multi.axis_windows[7].focus_force()
+    multi.update()
+    before = _front_to_back(multi)
+    multi.event_generate("<FocusIn>")
+    assert _front_to_back(multi) == before
+
+
+def test_charts_of_a_separate_monitor_window_keep_running_when_the_axis_changes(multi):
+    multi.open_axis_monitor(6)
+    page = multi.axis_windows[6].page
+    _until(multi, lambda: len(page.tree.get_children()) > 2 and not page._pending)
+    key = page.tree.get_children()[0]
+    page.tree.selection_set(key)
+    page._open_chart(None)
+    chart = page.charts[key]
+    multi.select_axis(7)
+    assert multi.motor.node == 7
+    count = len(chart.data)
+    _until(multi, lambda: len(chart.data) >= count + 2)
+    assert chart.winfo_exists() and chart.title().startswith("Node 6")
+
+
 def test_diagnosis_scroll_is_synchronous_and_has_no_child_overlays(app):
     _connect(app)
     app.geometry("700x420")
     table = _show_diag(app).tree
-    import tkinter as tk
-
     c = table.canvas
     assert [w for w in table.winfo_children() if isinstance(w, tk.Canvas)] == [c]
     assert not c.winfo_children()

@@ -348,10 +348,11 @@ class MonitorPage(Page):
         if key not in self.items:
             return
         if key in self.charts:
+            self.charts[key].deiconify()
             self.charts[key].lift()
             return
         name = self.tree.set(key, "name") or key
-        self.charts[key] = ChartWindow(self, key, f"{key}  {name}")
+        self.charts[key] = ChartWindow(self, key, f"Node {self.motor.node}  {key}  {name}")
 
     # 數據紀錄器 (A_HMI §4.6)
     def toggle_logger(self):

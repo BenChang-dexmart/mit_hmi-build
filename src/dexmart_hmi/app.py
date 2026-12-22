@@ -805,9 +805,8 @@ class App(tk.Tk):
         self.online: set[int] = set()
         self.overview = None
         self.axis_windows: dict = {}
-        self.stop_gen = (
-            0  # bumped by every stop: a confirmed Enable that has not run yet must not run after it
-        )
+        # bumped by every stop: a confirmed Enable that has not run yet must not run after it
+        self.stop_gen = 0
         self._quitting = False
         self._stops = StopReports(self)
         self.stop_threads: tuple[threading.Thread, ...] = ()
@@ -830,6 +829,7 @@ class App(tk.Tk):
         self.listen = listen_mode.ListenMode(self)
         log.setup(log.log_dir())
         theme.dialogs_follow_focus(self)
+        theme.windows_stay_above(self)
         self._crash_box_open = False
         log.install_crash_handlers(self, self._show_crash)
         log.info(

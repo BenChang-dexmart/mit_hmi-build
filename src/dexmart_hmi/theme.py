@@ -559,6 +559,25 @@ def dialogs_follow_focus(root) -> None:
     messagebox._show = show
 
 
+def windows_stay_above(root) -> None:
+    """A click on the main window brings it to the front, over the charts and control windows the operator is
+    watching: put them back above it, in their order. Not transient(): that would hide them with a minimised
+    main window and take away their own minimise and maximise buttons."""
+
+    def lift(event):
+        # Tk sends root its own event only when the focus comes from another window. An open dialog holds the
+        # grab and must stay in front.
+        if event.widget is root and not root.tk.call("grab", "current", root):
+            order = root.tk.splitlist(root.tk.call("wm", "stackorder", root))
+            others = [str(path) for path in order if str(path) != str(root)]
+            for path in others:
+                root.tk.call("raise", path)
+            if others:  # Windows keeps a window raised without the focus behind the active one
+                root.tk.call("lower", root, others[0])
+
+    root.bind("<FocusIn>", lift, add="+")
+
+
 def load_settings() -> dict:
     try:
         data = json.loads(_settings_path().read_text(encoding="utf-8"))

@@ -236,7 +236,7 @@ class CanvasTable(ttk.Frame):
         if value is None:
             return values[i]
         values[i] = str(value)
-        self.item(iid, values=values)
+        return self.item(iid, values=values)
 
     def selection(self):
         return (self._selected,) if self._selected else ()

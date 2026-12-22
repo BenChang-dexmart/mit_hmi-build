@@ -1,6 +1,6 @@
 from dataclasses import replace
 
-from . import theme
+from .canvas_table import CanvasTable
 from .i18n import T
 from .page_base import _PID, _PID_TOKEN, _UNKNOWN, Page, _desc_box, _no_data_file, _shown_driver, _stripe
 
@@ -15,19 +15,10 @@ class DiagnosisPage(Page):
         super().__init__(master, app)
         self.desc = _desc_box(self)
         self.desc.pack(side="bottom", fill="x", pady=(4, 0))
-        self.tree = theme.table(
-            self,
-            [
-                ("name", T("項目"), 230, True),
-                ("source", T("來源 / 參數"), 160, True),
-                ("value", T("狀態 / 數值 / 功能"), 240, True),
-                ("desc", T("說明"), 420, True),
-            ],
-        )
-        self.tree.frame.pack(fill="both", expand=True)
-        self.tree.bind("<Double-1>", self._edit)
-        self.tree.bind("<<TreeviewSelect>>", self._show_desc)
-        self.state_cells = theme.CellPaint(self.tree, "value")
+        self.tree = CanvasTable(self)
+        self.tree.pack(fill="both", expand=True)
+        self.tree.canvas.bind("<Double-1>", self._edit)
+        self.tree.bind("<<TreeviewSelect>>", self._show_desc, add="+")
         self.rows: dict = {}
         self._job = None
         self._pending = False
@@ -69,7 +60,7 @@ class DiagnosisPage(Page):
         for iid in self.tree.get_children():
             if iid != "no-ddi2" and not iid.startswith("g:"):
                 self.tree.set(iid, "value", _UNKNOWN)
-        self.state_cells.clear()
+                self.tree.state_tag(iid, None)
 
     def _show_placeholders(self, items):
         for d in items:
@@ -114,6 +105,7 @@ class DiagnosisPage(Page):
                 self._drop_resolved()
                 self.show_unknown()
                 return
+            self.tree.fit_fonts()
             new = False
             for r in rows:
                 if r.hidden:
@@ -153,17 +145,14 @@ class DiagnosisPage(Page):
         self._show_desc()
 
     def _mark_links(self) -> None:
-        """Link style for the rows that name a parameter, by what each shows now (a resolved row changes).
-        An IO row's state cell alone is green (ON) or red (OFF) bold: theme.CellPaint."""
-        self.state_cells.clear()
         for key, r in self.rows.items():
-            tags = [t for t in self.tree.item(key, "tags") if t != "link"]
-            if r.state is not None and r.value is not None and self.tree.set(key, "value") != _UNKNOWN:
-                self.state_cells.paint(key, theme.OK if r.state else theme.DANGER)
+            current = list(self.tree.item(key, "tags"))
+            tags = [t for t in current if t != "link"]
             if self._param_id(r) is not None:
                 tags.append("link")
-            if tags != list(self.tree.item(key, "tags")):
+            if tags != current:
                 self.tree.item(key, tags=tags)
+            self.tree.state_tag(key, r.state if r.value is not None else None)
 
     @staticmethod
     def _value_text(r):
@@ -196,11 +185,12 @@ class DiagnosisPage(Page):
 
     def _edit(self, event=None):
         # a double click edits the row under the pointer, never the selection; no pointer: the selected row
-        r = self.rows.get(self.tree.identify_row(event.y) if event else next(iter(self.tree.selection()), ""))
+        iid = self.tree.identify_row(event.y) if event else next(iter(self.tree.selection()), "")
+        r = self.rows.get(iid)
         if r is None:
             return
         pid = self._param_id(r)
-        if pid and self.app.mit_active():  # a keypad or level box is modal: it would hide the stop button
+        if pid and self.app.mit_active():  # the keypad is modal: it would hide the stop button
             self.app.info(r.name, T("MIT 控制執行中，請先停止再修改參數。"), parent=self)
         elif pid and self.motor is not None and self.motor is not self.app.motor:
             # the keypad writes the current axis: a window of another node must not open it

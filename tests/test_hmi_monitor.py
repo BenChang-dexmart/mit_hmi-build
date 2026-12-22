@@ -78,8 +78,8 @@ def test_params_double_click_while_mit_streams_refuses_in_the_status_bar(multi, 
         assert not _keypads(multi) and not shown
         assert "MIT" in multi.status_label.cget("text")
     multi.access_level = 0
-    locked = next(p for p, e in multi.motor.catalog.items() if multi.locked(e))
-    _double_click_param(multi, locked)  # the access-level box is modal too
+    hidden = next(p for p, e in multi.motor.catalog.items() if multi.hidden(e))
+    _double_click_param(multi, hidden)
     assert not _keypads(multi) and not shown
     multi.emergency_stop()
 
@@ -113,7 +113,7 @@ def test_escape_in_a_modal_dialog_runs_the_emergency_stop(multi, tmp_path, which
     assert {n: after.get(n, 0) - before.get(n, 0) for n in multi.controller.motors} == {6: 1, 7: 1, 8: 1}
 
 
-def test_escape_in_the_copy_exclusion_list_runs_the_emergency_stop(multi):
+def test_escape_in_the_copy_selection_list_runs_the_emergency_stop(multi):
     dialog = None
     multi.deiconify()
     try:
@@ -138,9 +138,7 @@ def test_escape_in_the_copy_exclusion_list_runs_the_emergency_stop(multi):
     assert {n: after.get(n, 0) - before.get(n, 0) for n in multi.controller.motors} == {6: 1, 7: 1, 8: 1}
 
 
-def test_a_file_window_row_write_queued_before_a_level_drop_is_not_sent(multi, monkeypatch):
-    """A double click on 01-23 at level 3 queues write_raw behind a long job; the level drops to 0 before it
-    runs. The rule is asked when the write takes the motor's lock."""
+def test_a_file_window_row_write_queued_before_a_level_drop_is_sent(multi, monkeypatch):
     from dexmart.snapshot import Snapshot
     from dexmart_hmi.pages import FileWindow
 
@@ -160,19 +158,18 @@ def test_a_file_window_row_write_queued_before_a_level_drop_is_not_sent(multi, m
         assert multi.set_access_level(0) and multi.access_level == 0
     finally:
         release.set()
-    _until(multi, lambda: not multi.worker.busy() and boxes, 30.0)
-    assert drive.eep[(1, 23)] == old and "access level 3" in boxes[-1]
+    _until(multi, lambda: not multi.worker.busy(), 30.0)
+    assert drive.eep[(1, 23)] == old + 5 and not boxes
     window.destroy()
 
 
-def test_a_keypad_write_queued_before_a_level_drop_is_not_sent(app, monkeypatch):
+def test_a_keypad_write_queued_before_a_level_drop_is_sent(app, monkeypatch):
     from dexmart_hmi.pages import CalcDialog
 
     boxes = []
     monkeypatch.setattr("tkinter.messagebox.showerror", lambda title, text, **k: boxes.append(text))
     _connect(app)
     drive = _drive(app)
-    before = drive.ram.get((1, 23))
     app.set_access_level(3)
     keypad = CalcDialog(app, "01-23", {"eep": 0, "ram": 0})
     release = threading.Event()
@@ -184,8 +181,8 @@ def test_a_keypad_write_queued_before_a_level_drop_is_not_sent(app, monkeypatch)
         assert app.set_access_level(0)
     finally:
         release.set()
-    _until(app, lambda: not app.worker.busy() and boxes, 30.0)
-    assert drive.ram.get((1, 23)) == before and "access level 3" in boxes[-1]
+    _until(app, lambda: not app.worker.busy(), 30.0)
+    assert drive.ram[(1, 23)] == 7 and not boxes
 
 
 def test_a_failing_status_bar_does_not_keep_the_access_level_locked(multi, monkeypatch):
@@ -208,7 +205,7 @@ def test_a_failing_status_bar_does_not_keep_the_access_level_locked(multi, monke
 @pytest.mark.parametrize(
     ("level", "by_hand", "copied"), [(0, True, False), (3, False, False), (3, True, True)]
 )
-def test_copy_writes_a_reserved_row_only_at_access_level_3_and_only_when_unticked_by_hand(
+def test_copy_writes_a_reserved_row_only_at_access_level_3_and_only_when_ticked_by_hand(
     app, copy_bus, level, by_hand, copied
 ):
     """06-27 is reserved and unnamed in OMS2MD1 V0100; the PJI106 holds 50 there, Max 99."""
@@ -217,7 +214,7 @@ def test_copy_writes_a_reserved_row_only_at_access_level_3_and_only_when_unticke
     drives[7].eep[(6, 27)], drives[7].max[(6, 27)] = 0, 99
     app.set_access_level(level)
     dialog = _copy_dialog(app)
-    assert "06-27" in dialog.excluded
+    assert "06-27" not in dialog.selected
     if by_hand:
         io = dialog.menus[6]
         io.button.event_generate("<ButtonPress-1>")
@@ -568,7 +565,7 @@ def test_about_and_drive_info_show_no_box_while_mit_streams(multi, monkeypatch):
 
 
 def test_menu_refusals_and_results_show_no_box_while_mit_streams(app, tmp_path, monkeypatch):
-    """Access-level refusal, missing manual and a failed or saved diagnostics export, chosen during MIT."""
+    """Missing manual and a failed or saved diagnostics export, chosen during MIT."""
     from tkinter import filedialog
 
     import dexmart_hmi.app as app_module
@@ -579,9 +576,6 @@ def test_menu_refusals_and_results_show_no_box_while_mit_streams(app, tmp_path, 
             f"tkinter.messagebox.{kind}", lambda title, text, **k: boxes.append(title) or True
         )
     monkeypatch.setattr(app, "mit_active", lambda: True)
-    app.set_access_level(0)
-    assert app.require_level("寫入") is False
-    assert "需要存取等級 3" in app.status_label.cget("text")
     monkeypatch.setattr(app_module, "MANUAL_NAME", "no-such-manual.pdf")
     app.open_manual()
     assert "no-such-manual.pdf" in app.status_label.cget("text")

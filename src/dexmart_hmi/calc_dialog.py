@@ -33,7 +33,8 @@ class CalcDialog(tk.Toplevel):
         self.motor, self.file = m, m.driver
         entry = m.catalog[pid]
         self.app, self.pid, self.entry, self.on_written = app, pid, entry, on_written
-        self.title(f"{pid}: {entry.name}")
+        hidden = app.hidden(entry)
+        self.title(pid if hidden else f"{pid}: {entry.name}")
         self.resizable(False, False)
         self.configure(background=theme.BG)
         outer = ttk.Frame(self, padding=12)
@@ -168,7 +169,7 @@ class CalcDialog(tk.Toplevel):
             font=("TkHeadingFont",),
         ).grid(row=3, column=3, rowspan=5, sticky="ns", padx=(6, 2), pady=2)
         self._target_picked()
-        if entry.enum:
+        if entry.enum and not hidden:
             ttk.Label(
                 outer,
                 text="  ".join(f"{k} = {v}" for k, v in entry.enum.items()),

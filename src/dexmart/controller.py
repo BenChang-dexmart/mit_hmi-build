@@ -136,9 +136,7 @@ class Controller:
 
     @property
     def access_level(self) -> int:
-        """A_HMI master level (0..3) every motor's parameter writes are checked with (motor.write_refusal):
-        below 3 an engineer-level row is refused when its write takes the motor's lock. Starts at 0. Only
-        this side knows it; Motor.write_access_level() tells the drive."""
+        """Local A_HMI master level (0..3), initially 0. Motor.write_access_level() tells the drive."""
         return self._access_level
 
     @access_level.setter

@@ -12,7 +12,7 @@ from . import mit
 from . import monitor as _monitor
 from . import nmt as _nmt
 from . import pdo as _pdo
-from .catalog import ENGINEER_LEVEL, Entry, build_catalog, write_refusal
+from .catalog import ENGINEER_LEVEL, Entry, build_catalog
 from .driverlist import DriverFile, driver_file_for, firmware_matches, load_driver_file, modbus_to_sdo
 from .eds import OdEntry
 from .errors import (
@@ -119,7 +119,7 @@ class Motor:
         self._limits: mit.MitLimits | None = None
         self._limits_lifted = False  # prepare() read them on an unrestricted motor: its gates were not asked
         self._write_blocked = False
-        # Controller.access_level (A_HMI master level 0..3, asked by write_refusal()) and .unrestricted: plain
+        # Controller.access_level (A_HMI master level 0..3) and .unrestricted: plain
         # values read under _op_lock by each write, so a caller on the Tk thread never waits behind an SDO.
         self.access_level, self.unrestricted = 0, False
         self._state: MotorState | None = None
@@ -607,7 +607,6 @@ class Motor:
         confirm: bool,
         invalidate: bool = True,
         driver: DriverFile | None = None,
-        page_select: bool = False,
         stop=None,
         expected: int | None = None,
         marks_pending: bool = True,
@@ -633,7 +632,7 @@ class Motor:
             self._check_pinned_locked(driver, pid)
             # under the lock: the file and the level in force when the write goes out
             entry = self.param_info(pid)
-            self._check_rule(entry, page_select=page_select)
+            self._check_rule(entry)
             if target in LIMIT_TABLES:
                 self._check_limit_table(entry)
             raw = entry.check_raw(raw, table=target in LIMIT_TABLES, ranged=not free)
@@ -645,7 +644,7 @@ class Motor:
                 raise SafetyError(f"{pid} (Basic Joint Control gain) is not written while CiA 402 is enabled")
             self._check_net_io_row(param, target)
             return self._write_locked(
-                pid, entry, param, raw, target, invalidate, stop, page_select, expected, marks_pending, free
+                pid, entry, param, raw, target, invalidate, stop, expected, marks_pending, free
             )
 
     def _check_pinned_locked(self, driver: DriverFile | None, what: str) -> None:
@@ -790,7 +789,6 @@ class Motor:
         target: str,
         invalidate: bool,
         stop,
-        page_select: bool,
         expected: int | None,
         marks_pending: bool,
         free: bool,
@@ -806,7 +804,7 @@ class Motor:
             self._check_drive_range(pid, raw)
         if stop is not None and stop():
             raise _Stopped(f"node {self.node}: stopped before {pid} was sent; not written")
-        self._check_rule(entry, page_select=page_select)
+        self._check_rule(entry)
         if limit_table:
             self._check_limit_table(entry)
         if free and not self.unrestricted:  # the checks above ran under a flag that is gone
@@ -1254,7 +1252,6 @@ class Motor:
                     confirm=False,
                     invalidate=False,
                     driver=driver,
-                    page_select=True,
                     stop=stop,
                     marks_pending=False,
                 )
@@ -1306,7 +1303,6 @@ class Motor:
                     confirm=False,
                     invalidate=False,
                     driver=driver,
-                    page_select=True,
                     stop=stop,
                 )
             except _NOT_SENT:
@@ -1765,17 +1761,13 @@ class Motor:
                 "two drives the same id after the power cycle; change the id alone with write_raw()"
             )
 
-    def _check_rule(self, entry: Entry, *, page_select: bool = False) -> None:
-        """page_select: read_dynamic()'s 09-17 write, past write_refusal (K04MDS2 and F02MDA2 files mark 09-17
-        reserved yet list dynamic pages) but not past the published-file rule: the pages come from the file."""
-        reason = None if page_select else write_refusal(entry, self.access_level)
+    def _check_rule(self, entry: Entry) -> None:
         driver = self._require_driver()
-        if reason is None and not driver.published and self.access_level < ENGINEER_LEVEL:
+        if not driver.published and self.access_level < ENGINEER_LEVEL:
             reason = (
                 f"{entry.id}: the parameter file {driver.source} is not a published file; "
                 f"writes from it need access level {ENGINEER_LEVEL}"
             )
-        if reason:
             raise SafetyError(f"node {self.node}: {reason}")
 
     def _check_net_io_row(self, param: ParamId, target: str) -> None:

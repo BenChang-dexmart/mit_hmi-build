@@ -234,7 +234,7 @@ class ParamsPage(Page):
                 )
             row = cells or ("？",) * 5
             name = (
-                "-" if self.app.locked(e) else e.name
+                "-" if self.app.hidden(e) else e.name
             )  # as A_HMI: an engineer-level row has no name at level 0
             self.tree.insert("", "end", iid=pid, values=(f"{e.eep_modbus:04X}h", f"{pid}:", name, *row))
         _stripe(self.tree)
@@ -258,7 +258,7 @@ class ParamsPage(Page):
         for pid in self._matches:
             self._mark(pid, False)
         catalog = self._catalog() or {}
-        found = param_matches(catalog, self.search.get(), self.app.locked_ids(catalog))
+        found = param_matches(catalog, self.search.get(), self.app.hidden_ids(catalog))
         self._matches = [pid for pid in found if self.tree.exists(pid)]
         for pid in self._matches:
             self._mark(pid, True)
@@ -289,8 +289,8 @@ class ParamsPage(Page):
         if not sel or sel[0] not in catalog:
             return
         e = catalog[sel[0]]
-        if self.app.locked(e):
-            self.desc.configure(text=f"{sel[0]}  " + T("此參數需要存取等級 3。"))
+        if self.app.hidden(e):
+            self.desc.configure(text=sel[0])
             return
         text = f"{sel[0]}  {e.name}\n{e.description}"
         if e.apply:
@@ -303,15 +303,10 @@ class ParamsPage(Page):
             return
         self.edit(sel[0])
 
-    def may_edit(self, pid: str, info) -> bool:
-        """False, and the user is told why, while MIT streams or when the parameter (`info`, its catalog row)
-        needs access level 3."""
-        if self.app.mit_active():  # the keypad and the level box are modal: they would hide the stop button
+    def may_edit(self, pid: str) -> bool:
+        if self.app.mit_active():  # the modal keypad would hide the stop button
             log.info("refused while MIT", what="keypad", pid=pid)
             self.app.warn(T("參數"), T("MIT 控制執行中，請先停止再修改參數。"))
-            return False
-        if self.app.locked(info):
-            self.app.require_level(pid)
             return False
         return True
 
@@ -319,7 +314,7 @@ class ParamsPage(Page):
         """Open the keypad. The OD tab passes the table its row is in (`target`), the value it read there
         just before this call (`current`) and `then(pid, target, back)` to hear the write as this page does."""
         # the diagnosis page's parameter rows come here too
-        if not self.may_edit(pid, self.motor.catalog[pid]):
+        if not self.may_edit(pid):
             return
         if current is not None:
             self._written(pid, target, current)
@@ -511,7 +506,7 @@ class FileWindow(tk.Toplevel):
                     "", "end", iid=f"g{g}", values=("", "", _group_title(groups, g)), tags=("section",)
                 )
             e = catalog.get(pid)
-            name = ("-" if self.app.locked(e) else e.name) if e else ""
+            name = ("-" if self.app.hidden(e) else e.name) if e else ""
             row = [f"{e.eep_modbus:04X}h" if e else "", f"{pid}:", name]
             row += [
                 self.columns[c].values.get(pid, "") if c in self.columns else ""
@@ -546,9 +541,6 @@ class FileWindow(tk.Toplevel):
         if self._refill_if_driver_changed(m):
             return
         driver = self.shown_driver
-        if self.app.locked((m.catalog or {}).get(pid)):  # the same rule as the parameter page
-            self.app.require_level(T("寫入 {pid}", pid=pid))
-            return
         title, mit_only = T("寫入 {pid}", pid=pid), pid != "01-11"
         if self.app.refuse_while_controlled(title, m, mit_only=mit_only):
             return
@@ -620,7 +612,7 @@ class FileWindow(tk.Toplevel):
         catalog = m.catalog or {}
         # at level 3 too: this button has no per-row choice, and a reserved row is never chosen by default
         reserved = {pid for pid in values if pid in catalog and catalog[pid].unnamed}
-        engineer = (self.app.locked_ids(catalog) & values.keys()) - reserved
+        engineer = (self.app.hidden_ids(catalog) & values.keys()) - reserved
         for pid in engineer | reserved:
             del values[pid]
         if engineer:
@@ -649,7 +641,7 @@ class FileWindow(tk.Toplevel):
                 self.app.warn(title, T("MIT 控制執行中，請先停止再寫入參數。"))
                 self.status.configure(text=T("未寫入"))
                 return True
-            if self.app.locked_ids(m.catalog) & values.keys():  # the level dropped since the rows were chosen
+            if self.app.hidden_ids(m.catalog) & values.keys():  # the level dropped since the rows were chosen
                 self.status.configure(text=T("存取等級已變更，未寫入。"))
                 return True
             if m.driver is not driver:

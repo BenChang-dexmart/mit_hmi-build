@@ -49,8 +49,9 @@ def test_copy_compares_first_and_writes_only_the_ticked_differences(app, copy_bu
     assert _cells(table.left, "01-04") == ["☑", "01-04", "M1: 無載全轉速", "3500"]
     assert _cells(table.right, "01-04") == ["0 → 3500", "="]
     assert _cells(table.right, "02-01") == ["0 → 800", "0 → 800"]
-    status = dialog.status.cget("text")
-    assert "將寫入 3 列" in status and "不複製但不同 1 列" in status
+    assert dialog.targets.set("7", "plan") == "寫入 3，拒絕 0"
+    assert dialog.targets.set("8", "plan") == "寫入 2，拒絕 0"
+    assert dialog.status.cget("text") == "未勾選但不同 1 列"
     assert not drives[7].eep[(1, 4)] and not copy_bus.asked  # comparing wrote nothing and asked nothing
     _click(table.left, "03-05")  # the tick cell: leave this row out
     assert _cells(table.right, "03-05") == ["100", "100"] and "已取消 1 列" in dialog.status.cget("text")
@@ -147,15 +148,14 @@ def test_copy_writes_no_engineer_row_once_the_access_level_dropped(app, copy_bus
         _copy(app, dialog)
         assert not copy_bus.asked
     assert drives[7].eep[row] != drives[6].eep[row] and not list(copy_bus.backups.glob("*.json"))
-    assert dialog.table.rows() == () and pid in dialog.excluded and dialog.go_btn.instate(["disabled"])
+    assert dialog.table.rows() == () and pid not in dialog.selected and dialog.go_btn.instate(["disabled"])
     assert dialog.status.cget("text") == "存取等級已變更，請重新比較。"  # why the table is empty
     dialog.destroy()
 
 
 @pytest.mark.parametrize("level", [0, 3])
 def test_copy_refuses_a_row_the_targets_own_file_keeps_back(app, copy_bus, level):
-    """06-27 is named (Lv 0) in OMS2MD1 V0101 (the source and node 7) and reserved in V0100 (node 8). Motor
-    refuses it at level 0; at level 3 a row reserved in the target is never chosen by default either."""
+    """06-27 is named on the source and node 7. Node 8 reserves it, so the copy skips it at both levels."""
     drives = copy_bus.connect("6-8", firmware={6: V101, 7: V101})
     drives[6].eep[(6, 27)] = 50
     app.set_access_level(level)
@@ -168,7 +168,7 @@ def test_copy_refuses_a_row_the_targets_own_file_keeps_back(app, copy_bus, level
     _click_heading(dialog.targets)
     _compare(app, dialog)
     assert _cells(dialog.table.right, "06-27") == ["0 → 50", "✕ 0"]
-    assert "目標拒絕 1 格" in dialog.status.cget("text")
+    assert dialog.targets.set("8", "plan") == "寫入 0，拒絕 1"
     dialog.table.select("06-27")
     app.update()
     assert "Node 8：目前 0，目標拒絕，不寫入" in dialog.detail.get("1.0", "end")
@@ -253,6 +253,23 @@ def test_copy_writes_no_row_locked_by_a_file_change_still_waiting_in_the_worker(
     _compare(app, dialog)
     assert _cells(dialog.table.right, "06-27") == ["✕ 0"]
     assert _cells(dialog.table.right, "01-04") == ["0 → 3500"]
+    dialog.destroy()
+
+
+@pytest.mark.parametrize("level", [0, 3])
+def test_copy_leaves_out_a_row_that_only_the_targets_file_marks_engineer_level(app, copy_bus, level):
+    drives = copy_bus.connect("6-7", firmware={6: "B01VDU2V0401", 7: "B01VDU2V0402"})
+    drives[6].eep[(1, 7)], drives[7].eep[(1, 7)] = 5, 1
+    app.set_access_level(level)
+    assert app.controller.motors[6].catalog["01-07"].lv != "1"
+    assert app.controller.motors[7].catalog["01-07"].lv == "1"
+    dialog = _copy_dialog(app)
+    _press(dialog.targets, "7")
+    _compare(app, dialog)
+    assert _cells(dialog.table.right, "01-07") == (["✕ 1"] if level == 0 else ["1 → 5"])
+    if dialog.go_btn.instate(["!disabled"]):
+        _copy(app, dialog)
+    assert drives[7].eep[(1, 7)] == (1 if level == 0 else 5)
     dialog.destroy()
 
 
@@ -396,8 +413,7 @@ def test_file_write_sends_no_row_a_driver_file_change_queued_ahead_of_it_locks(m
 
 def test_file_row_write_sends_nothing_after_a_driver_file_change_queued_ahead_of_it(multi, monkeypatch):
     """Double-click on 06-27 under OMS2MD1 V0101, where it is named; 進階設定 queues V0100, where it is
-    reserved, ahead of the write. At access level 3 Motor writes reserved rows, so the row the operator
-    confirmed under the old file is not written."""
+    reserved, ahead of the write. The confirmation applies only to the original file."""
     from dexmart.snapshot import Snapshot
     from dexmart_hmi.app import AdvancedDialog
     from dexmart_hmi.pages import FileWindow
@@ -505,16 +521,16 @@ def test_file_write_sends_nothing_when_the_level_dropped_while_it_read_the_drive
     window.destroy()
 
 
-def test_copy_to_sends_no_row_the_level_keeps_back(multi, monkeypatch, tmp_path):
-    """Motor asks the rule when each row goes out: 01-23 is engineer-level in OMS2MD1 V0100."""
+def test_copy_to_accepts_engineer_rows_at_every_level(multi, monkeypatch, tmp_path):
     from dexmart_hmi import copy_params, copy_plan
 
     monkeypatch.setattr(copy_params, "backup_dir", lambda: tmp_path)
     target, drive = multi.controller.motors[7], _drive_of(multi, 7)
     old = drive.eep[(1, 23)]
     rep = copy_params.copy_to({"01-04": 3500, "01-23": old + 5}, target, "t")
-    assert (rep.written, rep.not_run) == (0, 2) and "access level 3" in rep.error
-    assert drive.eep[(1, 4)] != 3500 and drive.eep[(1, 23)] == old
+    assert (rep.written, rep.not_run) == (2, 0) and copy_plan.succeeded(rep)
+    assert drive.eep[(1, 4)] == 3500 and drive.eep[(1, 23)] == old + 5
+    drive.eep[(1, 4)], drive.eep[(1, 23)] = 3000, old
     multi.controller.access_level = 3
 
     def drop():
@@ -522,9 +538,9 @@ def test_copy_to_sends_no_row_the_level_keeps_back(multi, monkeypatch, tmp_path)
             multi.controller.access_level = 0
         return False
 
-    during = copy_params.copy_to({"01-04": 3500, "01-23": old + 5}, target, "t", stop=drop)
-    assert (during.written, during.failed_at) == (1, "01-23") and drive.eep[(1, 23)] == old
-    assert "access level 3" in during.error and not copy_plan.succeeded(during)
+    during = copy_params.copy_to({"01-04": 3500, "01-23": old + 5}, target, "during", stop=drop)
+    assert during.written == 2 and drive.eep[(1, 23)] == old + 5
+    assert multi.controller.access_level == 0 and copy_plan.succeeded(during)
 
 
 def test_copy_to_reads_nothing_back_when_the_target_refuses_the_whole_write(multi, monkeypatch, tmp_path):
@@ -558,27 +574,29 @@ def test_copy_write_waits_for_a_comparison_of_the_current_choices(app, copy_bus)
     assert not copy_bus.asked and drives[7].eep[(1, 4)] == 0
     _compare(app, dialog)
     assert dialog.go_btn.instate(["!disabled"])
+    assert dialog.targets.set("7", "plan") == "寫入 1，拒絕 0"
     menu = dialog.menus[1]
     menu.button.event_generate("<ButtonPress-1>")
     app.update()
-    _press(menu.tree, "01-04")  # an exclusion changed
+    _press(menu.tree, "01-04")
     assert dialog.go_btn.instate(["disabled"]) and dialog.table.rows() == ()
+    assert dialog.targets.set("7", "plan") == ""  # the counts belonged to the old comparison
     _compare(app, dialog)
-    assert dialog.table.rows() == () and "將寫入 0 列" in dialog.status.cget("text")
+    assert dialog.table.rows() == () and dialog.targets.set("7", "plan") == "寫入 0，拒絕 0"
     assert dialog.go_btn.instate(["disabled"])  # nothing to write
     dialog.destroy()
 
 
-def test_copy_exclusion_menus_stay_open_and_work_from_the_keyboard(app, copy_bus):
+def test_copy_selection_menus_stay_open_and_work_from_the_keyboard(app, copy_bus):
     copy_bus.connect("6-7")
     app.access_level = 3
     dialog = _copy_dialog(app)
     catalog = app.motor.catalog
     assert list(dialog.menus) == sorted({int(pid[:2]) for pid in catalog})
-    assert dialog.menus[9].button.cget("text") == "09 (32)"  # communication: all left out
-    assert {"01-07", "09-19"} <= dialog.excluded and "01-04" not in dialog.excluded
+    assert dialog.menus[9].button.cget("text").endswith("  0/32")  # communication: all left out
+    assert dialog.selected.isdisjoint({"01-07", "09-19"}) and "01-04" in dialog.selected
     menu = dialog.menus[3]
-    assert menu.button.cget("text") == "03 (17)"  # 03-16..03-32 are reserved: left out until unticked
+    assert menu.button.cget("text") == "03 Speed  15/32"  # 03-16..03-32 are reserved: left out until ticked
     menu.button.focus_force()
     app.update()
     menu.button.event_generate("<space>")
@@ -590,8 +608,10 @@ def test_copy_exclusion_menus_stay_open_and_work_from_the_keyboard(app, copy_bus
     menu.tree.event_generate("<Down>")
     menu.tree.event_generate("<space>")
     app.update()
-    assert {"03-01", "03-02"} <= dialog.excluded and menu.popup is not None  # still open after two ticks
-    assert menu.button.cget("text") == "03 (19)" and _cells(menu.tree, "03-02")[0] == "☑"
+    assert (
+        dialog.selected.isdisjoint({"03-01", "03-02"}) and menu.popup is not None
+    )  # still open after two ticks
+    assert menu.button.cget("text") == "03 Speed  13/32" and _cells(menu.tree, "03-02")[0] == "☐"
     menu.tree.event_generate("<Return>")
     app.update()
     assert menu.popup is None and app.focus_get() is menu.button
@@ -599,12 +619,17 @@ def test_copy_exclusion_menus_stay_open_and_work_from_the_keyboard(app, copy_bus
     comm.button.event_generate("<ButtonPress-1>")
     app.update()
     _press(comm.tree, "09-19")
-    assert "09-19" in dialog.excluded  # the node id is never copied
-    _labelled(comm.popup, "清除").invoke()
-    assert {pid for pid in dialog.excluded if pid.startswith("09-")} == {"09-19", "09-23", "09-24", "09-25"}
-    assert comm.button.cget("text") == "09 (4)" and comm.popup is not None
+    assert "09-19" not in dialog.selected  # the node id is never copied
     _labelled(comm.popup, "全選").invoke()
-    assert comm.button.cget("text") == "09 (32)"
+    assert {pid for pid in set(catalog) - dialog.selected if pid.startswith("09-")} == {
+        "09-19",
+        "09-23",
+        "09-24",
+        "09-25",
+    }
+    assert comm.button.cget("text").endswith("  28/32") and comm.popup is not None
+    _labelled(comm.popup, "清除").invoke()
+    assert comm.button.cget("text").endswith("  0/32")
     dialog.event_generate("<ButtonPress-1>", x=5, y=5)  # a click elsewhere in the window closes the list
     app.update()
     assert comm.popup is None
@@ -613,31 +638,40 @@ def test_copy_exclusion_menus_stay_open_and_work_from_the_keyboard(app, copy_bus
     io.button.event_generate("<ButtonPress-1>")
     app.update()
     _labelled(io.popup, "清除").invoke()
-    assert reserved in dialog.excluded
+    assert reserved not in dialog.selected
     _press(io.tree, reserved)
-    assert reserved not in dialog.excluded
-    _labelled(io.popup, "全選").invoke()
-    assert reserved in dialog.excluded
+    assert reserved in dialog.selected
+    _labelled(io.popup, "清除").invoke()
+    assert reserved not in dialog.selected
+    io.close()
+    dialog.set_targets({7})
+    _labelled(dialog, "全選").invoke()
+    assert dialog.selected == {c.id for m in dialog.menus.values() for c in m.choices if c.kind == "free"}
+    _labelled(dialog, "清除").invoke()
+    assert not dialog.selected
+    dialog.compare()
+    assert not dialog.busy and dialog.comparison is None and "未勾選" in dialog.status.cget("text")
     dialog.destroy()
 
 
-def test_copy_exclusion_menus_lock_reserved_rows_at_access_level_0(app, copy_bus):
+def test_copy_selection_menus_lock_reserved_rows_at_access_level_0(app, copy_bus):
     copy_bus.connect("6-7")
     dialog = _copy_dialog(app)
     reserved = next(pid for pid, e in app.motor.catalog.items() if e.unnamed and pid.startswith("06-"))
-    assert [dialog.menus[g].button.cget("text") for g in (3, 9)] == ["03 (17)", "09 (32)"]
+    assert dialog.menus[3].button.cget("text") == "03 Speed  15/32"
+    assert dialog.menus[9].button.cget("text").endswith("  0/32")
     io = dialog.menus[6]
     io.button.event_generate("<ButtonPress-1>")
     app.update()
     _press(io.tree, reserved)
-    assert reserved in dialog.excluded
+    assert reserved not in dialog.selected
     _labelled(io.popup, "清除").invoke()
-    assert reserved in dialog.excluded
+    assert reserved not in dialog.selected
     comm = dialog.menus[9]
     comm.button.event_generate("<ButtonPress-1>")
     app.update()
-    _labelled(comm.popup, "清除").invoke()
-    assert {pid for pid in dialog.excluded if pid.startswith("09-")} == {"09-19"} | {
+    _labelled(comm.popup, "全選").invoke()
+    assert {pid for pid in set(app.motor.catalog) - dialog.selected if pid.startswith("09-")} == {"09-19"} | {
         f"09-{n}" for n in range(23, 32)
     }
     dialog.destroy()
@@ -650,14 +684,36 @@ def test_copy_shows_a_row_the_target_would_refuse_and_never_sends_it(app, copy_b
     _press(dialog.targets, "7")
     _compare(app, dialog)
     assert dialog.table.rows() == ("01-04", "02-01")
-    assert _cells(dialog.table.right, "02-01") == ["✕ 0"] and "目標拒絕 1 格" in dialog.status.cget("text")
+    assert _cells(dialog.table.right, "02-01") == ["✕ 0"]
+    assert dialog.targets.set("7", "plan") == "寫入 1，拒絕 1"
+    _press(dialog.table.left, "02-01")
+    assert _cells(dialog.table.left, "02-01")[0] == "☐"
+    assert "off" in dialog.table.left.item("02-01", "tags")
+    _click_heading(dialog.table.left)
+    assert dialog.go_btn.instate(["disabled"]) and dialog.unticked == {"01-04"}
+    _click_heading(dialog.table.left)
+    assert _cells(dialog.table.left, "02-01")[0] == "☐"
     dialog.table.select("02-01")
     app.update()
-    assert "1..10000" in dialog.detail.get("1.0", "end")
+    assert "20000 超出範圍 1～10000" in dialog.detail.get("1.0", "end")
     _copy(app, dialog)
     assert (drives[7].eep[(1, 4)], drives[7].eep[(2, 1)]) == (3500, 0)
     (report,) = dialog.reports
     assert (report.written, report.refused, report.diff) == (1, 1, [])
+    dialog.destroy()
+
+
+def test_copy_window_at_its_minimum_size_shows_three_rows_with_four_targets(app, copy_bus):
+    drives = copy_bus.connect("6-10")
+    drives[6].eep[(1, 4)], drives[6].eep[(2, 1)], drives[6].eep[(3, 5)] = 3500, 800, 200
+    dialog = _copy_dialog(app)
+    dialog.set_targets({7, 8, 9, 10})
+    _compare(app, dialog)
+    dialog.geometry("{}x{}".format(*dialog.minsize()))
+    app.update()
+    tree = dialog.table.left
+    _x, y, _w, h = tree.bbox(tree.get_children()[2], "id")
+    assert y + h <= tree.winfo_height()
     dialog.destroy()
 
 

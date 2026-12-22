@@ -9,6 +9,7 @@ import sys
 import threading
 import time
 import tkinter as tk
+import webbrowser
 import zipfile
 from collections import Counter
 from contextlib import suppress
@@ -18,13 +19,13 @@ from tkinter import messagebox, ttk
 from typing import AbstractSet, Literal, NamedTuple
 
 from dexmart import Controller, __version__
+from dexmart.catalog import needs_engineer
 from dexmart.errors import (
     SdoAbortError,
     SdoProtocolError,
     SdoTimeoutError,
     StopNotSentError,
 )
-from dexmart.motor import write_refusal
 
 from . import can_recovery, detect, drive_reset, listen_mode, log, search, theme
 from .can_health import CanHealth
@@ -804,9 +805,8 @@ class App(tk.Tk):
         self.online: set[int] = set()
         self.overview = None
         self.axis_windows: dict = {}
-        self.stop_gen = (
-            0  # bumped by every stop: a confirmed Enable that has not run yet must not run after it
-        )
+        # bumped by every stop: a confirmed Enable that has not run yet must not run after it
+        self.stop_gen = 0
         self._quitting = False
         self._stops = StopReports(self)
         self.stop_threads: tuple[threading.Thread, ...] = ()
@@ -829,6 +829,7 @@ class App(tk.Tk):
         self.listen = listen_mode.ListenMode(self)
         log.setup(log.log_dir())
         theme.dialogs_follow_focus(self)
+        theme.windows_stay_above(self)
         self._crash_box_open = False
         log.install_crash_handlers(self, self._show_crash)
         log.info(
@@ -883,18 +884,11 @@ class App(tk.Tk):
         """Access level 3: no interlock here or in the SDK (Controller.unrestricted). Stops and confirms stay."""
         return self._access_level >= 3
 
-    def locked(self, entry) -> bool:
-        """A row Motor refuses at this access level: not named and not written."""
-        return entry is not None and write_refusal(entry, self.access_level) is not None
+    def hidden(self, entry) -> bool:
+        return entry is not None and needs_engineer(entry, self.access_level)
 
-    def locked_ids(self, catalog) -> set[str]:
-        return {pid for pid, e in (catalog or {}).items() if self.locked(e)}
-
-    def require_level(self, title: str) -> bool:
-        if self.access_level >= 3:
-            return True
-        self.warn(title, T("需要存取等級 3：到 進階 → 進階設定 輸入密碼。"))
-        return False
+    def hidden_ids(self, catalog) -> set[str]:
+        return {pid for pid, e in (catalog or {}).items() if self.hidden(e)}
 
     def set_access_level(self, level: int) -> bool:
         """False, with a status-bar note, while connected and a batch parameter write is queued or running
@@ -1193,6 +1187,7 @@ class App(tk.Tk):
             "幫助",
             [
                 ("使用說明書", self.open_manual),
+                ("聯絡我們", lambda: webbrowser.open("https://www.dexmart.com.tw/contact")),
                 ("檢視日誌", self.open_log),
                 ("匯出診斷包…", self.export_diagnostics_dialog),
                 ("關於", self.show_about),
@@ -1839,8 +1834,6 @@ class App(tk.Tk):
 
     def open_manual(self):
         """The PDF ships beside the executable (zip, Setup.exe and .deb alike); from source it is in docs/."""
-        import webbrowser
-
         folders = (Path(sys.executable).parent, Path(__file__).resolve().parents[2] / "docs" / "manual")
         for folder in folders:
             if (folder / MANUAL_NAME).is_file():

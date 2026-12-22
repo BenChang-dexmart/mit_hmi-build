@@ -16,12 +16,14 @@ from pathlib import Path
 from tkinter import font as tkfont
 from tkinter import ttk
 
+from dexmart.catalog import needs_engineer
 from dexmart.snapshot import Snapshot
 
 from . import copy_plan, theme
 from . import log as hlog
 from .copy_plan import Comparison, Report, TargetView
 from .i18n import T
+from .split_table import SplitTable
 from .worker import JobCancelled, brief
 
 ON, OFF = "☑", "☐"
@@ -99,35 +101,41 @@ def motor_offset_ids(motor) -> list[str]:
 def _view(wanted: dict[str, int], target, by_hand: set[str]) -> TargetView:
     """A target that gives no answer, has no parameter file or holds a write of unknown result gets `error`:
     nothing goes to it. A row the target's file marks reserved is refused unless the user chose it by hand
-    as a reserved row of the source."""
+    as a reserved row of the source. Below level 3 so is a row that only the target's file marks engineer-level."""
     driver = target.driver
     try:
         now = target.read_all("eep").values
         differing = {pid: v for pid, v in wanted.items() if now.get(pid) != v}
-        refused = {pid: brief(exc) for pid, exc in target.check_many(differing, "eep").items()}
+        refused = {
+            pid: copy_plan.refusal((target.catalog or {}).get(pid), differing[pid], exc, target.unrestricted)
+            for pid, exc in target.check_many(differing, "eep").items()
+        }
     except Exception as exc:
         return TargetView(target.node, error=brief(exc))
     own = target.catalog or {}
-    for pid in differing.keys() - by_hand - refused.keys():
-        if pid in own and own[pid].unnamed:
+    for pid in (differing.keys() - refused.keys()) & own.keys():
+        locked = needs_engineer(own[pid], target.access_level)
+        if own[pid].unnamed and (locked or pid not in by_hand):
             refused[pid] = f"{pid} is reserved in the parameter file of node {target.node}; not copied"
+        elif locked:
+            refused[pid] = f"{pid} is engineer-level in the parameter file of node {target.node}; not copied"
     return TargetView(target.node, now, refused, driver=driver)
 
 
-def read_comparison(source, targets, excluded: set[str], stopped=lambda: False) -> Comparison:
+def read_comparison(source, targets, selected: set[str], stopped=lambda: False) -> Comparison:
     """Reads only: the source's EEP, then each target's EEP and which of the differing rows it would refuse
-    (its own parameter file and the access level decide, Motor.check_many). A failed source read raises; a
+    (Motor.check_many checks each target against its own file). A failed source read raises; a
     target that cannot be read gets its error in its TargetView."""
     values = source.read_all("eep").values
     catalog = source.catalog or {}
-    wanted = copy_plan.copy_values(values, catalog, excluded)
+    wanted = copy_plan.copy_values(values, catalog, selected)
     by_hand = {pid for pid in wanted if catalog[pid].unnamed}
     views = []
     for target in targets:
         if stopped():
             raise JobCancelled("compare stopped")
         views.append(_view(wanted, target, by_hand))
-    return Comparison(wanted, copy_plan.left_out(values, catalog, excluded), tuple(views))
+    return Comparison(wanted, copy_plan.left_out(values, catalog, selected), tuple(views))
 
 
 def copy_to(
@@ -141,8 +149,7 @@ def copy_to(
     driver=None,
 ) -> Report:
     """One target: backup, write, read back. Every failure goes into the report; nothing raises.
-    expected: the rows that must equal the source afterwards (default: the rows written). The target's
-    parameter file and the access level in force when each row goes out decide what it refuses (Motor).
+    expected: the rows that must equal the source afterwards (default: the rows written).
     driver: the target's file at compare; Motor refuses every row once another file is in use."""
     report = Report(target.node, refused=refused)
     try:
@@ -204,126 +211,15 @@ def bind_ticks(tree, toggle, *, click: str = "tick") -> None:
     tree.bind("<space>", space)
 
 
-class SplitTable(ttk.Frame):
-    """Two Treeviews that scroll and select as one table, because a Treeview cannot freeze columns: the left
-    ones stay put while the right ones scroll sideways."""
-
-    STRETCH_LEFT_BELOW = 400  # px of right columns up to which the left side takes the spare room
-
-    def __init__(self, parent, fixed: list[tuple[str, str, int]], text: str, height: int = 8):
-        super().__init__(parent)
-        self._text = text  # the left column that takes the spare room
-        self._need = 0
-        self.left = ttk.Treeview(self, columns=[c[0] for c in fixed], show="headings", height=height)
-        self.right = ttk.Treeview(self, columns=[], show="headings", height=height)
-        for key, title, width in fixed:
-            self.left.heading(key, text=title, anchor="w")
-            self.left.column(key, width=width, minwidth=30, anchor="w", stretch=False)
-        self._title = self.left.heading(text, "text")
-        self._few = True
-        self._ys = ttk.Scrollbar(self, orient="vertical", command=self._yview)
-        xs = self._xs = ttk.Scrollbar(self, orient="horizontal", command=self.right.xview)
-        self.right.configure(xscrollcommand=xs.set)
-        for tree, other in ((self.left, self.right), (self.right, self.left)):
-            tree.configure(yscrollcommand=lambda a, b, other=other: self._scrolled(other, a, b))
-            tree.bind("<<TreeviewSelect>>", lambda _e, tree=tree, other=other: self._selected(tree, other))
-            tree.tag_configure("odd", background=theme.STRIPE)
-            tree.tag_configure("off", foreground=theme.MUTED)
-        self.left.grid(row=0, column=0, sticky="nsew")
-        self.right.grid(row=0, column=1, sticky="nsew")
-        self._ys.grid(row=0, column=2, sticky="ns")
-        xs.grid(row=1, column=1, sticky="ew")
-        self.rowconfigure(0, weight=1)
-        self.left.bind("<Configure>", lambda _e: self._fit(), add="+")
-        self.set_moving([])
-
-    def _yview(self, *args):
-        self.left.yview(*args)
-        self.right.yview(*args)
-
-    def _scrolled(self, other, first, last):
-        self._ys.set(first, last)
-        if abs(other.yview()[0] - float(first)) > 1e-9:
-            other.yview_moveto(first)
-
-    def _selected(self, tree, other):
-        chosen = tree.selection()
-        if other.selection() != chosen:
-            other.selection_set(chosen)
-            if chosen:
-                other.focus(chosen[0])
-
-    def _fit(self):
-        """The text column is as wide as its longest text; with few right columns it also takes the spare room."""
-        others = sum(self.left.column(c, "width") for c in self.left["columns"] if c != self._text)
-        spare = self.left.winfo_width() - others if self._few else 0
-        self.left.column(self._text, width=max(self._need, spare))
-
-    @staticmethod
-    def _ask(tree) -> None:
-        """Make a Treeview ask for the width of its columns as they are now. It asks only when its column
-        list is set (seen on Tk 8.6: two narrow columns left a blank strip, and a left side that had
-        stretched kept that width and pushed twelve target columns out of the window)."""
-        tree.configure(displaycolumns="#all")
-
-    def set_moving(self, columns: list[tuple[str, str, int]]) -> None:
-        """Replace the right-hand columns: (key, title, width)."""
-        self.right.configure(columns=[c[0] for c in columns])
-        for key, title, width in columns:
-            self.right.heading(key, text=title, anchor="w")
-            self.right.column(key, width=width, minwidth=40, anchor="w", stretch=False)
-        self._ask(self.right)
-        few = self._few = sum(c[2] for c in columns) <= self.STRETCH_LEFT_BELOW
-        self.columnconfigure(0, weight=1 if few else 0)
-        self.columnconfigure(1, weight=0 if few else 1)
-        if few:
-            self._xs.grid_remove()
-        else:
-            self._xs.grid()
-
-    def clear(self) -> None:
-        for tree in (self.left, self.right):
-            tree.delete(*tree.get_children())
-        self._need = tkfont.nametofont("TkDefaultFont").measure(self._title) + 24
-
-    def insert(self, iid: str, fixed, moving) -> None:
-        self.left.insert("", "end", iid=iid, values=fixed)
-        self.right.insert("", "end", iid=iid, values=moving)
-        name = fixed[list(self.left["columns"]).index(self._text)]
-        self._need = max(self._need, min(theme.em(24), tkfont.nametofont("TkDefaultFont").measure(name) + 24))
-
-    def update_row(self, iid: str, fixed, moving, tags) -> None:
-        self.left.item(iid, values=fixed, tags=tags)
-        self.right.item(iid, values=moving, tags=tags)
-
-    def stripe(self) -> None:
-        """Zebra rows, kept beside each row's own tags."""
-        for n, iid in enumerate(self.left.get_children()):
-            tags = [t for t in self.left.item(iid, "tags") if t != "odd"] + (["odd"] if n % 2 else [])
-            self.left.item(iid, tags=tags)
-            self.right.item(iid, tags=tags)
-        self._fit()
-        if not self._few:
-            self._ask(self.left)
-
-    def rows(self) -> tuple[str, ...]:
-        return self.left.get_children()
-
-    def select(self, iid: str) -> None:
-        self.left.selection_set(iid)
-        self.left.focus(iid)
-
-
 class GroupMenu:
-    """One parameter group's exclusion list under its button. Not a tk.Menu: that closes at every tick
+    """One parameter group's selection list under its button. Not a tk.Menu: that closes at every tick
     (measured on Tk 8.6)."""
 
     ROWS = 16
 
     def __init__(self, dialog, parent, group: int, title: str, choices: list[copy_plan.Choice]):
         self.dialog = dialog
-        self.group = group
-        self.title = title
+        self.title = f"{group:02d} {title}".rstrip()
         self.choices = choices
         self.popup = None
         self.tree = None
@@ -334,12 +230,12 @@ class GroupMenu:
         self.refresh()
 
     def refresh(self) -> None:
-        excluded = self.dialog.excluded
-        count = sum(c.id in excluded for c in self.choices)
-        self.button.configure(text=f"{self.group:02d} ({count})")
+        selected = self.dialog.selected
+        count = sum(c.id in selected for c in self.choices)
+        self.button.configure(text=f"{self.title}  {count}/{len(self.choices)}")
         if self.tree is not None:
             for c in self.choices:
-                self.tree.set(c.id, "tick", ON if c.id in excluded else OFF)
+                self.tree.set(c.id, "tick", ON if c.id in selected else OFF)
 
     def _pressed(self, _event):
         if self.popup is not None:
@@ -364,7 +260,7 @@ class GroupMenu:
         frame.pack(fill="both", expand=True)
         bar = ttk.Frame(frame, padding=(8, 6, 6, 4))
         bar.pack(fill="x")
-        ttk.Label(bar, text=f"{self.group:02d} {self.title}", font=("TkHeadingFont",)).pack(side="left")
+        ttk.Label(bar, text=self.title, font=("TkHeadingFont",)).pack(side="left")
         ttk.Button(bar, text=T("清除"), command=lambda: self._all(False)).pack(side="right")
         ttk.Button(bar, text=T("全選"), command=lambda: self._all(True)).pack(side="right", padx=(12, 6))
         font = tkfont.nametofont("TkDefaultFont")
@@ -383,7 +279,7 @@ class GroupMenu:
         tree.column("name", width=name_width)
         tree.tag_configure("locked", foreground=theme.MUTED)
         for c in self.choices:
-            tick = ON if c.id in dialog.excluded else OFF
+            tick = ON if c.id in dialog.selected else OFF
             tree.insert("", "end", iid=c.id, values=(tick, c.id, c.name), tags=(c.kind,))
         tree.pack(side="left", fill="both", expand=True)
         if len(self.choices) > self.ROWS:
@@ -432,11 +328,11 @@ class GroupMenu:
     def _toggle(self, pid: str) -> None:
         choice = next(c for c in self.choices if c.id == pid)
         if choice.kind != "locked" and not self.dialog.busy:
-            self.dialog.set_excluded(self.dialog.excluded ^ {pid})
+            self.dialog.set_selected(self.dialog.selected ^ {pid})
 
     def _all(self, on: bool) -> None:
         if not self.dialog.busy:
-            self.dialog.set_excluded(copy_plan.set_group(self.dialog.excluded, self.choices, on))
+            self.dialog.set_selected(copy_plan.set_group(self.dialog.selected, self.choices, on))
         if self.tree is not None:
             self.tree.focus_set()
 
@@ -469,7 +365,7 @@ class CopyDialog(tk.Toplevel):
             font=("TkHeadingFont",),
         ).pack(anchor="w")
         self._build_targets(outer)
-        self._build_exclusions(outer)
+        self._build_selection(outer)
         buttons = ttk.Frame(outer)
         buttons.pack(side="bottom", fill="x", pady=(10, 0))
         self.go_btn = ttk.Button(buttons, text=T("開始複製"), style="Accent.TButton", command=self.start)
@@ -530,7 +426,7 @@ class CopyDialog(tk.Toplevel):
         width = min(1040, self.winfo_screenwidth() - 80)
         height = min(800, self.winfo_screenheight() - 120)
         self.geometry(f"{width}x{height}")
-        self.minsize(min(820, width), min(700, height))
+        self.minsize(min(820, width), min(740, height))
 
     # ------------------------------------------------------------------ targets
     def _build_targets(self, outer):
@@ -547,9 +443,10 @@ class CopyDialog(tk.Toplevel):
         columns = [
             ("tick", OFF, 36),
             ("node", "Node", 76),
-            ("name", T("裝置名稱"), 160),
-            ("fw", T("韌體"), 250),
-            ("note", "", 180),
+            ("name", T("裝置名稱"), 145),
+            ("fw", T("韌體"), 230),
+            ("plan", "", 140),
+            ("note", "", 140),
         ]
         tree = self.targets = ttk.Treeview(
             box,
@@ -566,7 +463,7 @@ class CopyDialog(tk.Toplevel):
         for n in others:
             m = app.controller.motors[n]
             why = self.mismatch[n] = mismatch(src, m)
-            values = (OFF, f"Node {n}", m.identity.device_name, m.identity.firmware_version)
+            values = (OFF, f"Node {n}", m.identity.device_name, m.identity.firmware_version, "")
             note, tags = (f"⚠ {why}", ("mismatch",)) if why else ("", ())
             tree.insert("", "end", iid=str(n), values=(*values, note), tags=tags)
         scroll = ttk.Scrollbar(box, orient="vertical", command=tree.yview)
@@ -590,27 +487,42 @@ class CopyDialog(tk.Toplevel):
         tree.heading("tick", text=ON if self.chosen == set(self.mismatch) else OFF)
         self._invalidate()
 
-    # ------------------------------------------------------------------ exclusions
-    def _build_exclusions(self, outer):
+    # ------------------------------------------------------------------ selection
+    def _build_selection(self, outer):
         src = self.source
-        box = ttk.LabelFrame(outer, text=T("不複製"), padding=8)
+        box = ttk.LabelFrame(outer, text=T("要複製的參數"), padding=8)
         box.pack(fill="x", pady=(10, 0))
         catalog = src.catalog or {}
-        self._locked = self.app.locked_ids(catalog)
+        self._locked = self.app.hidden_ids(catalog)
         choices = copy_plan.menus(catalog, locked=self._locked, offsets=motor_offset_ids(src))
-        self.excluded = copy_plan.default_excluded(choices)
+        self.selected = copy_plan.default_selected(choices)
         self.menus: dict[int, GroupMenu] = {}
         if not choices:
             ttk.Label(box, text=T("來源沒有參數檔，無法複製。"), style="Muted.TLabel").pack(anchor="w")
             return
         titles = src.driver.groups if src.driver else {}
-        for column, (group, rows) in enumerate(choices.items()):
-            menu = self.menus[group] = GroupMenu(self, box, group, titles.get(group) or f"P{group}", rows)
-            menu.button.grid(row=0, column=column, sticky="ew", padx=3)
-            box.columnconfigure(column, weight=1, uniform="menu")
+        for index, (group, rows) in enumerate(choices.items()):
+            title = titles.get(group, "")
+            if title == f"P{group}":  # the parameter files' placeholder for an unnamed group
+                title = ""
+            menu = self.menus[group] = GroupMenu(self, box, group, title, rows)
+            row, column = divmod(index, 5)
+            menu.button.grid(row=row, column=column, sticky="ew", padx=3, pady=2)
+            box.columnconfigure(column, weight=1)
+        every = ttk.Frame(box)
+        every.grid(row=1, column=4, sticky="ew", padx=3)
+        for text, on in (("全選", True), ("清除", False)):
+            ttk.Button(every, text=T(text), width=0, command=lambda on=on: self._all_groups(on)).pack(
+                side="left", fill="x", expand=True
+            )
 
-    def set_excluded(self, excluded: set[str]) -> None:
-        self.excluded = set(excluded)
+    def _all_groups(self, on: bool):
+        if not self.busy:
+            rows = [c for menu in self.menus.values() for c in menu.choices]
+            self.set_selected(copy_plan.set_group(self.selected, rows, on))
+
+    def set_selected(self, selected: set[str]) -> None:
+        self.selected = set(selected)
         for menu in self.menus.values():
             menu.refresh()
         self._invalidate()
@@ -621,15 +533,22 @@ class CopyDialog(tk.Toplevel):
 
     # ------------------------------------------------------------------ state
     def _invalidate(self):
-        """Source, targets or exclusions changed: the comparison no longer says what a write would do."""
+        """Source, targets or selection changed: the comparison no longer says what a write would do."""
         self.comparison = None
         self.unticked = set()
         self.table.clear()
         self.table.set_moving([])
         self.status.configure(text="")
+        self._show_target_counts({})
         if not self._results_shown:
             self._show_detail("")
         self._sync_buttons()
+
+    def _show_target_counts(self, counts: dict[int, str]):
+        tree = self.targets
+        if tree is not None:
+            for iid in tree.get_children():
+                tree.set(iid, "plan", counts.get(int(iid), ""))
 
     def _sync_buttons(self):
         ready = self.comparison is not None and bool(copy_plan.plan(self.comparison, self.unticked))
@@ -678,7 +597,7 @@ class CopyDialog(tk.Toplevel):
 
     def _level_changed(self) -> bool:
         """The access level was changed while the window was open: the menus start over."""
-        locked = self.app.locked_ids(self.source.catalog or {})
+        locked = self.app.hidden_ids(self.source.catalog or {})
         if locked == self._locked:
             return False
         self._locked = locked
@@ -687,7 +606,7 @@ class CopyDialog(tk.Toplevel):
         )
         for group, menu in self.menus.items():
             menu.choices = choices[group]
-        self.set_excluded(copy_plan.default_excluded(choices))
+        self.set_selected(copy_plan.default_selected(choices))
         self.status.configure(text=T("存取等級已變更，請重新比較。"))
         return True
 
@@ -705,6 +624,9 @@ class CopyDialog(tk.Toplevel):
     def compare(self):
         if self.busy or not self._bound():
             return
+        if not self.selected:
+            self.status.configure(text=T("未勾選任何參數。"))
+            return
         chosen = sorted(self.chosen)
         if not chosen:
             self.app.warn(T("參數複製"), T("請勾選目標馬達。"), parent=self)
@@ -713,7 +635,7 @@ class CopyDialog(tk.Toplevel):
             return
         self._level_changed()
         self._invalidate()
-        excluded = set(self.excluded)
+        selected = set(self.selected)
         app, source = self.app, self.source
         targets = [app.controller.motors[n] for n in chosen]
         gen = app.stop_gen
@@ -721,7 +643,7 @@ class CopyDialog(tk.Toplevel):
         self._set_busy(True, T("進行中，請耐心等待…"))
 
         def job():
-            return read_comparison(source, targets, excluded, stopped=lambda: app.stop_gen != gen)
+            return read_comparison(source, targets, selected, stopped=lambda: app.stop_gen != gen)
 
         def done(result):
             if isinstance(result, BaseException):
@@ -763,7 +685,7 @@ class CopyDialog(tk.Toplevel):
     def _row(self, c: Comparison, pid: str):
         catalog = self.source.catalog or {}
         name = catalog[pid].name if pid in catalog else ""
-        ticked = pid not in self.unticked
+        ticked = c.writable(pid) and pid not in self.unticked
         return (ON if ticked else OFF, pid, name, c.wanted[pid]), self._cells(c, pid)
 
     def _fill_table(self, c: Comparison):
@@ -776,6 +698,8 @@ class CopyDialog(tk.Toplevel):
         )
         for pid in c.rows():
             self.table.insert(pid, *self._row(c, pid))
+            if not c.writable(pid):
+                self.table.left.item(pid, tags=("off",))
         self.table.stripe()
         self._refresh_counts(c)
         rows = self.table.rows()
@@ -786,15 +710,14 @@ class CopyDialog(tk.Toplevel):
 
     def _refresh_counts(self, c: Comparison):
         n = copy_plan.counts(c, self.unticked)
-        parts = [T("將寫入 {w} 列", w=n.write)]
+        self._show_target_counts(copy_plan.target_counts(c, self.unticked))
+        parts = []
         if n.unticked:
             parts.append(T("已取消 {u} 列", u=n.unticked))
-        if n.refused:
-            parts.append(T("目標拒絕 {r} 格", r=n.refused))
         if n.left_out:
-            parts.append(T("不複製但不同 {x} 列", x=n.left_out))
+            parts.append(T("未勾選但不同 {x} 列", x=n.left_out))
         self.status.configure(text="　".join(parts))
-        every = not self.unticked
+        every = n.write and not self.unticked
         self.table.left.heading("tick", text=ON if every else OFF)
         self._sync_buttons()
 
@@ -802,19 +725,21 @@ class CopyDialog(tk.Toplevel):
         self.unticked = unticked
         for pid in rows:
             tags = [t for t in self.table.left.item(pid, "tags") if t != "off"]
-            self.table.update_row(pid, *self._row(c, pid), tags + ["off"] * (pid in unticked))
+            self.table.update_row(
+                pid, *self._row(c, pid), tags + ["off"] * (pid in unticked or not c.writable(pid))
+            )
         self._refresh_counts(c)
         self._row_selected()
 
     def _toggle_row(self, pid: str):
         c = self.comparison
-        if not self.busy and c is not None:
+        if not self.busy and c is not None and c.writable(pid):
             self._set_unticked(c, self.unticked ^ {pid}, [pid])
 
     def _toggle_all_rows(self):
         c = self.comparison
         if not self.busy and c is not None:
-            rows = self.table.rows()
+            rows = [pid for pid in self.table.rows() if c.writable(pid)]
             self._set_unticked(c, set() if self.unticked else set(rows), rows)
 
     def _row_selected(self, _event=None):

@@ -16,6 +16,7 @@ from pathlib import Path
 from tkinter import font as tkfont
 from tkinter import ttk
 
+from dexmart.catalog import needs_engineer
 from dexmart.snapshot import Snapshot
 
 from . import copy_plan, theme
@@ -100,7 +101,7 @@ def motor_offset_ids(motor) -> list[str]:
 def _view(wanted: dict[str, int], target, by_hand: set[str]) -> TargetView:
     """A target that gives no answer, has no parameter file or holds a write of unknown result gets `error`:
     nothing goes to it. A row the target's file marks reserved is refused unless the user chose it by hand
-    as a reserved row of the source."""
+    as a reserved row of the source. Below level 3 so is a row that only the target's file marks engineer-level."""
     driver = target.driver
     try:
         now = target.read_all("eep").values
@@ -112,9 +113,12 @@ def _view(wanted: dict[str, int], target, by_hand: set[str]) -> TargetView:
     except Exception as exc:
         return TargetView(target.node, error=brief(exc))
     own = target.catalog or {}
-    for pid in differing.keys() - by_hand - refused.keys():
-        if pid in own and own[pid].unnamed:
+    for pid in (differing.keys() - refused.keys()) & own.keys():
+        locked = needs_engineer(own[pid], target.access_level)
+        if own[pid].unnamed and (locked or pid not in by_hand):
             refused[pid] = f"{pid} is reserved in the parameter file of node {target.node}; not copied"
+        elif locked:
+            refused[pid] = f"{pid} is engineer-level in the parameter file of node {target.node}; not copied"
     return TargetView(target.node, now, refused, driver=driver)
 
 

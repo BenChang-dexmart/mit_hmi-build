@@ -243,7 +243,8 @@ def test_the_comparison_refuses_net_io_input_rows_of_a_target_whose_x_may_be_on(
         assert set(view.refused) == {"09-05"} and "Net IO X" in view.refused["09-05"]
 
 
-def test_target_level_does_not_refuse_explicitly_selected_rows():
+def test_each_targets_own_file_and_the_access_level_decide_what_is_copied():
+    """08-04 is reserved in OMS2MD1 V0100 and engineer-level in V0101."""
     from dexmart import Controller, MockDrive
     from dexmart_hmi.copy_params import read_comparison
 
@@ -254,12 +255,13 @@ def test_target_level_does_not_refuse_explicitly_selected_rows():
         copied = {"01-04", "02-01", "08-04"}
         c = read_comparison(source, targets, copied)
         t7, t8 = c.targets
-        assert all("08-04" not in t.refused for t in (t7, t8))
+        assert "reserved" in t7.refused["08-04"] and "engineer-level" in t8.refused["08-04"]
         assert t8.refused["02-01"] == "20000 超出範圍 1～10000"
-        assert [c.cell("08-04", t) for t in c.targets] == ["change", "change"]
-        wanted = {"01-04": 3500, "08-04": 5}
-        assert copy_plan.plan(c, set()) == {7: wanted, 8: wanted}
-        assert copy_plan.expected(c, set(), t8) == wanted and copy_plan.counts(c, set()).refused == 2
+        assert [c.cell("08-04", t) for t in c.targets] == ["refused", "refused"]
+        assert copy_plan.plan(c, set()) == {7: {"01-04": 3500}, 8: {"01-04": 3500}}
+        assert copy_plan.expected(c, set(), t8) == {"01-04": 3500}
+        assert copy_plan.counts(c, set()).refused == 4
         controller.access_level = 3
+        wanted = {"01-04": 3500, "08-04": 5}
         unlocked = read_comparison(source, targets, copied)
         assert copy_plan.plan(unlocked, set()) == {7: wanted, 8: wanted}

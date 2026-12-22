@@ -256,6 +256,23 @@ def test_copy_writes_no_row_locked_by_a_file_change_still_waiting_in_the_worker(
     dialog.destroy()
 
 
+@pytest.mark.parametrize("level", [0, 3])
+def test_copy_leaves_out_a_row_that_only_the_targets_file_marks_engineer_level(app, copy_bus, level):
+    drives = copy_bus.connect("6-7", firmware={6: "B01VDU2V0401", 7: "B01VDU2V0402"})
+    drives[6].eep[(1, 7)], drives[7].eep[(1, 7)] = 5, 1
+    app.set_access_level(level)
+    assert app.controller.motors[6].catalog["01-07"].lv != "1"
+    assert app.controller.motors[7].catalog["01-07"].lv == "1"
+    dialog = _copy_dialog(app)
+    _press(dialog.targets, "7")
+    _compare(app, dialog)
+    assert _cells(dialog.table.right, "01-07") == (["✕ 1"] if level == 0 else ["1 → 5"])
+    if dialog.go_btn.instate(["!disabled"]):
+        _copy(app, dialog)
+    assert drives[7].eep[(1, 7)] == (1 if level == 0 else 5)
+    dialog.destroy()
+
+
 def test_copy_keeps_the_access_level_while_a_target_answers_a_row_late(app, copy_bus):
     """write_many reads a row before it writes it: a level drop while that read waits would send a row the
     new level locks. 進階設定 refuses the change until the copy has ended."""

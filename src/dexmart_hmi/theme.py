@@ -223,8 +223,6 @@ def apply(root, lang: str) -> dict:
     )
     style.configure("Treeview", rowheight=26, background=BG, fieldbackground=BG, bordercolor=BORDER)
     style.map("Treeview", background=[("selected", ACCENT)], foreground=[("selected", ON_ACCENT)])
-    # no field border: Treeviews side by side look like one table
-    style.layout("Joined.Treeview", [("Treeview.treearea", {"sticky": "nswe"})])
     style.configure(
         "Treeview.Heading",
         background=HEADER_BG,
@@ -377,16 +375,15 @@ def _when_idle(widget, call) -> str:
     return widget.nametowidget(".").after_idle(call)
 
 
-def _fit_text_columns(tree: ttk.Treeview, keys: list[str], titles: dict[str, str], *, natural=False) -> None:
+def _fit_text_columns(tree: ttk.Treeview, keys: list[str], titles: dict[str, str]) -> None:
     """Keep the text columns as wide as their longest text; the last one also takes the room left in the
     window. ttk cuts a stretch column to the window, so the horizontal scrollbar never reached the end of a
     long description (user 2026-11-17)."""
     font = tkfont.nametofont("TkDefaultFont")
-    heading = tkfont.nametofont("TkHeadingFont")
 
     @lru_cache(maxsize=1024)
     def measure(text):
-        return max(font.measure(text), heading.measure(text)) if natural else font.measure(text)
+        return font.measure(text)
 
     order = list(tree["columns"])
     need: dict[str, int] = {}
@@ -402,12 +399,6 @@ def _fit_text_columns(tree: ttk.Treeview, keys: list[str], titles: dict[str, str
                 j = order.index(k)
                 texts = [titles[k], *(str(r[j]) for r in rows if j < len(r))]
                 need[k] = max(measure(t) for t in texts) + 24
-        if natural:
-            if any(tree.column(k, "minwidth") != max(40, need[k]) for k in keys):
-                for k in keys:
-                    tree.column(k, width=max(40, need[k]), minwidth=max(40, need[k]))
-                tree.configure(displaycolumns="#all")
-            return
         room = tree.winfo_width() - sum(tree.column(c, "width") for c in order if c not in keys)
         for k in keys[:-1]:
             if tree.column(k, "width") != need[k]:

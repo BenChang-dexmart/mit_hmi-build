@@ -1,126 +1,8 @@
-import tkinter as tk
 from dataclasses import replace
-from tkinter import ttk
 
-from . import theme
+from .canvas_table import CanvasTable
 from .i18n import T
 from .page_base import _PID, _PID_TOKEN, _UNKNOWN, Page, _desc_box, _no_data_file, _shown_driver, _stripe
-from .split_table import LinkedTable
-
-
-class DiagnosisTable(LinkedTable):
-    def __init__(self, parent):
-        super().__init__(parent)
-        canvas = self.canvas = tk.Canvas(self, highlightthickness=0, width=1, height=1)
-        body = ttk.Frame(canvas)
-        window = canvas.create_window(0, 0, anchor="nw", window=body)
-        titles = {
-            "name": T("項目"),
-            "source": T("來源 / 參數"),
-            "value": T("狀態 / 數值 / 功能"),
-            "desc": T("說明"),
-        }
-        self.left = ttk.Treeview(body, columns=("name", "source"), show="headings")
-        self.middle = ttk.Treeview(body, columns=("value",), show="headings")
-        self.right = ttk.Treeview(body, columns=("desc",), show="headings")
-        self._link(self.left, self.middle, self.right)
-        self.middle.tag_configure("io_on", foreground=theme.OK, font=("TkHeadingFont",))
-        self.middle.tag_configure("io_off", foreground=theme.DANGER, font=("TkHeadingFont",))
-        self.columns = {}
-        for index, tree in enumerate(self.trees):
-            theme._table_tags(tree)
-            tree.configure(style="Joined.Treeview")
-            keys = list(tree["columns"])
-            for key in keys:
-                self.columns[key] = tree
-                tree.heading(key, text=titles[key], anchor="w")
-                tree.column(key, minwidth=1, anchor="w", stretch=tree is self.right)
-            theme._fit_text_columns(tree, keys, titles, natural=True)
-            tree.grid(row=0, column=index, sticky="nsew")
-            tree.bind("<Shift-MouseWheel>", lambda e: self._horizontal(-1 if e.delta > 0 else 1))
-            if self.tk.call("tk", "windowingsystem") == "x11":
-                tree.bind("<Shift-Button-4>", lambda e: self._horizontal(-1))
-                tree.bind("<Shift-Button-5>", lambda e: self._horizontal(1))
-        body.rowconfigure(0, weight=1)
-        body.columnconfigure(2, weight=1)
-
-        def resize(_event):
-            spare = canvas.winfo_width() - self.left.winfo_reqwidth() - self.middle.winfo_reqwidth()
-            body.columnconfigure(2, minsize=max(0, spare))
-            canvas.itemconfigure(window, height=canvas.winfo_height())
-            bounds = canvas.bbox(window)
-            if bounds:
-                canvas.configure(scrollregion=bounds)
-
-        # Let the window request its natural width so a longer reading also
-        # grows the scroll region when the viewport itself hasn't changed.
-        for widget in (canvas, body, self.left, self.middle):
-            widget.bind("<Configure>", resize, add="+")
-        xs = ttk.Scrollbar(self, orient="horizontal", command=canvas.xview)
-        canvas.configure(xscrollcommand=xs.set)
-        canvas.grid(row=0, column=0, sticky="nsew")
-        self._ys.grid(row=0, column=1, sticky="ns")
-        xs.grid(row=1, column=0, sticky="ew")
-        self.rowconfigure(0, weight=1)
-        self.columnconfigure(0, weight=1)
-
-    def _horizontal(self, units):
-        self.canvas.xview_scroll(units, "units")
-        return "break"
-
-    def __getitem__(self, key):
-        if key == "columns":
-            return tuple(self.columns)
-        return super().__getitem__(key)
-
-    def get_children(self):
-        return self.left.get_children()
-
-    def exists(self, iid):
-        return self.left.exists(iid)
-
-    def delete(self, *items):
-        for tree in self.trees:
-            tree.delete(*items)
-
-    def insert(self, parent, index, *, iid, values, tags=()):
-        for tree, part in zip(self.trees, (values[:2], values[2:3], values[3:]), strict=True):
-            tree.insert(parent, index, iid=iid, values=part, tags=tags)
-
-    def set(self, iid, column, value=None):
-        tree = self.columns[column]
-        return tree.set(iid, column) if value is None else tree.set(iid, column, value)
-
-    def item(self, iid, option=None, *, tags=None, values=None):
-        if option == "values":
-            return tuple(v for tree in self.trees for v in tree.item(iid, "values"))
-        if option == "tags":
-            return self.left.item(iid, "tags")
-        if values is not None:
-            for tree, part in zip(self.trees, (values[:2], values[2:3], values[3:]), strict=True):
-                tree.item(iid, values=part)
-        if tags is not None:
-            for tree in self.trees:
-                tree.item(iid, tags=tags)
-        return None
-
-    def state_tag(self, iid, state):
-        current = list(self.middle.item(iid, "tags"))
-        tags = [t for t in current if t not in ("io_on", "io_off")]
-        if state is not None:
-            tags.append("io_on" if state else "io_off")
-        if current != tags:
-            self.middle.item(iid, tags=tags)
-
-    def selection(self):
-        return self.left.selection()
-
-    def selection_set(self, iid):
-        self.left.selection_set(iid)
-
-    def see(self, iid):
-        self.left.see(iid)
-
 
 # --------------------------------------------------------------------------- 診斷 (A_HMI §5)
 _GROUP_SPELLING = {
@@ -133,11 +15,10 @@ class DiagnosisPage(Page):
         super().__init__(master, app)
         self.desc = _desc_box(self)
         self.desc.pack(side="bottom", fill="x", pady=(4, 0))
-        self.tree = DiagnosisTable(self)
+        self.tree = CanvasTable(self)
         self.tree.pack(fill="both", expand=True)
-        for tree in self.tree.trees:
-            tree.bind("<Double-1>", self._edit)
-        self.tree.left.bind("<<TreeviewSelect>>", self._show_desc, add="+")
+        self.tree.canvas.bind("<Double-1>", self._edit)
+        self.tree.bind("<<TreeviewSelect>>", self._show_desc, add="+")
         self.rows: dict = {}
         self._job = None
         self._pending = False
@@ -224,6 +105,7 @@ class DiagnosisPage(Page):
                 self._drop_resolved()
                 self.show_unknown()
                 return
+            self.tree.fit_fonts()
             new = False
             for r in rows:
                 if r.hidden:
@@ -264,7 +146,7 @@ class DiagnosisPage(Page):
 
     def _mark_links(self) -> None:
         for key, r in self.rows.items():
-            current = list(self.tree.left.item(key, "tags"))
+            current = list(self.tree.item(key, "tags"))
             tags = [t for t in current if t != "link"]
             if self._param_id(r) is not None:
                 tags.append("link")
@@ -303,7 +185,7 @@ class DiagnosisPage(Page):
 
     def _edit(self, event=None):
         # a double click edits the row under the pointer, never the selection; no pointer: the selected row
-        iid = event.widget.identify_row(event.y) if event else next(iter(self.tree.selection()), "")
+        iid = self.tree.identify_row(event.y) if event else next(iter(self.tree.selection()), "")
         r = self.rows.get(iid)
         if r is None:
             return

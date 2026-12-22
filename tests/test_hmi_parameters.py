@@ -80,9 +80,11 @@ def test_text_columns_are_as_wide_as_their_longest_text(app):
         for col in (c for c in cols if c in ("name", "source", "desc")):
             j = cols.index(col)
             longest = max(font.measure(str(tree.item(i, "values")[j])) for i in tree.get_children())
-            pane = tree.columns[col] if name == "diag" else tree
-            assert pane.column(col, "width") >= longest, (name, col)
-            assert not pane.column(col, "stretch") or pane.column(col, "minwidth") >= longest, (name, col)
+            if name == "diag":
+                assert tree.widths[j] >= longest
+                continue
+            assert tree.column(col, "width") >= longest, (name, col)
+            assert not tree.column(col, "stretch") or tree.column(col, "minwidth") >= longest, (name, col)
     assert max(font.measure(r.description or "") for r in app.pages["diag"].rows.values()) > 420
 
 
@@ -646,35 +648,21 @@ def test_diagnosis_only_the_io_state_cell_is_green_when_on_and_red_when_off_in_b
     diag = _show_diag(app)
     _until(app, lambda: (diag.refresh(), _io_state_colours(diag)["Diag17"] == theme.OK)[1])
     table = diag.tree
-    for tree in (table.left, table.right):
-        for iid in tree.get_children():
-            assert not {"io_on", "io_off"} & set(tree.item(iid, "tags"))
-        assert "link" in tree.item("Diag17", "tags")
     assert _io_state_colours(diag) == {"Diag16": theme.DANGER, "Diag17": theme.OK}
-    assert not {"io_on", "io_off"} & set(table.middle.item("Diag03", "tags"))
-    for tag in ("io_on", "io_off"):
-        font = table.middle.tag_configure(tag, "font")
+    for iid in ("Diag16", "Diag17"):
+        name, source, value, desc = table.rows[iid].cells
+        for cell in (name, source, desc):
+            assert table.canvas.itemcget(cell, "fill") not in (theme.OK, theme.DANGER)
+        font = table.canvas.itemcget(value, "font")
         assert tkfont.Font(font=font).actual("weight") == "bold"
-    assert table.middle.set("Diag17", "value").startswith("ON  ")
+    assert table.set("Diag17", "value").startswith("ON  ")
     _drive(app).od[(0x3046, 6)] = 0
     _until(app, lambda: (diag.refresh(), _io_state_colours(diag)["Diag17"] == theme.DANGER)[1])
-    assert table.middle.set("Diag17", "value").startswith("OFF  ")
-
-
-@pytest.mark.parametrize("modifier", [1, 4])
-def test_diagnosis_range_selection_across_panes(app, modifier):
-    _connect(app)
-    table = _show_diag(app).tree
-    steps = zip(table.trees, ("Diag16", "Diag19", "Diag17"), (0, modifier, 1), strict=True)
-    for n, (tree, iid, state) in enumerate(steps):
-        tree.see(iid)
-        app.update()
-        x, y = tree.bbox(iid)[:2]
-        for event in ("<ButtonPress-1>", "<ButtonRelease-1>"):
-            tree.event_generate(event, x=x + 5, y=y + 5, state=state, time=1000 * (n + 1))
-        app.update()
-        assert all(t.selection() == tree.selection() and t.focus() == tree.focus() for t in table.trees)
-    assert table.selection() == ("Diag16", "Diag17")
+    assert table.set("Diag17", "value").startswith("OFF  ")
+    table.selection_set("Diag17")
+    row = table.rows["Diag17"]
+    assert table.canvas.itemcget(row.background, "fill") == theme.ACCENT
+    assert all(table.canvas.itemcget(cell, "fill") == theme.ON_ACCENT for cell in row.cells)
 
 
 def test_closing_a_detached_diagnosis_window_leaves_no_idle_call_to_a_dead_table(multi):
@@ -688,8 +676,8 @@ def test_closing_a_detached_diagnosis_window_leaves_no_idle_call_to_a_dead_table
     assert errors == []
 
 
-@pytest.mark.parametrize("pane", ["left", "middle", "right"])
-def test_diagnosis_double_click_edits_the_same_parameter_from_each_pane(app, monkeypatch, pane):
+@pytest.mark.parametrize("column", ["name", "source", "value", "desc"])
+def test_diagnosis_double_click_edits_the_same_parameter_from_each_column(app, monkeypatch, column):
     _connect(app)
     drive = _drive(app)
     drive.ram[(1, 11)], drive.ram[(1, 12)], drive.od[(0x3046, 3)] = 0, 1, 2
@@ -697,16 +685,18 @@ def test_diagnosis_double_click_edits_the_same_parameter_from_each_pane(app, mon
     _diag_refresh(app, lambda rows: rows["Diag10"].resolved == "參數 03-03")
     opened = []
     monkeypatch.setattr(app.pages["params"], "edit", opened.append)
-    tree = getattr(diag.tree, pane)
-    tree.see("Diag10")
+    tree = diag.tree.canvas
+    diag.tree.see("Diag10")
     app.update()
-    x, y = tree.bbox("Diag10")[:2]
+    x = diag.tree.bbox("Diag10", column)[0]
+    diag.tree.xview("moveto", x / diag.tree.width)
+    x, y = diag.tree.bbox("Diag10", column)[:2]
     for at in (1000, 1100):
         tree.event_generate("<ButtonPress-1>", x=x + 5, y=y + 5, time=at)
         tree.event_generate("<ButtonRelease-1>", x=x + 5, y=y + 5, time=at + 20)
     app.update()
     assert opened == ["03-03"]
-    assert all(t.selection() == ("Diag10",) for t in diag.tree.trees)
+    assert diag.tree.selection() == ("Diag10",)
 
 
 def test_a_monitor_window_opened_after_a_page_change_starts_on_that_page(multi, monkeypatch):

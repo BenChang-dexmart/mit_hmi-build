@@ -23,43 +23,78 @@ def test_diagnosis_scroll_is_synchronous_and_has_no_child_overlays(app):
     _connect(app)
     app.geometry("700x420")
     table = _show_diag(app).tree
-    left, middle, right = table.trees
-    rows = left.get_children()
-    state_tags = middle.item("Diag17", "tags")
-    assert {"io_on", "io_off"} & set(state_tags)
-    for tree in table.trees:
-        assert tree.get_children() == rows
-        assert not any(child.winfo_ismapped() for child in tree.winfo_children())
-    middle.focus_force()
+    import tkinter as tk
+
+    c = table.canvas
+    assert [w for w in table.winfo_children() if isinstance(w, tk.Canvas)] == [c]
+    assert not c.winfo_children()
+    rows = table.get_children()
+    assert len(c.find_all()) == (len(rows) + 1) * 5
+    c.focus_force()
     app.update()
-    left.yview_moveto(0)
+    table.yview("moveto", 0)
+    c.event_generate("<Button-1>", x=5, y=5)
+    assert not table.selection()
 
     def first():
-        assert middle.item("Diag17", "tags") == state_tags
-        views = [tree.yview()[0] for tree in table.trees]
-        assert views[0] == views[1] == views[2]
-        return views[0]
+        top = c.canvasy(0)
+        assert c.coords(table.header)[1] == top
+        assert c.coords(table.labels[0])[1] == top + table.head // 2
+        iid = table.identify_row(table.head)
+        assert c.coords(table.rows[iid].background)[1] == top + table.head
+        assert table.bbox(iid)[1] == table.head
+        return top
 
     assert first() == 0
-    middle.event_generate("<MouseWheel>", delta=-120)
-    assert first() > 0
+    c.event_generate("<MouseWheel>", delta=-120)
+    assert first() == table.height
+    assert not table.bbox(rows[0])
     table.tk.call(table._ys.cget("command"), "moveto", 0)
     assert first() == 0
     if table.tk.call("tk", "windowingsystem") == "x11":
-        right.event_generate("<Button-5>")
+        c.event_generate("<Button-5>")
         assert first() > 0
-        right.yview_moveto(0)
-    middle.event_generate("<Next>")
+        table.yview("moveto", 0)
+    c.event_generate("<Next>")
     assert first() > 0
-    middle.event_generate("<Prior>")
+    c.event_generate("<Prior>")
     assert first() == 0
-    right.see(rows[-1])
+    c.event_generate("<End>")
     bottom = first()
     assert bottom > 0
-    middle.focus(rows[0])
-    middle.event_generate("<Down>")
+    assert table.bbox(rows[-1])[1] + table.height <= c.winfo_height()
+    c.event_generate("<Home>")
+    assert first() == 0
+    table.see(rows[-1])
+    assert first() == bottom
+    c.event_generate("<Down>")
     assert first() < bottom
-    assert all(tree.focus() == rows[1] for tree in table.trees)
+    assert table.selection() == (rows[1],)
+
+
+def test_diagnosis_stable_width_and_unchanged_refresh(app, monkeypatch):
+    _connect(app)
+    diag = _show_diag(app)
+    table = diag.tree
+    c = table.canvas
+    desc = table.rows["Diag17"].cells[-1]
+
+    def unexpected(*args, **kwargs):
+        raise AssertionError(args)
+
+    assert not diag._pending
+    with monkeypatch.context() as patch:
+        for method in ("itemconfigure", "coords", "create_text", "create_rectangle", "delete"):
+            patch.setattr(c, method, unexpected)
+        patch.setattr(app.worker, "submit", lambda read, done, fail: done(list(diag.rows.values())))
+        diag.refresh()
+
+    table.set("Diag17", "value", "ON  12:DIR-OUT")
+    table.set("Diag17", "value", "OFF  12:DIR-OUT")
+    grown = c.coords(desc)[0]
+    for state in ("ON", "OFF", "ON"):
+        table.set("Diag17", "value", state + "  12:DIR-OUT")
+        assert c.coords(desc)[0] == grown
 
 
 def test_diagnosis_long_description_reachable_by_horizontal_scroll(app, monkeypatch):
@@ -74,11 +109,11 @@ def test_diagnosis_long_description_reachable_by_horizontal_scroll(app, monkeypa
     table.set("Diag17", "desc", text)
     app.update()
     assert table.canvas.xview()[1] < 1
-    table.middle.event_generate("<Shift-MouseWheel>", delta=-120)
+    table.canvas.event_generate("<Shift-MouseWheel>", delta=-120)
     assert table.canvas.xview()[0] > 0
     table.canvas.xview_moveto(1)
     app.update()
-    x, _, width, _ = table.right.bbox("Diag17", "desc")
+    x, _, width, _ = table.bbox("Diag17", "desc")
     assert width >= tkfont.nametofont("TkDefaultFont").measure(text)
-    edge = table.right.winfo_rootx() + x + width
+    edge = table.canvas.winfo_rootx() + x + width
     assert edge <= table.canvas.winfo_rootx() + table.canvas.winfo_width()

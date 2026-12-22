@@ -1064,12 +1064,13 @@ def _show_diag(app):
 
 
 def _io_state_colours(diag):
-    tree = diag.tree.middle
+    from dexmart_hmi import theme
+
+    table = diag.tree
     colours = {}
     for iid in ("Diag16", "Diag17"):
-        tags = set(tree.item(iid, "tags")) & {"io_on", "io_off"}
-        assert len(tags) <= 1
-        colours[iid] = str(tree.tag_configure(tags.pop(), "foreground")) if tags else None
+        fill = table.canvas.itemcget(table.rows[iid].cells[2], "fill")
+        colours[iid] = fill if fill in (theme.OK, theme.DANGER) else None
     return colours
 
 

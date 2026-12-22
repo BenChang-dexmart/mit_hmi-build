@@ -1,4 +1,4 @@
-"""Tables made of Treeviews side by side that scroll and select as one."""
+"""A table whose left columns stay put while the right ones scroll sideways."""
 
 from tkinter import font as tkfont
 from tkinter import ttk
@@ -6,56 +6,7 @@ from tkinter import ttk
 from . import theme
 
 
-class LinkedTable(ttk.Frame):
-    """The panes must hold the same row ids and heights."""
-
-    def _link(self, *trees, focus_selection=False):
-        self._focus_selection = focus_selection
-        self.trees = trees
-        self._ys = ttk.Scrollbar(self, orient="vertical", command=trees[0].yview)
-        self._following = False
-        for tree in trees:
-            tree.configure(yscrollcommand=lambda a, b, tree=tree: self._scrolled(tree, a, b))
-            tree.bind("<<TreeviewSelect>>", lambda _e, tree=tree: self._selected(tree))
-            # Class bindings call the Tcl widget directly. Mirror the operation before
-            # it returns, even for see() inside keyboard navigation.
-            callback = tree.register(lambda *args, tree=tree: self._mirror(tree, args))
-            body = """
-                if {$code == 0 && [llength $cmd] > 2 && [lindex $cmd 1] in {see yview focus}} {
-                    $callback {*}[lrange $cmd 1 end]
-                }
-            """
-            trace = ("apply", ("callback cmd code result op", body), callback)
-            tree.tk.call("trace", "add", "execution", tree, "leave", trace)
-
-    def _mirror(self, source, args):
-        if self._following or (self._focus_selection and args[0] == "focus"):
-            return
-        self._following = True
-        try:
-            for tree in self.trees:
-                if tree is not source:
-                    tree.tk.call(tree, *args)
-        finally:
-            self._following = False
-
-    def _scrolled(self, source, first, last):
-        self._ys.set(first, last)
-        for tree in self.trees:
-            if tree is not source and abs(tree.yview()[0] - float(first)) > 1e-9:
-                self._mirror(source, ("yview", "moveto", first))
-                break
-
-    def _selected(self, source):
-        chosen = source.selection()
-        for tree in self.trees:
-            if tree.selection() != chosen:
-                tree.selection_set(chosen)
-                if chosen and self._focus_selection:
-                    tree.focus(chosen[0])
-
-
-class SplitTable(LinkedTable):
+class SplitTable(ttk.Frame):
     """Two Treeviews that scroll and select as one table, because a Treeview cannot freeze columns: the left
     ones stay put while the right ones scroll sideways."""
 
@@ -72,10 +23,12 @@ class SplitTable(LinkedTable):
             self.left.column(key, width=width, minwidth=30, anchor="w", stretch=False)
         self._title = self.left.heading(text, "text")
         self._few = True
-        self._link(self.left, self.right, focus_selection=True)
+        self._ys = ttk.Scrollbar(self, orient="vertical", command=self._yview)
         xs = self._xs = ttk.Scrollbar(self, orient="horizontal", command=self.right.xview)
         self.right.configure(xscrollcommand=xs.set)
-        for tree in self.trees:
+        for tree, other in ((self.left, self.right), (self.right, self.left)):
+            tree.configure(yscrollcommand=lambda a, b, other=other: self._scrolled(other, a, b))
+            tree.bind("<<TreeviewSelect>>", lambda _e, tree=tree, other=other: self._selected(tree, other))
             tree.tag_configure("odd", background=theme.STRIPE)
             tree.tag_configure("off", foreground=theme.MUTED)
         self.left.grid(row=0, column=0, sticky="nsew")
@@ -85,6 +38,22 @@ class SplitTable(LinkedTable):
         self.rowconfigure(0, weight=1)
         self.left.bind("<Configure>", lambda _e: self._fit(), add="+")
         self.set_moving([])
+
+    def _yview(self, *args):
+        self.left.yview(*args)
+        self.right.yview(*args)
+
+    def _scrolled(self, other, first, last):
+        self._ys.set(first, last)
+        if abs(other.yview()[0] - float(first)) > 1e-9:
+            other.yview_moveto(first)
+
+    def _selected(self, tree, other):
+        chosen = tree.selection()
+        if other.selection() != chosen:
+            other.selection_set(chosen)
+            if chosen:
+                other.focus(chosen[0])
 
     def _fit(self):
         """The text column is as wide as its longest text; with few right columns it also takes the spare room."""
